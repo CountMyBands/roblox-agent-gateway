@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio MCP Gateway</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a1a19'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%230ca30c'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --page:        #0d0d0d;
+    --surface:     #1a1a19;
+    --surface-2:   #232322;
+    --surface-3:   #2c2c2a;
+    --ink:         #ffffff;
+    --ink-2:       #c3c2b7;
+    --muted:       #898781;
+    --hairline:    rgba(255,255,255,0.10);
+    --hairline-2:  rgba(255,255,255,0.06);
+    --accent:      #3987e5;
+    --accent-down: #2a78d6;
+    --good:        #0ca30c;
+    --warning:     #fab219;
+    --critical:    #d03b3b;
+    --radius:      10px;
+    font-size: 15px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ---------- header ---------- */
+  header {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 22px;
+    border-bottom: 1px solid var(--hairline-2);
+    flex: none;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { font-size: 1.05rem; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  .brand .sub { color: var(--muted); font-size: .8rem; margin-top: 1px; }
+  .brand .sub b { color: var(--ink-2); font-weight: 600; }
+  .spacer { flex: 1; }
+  .endpoint {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    padding: 6px 6px 6px 14px;
+    font-size: .85rem; color: var(--ink-2);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  .endpoint button { border-radius: 999px; }
+
+  /* ---------- alerts ---------- */
+  #alerts { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 22px; }
+  #alerts:not(:empty) { padding-top: 10px; }
+  .alert {
+    display: flex; align-items: center; gap: 12px;
+    background: color-mix(in srgb, var(--critical) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--critical) 55%, transparent);
+    border-left: 4px solid var(--critical);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    font-size: .87rem;
+  }
+  .alert.warn {
+    background: color-mix(in srgb, var(--warning) 10%, var(--surface));
+    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+    border-left-color: var(--warning);
+  }
+  .alert .msg { color: var(--ink-2); overflow-wrap: anywhere; }
+  .alert .msg b { color: var(--ink); }
+  .alert button { margin-left: auto; flex: none; }
+
+  /* ---------- buttons ---------- */
+  button {
+    font: inherit; font-size: .85rem; font-weight: 600;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    padding: 7px 14px;
+    cursor: pointer;
+    transition: background .12s;
+  }
+  button:hover { background: var(--surface-3); }
+  button.primary { background: var(--accent-down); border-color: transparent; }
+  button.primary:hover { background: var(--accent); }
+  button.danger:hover { background: var(--critical); border-color: transparent; }
+  button.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  button.ghost:hover { background: var(--surface-2); color: var(--ink); }
+  button.small { font-size: .78rem; padding: 5px 11px; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  /* ---------- layout ---------- */
+  .app { flex: 1; display: flex; min-height: 0; }
+
+  nav {
+    width: 260px; flex: none;
+    border-right: 1px solid var(--hairline-2);
+    display: flex; flex-direction: column;
+    padding: 16px 12px 12px;
+    gap: 4px;
+  }
+  nav .nav-title {
+    font-size: .7rem; font-weight: 700; letter-spacing: .09em;
+    color: var(--muted); text-transform: uppercase;
+    padding: 10px 10px 8px;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius);
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .nav-item:hover { background: var(--surface); }
+  .nav-item.active { background: var(--surface); border-color: var(--hairline); }
+  .nav-item .n { font-weight: 650; font-size: .95rem; }
+  .nav-item .s { font-size: .74rem; color: var(--muted); margin-top: 1px; }
+  .nav-item .count {
+    margin-left: auto; flex: none;
+    font-size: .72rem; font-weight: 700; color: var(--ink-2);
+    background: var(--surface-3); border-radius: 999px; padding: 2px 8px;
+  }
+  .nav-item .glyph { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--ink-2); }
+  .ic { flex: none; }
+  button .ic { vertical-align: -2px; margin-right: 6px; }
+  .active-badge .ic { margin-right: 0; }
+  nav .nav-footer { margin-top: auto; padding-top: 12px; }
+  nav .nav-footer button { width: 100%; }
+
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .dot.connected  { background: var(--good); }
+  .dot.connecting { background: var(--warning); }
+  .dot.down       { background: var(--critical); }
+  .dot.disabled   { background: transparent; border: 1.5px solid var(--muted); }
+
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 26px 20px; gap: 14px; overflow: hidden; }
+
+  /* ---------- studios overview ---------- */
+  .page-head { display: flex; align-items: center; gap: 14px; flex: none; flex-wrap: wrap; }
+  .page-head h2 { margin: 0; font-size: 1.45rem; font-weight: 700; }
+  .page-head .hint { max-width: 46ch; }
+
+  .m-group {
+    background: var(--surface);
+    border: 1px solid var(--hairline-2);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .m-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .m-head .name { font-weight: 700; font-size: 1.02rem; }
+  .m-head .label { color: var(--muted); font-size: .82rem; }
+  .m-head .state { font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+  .m-head .state.down { color: var(--critical); }
+  .m-head .state.connecting { color: var(--warning); }
+  .m-head .actions { margin-left: auto; display: flex; gap: 6px; }
+  .m-err { color: var(--critical); font-size: .82rem; margin-top: 8px; overflow-wrap: anywhere; }
+
+  .studio-row {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline-2);
+    border-radius: 9px;
+    padding: 9px 12px;
+    margin-top: 8px;
+  }
+  .studio-row.is-active { border-color: color-mix(in srgb, var(--good) 55%, transparent); }
+  .studio-row .icon { flex: none; display: flex; color: var(--accent); }
+  .studio-row .t { font-weight: 650; font-size: .92rem; }
+  .studio-row .id { font-size: .72rem; color: var(--muted); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; overflow-wrap: anywhere; }
+  .studio-row .side { margin-left: auto; flex: none; display: flex; gap: 8px; align-items: center; }
+  .m-empty { color: var(--muted); font-size: .85rem; margin-top: 8px; }
+
+  .active-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: .72rem; font-weight: 700; letter-spacing: .05em;
+    color: var(--good);
+    border: 1px solid color-mix(in srgb, var(--good) 60%, transparent);
+    border-radius: 999px; padding: 3px 10px;
+    white-space: nowrap;
+  }
+
+  /* ---------- machine detail ---------- */
+  .detail-head { display: flex; align-items: center; gap: 14px; flex: none; flex-wrap: wrap; }
+  .detail-head h2 { margin: 0; font-size: 1.45rem; font-weight: 700; }
+  .detail-head .label { color: var(--muted); font-size: .9rem; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: .78rem; font-weight: 700; letter-spacing: .04em;
+    padding: 5px 12px; border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+    color: var(--ink-2);
+  }
+  .actions { margin-left: auto; display: flex; gap: 8px; }
+
+  .tiles { display: flex; gap: 12px; flex: none; flex-wrap: wrap; }
+  .tile {
+    background: var(--surface);
+    border: 1px solid var(--hairline-2);
+    border-radius: var(--radius);
+    padding: 11px 18px;
+    min-width: 122px;
+  }
+  .tile .k { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .tile .v { font-size: 1.2rem; font-weight: 650; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .tile.bad { border-color: color-mix(in srgb, var(--critical) 55%, transparent); }
+  .tile.bad .v { color: var(--critical); }
+
+  .tabs { display: flex; gap: 4px; flex: none; border-bottom: 1px solid var(--hairline-2); }
+  .tab {
+    background: none; border: none; border-radius: 8px 8px 0 0;
+    color: var(--muted); font-weight: 600; font-size: .9rem;
+    padding: 9px 16px; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--ink-2); background: var(--surface); }
+  .tab.active { color: var(--ink); border-bottom-color: var(--accent); }
+  .tab .err-chip {
+    display: inline-block; margin-left: 6px;
+    min-width: 8px; height: 8px; border-radius: 50%;
+    background: var(--critical);
+  }
+
+  .panel { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 14px; overflow: hidden; }
+  .panel.active { display: flex; }
+  .scroll { overflow-y: auto; min-height: 0; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-content: start; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--hairline-2);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .card .body { font-size: .9rem; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
+  .card .body.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .82rem; white-space: pre-wrap; }
+  .card.wide { grid-column: 1 / -1; }
+
+  .chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: .72rem; font-weight: 700;
+    background: var(--surface-3);
+    border: 1px solid var(--hairline);
+    color: var(--ink-2);
+    border-radius: 999px; padding: 2px 9px;
+  }
+
+  /* ---------- tools ---------- */
+  .toolbar { display: flex; gap: 10px; align-items: center; flex: none; flex-wrap: wrap; }
+  input[type="text"], input[type="search"] {
+    font: inherit; font-size: .9rem;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    padding: 8px 12px;
+    outline: none;
+    width: 260px;
+  }
+  input:focus { border-color: var(--accent); }
+  .tool-list { display: flex; flex-direction: column; gap: 2px; }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 8px; }
+  .tool-card {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline-2);
+    border-radius: 8px;
+    padding: 7px 11px;
+    min-width: 0;
+  }
+  .tool-card .name {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: .78rem;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tool-card .name.off { color: var(--muted); text-decoration: line-through; }
+  .tool-card .switch { margin-left: auto; }
+  .tool-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 12px; border-radius: 8px;
+  }
+  .tool-row:hover { background: var(--surface); }
+  .tool-row .name { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .85rem; }
+  .tool-row .name.off { color: var(--muted); text-decoration: line-through; }
+  .switch { margin-left: auto; position: relative; width: 36px; height: 20px; flex: none; cursor: pointer; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; position: absolute; z-index: 1; }
+  .switch .track {
+    position: absolute; inset: 0; border-radius: 999px;
+    background: var(--surface-3); border: 1px solid var(--hairline);
+    transition: background .12s;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 14px; height: 14px; border-radius: 50%;
+    background: var(--ink-2); transition: transform .12s, background .12s;
+  }
+  .switch input:checked + .track { background: var(--accent-down); border-color: transparent; }
+  .switch input:checked + .track::after { transform: translateX(16px); background: #fff; }
+
+  /* ---------- logs ---------- */
+  .log {
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: .8rem; line-height: 1.65;
+    background: var(--surface);
+    border: 1px solid var(--hairline-2);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  .log .t   { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .log .tag { font-weight: 700; }
+  .log .tag.tool    { color: var(--accent); }
+  .log .tag.err     { color: var(--critical); }
+  .log .tag.stderr  { color: var(--warning); }
+  .log .tag.backend { color: var(--ink-2); }
+  .log .tag.routing { color: var(--good); }
+  .log .dur { color: var(--muted); }
+  .log .row { display: block; border-radius: 4px; }
+  .log .row.is-err { background: color-mix(in srgb, var(--critical) 10%, transparent); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--ink-2); cursor: pointer; }
+  .check input { accent-color: var(--accent); }
+
+  /* ---------- settings / forms ---------- */
+  form label { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+  form label:first-child { margin-top: 0; }
+  textarea, form input[type="text"], form input[type="number"] {
+    width: 100%;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: .85rem;
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    padding: 9px 12px;
+    outline: none;
+    resize: vertical;
+  }
+  textarea:focus, form input:focus { border-color: var(--accent); }
+  .form-actions { display: flex; gap: 8px; margin-top: 16px; align-items: center; }
+  .form-option { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--ink-2); font-size: .86rem; }
+  .form-option input { accent-color: var(--accent); }
+  .inline-number { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .inline-number input { width: 90px !important; }
+  .hint { font-size: .8rem; color: var(--muted); }
+
+  dialog {
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    padding: 22px 24px;
+    width: min(520px, 92vw);
+    max-height: 88vh;
+    overflow-y: auto;
+  }
+  dialog::backdrop { background: rgba(0,0,0,0.55); }
+  dialog h2 { margin: 0 0 4px; font-size: 1.1rem; }
+
+  #toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(8px);
+    background: var(--surface-2); border: 1px solid var(--hairline);
+    color: var(--ink); font-size: .85rem; font-weight: 600;
+    border-radius: 999px; padding: 9px 18px;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+    z-index: 50; max-width: 80vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.error { border-color: var(--critical); }
+
+  .empty { color: var(--muted); font-size: .9rem; padding: 20px 4px; }
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="var(--surface-2)" stroke="rgba(255,255,255,0.12)"/><circle cx="16" cy="16" r="6.5" fill="none" stroke="var(--accent)" stroke-width="2.5"/><circle cx="16" cy="16" r="2.2" fill="var(--good)"/></svg>
+    <div>
+      <h1>Studio MCP Gateway</h1>
+      <div class="sub" id="health-sub">Loading…</div>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <div class="endpoint">
+    <span id="endpoint-url">http://127.0.0.1:4747/mcp</span>
+    <button id="copy-endpoint" class="ghost" title="Copy MCP endpoint">Copy</button>
+  </div>
+  <button id="restart-all">Restart all</button>
+</header>
+
+<div id="alerts"></div>
+
+<div class="app">
+  <nav>
+    <div class="nav-item" id="nav-studios">
+      <span class="glyph"></span>
+      <div><div class="n">Studios</div><div class="s">Overview &amp; quick actions</div></div>
+      <span class="count" id="nav-studio-count" hidden></span>
+    </div>
+    <div class="nav-item" id="nav-tools">
+      <span class="glyph"></span>
+      <div><div class="n">Tools</div><div class="s">Per-machine access</div></div>
+    </div>
+    <div class="nav-title">Machines</div>
+    <div id="backend-nav"></div>
+    <div class="nav-footer">
+      <button id="add-backend" class="primary">+ Add machine</button>
+    </div>
+  </nav>
+
+  <!-- ============ STUDIOS OVERVIEW ============ -->
+  <main id="studios-page">
+    <div class="page-head">
+      <h2>Studios</h2>
+      <span class="hint">Stateless routing: agents pass a <b style="color:var(--good)">target Studio ID</b> on every tool call.</span>
+      <div class="actions">
+        <span class="hint" id="studios-updated"></span>
+        <button id="studios-refresh" class="primary">Refresh</button>
+      </div>
+    </div>
+    <div class="scroll" id="studio-groups"></div>
+  </main>
+
+  <!-- ============ TOOLS (PER MACHINE) ============ -->
+  <main id="tools-page" hidden>
+    <div class="page-head">
+      <h2>Tools</h2>
+      <span class="hint">Per-machine access — a tool turned off here is refused when agent calls route to that machine.</span>
+      <div class="actions">
+        <input type="search" id="tool-filter" placeholder="Filter tools…">
+        <button id="tools-all">Enable all</button>
+      </div>
+    </div>
+    <div class="scroll" id="tool-groups"></div>
+  </main>
+
+  <!-- ============ MACHINE DETAIL ============ -->
+  <main id="detail" hidden>
+    <div class="detail-head">
+      <h2 id="d-name">–</h2>
+      <span class="label" id="d-label"></span>
+      <span class="badge"><span class="dot" id="d-dot"></span><span id="d-state">–</span></span>
+      <div class="actions">
+        <button id="d-restart" class="primary">Restart</button>
+        <button id="d-toggle">Disable</button>
+        <button id="d-delete" class="danger">Delete</button>
+      </div>
+    </div>
+
+    <div class="tiles">
+      <div class="tile"><div class="k">Process ID</div><div class="v" id="t-pid">–</div></div>
+      <div class="tile"><div class="k">Uptime</div><div class="v" id="t-uptime">–</div></div>
+      <div class="tile"><div class="k">Tools</div><div class="v" id="t-tools">–</div></div>
+      <div class="tile"><div class="k">Studios here</div><div class="v" id="t-studios">–</div></div>
+      <div class="tile" id="tile-errors"><div class="k">Recent errors</div><div class="v" id="t-errors">0</div></div>
+    </div>
+
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-panel="overview">Overview<span class="err-chip" id="ov-err" hidden></span></button>
+      <button class="tab" data-panel="logs">Logs</button>
+      <button class="tab" data-panel="settings">Settings</button>
+    </div>
+
+    <section class="panel active" id="panel-overview">
+      <div class="scroll cards" id="overview-cards"></div>
+    </section>
+
+    <section class="panel" id="panel-logs">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="logs-all"> All machines</label>
+        <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
+        <div class="spacer"></div>
+        <button id="logs-clear" class="ghost">Clear view</button>
+      </div>
+      <div class="scroll log" id="log-view"></div>
+    </section>
+
+    <section class="panel" id="panel-settings">
+      <div class="scroll">
+        <form id="settings-form" class="card wide" style="max-width:760px" onsubmit="return false;">
+          <label for="s-name">Machine name (routing prefix)</label>
+          <input type="text" id="s-name" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9-]+">
+          <p class="hint">Renaming changes future target IDs to the new prefix. Agents using an old target ID must refresh the Studio list.</p>
+          <label for="s-label">Display label (shown to agents, e.g. “MacBook (SSH)”)</label>
+          <input type="text" id="s-label" autocomplete="off" spellcheck="false">
+          <label for="s-command">Command</label>
+          <input type="text" id="s-command" autocomplete="off" spellcheck="false">
+          <label for="s-args">Arguments (one per line)</label>
+          <textarea id="s-args" rows="8" spellcheck="false"></textarea>
+          <label for="s-env">Environment (KEY=VALUE, one per line)</label>
+          <textarea id="s-env" rows="4" spellcheck="false"></textarea>
+          <div class="form-actions">
+            <button id="s-save" class="primary">Save &amp; restart MCP</button>
+            <button id="s-reset" class="ghost">Reset</button>
+            <span class="hint" id="s-dirty"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="add-dialog">
+  <h2>Add machine</h2>
+  <p class="hint">Runs an MCP server as a stdio child process, supervised and auto-reconnected by the gateway. Its studios join the shared studio list.</p>
+  <form id="add-form">
+    <label for="a-name">Name (short — used as the studio id prefix)</label>
+    <input type="text" id="a-name" placeholder="e.g. laptop (letters, numbers, hyphens)" autocomplete="off" spellcheck="false">
+    <label for="a-label">Display label</label>
+    <input type="text" id="a-label" placeholder="e.g. Gaming laptop (SSH)" autocomplete="off" spellcheck="false">
+    <label for="a-command">Command</label>
+    <input type="text" id="a-command" placeholder="C:\path\to\program.exe" autocomplete="off" spellcheck="false">
+    <label for="a-args">Arguments (one per line)</label>
+    <textarea id="a-args" rows="5" spellcheck="false"></textarea>
+    <label for="a-env">Environment (KEY=VALUE, one per line)</label>
+    <textarea id="a-env" rows="3" spellcheck="false"></textarea>
+    <div class="form-actions">
+      <button id="a-submit" class="primary" type="submit">Add machine</button>
+      <button id="a-cancel" class="ghost" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+/* ---------- inline SVG icons (Lucide-style, stroke = currentColor) ---------- */
+const ICONS = {
+  gamepad: '<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+};
+const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const state = {
+  status: null,
+  tools: [],
+  activity: [],
+  studios: null,
+  view: "studios",      // "studios" | "tools" | "machine"
+  selected: null,
+  settingsDirty: false,
+  navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "",
+};
+
+function toast(message, isError = false) {
+  const el = $("toast");
+  el.textContent = message;
+  el.classList.toggle("error", isError);
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+async function api(path, method = "GET", body = null) {
+  const opts = { method, signal: AbortSignal.timeout(40000) };
+  if (body !== null) { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  return data;
+}
+
+function parseEnvironment(text) {
+  const env = {};
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const i = line.indexOf("=");
+    if (i < 1) throw new Error(`Invalid environment line '${line}'. Use KEY=VALUE.`);
+    env[line.slice(0, i).trim()] = line.slice(i + 1);
+  }
+  return env;
+}
+
+function validateMachineName(name) {
+  if (!/^[A-Za-z0-9-]+$/.test(name)) throw new Error("Machine name must use only letters, numbers, or hyphens.");
+}
+
+const STATE_LABEL = { connected: "Connected", connecting: "Connecting", down: "Down", disabled: "Disabled" };
+
+function fmtUptime(ms) {
+  if (ms == null) return "–";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+const selectedBackend = () => state.status?.backends.find((b) => b.name === state.selected) || null;
+const studiosFor = (machine) => (state.studios?.studios || []).filter((s) => s.machine === machine);
+const errorCountFor = (machine) => state.activity.filter((a) => a.backend === machine && a.ok === false).length;
+
+/* ---------- header health + alerts ---------- */
+function renderHealth() {
+  const s = state.status;
+  if (!s) { $("health-sub").textContent = "Gateway unreachable"; return; }
+  const enabled = s.backends.filter((b) => b.enabled);
+  const up = enabled.filter((b) => b.state === "connected");
+  const studioCount = state.studios ? state.studios.studios.length : null;
+  const parts = [`<b>${up.length}/${enabled.length}</b> machines connected`];
+  if (studioCount != null) parts.push(`<b>${studioCount}</b> studio${studioCount === 1 ? "" : "s"} open`);
+  parts.push("Stateless per-call routing");
+  $("health-sub").innerHTML = parts.join(" &nbsp;·&nbsp; ");
+  const count = $("nav-studio-count");
+  count.hidden = studioCount == null;
+  if (studioCount != null) count.textContent = studioCount;
+}
+
+function renderAlerts() {
+  const alerts = [];
+  if (!state.status) {
+    alerts.push({ kind: "err", html: `<b>Gateway unreachable</b> — the dashboard cannot reach the API. The tray app should restart it shortly.` });
+  } else {
+    for (const b of state.status.backends) {
+      if (!b.enabled) continue;
+      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down — ${b.lastError || "no error recorded"}` });
+      else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is connecting…` });
+    }
+  }
+  const key = JSON.stringify(alerts);
+  if (key === state.alertKey) return;
+  state.alertKey = key;
+  const host = $("alerts");
+  host.innerHTML = "";
+  for (const a of alerts) {
+    const el = document.createElement("div");
+    el.className = "alert" + (a.kind === "warn" ? " warn" : "");
+    el.innerHTML = `<span class="msg">${a.html}</span>`;
+    if (a.backend && a.kind === "err") {
+      const btn = document.createElement("button");
+      btn.className = "small";
+      btn.textContent = "Restart";
+      btn.onclick = async () => { toast(`Restarting ${a.backend}…`); try { await api(`/api/backends/${a.backend}/restart`, "POST", {}); refreshStatus(); } catch (e) { toast(e.message, true); } };
+      el.appendChild(btn);
+    }
+    host.appendChild(el);
+  }
+}
+
+/* ---------- sidebar / view switching ---------- */
+function renderNav() {
+  const backends = state.status?.backends || [];
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, studiosFor(b.name).length]), state.selected, state.view]);
+  if (key === state.navKey) return;
+  state.navKey = key;
+  $("nav-studios").classList.toggle("active", state.view === "studios");
+  $("nav-tools").classList.toggle("active", state.view === "tools");
+  const nav = $("backend-nav");
+  nav.innerHTML = "";
+  for (const b of backends) {
+    const item = document.createElement("div");
+    item.className = "nav-item" + (state.view === "machine" && b.name === state.selected ? " active" : "");
+    item.innerHTML = `<span class="dot ${b.state}"></span><div><div class="n"></div><div class="s"></div></div>`;
+    item.querySelector(".n").textContent = b.name;
+    item.querySelector(".s").textContent = `${STATE_LABEL[b.state] || b.state}${b.label ? " · " + b.label : ""}`;
+    item.onclick = () => selectBackend(b.name);
+    nav.appendChild(item);
+  }
+  $("studios-page").hidden = state.view !== "studios";
+  $("tools-page").hidden = state.view !== "tools";
+  $("detail").hidden = state.view !== "machine" || !selectedBackend();
+}
+
+function showStudiosView() {
+  state.view = "studios";
+  state.navKey = state.groupsKey = "";
+  renderNav();
+  renderStudioGroups();
+}
+$("nav-studios").onclick = showStudiosView;
+
+function showToolsView() {
+  state.view = "tools";
+  state.navKey = state.toolsKey = "";
+  renderNav();
+  renderToolsPage();
+}
+$("nav-tools").onclick = showToolsView;
+
+function selectBackend(name, force = false) {
+  if (state.view === "machine" && state.selected === name && !force) return;
+  state.view = "machine";
+  state.selected = name;
+  state.navKey = state.logKey = "";
+  state.settingsDirty = false;
+  renderNav();
+  renderDetail();
+  populateSettings();
+  renderLogs();
+}
+
+/* ---------- studios overview page ---------- */
+function renderStudioGroups() {
+  if (state.view !== "studios") return;
+  const backends = state.status?.backends || [];
+  const data = state.studios;
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.lastError, b.pinnedStudioId]), data?.studios, data?.problems, state.status?.routing]);
+  if (key === state.groupsKey) return;
+  state.groupsKey = key;
+  if (data) $("studios-updated").textContent = `Updated ${new Date(data.at).toLocaleTimeString()}`;
+  const host = $("studio-groups");
+  host.innerHTML = "";
+  if (!backends.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
+  for (const b of backends) {
+    const group = document.createElement("div");
+    group.className = "m-group";
+    group.innerHTML = `
+      <div class="m-head">
+        <span class="dot ${b.state}"></span>
+        <span class="name"></span>
+        <span class="label"></span>
+        <span class="state ${b.state}"></span>
+        <div class="actions">
+          <button class="small act-restart">${icon("refresh", 12)}Restart</button>
+          <button class="small ghost act-detail">${icon("monitor", 12)}Details</button>
+        </div>
+      </div>`;
+    group.querySelector(".name").textContent = b.name;
+    group.querySelector(".label").textContent = b.label || "";
+    group.querySelector(".state").textContent = STATE_LABEL[b.state] || b.state;
+    group.querySelector(".act-detail").onclick = () => selectBackend(b.name);
+    group.querySelector(".act-restart").onclick = async () => {
+      toast(`Restarting ${b.name}…`);
+      try { await api(`/api/backends/${b.name}/restart`, "POST", {}); refreshStatus(); refreshStudios(); } catch (e) { toast(e.message, true); }
+    };
+    if (b.state === "down" && b.lastError) {
+      const err = document.createElement("div");
+      err.className = "m-err";
+      err.textContent = b.lastError;
+      group.appendChild(err);
+    }
+    const problems = (data?.problems || []).filter((p) => p.startsWith(`${b.name} `) || p.startsWith(`${b.name}:`));
+    for (const p of problems) {
+      const err = document.createElement("div");
+      err.className = "m-err";
+      err.textContent = p;
+      group.appendChild(err);
+    }
+    const studios = studiosFor(b.name);
+    if (b.state === "connected" && data && !studios.length && !problems.length) {
+      const none = document.createElement("div");
+      none.className = "m-empty";
+      none.textContent = "No studios open on this machine.";
+      group.appendChild(none);
+    }
+    for (const s of studios) {
+      const row = document.createElement("div");
+      row.className = "studio-row" + (s.backendPinned ? " is-active" : "");
+      row.innerHTML = `<span class="icon">${icon("gamepad", 17)}</span><div><div class="t"></div><div class="id"></div></div><div class="side"></div>`;
+      row.querySelector(".t").textContent = s.rawName;
+      const targetStudioId = s.targetStudioId || `${s.machine}:${s.rawId}`;
+      row.querySelector(".id").textContent = targetStudioId;
+      const side = row.querySelector(".side");
+      if (s.backendPinned) {
+        side.innerHTML = `<span class="active-badge">${icon("check", 12)} LAST PINNED</span>`;
+      }
+      const btn = document.createElement("button");
+      btn.className = "small";
+      btn.innerHTML = icon("copy", 12) + "Copy target ID";
+      btn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(targetStudioId);
+          toast(`Copied ${targetStudioId}`);
+        } catch (e) { toast(e.message, true); }
+      };
+      side.appendChild(btn);
+      group.appendChild(row);
+    }
+    host.appendChild(group);
+  }
+}
+
+/* ---------- machine detail ---------- */
+function renderDetail() {
+  const b = selectedBackend();
+  if (!b || state.view !== "machine") return;
+  $("d-name").textContent = b.name;
+  $("d-label").textContent = b.label || "";
+  $("d-state").textContent = STATE_LABEL[b.state] || b.state;
+  $("d-dot").className = `dot ${b.state}`;
+  $("d-toggle").textContent = b.enabled ? "Disable" : "Enable";
+  $("d-restart").disabled = !b.enabled;
+  $("t-pid").textContent = b.pid ?? "–";
+  $("t-uptime").textContent = fmtUptime(b.uptimeMs);
+  $("t-tools").textContent = b.toolCount;
+  $("t-studios").textContent = b.state === "connected" && state.studios ? studiosFor(b.name).length : "–";
+  const errs = errorCountFor(b.name);
+  $("t-errors").textContent = errs;
+  $("tile-errors").classList.toggle("bad", errs > 0);
+  $("ov-err").hidden = !b.lastError;
+
+  const host = document.createElement("div");
+  const mk = (title, body, mono = false, wide = false, errColor = false) => {
+    const card = document.createElement("div");
+    card.className = "card" + (wide ? " wide" : "");
+    card.innerHTML = `<h3></h3><div class="body${mono ? " mono" : ""}"></div>`;
+    card.querySelector("h3").textContent = title;
+    card.querySelector(".body").textContent = body;
+    if (errColor) card.querySelector(".body").style.color = "var(--critical)";
+    host.appendChild(card);
+  };
+  mk("Connection", `${STATE_LABEL[b.state] || b.state}${b.enabled ? "" : " (disabled — the gateway will not launch this backend)"}`);
+  mk("Last error", b.lastError || "None", false, false, !!b.lastError);
+  mk("Process", [b.command, ...(b.args || [])].join("\n"), true, true);
+  mk("Routing", `Stateless explicit routing is enabled. Every Studio-bound tool requires target_studio_id. This machine's most recently pinned target is ${b.pinnedStudioId || "none"}; it is diagnostic only and is never inherited by later calls.`, false, true);
+  const target = $("overview-cards");
+  if (target.innerHTML !== host.innerHTML) target.replaceChildren(...host.children);
+}
+
+/* ---------- tools (grouped per machine) ---------- */
+function renderToolsPage() {
+  if (state.view !== "tools") return;
+  const filter = $("tool-filter").value.toLowerCase();
+  const machines = state.tools?.machines || [];
+  const key = JSON.stringify([machines, filter]);
+  if (key === state.toolsKey) return;
+  state.toolsKey = key;
+  const host = $("tool-groups");
+  host.innerHTML = "";
+  if (!machines.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
+  for (const m of machines) {
+    const rows = m.tools.filter((t) => t.name.toLowerCase().includes(filter));
+    const group = document.createElement("div");
+    group.className = "m-group";
+    group.innerHTML = `
+      <div class="m-head">
+        <span class="dot ${m.state}"></span>
+        <span class="name"></span>
+        <span class="label"></span>
+        <span class="state"></span>
+      </div>
+      <div class="tool-grid" style="margin-top:10px"></div>`;
+    group.querySelector(".name").textContent = m.name;
+    group.querySelector(".label").textContent = m.label || "";
+    group.querySelector(".state").textContent = `${m.tools.filter((t) => t.enabled).length}/${m.tools.length} enabled`;
+    const list = group.querySelector(".tool-grid");
+    if (!rows.length) {
+      const none = document.createElement("div");
+      none.className = "m-empty";
+      none.textContent = filter ? "No tools match." : "No tools reported yet.";
+      list.appendChild(none);
+    }
+    for (const t of rows) {
+      const card = document.createElement("div");
+      card.className = "tool-card";
+      card.innerHTML = `<span class="name"></span><label class="switch" title="Allow this tool on this machine"><input type="checkbox"><span class="track"></span></label>`;
+      const nm = card.querySelector(".name");
+      nm.textContent = t.name;
+      nm.title = t.name;
+      nm.classList.toggle("off", !t.enabled);
+      const box = card.querySelector("input");
+      box.checked = t.enabled;
+      box.onchange = () => saveTool(m.name, t.name, box.checked);
+      list.appendChild(card);
+    }
+    host.appendChild(group);
+  }
+}
+
+async function saveTool(machine, tool, enabled) {
+  const target = state.tools.machines.find((m) => m.name === machine)?.tools.find((t) => t.name === tool);
+  if (target) target.enabled = enabled;
+  const disabled = [];
+  for (const m of state.tools.machines) for (const t of m.tools) if (!t.enabled) disabled.push(`${m.name}:${t.name}`);
+  try {
+    await api("/api/tools/enabled", "POST", { disabled });
+    state.toolsKey = "";
+    renderToolsPage();
+    toast(`${tool} ${enabled ? "enabled" : "disabled"} on ${machine}`);
+  } catch (e) { toast(e.message, true); refreshTools(); }
+}
+
+$("tools-all").onclick = async () => {
+  try {
+    await api("/api/tools/enabled", "POST", { disabled: [] });
+    await refreshTools();
+    toast("All tools enabled on all machines");
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------- studios data ---------- */
+async function refreshStudios(fromButton = false) {
+  try {
+    const data = await api("/api/studios");
+    state.studios = { ...data, at: Date.now() };
+    renderStudioGroups();
+    renderDetail();
+    renderNav();
+    renderHealth();
+    if (fromButton) toast("Studios refreshed");
+  } catch (e) { if (fromButton) toast(e.message, true); }
+}
+
+/* ---------- logs ---------- */
+const isErrEntry = (a) => a.ok === false || (a.type === "backend" && String(a.message || "").startsWith("down"));
+function renderLogs() {
+  const all = $("logs-all").checked;
+  const errsOnly = $("logs-errors").checked;
+  const rows = state.activity
+    .filter((a) => all || !a.backend || a.backend === state.selected)
+    .filter((a) => !errsOnly || isErrEntry(a));
+  const key = JSON.stringify([rows.length, rows[rows.length - 1]?.timestamp, all, errsOnly, state.selected]);
+  if (key === state.logKey) return;
+  state.logKey = key;
+  const view = $("log-view");
+  const stick = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
+  view.innerHTML = "";
+  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors — all clear." : "No activity yet."}</div>`; return; }
+  for (const a of rows) {
+    const line = document.createElement("span");
+    line.className = "row" + (isErrEntry(a) ? " is-err" : "");
+    const time = a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour12: false }) : "";
+    const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : a.type === "routing" ? "routing" : "backend";
+    const main = a.tool || a.message || a.error || "";
+    const extra = [a.backend && all ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `— ${a.error}` : ""].filter(Boolean).join(" ");
+    line.innerHTML = `<span class="t"></span>  <span class="tag ${cls}"></span> <span class="m"></span> <span class="dur"></span>`;
+    line.querySelector(".t").textContent = time;
+    line.querySelector(".tag").textContent = (a.type || "log").padEnd(7);
+    line.querySelector(".m").textContent = main;
+    line.querySelector(".dur").textContent = extra;
+    view.appendChild(line);
+  }
+  if (stick) view.scrollTop = view.scrollHeight;
+}
+$("logs-all").onchange = () => { state.logKey = ""; renderLogs(); };
+$("logs-errors").onchange = () => { state.logKey = ""; renderLogs(); };
+$("logs-clear").onclick = () => { state.activity = []; state.logKey = ""; renderLogs(); };
+
+/* ---------- settings ---------- */
+function populateSettings() {
+  const b = selectedBackend();
+  if (!b) return;
+  $("s-name").value = b.name;
+  $("s-label").value = b.label === b.name ? "" : (b.label || "");
+  $("s-command").value = b.command || "";
+  $("s-args").value = (b.args || []).join("\n");
+  $("s-env").value = Object.entries(b.env || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+  state.settingsDirty = false;
+  $("s-dirty").textContent = "";
+}
+for (const id of ["s-name", "s-label", "s-command", "s-args", "s-env"]) {
+  $(id).addEventListener("input", () => { state.settingsDirty = true; $("s-dirty").textContent = "Unsaved changes"; });
+}
+$("s-reset").onclick = () => populateSettings();
+$("s-save").onclick = async () => {
+  const b = selectedBackend();
+  if (!b) return;
+  try {
+    const name = $("s-name").value.trim();
+    validateMachineName(name);
+    const command = $("s-command").value.trim();
+    if (!command) throw new Error("Command is required.");
+    const result = await api(`/api/backends/${b.name}`, "PUT", {
+      name,
+      label: $("s-label").value.trim(),
+      command,
+      args: $("s-args").value.split("\n").map((l) => l.trim()).filter(Boolean),
+      env: parseEnvironment($("s-env").value),
+      enabled: b.enabled,
+    });
+    state.selected = result.backend.name;
+    state.settingsDirty = false;
+    $("s-dirty").textContent = "";
+    toast(name === b.name ? "Saved — backend restarting" : `Renamed '${b.name}' to '${name}'`);
+    await refreshStatus();
+    await refreshTools();
+    selectBackend(name, true);
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------- header / actions ---------- */
+$("copy-endpoint").onclick = async () => {
+  try { await navigator.clipboard.writeText($("endpoint-url").textContent); toast("Endpoint copied"); }
+  catch { toast("Copy failed — select the text manually", true); }
+};
+$("restart-all").onclick = async () => {
+  toast("Restarting all machines…");
+  try { await api("/api/backends/restart-all", "POST", {}); toast("All machines restarted"); refreshStatus(); refreshStudios(); }
+  catch (e) { toast(e.message, true); }
+};
+$("d-restart").onclick = async () => {
+  toast(`Restarting ${state.selected}…`);
+  try { const r = await api(`/api/backends/${state.selected}/restart`, "POST", {}); toast(r.ok ? "Machine connected" : "Restart started — still connecting", !r.ok); refreshStatus(); }
+  catch (e) { toast(e.message, true); }
+};
+$("d-toggle").onclick = async () => {
+  const b = selectedBackend();
+  if (!b) return;
+  try { await api(`/api/backends/${b.name}/enabled`, "POST", { enabled: !b.enabled }); toast(b.enabled ? "Machine disabled" : "Machine enabled"); refreshStatus(); }
+  catch (e) { toast(e.message, true); }
+};
+$("d-delete").onclick = async () => {
+  const b = selectedBackend();
+  if (!b || !confirm(`Delete machine '${b.name}'? Its process will be stopped and removed from the gateway.`)) return;
+  try {
+    await api(`/api/backends/${b.name}`, "DELETE");
+    state.selected = null;
+    await refreshStatus();
+    showStudiosView();
+    toast("Machine deleted");
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------- add dialog ---------- */
+$("add-backend").onclick = () => { $("add-form").reset(); $("add-dialog").showModal(); setTimeout(() => $("a-name").focus(), 0); };
+$("a-cancel").onclick = () => $("add-dialog").close();
+$("add-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = $("a-submit");
+  try {
+    const name = $("a-name").value.trim();
+    validateMachineName(name);
+    const command = $("a-command").value.trim();
+    if (!command) throw new Error("Command is required.");
+    submit.disabled = true;
+    submit.textContent = "Adding…";
+    await api("/api/backends", "POST", {
+      name,
+      label: $("a-label").value.trim(),
+      command,
+      args: $("a-args").value.split("\n").map((l) => l.trim()).filter(Boolean),
+      env: parseEnvironment($("a-env").value),
+      enabled: true,
+    });
+    $("add-dialog").close();
+    await refreshStatus();
+    selectBackend(name, true);
+    toast(`Machine '${name}' added`);
+  } catch (e) { toast(e.message, true); }
+  finally { submit.disabled = false; submit.textContent = "Add machine"; }
+});
+
+/* ---------- tabs ---------- */
+$("tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest(".tab");
+  if (!tab) return;
+  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab.dataset.panel}`));
+});
+$("tool-filter").addEventListener("input", renderToolsPage);
+$("studios-refresh").onclick = () => refreshStudios(true);
+
+/* ---------- polling ---------- */
+async function refreshStatus() {
+  try {
+    state.status = await api("/api/status");
+    $("endpoint-url").textContent = state.status.endpoint;
+    renderHealth();
+    renderAlerts();
+    renderNav();
+    renderStudioGroups();
+    renderDetail();
+    document.title = "Studio MCP Gateway";
+  } catch {
+    state.status = null;
+    renderHealth();
+    renderAlerts();
+    document.title = "⚠ Studio MCP Gateway (offline)";
+  }
+}
+async function refreshTools() {
+  try { state.tools = await api("/api/tools"); state.toolsKey = ""; renderToolsPage(); } catch {}
+}
+async function refreshActivity() {
+  try { state.activity = await api("/api/activity?limit=300"); renderLogs(); renderDetail(); } catch {}
+}
+
+(async function init() {
+  $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 17);
+  $("nav-tools").querySelector(".glyph").innerHTML = icon("wrench", 15);
+  $("studios-refresh").innerHTML = icon("refresh") + "Refresh";
+  $("restart-all").innerHTML = icon("refresh") + "Restart all";
+  $("copy-endpoint").innerHTML = icon("copy") + "Copy";
+  $("add-backend").innerHTML = icon("plus") + "Add machine";
+  $("d-restart").innerHTML = icon("refresh") + "Restart";
+  await refreshStatus();
+  renderNav();
+  refreshTools();
+  refreshActivity();
+  refreshStudios();
+  setInterval(refreshStatus, 3000);
+  setInterval(refreshActivity, 4000);
+  setInterval(refreshTools, 15000);
+  setInterval(refreshStudios, 20000);
+})();
+</script>
+</body>
+</html>

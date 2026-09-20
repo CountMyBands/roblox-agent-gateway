@@ -1,0 +1,9 @@
+node_modules/
+logs/
+cache/
+*.log
+
+
+# Packaged Electron builds
+dist/
+release/

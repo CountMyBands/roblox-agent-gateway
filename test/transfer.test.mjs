@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.dirname(TEST_DIR);
+
+const reservePort = () => new Promise((resolve, reject) => {
+  const socket = net.createServer();
+  socket.once("error", reject);
+  socket.listen(0, "127.0.0.1", () => {
+    const { port } = socket.address();
+    socket.close((error) => error ? reject(error) : resolve(port));
+  });
+});
+
+const waitForGateway = async (url, child) => {
+  let lastError;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (child.exitCode !== null) throw new Error(`gateway exited with code ${child.exitCode}`);
+    try {
+      const response = await fetch(`${url}/api/status`);
+      if (response.ok) {
+        const status = await response.json();
+        if (status.backends[0]?.state === "connected") return status;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw lastError || new Error("gateway did not become ready");
+};
+
+const jsonText = (result) => JSON.parse(result.content.find((item) => item.type === "text").text);
+
+// Test files run in parallel and reservePort() can hand two of them the same
+// free port, so verify the gateway we reached is really ours (unique label on
+// the main port, token accepted on the relay port) and retry otherwise.
+async function startGateway(mockEnv, attempt = 0) {
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-transfer-test-"));
+  const port = await reservePort();
+  const relayPort = await reservePort();
+  const label = `Test machine ${process.pid}-${Date.now()}-${attempt}`;
+  await writeFile(path.join(dataRoot, "config.json"), JSON.stringify({
+    port,
+    transfer: { port: relayPort, tailscale: false, token: "test-token" },
+    backends: [{
+      name: "test",
+      label,
+      command: process.execPath,
+      args: [path.join(TEST_DIR, "mock-studio-backend.mjs")],
+      env: { MOCK_STATELESS: "1", ...mockEnv },
+      enabled: true,
+    }],
+    disabledTools: [],
+  }, null, 2));
+  const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
+    cwd: ROOT,
+    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const status = await waitForGateway(baseUrl, child);
+  const relayPing = await fetch(`http://127.0.0.1:${relayPort}/transfer/ping`, { headers: { "x-transfer-token": "test-token" } }).then((r) => r.status).catch(() => 0);
+  if (status.backends[0]?.label !== label || relayPing !== 200) {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+    await rm(dataRoot, { recursive: true, force: true });
+    if (attempt >= 4) throw new Error(`could not start an isolated gateway (label match: ${status.backends[0]?.label === label}, relay ping: ${relayPing})`);
+    return startGateway(mockEnv, attempt + 1);
+  }
+  const client = new Client({ name: "transfer-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`)));
+  return {
+    dataRoot, port, relayPort, baseUrl, relayUrl: `http://127.0.0.1:${relayPort}`, status, client,
+    output: () => output,
+    async stop() {
+      await client.close().catch(() => {});
+      child.kill();
+      await new Promise((resolve) => child.once("exit", resolve));
+      await rm(dataRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+test("copy_instance/paste_instance relay opaque payloads over HTTP without exposing them", { timeout: 30_000 }, async () => {
+  const gw = await startGateway({});
+  const { client, baseUrl, relayUrl } = gw;
+  try {
+    assert.equal(gw.status.transfer.localUrl, relayUrl);
+    assert.equal(gw.status.transfer.tailscale, "disabled");
+    assert.equal(gw.status.transfer.machines[0].remote, false);
+    assert.equal(gw.status.transfer.machines[0].transferUrl, relayUrl);
+
+    // Token guard on both listeners.
+    for (const origin of [baseUrl, relayUrl]) {
+      assert.equal((await fetch(`${origin}/transfer/ping`)).status, 401);
+      assert.equal((await fetch(`${origin}/transfer/ping`, { headers: { "x-transfer-token": "test-token" } })).status, 200);
+    }
+    assert.equal((await fetch(`${relayUrl}/mcp`, { method: "POST" })).status, 404, "relay listener must not expose the MCP endpoint");
+
+    // Raw HTTP round trip with binary bytes.
+    const payload = Buffer.from(Array.from({ length: 4096 }, (_, i) => (i * 7 + 3) & 0xff));
+    const posted = await fetch(`${relayUrl}/transfer?name=raw&source=unit`, { method: "POST", headers: { "x-transfer-token": "test-token", "content-type": "application/octet-stream" }, body: payload });
+    assert.equal(posted.status, 201);
+    const meta = await posted.json();
+    assert.match(meta.key, /^[a-f0-9]{16}$/);
+    assert.equal(meta.bytes, payload.length);
+    const fetched = await fetch(`${baseUrl}/transfer/${meta.key}`, { headers: { "x-transfer-token": "test-token" } });
+    assert.equal(fetched.status, 200);
+    assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), payload);
+    assert.equal((await fetch(`${baseUrl}/transfer/${meta.key}`, { method: "DELETE", headers: { "x-transfer-token": "test-token" } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/transfer/${meta.key}`, { headers: { "x-transfer-token": "test-token" } })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/transfer/../config.json`, { headers: { "x-transfer-token": "test-token" } })).status, 404);
+
+    const tools = (await client.listTools()).tools;
+    assert.ok(tools.some((tool) => tool.name === "copy_instance"));
+    assert.ok(tools.some((tool) => tool.name === "paste_instance"));
+
+    // Preflight on both sides.
+    const sourceCheck = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", check_only: true } }));
+    assert.equal(sourceCheck.ok, true, JSON.stringify(sourceCheck));
+    assert.equal(sourceCheck.mode, "http");
+    assert.equal(sourceCheck.check.httpEnabled, false);
+    assert.equal(sourceCheck.check.canToggleHttp, true);
+    assert.equal(sourceCheck.check.gatewayReachable, true);
+    assert.match(sourceCheck.check.modeReason, /HttpService works/);
+    const destinationCheck = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } }));
+    assert.equal(destinationCheck.ok, true, JSON.stringify(destinationCheck));
+    assert.deepEqual(destinationCheck.pending, []);
+
+    // Copy -> paste (latest, no key).
+    const copied = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.House", "game.ReplicatedStorage.Sword"] } }));
+    assert.equal(copied.ok, true, JSON.stringify(copied));
+    assert.equal(copied.stage, "copied");
+    assert.equal(copied.mode, "http");
+    assert.match(copied.key, /^[a-f0-9]{16}$/);
+    assert.equal(copied.count, 2);
+    assert.equal(JSON.stringify(copied).includes("RBXM-PAYLOAD"), false, "payload bytes must never appear in a tool result");
+    const gatewayStatus = jsonText(await client.callTool({ name: "gateway_status", arguments: {} }));
+    assert.equal(gatewayStatus.transfer.pending, 1);
+    const pasted = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", destination_parent: "game.ServerStorage" } }));
+    assert.equal(pasted.ok, true, JSON.stringify(pasted));
+    assert.equal(pasted.key, copied.key);
+    assert.equal(pasted.bytes, copied.bytes);
+    assert.equal(pasted.parent, "ServerStorage");
+    assert.equal(pasted.deletedFromGateway, true);
+    assert.equal(JSON.stringify(pasted).includes("RBXM-PAYLOAD"), false);
+    assert.equal((await fetch(`${baseUrl}/api/status`).then((r) => r.json())).transfer.pending.length, 0);
+
+    // Copy with label -> paste with keep -> paste again by key -> discard.
+    const staged = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.Tree"], label: "tree" } }));
+    assert.equal(staged.ok, true, JSON.stringify(staged));
+    const pendingList = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } })).pending;
+    assert.equal(pendingList.length, 1);
+    assert.equal(pendingList[0].key, staged.key);
+    assert.equal(pendingList[0].name, "tree");
+    assert.equal(JSON.stringify(pendingList).includes("RBXM-PAYLOAD"), false);
+    const kept = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", key: staged.key, keep: true } }));
+    assert.equal(kept.ok, true, JSON.stringify(kept));
+    assert.equal(kept.kept, true);
+    assert.equal(kept.deletedFromGateway, false);
+    const again = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", key: staged.key } }));
+    assert.equal(again.ok, true, JSON.stringify(again));
+    assert.equal(again.deletedFromGateway, true);
+    const missing = await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", key: staged.key } });
+    assert.equal(missing.isError, true);
+    const empty = await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta" } });
+    assert.equal(empty.isError, true);
+    const discardTarget = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.Rock"] } }));
+    const discarded = jsonText(await client.callTool({ name: "paste_instance", arguments: { discard: true, key: discardTarget.key } }));
+    assert.equal(discarded.deleted, true);
+
+    // Validation.
+    assert.equal((await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha" } })).isError, true);
+    assert.equal((await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "nope:alpha", instance_paths: ["game.Workspace.X"] } })).isError, true);
+    assert.equal((await client.callTool({ name: "paste_instance", arguments: {} })).isError, true);
+
+    // Config persisted the relay settings and the token survives.
+    const config = JSON.parse(await readFile(path.join(gw.dataRoot, "config.json"), "utf8"));
+    assert.equal(config.transfer.token, "test-token");
+    assert.equal(config.transfer.port, gw.relayPort);
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+  }
+});
+
+test("falls back to base64 chunks through execute_luau when a Studio has no Network capability", { timeout: 30_000 }, async () => {
+  // 300 KB of payload forces several 90k-character copy chunks and two 200k
+  // paste chunks, so the reassembly paths are really exercised.
+  const gw = await startGateway({ MOCK_NO_NETWORK: "1", MOCK_PAYLOAD_BYTES: String(300 * 1024) });
+  const { client } = gw;
+  try {
+    const sourceCheck = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", check_only: true } }));
+    assert.equal(sourceCheck.ok, true, JSON.stringify(sourceCheck));
+    assert.equal(sourceCheck.mode, "inline");
+    assert.equal(sourceCheck.check.networkCapability, false);
+    assert.match(sourceCheck.check.modeReason, /no Network capability/);
+
+    const copied = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.BigModel"], label: "big" } }));
+    assert.equal(copied.ok, true, JSON.stringify(copied));
+    assert.equal(copied.mode, "inline");
+    assert.ok(copied.bytes > 300 * 1024);
+    assert.equal(JSON.stringify(copied).includes("RBXM-PAYLOAD"), false);
+    assert.equal(JSON.stringify(copied).length < 4000, true, "inline copy result must stay small");
+
+    // The relay copy is byte-identical to what the source "serialized" (the
+    // mock builds a deterministic payload from the paths and byte count).
+    const stored = await readFile(path.join(gw.dataRoot, "transfers", `${copied.key}.rbxm`));
+    assert.equal(stored.length, copied.bytes);
+    const expected = Buffer.concat([Buffer.from("RBXM-PAYLOAD:game.Workspace.BigModel:", "latin1"), Buffer.from(Array.from({ length: 300 * 1024 }, (_, i) => (i * 13 + 7) & 0xff))]);
+    assert.equal(createHash("sha256").update(stored).digest("hex"), createHash("sha256").update(expected).digest("hex"));
+
+    const pasted = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", key: copied.key, destination_parent: "game.ReplicatedStorage" } }));
+    assert.equal(pasted.ok, true, JSON.stringify(pasted));
+    assert.equal(pasted.mode, "inline");
+    assert.equal(pasted.bytes, copied.bytes);
+    assert.equal(pasted.parent, "ReplicatedStorage");
+    assert.deepEqual(pasted.instances, ["game.Workspace.BigModel"]);
+    assert.equal(pasted.deletedFromGateway, true);
+    assert.equal(JSON.stringify(pasted).includes("RBXM-PAYLOAD"), false);
+    assert.equal(pasted.check.mode, "inline");
+    assert.equal((await fetch(`${gw.baseUrl}/api/status`).then((r) => r.json())).transfer.pending.length, 0);
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+  }
+});
