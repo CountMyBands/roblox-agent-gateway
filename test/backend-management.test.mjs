@@ -43,6 +43,7 @@ test("adds machines and safely renames their configuration, cache, and tool rule
   const mockArgs = [path.join(TEST_DIR, "mock-studio-backend.mjs")];
   await writeFile(path.join(dataRoot, "config.json"), JSON.stringify({
     port,
+    transfer: { tailscale: false }, // a test gateway must never publish to the real tailnet
     backends: [{
       name: "personal",
       label: "Personal device",
@@ -55,7 +56,7 @@ test("adds machines and safely renames their configuration, cache, and tool rule
 
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot },
+    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });

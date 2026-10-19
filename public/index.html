@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Studio MCP Gateway</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a1a19'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%230ca30c'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/assets.css">
 <style>
   :root {
     color-scheme: dark;
@@ -136,7 +137,6 @@
   .nav-item .glyph { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--ink-2); }
   .ic { flex: none; }
   button .ic { vertical-align: -2px; margin-right: 6px; }
-  .active-badge .ic { margin-right: 0; }
   nav .nav-footer { margin-top: auto; padding-top: 12px; }
   nav .nav-footer button { width: 100%; }
 
@@ -170,28 +170,24 @@
   .m-err { color: var(--critical); font-size: .82rem; margin-top: 8px; overflow-wrap: anywhere; }
 
   .studio-row {
-    display: flex; align-items: center; gap: 12px;
+    display: flex; align-items: flex-start; gap: 12px;
     background: var(--surface-2);
     border: 1px solid var(--hairline-2);
     border-radius: 9px;
-    padding: 9px 12px;
+    padding: 10px 12px;
     margin-top: 8px;
   }
-  .studio-row.is-active { border-color: color-mix(in srgb, var(--good) 55%, transparent); }
-  .studio-row .icon { flex: none; display: flex; color: var(--accent); }
-  .studio-row .t { font-weight: 650; font-size: .92rem; }
-  .studio-row .id { font-size: .72rem; color: var(--muted); font-family: ui-monospace, Consolas, monospace; margin-top: 2px; overflow-wrap: anywhere; }
-  .studio-row .side { margin-left: auto; flex: none; display: flex; gap: 8px; align-items: center; }
+  .studio-row .icon { flex: none; display: flex; color: var(--accent); margin-top: 2px; }
+  .studio-row .main { min-width: 0; flex: 1; }
+  .studio-row .t { font-weight: 650; font-size: .95rem; }
+  .studio-row .sfacts { margin-top: 5px; font-size: .78rem; color: var(--ink-2); line-height: 1.55; }
+  .studio-row .sfacts .k { color: var(--muted); }
+  .studio-row .sfacts.muted { color: var(--muted); }
+  .studio-row .sfacts .warn { color: var(--warning); font-weight: 600; }
+  .studio-row .side { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .studio-row .id { font-size: .74rem; color: var(--muted); font-family: ui-monospace, Consolas, monospace; text-align: right; }
   .m-empty { color: var(--muted); font-size: .85rem; margin-top: 8px; }
 
-  .active-badge {
-    display: inline-flex; align-items: center; gap: 6px;
-    font-size: .72rem; font-weight: 700; letter-spacing: .05em;
-    color: var(--good);
-    border: 1px solid color-mix(in srgb, var(--good) 60%, transparent);
-    border-radius: 999px; padding: 3px 10px;
-    white-space: nowrap;
-  }
 
   /* ---------- machine detail ---------- */
   .detail-head { display: flex; align-items: center; gap: 14px; flex: none; flex-wrap: wrap; }
@@ -251,6 +247,19 @@
   .card .body.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .82rem; white-space: pre-wrap; }
   .card.wide { grid-column: 1 / -1; }
 
+  /* A machine whose Studios cannot reach the transfer relay. */
+  .relay-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: .7rem; font-weight: 700; letter-spacing: .02em;
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    border-radius: 999px; padding: 2px 9px;
+    cursor: pointer; white-space: nowrap;
+  }
+  .relay-pill:hover { background: color-mix(in srgb, var(--warning) 20%, var(--surface)); }
+  .relay-pill.small { font-size: .64rem; padding: 1px 7px; margin-top: 3px; }
+  .relay-pill.checking { opacity: .6; cursor: progress; }
   .chip {
     display: inline-flex; align-items: center; gap: 5px;
     font-size: .72rem; font-weight: 700;
@@ -328,7 +337,6 @@
   .log .tag.err     { color: var(--critical); }
   .log .tag.stderr  { color: var(--warning); }
   .log .tag.backend { color: var(--ink-2); }
-  .log .tag.routing { color: var(--good); }
   .log .dur { color: var(--muted); }
   .log .row { display: block; border-radius: 4px; }
   .log .row.is-err { background: color-mix(in srgb, var(--critical) 10%, transparent); }
@@ -382,6 +390,52 @@
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.error { border-color: var(--critical); }
 
+  /* ---------- history ---------- */
+  select {
+    font: inherit; font-size: .85rem; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: 8px; padding: 7px 10px; outline: none;
+  }
+  .h-day { font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); padding: 14px 4px 6px; }
+  .h-day:first-child { padding-top: 0; }
+  .h-row {
+    display: grid; grid-template-columns: 64px 1fr auto; gap: 4px 14px;
+    background: var(--surface); border: 1px solid var(--hairline-2);
+    border-left: 3px solid var(--hairline); border-radius: 9px;
+    padding: 10px 14px; margin-bottom: 6px; cursor: pointer;
+  }
+  .h-row:hover { border-color: var(--hairline); }
+  .h-row.ok { border-left-color: var(--good); }
+  .h-row.error { border-left-color: var(--critical); }
+  .h-row.running { border-left-color: var(--warning); }
+  .h-row.read { opacity: .72; }
+  .h-time { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .h-main { min-width: 0; }
+  .h-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+  .h-action { font-weight: 650; font-size: .93rem; }
+  .h-tool { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .74rem; color: var(--muted); }
+  .h-intent { margin-top: 4px; font-size: .88rem; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+  .h-intent.none { color: var(--muted); font-style: italic; }
+  .h-where { margin-top: 6px; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: .76rem; color: var(--muted); }
+  .h-where span { display: inline-flex; align-items: center; gap: 5px; }
+  .h-where b { color: var(--ink-2); font-weight: 600; }
+  .h-where .id { font-family: ui-monospace, Consolas, monospace; }
+  .h-side { text-align: right; font-size: .76rem; color: var(--muted); white-space: nowrap; padding-top: 2px; }
+  .h-side .st { font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: .68rem; }
+  .h-row.ok .h-side .st { color: var(--good); }
+  .h-row.error .h-side .st { color: var(--critical); }
+  .h-row.running .h-side .st { color: var(--warning); }
+  .h-detail { grid-column: 2 / -1; margin-top: 8px; display: none; }
+  .h-row.open .h-detail { display: block; }
+  .h-detail .k { font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 8px 0 4px; }
+  .h-detail pre {
+    margin: 0; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .76rem;
+    background: var(--surface-2); border: 1px solid var(--hairline-2); border-radius: 7px;
+    padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
+    max-height: 260px; overflow-y: auto;
+  }
+  .h-detail pre.err { color: var(--critical); }
+
   .empty { color: var(--muted); font-size: .9rem; padding: 20px 4px; }
   ::-webkit-scrollbar { width: 10px; }
   ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 5px; }
@@ -419,6 +473,16 @@
       <span class="glyph"></span>
       <div><div class="n">Tools</div><div class="s">Per-machine access</div></div>
     </div>
+    <div class="nav-item" id="nav-assets">
+      <span class="glyph"></span>
+      <div><div class="n">Assets</div><div class="s">Uploads awaiting approval</div></div>
+      <span class="count" id="nav-assets-count" hidden></span>
+    </div>
+    <div class="nav-item" id="nav-history">
+      <span class="glyph"></span>
+      <div><div class="n">History</div><div class="s">What agents did &amp; why</div></div>
+      <span class="count" id="nav-history-count" hidden></span>
+    </div>
     <div class="nav-title">Machines</div>
     <div id="backend-nav"></div>
     <div class="nav-footer">
@@ -450,6 +514,52 @@
       </div>
     </div>
     <div class="scroll" id="tool-groups"></div>
+  </main>
+
+  <!-- ============ ASSETS ============ -->
+  <main id="assets-page" hidden>
+    <div class="page-head">
+      <h2>Assets</h2>
+      <span class="hint" id="assets-hint"></span>
+      <div class="actions">
+        <select id="assets-sort" title="Sort requests">
+          <option value="newest">Newest first</option>
+          <option value="type">By type</option>
+          <option value="game">By game</option>
+        </select>
+        <div class="account-switch" id="account-switch" title="The account that signs uploads">
+          <img class="avatar" id="account-avatar" alt="">
+          <div>
+            <div class="who">Uploading as</div>
+            <div class="name" id="account-name">No account</div>
+          </div>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--muted)"><path d="m6 9 6 6 6-6"/></svg>
+        </div>
+      </div>
+    </div>
+    <div class="tabs" id="assets-tabs">
+      <button class="tab active" data-sub="requests">Requests<span class="count" id="assets-count-requests">0</span></button>
+      <button class="tab" data-sub="history">History<span class="count" id="assets-count-history">0</span></button>
+      <button class="tab" data-sub="accounts">Accounts<span class="count" id="assets-count-accounts">0</span></button>
+      <button class="tab" data-sub="settings">Settings</button>
+    </div>
+    <div id="assets-lockbar" class="lockbar" hidden></div>
+    <div class="scroll" id="assets-content"></div>
+  </main>
+
+  <!-- ============ HISTORY ============ -->
+  <main id="history-page" hidden>
+    <div class="page-head">
+      <h2>History</h2>
+      <span class="hint">Every tool call agents made through the gateway, with the reason they gave, the device it ran on and the place it touched.</span>
+      <div class="actions">
+        <select id="history-machine" title="Device"><option value="">All devices</option></select>
+        <input type="search" id="history-filter" placeholder="Search tool, reason, place…">
+        <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
+        <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
+      </div>
+    </div>
+    <div class="scroll" id="history-list"></div>
   </main>
 
   <!-- ============ MACHINE DETAIL ============ -->
@@ -539,8 +649,11 @@
   </form>
 </dialog>
 
+<div id="assets-detail" class="modal" hidden></div>
+<div class="menu" id="account-menu" hidden></div>
 <div id="toast"></div>
 
+<script src="/assets.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 
@@ -554,6 +667,8 @@ const ICONS = {
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
 };
 const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const state = {
@@ -561,14 +676,16 @@ const state = {
   tools: [],
   activity: [],
   studios: null,
-  view: "studios",      // "studios" | "tools" | "machine"
+  history: { entries: [], running: 0 },
+  view: "studios",      // "studios" | "tools" | "assets" | "history" | "machine"
   selected: null,
   settingsDirty: false,
-  navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "",
+  navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "", historyKey: "",
 };
 
 function toast(message, isError = false) {
   const el = $("toast");
+  window.toast = toast;
   el.textContent = message;
   el.classList.toggle("error", isError);
   el.classList.add("show");
@@ -624,7 +741,6 @@ function renderHealth() {
   const studioCount = state.studios ? state.studios.studios.length : null;
   const parts = [`<b>${up.length}/${enabled.length}</b> machines connected`];
   if (studioCount != null) parts.push(`<b>${studioCount}</b> studio${studioCount === 1 ? "" : "s"} open`);
-  parts.push("Stateless per-call routing");
   $("health-sub").innerHTML = parts.join(" &nbsp;·&nbsp; ");
   const count = $("nav-studio-count");
   count.hidden = studioCount == null;
@@ -665,11 +781,13 @@ function renderAlerts() {
 /* ---------- sidebar / view switching ---------- */
 function renderNav() {
   const backends = state.status?.backends || [];
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, studiosFor(b.name).length]), state.selected, state.view]);
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, studiosFor(b.name).length, b.relay?.mode, b.relay?.checking]), state.selected, state.view]);
   if (key === state.navKey) return;
   state.navKey = key;
   $("nav-studios").classList.toggle("active", state.view === "studios");
   $("nav-tools").classList.toggle("active", state.view === "tools");
+  $("nav-assets").classList.toggle("active", state.view === "assets");
+  $("nav-history").classList.toggle("active", state.view === "history");
   const nav = $("backend-nav");
   nav.innerHTML = "";
   for (const b of backends) {
@@ -678,11 +796,16 @@ function renderNav() {
     item.innerHTML = `<span class="dot ${b.state}"></span><div><div class="n"></div><div class="s"></div></div>`;
     item.querySelector(".n").textContent = b.name;
     item.querySelector(".s").textContent = `${STATE_LABEL[b.state] || b.state}${b.label ? " · " + b.label : ""}`;
+    const pill = relayPill(b, true);
+    if (pill) item.querySelector(".s").after(pill);
     item.onclick = () => selectBackend(b.name);
     nav.appendChild(item);
   }
   $("studios-page").hidden = state.view !== "studios";
   $("tools-page").hidden = state.view !== "tools";
+  $("assets-page").hidden = state.view !== "assets";
+  $("history-page").hidden = state.view !== "history";
+  window.Assets?.setVisible(state.view === "assets");
   $("detail").hidden = state.view !== "machine" || !selectedBackend();
 }
 
@@ -702,6 +825,28 @@ function showToolsView() {
 }
 $("nav-tools").onclick = showToolsView;
 
+function showAssetsView() {
+  state.view = "assets";
+  state.navKey = "";
+  renderNav();
+}
+$("nav-assets").onclick = showAssetsView;
+window.addEventListener("assets-pending", (event) => {
+  const count = $("nav-assets-count");
+  count.hidden = !event.detail;
+  count.textContent = event.detail;
+  count.classList.toggle("hot", event.detail > 0);
+});
+
+function showHistoryView() {
+  state.view = "history";
+  state.navKey = state.historyKey = "";
+  renderNav();
+  renderHistory();
+  refreshHistory();
+}
+$("nav-history").onclick = showHistoryView;
+
 function selectBackend(name, force = false) {
   if (state.view === "machine" && state.selected === name && !force) return;
   state.view = "machine";
@@ -714,12 +859,39 @@ function selectBackend(name, force = false) {
   renderLogs();
 }
 
+/* ---------- relay reachability pill ---------- */
+// Shown only on a machine whose Studios could not reach the transfer relay at
+// the last check: copy_instance / paste_instance there fall back to the slower
+// inline mode. Clicking it re-checks now.
+function relayPill(b, small = false) {
+  if (b.relay?.mode !== "inline") return null;
+  const pill = document.createElement("span");
+  pill.className = "relay-pill" + (small ? " small" : "") + (b.relay.checking ? " checking" : "");
+  pill.textContent = small ? "Relay unreachable" : "Relay unreachable · slow copies";
+  const when = b.relay.checkedAt ? new Date(b.relay.checkedAt).toLocaleTimeString() : "?";
+  pill.title = `${b.relay.reason || "This machine's Studios could not reach the transfer relay."}
+
+Checked ${when} from ${b.relay.target || "a Studio"}. Click to check again.`;
+  pill.onclick = async (event) => {
+    event.stopPropagation();
+    pill.classList.add("checking");
+    pill.textContent = "Checking…";
+    try {
+      const result = await api(`/api/backends/${encodeURIComponent(b.name)}/relay-check`, "POST", {});
+      toast(result.relay?.mode === "http" ? `${b.name} reaches the relay now` : `${b.name} still cannot reach the relay`, result.relay?.mode !== "http");
+    } catch (e) { toast(e.message, true); }
+    state.navKey = state.groupsKey = "";
+    refreshStatus();
+  };
+  return pill;
+}
+
 /* ---------- studios overview page ---------- */
 function renderStudioGroups() {
   if (state.view !== "studios") return;
   const backends = state.status?.backends || [];
   const data = state.studios;
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.lastError, b.pinnedStudioId]), data?.studios, data?.problems, state.status?.routing]);
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking]), data?.studios, data?.problems]);
   if (key === state.groupsKey) return;
   state.groupsKey = key;
   if (data) $("studios-updated").textContent = `Updated ${new Date(data.at).toLocaleTimeString()}`;
@@ -743,6 +915,8 @@ function renderStudioGroups() {
     group.querySelector(".name").textContent = b.name;
     group.querySelector(".label").textContent = b.label || "";
     group.querySelector(".state").textContent = STATE_LABEL[b.state] || b.state;
+    const pill = relayPill(b);
+    if (pill) group.querySelector(".state").after(pill);
     group.querySelector(".act-detail").onclick = () => selectBackend(b.name);
     group.querySelector(".act-restart").onclick = async () => {
       toast(`Restarting ${b.name}…`);
@@ -770,18 +944,46 @@ function renderStudioGroups() {
     }
     for (const s of studios) {
       const row = document.createElement("div");
-      row.className = "studio-row" + (s.backendPinned ? " is-active" : "");
-      row.innerHTML = `<span class="icon">${icon("gamepad", 17)}</span><div><div class="t"></div><div class="id"></div></div><div class="side"></div>`;
-      row.querySelector(".t").textContent = s.rawName;
-      const targetStudioId = s.targetStudioId || `${s.machine}:${s.rawId}`;
+      row.className = "studio-row";
+      row.innerHTML = `<span class="icon">${icon("gamepad", 17)}</span><div class="main"><div class="t"></div><div class="sfacts"></div></div><div class="side"><div class="id"></div></div>`;
+      // Studio names carry their own "(placeId: N)" suffix; the id is listed below.
+      row.querySelector(".t").textContent = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
+      const targetStudioId = s.target_studio_id;
       row.querySelector(".id").textContent = targetStudioId;
-      const side = row.querySelector(".side");
-      if (s.backendPinned) {
-        side.innerHTML = `<span class="active-badge">${icon("check", 12)} LAST PINNED</span>`;
+      const facts = row.querySelector(".sfacts");
+      if (s.place) {
+        // Creator on its own line; universe and place side by side below it.
+        const line = (pairs) => {
+          const el = document.createElement("div");
+          el.innerHTML = pairs.map(() => `<span class="pair"><span class="k"></span> - <span class="v"></span></span>`).join('<span class="k"> · </span>');
+          el.querySelectorAll(".pair").forEach((pair, index) => {
+            pair.querySelector(".k").textContent = pairs[index][0];
+            pair.querySelector(".v").textContent = pairs[index][1];
+          });
+          facts.appendChild(el);
+        };
+        line([["Creator", `${s.place.creatorType === "Group" ? "group" : "user"} ${s.place.creatorId}`]]);
+        line([["Universe", s.place.universeId], ["PlaceId", s.place.placeId]]);
+      } else if (s.placeProblem) {
+        facts.className = "sfacts muted";
+        facts.textContent = /not published/i.test(s.placeProblem) ? "Unpublished place" : "Place unavailable";
+        facts.title = s.placeProblem;
+      } else if (s.state !== "unresponsive") {
+        facts.textContent = "Reading the place…";
       }
+      if (s.state === "unresponsive") {
+        // Connected but not answering: calls to it fail fast until it does.
+        const warn = document.createElement("div");
+        warn.className = "warn";
+        const time = (iso) => new Date(iso).toLocaleTimeString();
+        warn.textContent = `Not responding since ${time(s.since)}${s.quarantinedUntil ? ` · re-check ${time(s.quarantinedUntil)}` : ""}${s.placeStale ? " · place is last known" : ""}`;
+        warn.title = s.lastError || "";
+        facts.prepend(warn);
+      }
+      const side = row.querySelector(".side");
       const btn = document.createElement("button");
       btn.className = "small";
-      btn.innerHTML = icon("copy", 12) + "Copy target ID";
+      btn.innerHTML = icon("copy", 12) + "Copy";
       btn.onclick = async () => {
         try {
           await navigator.clipboard.writeText(targetStudioId);
@@ -827,7 +1029,6 @@ function renderDetail() {
   mk("Connection", `${STATE_LABEL[b.state] || b.state}${b.enabled ? "" : " (disabled — the gateway will not launch this backend)"}`);
   mk("Last error", b.lastError || "None", false, false, !!b.lastError);
   mk("Process", [b.command, ...(b.args || [])].join("\n"), true, true);
-  mk("Routing", `Stateless explicit routing is enabled. Every Studio-bound tool requires target_studio_id. This machine's most recently pinned target is ${b.pinnedStudioId || "none"}; it is diagnostic only and is never inherited by later calls.`, false, true);
   const target = $("overview-cards");
   if (target.innerHTML !== host.innerHTML) target.replaceChildren(...host.children);
 }
@@ -908,12 +1109,183 @@ async function refreshStudios(fromButton = false) {
   try {
     const data = await api("/api/studios");
     state.studios = { ...data, at: Date.now() };
+    // A Studio whose place is still being read gets re-polled right away
+    // instead of waiting for the regular 20-second refresh.
+    clearTimeout(state.placeRetry);
+    if (data.studios.some((s) => !s.place && !s.placeProblem)) state.placeRetry = setTimeout(() => refreshStudios(), 2000);
     renderStudioGroups();
     renderDetail();
     renderNav();
     renderHealth();
     if (fromButton) toast("Studios refreshed");
   } catch (e) { if (fromButton) toast(e.message, true); }
+}
+
+/* ---------- history ---------- */
+// What a call did, in words. Most tools read fine as their own name; these
+// say more than it does.
+const ACTIONS = {
+  start_stop_play: (args) => args.is_start === false ? "Stop playtest" : "Start playtest",
+  execute_luau: (args) => `Run Luau${args.datamodel_type ? ` (${args.datamodel_type})` : ""}`,
+  multi_edit: (args) => `Edit ${String(args.file_path || "script").replace(/^game\./, "")}`,
+  gateway_restart: (args) => `Restart machine ${args.backend || ""}`.trim(),
+};
+const actionOf = (entry) => {
+  const special = ACTIONS[entry.tool];
+  if (special) return special(entry.args || {});
+  const words = entry.tool.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+const dayOf = (iso) => {
+  const d = new Date(iso);
+  if (d.toDateString() === new Date().toDateString()) return "Today";
+  if (d.toDateString() === new Date(Date.now() - 86400000).toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" });
+};
+const fmtDuration = (ms) => ms == null ? "" : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : fmtUptime(ms);
+// The Studio window's title names a place the way the user sees it; a place's
+// DataModel name is often just "Game".
+const placeText = (entry) => {
+  const p = entry.place;
+  const name = entry.studioName || p?.name;
+  if (p?.placeId && name) return `${name} · place ${p.placeId}`;
+  if (p?.placeId) return `Place ${p.placeId}`;
+  if (p?.unpublished) return `${name || "Place"} (unpublished)`;
+  return name || "";
+};
+const deviceText = (entry) => {
+  if (!entry.machine) return entry.tool === "list_roblox_studios" ? "All devices" : "";
+  return entry.machineLabel && entry.machineLabel !== entry.machine ? `${entry.machineLabel} (${entry.machine})` : entry.machine;
+};
+const expandedHistory = new Set();
+
+function historyRows() {
+  const machine = $("history-machine").value;
+  const filter = $("history-filter").value.trim().toLowerCase();
+  const reads = $("history-reads").checked;
+  const errorsOnly = $("history-errors").checked;
+  return state.history.entries.filter((e) => {
+    if (machine && e.machine !== machine) return false;
+    if (!reads && e.read) return false;
+    if (errorsOnly && e.status !== "error") return false;
+    if (!filter) return true;
+    return [e.tool, actionOf(e), e.intent, placeText(e), deviceText(e), e.targetStudioId]
+      .some((value) => value && String(value).toLowerCase().includes(filter));
+  });
+}
+
+function renderHistoryMachines() {
+  const select = $("history-machine");
+  const names = (state.status?.backends || []).map((b) => [b.name, b.label]);
+  const key = JSON.stringify(names);
+  if (select.dataset.key === key) return;
+  select.dataset.key = key;
+  const current = select.value;
+  select.innerHTML = `<option value="">All devices</option>`;
+  for (const [name, label] of names) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = label && label !== name ? `${label} (${name})` : name;
+    select.appendChild(option);
+  }
+  select.value = names.some(([name]) => name === current) ? current : "";
+}
+
+function renderHistory() {
+  const count = $("nav-history-count");
+  count.hidden = !state.history.running;
+  count.textContent = state.history.running ? `${state.history.running} running` : "";
+  if (state.view !== "history") return;
+  renderHistoryMachines();
+  const rows = historyRows().slice(0, 400);
+  // A running call's clock ticks on every poll; only its status matters here.
+  const key = JSON.stringify([rows.map((e) => [e.id, e.status, e.place?.name]), [...expandedHistory]]);
+  if (key === state.historyKey) return;
+  state.historyKey = key;
+  const host = $("history-list");
+  host.innerHTML = "";
+  if (!rows.length) {
+    const none = document.createElement("div");
+    none.className = "empty";
+    none.textContent = state.history.entries.length ? "No calls match these filters." : "No tool calls yet. Calls agents make through the gateway show up here.";
+    host.appendChild(none);
+    return;
+  }
+  let day = null;
+  for (const e of rows) {
+    if (dayOf(e.startedAt) !== day) {
+      day = dayOf(e.startedAt);
+      const head = document.createElement("div");
+      head.className = "h-day";
+      head.textContent = day;
+      host.appendChild(head);
+    }
+    const row = document.createElement("div");
+    row.className = `h-row ${e.status}${e.read ? " read" : ""}${expandedHistory.has(e.id) ? " open" : ""}`;
+    row.innerHTML = `
+      <div class="h-time"></div>
+      <div class="h-main">
+        <div class="h-title"><span class="h-action"></span><span class="h-tool"></span></div>
+        <div class="h-intent"></div>
+        <div class="h-where"></div>
+      </div>
+      <div class="h-side"><div class="st"></div><div class="dur"></div></div>
+      <div class="h-detail"></div>`;
+    row.querySelector(".h-time").textContent = new Date(e.startedAt).toLocaleTimeString([], { hour12: false });
+    row.querySelector(".h-action").textContent = actionOf(e);
+    row.querySelector(".h-tool").textContent = e.tool;
+    const intent = row.querySelector(".h-intent");
+    intent.textContent = e.intent || (e.read ? "Read only - no reason needed" : "No reason given");
+    intent.classList.toggle("none", !e.intent);
+    const where = row.querySelector(".h-where");
+    const fact = (iconName, text, cls = "") => {
+      if (!text) return;
+      const span = document.createElement("span");
+      if (cls) span.className = cls;
+      span.innerHTML = iconName ? icon(iconName, 12) : "";
+      const value = document.createElement(cls ? "span" : "b");
+      value.textContent = text;
+      span.appendChild(value);
+      where.appendChild(span);
+    };
+    fact("monitor", deviceText(e));
+    fact("gamepad", placeText(e));
+    fact("", e.targetStudioId, "id");
+    row.querySelector(".st").textContent = e.status === "running" ? "Running" : e.status === "error" ? "Failed" : "Done";
+    row.querySelector(".dur").textContent = e.status === "running" ? "" : fmtDuration(e.durationMs);
+    const detail = row.querySelector(".h-detail");
+    const section = (title, text, cls = "") => {
+      const k = document.createElement("div");
+      k.className = "k";
+      k.textContent = title;
+      const pre = document.createElement("pre");
+      if (cls) pre.className = cls;
+      pre.textContent = text;
+      detail.append(k, pre);
+    };
+    // Multi-line arguments (a Luau script, a script edit) read better as text.
+    const args = { ...(e.args || {}) };
+    const blocks = Object.entries(args).filter(([, value]) => typeof value === "string" && value.includes("\n"));
+    for (const [name] of blocks) delete args[name];
+    if (Object.keys(args).length) section("Arguments", JSON.stringify(args, null, 2));
+    for (const [name, value] of blocks) section(name.replace(/_/g, " "), value);
+    if (e.error) section("Error", e.error, "err");
+    else if (e.preview) section("Result", e.preview);
+    section("Timing", `Started ${new Date(e.startedAt).toLocaleString()}\n${e.finishedAt ? `Finished ${new Date(e.finishedAt).toLocaleString()} (${fmtDuration(e.durationMs)})` : "Still running"}`);
+    row.onclick = (event) => {
+      // Text in the details stays selectable.
+      if (event.target.closest(".h-detail")) return;
+      if (expandedHistory.has(e.id)) expandedHistory.delete(e.id); else expandedHistory.add(e.id);
+      renderHistory();
+    };
+    host.appendChild(row);
+  }
+}
+for (const id of ["history-machine", "history-reads", "history-errors"]) $(id).addEventListener("change", renderHistory);
+$("history-filter").addEventListener("input", renderHistory);
+
+async function refreshHistory() {
+  try { state.history = await api("/api/history?limit=1000"); renderHistory(); } catch {}
 }
 
 /* ---------- logs ---------- */
@@ -935,7 +1307,7 @@ function renderLogs() {
     const line = document.createElement("span");
     line.className = "row" + (isErrEntry(a) ? " is-err" : "");
     const time = a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour12: false }) : "";
-    const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : a.type === "routing" ? "routing" : "backend";
+    const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : "backend";
     const main = a.tool || a.message || a.error || "";
     const extra = [a.backend && all ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `— ${a.error}` : ""].filter(Boolean).join(" ");
     line.innerHTML = `<span class="t"></span>  <span class="tag ${cls}"></span> <span class="m"></span> <span class="dur"></span>`;
@@ -1093,17 +1465,22 @@ async function refreshActivity() {
 (async function init() {
   $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 17);
   $("nav-tools").querySelector(".glyph").innerHTML = icon("wrench", 15);
+  $("nav-assets").querySelector(".glyph").innerHTML = icon("upload", 16);
+  $("nav-history").querySelector(".glyph").innerHTML = icon("history", 16);
   $("studios-refresh").innerHTML = icon("refresh") + "Refresh";
   $("restart-all").innerHTML = icon("refresh") + "Restart all";
   $("copy-endpoint").innerHTML = icon("copy") + "Copy";
   $("add-backend").innerHTML = icon("plus") + "Add machine";
   $("d-restart").innerHTML = icon("refresh") + "Restart";
+  window.Assets?.init();
   await refreshStatus();
   renderNav();
   refreshTools();
   refreshActivity();
   refreshStudios();
+  refreshHistory();
   setInterval(refreshStatus, 3000);
+  setInterval(refreshHistory, 3000);
   setInterval(refreshActivity, 4000);
   setInterval(refreshTools, 15000);
   setInterval(refreshStudios, 20000);

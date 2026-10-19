@@ -1,6 +1,7 @@
 import express from "express";
 import crypto from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,8 +9,17 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { createAssetService } from "./lib/assets/service.js";
+import { createPlaytestQueue } from "./lib/playtest-queue.js";
+import { createPlaceLauncher } from "./lib/place-launcher.js";
+import { createVideoRecorder } from "./lib/video-recorder.js";
+import { createPlaceHost } from "./lib/place-hosts.js";
+import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
+import { createTargetHealth } from "./lib/target-health.js";
+import { createCallHistory } from "./lib/call-history.js";
+import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // A packaged desktop app is installed in a read-only location. Keep mutable
@@ -22,9 +32,17 @@ const CONFIG_PATH = path.join(DATA_ROOT, "config.json");
 const CACHE_DIR = path.join(DATA_ROOT, "cache");
 const LOG_DIR = path.join(DATA_ROOT, "logs");
 const LOG_PATH = path.join(LOG_DIR, "gateway.log");
+const HISTORY_PATH = path.join(LOG_DIR, "history.jsonl");
 const CALL_TIMEOUT = 10 * 60 * 1000;
-const ORDINARY_CALL_TIMEOUT = 90 * 1000;
+// Ordinary Studio calls time out after health.callTimeoutMs (90 s by default,
+// see lib/target-health.js). list_roblox_studios is answered by the machine's
+// Studio MCP server itself, without asking any Studio.
 const STUDIO_TIMEOUT = 30 * 1000;
+// A backend that does not answer an MCP ping within this is dead.
+const PING_TIMEOUT = 5 * 1000;
+// How long a machine's Studio process list (used to name Studios that cannot
+// be asked) is reused.
+const PROCESS_FRESH_MS = 60 * 1000;
 const RING_SIZE = 500;
 const LONG_RUNNING_TOOLS = new Set([
   "generate_mesh",
@@ -39,6 +57,46 @@ const MODE_TRANSITION_TOOLS = new Set(["start_stop_play"]);
 const TRANSITION_TIMEOUT = 5 * 60 * 1000;
 // Studio-side errors that just mean "play mode is still starting/stopping".
 const TRANSIENT_PLAY_ERRORS = /Start play hasn't finished yet|Target is not reachable \(|datamodel is not available/i;
+// Every tool takes an `intent`: one sentence from the agent on why it is making
+// the call, shown with the call on the dashboard's History page. It is
+// required on everything that changes something, optional on these reads.
+// The gateway takes it out before a call goes anywhere.
+const INTENT_OPTIONAL_TOOLS = new Set([
+  "list_roblox_studios", "get_studio_state", "get_console_output", "inspect_instance",
+  "search_game_tree", "script_read", "script_search", "script_grep", "screen_capture",
+  "list_plugin_guis", "capture_plugin_gui", "http_get", "search_asset", "skill",
+  "gateway_status", "asset_context", "asset_request_status", "wait_job_finished",
+]);
+const INTENT_PROPERTY = {
+  type: "string",
+  description: "Why you are making this call, in one short sentence the user will read in the gateway's History tab: what you want to change or find out, e.g. 'Start a playtest to check the door opens when touched'.",
+};
+function withIntent(tool) {
+  const schema = tool.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : {};
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  return {
+    ...tool,
+    inputSchema: {
+      ...schema,
+      type: schema.type || "object",
+      properties: { ...(schema.properties || {}), intent: INTENT_PROPERTY },
+      required: INTENT_OPTIONAL_TOOLS.has(tool.name) ? required : [...new Set([...required, "intent"])],
+    },
+  };
+}
+// Every datamodel a mode has once it has finished coming up. Anything short of
+// the full set (or a mode not listed here) still counts as a transition.
+const SETTLED_DATAMODELS = { Edit: ["Edit"], Play: ["Client", "Server"] };
+
+// get_studio_state answers in prose:
+//   - Current Studio Mode: Play
+//   - Available DataModels: Client, Server
+function parseStudioState(text) {
+  const mode = /Current Studio Mode:\s*(\w+)/i.exec(text)?.[1];
+  const list = /Available DataModels:\s*([^\n]*)/i.exec(text)?.[1];
+  if (!mode || list == null) return null;
+  return { mode, available: list.split(",").map((entry) => entry.trim()).filter(Boolean) };
+}
 fs.mkdirSync(DATA_ROOT, { recursive: true });
 if (!fs.existsSync(CONFIG_PATH) && DATA_ROOT !== ROOT) {
   fs.copyFileSync(path.join(ROOT, "config.json"), CONFIG_PATH);
@@ -52,6 +110,20 @@ fs.mkdirSync(TRANSFER_DIR, { recursive: true });
 const TRANSFER_TTL_MS = 6 * 60 * 60 * 1000;
 const TRANSFER_LIMIT = "256mb";
 const TRANSFER_KEY = /^[a-f0-9]{16}$/;
+// What each open Studio's place is (place id, universe, creator) is read out
+// of the Studio itself and cached per target. A cached answer is refreshed in
+// the background when the Studio list is read, and is never trusted for an
+// upload past PLACE_MAX_AGE without being read again.
+const PLACE_FRESH_MS = 60 * 1000;
+// How often each machine's reach to the transfer relay is re-checked in the
+// background, and how soon after a check that could not run at all.
+const RELAY_FRESH_MS = 10 * 60 * 1000;
+const RELAY_RETRY_MS = 60 * 1000;
+const PLACE_MAX_AGE_MS = 10 * 60 * 1000;
+// Roblox's own upload_image (URL-based, uploads as the Studio's logged-in
+// account, no approval) is shadowed by the gateway's approved upload_images.
+// Recorded once in config so the user can re-enable it from the Tools page.
+const SHADOWED_BACKEND_TOOLS = ["upload_image"];
 // Rotate the log at startup so it never grows unbounded (one .old generation kept).
 try {
   if (fs.statSync(LOG_PATH).size > 2 * 1024 * 1024) fs.renameSync(LOG_PATH, LOG_PATH + ".old");
@@ -64,6 +136,14 @@ const safeName = (name) => typeof name === "string" && /^[A-Za-z0-9-]+$/.test(na
 const errorText = (e) => e instanceof Error ? e.message : String(e);
 const textResult = (text, isError = false) => ({ content: [{ type: "text", text }], isError });
 const textOf = (result) => (result?.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The SDK words its own timeout "MCP error -32001: Request timed out".
+const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.RequestTimeout) || /timed?\s*out|timeout/i.test(errorText(e));
+// The backend answered with a JSON-RPC error: it is alive, nothing to restart.
+const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
+// Test seam: a JSON file of { machine: [process, ...] } standing in for every
+// machine's Studio process list (shape as in lib/place-hosts.js).
+const PROCESS_FIXTURE = process.env.STUDIO_GATEWAY_PROCESS_FIXTURE || null;
 
 // Some Roblox Studio MCP builds (Aug 2026) leak Lua JSON-encoding artifacts
 // like "__hidden_json_table" into tool schemas, which strict MCP validation
@@ -148,33 +228,6 @@ class TransferStore {
   }
 }
 
-// Resolve a dot path such as game.Workspace.House inside Studio. Shared by
-// every gateway-run Luau script.
-const LUAU_RESOLVE_PATH = String.raw`
-local function resolvePath(rawPath)
-	local text = tostring(rawPath or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if text == "" or text == "game" then return game end
-	local parts = {}
-	for token in text:gmatch("[^%.]+") do table.insert(parts, token) end
-	local index = 1
-	if parts[1] == "game" then index = 2 end
-	local current = game
-	while index <= #parts do
-		local name = parts[index]
-		local nextInstance = current:FindFirstChild(name)
-		if not nextInstance and current == game then
-			local ok, service = pcall(function() return game:GetService(name) end)
-			if ok then nextInstance = service end
-		end
-		if not nextInstance then
-			return nil, ("'%s' has no child '%s' (while resolving %s)"):format(current:GetFullName(), name, text)
-		end
-		current = nextInstance
-		index += 1
-	end
-	return current
-end
-`;
 
 // Luau shared by both transfer scripts. HttpEnabled is raised only for the
 // request and restored afterwards (the MCP plugin context may toggle it).
@@ -199,25 +252,41 @@ end
 // Run inside the SOURCE Studio: serialize the requested instances with
 // SerializationService and POST the bytes to the gateway. Only names and byte
 // counts come back, never the payload.
-const LUAU_UPLOAD = String.raw`
-local BASE_URL = __BASE_URL__
-local TOKEN = __TOKEN__
-local PATHS = __PATHS__
-local LABEL = __LABEL__
-${LUAU_HELPERS}
-local instances, names = {}, {}
+// Every path may be required to be one class (an animation upload wants a
+// KeyframeSequence); a container is refused with a list of what it holds.
+const LUAU_COLLECT = String.raw`
+local instances, names, shortNames = {}, {}, {}
 for _, rawPath in ipairs(PATHS) do
 	local instance, problem = resolvePath(rawPath)
 	if not instance then return "TRANSFER_ERROR: " .. problem end
 	if instance == game or instance.Parent == game then
 		return "TRANSFER_ERROR: '" .. rawPath .. "' is a service or the DataModel; only creatable instances can be serialized."
 	end
+	if REQUIRE_CLASS ~= "" and not instance:IsA(REQUIRE_CLASS) then
+		local found = {}
+		for _, child in ipairs(instance:GetChildren()) do
+			if child:IsA(REQUIRE_CLASS) then table.insert(found, instance:GetFullName() .. "." .. child.Name) end
+		end
+		local hint = #found > 0 and (" It contains " .. #found .. " " .. REQUIRE_CLASS .. "(s): " .. table.concat(found, ", ") .. " - pass those paths instead.") or ""
+		return "TRANSFER_ERROR: '" .. rawPath .. "' is a " .. instance.ClassName .. ", not a " .. REQUIRE_CLASS .. "." .. hint
+	end
 	table.insert(instances, instance)
 	table.insert(names, instance:GetFullName() .. " (" .. instance.ClassName .. ")")
+	table.insert(shortNames, instance.Name)
 end
 if #instances == 0 then return "TRANSFER_ERROR: no instance paths were given." end
 local okSer, bytes = pcall(function() return SerializationService:SerializeInstancesAsync(instances) end)
 if not okSer then return "TRANSFER_ERROR: SerializeInstancesAsync failed: " .. tostring(bytes) end
+`;
+
+const LUAU_UPLOAD = String.raw`
+local BASE_URL = __BASE_URL__
+local TOKEN = __TOKEN__
+local PATHS = __PATHS__
+local LABEL = __LABEL__
+local REQUIRE_CLASS = __REQUIRE_CLASS__
+${LUAU_HELPERS}
+${LUAU_COLLECT}
 local okHttp, response = pcall(withHttp, function()
 	return HttpService:RequestAsync({
 		Url = BASE_URL .. "/transfer?name=" .. HttpService:UrlEncode(LABEL) .. "&source=" .. HttpService:UrlEncode(game.Name .. " (" .. tostring(game.PlaceId) .. ")"),
@@ -230,7 +299,7 @@ if not okHttp then return "TRANSFER_ERROR: HTTP POST failed: " .. tostring(respo
 if not response.Success then return "TRANSFER_ERROR: gateway answered HTTP " .. tostring(response.StatusCode) .. ": " .. tostring(response.Body) end
 local okJson, meta = pcall(function() return HttpService:JSONDecode(response.Body) end)
 if not okJson or type(meta) ~= "table" or not meta.key then return "TRANSFER_ERROR: unexpected gateway reply: " .. tostring(response.Body) end
-return HttpService:JSONEncode({ status = "uploaded", key = meta.key, bytes = buffer.len(bytes), count = #instances, instances = names, expiresAt = meta.expiresAt })
+return HttpService:JSONEncode({ status = "uploaded", key = meta.key, bytes = buffer.len(bytes), count = #instances, instances = names, shortNames = shortNames, expiresAt = meta.expiresAt })
 `;
 
 // Run inside the DESTINATION Studio: GET the bytes, deserialize, parent them,
@@ -312,12 +381,30 @@ report.ok = report.serializationService
 return HttpService:JSONEncode(report)
 `;
 
+// Which place a Studio has open, read straight from the DataModel: the place
+// id, the universe (GameId) and the creator that owns it. Every value is
+// validated by the gateway before it is cached or used - an unpublished place
+// reports 0 for all of them.
+const LUAU_PLACE_INFO = String.raw`--[[gateway:place-info]]
+local HttpService = game:GetService("HttpService")
+local okType, creatorType = pcall(function() return game.CreatorType.Name end)
+local okPlace, placeId = pcall(function() return game.PlaceId end)
+local okGame, gameId = pcall(function() return game.GameId end)
+local okCreator, creatorId = pcall(function() return game.CreatorId end)
+return HttpService:JSONEncode({
+	placeId = okPlace and placeId or -1,
+	universeId = okGame and gameId or -1,
+	creatorId = okCreator and creatorId or -1,
+	creatorType = okType and creatorType or "Unknown",
+	name = game.Name,
+})
+`;
+
 // Run inside the Studio that holds the KeyframeSequences: upload each one as
 // an Animation asset with AssetService:CreateAssetAsync (plugin context, no
 // prompt) and report the resulting ids. Nothing but ids and names comes back.
 const LUAU_CREATE_ANIMATION = String.raw`--[[gateway:upload-animation]]
 local PATHS = __PATHS__
-local NAME = __NAME__
 local DESCRIPTION = __DESCRIPTION__
 local GROUP_ID = __GROUP_ID__
 local HttpService = game:GetService("HttpService")
@@ -341,11 +428,10 @@ for _, rawPath in ipairs(PATHS) do
 	table.insert(sequences, { path = rawPath, instance = instance })
 end
 if #sequences == 0 then return "UPLOAD_ERROR: no instance paths were given." end
-if NAME ~= "" and #sequences > 1 then return "UPLOAD_ERROR: 'name' can only be used when uploading a single KeyframeSequence; each of the " .. #sequences .. " sequences is named after itself otherwise." end
 local results, uploaded, failed = {}, 0, 0
 for _, entry in ipairs(sequences) do
 	local params = {
-		Name = NAME ~= "" and NAME or entry.instance.Name,
+		Name = entry.instance.Name,
 		Description = DESCRIPTION,
 		CreatorType = GROUP_ID and Enum.AssetCreatorType.Group or Enum.AssetCreatorType.User,
 	}
@@ -353,18 +439,17 @@ for _, entry in ipairs(sequences) do
 	local ok, status, assetId = pcall(function()
 		return AssetService:CreateAssetAsync(entry.instance, Enum.AssetType.Animation, params)
 	end)
-	local item = { path = entry.path, sequence = entry.instance.Name, name = params.Name }
+	local item = { asset = entry.path, name = params.Name }
 	if ok and status == Enum.CreateAssetResult.Success and assetId then
 		item.ok = true
-		item.assetId = tonumber(assetId) or tostring(assetId)
-		item.assetUrl = "rbxassetid://" .. tostring(assetId)
+		item.id = tonumber(assetId) or tostring(assetId)
+		item.reference = "rbxassetid://" .. tostring(assetId)
 		uploaded += 1
 	else
 		item.ok = false
 		if not ok then
 			item.error = tostring(status)
 		else
-			item.result = tostring(status)
 			item.error = tostring(status) .. (assetId ~= nil and (": " .. tostring(assetId)) or "")
 		end
 		failed += 1
@@ -379,9 +464,69 @@ return HttpService:JSONEncode({
 	total = #results,
 	uploaded = uploaded,
 	failed = failed,
-	results = results,
+	items = results,
 })
 `;
+
+// Run inside the Studio an uploaded mesh belongs in: load the asset with
+// InsertService:LoadAsset and parent what came back under PARENT_PATH, as one
+// undoable change, selected. With ASSET_ID nil it only resolves the parent, so
+// a bad path is refused before anything permanent is uploaded.
+const LUAU_INSERT_ASSET = String.raw`--[[gateway:insert-asset]]
+local ASSET_ID = __ASSET_ID__
+local NAME = __NAME__
+local PARENT_PATH = __PARENT_PATH__
+local HttpService = game:GetService("HttpService")
+` + LUAU_RESOLVE_PATH + String.raw`
+local parent, problem = resolvePath(PARENT_PATH)
+if not parent then return "INSERT_ERROR: " .. problem end
+if parent == game then return "INSERT_ERROR: cannot insert directly under game - give a service or an instance, e.g. game.Workspace." end
+if ASSET_ID == nil then
+	return HttpService:JSONEncode({ parent = parent:GetFullName() })
+end
+local ok, container = pcall(function() return game:GetService("InsertService"):LoadAsset(ASSET_ID) end)
+if not ok then return "INSERT_ERROR: LoadAsset failed: " .. tostring(container) end
+local children = container:GetChildren()
+if #children == 0 then
+	container:Destroy()
+	return "INSERT_ERROR: LoadAsset returned an empty model."
+end
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local okRecord, recording = pcall(function() return ChangeHistoryService:TryBeginRecording("Insert " .. NAME) end)
+local inserted = container
+if #children == 1 then
+	inserted = children[1]
+	inserted.Parent = nil
+	container:Destroy()
+end
+inserted.Name = NAME
+inserted.Parent = parent
+if okRecord and recording then pcall(function() ChangeHistoryService:FinishRecording(recording, Enum.FinishRecordingOperation.Commit) end) end
+pcall(function() game:GetService("Selection"):Set({ inserted }) end)
+local meshParts = 0
+for _, descendant in ipairs(inserted:GetDescendants()) do
+	if descendant:IsA("MeshPart") then meshParts += 1 end
+end
+return HttpService:JSONEncode({
+	parent = parent:GetFullName(),
+	path = inserted:GetFullName(),
+	className = inserted.ClassName,
+	meshParts = meshParts,
+})
+`;
+
+// Refuses anything that could not own an upload. A cached place is only ever
+// one that passed this; a bad report is kept as a problem, never as data.
+function validatePlaceReport(report) {
+  const positive = (value) => Number.isInteger(value) && value > 0;
+  if (!report || typeof report !== "object") return { problem: "Studio returned no place report." };
+  if (!positive(report.placeId)) return { problem: `this place is not published (PlaceId is ${report.placeId ?? "unknown"}). Publish it to Roblox (File > Publish to Roblox As...) and try again.` };
+  if (!positive(report.universeId)) return { problem: `Studio reported no universe for this place (GameId is ${report.universeId ?? "unknown"}). Publish the place and reopen it from the Creator Dashboard.` };
+  if (!positive(report.creatorId)) return { problem: `Studio reported creator id ${report.creatorId ?? "unknown"} for this place, which cannot own an upload. Reopen the published place from the Creator Dashboard.` };
+  if (report.creatorType !== "User" && report.creatorType !== "Group") return { problem: `Studio reported creator type '${report.creatorType ?? "unknown"}' for this place; only User and Group places can own uploads.` };
+  const name = typeof report.name === "string" && report.name.trim() ? report.name.trim() : `Place ${report.placeId}`;
+  return { info: { placeId: report.placeId, universeId: report.universeId, creatorId: report.creatorId, creatorType: report.creatorType, name } };
+}
 
 // Inline fallback for Studios whose execute_luau sandbox lacks the Network
 // capability (seen on Studio 0.739 on the Mac): the bytes ride inside the
@@ -453,21 +598,10 @@ const LUAU_INLINE_COPY_BEGIN = String.raw`--[[gateway:inline-copy-begin]]
 local KEY = __KEY__
 local PATHS = __PATHS__
 local CHUNK = __CHUNK__
+local REQUIRE_CLASS = __REQUIRE_CLASS__
 ${LUAU_HELPERS}
 ${LUAU_BASE64}
-local instances, names = {}, {}
-for _, rawPath in ipairs(PATHS) do
-	local instance, problem = resolvePath(rawPath)
-	if not instance then return "TRANSFER_ERROR: " .. problem end
-	if instance == game or instance.Parent == game then
-		return "TRANSFER_ERROR: '" .. rawPath .. "' is a service or the DataModel; only creatable instances can be serialized."
-	end
-	table.insert(instances, instance)
-	table.insert(names, instance:GetFullName() .. " (" .. instance.ClassName .. ")")
-end
-if #instances == 0 then return "TRANSFER_ERROR: no instance paths were given." end
-local okSer, bytes = pcall(function() return SerializationService:SerializeInstancesAsync(instances) end)
-if not okSer then return "TRANSFER_ERROR: SerializeInstancesAsync failed: " .. tostring(bytes) end
+${LUAU_COLLECT}
 local encoded = b64encode(buffer.tostring(bytes))
 local folder = stash(KEY, true)
 folder:ClearAllChildren()
@@ -479,7 +613,7 @@ for i = 1, #encoded, CHUNK do
 	value.Value = encoded:sub(i, i + CHUNK - 1)
 	value.Parent = folder
 end
-return HttpService:JSONEncode({ status = "staged", key = KEY, bytes = buffer.len(bytes), encodedLength = #encoded, chunks = chunks, count = #instances, instances = names })
+return HttpService:JSONEncode({ status = "staged", key = KEY, bytes = buffer.len(bytes), encodedLength = #encoded, chunks = chunks, count = #instances, instances = names, shortNames = shortNames })
 `;
 
 const LUAU_INLINE_COPY_CHUNK = String.raw`--[[gateway:inline-copy-chunk]]
@@ -549,9 +683,6 @@ return HttpService:JSONEncode({ status = "pasted", key = KEY, bytes = #raw, coun
 const INLINE_COPY_CHUNK = 90000;
 const INLINE_PASTE_CHUNK = 200000;
 
-const luauString = (value) => JSON.stringify(String(value ?? ""));
-const luauStringList = (values) => "{" + values.map(luauString).join(", ") + "}";
-const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g, (match, name) => Object.hasOwn(values, name) ? values[name] : match);
 
 function tailscaleBinary() {
   const candidates = process.platform === "win32"
@@ -565,29 +696,11 @@ class Gateway {
   constructor() {
     this.config = readConfig();
     this.config.disabledTools ||= [];
-    // Remove the legacy global route if this config was written by an older
-    // gateway. It is intentionally not consulted for agent tool calls.
-    // Legacy on-demand fields are ignored: every machine stays connected and
-    // auto-reconnects, exactly like the local Windows backend.
-    let legacy = false;
-    for (const backend of this.config.backends || []) {
-      for (const key of ["onDemand", "idleMinutes"]) if (Object.hasOwn(backend, key)) { delete backend[key]; legacy = true; }
-    }
-    if (legacy) writeConfig(this.config);
-    if (Object.hasOwn(this.config, "activeStudio")) {
-      delete this.config.activeStudio;
-      writeConfig(this.config);
-    }
     this.backends = new Map();
     this.activity = [];
     this.activeCalls = new Map();
     this.nextCallId = 1;
     this.startedAt = Date.now();
-    // Routing is explicit and stateless at the gateway boundary. Every
-    // Studio-bound tool call carries target_studio_id ("machine:id"). The
-    // downstream Studio MCP process still has a mutable active-studio pointer,
-    // so calls are serialized per backend while the gateway pins then invokes.
-    this.lastStudios = new Map(); // backend name -> latest parsed studio list
     // Studio-to-Studio transfer relay: opaque .rbxm bytes parked on disk, keyed
     // by a random id, guarded by a per-install token that the gateway itself
     // injects into the Luau it runs in each Studio.
@@ -597,7 +710,212 @@ class Gateway {
     this.transfers = new TransferStore(TRANSFER_DIR);
     this.transferPublicUrl = this.config.transfer.publicUrl || null;
     this.transferTailscale = this.config.transfer.tailscale === false ? "disabled" : "pending";
+    // Per-Studio place cache: target_studio_id -> { info, problem, checkedAt,
+    // probedAt, lastGood, reportedName }. lastGood is the latest validated
+    // place, kept (marked stale) while the Studio does not answer.
+    this.places = new Map();
+    // Studios each machine's MCP server listed last time:
+    // machine -> Map(target_studio_id -> { firstSeenAt, name }).
+    this.listed = new Map();
+    // Calls in flight per Studio. A Studio busy with one call is not probed,
+    // and a timeout while another call is running is not held against it.
+    this.targetBusy = new Map();
+    // Each machine's Studio processes, for naming Studios that cannot be asked:
+    // machine -> { list, at, loading, error }.
+    this.processCache = new Map();
+    // A Studio that stops answering is quarantined on its own; its machine's
+    // backend keeps serving the others. config.json's optional "health" block
+    // overrides the timings (see DEFAULT_HEALTH_CONFIG).
+    this.health = createTargetHealth({
+      recheck: (fullId, timeoutMs) => this.recheckTarget(fullId, timeoutMs),
+      log: (entry) => this.log(entry),
+      config: this.config.health || {},
+      onQuarantine: (fullId) => { void this.restartIfAllStuck(fullId).catch(() => {}); },
+      onRejoin: (fullId) => {
+        const target = this.parseTargetStudioId(fullId);
+        if (!target.problem) void this.probePlace(target).catch(() => {});
+      },
+    });
+    // Per machine: can its Studios reach the transfer relay over HTTP, or do
+    // copies there fall back to inline mode? machine -> { mode, reason, target,
+    // checkedAt } from the latest preflight, plus attemptAt/checking.
+    this.relayChecks = new Map();
+    this.config.assets = { ...(this.config.assets || {}) };
+    if (!Array.isArray(this.config.assets.shadowedBackendTools)) {
+      for (const name of SHADOWED_BACKEND_TOOLS) if (!this.config.disabledTools.includes(name)) this.config.disabledTools.push(name);
+      this.config.assets.shadowedBackendTools = [...SHADOWED_BACKEND_TOOLS];
+      writeConfig(this.config);
+    }
+    this.assets = null; // attached once the service exists (it needs this gateway)
+    // Agents sharing a Studio queue for its one playtest. config.json's
+    // optional "playtest" block overrides the timings (see DEFAULT_PLAYTEST_CONFIG).
+    this.playtests = createPlaytestQueue({ studio: this, log: (entry) => this.log(entry), config: this.config.playtest || {} });
+    // Agents open places themselves through open_place, which never opens
+    // the same place twice. config.json's optional "openPlace" block overrides
+    // the timings and caps (see DEFAULT_OPEN_PLACE_CONFIG).
+    this.launcher = createPlaceLauncher({
+      studio: this,
+      hostFor: (machine) => this.placeHostFor(machine),
+      dataRoot: DATA_ROOT,
+      log: (entry) => this.log(entry),
+      config: this.config.openPlace || {},
+    });
+    // Playtest video through CaptureService, copied off each Studio's machine.
+    // config.json's optional "recording" block overrides the defaults (see
+    // DEFAULT_RECORDING_CONFIG).
+    this.recorder = createVideoRecorder({
+      studio: this,
+      hostFor: (machine) => this.machineHostFor(machine),
+      dataRoot: DATA_ROOT,
+      log: (entry) => this.log(entry),
+      config: this.config.recording || {},
+    });
+    // Every agent tool call, with its intent, machine and place, for the
+    // dashboard's History page. config.json's optional "history" block
+    // overrides the limits (see DEFAULT_HISTORY_CONFIG).
+    this.history = createCallHistory({
+      file: HISTORY_PATH,
+      describe: (tool, args) => this.describeCall(tool, args),
+      isRead: (tool) => INTENT_OPTIONAL_TOOLS.has(tool),
+      config: this.config.history || {},
+    });
     for (const backend of this.config.backends) this.addRuntime(backend);
+  }
+
+  // Where an agent's call ran, for the History page: the machine (device) and
+  // the place open in that Studio, from what is already known - a Studio is
+  // never asked just to fill this in.
+  describeCall(tool, args = {}) {
+    const raw = String(args.target_studio_id || "").trim();
+    const colon = raw.indexOf(":");
+    const machine = colon > 0 ? raw.slice(0, colon) : String(args.machine || args.backend || "").trim() || null;
+    const rt = machine ? this.backends.get(machine) : null;
+    const out = { machine, machineLabel: rt ? this.label(rt) : null, targetStudioId: raw || null, studioName: null, place: null };
+    if (colon > 0) {
+      const entry = this.places.get(raw);
+      const info = entry?.info || entry?.lastGood?.info || null;
+      const listedName = this.listed.get(machine)?.get(raw)?.name;
+      const windowName = typeof listedName === "string" ? listedName.replace(/\s*\(placeId:\s*\d+\)\s*$/i, "").trim() : "";
+      out.studioName = windowName || info?.name || entry?.reportedName || null;
+      if (info) out.place = { name: info.name, placeId: info.placeId, universeId: info.universeId };
+      else if (entry?.unpublished) out.place = { name: out.studioName || "Unpublished place", unpublished: true };
+    } else if (tool === "open_place") {
+      if (args.place_id) out.place = { placeId: Number(args.place_id) };
+      else if (args.file) out.place = { name: String(args.file).split(/[\\/]/).pop(), file: true };
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------ place per Studio
+
+  async probePlace(target) {
+    const previous = this.places.get(target.fullId) || null;
+    if (previous?.probing) return previous.probing;
+    const probing = (async () => {
+      // A Studio in play mode has no Edit datamodel; the server one carries
+      // the same place identity. Every read is short: a healthy Studio answers
+      // in milliseconds, and one that does not must never hold up a listing.
+      const timeoutMs = this.health.settings.probeTimeoutMs;
+      let run = null;
+      for (const datamodel of ["Edit", "Server"]) {
+        run = await this.runLuauReport(target, LUAU_PLACE_INFO, {}, "PLACE_ERROR:", datamodel, { timeoutMs });
+        // A Studio that did not answer will not answer for the other datamodel either.
+        if (!run.error || this.health.unresponsive(target.fullId)) break;
+      }
+      const checkedAt = Date.now();
+      const lastGood = previous?.lastGood || null;
+      let entry;
+      if (run.error) {
+        // Could not ask right now. A still-recent good answer stays usable; a
+        // bad one never becomes good by being unreachable.
+        const keep = previous?.info && checkedAt - previous.checkedAt < PLACE_MAX_AGE_MS;
+        entry = { info: keep ? previous.info : null, problem: `could not read the place from ${target.fullId}: ${run.error}`, checkedAt: keep ? previous.checkedAt : checkedAt, probedAt: checkedAt, lastGood, reportedName: previous?.reportedName || null, unpublished: Boolean(previous?.unpublished) };
+      } else {
+        const checked = validatePlaceReport(run.report);
+        const reportedName = typeof run.report?.name === "string" && run.report.name.trim() ? run.report.name.trim() : null;
+        entry = checked.info
+          ? { info: { ...checked.info, checkedAt: new Date(checkedAt).toISOString() }, problem: null, checkedAt, probedAt: checkedAt, lastGood: { info: checked.info, checkedAt }, reportedName }
+          : { info: null, problem: `${target.fullId}: ${checked.problem}`, checkedAt, probedAt: checkedAt, lastGood: null, reportedName, unpublished: run.report?.placeId === 0 };
+        if (!checked.info && previous?.info) this.log({ type: "place", targetStudioId: target.fullId, message: `place no longer valid: ${checked.problem}` });
+        else if (checked.info && (previous?.info?.placeId !== checked.info.placeId || previous?.info?.creatorId !== checked.info.creatorId)) this.log({ type: "place", targetStudioId: target.fullId, message: `place ${checked.info.placeId} "${checked.info.name}" (universe ${checked.info.universeId}, ${checked.info.creatorType.toLowerCase()} ${checked.info.creatorId})` });
+      }
+      this.places.set(target.fullId, entry);
+      return entry;
+    })();
+    this.places.set(target.fullId, { ...(previous || { info: null, problem: null, checkedAt: 0 }), probing });
+    try { return await probing; }
+    finally { const current = this.places.get(target.fullId); if (current?.probing === probing) delete current.probing; }
+  }
+
+  // The place an upload for this Studio belongs to, or a refusal. Only a
+  // validated, recent answer is accepted; anything else is read again live,
+  // and if the Studio still cannot give a good answer the upload does not happen.
+  async requirePlace(target) {
+    const cached = this.places.get(target.fullId);
+    if (cached?.info && Date.now() - cached.checkedAt < PLACE_MAX_AGE_MS) return cached.info;
+    const entry = await this.probePlace(target);
+    if (entry.info && Date.now() - entry.checkedAt < PLACE_MAX_AGE_MS) return entry.info;
+    throw new Error(entry.problem || `Could not determine the place open in ${target.fullId}.`);
+  }
+
+  // Where upload_meshes will put things, checked before the upload is queued.
+  async resolveInsertParent(target, parentPath) {
+    const run = await this.runLuauReport(target, LUAU_INSERT_ASSET, { ASSET_ID: "nil", NAME: luauString(""), PARENT_PATH: luauString(parentPath) }, "INSERT_ERROR:");
+    if (run.error) throw new Error(`Cannot insert under '${parentPath}': ${run.error}`);
+    return run.report.parent;
+  }
+
+  // Load a freshly uploaded asset into a Studio. Roblox can take a few seconds
+  // to make a new asset loadable, so only a LoadAsset failure is retried.
+  async insertAsset(target, { assetId, name, parentPath, attempts = 6, delayMs = 5000 }) {
+    let run;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      run = await this.runLuauReport(target, LUAU_INSERT_ASSET, { ASSET_ID: String(Number(assetId)), NAME: luauString(name), PARENT_PATH: luauString(parentPath) }, "INSERT_ERROR:");
+      if (!run.error || !/LoadAsset failed/.test(run.error) || attempt === attempts) break;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    if (run.error) throw new Error(run.error);
+    this.log({ type: "insert", targetStudioId: target.fullId, message: `inserted asset ${assetId} as ${run.report.path}` });
+    return run.report;
+  }
+
+  placeSummary(fullId) {
+    const entry = this.places.get(fullId);
+    if (!entry) return { place: null };
+    return { place: entry.info || null, ...(entry.problem ? { placeProblem: entry.problem } : {}) };
+  }
+
+  // upload_animations: publish KeyframeSequences from a Studio as Animation
+  // assets through AssetService:CreateAssetAsync. Runs entirely inside the
+  // target Studio under the account logged into it; only ids come back.
+  async toolUploadAnimations(args = {}) {
+    const json = (value, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(value) }], structuredContent: value, isError });
+    const studio = String(args.target_studio_id || "").trim();
+    if (!studio) return json({ ok: false, error: "upload_animations requires target_studio_id (machine-prefixed, from list_roblox_studios) of the Studio that holds the KeyframeSequences." }, true);
+    const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
+    if (!paths.length) return json({ ok: false, error: "upload_animations requires instance_paths: a list of KeyframeSequence paths, e.g. [\"game.Workspace.Rig.AnimSaves.Walk\"]. The Animation Editor's Save creates them under <Rig>.AnimSaves." }, true);
+    const target = this.parseTargetStudioId(studio);
+    if (target.problem) return json({ ok: false, error: `upload_animations requires explicit stateless routing. ${target.problem}` }, true);
+    const description = String(args.description ?? "Uploaded via Studio MCP Gateway").trim();
+    let groupId = null;
+    if (args.group_id !== undefined && args.group_id !== null && String(args.group_id).trim() !== "") {
+      if (!/^\d+$/.test(String(args.group_id).trim())) return json({ ok: false, error: `upload_animations: group_id must be a numeric Roblox group id, got '${args.group_id}'.` }, true);
+      groupId = String(args.group_id).trim();
+    }
+    const run = await this.runLuauReport(target, LUAU_CREATE_ANIMATION, {
+      PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? "nil",
+    }, "UPLOAD_ERROR:");
+    if (run.error) return json({ ok: false, stage: "upload", error: run.error }, true);
+    const report = run.report;
+    const ok = report.failed === 0;
+    this.log({ type: "upload", targetStudioId: target.fullId, message: `upload_animations: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ""}${ok ? "" : ` (${report.failed} failed)`}` });
+    return json({
+      ok, creatorType: report.creatorType, creatorId: report.creatorId ?? null,
+      total: report.total, uploaded: report.uploaded, failed: report.failed, items: report.items,
+      note: ok
+        ? "Use each reference as Animation.AnimationId. Animation assets cannot be deleted, only archived on the Creator Dashboard."
+        : "Some uploads failed; see items[].error. Typical causes: Studio is not logged in, the account lacks upload rights for the group, moderation rejected the name, or the place is not published.",
+    }, !ok && report.uploaded === 0);
   }
 
   transferLocalUrl() { return `http://127.0.0.1:${this.config.transfer.port}`; }
@@ -657,15 +975,17 @@ class Gateway {
     if (target.problem) return { error: target.problem };
     const baseUrl = this.transferUrlFor(target.rt);
     if (!baseUrl) return { error: `Machine '${target.machine}' is remote but the gateway has no address it can reach the relay at. Set transfer.publicUrl (or transferUrl on that backend) in config.json, or make sure Tailscale is running on this PC.` };
-    return this.runLuauReport(target, template, { BASE_URL: luauString(baseUrl), TOKEN: luauString(this.config.transfer.token), ...values }, "TRANSFER_ERROR:");
+    return this.runLuauReport(target, template, { BASE_URL: luauString(baseUrl), TOKEN: luauString(this.config.transfer.token), REQUIRE_CLASS: luauString(""), ...values }, "TRANSFER_ERROR:");
   }
 
-  // Run a gateway Luau template in a Studio (Edit mode) and parse the JSON
-  // report it returns. A line starting with errorPrefix is a script-level
-  // failure and comes back as { error }.
-  async runLuauReport(target, template, values, errorPrefix) {
+  // Run a gateway Luau template in a Studio (Edit mode unless told otherwise)
+  // and parse the JSON report it returns. A line starting with errorPrefix is
+  // a script-level failure and comes back as { error }.
+  // quiet: no activity-log line (for background polls).
+  async runLuauReport(target, template, values, errorPrefix, datamodel = "Edit", { timeoutMs, quiet = false } = {}) {
     const code = fillLuau(template, values);
-    const result = await this.callUnified("execute_luau", { target_studio_id: target.fullId, datamodel_type: "Edit", code });
+    const args = { target_studio_id: target.fullId, datamodel_type: datamodel, code };
+    const result = quiet ? await this.callDirect("execute_luau", args, { timeoutMs }) : await this.callUnified("execute_luau", args, { timeoutMs });
     const text = textOf(result);
     if (result.isError) return { error: `execute_luau on '${target.fullId}' failed: ${text}` };
     const errorAt = text.indexOf(errorPrefix);
@@ -680,7 +1000,47 @@ class Gateway {
   async transferCheck(targetStudioId) {
     const outcome = await this.runTransferLuau(targetStudioId, LUAU_CHECK, {});
     if (outcome.error) return { target: targetStudioId, ok: false, error: outcome.error };
-    return { target: targetStudioId, ...outcome.report };
+    const check = { target: targetStudioId, ...outcome.report };
+    this.recordRelayCheck(check);
+    return check;
+  }
+
+  // Every preflight - an agent's copy or paste, or the background check -
+  // updates its machine's entry. A check that could not run says nothing
+  // about the relay, so it leaves the last answer in place.
+  recordRelayCheck(check) {
+    if (check.error || !check.serializationService || !check.mode) return;
+    const machine = String(check.target).split(":")[0];
+    const previous = this.relayChecks.get(machine) || {};
+    const entry = { ...previous, mode: check.mode, reason: this.describeCheck(check).modeReason, target: check.target, checkedAt: Date.now() };
+    if (previous.mode && previous.mode !== entry.mode) this.log({ type: "transfer", backend: machine, message: `relay from ${machine}: ${previous.mode} -> ${entry.mode}` });
+    this.relayChecks.set(machine, entry);
+  }
+
+  // Check one machine in the background, through a Studio that has a place
+  // open (a bare window cannot run Luau). force skips the freshness wait.
+  async checkRelayFor(machine, studios, { force = false } = {}) {
+    const entry = this.relayChecks.get(machine) || {};
+    if (entry.checking) return entry.checking.then(() => this.relayChecks.get(machine));
+    const now = Date.now();
+    if (!force && entry.checkedAt && now - entry.checkedAt < RELAY_FRESH_MS) return entry;
+    if (!force && entry.attemptAt && now - entry.attemptAt < RELAY_RETRY_MS) return entry;
+    const candidate = studios.find((studio) => studio.machine === machine && studio.place)
+      || studios.find((studio) => studio.machine === machine && !/not open/i.test(studio.placeProblem || ""));
+    if (!candidate) return entry;
+    entry.attemptAt = now;
+    entry.checking = this.transferCheck(candidate.target_studio_id)
+      .catch(() => null)
+      .finally(() => { const current = this.relayChecks.get(machine); if (current) delete current.checking; });
+    this.relayChecks.set(machine, entry);
+    await entry.checking;
+    return this.relayChecks.get(machine);
+  }
+
+  relaySummary(machine) {
+    const entry = this.relayChecks.get(machine);
+    if (!entry?.mode) return { mode: null, checking: Boolean(entry?.checking) };
+    return { mode: entry.mode, reason: entry.reason, target: entry.target, checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking) };
   }
 
   // Only a missing SerializationService (or a failed probe) blocks a transfer.
@@ -707,9 +1067,9 @@ class Gateway {
     };
   }
 
-  async inlineCopy(target, paths, label) {
+  async inlineCopy(target, paths, label, requireClass = "") {
     const key = crypto.randomBytes(8).toString("hex");
-    const begin = await this.runTransferLuau(target, LUAU_INLINE_COPY_BEGIN, { KEY: luauString(key), PATHS: luauStringList(paths), CHUNK: String(INLINE_COPY_CHUNK) });
+    const begin = await this.runTransferLuau(target, LUAU_INLINE_COPY_BEGIN, { KEY: luauString(key), PATHS: luauStringList(paths), CHUNK: String(INLINE_COPY_CHUNK), REQUIRE_CLASS: luauString(requireClass) });
     if (begin.error) return begin;
     const pieces = [];
     for (let index = 1; index <= begin.report.chunks; index++) {
@@ -722,7 +1082,7 @@ class Gateway {
     const bytes = Buffer.from(encoded, "base64");
     if (bytes.length !== begin.report.bytes) return { error: `${target}: inline copy decoded ${bytes.length} bytes but Studio serialized ${begin.report.bytes}.` };
     const meta = this.transfers.put(bytes, { key, name: label, source: `${begin.report.place || ""}` });
-    return { report: { status: "uploaded", key: meta.key, bytes: meta.bytes, count: begin.report.count, instances: begin.report.instances, expiresAt: meta.expiresAt, chunks: begin.report.chunks } };
+    return { report: { status: "uploaded", key: meta.key, bytes: meta.bytes, count: begin.report.count, instances: begin.report.instances, shortNames: begin.report.shortNames, expiresAt: meta.expiresAt, chunks: begin.report.chunks } };
   }
 
   async inlinePaste(target, key, parentPath) {
@@ -743,36 +1103,32 @@ class Gateway {
   // copy_instance: serialize instances in the source Studio and park them on
   // the relay. Returns the key (plus names/bytes) - never the payload.
   async toolCopyInstance(args = {}) {
-    const json = (value, isError = false) => textResult(JSON.stringify(value, null, 2), isError);
+    const json = (value, isError = false) => textResult(JSON.stringify(value), isError);
     const source = String(args.target_studio_id || "").trim();
     if (!source) return textResult("copy_instance requires target_studio_id (the SOURCE Studio, machine-prefixed, from list_roblox_studios).", true);
     const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
     if (!paths.length && args.check_only !== true) return textResult("copy_instance requires instance_paths, e.g. [\"game.Workspace.House\"] (full DataModel paths of creatable instances; services cannot be copied). Pass check_only: true to only run the HttpService/SerializationService preflight.", true);
     const check = await this.transferCheck(source);
     const problem = this.checkProblems(check);
-    if (problem) return json({ ok: false, stage: "preflight", check, problem }, true);
-    const described = this.describeCheck(check);
-    if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: described, note: `This Studio can copy (${check.mode} mode). Call copy_instance again with instance_paths.` });
+    if (problem) return json({ ok: false, stage: "preflight", error: problem }, true);
+    if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: this.describeCheck(check) });
     const label = String(args.label || paths.join(", ")).slice(0, 200);
     const up = check.mode === "http"
       ? await this.runTransferLuau(source, LUAU_UPLOAD, { PATHS: luauStringList(paths), LABEL: luauString(label) })
       : await this.inlineCopy(source, paths, label);
-    if (up.error) return json({ ok: false, stage: "copy", mode: check.mode, check: described, error: up.error }, true);
+    if (up.error) return json({ ok: false, stage: "copy", mode: check.mode, error: up.error }, true);
     this.log({ type: "transfer", targetStudioId: source, message: `copied ${up.report.count} instance(s), ${up.report.bytes} bytes, key ${up.report.key} (${check.mode})` });
-    return json({
-      ok: true, stage: "copied", mode: check.mode, key: up.report.key, count: up.report.count, bytes: up.report.bytes, instances: up.report.instances, expiresAt: up.report.expiresAt, check: described,
-      next: `Call paste_instance with target_studio_id = the DESTINATION Studio (key '${up.report.key}', or omit key to paste the latest copy) within ${TRANSFER_TTL_MS / 3600000} hours.`,
-    });
+    return json({ ok: true, stage: "copied", mode: check.mode, key: up.report.key, count: up.report.count, bytes: up.report.bytes, expiresAt: up.report.expiresAt });
   }
 
   // paste_instance: fetch a parked copy into the destination Studio, parent it,
   // and (by default) delete it from the relay.
   async toolPasteInstance(args = {}) {
-    const json = (value, isError = false) => textResult(JSON.stringify(value, null, 2), isError);
+    const json = (value, isError = false) => textResult(JSON.stringify(value), isError);
     const pending = this.transfers.list();
     if (args.discard === true) {
       const key = String(args.key || "").trim();
-      if (!TRANSFER_KEY.test(key)) return textResult("discard: true requires the key of the copy to delete (pending keys are listed in gateway_status under transfer).", true);
+      if (!TRANSFER_KEY.test(key)) return textResult("discard: true requires the key of the copy to delete (paste_instance with check_only: true lists the pending keys).", true);
       return json({ ok: true, stage: "discarded", key, deleted: this.transfers.delete(key) });
     }
     const destination = String(args.target_studio_id || "").trim();
@@ -787,9 +1143,8 @@ class Gateway {
     }
     const check = await this.transferCheck(destination);
     const problem = this.checkProblems(check);
-    if (problem) return json({ ok: false, stage: "preflight", check, problem }, true);
-    const described = this.describeCheck(check);
-    if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: described, pending: pending.map(({ key, name, bytes, createdAt }) => ({ key, name, bytes, createdAt })), note: `This Studio can paste (${check.mode} mode). Call paste_instance again with a key (or none for the latest copy).` });
+    if (problem) return json({ ok: false, stage: "preflight", error: problem }, true);
+    if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: this.describeCheck(check), pending: pending.map(({ key, name, bytes, createdAt }) => ({ key, name, bytes, createdAt })) });
     const parentPath = args.destination_parent || "game.Workspace";
     const keep = args.keep === true;
     let down;
@@ -799,47 +1154,9 @@ class Gateway {
       down = await this.inlinePaste(destination, key, parentPath);
       if (!down.error) { down.report.kept = keep; down.report.deletedFromGateway = keep ? false : this.transfers.delete(key); }
     }
-    if (down.error) return json({ ok: false, stage: "paste", mode: check.mode, key, check: described, error: down.error, note: `The copy is still parked under key '${key}'; fix the destination problem and paste again, or discard it.` }, true);
+    if (down.error) return json({ ok: false, stage: "paste", mode: check.mode, key, error: down.error, note: `The copy is still parked under key '${key}'; fix the destination problem and paste again, or discard it.` }, true);
     this.log({ type: "transfer", targetStudioId: destination, message: `pasted key ${key} into ${down.report.parent} (${check.mode})` });
-    return json({ ok: true, stage: "pasted", mode: check.mode, key, count: down.report.count, bytes: down.report.bytes, parent: down.report.parent, instances: down.report.instances, deletedFromGateway: down.report.deletedFromGateway, kept: down.report.kept, check: described });
-  }
-
-  // upload_animation: publish KeyframeSequences from a Studio as Animation
-  // assets through AssetService:CreateAssetAsync. Runs entirely inside the
-  // target Studio under the account logged into it; only ids come back.
-  async toolUploadAnimation(args = {}) {
-    const json = (value, isError = false) => textResult(JSON.stringify(value, null, 2), isError);
-    const studio = String(args.target_studio_id || "").trim();
-    if (!studio) return textResult("upload_animation requires target_studio_id (machine-prefixed, from list_roblox_studios) of the Studio that holds the KeyframeSequence.", true);
-    const paths = [];
-    if (typeof args.instance_path === "string" && args.instance_path.trim()) paths.push(args.instance_path.trim());
-    if (Array.isArray(args.instance_paths)) for (const p of args.instance_paths) if (String(p).trim()) paths.push(String(p).trim());
-    if (!paths.length) return textResult("upload_animation requires instance_path (or instance_paths) pointing at KeyframeSequence instances, e.g. \"game.Workspace.Rig.AnimSaves.Walk\". The Animation Editor's Save creates them under <Rig>.AnimSaves.", true);
-    const target = this.parseTargetStudioId(studio);
-    if (target.problem) return textResult(`upload_animation requires explicit stateless routing. ${target.problem}`, true);
-    const name = String(args.name || "").trim();
-    if (name && paths.length > 1) return textResult("upload_animation: 'name' only applies when uploading a single KeyframeSequence. Omit it to name each asset after its KeyframeSequence.", true);
-    const description = String(args.description ?? "Uploaded via Studio MCP Gateway").trim();
-    let groupId = null;
-    if (args.group_id !== undefined && args.group_id !== null && String(args.group_id).trim() !== "") {
-      if (!/^\d+$/.test(String(args.group_id).trim())) return textResult(`upload_animation: group_id must be a numeric Roblox group id, got '${args.group_id}'.`, true);
-      groupId = String(args.group_id).trim();
-    }
-    const run = await this.runLuauReport(target, LUAU_CREATE_ANIMATION, {
-      PATHS: luauStringList(paths), NAME: luauString(name), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? "nil",
-    }, "UPLOAD_ERROR:");
-    if (run.error) return json({ ok: false, stage: "upload", target: target.fullId, error: run.error }, true);
-    const report = run.report;
-    const ok = report.failed === 0;
-    this.log({ type: "upload", targetStudioId: target.fullId, message: `upload_animation: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ""}${ok ? "" : ` (${report.failed} failed)`}` });
-    return json({
-      ok, stage: "uploaded", target: target.fullId, place: report.place, placeId: report.placeId,
-      creatorType: report.creatorType, creatorId: report.creatorId ?? null,
-      total: report.total, uploaded: report.uploaded, failed: report.failed, results: report.results,
-      note: ok
-        ? "Use each assetUrl as Animation.AnimationId. Animation assets cannot be deleted, only archived on the Creator Dashboard."
-        : "Some uploads failed; see results[].error. Typical causes: Studio is not logged in, the account lacks upload rights for the group, moderation rejected the name, or the place is not published.",
-    }, !ok && report.uploaded === 0);
+    return json({ ok: true, stage: "pasted", mode: check.mode, key, count: down.report.count, bytes: down.report.bytes, parent: down.report.parent, instances: down.report.instances, deletedFromGateway: down.report.deletedFromGateway, kept: down.report.kept });
   }
 
   label(rt) { return rt.config.label || rt.config.name; }
@@ -861,8 +1178,7 @@ class Gateway {
       config, cachePath, tools, client: null, transport: null,
       state: config.enabled === false ? "disabled" : "down",
       pid: null, connectedAt: null, lastError: null, reconnectTimer: null, backoff: 1000, generation: 0, connecting: null,
-      assertedStudio: null, verifiedAt: 0, inFlight: 0, queued: 0, setActiveBroken: false,
-      routeTail: Promise.resolve(),
+      inFlight: 0,
     };
     this.backends.set(config.name, rt);
     if (config.enabled !== false) this.connect(rt);
@@ -901,11 +1217,13 @@ class Gateway {
         rt.client = client;
         rt.transport = transport;
         rt.pid = transport.pid ?? transport._process?.pid ?? null;
-        // A fresh backend process has no active-studio pointer - force re-pinning.
-        rt.assertedStudio = null;
-        rt.verifiedAt = 0;
-        rt.setActiveBroken = false; // re-probe: an updated proxy may have fixed it
         rt.tools = await listToolsLenient(client, 30000);
+        // Studio MCP proxies have taken studio_id per call since Aug 2026. An
+        // older build with a mutable set_active_studio pointer cannot be routed
+        // reliably with several Studios open; say so once instead of guessing.
+        if (rt.tools.some((tool) => tool.name === "set_active_studio")) {
+          this.log({ type: "backend", backend: rt.config.name, message: "WARNING: this Studio MCP build uses a legacy set_active_studio pointer, which the gateway no longer drives. Update Roblox Studio on this machine." });
+        }
         fs.writeFileSync(rt.cachePath, JSON.stringify(rt.tools, null, 2) + "\n");
         // Only report "connected" once the tool catalog is in: status readers
         // and the cache file otherwise race the tools/list round trip.
@@ -949,13 +1267,59 @@ class Gateway {
     if (client) await client.close().catch(() => {});
   }
 
-  async restart(name) {
+  // Every restart says why: gateway_status shows the latest as lastRestart.
+  async restart(name, { reason = "requested", triggeringCall = null } = {}) {
     const rt = this.backends.get(name);
     if (!rt) throw new Error(`Unknown backend: ${name}`);
     if (rt.config.enabled === false) throw new Error(`Backend ${name} is disabled`);
+    rt.lastRestart = { at: now(), reason, triggeringCall };
+    rt.restarts = (rt.restarts || 0) + 1;
+    this.log({ type: "backend", backend: name, message: `restarting: ${reason}`, ...(triggeringCall ? { triggeringCall } : {}) });
     await this.stop(rt);
     rt.backoff = 1000;
     return this.connect(rt);
+  }
+
+  // Does the backend process itself still answer? An MCP ping never reaches
+  // a Studio. A JSON-RPC error back (a server without ping) is an answer too.
+  async backendAnswers(rt) {
+    if (rt.state !== "connected" || !rt.client) return false;
+    try { await rt.client.ping({ timeout: PING_TIMEOUT }); return true; }
+    catch (e) { return isServerError(e); }
+  }
+
+  // After a Studio call timed out: restart the backend only if the backend
+  // itself is what stopped answering. One stuck Studio is quarantined instead.
+  async checkBackendAfterTimeout(rt, target, tool) {
+    if (rt.checkingBackend) return;
+    rt.checkingBackend = true;
+    try {
+      if (await this.backendAnswers(rt)) return;
+      if (rt.state !== "connected") return; // already down and reconnecting
+      await this.restart(rt.config.name, {
+        reason: `backend did not answer a ping within ${PING_TIMEOUT / 1000}s after '${tool}' on ${target.fullId} timed out`,
+        triggeringCall: { tool, targetStudioId: target.fullId },
+      }).catch(() => {});
+    } finally {
+      rt.checkingBackend = false;
+    }
+  }
+
+  // When every Studio on a machine is quarantined, the machine's MCP server
+  // (or its link to Studio) may be what is wedged: restart it, at most once
+  // per allStuckRestartCooldownMs.
+  async restartIfAllStuck(fullId) {
+    const target = this.parseTargetStudioId(fullId);
+    if (target.problem) return;
+    const rt = target.rt;
+    const ids = [...(this.listed.get(target.machine)?.keys() || [])];
+    if (!ids.length || !ids.every((id) => this.health.blocked(id))) return;
+    if (rt.lastAllStuckRestartAt && Date.now() - rt.lastAllStuckRestartAt < this.health.settings.allStuckRestartCooldownMs) return;
+    rt.lastAllStuckRestartAt = Date.now();
+    await this.restart(rt.config.name, {
+      reason: `every Studio on this machine (${ids.length}) stopped responding`,
+      triggeringCall: { tool: this.health.state(fullId).lastTool || null, targetStudioId: fullId },
+    });
   }
 
   async renameBackend(oldName, newName) {
@@ -964,7 +1328,7 @@ class Gateway {
     if (!safeName(newName)) throw new Error("Name must use only letters, numbers, or hyphens (no underscores)." );
     if (newName === oldName) return rt;
     if (this.backends.has(newName)) throw new Error(`Backend name '${newName}' already exists.`);
-    if (rt.inFlight > 0 || rt.queued > 0) throw new Error(`Backend '${oldName}' has active or queued tool calls. Wait for them to finish before renaming it.`);
+    if (rt.inFlight > 0) throw new Error(`Backend '${oldName}' has active tool calls. Wait for them to finish before renaming it.`);
 
     const oldCachePath = rt.cachePath;
     const newCachePath = path.join(CACHE_DIR, `${newName}.tools.json`);
@@ -983,37 +1347,24 @@ class Gateway {
     this.config.disabledTools = this.config.disabledTools.map((entry) =>
       entry.startsWith(`${oldName}:`) ? `${newName}:${entry.slice(oldName.length + 1)}` : entry
     );
-    if (this.lastStudios.has(oldName)) {
-      this.lastStudios.set(newName, this.lastStudios.get(oldName));
-      this.lastStudios.delete(oldName);
-    }
     for (const entry of this.activity) if (entry.backend === oldName) entry.backend = newName;
     this.save();
     this.log({ type: "backend", backend: newName, message: `renamed from ${oldName}` });
     return rt;
   }
 
-  async withBackendRouteLock(rt, callback) {
-    const previous = rt.routeTail;
-    let release;
-    rt.routeTail = new Promise((resolve) => { release = resolve; });
-    rt.queued++;
-    await previous.catch(() => {});
-    rt.queued--;
-    try { return await callback(); }
-    finally { release(); }
-  }
-
   async callOnBackend(rt, tool, args, timeout = CALL_TIMEOUT, retryTransport = true) {
     if (rt.state !== "connected") await this.connect(rt).catch(() => {});
     if (!rt.client) throw new Error(rt.lastError || "backend is unavailable");
     rt.inFlight++;
+    const generation = rt.generation;
     try {
       try {
         return await rt.client.callTool({ name: tool, arguments: args || {} }, undefined, { timeout, maxTotalTimeout: timeout });
       } catch (first) {
-        if (!retryTransport) throw first;
-        await this.restart(rt.config.name);
+        if (!retryTransport || isServerError(first)) throw first;
+        if (rt.generation !== generation) await this.connect(rt);
+        else await this.restart(rt.config.name, { reason: `'${tool}' failed: ${errorText(first)}`, triggeringCall: { tool } });
         if (!rt.client) throw first;
         return await rt.client.callTool({ name: tool, arguments: args || {} }, undefined, { timeout, maxTotalTimeout: timeout });
       }
@@ -1031,73 +1382,253 @@ class Gateway {
     return null;
   }
 
-  async listStudiosMerged() {
+  // Record what one machine's MCP server listed. A Studio that is no longer
+  // open takes its cached place and its health record with it.
+  noteListed(machine, parsed) {
+    const previous = this.listed.get(machine) || new Map();
+    const current = new Map();
+    for (const s of parsed) {
+      const fullId = `${machine}:${s.id}`;
+      current.set(fullId, { firstSeenAt: previous.get(fullId)?.firstSeenAt ?? Date.now(), name: s.name ?? null });
+    }
+    for (const fullId of previous.keys()) if (!current.has(fullId)) this.forgetStudio(fullId);
+    for (const fullId of [...this.places.keys()]) if (fullId.startsWith(`${machine}:`) && !current.has(fullId)) this.places.delete(fullId);
+    this.listed.set(machine, current);
+  }
+
+  forgetStudio(fullId) {
+    this.places.delete(fullId);
+    this.health.forget(fullId);
+    const machine = fullId.slice(0, fullId.indexOf(":"));
+    this.listed.get(machine)?.delete(fullId);
+  }
+
+  busy(fullId) { return this.targetBusy.get(fullId) || 0; }
+  markBusy(fullId, delta) {
+    const count = this.busy(fullId) + delta;
+    if (count > 0) this.targetBusy.set(fullId, count); else this.targetBusy.delete(fullId);
+  }
+
+  // A machine's Studio processes (pid, window title, launch place, uptime),
+  // cached for PROCESS_FRESH_MS. Read-only and never through a Studio.
+  studioProcesses(machine) {
+    const entry = this.processCache.get(machine) || {};
+    if (entry.loading) return entry.loading;
+    if (entry.at && Date.now() - entry.at < PROCESS_FRESH_MS) return Promise.resolve(entry.list);
+    const lister = this.processListerFor(machine);
+    if (!lister) return Promise.resolve(null);
+    entry.loading = lister()
+      .then((list) => { entry.list = list; entry.error = null; return list; })
+      .catch((e) => { entry.list = null; entry.error = errorText(e); return null; })
+      .finally(() => { entry.at = Date.now(); entry.loading = null; });
+    this.processCache.set(machine, entry);
+    return entry.loading;
+  }
+
+  processListerFor(machine) {
+    if (PROCESS_FIXTURE) return () => this.fixtureHost(machine).listStudioProcesses();
+    const rt = this.backends.get(machine);
+    if (!rt || rt.config.enabled === false) return null;
+    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt) });
+    return host.problem ? null : () => host.listStudioProcesses();
+  }
+
+  // Merge every machine's open Studios into one list. Each entry is addressed
+  // by a machine-prefixed target_studio_id that agents pass on every call.
+  // Nothing here can wait on a Studio for long: place reads are short, run in
+  // parallel, and skip quarantined Studios, so one stuck window costs the
+  // listing at most one probe timeout, once.
+  async listStudios() {
     const studios = [];
     const problems = [];
     await Promise.all(this.enabledBackends().map(async (rt) => {
       const machine = rt.config.name;
       try {
         const result = await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
-        if (result.isError) { problems.push(`${machine} (${this.label(rt)}): ${textOf(result)}`); return; }
+        if (result.isError) { problems.push(`${machine}: ${textOf(result)}`); return; }
         const parsed = this.parseStudios(result);
-        if (!parsed) { problems.push(`${machine} (${this.label(rt)}): could not parse studio list`); return; }
-        this.lastStudios.set(machine, parsed);
-        for (const s of parsed) studios.push({
-          machine,
-          machineLabel: this.label(rt),
-          rawId: String(s.id),
-          rawName: s.name ?? String(s.id),
-          backendPinned: rt.assertedStudio != null && String(rt.assertedStudio) === String(s.id),
-          backendReportedActive: !!s.active,
-        });
+        if (!parsed) { problems.push(`${machine}: could not parse studio list`); return; }
+        this.noteListed(machine, parsed);
+        for (const s of parsed) {
+          const id = String(s.id);
+          // A proxy occasionally lists a window before it has a title.
+          const listedName = typeof s.name === "string" && s.name.trim() && s.name.trim() !== id ? s.name.trim() : null;
+          studios.push({ target_studio_id: `${machine}:${id}`, name: listedName, listedName, machine });
+        }
       } catch (e) {
-        problems.push(`${machine} (${this.label(rt)}): ${errorText(e)}`);
+        problems.push(`${machine}: ${errorText(e)}`);
       }
     }));
-    return { studios, problems };
-  }
+    // Refresh stale entries in the background. A Studio nobody has asked yet
+    // is worth a short wait, so the first listing already carries its place
+    // (or its unresponsive state) instead of making the reader come back.
+    const firstReads = [];
+    for (const studio of studios) {
+      const fullId = studio.target_studio_id;
+      const entry = this.places.get(fullId);
+      // A quarantined Studio is re-checked by the health monitor, and one busy
+      // with a call would not answer a probe now anyway.
+      if (this.health.blocked(fullId) || this.busy(fullId) || entry?.probing) continue;
+      if (entry && Date.now() - (entry.probedAt || entry.checkedAt || 0) <= PLACE_FRESH_MS) continue;
+      const target = this.parseTargetStudioId(fullId);
+      if (target.problem) continue;
+      const probe = this.probePlace(target).catch(() => {});
+      if (!entry) firstReads.push(probe);
+    }
+    // A Studio with no title and no place known yet may need naming from its
+    // machine's processes; start that read alongside the place reads.
+    // An unpublished place is only "Game" to its DataModel; its file names it.
+    const unnamed = (studio) => !studio.listedName && !this.places.get(studio.target_studio_id)?.info && !this.places.get(studio.target_studio_id)?.lastGood && !this.places.get(studio.target_studio_id)?.reportedName;
+    const unpublished = (studio) => Boolean(this.places.get(studio.target_studio_id)?.unpublished);
+    const needProcesses = new Set(studios.filter((s) => unnamed(s) || unpublished(s)).map((s) => s.machine));
+    for (const machine of needProcesses) {
+      const load = this.studioProcesses(machine);
+      if (!this.processCache.get(machine)?.list) firstReads.push(load);
+    }
+    if (firstReads.length) await Promise.race([Promise.allSettled(firstReads), sleepMs(this.health.settings.probeTimeoutMs + 1000)]);
 
-  async toolListStudios() {
-    const { studios, problems } = await this.listStudiosMerged();
-    const payload = {
-      note: "Stateless routing: copy a studio's full machine-prefixed id (for example 'mac:1234-...') into target_studio_id on EVERY Studio-bound tool call. Different agents may safely use different targets.",
-      machines: this.enabledBackends().map((rt) => ({ name: rt.config.name, label: this.label(rt), state: rt.state })),
-      studios: studios.map((s) => ({
-        id: `${s.machine}:${s.rawId}`,
-        target_studio_id: `${s.machine}:${s.rawId}`,
-        name: `${s.rawName} [${s.machine}]`,
-        machine: s.machine,
-        machineLabel: s.machineLabel,
-        backendPinned: s.backendPinned,
-        backendReportedActive: s.backendReportedActive,
-      })),
-    };
-    if (problems.length) payload.problems = problems;
-    return textResult(JSON.stringify(payload, null, 2));
-  }
+    const identities = new Map();
+    const fileNames = new Map();
+    for (const machine of needProcesses) {
+      const processes = this.processCache.get(machine)?.list;
+      if (!processes) continue;
+      const onMachine = studios.filter((s) => s.machine === machine).map((s) => ({ ...this.identityOf(s.target_studio_id, s.listedName), unpublished: unpublished(s) }));
+      for (const [fullId, identity] of identifyStudios(onMachine, processes)) identities.set(fullId, identity);
+      for (const [fullId, name] of nameUnpublishedStudios(onMachine, processes)) fileNames.set(fullId, name);
+    }
 
-  async toolSetActiveStudio(args) {
-    const raw = String(args?.studio_id ?? "").trim();
-    if (!raw) return textResult("set_active_studio requires studio_id (machine-prefixed, from list_roblox_studios).", true);
-    const target = this.parseTargetStudioId(raw);
-    if (target.problem) return textResult(target.problem, true);
-    return this.withBackendRouteLock(target.rt, async () => {
-      if (this.backendIsStateless(target.rt)) {
-        // Nothing to pin - validate the target against the live studio list.
-        const listResult = await this.callOnBackend(target.rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
-        const studios = listResult.isError ? null : this.parseStudios(listResult);
-        if (!studios) return textResult(`Could not validate '${target.fullId}': studio list on machine '${target.machine}' is unavailable (${listResult.isError ? textOf(listResult) : "unparseable"}).`, true);
-        this.lastStudios.set(target.machine, studios);
-        if (!studios.some((s) => String(s.id) === target.studioId)) {
-          return textResult(`Studio '${target.fullId}' is not open on machine '${target.machine}'. Call list_roblox_studios and pick an open studio.`, true);
-        }
+    for (const studio of studios) {
+      const fullId = studio.target_studio_id;
+      const entry = this.places.get(fullId);
+      const health = this.health.state(fullId);
+      const unresponsive = health.state !== "ok";
+      studio.state = health.state;
+      if (unresponsive) {
+        Object.assign(studio, { since: health.since, lastError: health.lastError, quarantined: health.quarantined, ...(health.quarantinedUntil ? { quarantinedUntil: health.quarantinedUntil } : {}) });
+        // The last place it reported, marked stale: it may have changed since.
+        const stale = entry?.info || entry?.lastGood?.info || null;
+        studio.place = stale;
+        if (stale) { studio.placeStale = true; studio.placeCheckedAt = new Date(entry.info ? entry.checkedAt : entry.lastGood.checkedAt).toISOString(); }
       } else {
-        const pinProblem = await this.pinTargetStudio(target.rt, target.studioId, target.fullId);
-        if (pinProblem) return pinProblem;
+        Object.assign(studio, this.placeSummary(fullId));
       }
-      const known = (this.lastStudios.get(target.machine) || []).find((s) => String(s.id) === target.studioId);
-      return textResult(`Validated target_studio_id '${target.fullId}'${known?.name ? ` (${known.name})` : ""}. This gateway is stateless: pass target_studio_id='${target.fullId}' on EVERY subsequent Studio-bound tool call. This selection is not stored for the agent.`);
-    });
+      const firstSeenAt = this.listed.get(studio.machine)?.get(fullId)?.firstSeenAt;
+      studio.listedSince = firstSeenAt ? new Date(firstSeenAt).toISOString() : null;
+      const identity = identities.get(fullId);
+      if (identity) studio.identity = identity;
+      // The place read from the DataModel is a better name than a bare id;
+      // failing that, whatever is known without asking the Studio.
+      if (fileNames.has(fullId)) studio.name = fileNames.get(fullId);
+      studio.name ||=studio.place?.name || entry?.reportedName
+        || describeUnknownStudio({ unresponsive, identity, listedForSeconds: firstSeenAt ? (Date.now() - firstSeenAt) / 1000 : null });
+      delete studio.listedName;
+    }
+    // Keep each machine's relay check current, in the background, so the
+    // dashboard can flag a machine whose copies would fall back to inline.
+    for (const rt of this.enabledBackends()) void this.checkRelayFor(rt.config.name, studios).catch(() => {});
+    const machines = this.enabledBackends().map((rt) => ({ name: rt.config.name, label: this.label(rt), state: rt.state }));
+    return { machines, studios, problems };
+  }
+
+  // What is known about a listed Studio without asking it, for matching it to
+  // its machine's processes (lib/studio-identity.js): its place, file and the
+  // names its window title may start with.
+  identityOf(fullId, listedName) {
+    const entry = this.places.get(fullId);
+    const place = entry?.info || entry?.lastGood?.info || null;
+    const fromName = placeFromListedName(listedName);
+    const titleName = listedName && !fromName.file ? listedName.replace(/\s*\(placeId:\s*\d+\)\s*$/i, "") : null;
+    return { target_studio_id: fullId, placeId: place?.placeId || fromName.placeId, file: fromName.file, names: [place?.name, entry?.reportedName, titleName] };
+  }
+
+  // A machine's Studios as its MCP server lists them right now (and noted).
+  async listedOn(rt) {
+    const result = await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
+    if (result.isError) throw new Error(textOf(result));
+    const parsed = this.parseStudios(result);
+    if (!parsed) throw new Error(`could not parse the studio list from '${rt.config.name}'`);
+    this.noteListed(rt.config.name, parsed);
+    return parsed;
+  }
+
+
+  // A machine's OS-level access (lib/place-hosts.js), for open_place and for
+  // fetching video captures.
+  machineHostFor(machine) {
+    const rt = this.backends.get(machine);
+    if (!rt || rt.config.enabled === false) return { problem: `Machine '${machine}' is not enabled in the gateway. Machines: ${this.enabledBackends().map((b) => `'${b.config.name}'`).join(", ") || "none"}.` };
+    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt) });
+    if (host.problem) return { problem: host.problem };
+    return { host, label: this.label(rt) };
+  }
+
+  // open_place's way into a machine. A backend opts out with "openPlace": false.
+  placeHostFor(machine) {
+    const rt = this.backends.get(machine);
+    if (rt?.config.enabled !== false && rt?.config.openPlace === false) return { problem: `Opening places is turned off for machine '${machine}' (${this.label(rt)}). Ask the user to open it.` };
+    const reach = this.machineHostFor(machine);
+    if (reach.problem && rt && rt.config.enabled !== false) return { problem: `Cannot open places on '${machine}': ${reach.problem}` };
+    return reach;
+  }
+
+
+  // Tests: a machine whose Studio processes are the fixture file's. Tests
+  // never reach a real Studio process this way.
+  fixtureHost(machine) {
+    const read = () => JSON.parse(fs.readFileSync(PROCESS_FIXTURE, "utf8"));
+    return {
+      async listStudioProcesses() { const fixture = read(); return Array.isArray(fixture[machine]) ? fixture[machine] : []; },
+    };
+  }
+
+  // The listed Studio on one machine that has this place open, or null. A
+  // published place is matched by the placeId in its name or its probed
+  // place; a file by its file name.
+  async findOpenStudio(machine, spec) {
+    const rt = this.backends.get(machine);
+    if (!rt) return null;
+    const parsed = await this.listedOn(rt);
+    const entries = parsed.map((s) => ({ target_studio_id: `${machine}:${s.id}`, name: String(s.name ?? s.id) }));
+    if (spec.file) {
+      const wanted = spec.file.split(/[\\/]/).pop().toLowerCase();
+      return entries.find((e) => e.name.toLowerCase() === wanted) || null;
+    }
+    const named = (e) => Number(/\(placeId:\s*(\d+)\)/.exec(e.name)?.[1]);
+    const probed = (e) => this.places.get(e.target_studio_id)?.info?.placeId;
+    const hit = entries.find((e) => named(e) === spec.placeId || probed(e) === spec.placeId);
+    if (hit) return hit;
+    // Windows a name does not identify are asked which place they hold.
+    const unknown = entries.filter((e) => !named(e) && !this.places.get(e.target_studio_id)?.info);
+    await Promise.all(unknown.map((e) => {
+      const target = this.parseTargetStudioId(e.target_studio_id);
+      const entry = this.places.get(e.target_studio_id);
+      if (target.problem || this.health.blocked(e.target_studio_id) || (entry && Date.now() - (entry.probedAt || entry.checkedAt || 0) < PLACE_FRESH_MS)) return null;
+      return this.probePlace(target).catch(() => null);
+    }));
+    return entries.find((e) => probed(e) === spec.placeId) || null;
+  }
+
+  // What an agent needs to pick a target. The machine is already the prefix
+  // of target_studio_id, and the place's DataModel name and cache time are
+  // bookkeeping; the dashboard's /api/studios still gets all of it.
+  async toolListStudios() {
+    const payload = await this.listStudios();
+    if (!payload.problems.length) delete payload.problems;
+    payload.studios = payload.studios.map(({ target_studio_id, name, state, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince }) => ({
+      target_studio_id,
+      name,
+      state,
+      place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
+      ...(placeProblem ? { placeProblem } : {}),
+      ...(state !== "ok" ? {
+        since, lastError,
+        ...(quarantinedUntil ? { quarantinedUntil } : {}),
+        listedSince,
+        note: "Connected but not answering (loading, a modal dialog, or a busy main thread). Calls to it fail fast until it answers again; it rejoins by itself. Pick another Studio or ask the user to check this window.",
+      } : {}),
+      ...(identity ? { identity } : {}),
+    }));
+    return textResult(JSON.stringify(payload));
   }
 
   parseTargetStudioId(rawValue) {
@@ -1113,90 +1644,109 @@ class Gateway {
     return { fullId: `${machine}:${studioId}`, machine, studioId, rt };
   }
 
-  // Roblox Studio MCP builds from Aug 2026 are natively stateless: they have no
-  // set_active_studio tool and instead take a per-call studio_id argument.
-  backendIsStateless(rt) {
-    return rt.tools.length > 0 && !rt.tools.some((tool) => tool.name === "set_active_studio");
+  // Studio proxies take the studio per call as studio_id. Agents only ever see
+  // target_studio_id, so the gateway fills studio_id in from it here.
+  withStudioId(rt, name, args, studioId) {
+    const tool = rt.tools.find((t) => t.name === name);
+    return tool?.inputSchema?.properties?.studio_id ? { ...args, studio_id: studioId } : args;
   }
 
-  async pinTargetStudio(rt, studioId, fullId) {
-    // Natively stateless proxy: studio_id travels with every forwarded call,
-    // so there is nothing to pin (and no set_active_studio to call).
-    if (this.backendIsStateless(rt)) return null;
-    // Same target pinned moments ago - skip the redundant round trip.
-    if (rt.assertedStudio === studioId && Date.now() - rt.verifiedAt < 5000) return null;
-    if (!rt.setActiveBroken) {
-      const result = await this.callOnBackend(rt, "set_active_studio", { studio_id: studioId }, STUDIO_TIMEOUT);
-      if (!result.isError) {
-        rt.assertedStudio = studioId;
-        rt.verifiedAt = Date.now();
-        this.log({ type: "routing", backend: rt.config.name, targetStudioId: fullId, message: `pinned target ${fullId}` });
-        return null;
-      }
-      const failure = textOf(result);
-      // Roblox Studio MCP builds from Aug 2026 advertise set_active_studio in
-      // tools/list but no longer handle it at the proxy layer - the call falls
-      // through into Studio and fails with "Tool (handler) not found". Detect
-      // that once and stop calling it (it also spams Studio's output log).
-      if (!/tool (handler )?not found/i.test(failure)) {
-        return textResult(`Could not route to target_studio_id '${fullId}': ${failure}`, true);
-      }
-      rt.setActiveBroken = true;
-      this.log({ type: "backend", backend: rt.config.name, message: "proxy no longer handles set_active_studio - falling back to list-verified routing" });
+  // Every Studio-bound call goes through here. A quarantined Studio is not
+  // called at all; a call that times out marks its Studio unresponsive and
+  // never restarts the machine's backend unless the backend itself is dead.
+  async callOnTarget(rt, target, name, args, { timeoutMs } = {}) {
+    if (this.health.blocked(target.fullId)) {
+      return name === "get_studio_state" ? this.unresponsiveState(target) : textResult(this.health.message(target.fullId), true);
     }
-    // Fallback: verify the target against the live studio list and only proceed
-    // when routing is unambiguous (single studio, or the proxy already reports
-    // the target as its active studio).
-    const listResult = await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
-    const studios = listResult.isError ? null : this.parseStudios(listResult);
-    if (!studios) return textResult(`Could not route to target_studio_id '${fullId}': the studio list on machine '${rt.config.name}' is unavailable (${listResult.isError ? textOf(listResult) : "unparseable"}).`, true);
-    this.lastStudios.set(rt.config.name, studios);
-    const target = studios.find((s) => String(s.id) === studioId);
-    if (!target) return textResult(`Target studio '${fullId}' is no longer open on machine '${rt.config.name}'. Call list_roblox_studios and pick an open studio.`, true);
-    if (studios.length === 1 || target.active) {
-      rt.assertedStudio = studioId;
-      rt.verifiedAt = Date.now();
-      return null;
+    const callTimeoutMs = this.health.settings.callTimeoutMs;
+    // get_studio_state is answered in milliseconds by a live Studio, so a
+    // short wait is enough to say "connected but not responding".
+    const timeout = timeoutMs ?? (LONG_RUNNING_TOOLS.has(name) ? CALL_TIMEOUT
+      : MODE_TRANSITION_TOOLS.has(name) ? TRANSITION_TIMEOUT
+      : name === "get_studio_state" ? this.health.settings.probeTimeoutMs
+      : callTimeoutMs);
+    this.markBusy(target.fullId, 1);
+    const generation = rt.generation;
+    let result;
+    try {
+      try {
+        result = await this.callOnBackend(rt, name, args, timeout, false);
+      } catch (e) {
+        if (isTimeout(e) || isServerError(e)) throw e;
+        // Transport failure (the backend process or its pipe died): reconnect
+        // it once and retry the call. If something else already restarted it
+        // under this call, join that instead of restarting it again.
+        if (rt.generation !== generation) await this.connect(rt);
+        else await this.restart(rt.config.name, { reason: `transport failure during '${name}' on ${target.fullId}: ${errorText(e)}`, triggeringCall: { tool: name, targetStudioId: target.fullId } });
+        result = await this.callOnBackend(rt, name, args, timeout, false);
+      }
+    } catch (e) {
+      this.markBusy(target.fullId, -1);
+      // The backend answered with an error: it is alive, and so is the call path.
+      if (!isTimeout(e)) throw e;
+      // The SDK has cancelled the request downstream. It is never repeated:
+      // it may be expensive or mutating, and may still have run in Studio.
+      // A timeout while another call to the same Studio is running says the
+      // Studio is busy, not stuck; that other call will tell.
+      if (!MODE_TRANSITION_TOOLS.has(name) && !this.busy(target.fullId)) {
+        this.health.timedOut(target.fullId, { error: errorText(e), tool: name, severe: timeout >= callTimeoutMs });
+      }
+      // Only a backend that no longer answers a ping is restarted.
+      void this.checkBackendAfterTimeout(rt, target, name);
+      if (MODE_TRANSITION_TOOLS.has(name)) {
+        return textResult(`'${name}' did not respond within ${Math.round(TRANSITION_TIMEOUT / 60000)} minutes, but the transition may still be completing in Studio. The backend was left running. Poll get_studio_state on '${target.fullId}' until the datamodel you need appears; do NOT re-send '${name}'.`, true);
+      }
+      if (name === "get_studio_state") return this.unresponsiveState(target);
+      const marked = this.health.blocked(target.fullId) ? " It is now quarantined: further calls to it fail fast until it answers again."
+        : this.health.unresponsive(target.fullId) ? " It is now marked unresponsive and is being re-checked." : "";
+      throw new Error(`Tool '${name}' got no answer from ${target.fullId} within ${Math.round(timeout / 1000)}s; the request was cancelled and not repeated (it may still have run in Studio).${marked} The machine's backend was not restarted, and other Studios on it are unaffected.`);
     }
-    const activeStudio = studios.find((s) => s.active);
-    return textResult(`Machine '${rt.config.name}' (${this.label(rt)}) is running a Roblox Studio MCP build whose instance switching is broken (set_active_studio is advertised but unhandled), and ${studios.length} studios are open, so '${fullId}' cannot be targeted reliably. ${activeStudio ? `The proxy currently targets '${rt.config.name}:${activeStudio.id}' (${activeStudio.name}) - use that target_studio_id, or` : "Ask the user to"} close the other Studio windows on that machine.`, true);
+    this.markBusy(target.fullId, -1);
+    // Any answer, even an error, means the Studio is responding.
+    this.health.succeeded(target.fullId);
+    return result;
   }
 
-  async callOnTarget(rt, target, name, args) {
-    const run = async () => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const pinProblem = await this.pinTargetStudio(rt, target.studioId, target.fullId);
-        if (pinProblem) return pinProblem;
-        try {
-          // Retry the whole pin+call transaction, never the tool by itself: a
-          // backend restart clears its active-studio pointer.
-          const timeout = LONG_RUNNING_TOOLS.has(name) ? CALL_TIMEOUT
-            : MODE_TRANSITION_TOOLS.has(name) ? TRANSITION_TIMEOUT
-            : ORDINARY_CALL_TIMEOUT;
-          return await this.callOnBackend(rt, name, args, timeout, false);
-        } catch (e) {
-          // A timeout means the request itself may still be running downstream.
-          // Kill/reconnect that backend to clear it, but do not repeat the same
-          // potentially expensive or mutating operation.
-          if (/timed?\s*out|timeout/i.test(errorText(e))) {
-            if (MODE_TRANSITION_TOOLS.has(name)) {
-              // Deliberately NOT restarting: that would kill the play session
-              // and disconnect every studio on this machine.
-              return textResult(`'${name}' did not respond within ${Math.round(TRANSITION_TIMEOUT / 60000)} minutes, but the transition may still be completing in Studio. The backend was left running. Poll get_studio_state on '${target.fullId}' until the datamodel you need appears; do NOT re-send '${name}'.`, true);
-            }
-            await this.restart(rt.config.name).catch(() => {});
-            throw new Error(`Tool '${name}' timed out after ${LONG_RUNNING_TOOLS.has(name) ? "10 minutes" : "90 seconds"}; the backend was restarted and the call was not repeated.`);
-          }
-          if (attempt > 0) throw e;
-          await this.restart(rt.config.name);
-        }
+  // get_studio_state for a Studio that does not answer: what the gateway
+  // knows without it, instead of a timeout.
+  unresponsiveState(target) {
+    const health = this.health.state(target.fullId);
+    const listedAt = this.listed.get(target.machine)?.get(target.fullId);
+    const connection = listedAt
+      ? `connected (listed by machine '${target.machine}''s Studio MCP server since ${new Date(listedAt.firstSeenAt).toISOString()})`
+      : `not listed by machine '${target.machine}''s Studio MCP server at the last check (call list_roblox_studios)`;
+    const since = health.since ? ` since ${health.since}` : "";
+    const until = health.quarantinedUntil ? ` Calls to it fail fast; the gateway re-checks it at ${health.quarantinedUntil} and it rejoins by itself as soon as it answers.` : " The gateway is re-checking it.";
+    return textResult(`- Current Studio Mode: Unknown (not responding)\n- Available DataModels: none\nStudio ${target.fullId} is ${connection} but not responding${since}: likely loading, a modal dialog, or a busy main thread. Last error: ${health.lastError || "timed out"}.${until} Pick another Studio or ask the user to check that window.`, true);
+  }
+
+  // The health monitor's cheap background re-check of an unresponsive Studio.
+  async recheckTarget(fullId, timeoutMs) {
+    const target = this.parseTargetStudioId(fullId);
+    if (target.problem) { this.health.forget(fullId); return "skipped"; }
+    const rt = target.rt;
+    if (rt.state !== "connected" || !rt.client || this.busy(fullId)) return "skipped";
+    // Still open? The machine's MCP server answers this without the Studio.
+    try {
+      const listed = this.parseStudios(await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT, false));
+      if (listed) {
+        this.noteListed(target.machine, listed);
+        if (!listed.some((s) => String(s.id) === target.studioId)) return "skipped"; // forgotten by noteListed
       }
-    };
-    // New Studio proxies route by a studio_id argument on every request. They
-    // have no shared active-studio pointer, so serializing them needlessly makes
-    // one slow tool block every other agent on the machine.
-    if (this.backendIsStateless(rt)) return run();
-    return this.withBackendRouteLock(rt, run);
+    } catch {
+      return "skipped";
+    }
+    const tool = rt.tools.some((t) => t.name === "get_studio_state") ? "get_studio_state" : "execute_luau";
+    const args = tool === "get_studio_state" ? {} : { datamodel_type: "Edit", code: "return 1" };
+    try {
+      await this.callOnBackend(rt, tool, this.withStudioId(rt, tool, args, target.studioId), timeoutMs, false);
+      return "ok";
+    } catch (e) {
+      if (isServerError(e)) return "ok";
+      if (!isTimeout(e)) return "skipped";
+      void this.checkBackendAfterTimeout(rt, target, `${tool} (re-check)`);
+      return { result: "timeout", error: `did not answer a ${tool} re-check within ${Math.round(timeoutMs / 1000)}s` };
+    }
   }
 
   // After start_stop_play succeeds, Studio needs a while to bring the play
@@ -1204,64 +1754,128 @@ class Gateway {
   // so agents get one clean "ready" result instead of a window of
   // "Target is not reachable" errors to spam through.
   async waitForPlayTransition(rt, target, isStart) {
-    const stateTool = rt.tools.find((tool) => tool.name === "get_studio_state");
-    if (!stateTool) return null;
-    const stateArgs = {};
-    if (stateTool.inputSchema?.properties?.studio_id) stateArgs.studio_id = target.studioId;
+    if (!rt.tools.some((tool) => tool.name === "get_studio_state")) return null;
+    const stateArgs = this.withStudioId(rt, "get_studio_state", {}, target.studioId);
     const deadline = Date.now() + 100000;
     let lastText = "";
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 4000));
-      try {
-        const state = await this.callOnBackend(rt, "get_studio_state", stateArgs, STUDIO_TIMEOUT, false);
-        lastText = textOf(state);
-        if (!state.isError && lastText) {
-          const hasPlay = /server|client/i.test(lastText);
-          const hasEdit = /edit/i.test(lastText);
-          if (isStart && hasPlay) return `Play mode is READY - get_studio_state reports: ${lastText.slice(0, 300)}`;
-          if (!isStart && hasEdit && !hasPlay) return `Edit mode is READY - get_studio_state reports: ${lastText.slice(0, 300)}`;
-        }
-      } catch {}
+    // A Studio coming in or out of play is slow on purpose: the gateway's own
+    // probes leave it alone, and a slow answer here is not held against it.
+    this.markBusy(target.fullId, 1);
+    try {
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+        try {
+          const state = await this.callOnBackend(rt, "get_studio_state", stateArgs, STUDIO_TIMEOUT, false);
+          this.health.succeeded(target.fullId);
+          lastText = textOf(state);
+          if (!state.isError && lastText) {
+            const hasPlay = /server|client/i.test(lastText);
+            const hasEdit = /edit/i.test(lastText);
+            if (isStart && hasPlay) return `Play mode is READY - get_studio_state reports: ${lastText.slice(0, 300)}`;
+            if (!isStart && hasEdit && !hasPlay) return `Edit mode is READY - get_studio_state reports: ${lastText.slice(0, 300)}`;
+          }
+        } catch {}
+      }
+    } finally {
+      this.markBusy(target.fullId, -1);
     }
     return `Note: the transition is still settling after ~100s${lastText ? ` (latest get_studio_state: ${lastText.slice(0, 200)})` : ""}. Poll get_studio_state until the datamodel you need is available before running other tools; do NOT re-send start_stop_play.`;
   }
 
-  async callUnified(name, args) {
+  // A missing datamodel is either a transition in progress, where waiting is
+  // right, or a Studio settled in the other mode (someone is playtesting, or
+  // nobody is), where waiting never ends. Ask the Studio which before advising.
+  async datamodelHint(rt, target, requested, errorMessage) {
+    const transition = "TRANSIENT: Studio is mid play-mode transition. WAIT and poll get_studio_state on this target until the datamodel you need (Edit/Server/Client) is listed, instead of re-sending commands. Never re-send start_stop_play while a transition is in progress - it makes the window longer.";
+    if (/Start play hasn't finished yet/i.test(errorMessage)) return transition;
+    let state = null;
+    if (rt.tools.some((tool) => tool.name === "get_studio_state")) {
+      try {
+        const reply = await this.callOnBackend(rt, "get_studio_state", this.withStudioId(rt, "get_studio_state", {}, target.studioId), STUDIO_TIMEOUT, false);
+        if (!reply.isError) state = parseStudioState(textOf(reply));
+      } catch {}
+    }
+    const settled = state && SETTLED_DATAMODELS[state.mode]?.every((datamodel) => state.available.includes(datamodel));
+    if (!settled) return transition;
+    const available = state.available.join(", ");
+    if (requested && state.available.includes(requested)) {
+      return `Studio has settled in ${state.mode} mode and the ${requested} datamodel is available now (datamodels: ${available}). Retry the call.`;
+    }
+    const missing = requested ? `, so there is no ${requested} datamodel` : "";
+    if (state.mode === "Play") {
+      return `PLAYTEST RUNNING: Studio is in Play mode (datamodels: ${available})${missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Server or Client if that fits the task. Otherwise stop the playtest with start_stop_play only if you started it; if the user is playtesting, tell them this needs Edit mode. If you need a playtest of your own, queue for the next one with wait_for_playtest.`;
+    }
+    return `EDIT MODE: no playtest is running (datamodels: ${available})${missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Edit, or if the task needs a playtest, queue for one with wait_for_playtest, then start it with start_stop_play once it is your turn.`;
+  }
+
+  // For gateway services that poll a Studio (the playtest queue re-reads
+  // Studio state every few seconds): the same routing and timeouts as
+  // callUnified, without an activity-log line per call.
+  async callDirect(name, args, options = {}) {
+    const target = this.parseTargetStudioId(args?.target_studio_id);
+    if (target.problem) return textResult(target.problem, true);
+    const rt = target.rt;
+    if (!rt.tools.some((tool) => tool.name === name)) return textResult(`Tool '${name}' is not provided by machine '${target.machine}' (${this.label(rt)}).`, true);
+    const { target_studio_id: _ignored, ...rest } = args || {};
+    try {
+      return await this.callOnTarget(rt, target, name, this.withStudioId(rt, name, rest, target.studioId), options);
+    } catch (e) {
+      return textResult(`${target.fullId}: ${errorText(e)}`, true);
+    }
+  }
+
+  // A Studio's mode and datamodels ({ mode, available }), or null if it
+  // cannot be read right now.
+  async studioState(targetStudioId) {
+    const reply = await this.callDirect("get_studio_state", { target_studio_id: targetStudioId });
+    return reply.isError ? null : parseStudioState(textOf(reply));
+  }
+
+  // options.timeoutMs overrides the per-tool timeout (the gateway's own short
+  // probes use it).
+  async callUnified(name, args, options = {}) {
     if (this.config.disabledTools.includes(name)) return textResult(`Tool '${name}' is disabled in Studio MCP Gateway.`, true);
     try {
       if (name === "list_roblox_studios") return await this.toolListStudios();
-      if (name === "set_active_studio") return await this.toolSetActiveStudio(args);
       if (name === "copy_instance") return await this.toolCopyInstance(args);
       if (name === "paste_instance") return await this.toolPasteInstance(args);
-      if (name === "upload_animation") return await this.toolUploadAnimation(args);
+      if (name === "upload_animations") return await this.toolUploadAnimations(args);
+      if (this.assets?.toolNames.has(name)) return await this.assets.handleTool(name, args || {});
+      if (this.playtests.toolNames.has(name)) return await this.playtests.handleTool(name, args || {});
+      if (this.launcher.toolNames.has(name)) return await this.launcher.handleTool(name, args || {});
+      if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
     } catch (e) {
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
     }
     const target = this.parseTargetStudioId(args?.target_studio_id);
-    if (target.problem) return textResult(`Tool '${name}' requires explicit stateless routing. ${target.problem}`, true);
+    if (target.problem) return textResult(`Tool '${name}' needs a target_studio_id. ${target.problem}`, true);
     const rt = target.rt;
     if (!rt.tools.some((tool) => tool.name === name)) return textResult(`Tool '${name}' is not provided by machine '${target.machine}' (${this.label(rt)}). Choose a target_studio_id on a machine that provides it.`, true);
     if (this.config.disabledTools.includes(`${rt.config.name}:${name}`)) {
       return textResult(`Tool '${name}' is disabled on machine '${rt.config.name}' (${this.label(rt)}) in Studio MCP Gateway. Choose a target on another machine or enable the tool in the gateway dashboard.`, true);
     }
-    const forwardedArgs = { ...(args || {}) };
-    delete forwardedArgs.target_studio_id;
-    // New-API proxies take the studio per call - inject it from the routing
-    // target so agents only ever deal with target_studio_id.
-    const backendTool = rt.tools.find((tool) => tool.name === name);
-    if (backendTool?.inputSchema?.properties?.studio_id) forwardedArgs.studio_id = target.studioId;
+    const { target_studio_id: _ignored, ...rest } = args || {};
+    // The playtest queue watches every mode change so the next agent's turn
+    // starts as soon as a playtest ends. It never blocks one.
+    const isPlayCall = name === "start_stop_play";
+    if (isPlayCall) this.playtests.beforePlay(target.fullId, rest.is_start !== false);
+    // A recording's last capture is lost once play stops; finish it first.
+    if (isPlayCall && rest.is_start === false) await this.recorder.beforePlayStop(target.fullId).catch(() => {});
+    let playAccepted = false;
+    const forwardedArgs = this.withStudioId(rt, name, rest, target.studioId);
     const started = Date.now();
     const callId = this.nextCallId++;
     const activeCall = { id: callId, backend: rt.config.name, targetStudioId: target.fullId, tool: name, startedAt: started };
     this.activeCalls.set(callId, activeCall);
     this.log({ type: "tool-start", ...activeCall });
     try {
-      let result = await this.callOnTarget(rt, target, name, forwardedArgs);
+      let result = await this.callOnTarget(rt, target, name, forwardedArgs, options);
       if (name === "start_stop_play" && result) {
         // Roblox answers an accepted start asynchronously with the error text
         // "Start play hasn't finished yet" - that is initiation, not failure.
         const asyncStart = result.isError && /Start play hasn't finished yet/i.test(textOf(result));
-        if (!result.isError || asyncStart) {
+        playAccepted = !result.isError || asyncStart;
+        if (playAccepted) {
           const readiness = await this.waitForPlayTransition(rt, target, forwardedArgs.is_start !== false);
           if (readiness && asyncStart && /READY/.test(readiness)) {
             result = textResult(`start_stop_play accepted; Studio reported the transition as in progress and the gateway waited for it. ${readiness}`);
@@ -1271,7 +1885,8 @@ class Gateway {
         }
       }
       if (result?.isError && TRANSIENT_PLAY_ERRORS.test(textOf(result))) {
-        result.content = [...(result.content || []), { type: "text", text: "TRANSIENT: Studio is mid play-mode transition. WAIT and poll get_studio_state on this target until the datamodel you need (Edit/Server/Client) is listed, instead of re-sending commands. Never re-send start_stop_play while a transition is in progress - it makes the window longer." }];
+        const hint = await this.datamodelHint(rt, target, forwardedArgs.datamodel_type, textOf(result));
+        result.content = [...(result.content || []), { type: "text", text: hint }];
       }
       this.log({ type: "tool", backend: rt.config.name, targetStudioId: target.fullId, tool: name, durationMs: Date.now() - started, ok: !result.isError });
       return result;
@@ -1281,6 +1896,7 @@ class Gateway {
       return textResult(message, true);
     } finally {
       this.activeCalls.delete(callId);
+      if (isPlayCall) this.playtests.afterPlay(target.fullId, rest.is_start !== false, playAccepted);
     }
   }
 
@@ -1290,12 +1906,13 @@ class Gateway {
       for (const tool of rt.tools) if (!merged.has(tool.name)) merged.set(tool.name, JSON.parse(JSON.stringify(tool)));
     }
     const machines = this.enabledBackends().map((rt) => `'${rt.config.name}' (${this.label(rt)})`).join(", ") || "none";
+    // The gateway routes by target_studio_id; a legacy proxy's pointer tool is
+    // never forwarded.
+    merged.delete("set_active_studio");
     const listTool = merged.get("list_roblox_studios");
-    if (listTool) listTool.description = `List all open Roblox Studio instances across every connected machine: ${machines}. Copy the returned machine-prefixed id (for example 'win:<id>') into target_studio_id on EVERY subsequent Studio-bound tool call. Each agent can use a different target independently.`;
-    const setTool = merged.get("set_active_studio");
-    if (setTool) setTool.description = `Validate and temporarily pin a Roblox Studio target. Use the machine-prefixed studio_id from list_roblox_studios (for example 'mac:<id>'). This does NOT store routing for later calls: pass the same value as target_studio_id on EVERY Studio-bound tool call.`;
+    if (listTool) listTool.description = `List the open Roblox Studios on every connected machine: ${machines}. Pass an entry's target_studio_id (for example 'win:<id>') to every Studio-bound tool call.`;
     for (const [name, tool] of merged) {
-      if (name === "list_roblox_studios" || name === "set_active_studio") continue;
+      if (name === "list_roblox_studios") continue;
       const schema = tool.inputSchema && typeof tool.inputSchema === "object"
         ? tool.inputSchema
         : { type: "object" };
@@ -1308,11 +1925,10 @@ class Gateway {
       }
       schema.properties.target_studio_id = {
         type: "string",
-        description: "Required stateless routing target from list_roblox_studios, including the machine prefix (for example 'win:<id>'). Pass it on every call; selections are never inherited from another call or agent.",
+        description: "Which Studio to run this in: a target_studio_id from list_roblox_studios, machine prefix included (for example 'win:<id>').",
       };
       schema.required = [...new Set([...(Array.isArray(schema.required) ? schema.required : []), "target_studio_id"])];
       tool.inputSchema = schema;
-      tool.description = `STATELESS ROUTING: target_studio_id is required on every call. ${tool.description || ""}`.trim();
     }
     const tools = [
       ...this.gatewayTools().filter((t) => !this.config.disabledTools.includes(t.name)),
@@ -1323,17 +1939,17 @@ class Gateway {
         return !(providers.length && providers.every((m) => this.config.disabledTools.includes(`${m}:${t.name}`)));
       }),
     ];
-    return tools;
+    return tools.map(withIntent);
   }
 
   // Tools implemented by the gateway itself (not forwarded to any Studio).
   gatewayTools() {
     return [
-      { name: "gateway_status", description: "Studio MCP Gateway diagnostics: stateless routing mode, machine connection states, last errors, and each backend's most recently pinned Studio.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+      { name: "gateway_status", description: "Studio MCP Gateway diagnostics: machine connection states, last errors, in-flight calls, and pending Studio-to-Studio transfers.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
       { name: "gateway_restart", description: "Restart a machine's MCP backend process by name (names via gateway_status). Use when a machine shows as down or misbehaves.", inputSchema: { type: "object", properties: { backend: { type: "string", description: "Machine/backend name, e.g. 'win' or 'mac'" } }, required: ["backend"], additionalProperties: false } },
       {
         name: "copy_instance",
-        description: "Step 1 of moving instances between two open Roblox Studios (same or different machines) WITHOUT the serialized data entering your context. Runs SerializationService:SerializeInstancesAsync inside the SOURCE Studio (target_studio_id) for the given DataModel paths and POSTs the .rbxm bytes to the gateway's relay; you get back a key, names, count and byte size only. Then call paste_instance on the destination. Automatically preflights the source Studio first (SerializationService present; HttpService enabled or enable-able from the plugin context - HttpEnabled is raised only for the request and restored - and the relay reachable from that machine). If HttpService is unusable there (e.g. the Studio's execute_luau sandbox lacks the Network capability) it falls back to an inline mode that chunks the bytes base64 through execute_luau itself - slower but still never in your context; the result reports mode and why. Pass check_only: true to run just that preflight. Anything creatable can be copied (models, folders, scripts, UI); services cannot. Studio must be in Edit mode. Copies expire after 6 hours; pending keys are listed in gateway_status.",
+        description: "Step 1 of moving instances between two open Roblox Studios (same or different machines) WITHOUT the serialized data entering your context. Runs SerializationService:SerializeInstancesAsync inside the SOURCE Studio (target_studio_id) for the given DataModel paths and POSTs the .rbxm bytes to the gateway's relay; you get back a key, names, count and byte size only. Then call paste_instance on the destination. Automatically preflights the source Studio first (SerializationService present; HttpService enabled or enable-able from the plugin context - HttpEnabled is raised only for the request and restored - and the relay reachable from that machine). If HttpService is unusable there (e.g. the Studio's execute_luau sandbox lacks the Network capability) it falls back to an inline mode that chunks the bytes base64 through execute_luau itself - slower but still never in your context; the result reports mode and why. Pass check_only: true to run just that preflight. Anything creatable can be copied (models, folders, scripts, UI); services cannot. Studio must be in Edit mode. Copies expire after 6 hours; paste_instance with check_only: true lists pending keys.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1364,40 +1980,62 @@ class Gateway {
         },
       },
       {
-        name: "upload_animation",
-        description: "Upload KeyframeSequence instances from an open Roblox Studio as Animation assets, directly and without a prompt, by running AssetService:CreateAssetAsync(sequence, Enum.AssetType.Animation, ...) inside that Studio. The upload happens under the Roblox account logged into that Studio (CreatorType User), or under a group when group_id is given (the account must have upload rights there). Point instance_path (one) or instance_paths (many) at KeyframeSequence instances - the Animation Editor saves them under <Rig>.AnimSaves.<Name>; passing a container instead fails and lists the KeyframeSequences it holds. Each asset is named after its KeyframeSequence unless name is given (single upload only). Returns per-sequence assetId / assetUrl (rbxassetid://...) to use as Animation.AnimationId, or the error. Studio must be in Edit mode. Animation assets cannot be deleted afterwards, only archived - confirm with the user before bulk uploads. Only animations are supported right now.",
+        name: "upload_animations",
+        description: "Upload a batch of KeyframeSequence instances from an open Roblox Studio as Animation assets, directly and without a prompt, by running AssetService:CreateAssetAsync(sequence, Enum.AssetType.Animation, ...) inside that Studio. The upload happens under the Roblox account logged into that Studio (CreatorType User), or under a group when group_id is given (the account must have upload rights there). instance_paths lists KeyframeSequence paths - the Animation Editor saves them under <Rig>.AnimSaves.<Name>; passing a container instead fails and lists the KeyframeSequences it holds. Each asset is named after its KeyframeSequence. Returns per-entry results: asset (path), name, id, reference (rbxassetid://... for Animation.AnimationId) or error. Studio must be in Edit mode. Animation assets cannot be deleted afterwards, only archived - confirm with the user before bulk uploads.",
         inputSchema: {
           type: "object",
           properties: {
-            target_studio_id: { type: "string", description: "The Studio holding the KeyframeSequence(s), machine-prefixed, from list_roblox_studios (e.g. 'win:<id>')." },
-            instance_path: { type: "string", description: "Full DataModel path of one KeyframeSequence, e.g. \"game.Workspace.Rig.AnimSaves.Walk\"." },
-            instance_paths: { type: "array", items: { type: "string" }, description: "Full DataModel paths of several KeyframeSequences to upload in one call, each becoming its own Animation asset." },
-            name: { type: "string", description: "Asset name for a single upload. Defaults to the KeyframeSequence's Name." },
-            description: { type: "string", description: "Asset description. Defaults to 'Uploaded via Studio MCP Gateway'." },
-            group_id: { type: "string", description: "Roblox group id that should own the animation(s). Omit to upload under the logged-in user." },
+            target_studio_id: { type: "string", description: "The Studio holding the KeyframeSequences, machine-prefixed, from list_roblox_studios (e.g. 'win:<id>')." },
+            instance_paths: { type: "array", items: { type: "string" }, description: "Full DataModel paths of the KeyframeSequences to upload, e.g. [\"game.Workspace.Rig.AnimSaves.Walk\", \"game.Workspace.Rig.AnimSaves.Run\"]. Each becomes its own Animation asset." },
+            description: { type: "string", description: "Asset description for every entry. Defaults to 'Uploaded via Studio MCP Gateway'." },
+            group_id: { type: "string", description: "Roblox group id that should own the animations. Omit to upload under the logged-in user." },
           },
-          required: ["target_studio_id"],
+          required: ["target_studio_id", "instance_paths"],
           additionalProperties: false,
         },
       },
+      ...this.playtests.TOOLS,
+      ...this.launcher.TOOLS,
+      ...this.recorder.TOOLS,
+      ...(this.assets ? this.assets.TOOLS : []),
     ];
   }
 
   instructions() {
-    return `Studio MCP Gateway bridges Roblox Studio on multiple machines into one shared, statelessly routed tool set. Machines: ${this.machinesSummary() || "none configured"}. REQUIRED WORKFLOW: (1) call list_roblox_studios to get machine-prefixed ids such as 'win:<id>' or 'mac:<id>'; (2) choose the intended Studio for your task; (3) pass that full id as target_studio_id on EVERY Studio-bound tool call. Never assume a target carries over from set_active_studio or from a previous call. Different agents may safely use different target_studio_id values: the gateway serializes pin-and-call operations per machine so they cannot redirect one another mid-call. set_active_studio only validates a target and does not create session state. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. Opening or closing Studio windows is the user's job - if a target is not open, ask the user to open it. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. To publish a KeyframeSequence (Animation Editor save under <Rig>.AnimSaves) as an Animation asset, use the gateway tool upload_animation (target_studio_id + instance_path); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetid - do not hand-roll CreateAssetAsync in execute_luau either.`;
+    return `Studio MCP Gateway bridges Roblox Studio on multiple machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. Call list_roblox_studios, pick the Studio for your task, and pass its target_studio_id (machine-prefixed, e.g. 'win:<id>') on every Studio-bound tool call; nothing is remembered between calls. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. INTENT: every tool takes an 'intent' - one short sentence on why you are making that call (what you want to change or find out). The user reads it beside the call in the gateway's History tab to follow what you did and why, so make it specific; it is required on every call that changes something. A Studio listed with state 'unresponsive' is connected but not answering (loading, a modal dialog, or a busy main thread): calls to it fail fast until it answers again, and it rejoins by itself - pick another Studio or ask the user to check that window; do not restart its machine for it. OPENING PLACES: if the place you need is not in list_roblox_studios, call open_place (machine + place_id or file) - never open Studio any other way. It never opens a place twice. If it answers open_without_mcp, the window is open but not connected (MCP is off in it, or it is stuck on a dialog) and only the user can fix it: stop, ask them, and do not call open_place for that place again. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. PLAYTESTS: other agents may share a Studio, and it runs one playtest at a time. Before start_stop_play { is_start: true }, call wait_for_playtest on that Studio: it queues you and returns status 'granted' once it is your turn and the Studio is free. Stop play as soon as you are done so the next agent gets its turn. VIDEO: to record a playtest, call start_video_recording once play is running and keep driving it; stop_video_recording returns the MP4's path on the gateway machine. It records the 3D world at 30 fps but no UI - use screen_capture for UI. ASSETS: the gateway is the only upload path to Roblox on this machine. To publish KeyframeSequences (Animation Editor saves under <Rig>.AnimSaves) as Animation assets, use upload_animations (target_studio_id + instance_paths); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetids - do not hand-roll CreateAssetAsync in execute_luau. Every other tool that creates something permanent - upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, update_game_passes, upload_products, update_products, upload_badges, update_badges - is a BATCH, takes the target_studio_id of the open Studio the assets belong to (the gateway reads the place, universe and creator out of that Studio and uploads under that creator, group or user; an unpublished place is refused), and opens ONE approval request on the gateway's Assets tab where the user sees everything before it happens. Artwork - uploaded images and the icons on gamepasses, products and badges - is screened against the Roblox Community Standards while it waits; a request with no images at all is approved automatically. The call blocks until decided; if it returns STILL PENDING, long-poll asset_request_status with the request_id - never create a duplicate request and never fall back to another upload path. Every result is structured: per-entry asset, name, id and error. Pass 'model' as your own official model name; the gateway writes the 'Uploaded in an automation by ...' attribution itself. Call asset_context first when the place, creator or credential state is uncertain.`;
   }
 
   status() {
     return {
       endpoint: `http://127.0.0.1:${this.config.port}/mcp`,
       startedAt: this.startedAt,
-      routing: { mode: "explicit-per-call", targetArgument: "target_studio_id", serializedPerMachine: "legacy-stateful-only", statelessBackendsConcurrent: true },
       activeCalls: [...this.activeCalls.values()].map((call) => ({ ...call, durationMs: Date.now() - call.startedAt })),
       transfer: this.transferSummary(),
+      places: Object.fromEntries([...this.places.entries()].map(([fullId, entry]) => [fullId, { place: entry.info || null, problem: entry.problem || null, checkedAt: entry.checkedAt ? new Date(entry.checkedAt).toISOString() : null }])),
+      assets: this.assets ? { pending: this.assets.pendingCount(), uploadsLocked: Boolean(this.assets.config.uploadsLocked), account: this.assets.accounts.describe(this.assets.accounts.active())?.label || null } : null,
+      playtests: this.playtests.summary(),
+      launches: this.launcher.summary(),
+      recordings: this.recorder.summary(),
+      // Studios that stopped answering, with what is known about them.
+      studios: this.health.summary().map((entry) => {
+        const machine = entry.targetStudioId.slice(0, entry.targetStudioId.indexOf(":"));
+        const listed = this.listed.get(machine)?.get(entry.targetStudioId);
+        const place = this.places.get(entry.targetStudioId);
+        return {
+          ...entry,
+          name: listed?.name || place?.info?.name || place?.lastGood?.info?.name || place?.reportedName || null,
+          listedSince: listed ? new Date(listed.firstSeenAt).toISOString() : null,
+          lastPlace: place?.info || place?.lastGood?.info || null,
+        };
+      }),
       backends: [...this.backends.values()].map((rt) => ({
         name: rt.config.name, label: this.label(rt), state: rt.state, enabled: rt.config.enabled !== false, pid: rt.pid,
         uptimeMs: rt.connectedAt ? Date.now() - rt.connectedAt : null, toolCount: rt.tools.length, lastError: rt.lastError,
-        pinnedStudioId: rt.assertedStudio ? `${rt.config.name}:${rt.assertedStudio}` : null, inFlight: rt.inFlight, queued: rt.queued,
+        inFlight: rt.inFlight,
+        lastRestart: rt.lastRestart || null,
+        restarts: rt.restarts || 0,
+        unresponsiveStudios: this.health.summary().filter((entry) => entry.targetStudioId.startsWith(`${rt.config.name}:`)).length,
+        relay: this.relaySummary(rt.config.name),
         command: rt.config.command, args: rt.config.args || [], env: rt.config.env || {},
       })),
     };
@@ -1407,36 +2045,102 @@ class Gateway {
 }
 
 const gateway = new Gateway();
+export const events = new EventEmitter();
+const EMBEDDED = process.env.STUDIO_GATEWAY_EMBEDDED === "1";
+
+// The asset approval service shares the gateway's data directory, config and
+// log, and reaches into Studios through the gateway for place info and
+// serialization.
+gateway.assets = createAssetService({
+  dataRoot: DATA_ROOT,
+  config: gateway.config.assets,
+  saveConfig: () => gateway.save(),
+  log: (entry) => gateway.log(entry),
+  events,
+  studio: gateway,
+  endpoint: `http://127.0.0.1:${gateway.config.port}/mcp`,
+  // Tests and throwaway data directories must never pull the real accounts in.
+  importLegacy: process.env.STUDIO_GATEWAY_SKIP_IMPORT !== "1",
+});
+
+// Behind the doorway (lib/doorway.mjs) the public ports belong to it, and the
+// gateway listens on the internal ones the desktop app hands it. config.port
+// and transfer.port stay the addresses agents and Studios are given.
+const LISTEN_PORT = Number(process.env.STUDIO_GATEWAY_LISTEN_PORT) || gateway.config.port;
+const RELAY_LISTEN_PORT = Number(process.env.STUDIO_GATEWAY_RELAY_LISTEN_PORT) || gateway.config.transfer.port;
+
+// Draining: on the way out, new requests are turned away with a header that
+// tells the doorway nothing was done, so it holds them for the next process.
+// Requests already inside finish. The relay is exempt - a tool call that is
+// finishing may still need it.
+let draining = false;
+let inflight = 0;
+const DRAINING_HEADER = "x-gateway-draining";
+function trackRequests(req, res, next) {
+  if (draining && !req.path.startsWith("/transfer")) {
+    res.set(DRAINING_HEADER, "1").set("connection", "close");
+    return res.status(503).json({ error: "Studio MCP Gateway is restarting; try again in a moment." });
+  }
+  inflight++;
+  let counted = true;
+  const done = () => { if (counted) { counted = false; inflight--; } };
+  res.on("finish", done);
+  res.on("close", done);
+  next();
+}
+
 const app = express();
+app.use(trackRequests);
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "public")));
+app.use("/api/assets", gateway.assets.router);
 
 function makeMcpServer() {
   const server = new Server({ name: "studio-mcp-gateway", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: gateway.instructions() });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gateway.tools() }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    if ((params.name === "gateway_status" || params.name === "gateway_restart") && gateway.config.disabledTools.includes(params.name)) {
-      return textResult(`Tool '${params.name}' is disabled in Studio MCP Gateway.`, true);
+    // The intent is for the History page only; no tool or backend sees it.
+    const { intent, ...args } = params.arguments || {};
+    const call = gateway.history.start(params.name, args, intent);
+    let result;
+    try {
+      result = await handleToolCall(params.name, args);
+      return result;
+    } catch (e) {
+      result = e instanceof Error ? e : new Error(errorText(e));
+      throw e;
+    } finally {
+      gateway.history.finish(call, result);
     }
-    if (params.name === "gateway_status") {
-      const status = gateway.status();
-      return textResult(JSON.stringify({
-        machines: status.backends.map(({ command, args, env, ...b }) => b),
-        routing: {
-          ...status.routing,
-          note: "Call list_roblox_studios, then pass its machine-prefixed id as target_studio_id on every Studio-bound tool call. No active target is stored between calls.",
-        },
-        endpoint: status.endpoint,
-        transfer: { ...status.transfer, pending: status.transfer.pending.length, note: "Use copy_instance (source Studio) then paste_instance (destination Studio) to move instances between Studios." },
-      }, null, 2));
-    }
-    if (params.name === "gateway_restart") {
-      try { const ok = await gateway.restart(params.arguments?.backend); return textResult(ok ? "Backend restarted and connected." : "Restart started; backend is still unavailable.", !ok); }
-      catch (e) { return textResult(errorText(e), true); }
-    }
-    return gateway.callUnified(params.name, params.arguments);
   });
   return server;
+}
+
+async function handleToolCall(name, args) {
+  if ((name === "gateway_status" || name === "gateway_restart") && gateway.config.disabledTools.includes(name)) {
+    return textResult(`Tool '${name}' is disabled in Studio MCP Gateway.`, true);
+  }
+  if (name === "gateway_status") {
+    // Diagnostics only: places live in list_roblox_studios, the endpoint is
+    // the one the agent is already talking to, and the notes repeat the
+    // tool descriptions. The dashboard's /api/status keeps the full view.
+    const status = gateway.status();
+    const { tailscale, ttlHours, pending, machines: transferMachines } = status.transfer;
+    return textResult(JSON.stringify({
+      machines: status.backends.map(({ command, args, env, pid, ...b }) => b),
+      activeCalls: status.activeCalls,
+      unresponsiveStudios: status.studios,
+      transfer: { tailscale, ttlHours, pending: pending.length, machines: transferMachines },
+      assets: status.assets,
+      playtests: status.playtests,
+      launches: status.launches,
+    }));
+  }
+  if (name === "gateway_restart") {
+    try { const ok = await gateway.restart(args?.backend, { reason: "gateway_restart tool" }); return textResult(ok ? "Backend restarted and connected." : "Restart started; backend is still unavailable.", !ok); }
+    catch (e) { return textResult(errorText(e), true); }
+  }
+  return gateway.callUnified(name, args);
 }
 
 app.post("/mcp", async (req, res) => {
@@ -1482,15 +2186,17 @@ transferRouter.delete("/:key", (req, res) => {
 });
 app.use("/transfer", transferRouter);
 const relayApp = express();
+relayApp.use(trackRequests);
 relayApp.use("/transfer", transferRouter);
 relayApp.use((_req, res) => res.status(404).json({ error: "studio-mcp-gateway transfer relay" }));
-const relayServer = relayApp.listen(gateway.config.transfer.port, "127.0.0.1", () => {
-  gateway.log({ type: "transfer", message: `relay listening on ${gateway.transferLocalUrl()}` });
+const relayServer = relayApp.listen(RELAY_LISTEN_PORT, "127.0.0.1", () => {
+  gateway.log({ type: "transfer", message: `relay listening on 127.0.0.1:${RELAY_LISTEN_PORT}${RELAY_LISTEN_PORT !== gateway.config.transfer.port ? ` behind the doorway at ${gateway.transferLocalUrl()}` : ""}` });
   gateway.initTransferNetwork().catch((e) => gateway.log({ type: "transfer", message: `network init failed: ${errorText(e)}` }));
 });
-relayServer.on("error", (e) => gateway.log({ type: "transfer", message: `relay listener failed on port ${gateway.config.transfer.port}: ${errorText(e)}` }));
+relayServer.on("error", (e) => gateway.log({ type: "transfer", message: `relay listener failed on port ${RELAY_LISTEN_PORT}: ${errorText(e)}` }));
 
 app.get("/api/status", (_req, res) => res.json(gateway.status()));
+app.get("/api/history", (req, res) => res.json({ entries: gateway.history.list({ limit: Number(req.query.limit) || 500 }), running: gateway.history.runningCount }));
 app.get("/api/activity", (req, res) => res.json(gateway.activity.slice(-Math.min(Number(req.query.limit) || 200, 500))));
 app.get("/api/tools", (_req, res) => {
   const disabled = new Set(gateway.config.disabledTools);
@@ -1520,25 +2226,21 @@ app.post("/api/tools/enabled", (req, res) => {
   gateway.save();
   res.json({ ok: true, disabled: gateway.config.disabledTools });
 });
-app.get("/api/studios", async (_req, res) => {
-  const { studios, problems } = await gateway.listStudiosMerged();
-  res.json({
-    machines: gateway.enabledBackends().map((rt) => ({ name: rt.config.name, label: gateway.label(rt), state: rt.state })),
-    routing: gateway.status().routing,
-    studios: studios.map((s) => ({ ...s, targetStudioId: `${s.machine}:${s.rawId}` })),
-    problems,
-  });
-});
-app.post("/api/studios/activate", async (req, res) => {
-  const { machine, id } = req.body || {};
-  if (!machine || !id) return res.status(400).json({ error: "machine and id are required" });
+app.get("/api/studios", async (_req, res) => res.json(await gateway.listStudios()));
+// Re-run a machine's relay check now (the dashboard's pill).
+app.post("/api/backends/:name/relay-check", async (req, res) => {
+  const rt = gateway.backends.get(req.params.name);
+  if (!rt) return res.status(404).json({ error: "Backend not found" });
   try {
-    const result = await gateway.toolSetActiveStudio({ studio_id: `${machine}:${id}` });
-    res.json({ ok: !result.isError, message: textOf(result) });
-  } catch (e) { res.status(500).json({ error: errorText(e) }); }
+    const { studios } = await gateway.listStudios();
+    await gateway.checkRelayFor(rt.config.name, studios, { force: true });
+    const relay = gateway.relaySummary(rt.config.name);
+    if (!relay.mode) return res.status(409).json({ error: `No Studio with a place open on '${rt.config.name}' to check from.`, relay });
+    res.json({ ok: true, relay });
+  } catch (e) { res.status(400).json({ error: errorText(e) }); }
 });
-app.post("/api/backends/:name/restart", async (req, res) => { try { res.json({ ok: await gateway.restart(req.params.name) }); } catch (e) { res.status(400).json({ error: errorText(e) }); } });
-app.post("/api/backends/restart-all", async (_req, res) => { const values = await Promise.all([...gateway.backends.values()].filter((r) => r.config.enabled !== false).map((r) => gateway.restart(r.config.name))); res.json({ ok: values.every(Boolean) }); });
+app.post("/api/backends/:name/restart", async (req, res) => { try { res.json({ ok: await gateway.restart(req.params.name, { reason: "dashboard" }) }); } catch (e) { res.status(400).json({ error: errorText(e) }); } });
+app.post("/api/backends/restart-all", async (_req, res) => { const values = await Promise.all([...gateway.backends.values()].filter((r) => r.config.enabled !== false).map((r) => gateway.restart(r.config.name, { reason: "dashboard (restart all)" }))); res.json({ ok: values.every(Boolean) }); });
 app.post("/api/backends/:name/enabled", async (req, res) => {
   const rt = gateway.backends.get(req.params.name); if (!rt) return res.status(404).json({ error: "Backend not found" });
   rt.config.enabled = Boolean(req.body.enabled); gateway.save();
@@ -1590,27 +2292,61 @@ app.delete("/api/backends/:name", async (req, res) => {
   const rt = gateway.backends.get(req.params.name); if (!rt) return res.status(404).json({ error: "Backend not found" });
   await gateway.stop(rt, true); gateway.backends.delete(req.params.name); gateway.save(); res.json({ ok: true });
 });
-const EMBEDDED = process.env.STUDIO_GATEWAY_EMBEDDED === "1";
 app.post("/api/quit", (_req, res) => {
   if (EMBEDDED) return res.status(409).json({ error: "Quit the Studio MCP Gateway desktop app from its tray menu." });
   res.json({ ok: true });
   setTimeout(shutdown, 100);
 });
 
-const httpServer = app.listen(gateway.config.port, "127.0.0.1", () => gateway.log({ type: "gateway", message: `listening on http://127.0.0.1:${gateway.config.port}` }));
+const httpServer = app.listen(LISTEN_PORT, "127.0.0.1", () => {
+  gateway.log({ type: "gateway", message: `listening on http://127.0.0.1:${LISTEN_PORT}${LISTEN_PORT !== gateway.config.port ? ` behind the doorway at http://127.0.0.1:${gateway.config.port}` : ""}` });
+  if (!EMBEDDED) console.log(`Dashboard: http://127.0.0.1:${gateway.config.port}/`);
+});
+export { gateway };
+export const assets = gateway.assets;
+
+const DRAIN_MS = 90_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Stop taking work and let what is running finish: long-polls answer now,
+// tool calls and uploads already under way complete, for up to drainMs.
+async function drain(drainMs) {
+  draining = true;
+  httpServer.close();
+  gateway.assets.drain();
+  gateway.playtests.drain();
+  gateway.launcher.drain();
+  // Running recordings are finished and saved, not cut off.
+  await Promise.race([gateway.recorder.drain(), sleep(drainMs)]);
+  const busy = () => inflight + gateway.activeCalls.size + gateway.assets.busy();
+  const deadline = Date.now() + drainMs;
+  if (busy()) gateway.log({ type: "gateway", message: `draining: waiting for ${inflight} request(s), ${gateway.activeCalls.size} tool call(s), ${gateway.assets.busy()} upload(s)` });
+  while (busy() && Date.now() < deadline) await sleep(100);
+  if (busy()) gateway.log({ type: "gateway", message: `drain gave up after ${Math.round(drainMs / 1000)}s with ${inflight} request(s) and ${gateway.assets.busy()} upload(s) still running` });
+}
+
 let shutdownPromise = null;
-export function shutdown(exitProcess = !EMBEDDED) {
+// unpublish: take the relay off the tailnet. A restart behind the doorway
+// keeps it published, because the doorway still answers on that port.
+export function shutdown(exitProcess = !EMBEDDED, { drainMs = DRAIN_MS, unpublish = true } = {}) {
   if (shutdownPromise) return shutdownPromise;
   shutdownPromise = (async () => {
-    httpServer.close();
+    await drain(drainMs);
     relayServer.close();
-    gateway.unpublishTransferNetwork();
+    if (unpublish) gateway.unpublishTransferNetwork();
+    gateway.assets.shutdown();
+    gateway.playtests.shutdown();
+    gateway.launcher.shutdown();
+    gateway.recorder.shutdown();
+    gateway.health.shutdown();
     await Promise.all([...gateway.backends.values()].map((rt) => gateway.stop(rt, true)));
     if (exitProcess) process.exit(0);
   })();
   return shutdownPromise;
 }
 if (!EMBEDDED) {
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  // The first signal drains; a second one means "now".
+  const onSignal = () => { if (shutdownPromise) process.exit(1); void shutdown(true); };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
 }

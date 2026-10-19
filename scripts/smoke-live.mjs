@@ -19,14 +19,14 @@ try {
   const missingTarget = await client.callTool({ name: studioTool.name, arguments: {} });
   const routed = await client.callTool({
     name: studioTool.name,
-    arguments: { target_studio_id: studio.targetStudioId },
+    arguments: { target_studio_id: studio.target_studio_id },
   });
 
   const summary = {
     toolCount: catalog.tools.length,
     checkedTool: studioTool.name,
     targetRequiredBySchema: studioTool.inputSchema.required?.includes("target_studio_id") === true,
-    targetStudioId: studio.targetStudioId,
+    targetStudioId: studio.target_studio_id,
     missingTargetRejected: missingTarget.isError === true,
     routedCallSucceeded: routed.isError !== true,
   };

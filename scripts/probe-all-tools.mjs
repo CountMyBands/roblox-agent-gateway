@@ -5,14 +5,38 @@ const origin = process.env.STUDIO_GATEWAY_ORIGIN || "http://127.0.0.1:4747";
 const perCallTimeout = Number(process.env.STUDIO_GATEWAY_PROBE_TIMEOUT_MS || 20_000);
 const client = new Client({ name: "studio-gateway-all-tools-probe", version: "1.0.0" });
 
+// Asset tools are given empty batches: they are refused by validation before
+// anything is queued, which is exactly the non-destructive probe we want.
 const safeArgs = {
   upload_image: { imagePaths: [] },
+  upload_images: { images: [], model: "probe" },
+  upload_audios: { audios: [], model: "probe" },
+  upload_videos: { videos: [], model: "probe" },
+  upload_models: { models: [], model: "probe" },
+  upload_animations: { instance_paths: [] },
+  upload_game_passes: { game_passes: [], model: "probe" },
+  upload_products: { products: [], model: "probe" },
+  upload_badges: { badges: [], model: "probe" },
+  update_game_passes: { game_passes: [], model: "probe" },
+  update_products: { products: [], model: "probe" },
+  update_badges: { badges: [], model: "probe" },
+  asset_request_status: { request_id: 0, wait: false },
+  copy_instance: { check_only: true },
+  paste_instance: { check_only: true },
   search_game_tree: { datamodel_type: "Client", path: "Workspace", max_depth: 1, head_limit: 5 },
   script_search: { keywords: "__studio_gateway_probe_no_match__" },
   skill: { skill_name: "__studio_gateway_probe_invalid__" },
   subagent: {},
   multi_edit: {},
   start_stop_play: {},
+  // Releasing a ticket that never existed answers without joining the queue.
+  wait_for_playtest: { ticket: "pt_studio_gateway_probe", release: true },
+  // A machine that does not exist is refused before anything could launch.
+  open_place: { machine: "__studio_gateway_probe_missing__", place_id: 1 },
+  // The probe passes a real target: only ever report, never close it.
+  // Refused unless the Studio is playtesting; then a one-second recording.
+  start_video_recording: { max_seconds: 1, label: "studio-gateway probe" },
+  stop_video_recording: { recording_id: "rec_000000000000" },
   get_console_output: {},
   user_mouse_input: { actions: [], datamodel_type: "Client" },
   store_image: { filePath: "C:\\__studio_gateway_probe_missing__.png" },
@@ -69,7 +93,7 @@ try {
   ];
   const studioTools = catalog.tools
     .map((tool) => tool.name)
-    .filter((name) => !new Set(["gateway_status", "gateway_restart", "list_roblox_studios", "set_active_studio"]).has(name));
+    .filter((name) => !new Set(["gateway_status", "gateway_restart", "list_roblox_studios"]).has(name));
   const results = [];
   for (const target of targets) {
     for (const name of studioTools) {

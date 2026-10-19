@@ -58,14 +58,14 @@ async function startGateway(mockEnv, attempt = 0) {
       label,
       command: process.execPath,
       args: [path.join(TEST_DIR, "mock-studio-backend.mjs")],
-      env: { MOCK_STATELESS: "1", ...mockEnv },
+      env: { ...mockEnv },
       enabled: true,
     }],
     disabledTools: [],
   }, null, 2));
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot },
+    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -138,6 +138,11 @@ test("copy_instance/paste_instance relay opaque payloads over HTTP without expos
     assert.equal(sourceCheck.check.canToggleHttp, true);
     assert.equal(sourceCheck.check.gatewayReachable, true);
     assert.match(sourceCheck.check.modeReason, /HttpService works/);
+    // The machine's relay reach is remembered for the dashboard's pill.
+    const relay = (await fetch(`${baseUrl}/api/status`).then((r) => r.json())).backends.find((b) => b.name === "test").relay;
+    assert.equal(relay.mode, "http");
+    assert.equal(relay.target, "test:alpha");
+    assert.ok(relay.checkedAt);
     const destinationCheck = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } }));
     assert.equal(destinationCheck.ok, true, JSON.stringify(destinationCheck));
     assert.deepEqual(destinationCheck.pending, []);
@@ -212,6 +217,14 @@ test("falls back to base64 chunks through execute_luau when a Studio has no Netw
     assert.equal(sourceCheck.mode, "inline");
     assert.equal(sourceCheck.check.networkCapability, false);
     assert.match(sourceCheck.check.modeReason, /no Network capability/);
+    // ...and a machine that falls back is flagged, with the reason, and can be re-checked on demand.
+    const flagged = (await fetch(`${gw.baseUrl}/api/status`).then((r) => r.json())).backends.find((b) => b.name === "test").relay;
+    assert.equal(flagged.mode, "inline");
+    assert.match(flagged.reason, /no Network capability/);
+    const recheck = await fetch(`${gw.baseUrl}/api/backends/test/relay-check`, { method: "POST" }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    assert.equal(recheck.status, 200, JSON.stringify(recheck.body));
+    assert.equal(recheck.body.relay.mode, "inline");
+    assert.equal((await fetch(`${gw.baseUrl}/api/backends/nope/relay-check`, { method: "POST" })).status, 404);
 
     const copied = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.BigModel"], label: "big" } }));
     assert.equal(copied.ok, true, JSON.stringify(copied));
@@ -235,7 +248,7 @@ test("falls back to base64 chunks through execute_luau when a Studio has no Netw
     assert.deepEqual(pasted.instances, ["game.Workspace.BigModel"]);
     assert.equal(pasted.deletedFromGateway, true);
     assert.equal(JSON.stringify(pasted).includes("RBXM-PAYLOAD"), false);
-    assert.equal(pasted.check.mode, "inline");
+    assert.equal("check" in pasted, false, "a successful paste does not repeat the preflight");
     assert.equal((await fetch(`${gw.baseUrl}/api/status`).then((r) => r.json())).transfer.pending.length, 0);
   } catch (error) {
     error.message += `\nGateway output:\n${gw.output()}`;

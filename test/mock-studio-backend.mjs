@@ -1,11 +1,38 @@
 import { createHash } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema, PingRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-let activeStudio = null;
+// Mirrors a current Roblox Studio MCP proxy: every Studio-bound tool takes
+// studio_id per call and nothing is remembered between calls.
 const stash = new Map(); // inline-mode staging, like the ServerStorage folder in Studio
-const stateless = process.env.MOCK_STATELESS === "1";
+// Each Studio's mode; every window starts settled in Edit.
+const states = new Map();
+const stateOf = (studioId) => states.get(studioId) || { mode: "Edit", available: ["Edit"] };
+
+// Three open places: a published user-owned one, a published group-owned one,
+// and one that was never published (PlaceId 0, no creator) which the gateway
+// must refuse to upload for.
+const PLACES = {
+  alpha: { placeId: 1000, universeId: 2000, creatorId: 11, creatorType: "User", name: "Alpha Place" },
+  beta: { placeId: 1001, universeId: 2001, creatorId: 2000000002, creatorType: "Group", name: "Beta Place" },
+  gamma: { placeId: 0, universeId: 0, creatorId: 0, creatorType: "User", name: "Gamma (unpublished)" },
+};
+
+// Extra windows for health tests, from MOCK_EXTRA_STUDIOS (a JSON list of
+// { id, name?, place?, stuck?, delayMs? }). A stuck Studio is listed (the MCP
+// server itself answers that) but never answers a call aimed at it; a delayed
+// one answers every call after delayMs. MOCK_ONLY_EXTRA=1 lists only these.
+const EXTRA = JSON.parse(process.env.MOCK_EXTRA_STUDIOS || "[]");
+const responsiveness = new Map(EXTRA.map((s) => [s.id, { stuck: s.stuck === true, delayMs: Number(s.delayMs) || 0 }]));
+for (const s of EXTRA) if (s.place) PLACES[s.id] = s.place;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function behaveLikeStudio(studioId) {
+  const how = responsiveness.get(studioId);
+  if (!how) return;
+  while (responsiveness.get(studioId).stuck) await sleep(25);
+  if (responsiveness.get(studioId).delayMs) await sleep(responsiveness.get(studioId).delayMs);
+}
 
 const textResult = (value, isError = false) => ({
   content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }],
@@ -24,27 +51,59 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       description: "List mock Studios.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
     },
-    ...(!stateless ? [{
-      name: "set_active_studio",
-      description: "Pin a mock Studio.",
-      inputSchema: {
-        type: "object",
-        properties: { studio_id: { type: "string" } },
-        required: ["studio_id"],
-        additionalProperties: false,
-      },
-    }] : []),
     {
       name: "execute_luau",
-      description: "Mock Studio Luau runner (understands the gateway's transfer scripts).",
+      description: "Mock Studio Luau runner (understands the gateway's scripts).",
       inputSchema: {
         type: "object",
         properties: {
           code: { type: "string" },
           datamodel_type: { type: "string" },
-          ...(stateless ? { studio_id: { type: "string" } } : {}),
+          studio_id: { type: "string" },
         },
         required: ["code", "datamodel_type"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "get_studio_state",
+      description: "Report a mock Studio's mode and datamodels, worded like Roblox's.",
+      inputSchema: { type: "object", properties: { studio_id: { type: "string" } }, additionalProperties: false },
+    },
+    {
+      name: "start_stop_play",
+      description: "Start or stop a mock playtest; the mode settles immediately.",
+      inputSchema: {
+        type: "object",
+        properties: { is_start: { type: "boolean" }, studio_id: { type: "string" } },
+        required: ["is_start"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "mock_set_state",
+      description: "Test hook: put a mock Studio in a mode with the given datamodels.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          mode: { type: "string" },
+          available: { type: "array", items: { type: "string" } },
+          studio_id: { type: "string" },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "mock_set_responsiveness",
+      description: "Test hook: make another mock Studio stuck, slow, or responsive again.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          studio: { type: "string" },
+          stuck: { type: "boolean" },
+          delay_ms: { type: "number" },
+          studio_id: { type: "string" },
+        },
         additionalProperties: false,
       },
     },
@@ -56,7 +115,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           marker: { type: "string" },
           delay_ms: { type: "number" },
-          ...(stateless ? { studio_id: { type: "string" } } : {}),
+          studio_id: { type: "string" },
         },
         additionalProperties: false,
       },
@@ -66,23 +125,49 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 
 server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const args = params.arguments || {};
+  // The gateway keeps an agent's intent for its History page; a real Studio
+  // proxy never sees it (and a strict one would refuse it).
+  if ("intent" in args) return textResult(`unexpected argument 'intent' on ${params.name}`, true);
   if (params.name === "list_roblox_studios") {
+    const extra = EXTRA.map((s) => ({ id: s.id, ...(s.name !== undefined ? { name: s.name } : {}) }));
     return textResult({
-      studios: [
-        { id: "alpha", name: "Alpha", active: activeStudio === "alpha" },
-        { id: "beta", name: "Beta", active: activeStudio === "beta" },
+      studios: process.env.MOCK_ONLY_EXTRA === "1" ? extra : [
+        { id: "alpha", name: "Alpha" },
+        { id: "beta", name: "Beta" },
+        { id: "gamma", name: "Gamma" },
+        ...extra,
       ],
     });
   }
-  if (params.name === "set_active_studio") {
-    if (!new Set(["alpha", "beta"]).has(args.studio_id)) return textResult("unknown Studio", true);
-    activeStudio = args.studio_id;
-    return textResult(`active=${activeStudio}`);
+  if (params.name === "mock_set_responsiveness") {
+    const current = responsiveness.get(args.studio) || { stuck: false, delayMs: 0 };
+    responsiveness.set(args.studio, { stuck: args.stuck ?? current.stuck, delayMs: args.delay_ms ?? current.delayMs });
+    return textResult({ ok: true, studio: args.studio, ...responsiveness.get(args.studio) });
+  }
+  await behaveLikeStudio(args.studio_id);
+  if (params.name === "get_studio_state") {
+    const state = stateOf(args.studio_id);
+    return textResult(`- Current Studio Mode: ${state.mode}\n- Available DataModels: ${state.available.join(", ")}\n- Focused DataModel in the viewport: ${state.available[0] || "None"}`);
+  }
+  if (params.name === "start_stop_play") {
+    const current = stateOf(args.studio_id).mode;
+    if (args.is_start === true && current === "Play") return textResult("Studio is already in play mode", true);
+    if (args.is_start === false && current !== "Play") return textResult("Studio is not in play mode", true);
+    states.set(args.studio_id, args.is_start ? { mode: "Play", available: ["Client", "Server"] } : { mode: "Edit", available: ["Edit"] });
+    return textResult(args.is_start ? "Started play" : "Stopped play");
+  }
+  if (params.name === "mock_set_state") {
+    states.set(args.studio_id, { mode: String(args.mode), available: Array.isArray(args.available) ? args.available : [] });
+    return textResult({ ok: true });
   }
   if (params.name === "execute_luau") {
-    // Behave like Studio would for the gateway's transfer Luau: read the
-    // constants the gateway filled in, then either talk to the relay over
-    // HTTP (network mode) or stage base64 chunks like the inline mode does.
+    // A datamodel the Studio's current mode does not have is refused the way
+    // Studio words it.
+    const state = stateOf(args.studio_id);
+    if (!state.available.includes(String(args.datamodel_type))) return textResult(`${args.datamodel_type} datamodel is not available in ${state.mode} mode`, true);
+    // Behave like Studio would for the gateway's Luau: read the constants the
+    // gateway filled in, then either talk to the relay over HTTP (network
+    // mode) or stage base64 chunks like the inline mode does.
     const code = String(args.code || "");
     const constant = (name) => { const m = code.match(new RegExp(`^local ${name} = (.*)$`, "m")); return m ? JSON.parse(m[1].replace(/^\{(.*)\}$/, "[$1]")) : undefined; };
     const baseUrl = constant("BASE_URL");
@@ -91,6 +176,25 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const noNetwork = process.env.MOCK_NO_NETWORK === "1";
     const fakeSerialize = (paths) => Buffer.concat([Buffer.from(`RBXM-PAYLOAD:${paths.join("|")}:`, "latin1"), Buffer.from(Array.from({ length: Number(process.env.MOCK_PAYLOAD_BYTES) || 128 }, (_, i) => (i * 13 + 7) & 0xff))]);
     const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+    const shortNames = (paths) => paths.map((p) => p.split(".").pop());
+
+    if (code.startsWith("--[[gateway:place-info]]")) {
+      if (String(args.datamodel_type) !== "Edit") return textResult("mock: datamodel is not available", true);
+      const place = PLACES[args.studio_id];
+      if (!place) return textResult(`mock: unknown studio ${args.studio_id}`, true);
+      if (process.env.MOCK_PLACE_GARBAGE === "1") return text("not json at all");
+      return text(place);
+    }
+    // The real scripts refuse a path that resolves to the wrong class before
+    // serializing anything; the mock mirrors that with a name convention.
+    const classProblem = (paths) => {
+      const required = constant("REQUIRE_CLASS");
+      for (const p of paths) {
+        if (p.includes("Missing")) return `TRANSFER_ERROR: 'game' has no child 'Missing' (while resolving ${p})`;
+        if (required && p.endsWith("AnimSaves")) return `TRANSFER_ERROR: '${p}' is a Folder, not a ${required}. It contains 2 ${required}(s): ${p}.Walk, ${p}.Run - pass those paths instead.`;
+      }
+      return null;
+    };
     if (code.includes("/transfer/ping")) {
       if (noNetwork) return text({ place: "MockPlace", placeId: 1, httpEnabled: false, networkCapability: false, networkError: "The current thread cannot read 'HttpEnabled' (lacking capability Network)", canToggleHttp: false, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: false, gatewayError: "no network", httpUsable: false, mode: "inline", ok: true });
       const response = await fetch(`${baseUrl}/transfer/ping`, { headers }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));
@@ -98,13 +202,15 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     }
     if (code.startsWith("--[[gateway:inline-copy-begin]]")) {
       const paths = constant("PATHS");
+      const problem = classProblem(paths);
+      if (problem) return text(problem);
       const bytes = fakeSerialize(paths);
       const encoded = bytes.toString("base64");
       const chunk = constant("CHUNK");
       const pieces = [];
       for (let i = 0; i < encoded.length; i += chunk) pieces.push(encoded.slice(i, i + chunk));
       stash.set(constant("KEY"), pieces);
-      return text({ status: "staged", key: constant("KEY"), bytes: bytes.length, encodedLength: encoded.length, chunks: pieces.length, count: paths.length, instances: paths, sha256: digest(bytes) });
+      return text({ status: "staged", key: constant("KEY"), bytes: bytes.length, encodedLength: encoded.length, chunks: pieces.length, count: paths.length, instances: paths, shortNames: shortNames(paths), sha256: digest(bytes) });
     }
     if (code.startsWith("--[[gateway:inline-copy-chunk]]")) {
       const pieces = stash.get(constant("KEY"));
@@ -130,12 +236,46 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const names = bytes.toString("latin1").split(":")[1].split("|");
       return text({ status: "pasted", key, bytes: bytes.length, count: names.length, parent: constant("PARENT_PATH").replace(/^game\./, ""), instances: names, sha256: digest(bytes) });
     }
+    if (code.startsWith("--[[gateway:upload-animation]]")) {
+      // Mirror the real script's resolution rules: paths containing "Missing"
+      // do not resolve, "AnimSaves" alone is a Folder holding two sequences,
+      // "Rejected" fails moderation, everything else uploads.
+      const paths = constant("PATHS");
+      const description = constant("DESCRIPTION");
+      const groupRaw = code.match(/^local GROUP_ID = (.*)$/m)?.[1];
+      const groupId = groupRaw === "nil" ? null : Number(groupRaw);
+      for (const p of paths) {
+        if (p.includes("Missing")) return text(`UPLOAD_ERROR: 'game' has no child 'Missing' (while resolving ${p})`);
+        if (p.endsWith("AnimSaves")) return text(`UPLOAD_ERROR: '${p}' is a Folder, not a KeyframeSequence. It contains 2 KeyframeSequence(s): ${p}.Walk, ${p}.Run - pass those paths instead.`);
+      }
+      const items = paths.map((p, i) => {
+        const name = p.split(".").pop();
+        if (name.includes("Rejected")) return { asset: p, name, ok: false, error: "Enum.CreateAssetResult.ContentModerated: name rejected" };
+        const id = 9000000 + i + (groupId ? 500 : 0);
+        return { asset: p, name, ok: true, id, reference: `rbxassetid://${id}`, description };
+      });
+      const uploaded = items.filter((r) => r.ok).length;
+      return text({ place: "MockPlace", placeId: 1, creatorType: groupId ? "Group" : "User", creatorId: groupId, total: items.length, uploaded, failed: items.length - uploaded, items });
+    }
+    if (code.startsWith("--[[gateway:insert-asset]]")) {
+      // Paths containing "Missing" do not resolve; a name containing
+      // "Unloadable" fails the way a Studio that left Edit mode would.
+      const assetRaw = code.match(/^local ASSET_ID = (.*)$/m)?.[1];
+      const parent = constant("PARENT_PATH").replace(/^game\./, "");
+      if (parent.includes("Missing")) return text(`INSERT_ERROR: 'game' has no child 'Missing' (while resolving ${constant("PARENT_PATH")})`);
+      if (assetRaw === "nil") return text({ parent });
+      const name = constant("NAME");
+      if (name.includes("Unloadable")) return textResult("mock: Edit datamodel is not available", true);
+      return text({ parent, path: `${parent}.${name}`, className: "Model", meshParts: 2, assetId: Number(assetRaw) });
+    }
     if (code.includes("SerializeInstancesAsync(instances)")) {
       const paths = constant("PATHS");
+      const problem = classProblem(paths);
+      if (problem) return text(problem);
       const body = fakeSerialize(paths);
       const response = await fetch(`${baseUrl}/transfer?name=${encodeURIComponent(constant("LABEL"))}&source=MockPlace`, { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body });
       const meta = await response.json();
-      return text({ status: "uploaded", key: meta.key, bytes: body.length, count: paths.length, instances: paths, expiresAt: meta.expiresAt, sha256: digest(body) });
+      return text({ status: "uploaded", key: meta.key, bytes: body.length, count: paths.length, instances: paths, shortNames: shortNames(paths), expiresAt: meta.expiresAt, sha256: digest(body) });
     }
     if (code.includes("DeserializeInstancesAsync(bytes)")) {
       const key = constant("KEY");
@@ -148,37 +288,17 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       if (!keep) deleted = (await fetch(`${baseUrl}/transfer/${key}`, { method: "DELETE", headers })).ok;
       return text({ status: "downloaded", key, bytes: bytes.length, count: names.length, parent: constant("PARENT_PATH").replace(/^game\./, ""), instances: names, deletedFromGateway: deleted, kept: keep, sha256: digest(bytes) });
     }
-    if (code.startsWith("--[[gateway:upload-animation]]")) {
-      // Mirror the real script's resolution rules: paths containing "Missing"
-      // do not resolve, "AnimSaves" alone is a Folder holding two sequences,
-      // "Rejected" fails moderation, everything else uploads.
-      const paths = constant("PATHS");
-      const name = constant("NAME");
-      const description = constant("DESCRIPTION");
-      const groupRaw = code.match(/^local GROUP_ID = (.*)$/m)?.[1];
-      const groupId = groupRaw === "nil" ? null : Number(groupRaw);
-      for (const p of paths) {
-        if (p.includes("Missing")) return text(`UPLOAD_ERROR: 'game' has no child 'Missing' (while resolving ${p})`);
-        if (p.endsWith("AnimSaves")) return text(`UPLOAD_ERROR: '${p}' is a Folder, not a KeyframeSequence. It contains 2 KeyframeSequence(s): ${p}.Walk, ${p}.Run - pass those paths instead.`);
-      }
-      if (name && paths.length > 1) return text("UPLOAD_ERROR: 'name' can only be used when uploading a single KeyframeSequence");
-      const results = paths.map((p, i) => {
-        const sequence = p.split(".").pop();
-        const assetName = name || sequence;
-        if (sequence.includes("Rejected")) return { path: p, sequence, name: assetName, ok: false, result: "Enum.CreateAssetResult.ContentModerated", error: "Enum.CreateAssetResult.ContentModerated: name rejected" };
-        const assetId = 9000000 + i + (groupId ? 500 : 0);
-        return { path: p, sequence, name: assetName, ok: true, assetId, assetUrl: `rbxassetid://${assetId}`, description };
-      });
-      const uploaded = results.filter((r) => r.ok).length;
-      return text({ place: "MockPlace", placeId: 1, creatorType: groupId ? "Group" : "User", creatorId: groupId, total: results.length, uploaded, failed: results.length - uploaded, results });
-    }
     return textResult("mock execute_luau: unrecognized script", true);
   }
   if (params.name === "echo_active") {
     await new Promise((resolve) => setTimeout(resolve, Number(args.delay_ms) || 0));
-    return textResult({ activeStudio: stateless ? args.studio_id : activeStudio, marker: args.marker, receivedTargetArgument: "target_studio_id" in args });
+    return textResult({ activeStudio: args.studio_id, marker: args.marker, receivedTargetArgument: "target_studio_id" in args });
   }
   return textResult(`unknown tool: ${params.name}`, true);
 });
+
+// MOCK_HANG_PING=1: the MCP server process itself stops answering pings, as
+// a wedged backend would.
+if (process.env.MOCK_HANG_PING === "1") server.setRequestHandler(PingRequestSchema, () => new Promise(() => {}));
 
 await server.connect(new StdioServerTransport());
