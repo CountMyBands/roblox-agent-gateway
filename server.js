@@ -1527,7 +1527,7 @@ class Gateway {
     // Keep each machine's relay check current, in the background, so the
     // dashboard can flag a machine whose copies would fall back to inline.
     for (const rt of this.enabledBackends()) void this.checkRelayFor(rt.config.name, studios).catch(() => {});
-    const machines = this.enabledBackends().map((rt) => ({ name: rt.config.name, label: this.label(rt), state: rt.state }));
+    const machines = this.enabledBackends().map((rt) => ({ name: rt.config.name, label: this.label(rt), state: rt.state, autoPick: this.autoPick(rt.config.name) }));
     return { machines, studios, problems };
   }
 
@@ -1621,6 +1621,7 @@ class Gateway {
       state,
       agentPlay,
       ...(agentPlay ? {} : { agentPlayNote: `Play is turned off for agents here (${this.playRefusal(target_studio_id).setting}): wait_for_playtest, start_stop_play and start_video_recording are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.` }),
+      ...(this.autoPick(target_studio_id.slice(0, target_studio_id.indexOf(":"))) ? {} : { autoPick: false, autoPickNote: "Kept out of automatic picks (its machine has \"autoPick\": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to." }),
       place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
       ...(placeProblem ? { placeProblem } : {}),
       ...(state !== "ok" ? {
@@ -1861,6 +1862,39 @@ class Gateway {
     };
   }
 
+  // Whether wait_for_playtest may pick this machine's Studios for an agent
+  // that names none. A backend opts out with "autoPick": false (the user's
+  // own Studios, say); agents then playtest there only by naming one.
+  autoPick(machine) {
+    return this.backends.get(machine)?.config.autoPick !== false;
+  }
+
+  // Every open Studio, for wait_for_playtest to pick from when an agent names
+  // none: its place, or why it may not be picked (excluded).
+  async playtestCandidates() {
+    const { studios } = await this.listStudios();
+    return studios.map((s) => {
+      const place = s.place && !s.placeStale ? { placeId: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null;
+      const excluded = !this.autoPick(s.machine) ? `kept out of automatic picks: machine '${s.machine}' has "autoPick": false in the gateway's config.json. Do not playtest here unless the user asked you to.`
+        : s.state !== "ok" ? "connected but not answering"
+        : !s.agentPlay ? `Play is turned off for agents here (${this.playRefusal(s.target_studio_id)?.setting})`
+        : !place ? `its place is not known (${s.placeProblem || "unpublished, or not read yet"})`
+        : null;
+      return { target_studio_id: s.target_studio_id, name: s.name, place, ...(excluded ? { excluded } : {}) };
+    });
+  }
+
+  // True once a Studio is no longer open: its machine is gone from the
+  // gateway, or no longer lists it. A machine that cannot be asked right now
+  // says nothing either way.
+  async studioClosed(fullId) {
+    const target = this.parseTargetStudioId(fullId);
+    if (target.problem) return true;
+    if (target.rt.state !== "connected") return false;
+    const listed = await this.listedOn(target.rt).catch(() => null);
+    return Boolean(listed) && !listed.some((s) => String(s.id) === target.studioId);
+  }
+
   // options.timeoutMs overrides the per-tool timeout (the gateway's own short
   // probes use it).
   async callUnified(name, args, options = {}) {
@@ -1945,7 +1979,7 @@ class Gateway {
     // never forwarded.
     merged.delete("set_active_studio");
     const listTool = merged.get("list_roblox_studios");
-    if (listTool) listTool.description = `List the open Roblox Studios on every connected machine: ${machines}. Pass an entry's target_studio_id (for example 'win:<id>') to every Studio-bound tool call. Each entry's agentPlay says whether agents may playtest there; on agentPlay: false, wait_for_playtest, start_stop_play and start_video_recording are refused, so pick a Studio with agentPlay: true before queueing.`;
+    if (listTool) listTool.description = `List the open Roblox Studios on every connected machine: ${machines}. Pass an entry's target_studio_id (for example 'win:<id>') to every Studio-bound tool call. Each entry's agentPlay says whether agents may playtest there; on agentPlay: false, wait_for_playtest, start_stop_play and start_video_recording are refused, so pick a Studio with agentPlay: true before queueing - or leave target_studio_id out of wait_for_playtest and the gateway picks one. A Studio listed with autoPick: false is never picked for you; do not playtest there unless the user asked you to.`;
     const playTool = merged.get("start_stop_play");
     if (playTool) playTool.description = `${playTool.description || ""} Studio MCP Gateway: queue with wait_for_playtest before starting. Starting is refused at once (status 'refused', reason 'play_disabled') on a Studio listed with agentPlay: false.`.trim();
     for (const [name, tool] of merged) {
@@ -2039,7 +2073,7 @@ class Gateway {
   }
 
   instructions() {
-    return `Studio MCP Gateway bridges Roblox Studio on multiple machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. Call list_roblox_studios, pick the Studio for your task, and pass its target_studio_id (machine-prefixed, e.g. 'win:<id>') on every Studio-bound tool call; nothing is remembered between calls. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. INTENT: every tool takes an 'intent' - one short sentence on why you are making that call (what you want to change or find out). The user reads it beside the call in the gateway's History tab to follow what you did and why, so make it specific; it is required on every call that changes something. A Studio listed with state 'unresponsive' is connected but not answering (loading, a modal dialog, or a busy main thread): calls to it fail fast until it answers again, and it rejoins by itself - pick another Studio or ask the user to check that window; do not restart its machine for it. OPENING PLACES: if the place you need is not in list_roblox_studios, call open_place (machine + place_id or file) - never open Studio any other way. It never opens a place twice. If it answers open_without_mcp, the window is open but not connected (MCP is off in it, or it is stuck on a dialog) and only the user can fix it: stop, ask them, and do not call open_place for that place again. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. PLAYTESTS: other agents may share a Studio, and it runs one playtest at a time. Before start_stop_play { is_start: true }, call wait_for_playtest on that Studio: it queues you and returns status 'granted' once it is your turn and the Studio is free. Stop play as soon as you are done so the next agent gets its turn. A Studio listed with agentPlay: false has Play turned off for agents (start_stop_play disabled for its machine on the gateway's Tools page): wait_for_playtest, start_stop_play and start_video_recording answer status 'refused', reason 'play_disabled' there at once - that is final, so pick a Studio with agentPlay: true and never wait or retry on it. VIDEO: to record a playtest, call start_video_recording once play is running and keep driving it; stop_video_recording returns the MP4's path on the gateway machine. It records the 3D world at 30 fps but no UI - use screen_capture for UI. ASSETS: the gateway is the only upload path to Roblox on this machine. To publish KeyframeSequences (Animation Editor saves under <Rig>.AnimSaves) as Animation assets, use upload_animations (target_studio_id + instance_paths); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetids - do not hand-roll CreateAssetAsync in execute_luau. Every other tool that creates something permanent - upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, update_game_passes, upload_products, update_products, upload_badges, update_badges - is a BATCH, takes the target_studio_id of the open Studio the assets belong to (the gateway reads the place, universe and creator out of that Studio and uploads under that creator, group or user; an unpublished place is refused), and opens ONE approval request on the gateway's Assets tab where the user sees everything before it happens. Artwork - uploaded images and the icons on gamepasses, products and badges - is screened against the Roblox Community Standards while it waits; a request with no images at all is approved automatically. The call blocks until decided; if it returns STILL PENDING, long-poll asset_request_status with the request_id - never create a duplicate request and never fall back to another upload path. Every result is structured: per-entry asset, name, id and error. Pass 'model' as your own official model name; the gateway writes the 'Uploaded in an automation by ...' attribution itself. Call asset_context first when the place, creator or credential state is uncertain.`;
+    return `Studio MCP Gateway bridges Roblox Studio on multiple machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. Call list_roblox_studios, pick the Studio for your task, and pass its target_studio_id (machine-prefixed, e.g. 'win:<id>') on every Studio-bound tool call; nothing is remembered between calls. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. INTENT: every tool takes an 'intent' - one short sentence on why you are making that call (what you want to change or find out). The user reads it beside the call in the gateway's History tab to follow what you did and why, so make it specific; it is required on every call that changes something. A Studio listed with state 'unresponsive' is connected but not answering (loading, a modal dialog, or a busy main thread): calls to it fail fast until it answers again, and it rejoins by itself - pick another Studio or ask the user to check that window; do not restart its machine for it. OPENING PLACES: if the place you need is not in list_roblox_studios, call open_place (machine + place_id or file) - never open Studio any other way. It never opens a place twice. If it answers open_without_mcp, the window is open but not connected (MCP is off in it, or it is stuck on a dialog) and only the user can fix it: stop, ask them, and do not call open_place for that place again. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. PLAYTESTS: other agents may share a Studio, and it runs one playtest at a time. Before start_stop_play { is_start: true }, call wait_for_playtest on that Studio: it queues you and returns status 'granted' once it is your turn and the Studio is free. Stop play as soon as you are done so the next agent gets its turn. You may leave target_studio_id out of wait_for_playtest (pass place_id or universe_id for the game you are testing): the gateway then picks an answering Studio that allows agent Play and holds that place, with the shortest wait, and every answer names it in target_studio_id - use exactly that id for start_stop_play, execute_luau, recording and every other call in the playtest, and keep polling with just your ticket (the gateway moves you if that Studio closes or loses Play, so take the id from the latest answer). Studios listed with autoPick: false (the user's own) are never picked; do not playtest there unless the user asked you to. A Studio listed with agentPlay: false has Play turned off for agents (start_stop_play disabled for its machine on the gateway's Tools page): wait_for_playtest, start_stop_play and start_video_recording answer status 'refused', reason 'play_disabled' there at once - that is final, so pick a Studio with agentPlay: true and never wait or retry on it. VIDEO: to record a playtest, call start_video_recording once play is running and keep driving it; stop_video_recording returns the MP4's path on the gateway machine. It records the 3D world at 30 fps but no UI - use screen_capture for UI. ASSETS: the gateway is the only upload path to Roblox on this machine. To publish KeyframeSequences (Animation Editor saves under <Rig>.AnimSaves) as Animation assets, use upload_animations (target_studio_id + instance_paths); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetids - do not hand-roll CreateAssetAsync in execute_luau. Every other tool that creates something permanent - upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, update_game_passes, upload_products, update_products, upload_badges, update_badges - is a BATCH, takes the target_studio_id of the open Studio the assets belong to (the gateway reads the place, universe and creator out of that Studio and uploads under that creator, group or user; an unpublished place is refused), and opens ONE approval request on the gateway's Assets tab where the user sees everything before it happens. Artwork - uploaded images and the icons on gamepasses, products and badges - is screened against the Roblox Community Standards while it waits; a request with no images at all is approved automatically. The call blocks until decided; if it returns STILL PENDING, long-poll asset_request_status with the request_id - never create a duplicate request and never fall back to another upload path. Every result is structured: per-entry asset, name, id and error. Pass 'model' as your own official model name; the gateway writes the 'Uploaded in an automation by ...' attribution itself. Call asset_context first when the place, creator or credential state is uncertain.`;
   }
 
   status() {
@@ -2067,7 +2101,7 @@ class Gateway {
         };
       }),
       backends: [...this.backends.values()].map((rt) => ({
-        name: rt.config.name, label: this.label(rt), state: rt.state, enabled: rt.config.enabled !== false, agentPlay: this.agentPlay(rt.config.name), pid: rt.pid,
+        name: rt.config.name, label: this.label(rt), state: rt.state, enabled: rt.config.enabled !== false, agentPlay: this.agentPlay(rt.config.name), autoPick: this.autoPick(rt.config.name), pid: rt.pid,
         uptimeMs: rt.connectedAt ? Date.now() - rt.connectedAt : null, toolCount: rt.tools.length, lastError: rt.lastError,
         inFlight: rt.inFlight,
         lastRestart: rt.lastRestart || null,

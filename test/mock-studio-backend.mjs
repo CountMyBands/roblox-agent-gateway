@@ -26,6 +26,9 @@ const PLACES = {
 const EXTRA = JSON.parse(process.env.MOCK_EXTRA_STUDIOS || "[]");
 const responsiveness = new Map(EXTRA.map((s) => [s.id, { stuck: s.stuck === true, delayMs: Number(s.delayMs) || 0 }]));
 for (const s of EXTRA) if (s.place) PLACES[s.id] = s.place;
+// Windows closed with mock_close_studio: no longer listed, and calls aimed at
+// them fail the way a closed Studio's would.
+const closed = new Set();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function behaveLikeStudio(studioId) {
   const how = responsiveness.get(studioId);
@@ -108,6 +111,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: "mock_close_studio",
+      description: "Test hook: close another mock Studio window.",
+      inputSchema: {
+        type: "object",
+        properties: { studio: { type: "string" }, studio_id: { type: "string" } },
+        additionalProperties: false,
+      },
+    },
+    {
       name: "echo_active",
       description: "Wait, then report the backend's active Studio.",
       inputSchema: {
@@ -130,15 +142,19 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   if ("intent" in args) return textResult(`unexpected argument 'intent' on ${params.name}`, true);
   if (params.name === "list_roblox_studios") {
     const extra = EXTRA.map((s) => ({ id: s.id, ...(s.name !== undefined ? { name: s.name } : {}) }));
-    return textResult({
-      studios: process.env.MOCK_ONLY_EXTRA === "1" ? extra : [
-        { id: "alpha", name: "Alpha" },
-        { id: "beta", name: "Beta" },
-        { id: "gamma", name: "Gamma" },
-        ...extra,
-      ],
-    });
+    const studios = process.env.MOCK_ONLY_EXTRA === "1" ? extra : [
+      { id: "alpha", name: "Alpha" },
+      { id: "beta", name: "Beta" },
+      { id: "gamma", name: "Gamma" },
+      ...extra,
+    ];
+    return textResult({ studios: studios.filter((s) => !closed.has(s.id)) });
   }
+  if (params.name === "mock_close_studio") {
+    closed.add(args.studio);
+    return textResult({ ok: true, closed: args.studio });
+  }
+  if (closed.has(args.studio_id)) return textResult(`Studio ${args.studio_id} not found`, true);
   if (params.name === "mock_set_responsiveness") {
     const current = responsiveness.get(args.studio) || { stuck: false, delayMs: 0 };
     responsiveness.set(args.studio, { stuck: args.stuck ?? current.stuck, delayMs: args.delay_ms ?? current.delayMs });
