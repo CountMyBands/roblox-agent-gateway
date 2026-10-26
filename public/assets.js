@@ -157,6 +157,9 @@ window.Assets = (() => {
     return "The screening could not run.";
   }
 
+  const SCREENED_OUT = "screening: ";
+  const screenedItems = (request) => (request.result?.items || []).filter((item) => item && item.ok === false && String(item.error || "").startsWith(SCREENED_OUT));
+
   const scanCleared = (request) => !request.review || (request.review.state === "done" && request.review.verdict === "clear");
 
   const STATE_WORDS = { completed: "Done", denied: "Denied", failed: "Failed", expired: "Expired" };
@@ -164,7 +167,7 @@ window.Assets = (() => {
   // What actually happened, for a decided request: the chip is the outcome,
   // not the screening's opinion.
   function outcomeChip(request) {
-    if (request.state === "completed") return '<span class="chip verdict-clear">Uploaded</span>';
+    if (request.state === "completed") return screenedItems(request).length ? '<span class="chip verdict-caution">Partly Uploaded</span>' : '<span class="chip verdict-clear">Uploaded</span>';
     if (request.state === "failed") return `<span class="chip bad" title="${esc(request.error || "")}">Upload Failed</span>`;
     if (request.state === "denied") return `<span class="chip bad" title="${esc(request.denyReason || "")}">Not Uploaded</span>`;
     if (request.state === "expired") return '<span class="chip">Expired</span>';
@@ -290,10 +293,14 @@ window.Assets = (() => {
 
   function resultHtml(request) {
     // A batch that went through with some entries refused by Roblox lists
-    // those here too, so every upload problem lands in the same place.
-    const failedItems = (request.result?.items || []).filter((item) => item && item.ok === false);
-    if (request.state === "completed" && failedItems.length) {
-      return `<div class="section-label bad">Upload Failed</div><div class="prose bad">${failedItems.map((item) => esc(`${item.name || item.asset}: ${item.error || "failed"}`)).join("<br>")}</div>`;
+    // those here too, so every upload problem lands in the same place. Entries
+    // the screening left out are listed apart: nothing went wrong with those.
+    const screened = screenedItems(request);
+    const failedItems = (request.result?.items || []).filter((item) => item && item.ok === false && !screened.includes(item));
+    const list = (items, strip = "") => items.map((item) => esc(`${item.name || item.asset}: ${String(item.error || "failed").replace(strip, "")}`)).join("<br>");
+    const skippedHtml = screened.length ? `<div class="section-label bad">Left Out by the Screening</div><div class="prose bad">${list(screened, SCREENED_OUT)}</div>` : "";
+    if (request.state === "completed" && (failedItems.length || screened.length)) {
+      return `${skippedHtml}${failedItems.length ? `<div class="section-label bad">Upload Failed</div><div class="prose bad">${list(failedItems)}</div>` : ""}`;
     }
     if (request.state === "denied") {
       if (request.decidedBy === "screening") return "";
@@ -487,7 +494,7 @@ window.Assets = (() => {
         select("set-review-effort", "Reasoning effort", "How hard the model thinks about each batch. Higher is more careful and slower; max can take several minutes on a small batch.", config.review?.effort, config.review?.efforts || ["minimal", "low", "medium", "high", "xhigh", "max"], true),
         number("set-review-timeout", "Screening time limit", "One screening call that runs longer than this is stopped and the request waits for you. A batch of more than 12 images makes several calls, each with this limit.", Math.round((config.review?.timeoutMs || 240000) / 1000), "seconds", 30, 1800, true),
         toggle("set-auto-clear", "Auto-approve when clear", "Upload without asking when the screening finds nothing of concern in any image. This is the setting that lets artwork reach Roblox with no human in the loop.", config.autoDecide?.approveClear, true),
-        toggle("set-auto-violation", "Auto-deny a violation", "Refuse without asking when the screening says an image would breach the standards. A 'worth a look' always waits for you either way.", config.autoDecide?.denyViolations, true),
+        toggle("set-auto-violation", "Auto-deny a violation", "Leave out, without asking, each image the screening says would breach the standards (and the gamepass, product or badge it is the icon of). The rest go on as their own verdict allows: uploaded when clear and auto-approve is on, otherwise they wait for you. A request is refused outright only when every image is flagged. A 'worth a look' always waits for you either way.", config.autoDecide?.denyViolations, true),
         toggle("set-auto-no-images", "Auto-approve anything without images", "Go straight through when a request carries no image at all - audio, video, models, products or gamepasses with no icons, badge renames. Only images are ever screened, so these have nothing to wait for. Any request with an image still needs the screening's verdict or you.", config.autoDecide?.approveWithoutImages !== false),
         toggle("set-auto-unreviewable", "Skip asking when there is nothing to see or play", "The narrower rule when the one above is off: go straight through only when a request carries no artwork, sound or footage - products or gamepasses with no icons, badge renames, model or animation files. Audio and video then wait for you, because those you can still play.", config.autoDecide?.approveUnreviewable !== false),
       ])}

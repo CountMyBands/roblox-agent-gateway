@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { DEFAULT_REVIEW, MAX_IMAGES, PromptError, buildPrompt, canReviewAllMedia, communityStandards, hasCompleteCoverage, promptTemplate, resolveCommand, runReview, shouldFallBack, viewableImages, worthScreening } from "../lib/assets/review.js";
+import { DEFAULT_REVIEW, MAX_IMAGES, PromptError, buildPrompt, canReviewAllMedia, chunkImageVerdicts, communityStandards, hasCompleteCoverage, mergeChunks, promptTemplate, resolveCommand, runReview, screeningSplit, shouldFallBack, viewableImages, worthScreening } from "../lib/assets/review.js";
 
 const request = {
   type: "Images",
@@ -153,4 +153,62 @@ test("a spent model is a reason to ask another one; a broken request is not", ()
   for (const message of ["Could not run 'codex': not found on PATH.", "Screening timed out after 240s.", "No screening instructions at prompt.md.", ""]) {
     assert.equal(shouldFallBack(message), false, message);
   }
+});
+
+// One chunk's answer, as the model gives it: images numbered from 1 per call.
+const part = (verdict, images) => ({ verdict, summary: `${verdict}.`, worstCase: "none found", concerns: [], images });
+const verdicts = (...list) => list.map(([verdict, reason = ""], index) => ({ image: index + 1, verdict, reason }));
+
+test("per-image verdicts are carried from each call's numbering to the file's place in the request", () => {
+  const files = Array.from({ length: MAX_IMAGES + 3 }, (_, index) => `C:/snap/${index}-icon${index}.png`);
+  const chunks = [files.slice(0, MAX_IMAGES), files.slice(MAX_IMAGES)];
+  const first = verdicts(...files.slice(0, MAX_IMAGES).map((_, index) => (index === 4 ? ["violation", "depicts a landmine"] : ["clear"])));
+  const second = verdicts(["violation", "depicts a Molotov cocktail"], ["caution", "could read as a cigar"], ["clear"]);
+  const merged = mergeChunks({ type: "Images", files }, chunks, [part("violation", first), part("violation", second)]);
+  assert.equal(merged.verdict, "violation");
+  assert.equal(merged.images.length, files.length);
+  assert.deepEqual(merged.images[4], { index: 4, label: "icon4.png", verdict: "violation", reason: "depicts a landmine" });
+  // "Image 1" of the second call is the thirteenth file.
+  assert.deepEqual(merged.images[MAX_IMAGES], { index: MAX_IMAGES, label: `icon${MAX_IMAGES}.png`, verdict: "violation", reason: "depicts a Molotov cocktail" });
+
+  const split = screeningSplit({ state: "done", ...merged });
+  assert.deepEqual(split.flagged.map((entry) => entry.index), [4, MAX_IMAGES]);
+  assert.equal(split.flagged[1].reason, "depicts a Molotov cocktail");
+  assert.equal(split.restVerdict, "caution", "the rest keep their own worst verdict");
+});
+
+test("per-image verdicts that cannot say which image is which are thrown away, never guessed at", () => {
+  assert.equal(chunkImageVerdicts(part("clear", null), 2), null, "no list");
+  assert.equal(chunkImageVerdicts(part("clear", verdicts(["clear"])), 2), null, "an image missing");
+  assert.equal(chunkImageVerdicts(part("clear", [{ image: 1, verdict: "clear", reason: "" }, { image: 1, verdict: "clear", reason: "" }]), 2), null, "numbered twice");
+  assert.equal(chunkImageVerdicts(part("clear", [{ image: 1, verdict: "clear", reason: "" }, { image: 3, verdict: "clear", reason: "" }]), 2), null, "out of range");
+  assert.equal(chunkImageVerdicts(part("clear", [{ image: 1, verdict: "clear", reason: "" }, { image: 2, verdict: "awful", reason: "" }]), 2), null, "not a verdict");
+  assert.equal(chunkImageVerdicts(part("violation", verdicts(["clear"], ["caution", "hmm"])), 2), null, "a violation no image accounts for");
+  // Listed out of order is fine: the number decides.
+  assert.deepEqual(chunkImageVerdicts(part("violation", [{ image: 2, verdict: "violation", reason: "x" }, { image: 1, verdict: "clear", reason: "" }]), 2).map((entry) => entry.verdict), ["clear", "violation"]);
+
+  // One bad chunk takes the per-image verdicts away from the whole request,
+  // and the request is then only ever judged as one batch.
+  const files = ["a.png", "b.png", "c.png"];
+  const merged = mergeChunks({ type: "Images", files }, [files.slice(0, 2), files.slice(2)], [part("clear", verdicts(["clear"], ["clear"])), part("violation", null)]);
+  assert.equal(merged.verdict, "violation");
+  assert.equal(merged.images, null);
+  assert.equal(screeningSplit({ state: "done", ...merged }), null);
+});
+
+test("an image flagged on its own makes the request a violation, whatever the call's verdict said", () => {
+  const files = ["a.png", "b.png"];
+  const merged = mergeChunks({ type: "Images", files }, [files], [part("caution", verdicts(["clear"], ["violation", "depicts a landmine"]))]);
+  assert.equal(merged.verdict, "violation");
+  assert.deepEqual(screeningSplit({ state: "done", ...merged }).flagged, [{ index: 1, label: "b.png", reason: "depicts a landmine" }]);
+});
+
+test("only a finished violation with flagged images splits", () => {
+  const images = [{ index: 0, label: "a.png", verdict: "violation", reason: "" }, { index: 1, label: "b.png", verdict: "clear", reason: "" }];
+  assert.equal(screeningSplit({ state: "done", verdict: "caution", images }), null);
+  assert.equal(screeningSplit({ state: "running", verdict: "violation", images }), null);
+  assert.equal(screeningSplit({ state: "done", verdict: "violation", images: images.map((entry) => ({ ...entry, verdict: "clear" })) }), null);
+  const split = screeningSplit({ state: "done", verdict: "violation", images });
+  assert.match(split.flagged[0].reason, /violation/, "an empty reason still says something");
+  assert.equal(split.restVerdict, "clear");
 });
