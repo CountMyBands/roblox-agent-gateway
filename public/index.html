@@ -442,7 +442,7 @@
     <div class="page-head">
       <div>
         <h2>Projects</h2>
-        <div class="sub">Rojo projects served on this PC. Each keeps its port; a Studio syncs one through the Rojo Multiplex plugin, and agents connect Studios with <b>rojo_connect</b>.</div>
+        <div class="sub">Rojo projects for Studios on this PC (the hub). Each keeps its port; a Studio syncs one through the Rojo Multiplex plugin, and agents connect Studios with <b>rojo_connect</b>. Remote machines have no Rojo.</div>
       </div>
       <div class="actions">
         <button id="rojo-install-plugin">Install Studio plugin</button>
@@ -1004,7 +1004,9 @@ function studioRow(s) {
   // Studio names carry their own "(placeId: N)" suffix; the id is listed beside it.
   const title = row.querySelector(".t");
   title.textContent = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
-  for (const project of projectsForPlace(s.place?.placeId)) {
+  // Rojo runs on the hub PC only; remote machines' Studios cannot sync.
+  const hasRojo = state.status?.backends.some((b) => b.name === s.machine && !b.remote);
+  for (const project of hasRojo ? projectsForPlace(s.place?.placeId) : []) {
     const tag = el("span", "tag", `Rojo: ${project.name}`);
     tag.title = `${project.label} on port ${project.port} (${PROJECT_LABEL[project.state] || project.state}) lists this place in servePlaceIds`;
     title.appendChild(tag);

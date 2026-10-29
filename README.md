@@ -120,7 +120,7 @@ The Projects page serves one `rojo serve` per `.project.json`, each on a port it
 - **Rojo itself** is the bundled 7.7.1 build from the [rojo-multiplex](https://github.com/CountMyBands/rojo-multiplex) fork, which also fixes syncing through Windows symlinks. It runs from a copy in the data folder (`rojo-bin\rojo-<hash>.exe`) because Windows locks a running exe and the build must be able to replace the bundled one. Set `RAG_ROJO` to use another Rojo, for example `rojo` for a Rokit/Aftman shim on PATH.
 - **Agent tools:** `rojo_projects` lists them; `rojo_project` adds, removes, starts, stops and restarts one; `rojo_connect` connects a Studio on this PC to a project, disconnects it, or reports its status. Connecting goes through the plugin's automation folder (`CoreGui.RojoMultiplex`, AutomationVersion 2) with `execute_luau`, and accepts the initial sync without the confirmation prompt.
 - **The plugin** ships with the app; **Install Studio plugin** copies it to `%LOCALAPPDATA%\Roblox\Plugins`. Studios load it when they start. `npm run prepare:rojo` refreshes `bin/rojo/` from the rojo-multiplex repo after rebuilding `rojo.exe` or the plugin there.
-- **Studios on other machines** cannot be connected yet: their plugin only reaches projects on their own machine.
+- **Only the hub PC has Rojo.** Remote machines get no Rojo plugin or sync; `rojo_connect` refuses their Studios (in every action), the tool descriptions and server instructions name the hub's machine, and the dashboard tags only its Studios with their Rojo project.
 - Each project's output is in `logs\rojo\<id>.log` (the Logs action on the Projects page).
 
 ## Devices

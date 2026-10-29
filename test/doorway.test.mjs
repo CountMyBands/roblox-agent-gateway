@@ -271,8 +271,11 @@ test("a gateway restart behind the doorway: calls in flight finish, calls during
     const exited = new Promise((resolve) => first.once("exit", resolve));
     await fetch(`http://127.0.0.1:${gatewayPort}/api/quit`, { method: "POST" });
 
-    // While the old one drains and exits, a new call arrives.
-    await sleep(100);
+    // While the old one drains and exits, a new call arrives. Wait until it
+    // really turns new work away (a slow machine may not have started yet).
+    await waitFor(async () => {
+      try { return (await fetch(`http://127.0.0.1:${gatewayPort}/api/status`)).status === 503; } catch { return true; }
+    }, 10_000, "the old gateway to start draining");
     const duringGap = echo("during-gap", 0);
 
     assert.equal(textOf(await inFlight).marker, "in-flight", "the call in flight finished before the old gateway exited");
