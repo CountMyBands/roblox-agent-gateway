@@ -1,4 +1,5 @@
-# Every push to main that changes the app builds a release: the Windows and
+# Every push to main that changes what goes into the app (the files listed
+# under paths, which match package.json's build.files) builds a release: the Windows and
 # macOS apps as zips plus latest.json (versions, sizes, SHA-256). The hub
 # fetches it with gh and passes it on to the apps on devices, which update
 # themselves (lib/updates.js, electron/updater.cjs). The version is
@@ -8,10 +9,17 @@ name: Release
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "test/**"
+    paths:
+      - "electron/**"
+      - "public/**"
+      - "lib/**"
+      - "client/**"
+      - "reference/**"
+      - "server.js"
+      - "config.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -27,15 +35,15 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: version
         run: echo "version=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -46,8 +54,8 @@ jobs:
     needs: [version, test]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -57,7 +65,7 @@ jobs:
       - run: New-Item -ItemType Directory -Force bin\rojo | Out-Null
       - run: npx electron-builder --win dir --x64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}"
       - run: Compress-Archive -Path "dist\win-unpacked\*" -DestinationPath "RAG-${{ needs.version.outputs.version }}-win32-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: win32-x64
           path: RAG-*-win32-x64.zip
@@ -67,8 +75,8 @@ jobs:
     needs: [version, test]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -78,7 +86,7 @@ jobs:
       # valid on Apple silicon.
       - run: codesign --force --deep --sign - "dist/mac-arm64/Roblox Agent Gateway.app"
       - run: ditto -c -k --keepParent "dist/mac-arm64/Roblox Agent Gateway.app" "RAG-${{ needs.version.outputs.version }}-darwin-arm64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: darwin-arm64
           path: RAG-*-darwin-arm64.zip
@@ -88,8 +96,8 @@ jobs:
     needs: [version, build-windows, build-mac]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: release
           merge-multiple: true

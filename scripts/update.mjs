@@ -6,9 +6,8 @@
 //   npm run update            the normal path
 //   npm run update -- --force kill the old app if it will not stop by itself
 //
-// The first update after the rename from Studio MCP Gateway stops the old app
-// with --quit instead: its doorway and Rojo servers run out of the old data
-// folder, which the new app moves on its first start.
+// The running app may be a build from another checkout (the repo folder
+// moved); it is asked to stop through its own exe.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,9 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
-const LEGACY_EXE_NAME = "Studio MCP Gateway.exe";
 const EXE = path.join(ROOT, "dist", "win-unpacked", EXE_NAME);
-const LEGACY_EXE = path.join(ROOT, "dist", "win-unpacked", LEGACY_EXE_NAME);
 const FORCE = process.argv.includes("--force");
 
 if (process.platform !== "win32") {
@@ -46,7 +43,13 @@ function runningAs(name) {
     return 0;
   }
 }
-const running = () => runningAs(EXE_NAME) + runningAs(LEGACY_EXE_NAME);
+const running = () => runningAs(EXE_NAME) > 0;
+
+// The exe of the running app, wherever it was built.
+function runningExe() {
+  const out = spawnSync("powershell.exe", ["-NoProfile", "-Command", `(Get-Process -Name '${path.parse(EXE_NAME).name}' -ErrorAction SilentlyContinue | Where-Object Path | Select-Object -First 1).Path`], { encoding: "utf8", windowsHide: true }).stdout.trim();
+  return out && fs.existsSync(out) ? out : null;
+}
 
 function port() {
   const appData = process.env.APPDATA || "";
@@ -65,12 +68,10 @@ const origin = `http://127.0.0.1:${port()}`;
 const before = await json(`${origin}/__doorway`);
 say(before ? `doorway ${before.version} is up (pid ${before.pid}); agents will wait through the update` : "no doorway is running; agents will be refused while the app is down");
 
-const legacy = runningAs(LEGACY_EXE_NAME) > 0;
-const stopper = legacy ? LEGACY_EXE : EXE;
-if (running() && fs.existsSync(stopper)) {
-  if (legacy) say("the app is still Studio MCP Gateway: quitting it and its doorway so the data folder can move (agents are refused for about a minute)");
-  else say("asking the app to finish calls in progress and stop...");
-  spawn(stopper, [legacy ? "--quit" : "--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+const stopper = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
+if (stopper) {
+  say(`asking the app to finish calls in progress and stop${path.dirname(stopper).toLowerCase() === path.dirname(EXE).toLowerCase() ? "" : ` (it runs from ${stopper})`}...`);
+  spawn(stopper, ["--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
   const deadline = Date.now() + 150_000; // the gateway drains for up to 90s
   while (running() && Date.now() < deadline) await sleep(500);
   if (running()) {
@@ -79,7 +80,7 @@ if (running() && fs.existsSync(stopper)) {
       process.exit(1);
     }
     say("killing it (--force)");
-    for (const name of [EXE_NAME, LEGACY_EXE_NAME]) spawnSync("taskkill", ["/F", "/IM", name], { stdio: "ignore", windowsHide: true });
+    spawnSync("taskkill", ["/F", "/IM", EXE_NAME], { stdio: "ignore", windowsHide: true });
     await sleep(1000);
   }
   say("stopped");
