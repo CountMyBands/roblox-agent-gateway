@@ -1,0 +1,120 @@
+# Devices: one hub, the app on every machine
+
+RAG has one **hub**: the desktop app on one Windows PC, which runs the gateway (Studio
+routing, Rojo, uploads, the dashboard). Every other machine can run the same app in
+**device mode**: a window onto the hub's dashboard, so tools, machines, projects and
+upload approvals can be handled from any of them, plus a small **RAG client** that
+keeps the machine connected to the hub so the gateway can grow its own tools there
+(system info first; later files, processes, screenshots and so on) without going
+through Studio.
+
+A device is a machine the hub already knows (a backend in `config.json`), keyed by its
+name, the same prefix as its target Studio IDs. The Devices page shows each one's client.
+
+## Routes
+
+| Route | How the client reaches the hub |
+|---|---|
+| **Local** | This PC: the hub runs `client/rag-client.mjs` itself (plain Node) over stdin/stdout. |
+| **LAN** | `ws://<hub LAN IP>:4760/devices`, the shortest path at home. Off until **Allow LAN connections** is ticked on the Devices page. |
+| **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
+| **Manual** | A `ws://` or `wss://` URL added on the Devices page. |
+
+The client tries them top to bottom and reconnects through the first that works; the
+one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN
+address away from home falls through to Tailscale quickly; while on a lower route the
+client checks the ones above every 2 minutes and moves up when one answers. The app's
+window does the same with the dashboard (it switches address only while the window is
+hidden or not focused). The device port also serves the whole hub
+(dashboard, API, MCP) to paired devices: every request needs the device's token
+(`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through
+Tailscale serve and the LAN, where the address proves nothing. The port listens on
+127.0.0.1 (and the LAN address when allowed).
+
+A machine in another tailnet that the hub is shared into reaches only the ports your
+tailnet's access rules give the share; 4760 has to be among them.
+
+## Pairing
+
+`npm run install:device -- <machine>` on the hub PC asks the running hub for a token
+(`POST /api/devices/<name>/pair`, refused from the device port), and writes it with
+the hub's address into the device's `device.json`. The hub keeps only token hashes,
+in `devices.json` in its data folder (never committed); a device may hold several
+(the app, the local client), each label keeping its newest. **Unpair** on the Devices
+page revokes them all.
+
+## Protocol (version 1)
+
+JSON messages, one per WebSocket message or one per line on stdio.
+
+```
+client -> hub  {"type":"hello","protocol":1,"device":"agent","token":"…","route":"tailscale",
+                "url":"…"(WebSocket only),
+                "client":{"version","platform","arch","hostname","runtime","app"},
+                "capabilities":["info","ping"]}
+hub -> client  {"type":"welcome","hub":{"name","version"},"heartbeatMs":15000,
+                "routes":[{"kind","url"}], "pairing":{"token"} (local client without a known token)}
+                (sent again when the routes change)
+           or  {"type":"reject","reason":"…"}                  (then the hub closes)
+either         {"type":"request","id":7,"method":"info","params":{}}
+               {"type":"response","id":7,"result":{…}} | {"type":"response","id":7,"error":{"message"}}
+either         {"type":"ping","t":…} / {"type":"pong","t":…}
+```
+
+Over WebSocket the token is required. A client advertises the methods it handles in
+`capabilities`, so new tools can check what a device supports and an older app keeps
+working. New tools add a handler to the client's `METHODS` and call
+`devices.call(name, method, params)` on the hub.
+
+## The app in device mode
+
+- `electron/main.cjs` switches to device mode when the data folder holds
+  `device.json` (`{ hubUrl, device, token, routes }`). It then runs no gateway and no
+  doorway: the window loads the hub's dashboard with the token on every request, the
+  tray shows whether the hub answers and how the device is connected, and new
+  approval requests raise a notification (and a dock badge on the Mac).
+- The client runs inside the app (`startDevice` from `client/rag-client.mjs`), keeping
+  its state in `<data>/client/client.json`.
+- Data folder: `%APPDATA%\roblox-agent-gateway` on Windows,
+  `~/Library/Application Support/roblox-agent-gateway` on the Mac. Its log is
+  `desktop.log` there.
+
+## Installing on a machine
+
+`npm run install:device -- <machine>` from the hub PC, over the machine's SSH settings
+in `config.json`:
+
+- **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci` and
+  `electron-builder --mac --dir --arm64`, ad-hoc signed; a Mac app cannot be built on
+  Windows), installs it to `/Applications`, adds a login item
+  (`~/Library/LaunchAgents/com.robloxagentgateway.app.plist`) and opens it.
+  `--no-build` reuses the last build.
+- **Windows:** copies `dist\win-unpacked` (from `npm run update`) to
+  `%LOCALAPPDATA%\Programs\Roblox Agent Gateway`, adds Start menu and Startup shortcuts,
+  and starts it in the signed-in user's session.
+- `--no-pair` keeps the device's current token.
+
+To install by hand instead: unzip the app from the latest GitHub release (or a build),
+then put a `device.json` from `POST http://127.0.0.1:4747/api/devices/<name>/pair`
+(run on the hub PC) into the data folder above as
+`{ "hubUrl", "device", "token", "routes" }`.
+
+## Updates
+
+Every push to `main` that changes the app (not docs or tests) runs
+`.github/workflows/release.yml`: tests, then the Windows and macOS (Apple silicon) apps
+built as zips, published as a GitHub release `v<major>.<minor>.<run number>` with
+`latest.json` (each file's platform, size and SHA-256).
+
+The repository is private, so devices never talk to GitHub. The hub fetches the newest
+release every 10 minutes with its own `gh` login (`lib/updates.js`), checks every hash,
+keeps the files in `<data>/updates/<version>/` and serves them to paired devices on the
+device port (`/api/updates`). The app on a device asks the hub a minute after it starts
+and every 15 minutes (or **Check for Updates** in its tray menu), downloads its
+platform's zip, checks the hash again and quits; a small script then swaps the app in
+place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
+(`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
+
+The hub itself is not updated from releases: it is where the code is changed, and it
+deploys itself with `npm run update`. `config.json` can set `updates.repo`,
+`updates.checkMinutes`, or `updates.enabled: false`.

@@ -5,6 +5,10 @@
 //
 //   npm run update            the normal path
 //   npm run update -- --force kill the old app if it will not stop by itself
+//
+// The first update after the rename from Studio MCP Gateway stops the old app
+// with --quit instead: its doorway and Rojo servers run out of the old data
+// folder, which the new app moves on its first start.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,8 +16,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const EXE_NAME = "Studio MCP Gateway.exe";
+const EXE_NAME = "Roblox Agent Gateway.exe";
+const LEGACY_EXE_NAME = "Studio MCP Gateway.exe";
 const EXE = path.join(ROOT, "dist", "win-unpacked", EXE_NAME);
+const LEGACY_EXE = path.join(ROOT, "dist", "win-unpacked", LEGACY_EXE_NAME);
 const FORCE = process.argv.includes("--force");
 
 if (process.platform !== "win32") {
@@ -32,18 +38,19 @@ function cleanEnv() {
   return env;
 }
 
-function running() {
+function runningAs(name) {
   try {
-    const out = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${EXE_NAME}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
-    return out.split(/\r?\n/).filter((line) => line.includes(EXE_NAME)).length;
+    const out = execFileSync("tasklist", ["/FI", `IMAGENAME eq ${name}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
+    return out.split(/\r?\n/).filter((line) => line.includes(name)).length;
   } catch {
     return 0;
   }
 }
+const running = () => runningAs(EXE_NAME) + runningAs(LEGACY_EXE_NAME);
 
 function port() {
-  const dataConfig = path.join(process.env.APPDATA || "", "studio-mcp-gateway", "config.json");
-  for (const file of [dataConfig, path.join(ROOT, "config.json")]) {
+  const appData = process.env.APPDATA || "";
+  for (const file of [path.join(appData, "roblox-agent-gateway", "config.json"), path.join(appData, "studio-mcp-gateway", "config.json"), path.join(ROOT, "config.json")]) {
     try { return Number(JSON.parse(fs.readFileSync(file, "utf8")).port) || 4747; } catch {}
   }
   return 4747;
@@ -58,9 +65,12 @@ const origin = `http://127.0.0.1:${port()}`;
 const before = await json(`${origin}/__doorway`);
 say(before ? `doorway ${before.version} is up (pid ${before.pid}); agents will wait through the update` : "no doorway is running; agents will be refused while the app is down");
 
-if (running() && fs.existsSync(EXE)) {
-  say("asking the app to finish calls in progress and stop...");
-  spawn(EXE, ["--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+const legacy = runningAs(LEGACY_EXE_NAME) > 0;
+const stopper = legacy ? LEGACY_EXE : EXE;
+if (running() && fs.existsSync(stopper)) {
+  if (legacy) say("the app is still Studio MCP Gateway: quitting it and its doorway so the data folder can move (agents are refused for about a minute)");
+  else say("asking the app to finish calls in progress and stop...");
+  spawn(stopper, [legacy ? "--quit" : "--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
   const deadline = Date.now() + 150_000; // the gateway drains for up to 90s
   while (running() && Date.now() < deadline) await sleep(500);
   if (running()) {
@@ -69,10 +79,22 @@ if (running() && fs.existsSync(EXE)) {
       process.exit(1);
     }
     say("killing it (--force)");
-    spawnSync("taskkill", ["/F", "/IM", EXE_NAME], { stdio: "ignore", windowsHide: true });
+    for (const name of [EXE_NAME, LEGACY_EXE_NAME]) spawnSync("taskkill", ["/F", "/IM", name], { stdio: "ignore", windowsHide: true });
     await sleep(1000);
   }
   say("stopped");
+}
+
+// Rojo servers outlive the app (the next one adopts them), but one running
+// the exe inside dist would keep the build from replacing it. Those are
+// stopped here; the new app starts them again from its own copy.
+const DIST = path.join(ROOT, "dist").toLowerCase();
+const fromDist = spawnSync("powershell.exe", ["-NoProfile", "-Command",
+  "Get-CimInstance Win32_Process -Filter \"Name like 'rojo%.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)\" }"],
+{ encoding: "utf8", windowsHide: true }).stdout.split(/\r?\n/).map((line) => line.split("\t")).filter(([pid, exe]) => pid && exe && exe.toLowerCase().startsWith(DIST));
+if (fromDist.length) {
+  say(`stopping ${fromDist.length} Rojo server(s) running from dist; the new app restarts them`);
+  for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
 say("packing...");

@@ -3,28 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Studio MCP Gateway</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a1a19'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%230ca30c'/%3E%3C/svg%3E">
+<title>RAG - Roblox Agent Gateway</title>
+<link rel="icon" href="/app-icon.svg">
 <link rel="stylesheet" href="/assets.css">
 <style>
+  /* Lexend, bundled so the app needs no network (SIL OFL, fonts/OFL.txt). */
+  @font-face {
+    font-family: "Lexend";
+    src: url("/fonts/Lexend-latin.woff2") format("woff2");
+    font-weight: 400 700;
+    font-display: swap;
+  }
   :root {
     color-scheme: dark;
-    --page:        #0d0d0d;
-    --surface:     #1a1a19;
-    --surface-2:   #232322;
-    --surface-3:   #2c2c2a;
-    --ink:         #ffffff;
-    --ink-2:       #c3c2b7;
-    --muted:       #898781;
-    --hairline:    rgba(255,255,255,0.10);
-    --hairline-2:  rgba(255,255,255,0.06);
-    --accent:      #3987e5;
-    --accent-down: #2a78d6;
-    --good:        #0ca30c;
-    --warning:     #fab219;
-    --critical:    #d03b3b;
-    --radius:      10px;
-    font-size: 15px;
+    --page:      #18191e;
+    --side:      #1e2025;
+    --panel:     #1e2025;
+    --raised:    #26282d;
+    --line:      #26282d;
+    --line-2:    #35373b;
+    --hair:      rgba(255,255,255,0.06);
+    --ink:       #f1f1f2;
+    --ink-2:     #c9c9cb;
+    --muted:     #8b8c90;
+    --faint:     #6b6c70;
+    --nav-on:    #223355;
+    --nav-on-ic: #8fb0ff;
+    --accent:    #5b8def;
+    --good:      #3ccf6e;
+    --warning:   #f5b83d;
+    --critical:  #ff6a3d;
+    --radius:    8px;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    /* Names the Assets page (assets.css) styles itself with. */
+    --surface:    var(--panel);
+    --surface-2:  var(--raised);
+    --surface-3:  #2e3036;
+    --hairline:   var(--line-2);
+    --hairline-2: var(--line);
+    --accent-down: #4a7bdc;
+    font-size: 14px;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
@@ -33,356 +51,333 @@
     margin: 0;
     background: var(--page);
     color: var(--ink);
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: Lexend, system-ui, "Segoe UI", sans-serif;
     display: flex;
-    flex-direction: column;
     overflow: hidden;
   }
-
-  /* ---------- header ---------- */
-  header {
-    display: flex; align-items: center; gap: 16px;
-    padding: 12px 22px;
-    border-bottom: 1px solid var(--hairline-2);
-    flex: none;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand h1 { font-size: 1.05rem; margin: 0; font-weight: 650; letter-spacing: .01em; }
-  .brand .sub { color: var(--muted); font-size: .8rem; margin-top: 1px; }
-  .brand .sub b { color: var(--ink-2); font-weight: 600; }
+  .ic { flex: none; }
   .spacer { flex: 1; }
-  .endpoint {
-    display: flex; align-items: center; gap: 8px;
-    background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 999px;
-    padding: 6px 6px 6px 14px;
-    font-size: .85rem; color: var(--ink-2);
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  }
-  .endpoint button { border-radius: 999px; }
 
-  /* ---------- alerts ---------- */
-  #alerts { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 22px; }
-  #alerts:not(:empty) { padding-top: 10px; }
+  /* ---------- buttons ---------- */
+  button {
+    font: inherit; font-size: 14px; font-weight: 600;
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--line-2);
+    border-radius: 6px;
+    height: 36px; padding: 0 16px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    cursor: pointer; white-space: nowrap;
+    transition: background .12s, color .12s;
+  }
+  button:hover { background: #2e3036; }
+  button.primary, button.white { background: var(--ink); color: #26282d; border-color: transparent; }
+  button.primary:hover, button.white:hover { background: #ffffff; }
+  button.danger:hover { background: var(--critical); color: #fff; border-color: transparent; }
+  button.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  button.ghost:hover { background: var(--raised); color: var(--ink); }
+  button.small { height: 30px; font-size: 13px; padding: 0 12px; }
+  button:disabled { opacity: .45; cursor: default; }
+  /* Mobbin-style text actions. */
+  button.link { height: auto; padding: 2px 0; background: none; border: none; color: var(--ink); font-size: 14px; }
+  button.link:hover { background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+  button.link.dim { color: var(--muted); }
+  button.link.dim:hover { color: var(--ink); }
+  button.link.danger { color: var(--critical); }
+  button.link.danger:hover { background: none; color: #ff8a65; }
+
+  /* ---------- sidebar (Nightbot) ---------- */
+  aside.side {
+    width: 248px; flex: none;
+    background: var(--side);
+    border-right: 1px solid var(--line);
+    display: flex; flex-direction: column;
+    padding: 18px 12px 12px;
+    overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 20px; }
+  .brand img { width: 32px; height: 32px; display: block; }
+  .brand .name { font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.1; }
+  .brand .full { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .nav-item {
+    display: flex; align-items: center; gap: 11px;
+    min-height: 36px; padding: 0 10px 0 12px;
+    border-radius: 6px;
+    font-size: 14px; font-weight: 600; color: #e6e9f2;
+    cursor: pointer; margin-bottom: 2px; user-select: none;
+  }
+  .nav-item:hover { background: var(--raised); }
+  .nav-item.active { background: var(--nav-on); color: #dfe4ee; }
+  .nav-item .glyph { width: 16px; height: 16px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .nav-item.active .glyph { color: var(--nav-on-ic); }
+  .nav-item .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-item .count {
+    margin-left: auto; flex: none;
+    font-size: 12px; font-weight: 600; color: var(--ink-2);
+    background: var(--raised); border-radius: 999px; padding: 1px 8px;
+  }
+  .nav-item.active .count { background: rgba(255,255,255,0.10); }
+  .nav-item .count.hot { background: #c2410c; color: #fff; }
+  .nav-item .m-sub { margin-left: auto; flex: none; font-size: 12px; font-weight: 500; color: var(--faint); }
+  .nav-item.active .m-sub { color: #aab4c8; }
+  .nav-item.add { color: var(--muted); }
+  .nav-item.add:hover { color: var(--ink); }
+  .side-label { font-size: 12px; font-weight: 500; color: var(--faint); padding: 18px 12px 8px; }
+  .side-foot { margin-top: auto; padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .health { font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .health b { color: var(--ink-2); font-weight: 600; }
+  .endpoint {
+    display: flex; align-items: center; gap: 10px;
+    background: var(--raised); border: 1px solid var(--line-2);
+    border-radius: 6px; padding: 9px 8px 9px 12px;
+  }
+  .endpoint .k { font-size: 11px; color: var(--muted); font-weight: 500; }
+  .endpoint > div { min-width: 0; }
+  .endpoint .v { font-family: var(--mono); font-size: 12px; color: var(--ink); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .endpoint button { margin-left: auto; width: 30px; height: 30px; padding: 0; background: var(--side); }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.connected, .dot.running { background: var(--good); }
+  .dot.connecting, .dot.starting { background: var(--warning); }
+  .dot.down, .dot.error { background: var(--critical); }
+  .dot.disabled, .dot.stopped { background: transparent; border: 1.5px solid var(--faint); }
+
+  /* ---------- content ---------- */
+  .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #alerts { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 40px; }
+  #alerts:not(:empty) { padding-top: 14px; }
   .alert {
     display: flex; align-items: center; gap: 12px;
-    background: color-mix(in srgb, var(--critical) 12%, var(--surface));
-    border: 1px solid color-mix(in srgb, var(--critical) 55%, transparent);
-    border-left: 4px solid var(--critical);
+    background: color-mix(in srgb, var(--critical) 12%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--critical) 50%, transparent);
     border-radius: var(--radius);
-    padding: 10px 14px;
-    font-size: .87rem;
+    padding: 10px 14px; font-size: 13.5px;
   }
-  .alert.warn {
-    background: color-mix(in srgb, var(--warning) 10%, var(--surface));
-    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-    border-left-color: var(--warning);
-  }
+  .alert.warn { background: color-mix(in srgb, var(--warning) 10%, var(--panel)); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
   .alert .msg { color: var(--ink-2); overflow-wrap: anywhere; }
   .alert .msg b { color: var(--ink); }
   .alert button { margin-left: auto; flex: none; }
 
-  /* ---------- buttons ---------- */
-  button {
-    font: inherit; font-size: .85rem; font-weight: 600;
-    color: var(--ink);
-    background: var(--surface-2);
-    border: 1px solid var(--hairline);
-    border-radius: 8px;
-    padding: 7px 14px;
-    cursor: pointer;
-    transition: background .12s;
-  }
-  button:hover { background: var(--surface-3); }
-  button.primary { background: var(--accent-down); border-color: transparent; }
-  button.primary:hover { background: var(--accent); }
-  button.danger:hover { background: var(--critical); border-color: transparent; }
-  button.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
-  button.ghost:hover { background: var(--surface-2); color: var(--ink); }
-  button.small { font-size: .78rem; padding: 5px 11px; }
-  button:disabled { opacity: .45; cursor: default; }
+  main { flex: 1; min-height: 0; overflow-y: auto; padding: 30px 40px 40px; }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  .wrap.narrow { max-width: 720px; }
 
-  /* ---------- layout ---------- */
-  .app { flex: 1; display: flex; min-height: 0; }
+  /* Page heads. .page-head/.actions are also used by the Assets page. */
+  .page-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
+  .page-head h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+  .page-head .sub, .page-head .hint { color: var(--muted); font-size: 14.5px; margin-top: 4px; max-width: 62ch; }
+  .page-head .sub b { color: var(--ink-2); font-weight: 500; }
+  .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hint { font-size: 13px; color: var(--muted); }
 
-  nav {
-    width: 260px; flex: none;
-    border-right: 1px solid var(--hairline-2);
-    display: flex; flex-direction: column;
-    padding: 16px 12px 12px;
-    gap: 4px;
-  }
-  nav .nav-title {
-    font-size: .7rem; font-weight: 700; letter-spacing: .09em;
-    color: var(--muted); text-transform: uppercase;
-    padding: 10px 10px 8px;
-  }
-  .nav-item {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
-    cursor: pointer;
-    border: 1px solid transparent;
-  }
-  .nav-item:hover { background: var(--surface); }
-  .nav-item.active { background: var(--surface); border-color: var(--hairline); }
-  .nav-item .n { font-weight: 650; font-size: .95rem; }
-  .nav-item .s { font-size: .74rem; color: var(--muted); margin-top: 1px; }
-  .nav-item .count {
-    margin-left: auto; flex: none;
-    font-size: .72rem; font-weight: 700; color: var(--ink-2);
-    background: var(--surface-3); border-radius: 999px; padding: 2px 8px;
-  }
-  .nav-item .glyph { width: 18px; height: 18px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--ink-2); }
-  .ic { flex: none; }
-  button .ic { vertical-align: -2px; margin-right: 6px; }
-  nav .nav-footer { margin-top: auto; padding-top: 12px; }
-  nav .nav-footer button { width: 100%; }
+  .panel-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  /* Cards on the Assets page (assets.js renders them). */
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .card .body { font-size: 14px; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
+  .stats { display: grid; grid-template-columns: repeat(var(--n, 4), 1fr); margin-bottom: 20px; }
+  .stat { padding: 16px 22px 18px; border-right: 1px solid var(--line); min-width: 0; }
+  .stat:last-child { border-right: none; }
+  .stat .k { font-size: 13px; color: var(--ink-2); font-weight: 500; }
+  .stat .v { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; min-width: 0; }
+  .stat .v .n { font-size: 28px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .stat .v .s { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat .v .s.good { color: var(--good); }
+  .stat .v .s.hot { color: var(--critical); }
+  .stat.bad .v .n { color: var(--critical); }
+  .stats.small .stat { padding: 13px 18px; }
+  .stats.small .stat .v .n { font-size: 20px; }
 
-  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-  .dot.connected  { background: var(--good); }
-  .dot.connecting { background: var(--warning); }
-  .dot.down       { background: var(--critical); }
-  .dot.disabled   { background: transparent; border: 1.5px solid var(--muted); }
-
-  main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 26px 20px; gap: 14px; overflow: hidden; }
-
-  /* ---------- studios overview ---------- */
-  .page-head { display: flex; align-items: center; gap: 14px; flex: none; flex-wrap: wrap; }
-  .page-head h2 { margin: 0; font-size: 1.45rem; font-weight: 700; }
-  .page-head .hint { max-width: 46ch; }
-
-  .m-group {
-    background: var(--surface);
-    border: 1px solid var(--hairline-2);
-    border-radius: var(--radius);
-    padding: 14px 16px;
-    margin-bottom: 12px;
-  }
-  .m-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .m-head .name { font-weight: 700; font-size: 1.02rem; }
-  .m-head .label { color: var(--muted); font-size: .82rem; }
-  .m-head .state { font-size: .74rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
-  .m-head .state.down { color: var(--critical); }
-  .m-head .state.connecting { color: var(--warning); }
-  .m-head .actions { margin-left: auto; display: flex; gap: 6px; }
-  .m-err { color: var(--critical); font-size: .82rem; margin-top: 8px; overflow-wrap: anywhere; }
-
-  .studio-row {
-    display: flex; align-items: flex-start; gap: 12px;
-    background: var(--surface-2);
-    border: 1px solid var(--hairline-2);
-    border-radius: 9px;
-    padding: 10px 12px;
-    margin-top: 8px;
-  }
-  .studio-row .icon { flex: none; display: flex; color: var(--accent); margin-top: 2px; }
-  .studio-row .main { min-width: 0; flex: 1; }
-  .studio-row .t { font-weight: 650; font-size: .95rem; }
-  .studio-row .sfacts { margin-top: 5px; font-size: .78rem; color: var(--ink-2); line-height: 1.55; }
-  .studio-row .sfacts .k { color: var(--muted); }
-  .studio-row .sfacts.muted { color: var(--muted); }
-  .studio-row .sfacts .warn { color: var(--warning); font-weight: 600; }
-  .studio-row .side { margin-left: auto; flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-  .studio-row .id { font-size: .74rem; color: var(--muted); font-family: ui-monospace, Consolas, monospace; text-align: right; }
-  .m-empty { color: var(--muted); font-size: .85rem; margin-top: 8px; }
-
-
-  /* ---------- machine detail ---------- */
-  .detail-head { display: flex; align-items: center; gap: 14px; flex: none; flex-wrap: wrap; }
-  .detail-head h2 { margin: 0; font-size: 1.45rem; font-weight: 700; }
-  .detail-head .label { color: var(--muted); font-size: .9rem; }
-  .badge {
-    display: inline-flex; align-items: center; gap: 7px;
-    font-size: .78rem; font-weight: 700; letter-spacing: .04em;
-    padding: 5px 12px; border-radius: 999px;
-    border: 1px solid var(--hairline);
-    background: var(--surface);
-    color: var(--ink-2);
-  }
-  .actions { margin-left: auto; display: flex; gap: 8px; }
-
-  .tiles { display: flex; gap: 12px; flex: none; flex-wrap: wrap; }
-  .tile {
-    background: var(--surface);
-    border: 1px solid var(--hairline-2);
-    border-radius: var(--radius);
-    padding: 11px 18px;
-    min-width: 122px;
-  }
-  .tile .k { font-size: .68rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .tile .v { font-size: 1.2rem; font-weight: 650; margin-top: 3px; font-variant-numeric: tabular-nums; }
-  .tile.bad { border-color: color-mix(in srgb, var(--critical) 55%, transparent); }
-  .tile.bad .v { color: var(--critical); }
-
-  .tabs { display: flex; gap: 4px; flex: none; border-bottom: 1px solid var(--hairline-2); }
-  .tab {
-    background: none; border: none; border-radius: 8px 8px 0 0;
-    color: var(--muted); font-weight: 600; font-size: .9rem;
-    padding: 9px 16px; cursor: pointer;
-    border-bottom: 2px solid transparent; margin-bottom: -1px;
-  }
-  .tab:hover { color: var(--ink-2); background: var(--surface); }
-  .tab.active { color: var(--ink); border-bottom-color: var(--accent); }
-  .tab .err-chip {
-    display: inline-block; margin-left: 6px;
-    min-width: 8px; height: 8px; border-radius: 50%;
-    background: var(--critical);
-  }
-
-  .panel { flex: 1; min-height: 0; display: none; flex-direction: column; gap: 14px; overflow: hidden; }
-  .panel.active { display: flex; }
-  .scroll { overflow-y: auto; min-height: 0; }
-
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; align-content: start; }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--hairline-2);
-    border-radius: var(--radius);
-    padding: 16px 18px;
-  }
-  .card h3 { margin: 0 0 8px; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .card .body { font-size: .9rem; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
-  .card .body.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .82rem; white-space: pre-wrap; }
-  .card.wide { grid-column: 1 / -1; }
+  /* A group panel (Nightbot) with hairline rows (Mobbin). */
+  .group { margin-bottom: 16px; }
+  .g-head { display: flex; align-items: center; gap: 10px; padding: 13px 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .g-head:last-child { border-bottom: none; }
+  .g-head .t { font-size: 15px; font-weight: 700; }
+  .g-head .l { font-size: 13.5px; color: var(--muted); }
+  .g-head .l.mono { font-family: var(--mono); font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 46ch; }
+  .g-head .state { font-size: 12.5px; font-weight: 500; color: var(--good); }
+  .g-head .state.down, .g-head .state.error { color: var(--critical); }
+  .g-head .state.connecting, .g-head .state.starting { color: var(--warning); }
+  .g-head .state.disabled, .g-head .state.stopped { color: var(--muted); }
+  .g-head .acts { margin-left: auto; display: flex; gap: 20px; align-items: center; }
+  .g-err { color: var(--critical); font-size: 13px; padding: 10px 20px; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
+  .g-empty { color: var(--muted); font-size: 13.5px; padding: 14px 20px; }
+  .row { display: flex; align-items: center; gap: 16px; padding: 13px 20px; }
+  .row + .row { border-top: 1px solid var(--hair); }
+  .row .txt { min-width: 0; flex: 1; }
+  .row .t { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .row .s { font-size: 13px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
+  .row .s .sep { color: var(--faint); padding: 0 6px; }
+  .row .s .mono { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); }
+  .row .s.err { color: var(--critical); }
+  .row .s .warn { color: var(--warning); font-weight: 500; }
+  .row .id { font-family: var(--mono); font-size: 12px; color: var(--faint); white-space: nowrap; }
+  .row .acts { display: flex; gap: 18px; flex: none; align-items: center; }
+  .row .st { width: 70px; flex: none; font-size: 12.5px; font-weight: 500; color: var(--good); }
+  .row .st.stopped { color: var(--faint); }
+  .row .st.starting { color: var(--warning); }
+  .row .st.error { color: var(--critical); }
+  .tag.good { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+  .tag.dim { color: var(--muted); background: var(--raised); }
+  .tag { display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; color: #b9c6e4; background: var(--nav-on); border-radius: 999px; padding: 1px 8px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
 
   /* A machine whose Studios cannot reach the transfer relay. */
   .relay-pill {
     display: inline-flex; align-items: center; gap: 5px;
-    font-size: .7rem; font-weight: 700; letter-spacing: .02em;
-    color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+    font-size: 11.5px; font-weight: 600; color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 12%, var(--panel));
     border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-    border-radius: 999px; padding: 2px 9px;
-    cursor: pointer; white-space: nowrap;
+    border-radius: 999px; padding: 1px 9px; cursor: pointer; white-space: nowrap;
   }
-  .relay-pill:hover { background: color-mix(in srgb, var(--warning) 20%, var(--surface)); }
-  .relay-pill.small { font-size: .64rem; padding: 1px 7px; margin-top: 3px; }
+  .relay-pill.small { margin-left: auto; font-size: 10.5px; padding: 0 7px; }
   .relay-pill.checking { opacity: .6; cursor: progress; }
-  .chip {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: .72rem; font-weight: 700;
-    background: var(--surface-3);
-    border: 1px solid var(--hairline);
-    color: var(--ink-2);
-    border-radius: 999px; padding: 2px 9px;
+
+  /* ---------- machine detail (Mobbin settings) ---------- */
+  .crumb { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .crumb a { color: var(--muted); cursor: pointer; }
+  .crumb a:hover { color: var(--ink); }
+  .crumb b { color: var(--ink-2); font-weight: 500; }
+  .title-big { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .title-big h2 { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.015em; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; font-weight: 500; color: var(--ink-2);
+    background: var(--raised); border: 1px solid var(--line-2);
+    border-radius: 999px; padding: 4px 11px;
   }
+  .title-sub { color: var(--muted); font-size: 15px; margin: 4px 0 22px; }
+
+  .tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--line); margin: 4px 0 24px; }
+  .tab {
+    height: auto; background: none; border: none; border-radius: 0;
+    color: var(--muted); font-weight: 600; font-size: 14px;
+    padding: 0 0 11px; margin-bottom: -1px; border-bottom: 2px solid transparent;
+  }
+  .tab:hover { background: none; color: var(--ink-2); }
+  .tab.active { color: var(--ink); border-bottom-color: var(--ink); }
+  .tab .count { margin-left: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-2); background: var(--raised); border-radius: 999px; padding: 1px 7px; }
+  .tab .count.hot { background: #c2410c; color: #fff; }
+  .tab .err-chip { display: inline-block; margin-left: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--critical); vertical-align: 2px; }
+
+  .panel { display: none; }
+  .panel.active { display: block; }
+  h3.sec { margin: 0 0 6px; font-size: 21px; font-weight: 650; letter-spacing: -0.01em; }
+  .sec-gap { height: 30px; }
+  .srow { display: flex; align-items: center; gap: 16px; padding: 14px 0; }
+  .srow + .srow { border-top: 1px solid var(--hair); }
+  .srow .txt { flex: 1; min-width: 0; }
+  .srow .t { font-size: 15px; font-weight: 600; }
+  .srow .s { font-size: 13.5px; color: #adadad; margin-top: 3px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .srow .s.mono { font-family: var(--mono); font-size: 12.5px; }
+  .srow .s.err { color: var(--critical); }
+  .srow .edit { margin-top: 10px; }
+  .srow.editing .s { display: none; }
+  .srow:not(.editing) .edit { display: none; }
+  .save-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 12px 0; background: var(--page); border-top: 1px solid var(--line); margin-top: 6px; }
+
+  /* ---------- inputs ---------- */
+  input[type="text"], input[type="search"], input[type="number"], textarea, select {
+    font: inherit; font-size: 14px; color: var(--ink);
+    background: var(--panel); border: 1px solid var(--line-2);
+    border-radius: 6px; padding: 8px 12px; outline: none;
+  }
+  input[type="search"] { width: 240px; }
+  textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: 13px; }
+  .edit input[type="text"] { width: 100%; }
+  .mono-input { font-family: var(--mono) !important; font-size: 13px !important; }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
+  .check input { accent-color: var(--accent); }
+  form label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
+  form label:first-of-type { margin-top: 0; }
+  form input[type="text"] { width: 100%; }
+  .form-actions { display: flex; gap: 8px; margin-top: 18px; align-items: center; }
 
   /* ---------- tools ---------- */
-  .toolbar { display: flex; gap: 10px; align-items: center; flex: none; flex-wrap: wrap; }
-  input[type="text"], input[type="search"] {
-    font: inherit; font-size: .9rem;
-    color: var(--ink);
-    background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 8px;
-    padding: 8px 12px;
-    outline: none;
-    width: 260px;
-  }
-  input:focus { border-color: var(--accent); }
-  .tool-list { display: flex; flex-direction: column; gap: 2px; }
-  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 8px; }
-  .tool-card {
-    display: flex; align-items: center; gap: 10px;
-    background: var(--surface-2);
-    border: 1px solid var(--hairline-2);
-    border-radius: 8px;
-    padding: 7px 11px;
-    min-width: 0;
-  }
-  .tool-card .name {
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: .78rem;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; padding: 14px 20px 18px; }
+  .tool-card { display: flex; align-items: center; gap: 10px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 7px 11px; min-width: 0; }
+  .tool-card .name { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-card .name.off { color: var(--muted); text-decoration: line-through; }
-  .tool-card .switch { margin-left: auto; }
-  .tool-row {
-    display: flex; align-items: center; gap: 12px;
-    padding: 8px 12px; border-radius: 8px;
-  }
-  .tool-row:hover { background: var(--surface); }
-  .tool-row .name { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .85rem; }
-  .tool-row .name.off { color: var(--muted); text-decoration: line-through; }
   .switch { margin-left: auto; position: relative; width: 36px; height: 20px; flex: none; cursor: pointer; }
   .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; position: absolute; z-index: 1; }
-  .switch .track {
-    position: absolute; inset: 0; border-radius: 999px;
-    background: var(--surface-3); border: 1px solid var(--hairline);
-    transition: background .12s;
-  }
-  .switch .track::after {
-    content: ""; position: absolute; top: 2px; left: 2px;
-    width: 14px; height: 14px; border-radius: 50%;
-    background: var(--ink-2); transition: transform .12s, background .12s;
-  }
-  .switch input:checked + .track { background: var(--accent-down); border-color: transparent; }
+  .switch .track { position: absolute; inset: 0; border-radius: 999px; background: #34363c; transition: background .12s; }
+  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-2); transition: transform .12s, background .12s; }
+  .switch input:checked + .track { background: var(--good); }
   .switch input:checked + .track::after { transform: translateX(16px); background: #fff; }
 
   /* ---------- logs ---------- */
+  .toolbar { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
   .log {
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: .8rem; line-height: 1.65;
-    background: var(--surface);
-    border: 1px solid var(--hairline-2);
-    border-radius: var(--radius);
-    padding: 12px 14px;
-    white-space: pre-wrap; overflow-wrap: anywhere;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.65;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+    max-height: 62vh; overflow-y: auto;
   }
-  .log .t   { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .log .tag { font-weight: 700; }
-  .log .tag.tool    { color: var(--accent); }
-  .log .tag.err     { color: var(--critical); }
-  .log .tag.stderr  { color: var(--warning); }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .log .tag { all: unset; font-weight: 700; }
+  .log .tag.tool { color: var(--nav-on-ic); }
+  .log .tag.err { color: var(--critical); }
+  .log .tag.stderr { color: var(--warning); }
   .log .tag.backend { color: var(--ink-2); }
   .log .dur { color: var(--muted); }
-  .log .row { display: block; border-radius: 4px; }
+  .log .row { all: unset; display: block; }
   .log .row.is-err { background: color-mix(in srgb, var(--critical) 10%, transparent); }
-  .check { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--ink-2); cursor: pointer; }
-  .check input { accent-color: var(--accent); }
 
-  /* ---------- settings / forms ---------- */
-  form label { display: block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
-  form label:first-child { margin-top: 0; }
-  textarea, form input[type="text"], form input[type="number"] {
-    width: 100%;
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: .85rem;
-    color: var(--ink);
-    background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 8px;
-    padding: 9px 12px;
-    outline: none;
-    resize: vertical;
+  /* ---------- history ---------- */
+  .h-day { font-size: 13px; font-weight: 600; color: var(--muted); padding: 18px 2px 8px; }
+  .h-day:first-child { padding-top: 0; }
+  .h-row {
+    display: grid; grid-template-columns: 64px 1fr auto; gap: 4px 14px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-left: 3px solid var(--line-2); border-radius: var(--radius);
+    padding: 11px 16px; margin-bottom: 6px; cursor: pointer;
   }
-  textarea:focus, form input:focus { border-color: var(--accent); }
-  .form-actions { display: flex; gap: 8px; margin-top: 16px; align-items: center; }
-  .form-option { display: flex; align-items: center; gap: 9px; margin-top: 14px; color: var(--ink-2); font-size: .86rem; }
-  .form-option input { accent-color: var(--accent); }
-  .inline-number { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
-  .inline-number input { width: 90px !important; }
-  .hint { font-size: .8rem; color: var(--muted); }
+  .h-row:hover { border-color: var(--line-2); }
+  .h-row.ok { border-left-color: var(--good); }
+  .h-row.error { border-left-color: var(--critical); }
+  .h-row.running { border-left-color: var(--warning); }
+  .h-row.read { opacity: .72; }
+  .h-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+  .h-main { min-width: 0; }
+  .h-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+  .h-action { font-weight: 600; font-size: 14.5px; }
+  .h-tool { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .h-intent { margin-top: 4px; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+  .h-intent.none { color: var(--muted); font-style: italic; }
+  .h-where { margin-top: 6px; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .h-where span { display: inline-flex; align-items: center; gap: 5px; }
+  .h-where b { color: var(--ink-2); font-weight: 500; }
+  .h-where .id { font-family: var(--mono); }
+  .h-side { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 2px; }
+  .h-side .st { font-weight: 600; font-size: 12px; }
+  .h-row.ok .h-side .st { color: var(--good); }
+  .h-row.error .h-side .st { color: var(--critical); }
+  .h-row.running .h-side .st { color: var(--warning); }
+  .h-detail { grid-column: 2 / -1; margin-top: 8px; display: none; }
+  .h-row.open .h-detail { display: block; }
+  .h-detail .k { font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
+  .h-detail pre {
+    margin: 0; font-family: var(--mono); font-size: 12px;
+    background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px;
+    padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
+    max-height: 260px; overflow-y: auto;
+  }
+  .h-detail pre.err { color: var(--critical); }
 
+  /* ---------- dialogs, toast ---------- */
   dialog {
-    background: var(--surface);
-    color: var(--ink);
-    border: 1px solid var(--hairline);
-    border-radius: 14px;
-    padding: 22px 24px;
-    width: min(520px, 92vw);
-    max-height: 88vh;
-    overflow-y: auto;
+    background: var(--panel); color: var(--ink);
+    border: 1px solid var(--line-2); border-radius: 12px;
+    padding: 22px 24px; width: min(540px, 92vw); max-height: 88vh; overflow-y: auto;
   }
-  dialog::backdrop { background: rgba(0,0,0,0.55); }
-  dialog h2 { margin: 0 0 4px; font-size: 1.1rem; }
-
+  dialog.wide { width: min(900px, 94vw); }
+  dialog::backdrop { background: rgba(0,0,0,0.6); }
+  dialog h2 { margin: 0 0 4px; font-size: 19px; font-weight: 650; }
+  dialog .hint { margin: 0 0 16px; }
   #toast {
     position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(8px);
-    background: var(--surface-2); border: 1px solid var(--hairline);
-    color: var(--ink); font-size: .85rem; font-weight: 600;
+    background: var(--raised); border: 1px solid var(--line-2);
+    color: var(--ink); font-size: 13.5px; font-weight: 600;
     border-radius: 999px; padding: 9px 18px;
     opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
     z-index: 50; max-width: 80vw;
@@ -390,137 +385,111 @@
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.error { border-color: var(--critical); }
 
-  /* ---------- history ---------- */
-  select {
-    font: inherit; font-size: .85rem; color: var(--ink);
-    background: var(--surface); border: 1px solid var(--hairline);
-    border-radius: 8px; padding: 7px 10px; outline: none;
-  }
-  .h-day { font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); padding: 14px 4px 6px; }
-  .h-day:first-child { padding-top: 0; }
-  .h-row {
-    display: grid; grid-template-columns: 64px 1fr auto; gap: 4px 14px;
-    background: var(--surface); border: 1px solid var(--hairline-2);
-    border-left: 3px solid var(--hairline); border-radius: 9px;
-    padding: 10px 14px; margin-bottom: 6px; cursor: pointer;
-  }
-  .h-row:hover { border-color: var(--hairline); }
-  .h-row.ok { border-left-color: var(--good); }
-  .h-row.error { border-left-color: var(--critical); }
-  .h-row.running { border-left-color: var(--warning); }
-  .h-row.read { opacity: .72; }
-  .h-time { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; padding-top: 2px; }
-  .h-main { min-width: 0; }
-  .h-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
-  .h-action { font-weight: 650; font-size: .93rem; }
-  .h-tool { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .74rem; color: var(--muted); }
-  .h-intent { margin-top: 4px; font-size: .88rem; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
-  .h-intent.none { color: var(--muted); font-style: italic; }
-  .h-where { margin-top: 6px; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: .76rem; color: var(--muted); }
-  .h-where span { display: inline-flex; align-items: center; gap: 5px; }
-  .h-where b { color: var(--ink-2); font-weight: 600; }
-  .h-where .id { font-family: ui-monospace, Consolas, monospace; }
-  .h-side { text-align: right; font-size: .76rem; color: var(--muted); white-space: nowrap; padding-top: 2px; }
-  .h-side .st { font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: .68rem; }
-  .h-row.ok .h-side .st { color: var(--good); }
-  .h-row.error .h-side .st { color: var(--critical); }
-  .h-row.running .h-side .st { color: var(--warning); }
-  .h-detail { grid-column: 2 / -1; margin-top: 8px; display: none; }
-  .h-row.open .h-detail { display: block; }
-  .h-detail .k { font-size: .66rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 8px 0 4px; }
-  .h-detail pre {
-    margin: 0; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .76rem;
-    background: var(--surface-2); border: 1px solid var(--hairline-2); border-radius: 7px;
-    padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2);
-    max-height: 260px; overflow-y: auto;
-  }
-  .h-detail pre.err { color: var(--critical); }
-
-  .empty { color: var(--muted); font-size: .9rem; padding: 20px 4px; }
-  ::-webkit-scrollbar { width: 10px; }
-  ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 5px; }
+  .empty { color: var(--muted); font-size: 14px; padding: 20px 4px; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #34363c; border-radius: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
 </style>
 </head>
 <body>
 
-<header>
+<aside class="side">
   <div class="brand">
-    <svg width="30" height="30" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="var(--surface-2)" stroke="rgba(255,255,255,0.12)"/><circle cx="16" cy="16" r="6.5" fill="none" stroke="var(--accent)" stroke-width="2.5"/><circle cx="16" cy="16" r="2.2" fill="var(--good)"/></svg>
-    <div>
-      <h1>Studio MCP Gateway</h1>
-      <div class="sub" id="health-sub">Loading…</div>
-    </div>
+    <img src="/app-icon.svg" alt="">
+    <div><div class="name">RAG</div><div class="full">Roblox Agent Gateway</div></div>
   </div>
-  <div class="spacer"></div>
-  <div class="endpoint">
-    <span id="endpoint-url">http://127.0.0.1:4747/mcp</span>
-    <button id="copy-endpoint" class="ghost" title="Copy MCP endpoint">Copy</button>
-  </div>
-  <button id="restart-all">Restart all</button>
-</header>
-
-<div id="alerts"></div>
-
-<div class="app">
   <nav>
-    <div class="nav-item" id="nav-studios">
-      <span class="glyph"></span>
-      <div><div class="n">Studios</div><div class="s">Overview &amp; quick actions</div></div>
-      <span class="count" id="nav-studio-count" hidden></span>
-    </div>
-    <div class="nav-item" id="nav-tools">
-      <span class="glyph"></span>
-      <div><div class="n">Tools</div><div class="s">Per-machine access</div></div>
-    </div>
-    <div class="nav-item" id="nav-assets">
-      <span class="glyph"></span>
-      <div><div class="n">Assets</div><div class="s">Uploads awaiting approval</div></div>
-      <span class="count" id="nav-assets-count" hidden></span>
-    </div>
-    <div class="nav-item" id="nav-history">
-      <span class="glyph"></span>
-      <div><div class="n">History</div><div class="s">What agents did &amp; why</div></div>
-      <span class="count" id="nav-history-count" hidden></span>
-    </div>
-    <div class="nav-title">Machines</div>
+    <div class="nav-item" id="nav-studios"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
+    <div class="nav-item" id="nav-projects"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
+    <div class="nav-item" id="nav-devices"><span class="glyph"></span><span class="n">Devices</span><span class="count" id="nav-devices-count" hidden></span></div>
+    <div class="nav-item" id="nav-tools"><span class="glyph"></span><span class="n">Tools</span></div>
+    <div class="nav-item" id="nav-assets"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
+    <div class="nav-item" id="nav-history"><span class="glyph"></span><span class="n">History</span><span class="count" id="nav-history-count" hidden></span></div>
+    <div class="side-label">Machines</div>
     <div id="backend-nav"></div>
-    <div class="nav-footer">
-      <button id="add-backend" class="primary">+ Add machine</button>
-    </div>
+    <div class="nav-item add" id="add-backend"><span class="glyph"></span><span class="n">Add machine</span></div>
   </nav>
+  <div class="side-foot">
+    <div class="health" id="health-sub">Loading…</div>
+    <div class="endpoint">
+      <div><div class="k">MCP endpoint</div><div class="v" id="endpoint-url" data-url="http://127.0.0.1:4747/mcp">127.0.0.1:4747/mcp</div></div>
+      <button id="copy-endpoint" title="Copy the MCP endpoint"></button>
+    </div>
+  </div>
+</aside>
 
-  <!-- ============ STUDIOS OVERVIEW ============ -->
-  <main id="studios-page">
+<div class="content">
+  <div id="alerts"></div>
+
+  <!-- ============ STUDIOS ============ -->
+  <main id="studios-page"><div class="wrap">
     <div class="page-head">
-      <h2>Studios</h2>
-      <span class="hint">Stateless routing: agents pass a <b style="color:var(--good)">target Studio ID</b> on every tool call.</span>
+      <div>
+        <h2>Studios</h2>
+        <div class="sub">Agents pass a <b>target Studio ID</b> on every tool call. <span id="studios-updated"></span></div>
+      </div>
       <div class="actions">
-        <span class="hint" id="studios-updated"></span>
-        <button id="studios-refresh" class="primary">Refresh</button>
+        <button id="restart-all">Restart all</button>
+        <button id="studios-refresh" class="white">Refresh</button>
       </div>
     </div>
-    <div class="scroll" id="studio-groups"></div>
-  </main>
+    <div class="panel-box stats" id="studio-stats" style="--n:4"></div>
+    <div id="studio-groups"></div>
+  </div></main>
 
-  <!-- ============ TOOLS (PER MACHINE) ============ -->
-  <main id="tools-page" hidden>
+  <!-- ============ PROJECTS (Rojo) ============ -->
+  <main id="projects-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>Tools</h2>
-      <span class="hint">Per-machine access — a tool turned off here is refused when agent calls route to that machine.</span>
+      <div>
+        <h2>Projects</h2>
+        <div class="sub">Rojo projects served on this PC. Each keeps its port; a Studio syncs one through the Rojo Multiplex plugin, and agents connect Studios with <b>rojo_connect</b>.</div>
+      </div>
+      <div class="actions">
+        <button id="rojo-install-plugin">Install Studio plugin</button>
+        <button id="rojo-add" class="white">Add project</button>
+      </div>
+    </div>
+    <div class="panel-box stats" id="project-stats" style="--n:3"></div>
+    <div id="project-groups"></div>
+  </div></main>
+
+  <!-- ============ DEVICES ============ -->
+  <main id="devices-page" hidden><div class="wrap">
+    <div class="page-head">
+      <div>
+        <h2>Devices</h2>
+        <div class="sub">This PC is the <b>hub</b>. Every other machine runs the Roblox Agent Gateway app, which shows this dashboard and keeps a <b>RAG client</b> connected, using the first route that works, top to bottom. <span id="devices-viewer"></span></div>
+      </div>
+      <div class="actions">
+        <label class="check" title="Lets devices on your local network connect to this PC (opens the device port on the LAN address)"><input type="checkbox" id="devices-lan"> Allow LAN connections</label>
+      </div>
+    </div>
+    <div class="panel-box stats" id="device-stats" style="--n:3"></div>
+    <div id="device-groups"></div>
+  </div></main>
+
+  <!-- ============ TOOLS ============ -->
+  <main id="tools-page" hidden><div class="wrap">
+    <div class="page-head">
+      <div>
+        <h2>Tools</h2>
+        <div class="sub">Per-machine access. A tool turned off here is refused when an agent's call routes to that machine.</div>
+      </div>
       <div class="actions">
         <input type="search" id="tool-filter" placeholder="Filter tools…">
         <button id="tools-all">Enable all</button>
       </div>
     </div>
-    <div class="scroll" id="tool-groups"></div>
-  </main>
+    <div id="tool-groups"></div>
+  </div></main>
 
   <!-- ============ ASSETS ============ -->
-  <main id="assets-page" hidden>
+  <main id="assets-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>Assets</h2>
-      <span class="hint" id="assets-hint"></span>
+      <div>
+        <h2>Assets</h2>
+        <div class="sub" id="assets-hint"></div>
+      </div>
       <div class="actions">
         <select id="assets-sort" title="Sort requests">
           <option value="newest">Newest first</option>
@@ -544,43 +513,42 @@
       <button class="tab" data-sub="settings">Settings</button>
     </div>
     <div id="assets-lockbar" class="lockbar" hidden></div>
-    <div class="scroll" id="assets-content"></div>
-  </main>
+    <div id="assets-content"></div>
+  </div></main>
 
   <!-- ============ HISTORY ============ -->
-  <main id="history-page" hidden>
+  <main id="history-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>History</h2>
-      <span class="hint">Every tool call agents made through the gateway, with the reason they gave, the device it ran on and the place it touched.</span>
-      <div class="actions">
-        <select id="history-machine" title="Device"><option value="">All devices</option></select>
-        <input type="search" id="history-filter" placeholder="Search tool, reason, place…">
-        <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
-        <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
+      <div>
+        <h2>History</h2>
+        <div class="sub">Every tool call agents made through the gateway, with the reason they gave, the device it ran on and the place it touched.</div>
       </div>
     </div>
-    <div class="scroll" id="history-list"></div>
-  </main>
+    <div class="toolbar">
+      <select id="history-machine" title="Device"><option value="">All devices</option></select>
+      <input type="search" id="history-filter" placeholder="Search tool, reason, place…">
+      <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
+      <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
+    </div>
+    <div id="history-list"></div>
+  </div></main>
 
   <!-- ============ MACHINE DETAIL ============ -->
-  <main id="detail" hidden>
-    <div class="detail-head">
+  <main id="detail" hidden><div class="wrap narrow">
+    <div class="crumb"><a id="d-crumb-studios">Machines</a> <span style="color:var(--faint)">/</span> <b id="d-crumb"></b></div>
+    <div class="title-big">
       <h2 id="d-name">–</h2>
-      <span class="label" id="d-label"></span>
       <span class="badge"><span class="dot" id="d-dot"></span><span id="d-state">–</span></span>
-      <div class="actions">
-        <button id="d-restart" class="primary">Restart</button>
-        <button id="d-toggle">Disable</button>
-        <button id="d-delete" class="danger">Delete</button>
-      </div>
+      <div class="actions"><button id="d-restart" class="white">Restart</button></div>
     </div>
+    <div class="title-sub" id="d-label"></div>
 
-    <div class="tiles">
-      <div class="tile"><div class="k">Process ID</div><div class="v" id="t-pid">–</div></div>
-      <div class="tile"><div class="k">Uptime</div><div class="v" id="t-uptime">–</div></div>
-      <div class="tile"><div class="k">Tools</div><div class="v" id="t-tools">–</div></div>
-      <div class="tile"><div class="k">Studios here</div><div class="v" id="t-studios">–</div></div>
-      <div class="tile" id="tile-errors"><div class="k">Recent errors</div><div class="v" id="t-errors">0</div></div>
+    <div class="panel-box stats small" style="--n:5">
+      <div class="stat"><div class="k">Process ID</div><div class="v"><span class="n" id="t-pid">–</span></div></div>
+      <div class="stat"><div class="k">Uptime</div><div class="v"><span class="n" id="t-uptime">–</span></div></div>
+      <div class="stat"><div class="k">Tools</div><div class="v"><span class="n" id="t-tools">–</span></div></div>
+      <div class="stat"><div class="k">Studios</div><div class="v"><span class="n" id="t-studios">–</span></div></div>
+      <div class="stat" id="tile-errors"><div class="k">Recent errors</div><div class="v"><span class="n" id="t-errors">0</span></div></div>
     </div>
 
     <div class="tabs" id="tabs">
@@ -590,7 +558,10 @@
     </div>
 
     <section class="panel active" id="panel-overview">
-      <div class="scroll cards" id="overview-cards"></div>
+      <div id="overview-rows"></div>
+      <div class="sec-gap"></div>
+      <h3 class="sec">Client</h3>
+      <div id="client-rows"></div>
     </section>
 
     <section class="panel" id="panel-logs">
@@ -598,55 +569,123 @@
         <label class="check"><input type="checkbox" id="logs-all"> All machines</label>
         <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
         <div class="spacer"></div>
-        <button id="logs-clear" class="ghost">Clear view</button>
+        <button id="logs-clear" class="link dim">Clear view</button>
       </div>
-      <div class="scroll log" id="log-view"></div>
+      <div class="log" id="log-view"></div>
     </section>
 
     <section class="panel" id="panel-settings">
-      <div class="scroll">
-        <form id="settings-form" class="card wide" style="max-width:760px" onsubmit="return false;">
-          <label for="s-name">Machine name (routing prefix)</label>
-          <input type="text" id="s-name" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9-]+">
-          <p class="hint">Renaming changes future target IDs to the new prefix. Agents using an old target ID must refresh the Studio list.</p>
-          <label for="s-label">Display label (shown to agents, e.g. “MacBook (SSH)”)</label>
-          <input type="text" id="s-label" autocomplete="off" spellcheck="false">
-          <label for="s-command">Command</label>
-          <input type="text" id="s-command" autocomplete="off" spellcheck="false">
-          <label for="s-args">Arguments (one per line)</label>
-          <textarea id="s-args" rows="8" spellcheck="false"></textarea>
-          <label for="s-env">Environment (KEY=VALUE, one per line)</label>
-          <textarea id="s-env" rows="4" spellcheck="false"></textarea>
-          <div class="form-actions">
-            <button id="s-save" class="primary">Save &amp; restart MCP</button>
-            <button id="s-reset" class="ghost">Reset</button>
-            <span class="hint" id="s-dirty"></span>
-          </div>
-        </form>
+      <h3 class="sec">Connection</h3>
+      <div class="srow" data-field="s-name">
+        <div class="txt"><div class="t">Machine name</div><div class="s" id="v-name"></div>
+          <div class="edit"><input type="text" id="s-name" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9-]+"><div class="hint" style="margin-top:6px">The prefix on every target Studio ID. Agents using an old ID must list Studios again.</div></div></div>
+        <button class="link">Edit</button>
+      </div>
+      <div class="srow" data-field="s-label">
+        <div class="txt"><div class="t">Display label</div><div class="s" id="v-label"></div>
+          <div class="edit"><input type="text" id="s-label" autocomplete="off" spellcheck="false" placeholder="e.g. MacBook (SSH)"></div></div>
+        <button class="link">Edit</button>
+      </div>
+      <div class="srow" data-field="s-command">
+        <div class="txt"><div class="t">Command</div><div class="s mono" id="v-command"></div>
+          <div class="edit"><input type="text" id="s-command" class="mono-input" autocomplete="off" spellcheck="false"></div></div>
+        <button class="link">Edit</button>
+      </div>
+      <div class="srow" data-field="s-args">
+        <div class="txt"><div class="t">Arguments</div><div class="s mono" id="v-args"></div>
+          <div class="edit"><textarea id="s-args" rows="8" spellcheck="false" placeholder="One per line"></textarea></div></div>
+        <button class="link">Edit</button>
+      </div>
+      <div class="srow" data-field="s-env">
+        <div class="txt"><div class="t">Environment</div><div class="s mono" id="v-env"></div>
+          <div class="edit"><textarea id="s-env" rows="4" spellcheck="false" placeholder="KEY=VALUE, one per line"></textarea></div></div>
+        <button class="link">Edit</button>
+      </div>
+      <div class="save-bar" id="s-bar" hidden>
+        <button id="s-save" class="white">Save &amp; restart MCP</button>
+        <button id="s-reset" class="ghost">Discard</button>
+        <span class="hint" id="s-dirty"></span>
+      </div>
+
+      <div class="sec-gap"></div>
+      <h3 class="sec">Manage machine</h3>
+      <div class="srow">
+        <div class="txt"><div class="t" id="d-toggle-title">Disable machine</div><div class="s" id="d-toggle-desc">Stops its MCP process and routes no agent calls here until you turn it back on.</div></div>
+        <button class="link" id="d-toggle">Disable</button>
+      </div>
+      <div class="srow">
+        <div class="txt"><div class="t">Delete machine</div><div class="s">Stops its MCP process and removes it from the gateway. Its Studios drop off the list.</div></div>
+        <button class="link danger" id="d-delete">Delete</button>
       </div>
     </section>
-  </main>
+  </div></main>
 </div>
 
 <dialog id="add-dialog">
   <h2>Add machine</h2>
-  <p class="hint">Runs an MCP server as a stdio child process, supervised and auto-reconnected by the gateway. Its studios join the shared studio list.</p>
+  <p class="hint">Runs an MCP server as a child process, supervised and reconnected by the gateway. Its Studios join the shared Studio list.</p>
   <form id="add-form">
-    <label for="a-name">Name (short — used as the studio id prefix)</label>
+    <label for="a-name">Name (short; the prefix on its target Studio IDs)</label>
     <input type="text" id="a-name" placeholder="e.g. laptop (letters, numbers, hyphens)" autocomplete="off" spellcheck="false">
     <label for="a-label">Display label</label>
     <input type="text" id="a-label" placeholder="e.g. Gaming laptop (SSH)" autocomplete="off" spellcheck="false">
     <label for="a-command">Command</label>
-    <input type="text" id="a-command" placeholder="C:\path\to\program.exe" autocomplete="off" spellcheck="false">
+    <input type="text" id="a-command" class="mono-input" placeholder="C:\path\to\program.exe" autocomplete="off" spellcheck="false">
     <label for="a-args">Arguments (one per line)</label>
     <textarea id="a-args" rows="5" spellcheck="false"></textarea>
     <label for="a-env">Environment (KEY=VALUE, one per line)</label>
     <textarea id="a-env" rows="3" spellcheck="false"></textarea>
     <div class="form-actions">
-      <button id="a-submit" class="primary" type="submit">Add machine</button>
+      <button id="a-submit" class="white" type="submit">Add machine</button>
       <button id="a-cancel" class="ghost" type="button">Cancel</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="project-dialog">
+  <h2>Add project</h2>
+  <p class="hint">The full path of a <b>.project.json</b> on this PC. It gets a port it keeps; projects from the same folder are grouped together.</p>
+  <form id="project-form">
+    <label for="p-path">Project file</label>
+    <input type="text" id="p-path" class="mono-input" placeholder="C:\Users\you\Documents\GitHub\Game\default.project.json" autocomplete="off" spellcheck="false">
+    <label class="check" style="margin-top:12px;font-weight:500"><input type="checkbox" id="p-start" checked> Start it now</label>
+    <div class="form-actions">
+      <button id="p-submit" class="white" type="submit">Add project</button>
+      <button id="p-cancel" class="ghost" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="project-log-dialog" class="wide">
+  <div style="display:flex;align-items:flex-start;gap:12px">
+    <div style="min-width:0;flex:1"><h2 id="pl-title">Project log</h2><div class="hint" id="pl-path" style="font-family:var(--mono);overflow-wrap:anywhere;margin:0"></div></div>
+    <button id="pl-copy" class="small">Copy</button>
+    <button id="pl-clear" class="small danger">Clear</button>
+    <button id="pl-close" class="small">Close</button>
+  </div>
+  <div class="log" id="pl-lines" style="margin-top:14px;max-height:60vh"></div>
+</dialog>
+
+<dialog id="route-dialog">
+  <h2>Add route</h2>
+  <p class="hint">A WebSocket address the <b id="r-device"></b> client can reach this hub at, e.g. through a tunnel or another network. It is tried after the built-in routes.</p>
+  <form id="route-form">
+    <label for="r-url">URL</label>
+    <input type="text" id="r-url" class="mono-input" placeholder="ws://host:4760/devices" autocomplete="off" spellcheck="false">
+    <div class="form-actions">
+      <button class="white" type="submit">Add route</button>
+      <button id="r-cancel" class="ghost" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="device-log-dialog" class="wide">
+  <div style="display:flex;align-items:flex-start;gap:12px">
+    <div style="min-width:0;flex:1"><h2 id="dl-title">Client log</h2><div class="hint" id="dl-path" style="font-family:var(--mono);overflow-wrap:anywhere;margin:0"></div></div>
+    <button id="dl-copy" class="small">Copy</button>
+    <button id="dl-close" class="small">Close</button>
+  </div>
+  <div class="log" id="dl-lines" style="margin-top:14px;max-height:60vh"></div>
 </dialog>
 
 <div id="assets-detail" class="modal" hidden></div>
@@ -660,6 +699,7 @@ const $ = (id) => document.getElementById(id);
 /* ---------- inline SVG icons (Lucide-style, stroke = currentColor) ---------- */
 const ICONS = {
   gamepad: '<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
   monitor: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
@@ -668,6 +708,7 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
 };
 const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -677,10 +718,12 @@ const state = {
   activity: [],
   studios: null,
   history: { entries: [], running: 0 },
-  view: "studios",      // "studios" | "tools" | "assets" | "history" | "machine"
+  projects: null,
+  assetsPending: 0,
+  view: "studios",      // "studios" | "projects" | "devices" | "tools" | "assets" | "history" | "machine"
   selected: null,
   settingsDirty: false,
-  navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "", historyKey: "",
+  navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "", historyKey: "", projectsKey: "", statsKey: "", devicesKey: "",
 };
 
 function toast(message, isError = false) {
@@ -719,29 +762,32 @@ function validateMachineName(name) {
 }
 
 const STATE_LABEL = { connected: "Connected", connecting: "Connecting", down: "Down", disabled: "Disabled" };
+const PROJECT_LABEL = { running: "Running", starting: "Starting", stopped: "Stopped", error: "Error" };
 
 function fmtUptime(ms) {
   if (ms == null) return "–";
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
 }
 
 const selectedBackend = () => state.status?.backends.find((b) => b.name === state.selected) || null;
 const studiosFor = (machine) => (state.studios?.studios || []).filter((s) => s.machine === machine);
 const errorCountFor = (machine) => state.activity.filter((a) => a.backend === machine && a.ok === false).length;
+const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
 
-/* ---------- header health + alerts ---------- */
+/* ---------- sidebar health + alerts ---------- */
 function renderHealth() {
   const s = state.status;
   if (!s) { $("health-sub").textContent = "Gateway unreachable"; return; }
   const enabled = s.backends.filter((b) => b.enabled);
   const up = enabled.filter((b) => b.state === "connected");
   const studioCount = state.studios ? state.studios.studios.length : null;
-  const parts = [`<b>${up.length}/${enabled.length}</b> machines connected`];
-  if (studioCount != null) parts.push(`<b>${studioCount}</b> studio${studioCount === 1 ? "" : "s"} open`);
-  $("health-sub").innerHTML = parts.join(" &nbsp;·&nbsp; ");
+  const parts = [`<b>${up.length}/${enabled.length}</b> machines`];
+  if (studioCount != null) parts.push(`<b>${studioCount}</b> Studio${studioCount === 1 ? "" : "s"} open`);
+  $("health-sub").innerHTML = parts.join(" · ");
   const count = $("nav-studio-count");
   count.hidden = studioCount == null;
   if (studioCount != null) count.textContent = studioCount;
@@ -750,11 +796,11 @@ function renderHealth() {
 function renderAlerts() {
   const alerts = [];
   if (!state.status) {
-    alerts.push({ kind: "err", html: `<b>Gateway unreachable</b> — the dashboard cannot reach the API. The tray app should restart it shortly.` });
+    alerts.push({ kind: "err", html: `<b>Gateway unreachable</b>: the dashboard cannot reach the API. The tray app should restart it shortly.` });
   } else {
     for (const b of state.status.backends) {
       if (!b.enabled) continue;
-      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down — ${b.lastError || "no error recorded"}` });
+      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down: ${b.lastError || "no error recorded"}` });
       else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is connecting…` });
     }
   }
@@ -764,88 +810,69 @@ function renderAlerts() {
   const host = $("alerts");
   host.innerHTML = "";
   for (const a of alerts) {
-    const el = document.createElement("div");
-    el.className = "alert" + (a.kind === "warn" ? " warn" : "");
-    el.innerHTML = `<span class="msg">${a.html}</span>`;
+    const box = el("div", "alert" + (a.kind === "warn" ? " warn" : ""));
+    box.innerHTML = `<span class="msg">${a.html}</span>`;
     if (a.backend && a.kind === "err") {
-      const btn = document.createElement("button");
-      btn.className = "small";
-      btn.textContent = "Restart";
+      const btn = el("button", "small", "Restart");
       btn.onclick = async () => { toast(`Restarting ${a.backend}…`); try { await api(`/api/backends/${a.backend}/restart`, "POST", {}); refreshStatus(); } catch (e) { toast(e.message, true); } };
-      el.appendChild(btn);
+      box.appendChild(btn);
     }
-    host.appendChild(el);
+    host.appendChild(box);
   }
 }
 
 /* ---------- sidebar / view switching ---------- */
+const PAGES = { studios: "studios-page", projects: "projects-page", devices: "devices-page", tools: "tools-page", assets: "assets-page", history: "history-page" };
 function renderNav() {
   const backends = state.status?.backends || [];
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, studiosFor(b.name).length, b.relay?.mode, b.relay?.checking]), state.selected, state.view]);
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, studiosFor(b.name).length, b.relay?.mode, b.relay?.checking]), state.selected, state.view]);
   if (key === state.navKey) return;
   state.navKey = key;
-  $("nav-studios").classList.toggle("active", state.view === "studios");
-  $("nav-tools").classList.toggle("active", state.view === "tools");
-  $("nav-assets").classList.toggle("active", state.view === "assets");
-  $("nav-history").classList.toggle("active", state.view === "history");
+  for (const view of Object.keys(PAGES)) $(`nav-${view}`).classList.toggle("active", state.view === view);
   const nav = $("backend-nav");
   nav.innerHTML = "";
   for (const b of backends) {
-    const item = document.createElement("div");
-    item.className = "nav-item" + (state.view === "machine" && b.name === state.selected ? " active" : "");
-    item.innerHTML = `<span class="dot ${b.state}"></span><div><div class="n"></div><div class="s"></div></div>`;
+    const item = el("div", "nav-item" + (state.view === "machine" && b.name === state.selected ? " active" : ""));
+    item.title = `${b.label || b.name} · ${STATE_LABEL[b.state] || b.state}`;
+    item.innerHTML = `<span class="glyph"><span class="dot ${b.state}"></span></span><span class="n"></span>`;
     item.querySelector(".n").textContent = b.name;
-    item.querySelector(".s").textContent = `${STATE_LABEL[b.state] || b.state}${b.label ? " · " + b.label : ""}`;
     const pill = relayPill(b, true);
-    if (pill) item.querySelector(".s").after(pill);
+    if (pill) item.appendChild(pill);
+    else item.appendChild(el("span", "m-sub", b.state === "connected" ? `${studiosFor(b.name).length} open` : STATE_LABEL[b.state] || b.state));
     item.onclick = () => selectBackend(b.name);
     nav.appendChild(item);
   }
-  $("studios-page").hidden = state.view !== "studios";
-  $("tools-page").hidden = state.view !== "tools";
-  $("assets-page").hidden = state.view !== "assets";
-  $("history-page").hidden = state.view !== "history";
+  for (const [view, page] of Object.entries(PAGES)) $(page).hidden = state.view !== view;
   window.Assets?.setVisible(state.view === "assets");
   $("detail").hidden = state.view !== "machine" || !selectedBackend();
 }
 
-function showStudiosView() {
-  state.view = "studios";
-  state.navKey = state.groupsKey = "";
-  renderNav();
-  renderStudioGroups();
-}
-$("nav-studios").onclick = showStudiosView;
-
-function showToolsView() {
-  state.view = "tools";
-  state.navKey = state.toolsKey = "";
-  renderNav();
-  renderToolsPage();
-}
-$("nav-tools").onclick = showToolsView;
-
-function showAssetsView() {
-  state.view = "assets";
+function showView(view) {
+  state.view = view;
   state.navKey = "";
+  if (view === "studios") state.groupsKey = state.statsKey = "";
+  if (view === "tools") state.toolsKey = "";
+  if (view === "history") state.historyKey = "";
+  if (view === "projects") state.projectsKey = "";
+  if (view === "devices") state.devicesKey = "";
   renderNav();
+  if (view === "studios") { renderStats(); renderStudioGroups(); }
+  if (view === "tools") renderToolsPage();
+  if (view === "history") { renderHistory(); refreshHistory(); }
+  if (view === "projects") { renderProjects(); refreshProjects(); }
+  if (view === "devices") renderDevices();
 }
-$("nav-assets").onclick = showAssetsView;
+const showStudiosView = () => showView("studios");
+for (const view of Object.keys(PAGES)) $(`nav-${view}`).onclick = () => showView(view);
+$("d-crumb-studios").onclick = showStudiosView;
 window.addEventListener("assets-pending", (event) => {
+  state.assetsPending = Number(event.detail) || 0;
   const count = $("nav-assets-count");
   count.hidden = !event.detail;
   count.textContent = event.detail;
   count.classList.toggle("hot", event.detail > 0);
+  renderStats();
 });
-
-function showHistoryView() {
-  state.view = "history";
-  state.navKey = state.historyKey = "";
-  renderNav();
-  renderHistory();
-  refreshHistory();
-}
-$("nav-history").onclick = showHistoryView;
 
 function selectBackend(name, force = false) {
   if (state.view === "machine" && state.selected === name && !force) return;
@@ -855,6 +882,7 @@ function selectBackend(name, force = false) {
   state.settingsDirty = false;
   renderNav();
   renderDetail();
+  renderClient();
   populateSettings();
   renderLogs();
 }
@@ -865,9 +893,7 @@ function selectBackend(name, force = false) {
 // inline mode. Clicking it re-checks now.
 function relayPill(b, small = false) {
   if (b.relay?.mode !== "inline") return null;
-  const pill = document.createElement("span");
-  pill.className = "relay-pill" + (small ? " small" : "") + (b.relay.checking ? " checking" : "");
-  pill.textContent = small ? "Relay unreachable" : "Relay unreachable · slow copies";
+  const pill = el("span", "relay-pill" + (small ? " small" : "") + (b.relay.checking ? " checking" : ""), small ? "Relay unreachable" : "Relay unreachable · slow copies");
   const when = b.relay.checkedAt ? new Date(b.relay.checkedAt).toLocaleTimeString() : "?";
   pill.title = `${b.relay.reason || "This machine's Studios could not reach the transfer relay."}
 
@@ -886,34 +912,74 @@ Checked ${when} from ${b.relay.target || "a Studio"}. Click to check again.`;
   return pill;
 }
 
+/* ---------- stat strips ---------- */
+function stat(label, value, sub = "", subClass = "", bad = false) {
+  const box = el("div", "stat" + (bad ? " bad" : ""));
+  box.innerHTML = `<div class="k"></div><div class="v"><span class="n"></span><span class="s"></span></div>`;
+  box.querySelector(".k").textContent = label;
+  box.querySelector(".n").textContent = value;
+  const s = box.querySelector(".s");
+  s.textContent = sub;
+  if (subClass) s.classList.add(subClass);
+  return box;
+}
+
+function renderStats() {
+  if (state.view !== "studios") return;
+  const backends = (state.status?.backends || []).filter((b) => b.enabled);
+  const up = backends.filter((b) => b.state === "connected").length;
+  const studios = state.studios?.studios || [];
+  const projects = state.projects || [];
+  const running = projects.filter((p) => p.state === "running").length;
+  const today = new Date().toDateString();
+  const calls = state.history.entries.filter((e) => new Date(e.startedAt).toDateString() === today);
+  const failed = calls.filter((e) => e.status === "error").length;
+  const values = [
+    ["Machines", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} not connected`, up === backends.length ? "good" : "hot"],
+    ["Studios open", String(studios.length), `across ${new Set(studios.map((s) => s.machine)).size} machine${new Set(studios.map((s) => s.machine)).size === 1 ? "" : "s"}`],
+    ["Rojo projects", state.projects ? String(running) : "–", state.projects ? `of ${projects.length} running` : ""],
+    ["Asset requests", String(state.assetsPending), state.assetsPending ? "awaiting approval" : "none waiting", state.assetsPending ? "hot" : ""],
+  ];
+  const key = JSON.stringify(values);
+  if (key === state.statsKey) return;
+  state.statsKey = key;
+  $("studio-stats").replaceChildren(...values.map(([label, value, sub, cls]) => stat(label, value, sub, cls)));
+}
+
 /* ---------- studios overview page ---------- */
+// A project names the places it is meant for (servePlaceIds); a Studio holding
+// one of them gets a tag pointing at it.
+function projectsForPlace(placeId) {
+  if (!placeId) return [];
+  return (state.projects || []).filter((p) => (p.server?.expectedPlaceIds || []).map(Number).includes(Number(placeId)));
+}
+
 function renderStudioGroups() {
   if (state.view !== "studios") return;
   const backends = state.status?.backends || [];
   const data = state.studios;
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking]), data?.studios, data?.problems]);
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking]), data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds])]);
   if (key === state.groupsKey) return;
   state.groupsKey = key;
-  if (data) $("studios-updated").textContent = `Updated ${new Date(data.at).toLocaleTimeString()}`;
+  if (data) $("studios-updated").textContent = `Updated ${new Date(data.at).toLocaleTimeString()}.`;
   const host = $("studio-groups");
   host.innerHTML = "";
   if (!backends.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
   for (const b of backends) {
-    const group = document.createElement("div");
-    group.className = "m-group";
+    const group = el("div", "panel-box group");
     group.innerHTML = `
-      <div class="m-head">
+      <div class="g-head">
         <span class="dot ${b.state}"></span>
-        <span class="name"></span>
-        <span class="label"></span>
+        <span class="t"></span>
+        <span class="l"></span>
         <span class="state ${b.state}"></span>
-        <div class="actions">
-          <button class="small act-restart">${icon("refresh", 12)}Restart</button>
-          <button class="small ghost act-detail">${icon("monitor", 12)}Details</button>
+        <div class="acts">
+          <button class="link act-restart">Restart</button>
+          <button class="link act-detail">Details</button>
         </div>
       </div>`;
-    group.querySelector(".name").textContent = b.name;
-    group.querySelector(".label").textContent = b.label || "";
+    group.querySelector(".t").textContent = b.name;
+    group.querySelector(".l").textContent = b.label && b.label !== b.name ? b.label : "";
     group.querySelector(".state").textContent = STATE_LABEL[b.state] || b.state;
     const pill = relayPill(b);
     if (pill) group.querySelector(".state").after(pill);
@@ -922,79 +988,401 @@ function renderStudioGroups() {
       toast(`Restarting ${b.name}…`);
       try { await api(`/api/backends/${b.name}/restart`, "POST", {}); refreshStatus(); refreshStudios(); } catch (e) { toast(e.message, true); }
     };
-    if (b.state === "down" && b.lastError) {
-      const err = document.createElement("div");
-      err.className = "m-err";
-      err.textContent = b.lastError;
-      group.appendChild(err);
-    }
+    if (b.state === "down" && b.lastError) group.appendChild(el("div", "g-err", b.lastError));
     const problems = (data?.problems || []).filter((p) => p.startsWith(`${b.name} `) || p.startsWith(`${b.name}:`));
-    for (const p of problems) {
-      const err = document.createElement("div");
-      err.className = "m-err";
-      err.textContent = p;
-      group.appendChild(err);
-    }
+    for (const p of problems) group.appendChild(el("div", "g-err", p));
     const studios = studiosFor(b.name);
-    if (b.state === "connected" && data && !studios.length && !problems.length) {
-      const none = document.createElement("div");
-      none.className = "m-empty";
-      none.textContent = "No studios open on this machine.";
-      group.appendChild(none);
-    }
-    for (const s of studios) {
-      const row = document.createElement("div");
-      row.className = "studio-row";
-      row.innerHTML = `<span class="icon">${icon("gamepad", 17)}</span><div class="main"><div class="t"></div><div class="sfacts"></div></div><div class="side"><div class="id"></div></div>`;
-      // Studio names carry their own "(placeId: N)" suffix; the id is listed below.
-      row.querySelector(".t").textContent = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
-      const targetStudioId = s.target_studio_id;
-      row.querySelector(".id").textContent = targetStudioId;
-      const facts = row.querySelector(".sfacts");
-      if (s.place) {
-        // Creator on its own line; universe and place side by side below it.
-        const line = (pairs) => {
-          const el = document.createElement("div");
-          el.innerHTML = pairs.map(() => `<span class="pair"><span class="k"></span> - <span class="v"></span></span>`).join('<span class="k"> · </span>');
-          el.querySelectorAll(".pair").forEach((pair, index) => {
-            pair.querySelector(".k").textContent = pairs[index][0];
-            pair.querySelector(".v").textContent = pairs[index][1];
-          });
-          facts.appendChild(el);
-        };
-        line([["Creator", `${s.place.creatorType === "Group" ? "group" : "user"} ${s.place.creatorId}`]]);
-        line([["Universe", s.place.universeId], ["PlaceId", s.place.placeId]]);
-      } else if (s.placeProblem) {
-        facts.className = "sfacts muted";
-        facts.textContent = /not published/i.test(s.placeProblem) ? "Unpublished place" : "Place unavailable";
-        facts.title = s.placeProblem;
-      } else if (s.state !== "unresponsive") {
-        facts.textContent = "Reading the place…";
-      }
-      if (s.state === "unresponsive") {
-        // Connected but not answering: calls to it fail fast until it does.
-        const warn = document.createElement("div");
-        warn.className = "warn";
-        const time = (iso) => new Date(iso).toLocaleTimeString();
-        warn.textContent = `Not responding since ${time(s.since)}${s.quarantinedUntil ? ` · re-check ${time(s.quarantinedUntil)}` : ""}${s.placeStale ? " · place is last known" : ""}`;
-        warn.title = s.lastError || "";
-        facts.prepend(warn);
-      }
-      const side = row.querySelector(".side");
-      const btn = document.createElement("button");
-      btn.className = "small";
-      btn.innerHTML = icon("copy", 12) + "Copy";
-      btn.onclick = async () => {
-        try {
-          await navigator.clipboard.writeText(targetStudioId);
-          toast(`Copied ${targetStudioId}`);
-        } catch (e) { toast(e.message, true); }
-      };
-      side.appendChild(btn);
-      group.appendChild(row);
-    }
+    if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Studios open on this machine."));
+    for (const s of studios) group.appendChild(studioRow(s));
     host.appendChild(group);
   }
+}
+
+function studioRow(s) {
+  const row = el("div", "row");
+  row.innerHTML = `<div class="txt"><div class="t"></div><div class="s"></div></div><span class="id"></span><div class="acts"><button class="link">Copy ID</button></div>`;
+  // Studio names carry their own "(placeId: N)" suffix; the id is listed beside it.
+  const title = row.querySelector(".t");
+  title.textContent = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
+  for (const project of projectsForPlace(s.place?.placeId)) {
+    const tag = el("span", "tag", `Rojo: ${project.name}`);
+    tag.title = `${project.label} on port ${project.port} (${PROJECT_LABEL[project.state] || project.state}) lists this place in servePlaceIds`;
+    title.appendChild(tag);
+  }
+  const targetStudioId = s.target_studio_id;
+  const id = row.querySelector(".id");
+  id.textContent = targetStudioId.length > 24 ? `${targetStudioId.slice(0, targetStudioId.indexOf(":") + 9)}…${targetStudioId.slice(-6)}` : targetStudioId;
+  id.title = targetStudioId;
+  const facts = row.querySelector(".s");
+  if (s.place) {
+    const parts = [`${s.place.creatorType === "Group" ? "Group" : "User"} ${s.place.creatorId}`, `Universe ${s.place.universeId}`, `Place ${s.place.placeId}`];
+    facts.innerHTML = parts.map(() => "<span></span>").join('<span class="sep">·</span>');
+    facts.querySelectorAll("span:not(.sep)").forEach((span, index) => { span.textContent = parts[index]; });
+  } else if (s.placeProblem) {
+    facts.textContent = /not published/i.test(s.placeProblem) ? "Unpublished place" : "Place unavailable";
+    facts.title = s.placeProblem;
+  } else if (s.state !== "unresponsive") {
+    facts.textContent = "Reading the place…";
+  }
+  if (s.state === "unresponsive") {
+    // Connected but not answering: calls to it fail fast until it does.
+    const warn = el("div", "warn");
+    const time = (iso) => new Date(iso).toLocaleTimeString();
+    warn.textContent = `Not responding since ${time(s.since)}${s.quarantinedUntil ? ` · re-check ${time(s.quarantinedUntil)}` : ""}${s.placeStale ? " · place is last known" : ""}`;
+    warn.title = s.lastError || "";
+    facts.prepend(warn);
+  }
+  row.querySelector("button").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(targetStudioId);
+      toast(`Copied ${targetStudioId}`);
+    } catch (e) { toast(e.message, true); }
+  };
+  return row;
+}
+
+/* ---------- projects (Rojo) ---------- */
+const folderName = (folder) => String(folder).split(/[\\/]/).filter(Boolean).at(-1) || folder;
+const fileName = (file) => String(file).split(/[\\/]/).at(-1);
+
+function renderProjects() {
+  const projects = state.projects;
+  const running = (projects || []).filter((p) => p.state === "running").length;
+  const count = $("nav-projects-count");
+  count.hidden = !projects;
+  if (projects) count.textContent = `${running}/${projects.length}`;
+  if (state.view !== "projects") return;
+  const key = JSON.stringify(projects);
+  if (key === state.projectsKey) return;
+  state.projectsKey = key;
+  const all = projects || [];
+  const version = all.find((p) => p.server?.serverVersion)?.server.serverVersion;
+  const folders = new Set(all.map((p) => p.folderPath)).size;
+  const failing = all.filter((p) => p.state === "error").length;
+  $("project-stats").replaceChildren(
+    stat("Running", projects ? String(running) : "–", failing ? `${failing} failing` : "serving to Studio", failing ? "hot" : running ? "good" : ""),
+    stat("Configured", projects ? String(all.length) : "–", `in ${folders} folder${folders === 1 ? "" : "s"}`),
+    stat("Rojo", version || "–", version ? "bundled, plugin port 34871" : "no server running"),
+  );
+  const host = $("project-groups");
+  host.innerHTML = "";
+  if (!projects) { host.innerHTML = `<div class="empty">Loading projects…</div>`; return; }
+  if (!all.length) { host.innerHTML = `<div class="empty">No projects yet. Add a .project.json to serve it to Studio.</div>`; return; }
+  const groups = new Map();
+  for (const p of all) { if (!groups.has(p.folderPath)) groups.set(p.folderPath, []); groups.get(p.folderPath).push(p); }
+  for (const [folder, items] of groups) {
+    const group = el("div", "panel-box group");
+    const anyRunning = items.some((p) => p.state === "running");
+    group.innerHTML = `<div class="g-head"><span class="dot ${anyRunning ? "running" : "stopped"}"></span><span class="t"></span><span class="l mono"></span><div class="acts"><button class="link act-start">Start all</button><button class="link act-stop">Stop all</button></div></div>`;
+    group.querySelector(".t").textContent = folderName(folder);
+    group.querySelector(".l").textContent = folder;
+    group.querySelector(".l").title = folder;
+    group.querySelector(".act-start").onclick = () => projectBatch(items, "start");
+    group.querySelector(".act-stop").onclick = () => projectBatch(items, "stop");
+    for (const p of items) group.appendChild(projectRow(p));
+    host.appendChild(group);
+  }
+}
+
+function projectRow(p) {
+  const row = el("div", "row");
+  row.innerHTML = `<span class="st ${p.state}"></span><div class="txt"><div class="t"></div><div class="s"><span class="mono"></span><span class="sep">·</span><span class="file"></span></div></div><div class="acts"></div>`;
+  row.querySelector(".st").textContent = PROJECT_LABEL[p.state] || p.state;
+  row.querySelector(".t").textContent = p.name;
+  row.querySelector(".mono").textContent = `localhost:${p.port}`;
+  row.querySelector(".file").textContent = fileName(p.projectPath);
+  row.querySelector(".file").title = p.projectPath;
+  if (p.detail && p.state !== "running") row.querySelector(".txt").appendChild(el("div", "s" + (p.state === "error" ? " err" : ""), p.detail));
+  const acts = row.querySelector(".acts");
+  const action = (label, cls, fn) => { const btn = el("button", `link${cls ? " " + cls : ""}`, label); btn.onclick = fn; acts.appendChild(btn); };
+  action("Logs", "dim", () => openProjectLog(p));
+  if (p.state === "running" || p.state === "starting" || p.desiredRunning) {
+    action("Restart", "", () => projectAction(p, "restart"));
+    action("Stop", "", () => projectAction(p, "stop"));
+  } else {
+    action("Remove", "danger", () => removeProject(p));
+    action("Start", "", () => projectAction(p, "start"));
+  }
+  return row;
+}
+
+async function projectAction(p, action) {
+  try {
+    await api(`/api/rojo/projects/${encodeURIComponent(p.id)}/${action}`, "POST", {});
+    toast(`${action === "stop" ? "Stopping" : action === "restart" ? "Restarting" : "Starting"} ${p.name}`);
+  } catch (e) { toast(e.message, true); }
+  refreshProjects();
+}
+async function projectBatch(items, action) {
+  await Promise.all(items.map((p) => api(`/api/rojo/projects/${encodeURIComponent(p.id)}/${action}`, "POST", {}).catch((e) => toast(e.message, true))));
+  refreshProjects();
+}
+async function removeProject(p) {
+  if (!confirm(`Remove ${p.name} from RAG? Its files are not touched; only the gateway forgets it.`)) return;
+  try { await api(`/api/rojo/projects/${encodeURIComponent(p.id)}`, "DELETE"); toast(`Removed ${p.name}`); } catch (e) { toast(e.message, true); }
+  refreshProjects();
+}
+
+let projectLog = null;
+async function openProjectLog(p) {
+  projectLog = p;
+  $("pl-title").textContent = `${p.name} log`;
+  $("project-log-dialog").showModal();
+  await refreshProjectLog(true);
+}
+async function refreshProjectLog(scroll = false) {
+  if (!projectLog || !$("project-log-dialog").open) return;
+  try {
+    const data = await api(`/api/rojo/projects/${encodeURIComponent(projectLog.id)}/logs`);
+    const view = $("pl-lines");
+    const stick = scroll || view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
+    $("pl-path").textContent = data.logPath;
+    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries yet.";
+    if (stick) view.scrollTop = view.scrollHeight;
+  } catch (e) { toast(e.message, true); }
+}
+$("pl-close").onclick = () => $("project-log-dialog").close();
+$("pl-copy").onclick = async () => { try { await navigator.clipboard.writeText($("pl-lines").textContent); toast("Log copied"); } catch { toast("Copy failed", true); } };
+$("pl-clear").onclick = async () => {
+  if (!projectLog || !confirm(`Clear the saved log for ${projectLog.name}?`)) return;
+  try { await api(`/api/rojo/projects/${encodeURIComponent(projectLog.id)}/logs`, "DELETE"); await refreshProjectLog(true); } catch (e) { toast(e.message, true); }
+};
+
+$("rojo-add").onclick = () => { $("project-form").reset(); $("p-start").checked = true; $("project-dialog").showModal(); setTimeout(() => $("p-path").focus(), 0); };
+$("p-cancel").onclick = () => $("project-dialog").close();
+$("project-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  // Paths copied from Explorer come wrapped in quotes.
+  const projectPath = $("p-path").value.trim().replace(/^"(.*)"$/, "$1");
+  try {
+    const result = await api("/api/rojo/projects", "POST", { projectPath, start: $("p-start").checked });
+    $("project-dialog").close();
+    toast(result.existing ? `${result.project.name} was already added` : `Added ${result.project.name} on port ${result.project.port}`);
+    refreshProjects();
+  } catch (e) { toast(e.message, true); }
+});
+$("rojo-install-plugin").onclick = async () => {
+  try {
+    const result = await api("/api/rojo/plugin/install", "POST", {});
+    toast("Plugin installed. Restart open Studios to load it.");
+    console.log("Installed", result.installed);
+  } catch (e) { toast(e.message, true); }
+};
+
+async function refreshProjects() {
+  try {
+    const data = await api("/api/rojo/projects");
+    state.projects = data.projects;
+    renderProjects();
+    renderStats();
+    renderStudioGroups();
+    refreshProjectLog();
+  } catch {}
+}
+
+/* ---------- devices (T3-style environments) ---------- */
+const DEVICE_LABEL = { connected: "Connected", connecting: "Connecting", disconnected: "Reconnecting", error: "Error", off: "Off", not_installed: "Not installed" };
+const DEVICE_DOT = { connected: "connected", connecting: "connecting", disconnected: "connecting", error: "down", off: "disabled", not_installed: "disabled" };
+const ROUTE_NAME = { local: "local", ssh: "SSH", tailscale: "Tailscale", lan: "LAN", manual: "a manual route" };
+const deviceFor = (name) => state.status?.devices?.devices?.find((d) => d.name === name) || null;
+function fmtBytes(bytes) {
+  if (!bytes) return "?";
+  const gb = bytes / 1024 ** 3;
+  return gb >= 10 ? `${Math.round(gb)} GB` : `${gb.toFixed(1)} GB`;
+}
+const versionBelow = (a, b) => {
+  const parts = (v) => String(v).split(".").map(Number);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return false;
+};
+// "via Tailscale · Connected · app 2.0.3 · 1 route"
+function deviceLine(d) {
+  const parts = [];
+  if (d.route) parts.push(`via ${ROUTE_NAME[d.route] || d.route}`);
+  parts.push(DEVICE_LABEL[d.state] || d.state);
+  const release = state.status?.updates?.latest?.version;
+  if (d.app) parts.push(`app ${d.app}${release && versionBelow(d.app, release) ? ` (updating to ${release})` : ""}`);
+  else if (d.client?.version) parts.push(`client ${d.client.version}`);
+  const usable = d.routes.filter((r) => r.available).length;
+  parts.push(`${usable} route${usable === 1 ? "" : "s"}`);
+  return parts.join(" · ");
+}
+function deviceInfoLine(d) {
+  const i = d.info;
+  if (!i) return d.state === "not_installed" ? installHint(d) : d.lastSeen ? `Last connected ${new Date(d.lastSeen).toLocaleString()}.` : "No system info yet.";
+  const parts = [i.os, i.arch, i.cpu?.count ? `${i.cpu.count} cores` : null, i.memory ? `${fmtBytes(i.memory.totalBytes)} RAM` : null, i.uptimeSeconds != null ? `up ${fmtUptime(i.uptimeSeconds * 1000)}` : null, i.runtime];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function renderDevices() {
+  const info = state.status?.devices;
+  const devices = info?.devices || [];
+  const count = $("nav-devices-count");
+  count.hidden = !info;
+  if (info) count.textContent = `${info.connected}/${info.total}`;
+  if (state.view === "machine") renderClient();
+  if (state.view !== "devices") return;
+  const updates = state.status?.updates;
+  const key = JSON.stringify([info || null, updates || null]);
+  if (key === state.devicesKey) return;
+  state.devicesKey = key;
+  $("devices-lan").checked = Boolean(info?.allowLan);
+  $("devices-viewer").textContent = state.viewer ? `You are on ${state.viewer}.` : "";
+  const reach = info ? [info.listening?.local ? "127.0.0.1" : "not listening", info.tailscale?.state === "published" ? "Tailscale" : null, info.listening?.lan ? `LAN ${info.listening.lan}` : null].filter(Boolean).join(" · ") : "";
+  $("device-stats").replaceChildren(
+    stat("Connected", info ? `${info.connected}/${info.total}` : "–", "clients online", info && info.connected ? "good" : ""),
+    stat("App release", updates?.latest?.version || "–", updates?.lastError ? "could not reach GitHub" : updates?.latest ? "devices update to it by themselves" : updates?.enabled === false ? "updates off" : "no release yet", updates?.lastError ? "hot" : ""),
+    stat("Device port", info ? String(info.port) : "–", reach),
+  );
+  const host = $("device-groups");
+  host.innerHTML = "";
+  if (!info) { host.innerHTML = `<div class="empty">Loading devices…</div>`; return; }
+  if (!devices.length) { host.innerHTML = `<div class="empty">Add a machine to get a device.</div>`; return; }
+  for (const d of devices) host.appendChild(deviceGroup(d));
+}
+
+function deviceGroup(d) {
+  const group = el("div", "panel-box group");
+  group.innerHTML = `<div class="g-head"><span class="dot"></span><span class="t"></span><span class="l"></span><span class="state"></span><div class="acts"></div></div>`;
+  group.querySelector(".dot").className = `dot ${DEVICE_DOT[d.state] || "disabled"}`;
+  group.querySelector(".t").textContent = d.name;
+  group.querySelector(".l").textContent = d.label && d.label !== d.name ? d.label : "";
+  const stateEl = group.querySelector(".state");
+  stateEl.textContent = deviceLine(d);
+  stateEl.classList.add(DEVICE_DOT[d.state] === "down" ? "error" : DEVICE_DOT[d.state] || "disabled");
+  const acts = group.querySelector(".acts");
+  for (const btn of deviceActions(d)) acts.appendChild(btn);
+  const toggle = el("label", "switch");
+  toggle.title = d.enabled ? "Turn this device's client off" : "Turn this device's client on";
+  toggle.innerHTML = `<input type="checkbox"><span class="track"></span>`;
+  const box = toggle.querySelector("input");
+  box.checked = d.enabled;
+  box.onchange = () => deviceAction(d, box.checked ? "enable" : "disable");
+  acts.appendChild(toggle);
+  if (d.lastError && d.state !== "connected") group.appendChild(el("div", "g-err", d.lastError));
+  for (const r of d.routes) {
+    const row = el("div", "row");
+    row.innerHTML = `<div class="txt"><div class="t"></div><div class="s"><span></span></div></div><div class="acts"></div>`;
+    row.querySelector(".t").textContent = r.label;
+    const sub = row.querySelector(".s span");
+    sub.textContent = r.detail || "";
+    if (r.kind !== "local" && r.kind !== "ssh" && r.available) sub.className = "mono";
+    const racts = row.querySelector(".acts");
+    if (r.kind === "manual") {
+      const remove = el("button", "link danger", "Remove");
+      remove.onclick = async () => {
+        try { await api(`/api/devices/${encodeURIComponent(d.name)}/routes?url=${encodeURIComponent(r.url)}`, "DELETE"); refreshStatus(); } catch (e) { toast(e.message, true); }
+      };
+      racts.appendChild(remove);
+    }
+    racts.appendChild(el("span", r.inUse ? "tag good" : "tag dim", r.inUse ? "In use" : r.available ? "Available" : "Off"));
+    group.appendChild(row);
+  }
+  const foot = el("div", "row");
+  foot.innerHTML = `<div class="txt"><div class="s"></div></div><div class="acts"><button class="link">Add route</button></div>`;
+  foot.querySelector(".s").textContent = deviceInfoLine(d);
+  foot.querySelector("button").onclick = () => openRouteDialog(d);
+  group.appendChild(foot);
+  return group;
+}
+
+function deviceActions(d) {
+  const out = [];
+  const action = (label, cls, fn) => { const btn = el("button", `link${cls ? " " + cls : ""}`, label); btn.onclick = fn; out.push(btn); };
+  action("Logs", "dim", () => openDeviceLog(d));
+  if (!d.local && d.paired) action("Unpair", "danger", () => unpairDevice(d));
+  if (d.enabled && (d.local || d.state === "connected")) action("Reconnect", "", () => deviceAction(d, "reconnect"));
+  return out;
+}
+// How to put the app on a machine that does not have it yet.
+const installHint = (d) => `Install the app there from the hub PC: npm run install:device -- ${d.name}`;
+
+async function deviceAction(d, action) {
+  try {
+    await api(`/api/devices/${encodeURIComponent(d.name)}/${action}`, "POST", {});
+    toast(action === "reconnect" ? `Reconnecting ${d.name}` : `${d.name} client turned ${action === "enable" ? "on" : "off"}`);
+  } catch (e) { toast(e.message, true); }
+  refreshStatus();
+}
+async function unpairDevice(d) {
+  if (!confirm(`Unpair ${d.name}? Its app is refused (dashboard and client) until it is installed again with npm run install:device.`)) return;
+  try { await api(`/api/devices/${encodeURIComponent(d.name)}/unpair`, "POST", {}); toast(`${d.name} unpaired`); } catch (e) { toast(e.message, true); }
+  refreshStatus();
+}
+$("devices-lan").onchange = async () => {
+  const allowLan = $("devices-lan").checked;
+  if (allowLan && !confirm("Open the device port on this PC's LAN address? Clients still need their device token, but Windows may ask to allow it through the firewall.")) { $("devices-lan").checked = false; return; }
+  try { await api("/api/devices/settings", "POST", { allowLan }); toast(allowLan ? "LAN connections allowed" : "LAN connections off"); } catch (e) { toast(e.message, true); }
+  refreshStatus();
+};
+
+let routeDevice = null;
+function openRouteDialog(d) {
+  routeDevice = d;
+  $("route-form").reset();
+  $("r-device").textContent = d.name;
+  $("route-dialog").showModal();
+  setTimeout(() => $("r-url").focus(), 0);
+}
+$("r-cancel").onclick = () => $("route-dialog").close();
+$("route-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api(`/api/devices/${encodeURIComponent(routeDevice.name)}/routes`, "POST", { url: $("r-url").value.trim() });
+    $("route-dialog").close();
+    toast(`Route added to ${routeDevice.name}`);
+    refreshStatus();
+  } catch (e) { toast(e.message, true); }
+});
+
+let deviceLog = null;
+async function openDeviceLog(d) {
+  deviceLog = d;
+  $("dl-title").textContent = `${d.name} client log`;
+  $("device-log-dialog").showModal();
+  await refreshDeviceLog(true);
+}
+async function refreshDeviceLog(scroll = false) {
+  if (!deviceLog || !$("device-log-dialog").open) return;
+  try {
+    const data = await api(`/api/devices/${encodeURIComponent(deviceLog.name)}/logs`);
+    const view = $("dl-lines");
+    const stick = scroll || view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
+    $("dl-path").textContent = data.logPath;
+    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries since the app started.";
+    if (stick) view.scrollTop = view.scrollHeight;
+  } catch (e) { toast(e.message, true); }
+}
+$("dl-close").onclick = () => $("device-log-dialog").close();
+$("dl-copy").onclick = async () => { try { await navigator.clipboard.writeText($("dl-lines").textContent); toast("Log copied"); } catch { toast("Copy failed", true); } };
+
+// The machine page's Client section: the same device, as settings rows.
+function renderClient() {
+  const b = selectedBackend();
+  const host = $("client-rows");
+  if (!b) return;
+  const d = deviceFor(b.name);
+  const key = JSON.stringify([b.name, d]);
+  if (host.dataset.key === key) return;
+  host.dataset.key = key;
+  host.innerHTML = "";
+  if (!d) { host.appendChild(el("div", "hint", "No client information yet.")); return; }
+  const row = (title, body, buttons = [], err = false) => {
+    const r = el("div", "srow");
+    r.innerHTML = `<div class="txt"><div class="t"></div><div class="s${err ? " err" : ""}"></div></div>`;
+    r.querySelector(".t").textContent = title;
+    r.querySelector(".s").textContent = body;
+    for (const btn of buttons) r.appendChild(btn);
+    host.appendChild(r);
+  };
+  row("Status", deviceLine(d), deviceActions(d));
+  if (d.lastError && d.state !== "connected") row("Last error", d.lastError, [], true);
+  row("System", deviceInfoLine(d));
+  if (d.capabilities.length) row("Supports", d.capabilities.join(", "));
+  const open = el("button", "link", "Devices page");
+  open.onclick = () => showView("devices");
+  row("Routes", d.routes.map((r) => `${r.label}${r.inUse ? " (in use)" : r.available ? "" : " (off)"}`).join(" · "), [open]);
 }
 
 /* ---------- machine detail ---------- */
@@ -1002,10 +1390,15 @@ function renderDetail() {
   const b = selectedBackend();
   if (!b || state.view !== "machine") return;
   $("d-name").textContent = b.name;
-  $("d-label").textContent = b.label || "";
+  $("d-crumb").textContent = b.name;
+  $("d-label").textContent = b.label && b.label !== b.name ? b.label : "";
   $("d-state").textContent = STATE_LABEL[b.state] || b.state;
   $("d-dot").className = `dot ${b.state}`;
   $("d-toggle").textContent = b.enabled ? "Disable" : "Enable";
+  $("d-toggle-title").textContent = b.enabled ? "Disable machine" : "Enable machine";
+  $("d-toggle-desc").textContent = b.enabled
+    ? "Stops its MCP process and routes no agent calls here until you turn it back on."
+    : "Starts its MCP process again and routes agent calls here.";
   $("d-restart").disabled = !b.enabled;
   $("t-pid").textContent = b.pid ?? "–";
   $("t-uptime").textContent = fmtUptime(b.uptimeMs);
@@ -1016,21 +1409,23 @@ function renderDetail() {
   $("tile-errors").classList.toggle("bad", errs > 0);
   $("ov-err").hidden = !b.lastError;
 
-  const host = document.createElement("div");
-  const mk = (title, body, mono = false, wide = false, errColor = false) => {
-    const card = document.createElement("div");
-    card.className = "card" + (wide ? " wide" : "");
-    card.innerHTML = `<h3></h3><div class="body${mono ? " mono" : ""}"></div>`;
-    card.querySelector("h3").textContent = title;
-    card.querySelector(".body").textContent = body;
-    if (errColor) card.querySelector(".body").style.color = "var(--critical)";
-    host.appendChild(card);
-  };
-  mk("Connection", `${STATE_LABEL[b.state] || b.state}${b.enabled ? "" : " (disabled — the gateway will not launch this backend)"}`);
-  mk("Last error", b.lastError || "None", false, false, !!b.lastError);
-  mk("Process", [b.command, ...(b.args || [])].join("\n"), true, true);
-  const target = $("overview-cards");
-  if (target.innerHTML !== host.innerHTML) target.replaceChildren(...host.children);
+  const rows = [
+    ["Connection", `${STATE_LABEL[b.state] || b.state}${b.enabled ? "" : " (disabled: the gateway will not launch this machine's MCP)"}`],
+    ["Last error", b.lastError || "None", false, Boolean(b.lastError)],
+    ["Restarts", `${b.restarts || 0}${b.lastRestart ? ` · last ${new Date(b.lastRestart.at || b.lastRestart).toLocaleString()}` : ""}`],
+    ["Process", [b.command, ...(b.args || [])].join("\n"), true],
+  ];
+  const key = JSON.stringify(rows);
+  const host = $("overview-rows");
+  if (host.dataset.key === key) return;
+  host.dataset.key = key;
+  host.replaceChildren(...rows.map(([title, body, mono, err]) => {
+    const row = el("div", "srow");
+    row.innerHTML = `<div class="txt"><div class="t"></div><div class="s${mono ? " mono" : ""}${err ? " err" : ""}"></div></div>`;
+    row.querySelector(".t").textContent = title;
+    row.querySelector(".s").textContent = body;
+    return row;
+  }));
 }
 
 /* ---------- tools (grouped per machine) ---------- */
@@ -1046,29 +1441,22 @@ function renderToolsPage() {
   if (!machines.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
   for (const m of machines) {
     const rows = m.tools.filter((t) => t.name.toLowerCase().includes(filter));
-    const group = document.createElement("div");
-    group.className = "m-group";
+    const group = el("div", "panel-box group");
     group.innerHTML = `
-      <div class="m-head">
+      <div class="g-head">
         <span class="dot ${m.state}"></span>
-        <span class="name"></span>
-        <span class="label"></span>
-        <span class="state"></span>
+        <span class="t"></span>
+        <span class="l"></span>
+        <div class="acts"><span class="hint count-line"></span></div>
       </div>
-      <div class="tool-grid" style="margin-top:10px"></div>`;
-    group.querySelector(".name").textContent = m.name;
-    group.querySelector(".label").textContent = m.label || "";
-    group.querySelector(".state").textContent = `${m.tools.filter((t) => t.enabled).length}/${m.tools.length} enabled`;
+      <div class="tool-grid"></div>`;
+    group.querySelector(".t").textContent = m.name;
+    group.querySelector(".l").textContent = m.label && m.label !== m.name ? m.label : "";
+    group.querySelector(".count-line").textContent = `${m.tools.filter((t) => t.enabled).length}/${m.tools.length} enabled`;
     const list = group.querySelector(".tool-grid");
-    if (!rows.length) {
-      const none = document.createElement("div");
-      none.className = "m-empty";
-      none.textContent = filter ? "No tools match." : "No tools reported yet.";
-      list.appendChild(none);
-    }
+    if (!rows.length) list.appendChild(el("div", "hint", filter ? "No tools match." : "No tools reported yet."));
     for (const t of rows) {
-      const card = document.createElement("div");
-      card.className = "tool-card";
+      const card = el("div", "tool-card");
       card.innerHTML = `<span class="name"></span><label class="switch" title="Allow this tool on this machine"><input type="checkbox"><span class="track"></span></label>`;
       const nm = card.querySelector(".name");
       nm.textContent = t.name;
@@ -1113,6 +1501,7 @@ async function refreshStudios(fromButton = false) {
     // instead of waiting for the regular 20-second refresh.
     clearTimeout(state.placeRetry);
     if (data.studios.some((s) => !s.place && !s.placeProblem)) state.placeRetry = setTimeout(() => refreshStudios(), 2000);
+    renderStats();
     renderStudioGroups();
     renderDetail();
     renderNav();
@@ -1129,6 +1518,8 @@ const ACTIONS = {
   execute_luau: (args) => `Run Luau${args.datamodel_type ? ` (${args.datamodel_type})` : ""}`,
   multi_edit: (args) => `Edit ${String(args.file_path || "script").replace(/^game\./, "")}`,
   gateway_restart: (args) => `Restart machine ${args.backend || ""}`.trim(),
+  rojo_connect: (args) => args.action === "disconnect" ? "Disconnect Rojo" : args.action === "status" ? "Rojo status" : `Connect Rojo${args.project ? ` to ${args.project}` : ""}`,
+  rojo_project: (args) => `${String(args.action || "Manage").replace(/^./, (c) => c.toUpperCase())} Rojo project${args.project ? ` ${args.project}` : ""}`,
 };
 const actionOf = (entry) => {
   const special = ACTIONS[entry.tool];
@@ -1195,6 +1586,7 @@ function renderHistory() {
   const count = $("nav-history-count");
   count.hidden = !state.history.running;
   count.textContent = state.history.running ? `${state.history.running} running` : "";
+  renderStats();
   if (state.view !== "history") return;
   renderHistoryMachines();
   const rows = historyRows().slice(0, 400);
@@ -1205,23 +1597,16 @@ function renderHistory() {
   const host = $("history-list");
   host.innerHTML = "";
   if (!rows.length) {
-    const none = document.createElement("div");
-    none.className = "empty";
-    none.textContent = state.history.entries.length ? "No calls match these filters." : "No tool calls yet. Calls agents make through the gateway show up here.";
-    host.appendChild(none);
+    host.appendChild(el("div", "empty", state.history.entries.length ? "No calls match these filters." : "No tool calls yet. Calls agents make through the gateway show up here."));
     return;
   }
   let day = null;
   for (const e of rows) {
     if (dayOf(e.startedAt) !== day) {
       day = dayOf(e.startedAt);
-      const head = document.createElement("div");
-      head.className = "h-day";
-      head.textContent = day;
-      host.appendChild(head);
+      host.appendChild(el("div", "h-day", day));
     }
-    const row = document.createElement("div");
-    row.className = `h-row ${e.status}${e.read ? " read" : ""}${expandedHistory.has(e.id) ? " open" : ""}`;
+    const row = el("div", `h-row ${e.status}${e.read ? " read" : ""}${expandedHistory.has(e.id) ? " open" : ""}`);
     row.innerHTML = `
       <div class="h-time"></div>
       <div class="h-main">
@@ -1255,13 +1640,8 @@ function renderHistory() {
     row.querySelector(".dur").textContent = e.status === "running" ? "" : fmtDuration(e.durationMs);
     const detail = row.querySelector(".h-detail");
     const section = (title, text, cls = "") => {
-      const k = document.createElement("div");
-      k.className = "k";
-      k.textContent = title;
-      const pre = document.createElement("pre");
-      if (cls) pre.className = cls;
-      pre.textContent = text;
-      detail.append(k, pre);
+      const pre = el("pre", cls, text);
+      detail.append(el("div", "k", title), pre);
     };
     // Multi-line arguments (a Luau script, a script edit) read better as text.
     const args = { ...(e.args || {}) };
@@ -1302,14 +1682,13 @@ function renderLogs() {
   const view = $("log-view");
   const stick = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
   view.innerHTML = "";
-  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors — all clear." : "No activity yet."}</div>`; return; }
+  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors. All clear." : "No activity yet."}</div>`; return; }
   for (const a of rows) {
-    const line = document.createElement("span");
-    line.className = "row" + (isErrEntry(a) ? " is-err" : "");
+    const line = el("span", "row" + (isErrEntry(a) ? " is-err" : ""));
     const time = a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour12: false }) : "";
     const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : "backend";
     const main = a.tool || a.message || a.error || "";
-    const extra = [a.backend && all ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `— ${a.error}` : ""].filter(Boolean).join(" ");
+    const extra = [a.backend && all ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `- ${a.error}` : ""].filter(Boolean).join(" ");
     line.innerHTML = `<span class="t"></span>  <span class="tag ${cls}"></span> <span class="m"></span> <span class="dur"></span>`;
     line.querySelector(".t").textContent = time;
     line.querySelector(".tag").textContent = (a.type || "log").padEnd(7);
@@ -1323,7 +1702,17 @@ $("logs-all").onchange = () => { state.logKey = ""; renderLogs(); };
 $("logs-errors").onchange = () => { state.logKey = ""; renderLogs(); };
 $("logs-clear").onclick = () => { state.activity = []; state.logKey = ""; renderLogs(); };
 
-/* ---------- settings ---------- */
+/* ---------- settings: label-over-value rows, Edit opens the field inline ---------- */
+const SETTING_FIELDS = ["s-name", "s-label", "s-command", "s-args", "s-env"];
+function showSettingValues(b) {
+  const args = b.args || [];
+  const env = Object.entries(b.env || {});
+  $("v-name").textContent = b.name;
+  $("v-label").textContent = b.label && b.label !== b.name ? b.label : "None (the machine name is shown)";
+  $("v-command").textContent = b.command || "–";
+  $("v-args").textContent = args.length ? args.join(" ") : "None";
+  $("v-env").textContent = env.length ? env.map(([k]) => `${k}=•••`).join("\n") : "No variables set";
+}
 function populateSettings() {
   const b = selectedBackend();
   if (!b) return;
@@ -1332,11 +1721,23 @@ function populateSettings() {
   $("s-command").value = b.command || "";
   $("s-args").value = (b.args || []).join("\n");
   $("s-env").value = Object.entries(b.env || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+  showSettingValues(b);
+  document.querySelectorAll("#panel-settings .srow.editing").forEach((row) => row.classList.remove("editing"));
+  document.querySelectorAll("#panel-settings .srow[data-field] > button").forEach((btn) => { btn.textContent = "Edit"; });
   state.settingsDirty = false;
   $("s-dirty").textContent = "";
+  $("s-bar").hidden = true;
 }
-for (const id of ["s-name", "s-label", "s-command", "s-args", "s-env"]) {
-  $(id).addEventListener("input", () => { state.settingsDirty = true; $("s-dirty").textContent = "Unsaved changes"; });
+document.querySelectorAll("#panel-settings .srow[data-field]").forEach((row) => {
+  const btn = row.querySelector(":scope > button");
+  btn.onclick = () => {
+    const editing = row.classList.toggle("editing");
+    btn.textContent = editing ? "Close" : "Edit";
+    if (editing) setTimeout(() => $(row.dataset.field).focus(), 0);
+  };
+});
+for (const id of SETTING_FIELDS) {
+  $(id).addEventListener("input", () => { state.settingsDirty = true; $("s-dirty").textContent = "Unsaved changes"; $("s-bar").hidden = false; });
 }
 $("s-reset").onclick = () => populateSettings();
 $("s-save").onclick = async () => {
@@ -1357,27 +1758,27 @@ $("s-save").onclick = async () => {
     });
     state.selected = result.backend.name;
     state.settingsDirty = false;
-    $("s-dirty").textContent = "";
-    toast(name === b.name ? "Saved — backend restarting" : `Renamed '${b.name}' to '${name}'`);
+    toast(name === b.name ? "Saved: the machine's MCP is restarting" : `Renamed '${b.name}' to '${name}'`);
     await refreshStatus();
     await refreshTools();
     selectBackend(name, true);
   } catch (e) { toast(e.message, true); }
 };
 
-/* ---------- header / actions ---------- */
+/* ---------- actions ---------- */
 $("copy-endpoint").onclick = async () => {
-  try { await navigator.clipboard.writeText($("endpoint-url").textContent); toast("Endpoint copied"); }
-  catch { toast("Copy failed — select the text manually", true); }
+  try { await navigator.clipboard.writeText($("endpoint-url").dataset.url); toast("Endpoint copied"); }
+  catch { toast("Copy failed; select the text manually", true); }
 };
 $("restart-all").onclick = async () => {
+  if (!confirm("Restart every machine's MCP? Calls in progress on them are cut off.")) return;
   toast("Restarting all machines…");
   try { await api("/api/backends/restart-all", "POST", {}); toast("All machines restarted"); refreshStatus(); refreshStudios(); }
   catch (e) { toast(e.message, true); }
 };
 $("d-restart").onclick = async () => {
   toast(`Restarting ${state.selected}…`);
-  try { const r = await api(`/api/backends/${state.selected}/restart`, "POST", {}); toast(r.ok ? "Machine connected" : "Restart started — still connecting", !r.ok); refreshStatus(); }
+  try { const r = await api(`/api/backends/${state.selected}/restart`, "POST", {}); toast(r.ok ? "Machine connected" : "Restart started; still connecting", !r.ok); refreshStatus(); }
   catch (e) { toast(e.message, true); }
 };
 $("d-toggle").onclick = async () => {
@@ -1398,7 +1799,7 @@ $("d-delete").onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 
-/* ---------- add dialog ---------- */
+/* ---------- add machine ---------- */
 $("add-backend").onclick = () => { $("add-form").reset(); $("add-dialog").showModal(); setTimeout(() => $("a-name").focus(), 0); };
 $("a-cancel").onclick = () => $("add-dialog").close();
 $("add-form").addEventListener("submit", async (event) => {
@@ -1431,8 +1832,8 @@ $("add-form").addEventListener("submit", async (event) => {
 $("tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
   if (!tab) return;
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab.dataset.panel}`));
+  $("tabs").querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
+  document.querySelectorAll("#detail .panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab.dataset.panel}`));
 });
 $("tool-filter").addEventListener("input", renderToolsPage);
 $("studios-refresh").onclick = () => refreshStudios(true);
@@ -1441,18 +1842,23 @@ $("studios-refresh").onclick = () => refreshStudios(true);
 async function refreshStatus() {
   try {
     state.status = await api("/api/status");
-    $("endpoint-url").textContent = state.status.endpoint;
+    // Shown without the scheme so it fits; copied in full.
+    $("endpoint-url").dataset.url = state.status.endpoint;
+    $("endpoint-url").textContent = state.status.endpoint.replace(/^https?:\/\//, "");
+    $("endpoint-url").title = state.status.endpoint;
     renderHealth();
     renderAlerts();
     renderNav();
+    renderStats();
     renderStudioGroups();
     renderDetail();
-    document.title = "Studio MCP Gateway";
+    renderDevices();
+    document.title = "RAG - Roblox Agent Gateway";
   } catch {
     state.status = null;
     renderHealth();
     renderAlerts();
-    document.title = "⚠ Studio MCP Gateway (offline)";
+    document.title = "⚠ RAG - Roblox Agent Gateway (offline)";
   }
 }
 async function refreshTools() {
@@ -1463,25 +1869,29 @@ async function refreshActivity() {
 }
 
 (async function init() {
-  $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 17);
+  $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 16);
+  $("nav-projects").querySelector(".glyph").innerHTML = icon("folder", 16);
+  $("nav-devices").querySelector(".glyph").innerHTML = icon("server", 15);
   $("nav-tools").querySelector(".glyph").innerHTML = icon("wrench", 15);
   $("nav-assets").querySelector(".glyph").innerHTML = icon("upload", 16);
   $("nav-history").querySelector(".glyph").innerHTML = icon("history", 16);
-  $("studios-refresh").innerHTML = icon("refresh") + "Refresh";
-  $("restart-all").innerHTML = icon("refresh") + "Restart all";
-  $("copy-endpoint").innerHTML = icon("copy") + "Copy";
-  $("add-backend").innerHTML = icon("plus") + "Add machine";
-  $("d-restart").innerHTML = icon("refresh") + "Restart";
+  $("add-backend").querySelector(".glyph").innerHTML = icon("plus", 16);
+  $("copy-endpoint").innerHTML = icon("copy", 14);
   window.Assets?.init();
+  // Which device this window is on (null on the hub PC itself).
+  try { state.viewer = (await api("/api/devices")).viewer; } catch {}
   await refreshStatus();
   renderNav();
   refreshTools();
   refreshActivity();
   refreshStudios();
   refreshHistory();
+  refreshProjects();
   setInterval(refreshStatus, 3000);
   setInterval(refreshHistory, 3000);
   setInterval(refreshActivity, 4000);
+  setInterval(refreshProjects, 3000);
+  setInterval(refreshDeviceLog, 3000);
   setInterval(refreshTools, 15000);
   setInterval(refreshStudios, 20000);
 })();

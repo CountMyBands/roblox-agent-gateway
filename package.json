@@ -1,7 +1,8 @@
 {
-  "name": "studio-mcp-gateway",
+  "name": "roblox-agent-gateway",
   "version": "2.0.0",
-  "description": "Persistent MCP gateway that bridges Roblox Studio MCP servers into one desktop app, with approval-gated Roblox asset uploads",
+  "description": "RAG (Roblox Agent Gateway): one MCP endpoint for Roblox Studio on every machine, Rojo projects agents can sync, and approval-gated Roblox asset uploads",
+  "author": "Roblox Agent Gateway",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -16,11 +17,14 @@
     "build": "electron-builder --win nsis",
     "pack": "electron-builder --dir",
     "install:startup": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\install-startup.ps1",
-    "update": "node scripts/update.mjs"
+    "update": "node scripts/update.mjs",
+    "prepare:rojo": "node scripts/prepare-rojo.mjs",
+    "install:device": "node scripts/install-device.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "express": "^4.21.0",
+    "ws": "^8.22.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -30,8 +34,8 @@
     "sharp": "^0.35.3"
   },
   "build": {
-    "appId": "com.studiomcp.gateway",
-    "productName": "Studio MCP Gateway",
+    "appId": "com.robloxagentgateway.app",
+    "productName": "Roblox Agent Gateway",
     "asar": true,
     "directories": {
       "output": "dist"
@@ -43,6 +47,7 @@
       "config.json",
       "package.json",
       "lib/**/*",
+      "client/**/*",
       "reference/**/*"
     ],
     "extraResources": [
@@ -53,13 +58,32 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "electron/assets/icon.ico"
+      "icon": "electron/assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "bin/rojo",
+          "to": "rojo"
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "electron/assets/icon-1024.png",
+      "category": "public.app-category.developer-tools",
+      "identity": null
     }
   }
 }

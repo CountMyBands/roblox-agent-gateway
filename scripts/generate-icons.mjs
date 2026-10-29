@@ -6,20 +6,30 @@ import sharp from "sharp";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = path.join(ROOT, "electron", "assets");
+// Each gateway state colours the mark with a light-to-base gradient.
 const COLORS = {
-  good: "#16a34a",
-  warning: "#f59e0b",
-  critical: "#dc2626",
-  off: "#737373",
+  good: ["#7dffb0", "#18a84f"],
+  warning: ["#ffd36b", "#e08a00"],
+  critical: ["#ff8a8a", "#c81e1e"],
+  off: ["#b5b5b5", "#5f5f5f"],
 };
 
-// Exact mono Roblox Studio mark from theSVG, recolored per gateway state.
-// Source: https://thesvg.org/icons/roblox-studio/mono.svg
-function gatewaySvg(color) {
+// The Roblox Studio mark, traced from the 256px icon in RobloxStudioBeta.exe:
+// two L blocks forming an S, tilted 15 degrees, on the dark RAG tile.
+function gatewaySvg([light, base]) {
   return Buffer.from(`
-    <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-1 -1 26 26">
-      <title>Roblox Studio</title>
-      <path fill="${color}" d="M 13.936 15.356 L 1.826 12.112 L 0 18.93 L 18.928 24 L 21.608 14.01 L 14.79 12.18 L 13.936 15.356 Z M 5.072 0 L 2.394 9.992 L 9.21 11.822 L 10.064 8.644 L 22.174 11.89 L 24 5.072 L 5.072 0 Z"/>
+    <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+      <title>RAG - Roblox Agent Gateway</title>
+      <defs>
+        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26282f"/><stop offset="1" stop-color="#121215"/></linearGradient>
+        <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${light}"/><stop offset="1" stop-color="${base}"/></linearGradient>
+      </defs>
+      <rect width="128" height="128" rx="22" fill="url(#tile)"/>
+      <rect x=".75" y=".75" width="126.5" height="126.5" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
+      <g fill="url(#mark)" transform="translate(64 64) rotate(15)">
+        <path d="M-32.5 -32.5 H32.5 V-9.25 H-9.25 V1.75 H-32.5 Z"/>
+        <path d="M32.5 32.5 H-32.5 V9.25 H9.25 V-1.75 H32.5 Z"/>
+      </g>
     </svg>
   `);
 }
@@ -31,6 +41,8 @@ for (const [name, color] of Object.entries(COLORS)) {
   await sharp(source).resize(64, 64).png().toFile(path.join(OUTPUT, `status-${name}.png`));
   if (name === "good") {
     await fs.writeFile(path.join(OUTPUT, "icon.svg"), source);
+    // The dashboard header and favicon load the same mark.
+    await fs.writeFile(path.join(ROOT, "public", "app-icon.svg"), source);
     await sharp(source).resize(256, 256).png().toFile(path.join(OUTPUT, "icon.png"));
   }
 }
@@ -44,4 +56,8 @@ for (const size of icoSizes) {
 }
 await fs.writeFile(path.join(OUTPUT, "icon.ico"), await pngToIco(icoPngs));
 
-console.log(`Generated Studio MCP Gateway icons in ${OUTPUT}`);
+// The macOS app icon (electron-builder makes the .icns from it). The SVG is
+// drawn at 256px, so it is rendered at 4x density rather than scaled up.
+await sharp(Buffer.from(gatewaySvg(COLORS.good)), { density: 288 }).resize(1024, 1024).png().toFile(path.join(OUTPUT, "icon-1024.png"));
+
+console.log(`Generated RAG icons in ${OUTPUT}`);

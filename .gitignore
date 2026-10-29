@@ -4,6 +4,36 @@ cache/
 *.log
 
 
-# Packaged Electron builds
+# Packaged Electron builds, and the bundled rojo.exe + Studio plugin
+# (npm run prepare:rojo copies them from the rojo-multiplex repo)
+bin/
 dist/
 release/
+
+# Runtime state - never commit. accounts.json holds Open Cloud keys and
+# session cookies; the rest is queue history, staged media and relay payloads.
+accounts.json
+ledger.json
+requests.json
+launches.json
+launches.json.tmp
+snapshots/
+transfers/
+desktop.log
+
+# The doorway copy and its token (written by the desktop app in dev runs)
+doorway/
+
+# More runtime state from dev runs (the data folder is the repo root then)
+devices.json
+rojo-projects.json
+rojo-bin/
+recordings/
+updates/
+client-home/
+client/client.json
+history.jsonl
+
+# Scratch
+mockups/
+.playwright-mcp/

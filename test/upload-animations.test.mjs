@@ -112,7 +112,7 @@ test("upload_animations runs CreateAssetAsync in the target Studio for every pat
     assert.equal(single.creatorType, "User");
     assert.equal(single.creatorId, null);
     assert.equal(single.uploaded, 1);
-    assert.deepEqual(single.items[0], { asset: "game.Workspace.Rig.AnimSaves.Walk", name: "Walk", ok: true, id: 9000000, reference: "rbxassetid://9000000", description: "Uploaded via Studio MCP Gateway" });
+    assert.deepEqual(single.items[0], { asset: "game.Workspace.Rig.AnimSaves.Walk", name: "Walk", ok: true, id: 9000000, reference: "rbxassetid://9000000", description: "Uploaded via Roblox Agent Gateway" });
     assert.match(single.note, /AnimationId/);
 
     // Custom description and a group owner.

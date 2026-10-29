@@ -1,0 +1,104 @@
+# Every push to main that changes the app builds a release: the Windows and
+# macOS apps as zips plus latest.json (versions, sizes, SHA-256). The hub
+# fetches it with gh and passes it on to the apps on devices, which update
+# themselves (lib/updates.js, electron/updater.cjs). The version is
+# major.minor from package.json and this workflow's run number.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "test/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: echo "version=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build-windows:
+    needs: [version, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The bundled Rojo is only for the hub PC (npm run prepare:rojo); apps
+      # on devices do not serve projects.
+      - run: New-Item -ItemType Directory -Force bin\rojo | Out-Null
+      - run: npx electron-builder --win dir --x64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}"
+      - run: Compress-Archive -Path "dist\win-unpacked\*" -DestinationPath "RAG-${{ needs.version.outputs.version }}-win32-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win32-x64
+          path: RAG-*-win32-x64.zip
+          retention-days: 3
+
+  build-mac:
+    needs: [version, test]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx electron-builder --mac dir --arm64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}"
+      # Not signed with a Developer ID: an ad-hoc signature keeps the bundle
+      # valid on Apple silicon.
+      - run: codesign --force --deep --sign - "dist/mac-arm64/Roblox Agent Gateway.app"
+      - run: ditto -c -k --keepParent "dist/mac-arm64/Roblox Agent Gateway.app" "RAG-${{ needs.version.outputs.version }}-darwin-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-arm64
+          path: RAG-*-darwin-arm64.zip
+          retention-days: 3
+
+  release:
+    needs: [version, build-windows, build-mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - run: node scripts/release-manifest.mjs release "${{ needs.version.outputs.version }}" "${{ github.sha }}"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git log -1 --format=%s > notes.txt
+          gh release create "v${{ needs.version.outputs.version }}" release/* \
+            --title "RAG ${{ needs.version.outputs.version }}" \
+            --notes-file notes.txt \
+            --target "${{ github.sha }}"

@@ -20,7 +20,7 @@ button.approve:hover { background: var(--good); }
 .account-switch .name { font-size: .87rem; font-weight: 650; line-height: 1.25; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-switch > div { min-width: 0; }
 .menu {
-  position: fixed; top: 120px; right: 34px; min-width: 300px; z-index: 60;
+  position: fixed; top: 96px; right: 40px; min-width: 300px; z-index: 60;
   background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px;
   box-shadow: 0 22px 70px rgba(0,0,0,.6); overflow: hidden; padding: 6px;
 }
@@ -205,7 +205,7 @@ table.batch td.bad { color: #ffb3b2; }
 .setting select:disabled, .setting input[type="number"]:disabled { opacity: .6; }
 .setting input[type="number"] { width: 110px; font: inherit; font-size: .86rem; color: var(--ink); background: var(--surface-2); border: 1px solid var(--hairline); border-radius: 8px; padding: 7px 10px; }
 .set-group { margin-bottom: 18px; }
-.set-group > h3 { margin: 0 0 2px; font-size: .68rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.set-group > h3 { margin: 14px 0 4px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); }
 .setting.sub { padding-left: 20px; border-left: 2px solid var(--hairline-2); margin-left: 2px; }
 .setting.off { opacity: .4; }
 .card.plain { padding: 4px 18px 18px; }

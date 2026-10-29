@@ -1,6 +1,15 @@
 
-    <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="-1 -1 26 26">
-      <title>Roblox Studio</title>
-      <path fill="#16a34a" d="M 13.936 15.356 L 1.826 12.112 L 0 18.93 L 18.928 24 L 21.608 14.01 L 14.79 12.18 L 13.936 15.356 Z M 5.072 0 L 2.394 9.992 L 9.21 11.822 L 10.064 8.644 L 22.174 11.89 L 24 5.072 L 5.072 0 Z"/>
+    <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+      <title>RAG - Roblox Agent Gateway</title>
+      <defs>
+        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26282f"/><stop offset="1" stop-color="#121215"/></linearGradient>
+        <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dffb0"/><stop offset="1" stop-color="#18a84f"/></linearGradient>
+      </defs>
+      <rect width="128" height="128" rx="22" fill="url(#tile)"/>
+      <rect x=".75" y=".75" width="126.5" height="126.5" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
+      <g fill="url(#mark)" transform="translate(64 64) rotate(15)">
+        <path d="M-32.5 -32.5 H32.5 V-9.25 H-9.25 V1.75 H-32.5 Z"/>
+        <path d="M32.5 32.5 H-32.5 V9.25 H9.25 V-1.75 H32.5 Z"/>
+      </g>
     </svg>
   

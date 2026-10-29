@@ -1,9 +1,65 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, session, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { createUpdater } = require("./updater.cjs");
 
 const hiddenAtLaunch = process.argv.includes("--hidden");
+// Lifecycle flags, sent to the running instance by launching the exe again:
+//   --restart  drain, exit, start again; the doorway holds requests meanwhile
+//   --stop     drain and exit, leaving the doorway up (used by `npm run update`)
+//   --quit     drain and exit, and close the doorway too
+const LIFECYCLE = ["--restart", "--stop", "--quit"];
+const lifecycleFlag = (argv) => LIFECYCLE.find((flag) => argv.includes(flag)) || null;
+
+// The app was called Studio MCP Gateway until 2026-10-29 and kept its state in
+// %APPDATA%\studio-mcp-gateway. The first packaged run under the new name
+// moves that state into its own data folder. This runs before Chromium and the
+// single-instance lock write anything there, and only while nothing else holds
+// the old folder (npm run update and --quit stop the doorway and Rojo first).
+function migrateLegacyDataRoot() {
+  if (!app.isPackaged) return;
+  const legacy = path.join(app.getPath("appData"), "studio-mcp-gateway");
+  const current = app.getPath("userData");
+  if (!fs.existsSync(path.join(legacy, "config.json")) || fs.existsSync(path.join(current, "config.json"))) return;
+  const notes = [];
+  try {
+    fs.mkdirSync(current, { recursive: true });
+    for (const name of fs.readdirSync(legacy)) {
+      const from = path.join(legacy, name);
+      const to = path.join(current, name);
+      if (fs.existsSync(to)) { notes.push(`kept the existing ${name}`); continue; }
+      try { fs.renameSync(from, to); } catch (error) { notes.push(`could not move ${name}: ${error.message}`); }
+    }
+    try { fs.rmdirSync(legacy); } catch { notes.push(`left ${legacy} (not empty)`); }
+  } catch (error) {
+    notes.push(`migration failed: ${error.message}`);
+  }
+  const line = `[${new Date().toISOString()}] moved the data folder from ${legacy} to ${current}${notes.length ? `; ${notes.join("; ")}` : ""}\n`;
+  try { fs.appendFileSync(path.join(current, "desktop.log"), line); } catch {}
+}
+migrateLegacyDataRoot();
+
+// Device mode: on every machine but the hub PC the app is a window onto the
+// hub. It shows the hub's dashboard (tools, machines, approvals) and keeps
+// this machine's RAG client connected to the hub. `npm run install:device`
+// on the hub PC writes device.json ({ hubUrl, device, token, routes }) into
+// the data folder; without it the app is the hub.
+function readDeviceConfig() {
+  const file = process.env.RAG_DEVICE_CONFIG || path.join(app.getPath("userData"), "device.json");
+  try {
+    const config = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (config.hubUrl && config.device && config.token) return { ...config, hubOrigin: new URL(config.hubUrl).origin };
+  } catch {}
+  return null;
+}
+const device = readDeviceConfig();
+let deviceClient = null;
+let deviceUpdater = null;
+let deviceState = { state: "starting" };
+
 const hasLock = app.requestSingleInstanceLock();
 
 let mainWindow = null;
@@ -15,12 +71,24 @@ let startingGateway = null;
 let isQuitting = false;
 let shutdownComplete = false;
 let dataRoot = null;
+// gatewayOrigin is where this process talks to its own gateway; windowOrigin
+// is the public address (the doorway's, when there is one) the window loads.
 let gatewayOrigin = null;
+let windowOrigin = null;
+let doorway = null; // ports and options; doorway.active once it fronts the gateway
+let pendingCount = 0;
+const dashboardUrl = () => `${windowOrigin}/`;
 
 if (!hasLock) {
   app.quit();
 } else {
-  app.on("second-instance", () => showWindow());
+  app.on("second-instance", (_event, argv) => {
+    const flag = lifecycleFlag(argv);
+    if (flag === "--restart") void quitApp("restart");
+    else if (flag === "--stop") void quitApp("stop");
+    else if (flag === "--quit") void quitApp("quit");
+    else showWindow();
+  });
 }
 
 function appendDesktopLog(message) {
@@ -41,7 +109,129 @@ function prepareDataRoot() {
 
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
   const port = Number(config.port) || 4747;
-  gatewayOrigin = `http://127.0.0.1:${port}`;
+  const relayPort = Number(config.transfer?.port) || port + 3;
+  const options = config.doorway || {};
+  doorway = {
+    enabled: options.enabled !== false,
+    active: false,
+    port,
+    relayPort,
+    gatewayPort: Number(options.gatewayPort) || port + 1,
+    relayUpstreamPort: Number(options.relayPort) || relayPort + 1,
+    holdMs: (Number(options.holdSeconds) || 120) * 1000,
+  };
+  gatewayOrigin = windowOrigin = `http://127.0.0.1:${port}`;
+}
+
+// ---------------------------------------------------------------- doorway
+//
+// The doorway (lib/doorway.mjs) owns the public ports and outlives this
+// process, so restarting or updating the app never refuses an agent. It runs
+// on plain `node` from a copy in the data folder: Windows will not let an
+// update replace a running exe, so it must not run from the package.
+
+const DOORWAY_ENV = ["ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ATTACH_CONSOLE", "NODE_OPTIONS", "STUDIO_GATEWAY_DATA_DIR", "STUDIO_GATEWAY_EMBEDDED", "STUDIO_GATEWAY_LISTEN_PORT", "STUDIO_GATEWAY_RELAY_LISTEN_PORT"];
+const doorwayDir = () => path.join(dataRoot, "doorway");
+const doorwayStatePath = () => path.join(doorwayDir(), "doorway.json");
+
+function findNode() {
+  const exe = process.platform === "win32" ? "node.exe" : "node";
+  const candidates = [];
+  if (process.env.STUDIO_GATEWAY_NODE) candidates.push(process.env.STUDIO_GATEWAY_NODE);
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) if (dir) candidates.push(path.join(dir, exe));
+  if (process.platform === "win32") candidates.push(path.join(process.env.ProgramFiles || "C:\\Program Files", "nodejs", "node.exe"));
+  else candidates.push("/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node");
+  return candidates.find((file) => { try { return fs.statSync(file).isFile(); } catch { return false; } }) || null;
+}
+
+async function fetchJson(url, options = {}, timeoutMs = 1500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const doorwayHealth = async () => {
+  const health = await fetchJson(`http://127.0.0.1:${doorway.port}/__doorway`);
+  return health?.doorway ? health : null;
+};
+
+async function until(check, timeoutMs, stepMs = 200) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await check();
+    if (value) return value;
+    await wait(stepMs);
+  }
+  return null;
+}
+
+async function stopDoorway() {
+  let token = null;
+  try { token = JSON.parse(fs.readFileSync(doorwayStatePath(), "utf8")).token; } catch {}
+  if (!token) return false;
+  await fetchJson(`http://127.0.0.1:${doorway.port}/__doorway/stop`, { method: "POST", headers: { "x-doorway-token": token } });
+  return Boolean(await until(async () => !(await doorwayHealth()), 15000));
+}
+
+// Returns true when a doorway this version is serving the public ports.
+async function ensureDoorway() {
+  if (!doorway.enabled) return false;
+  let source;
+  try { source = fs.readFileSync(path.join(app.getAppPath(), "lib", "doorway.mjs")); }
+  catch (error) { appendDesktopLog(`Doorway source missing (${error.message}); running without it.`); return false; }
+  const version = crypto.createHash("sha256").update(source).digest("hex").slice(0, 12);
+  const routes = [
+    { name: "gateway", listenPort: doorway.port, upstreamPort: doorway.gatewayPort, gated: true },
+    { name: "relay", listenPort: doorway.relayPort, upstreamPort: doorway.relayUpstreamPort },
+  ];
+  const shape = (list) => JSON.stringify(list.map(({ name, listenPort, upstreamPort }) => ({ name, listenPort, upstreamPort })));
+
+  const running = await doorwayHealth();
+  if (running) {
+    if (running.version === version && shape(running.routes) === shape(routes)) return true;
+    appendDesktopLog(`Replacing doorway ${running.version} (pid ${running.pid}) with ${version}.`);
+    if (!(await stopDoorway())) { appendDesktopLog("The old doorway would not stop; running without one."); return false; }
+  } else if (await fetchJson(`http://127.0.0.1:${doorway.port}/api/status`)) {
+    // A gateway from before the doorway (or `npm run server`) owns the port.
+    appendDesktopLog(`Port ${doorway.port} is held by a gateway without a doorway; using it directly.`);
+    return false;
+  }
+
+  const node = findNode();
+  if (!node) { appendDesktopLog("Node.js was not found, so there is no doorway: restarts will refuse agents briefly. Install Node or set STUDIO_GATEWAY_NODE."); return false; }
+
+  fs.mkdirSync(doorwayDir(), { recursive: true });
+  const script = path.join(doorwayDir(), "doorway.mjs");
+  fs.writeFileSync(script, source);
+  fs.writeFileSync(doorwayStatePath(), JSON.stringify({ routes, token: crypto.randomBytes(24).toString("hex"), holdMs: doorway.holdMs }, null, 2));
+  const logDir = path.join(dataRoot, "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  const out = fs.openSync(path.join(logDir, "doorway.log"), "a");
+  const env = { ...process.env };
+  for (const key of DOORWAY_ENV) delete env[key];
+  try {
+    const child = spawn(node, [script, "--config", doorwayStatePath()], { cwd: doorwayDir(), detached: true, windowsHide: true, stdio: ["ignore", out, out], env });
+    child.on("error", (error) => appendDesktopLog(`Doorway failed to start: ${error.message}`));
+    child.unref();
+  } finally {
+    fs.closeSync(out);
+  }
+  const started = await until(doorwayHealth, 8000);
+  appendDesktopLog(started ? `Doorway ${version} started with ${node} (pid ${started.pid}).` : "Doorway did not start; see logs/doorway.log. Running without it.");
+  return Boolean(started);
+}
+
+function readConfig() {
+  try { return JSON.parse(fs.readFileSync(path.join(dataRoot, "config.json"), "utf8")); }
+  catch { return {}; }
 }
 
 async function request(pathname, options = {}) {
@@ -51,7 +241,7 @@ async function request(pathname, options = {}) {
     const response = await fetch(`${gatewayOrigin}${pathname}`, {
       ...options,
       signal: controller.signal,
-      headers: { "content-type": "application/json", ...(options.headers || {}) },
+      headers: { "content-type": "application/json", ...(device ? { authorization: `Bearer ${device.token}` } : {}), ...(options.headers || {}) },
     });
     if (!response.ok) throw new Error(`Gateway returned HTTP ${response.status}`);
     return await response.json();
@@ -81,6 +271,8 @@ async function waitForGateway(timeoutMs = 15000) {
 
 async function ensureGateway() {
   if (isQuitting) return null;
+  // A device never runs a gateway; the hub is somewhere else.
+  if (device) return await readStatus();
   const existing = await readStatus();
   if (existing) return existing;
   if (startingGateway) return startingGateway;
@@ -90,13 +282,40 @@ async function ensureGateway() {
     appendDesktopLog(`Starting embedded gateway from ${serverPath}`);
     process.env.STUDIO_GATEWAY_DATA_DIR = dataRoot;
     process.env.STUDIO_GATEWAY_EMBEDDED = "1";
+    if (doorway.active) {
+      process.env.STUDIO_GATEWAY_LISTEN_PORT = String(doorway.gatewayPort);
+      process.env.STUDIO_GATEWAY_RELAY_LISTEN_PORT = String(doorway.relayUpstreamPort);
+    }
     gatewayModule = await import(pathToFileURL(serverPath).href);
+    gatewayModule.events?.on("request", announce);
+    gatewayModule.events?.on("changed", () => void refreshTray());
     ownsGateway = true;
     return await waitForGateway();
   })();
 
   try { return await startingGateway; }
   finally { startingGateway = null; }
+}
+
+// A new approval request is the one thing worth interrupting for, so it
+// always announces itself: a notification, and the taskbar button flashing
+// until the window is looked at.
+function announce(pendingRequest) {
+  const notify = readConfig().assets?.notify || {};
+  if (Notification.isSupported()) {
+    const notification = new Notification({
+      title: "Approval needed",
+      body: `${pendingRequest.title}\n${pendingRequest.project?.name || pendingRequest.target || ""}`.trim(),
+      silent: notify.sound === false,
+      urgency: "critical",
+      icon: assetPath("icon.png"),
+    });
+    notification.on("click", showWindow);
+    notification.show();
+  }
+  if (notify.bringToFront) showWindow();
+  else if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+  void refreshTray();
 }
 
 function fallbackIcon(color) {
@@ -120,6 +339,7 @@ const icons = {
   warning: () => trayIcon("warning", "#fab219"),
   critical: () => trayIcon("critical", "#d03b3b"),
   off: () => trayIcon("off", "#898781"),
+  pending: () => trayIcon("pending", "#e13835"),
 };
 
 function loginSettings() {
@@ -137,10 +357,37 @@ function setOpenAtLogin(openAtLogin) {
   buildTrayMenu();
 }
 
+function deviceLine() {
+  const via = deviceState.route ? ` via ${deviceState.route === "tailscale" ? "Tailscale" : deviceState.route === "lan" ? "LAN" : deviceState.route}` : "";
+  if (deviceState.state === "connected") return `${device.device}: connected to the hub${via}`;
+  if (deviceState.state === "rejected") return `${device.device}: refused by the hub (${deviceState.reason})`;
+  if (deviceState.state === "connecting") return `${device.device}: connecting to the hub${via}…`;
+  return `${device.device}: not connected to the hub`;
+}
+
 function buildTrayMenu() {
   if (!tray) return;
+  if (device) {
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: pendingCount ? `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "No asset requests waiting", enabled: false },
+      { label: deviceLine(), enabled: false },
+      { type: "separator" },
+      { label: "Open Roblox Agent Gateway", click: showWindow },
+      { label: "Reload", click: () => { if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(dashboardUrl()); } },
+      { label: `Check for Updates (this is ${app.getVersion()})`, click: () => void deviceUpdater?.check() },
+      { type: "separator" },
+      { label: "Quit", click: () => void quitApp() },
+    ]));
+    return;
+  }
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "Open Studio MCP Gateway", click: showWindow },
+    { label: pendingCount ? `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "No asset requests waiting", enabled: false },
+    { type: "separator" },
+    { label: "Open Roblox Agent Gateway", click: showWindow },
+    {
+      label: doorway?.active ? "Restart Gateway (agents wait)" : "Restart Gateway",
+      click: () => void quitApp("restart"),
+    },
     {
       label: "Restart All Backends",
       click: async () => {
@@ -149,7 +396,11 @@ function buildTrayMenu() {
       },
     },
     { type: "separator" },
-    { label: "Launch at Login", type: "checkbox", checked: isOpenAtLogin(), click: (item) => setOpenAtLogin(item.checked) },
+    // A dev run would register node_modules\electron\dist\electron.exe, which
+    // Task Manager and Startup apps list as "Electron".
+    app.isPackaged
+      ? { label: "Launch at Login", type: "checkbox", checked: isOpenAtLogin(), click: (item) => setOpenAtLogin(item.checked) }
+      : { label: "Launch at Login (packaged app only)", enabled: false },
     { type: "separator" },
     { label: "Quit", click: () => void quitApp() },
   ]));
@@ -160,6 +411,7 @@ function showWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+  mainWindow.flashFrame(false);
 }
 
 function createWindow() {
@@ -168,8 +420,8 @@ function createWindow() {
     height: 820,
     minWidth: 940,
     minHeight: 620,
-    title: "Studio MCP Gateway",
-    backgroundColor: "#f4f3ef",
+    title: "Roblox Agent Gateway",
+    backgroundColor: "#18191e",
     autoHideMenuBar: true,
     show: false,
     icon: assetPath("icon.ico"),
@@ -185,15 +437,17 @@ function createWindow() {
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!url.startsWith(`${gatewayOrigin}/`)) event.preventDefault();
+    if (!url.startsWith(`${windowOrigin}/`)) event.preventDefault();
   });
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, _description, url, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3 || isQuitting || !url.startsWith(gatewayOrigin)) return;
+    if (!isMainFrame || errorCode === -3 || isQuitting || !url.startsWith(windowOrigin)) return;
+    // A device waits for the hub (it may be restarting or asleep).
     setTimeout(async () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (device) await useHubOrigin(await pickHubOrigin());
       await ensureGateway();
-      void mainWindow.loadURL(`${gatewayOrigin}/`);
-    }, 1000);
+      void mainWindow.loadURL(dashboardUrl());
+    }, device ? 5000 : 1000);
   });
   mainWindow.on("close", (event) => {
     if (isQuitting) return;
@@ -204,15 +458,20 @@ function createWindow() {
   mainWindow.once("ready-to-show", () => {
     if (!hiddenAtLaunch) showWindow();
   });
-  void mainWindow.loadURL(`${gatewayOrigin}/`);
+  void mainWindow.loadURL(dashboardUrl());
 }
 
 async function refreshTray() {
   if (!tray || isQuitting) return;
   let status = await readStatus();
+  if (!status && device) {
+    tray.setImage(icons.critical());
+    tray.setToolTip(`Roblox Agent Gateway - cannot reach the hub at ${device.hubOrigin}`.slice(0, 127));
+    return;
+  }
   if (!status) {
     tray.setImage(icons.off());
-    tray.setToolTip("Studio MCP Gateway - starting...");
+    tray.setToolTip("Roblox Agent Gateway - starting...");
     status = await ensureGateway();
     if (!status) return;
   }
@@ -229,12 +488,24 @@ async function refreshTray() {
         : icons.critical();
   tray.setImage(icon);
   const summary = status.backends.map((backend) => `${backend.name}: ${backend.state}`).join(", ");
-  tray.setToolTip(`Studio MCP Gateway${summary ? ` - ${summary}` : ""}`.slice(0, 127));
+  const previous = pendingCount;
+  pendingCount = status.assets?.pending || 0;
+  const waiting = pendingCount ? ` - ${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "";
+  tray.setToolTip(`Roblox Agent Gateway${summary ? ` - ${summary}` : ""}${waiting}`.slice(0, 127));
+  if (process.platform === "win32" && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setOverlayIcon(pendingCount ? icons.pending() : null, pendingCount ? `${pendingCount} waiting` : "");
+  }
+  if (process.platform === "darwin") app.dock?.setBadge(pendingCount ? String(pendingCount) : "");
+  // The hub announces new requests itself; a device learns of them here.
+  if (device && pendingCount > previous) {
+    announce({ title: `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting`, target: "Review it in Roblox Agent Gateway" });
+  }
+  if (previous !== pendingCount) buildTrayMenu();
 }
 
 function createTray() {
   tray = new Tray(icons.off());
-  tray.setToolTip("Studio MCP Gateway - starting...");
+  tray.setToolTip("Roblox Agent Gateway - starting...");
   tray.on("click", showWindow);
   tray.on("double-click", showWindow);
   buildTrayMenu();
@@ -242,27 +513,139 @@ function createTray() {
   trayTimer = setInterval(() => void refreshTray(), 5000);
 }
 
-async function stopOwnedGateway() {
+async function stopOwnedGateway(options) {
   if (!ownsGateway || !gatewayModule) return;
-  try { await gatewayModule.shutdown(false); }
+  try { await gatewayModule.shutdown(false, options); }
   catch (error) { appendDesktopLog(`Gateway shutdown failed: ${error.message}`); }
   ownsGateway = false;
 }
 
-async function quitApp() {
+// mode: "quit" closes everything, the doorway included. "restart" and "stop"
+// leave the doorway holding requests for the next process; "restart" also
+// starts that process.
+async function quitApp(mode = "quit") {
   if (isQuitting) return;
   isQuitting = true;
+  appendDesktopLog(`${mode} requested`);
   if (trayTimer) clearInterval(trayTimer);
-  await stopOwnedGateway();
+  deviceClient?.stop();
+  deviceUpdater?.stop();
+  if (tray) tray.setToolTip(`Roblox Agent Gateway - ${mode === "quit" ? "quitting" : "restarting"}, finishing calls in progress...`);
+  const keepDoorway = mode !== "quit" && doorway?.active;
+  // Behind a doorway that stays up, the relay port stays published too.
+  await stopOwnedGateway({ unpublish: !keepDoorway });
+  if (mode === "quit" && doorway?.active) {
+    if (!(await stopDoorway())) appendDesktopLog("The doorway did not confirm it stopped.");
+  }
+  if (mode === "restart") app.relaunch({ args: loginSettings().args });
   shutdownComplete = true;
   app.quit();
 }
 
+// The device's RAG client runs inside this process. Its saved state
+// (client.json) starts from device.json and keeps the routes the hub sends.
+async function startDeviceClient() {
+  const configDir = path.join(dataRoot, "client");
+  const clientPath = path.join(configDir, "client.json");
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(clientPath, "utf8")); } catch {}
+  if (saved.token !== device.token || saved.device !== device.device) {
+    const routes = (device.routes || []).map((route) => ({ ...route, pinned: true }));
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(clientPath, JSON.stringify({ device: device.device, token: device.token, routes }, null, 2), { mode: 0o600 });
+  }
+  const client = await import(pathToFileURL(path.join(app.getAppPath(), "client", "rag-client.mjs")).href);
+  deviceClient = client.startDevice({
+    configDir,
+    app: app.getVersion(),
+    logger: (line) => appendDesktopLog(`[client] ${line}`),
+    onState: (next) => {
+      const changed = next.state !== deviceState.state || next.route !== deviceState.route;
+      deviceState = next;
+      if (changed) buildTrayMenu();
+    },
+  });
+}
+
+// The hub's addresses, best first: those of the client's routes (the hub
+// lists the LAN before Tailscale), then device.json's.
+function hubOrigins() {
+  let routes = device.routes || [];
+  try { routes = JSON.parse(fs.readFileSync(path.join(dataRoot, "client", "client.json"), "utf8")).routes || routes; } catch {}
+  const origins = routes.map((route) => {
+    try { const url = new URL(route.url); return `${url.protocol === "wss:" ? "https:" : "http:"}//${url.host}`; } catch { return null; }
+  });
+  return [...new Set([...origins.filter(Boolean), device.hubOrigin])];
+}
+
+// The first of them that answers as this device's hub.
+async function pickHubOrigin() {
+  for (const origin of hubOrigins()) {
+    try {
+      const response = await fetch(`${origin}/api/devices`, { headers: { authorization: `Bearer ${device.token}` }, signal: AbortSignal.timeout(2500) });
+      if (response.ok) return origin;
+    } catch {}
+  }
+  return device.hubOrigin;
+}
+
+async function useHubOrigin(origin) {
+  if (origin === windowOrigin) return false;
+  appendDesktopLog(`Device mode: ${device.device} using the hub at ${origin}`);
+  gatewayOrigin = windowOrigin = origin;
+  return true;
+}
+
+async function startDevice() {
+  dataRoot = app.getPath("userData");
+  fs.mkdirSync(dataRoot, { recursive: true });
+  await useHubOrigin(await pickHubOrigin());
+  // Every request to one of the hub's addresses carries this device's token.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
+    if (hubOrigins().some((origin) => details.url.startsWith(`${origin}/`))) details.requestHeaders.Authorization = `Bearer ${device.token}`;
+    callback({ requestHeaders: details.requestHeaders });
+  });
+  createWindow();
+  createTray();
+  await startDeviceClient();
+  // Move the window to a better address (back on the LAN) while nobody is
+  // looking at it, so a reload never interrupts.
+  setInterval(async () => {
+    if (isQuitting || (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused())) return;
+    if (await useHubOrigin(await pickHubOrigin())) void mainWindow?.loadURL(dashboardUrl());
+  }, 2 * 60 * 1000);
+  // New releases come through the hub (electron/updater.cjs).
+  deviceUpdater = createUpdater({
+    app,
+    hubOrigin: () => gatewayOrigin,
+    token: device.token,
+    dataRoot,
+    log: (line) => appendDesktopLog(`[update] ${line}`),
+    quit: () => quitApp(),
+    onUpdate: ({ version }) => {
+      if (Notification.isSupported()) new Notification({ title: "Roblox Agent Gateway is updating", body: `Installing ${version}; it restarts by itself.`, icon: assetPath("icon.png") }).show();
+    },
+  });
+  deviceUpdater.start();
+}
+
+// macOS needs an application menu for copy and paste to work in the window.
+function applicationMenu() {
+  if (process.platform !== "darwin") return null;
+  return Menu.buildFromTemplate([{ role: "appMenu" }, { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" }]);
+}
+
 if (hasLock) {
   app.whenReady().then(async () => {
-    app.setAppUserModelId("com.studiomcp.gateway");
-    Menu.setApplicationMenu(null);
+    app.setAppUserModelId("com.robloxagentgateway.app");
+    Menu.setApplicationMenu(applicationMenu());
+    // Asked to stop an instance that is not running: there is nothing to do.
+    const flag = lifecycleFlag(process.argv);
+    if (flag === "--stop" || flag === "--quit") { shutdownComplete = true; app.quit(); return; }
+    if (device) { await startDevice(); return; }
     prepareDataRoot();
+    doorway.active = await ensureDoorway();
+    if (doorway.active) gatewayOrigin = `http://127.0.0.1:${doorway.gatewayPort}`;
     await ensureGateway();
     createWindow();
     createTray();

@@ -35,5 +35,6 @@
       "enabled": false
     }
   ],
-  "disabledTools": []
+  "disabledTools": [],
+  "assets": {}
 }

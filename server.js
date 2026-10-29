@@ -15,10 +15,14 @@ import { createAssetService } from "./lib/assets/service.js";
 import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
 import { createVideoRecorder } from "./lib/video-recorder.js";
-import { createPlaceHost } from "./lib/place-hosts.js";
+import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
 import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
 import { createTargetHealth } from "./lib/target-health.js";
 import { createCallHistory } from "./lib/call-history.js";
+import { createRojoProjects } from "./lib/rojo-projects.js";
+import { createRojoTools } from "./lib/rojo-tools.js";
+import { createDevices } from "./lib/devices.js";
+import { createUpdates } from "./lib/updates.js";
 import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -29,6 +33,7 @@ const DATA_ROOT = process.env.STUDIO_GATEWAY_DATA_DIR
   ? path.resolve(process.env.STUDIO_GATEWAY_DATA_DIR)
   : ROOT;
 const CONFIG_PATH = path.join(DATA_ROOT, "config.json");
+const APP_VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "0"; } catch { return "0"; } })();
 const CACHE_DIR = path.join(DATA_ROOT, "cache");
 const LOG_DIR = path.join(DATA_ROOT, "logs");
 const LOG_PATH = path.join(LOG_DIR, "gateway.log");
@@ -65,7 +70,8 @@ const INTENT_OPTIONAL_TOOLS = new Set([
   "list_roblox_studios", "get_studio_state", "get_console_output", "inspect_instance",
   "search_game_tree", "script_read", "script_search", "script_grep", "screen_capture",
   "list_plugin_guis", "capture_plugin_gui", "http_get", "search_asset", "skill",
-  "gateway_status", "asset_context", "asset_request_status", "wait_job_finished",
+  "gateway_status", "asset_context", "asset_request_status", "wait_job_finished", "rojo_projects",
+  "list_devices",
 ]);
 const INTENT_PROPERTY = {
   type: "string",
@@ -896,7 +902,7 @@ class Gateway {
     if (!paths.length) return json({ ok: false, error: "upload_animations requires instance_paths: a list of KeyframeSequence paths, e.g. [\"game.Workspace.Rig.AnimSaves.Walk\"]. The Animation Editor's Save creates them under <Rig>.AnimSaves." }, true);
     const target = this.parseTargetStudioId(studio);
     if (target.problem) return json({ ok: false, error: `upload_animations requires explicit stateless routing. ${target.problem}` }, true);
-    const description = String(args.description ?? "Uploaded via Studio MCP Gateway").trim();
+    const description = String(args.description ?? "Uploaded via Roblox Agent Gateway").trim();
     let groupId = null;
     if (args.group_id !== undefined && args.group_id !== null && String(args.group_id).trim() !== "") {
       if (!/^\d+$/.test(String(args.group_id).trim())) return json({ ok: false, error: `upload_animations: group_id must be a numeric Roblox group id, got '${args.group_id}'.` }, true);
@@ -1194,7 +1200,7 @@ class Gateway {
     rt.state = "connecting";
     rt.connecting = (async () => {
       try {
-        const client = new Client({ name: `studio-mcp-gateway-${rt.config.name}`, version: "1.1.0" });
+        const client = new Client({ name: `roblox-agent-gateway-${rt.config.name}`, version: "1.1.0" });
         const transport = new StdioClientTransport({
           command: rt.config.command,
           args: rt.config.args || [],
@@ -1858,7 +1864,7 @@ class Gateway {
       reason: "play_disabled",
       target_studio_id: fullId,
       setting: `start_stop_play ${everywhere ? "for every machine" : `for machine '${machine}'`} on the gateway dashboard's Tools page (config.json disabledTools entry '${entry}')`,
-      error: `Play is turned off for agents on '${fullId}': start_stop_play is disabled ${where} in Studio MCP Gateway, so no agent playtest can start there. This is final - do not queue, wait or retry. ${everywhere ? "Ask the user to turn start_stop_play back on in the gateway dashboard's Tools page." : `Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '${machine}' in the gateway dashboard's Tools page.`}`,
+      error: `Play is turned off for agents on '${fullId}': start_stop_play is disabled ${where} in Roblox Agent Gateway, so no agent playtest can start there. This is final - do not queue, wait or retry. ${everywhere ? "Ask the user to turn start_stop_play back on in the gateway dashboard's Tools page." : `Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '${machine}' in the gateway dashboard's Tools page.`}`,
     };
   }
 
@@ -1903,7 +1909,7 @@ class Gateway {
       const refusal = target.problem ? null : this.playRefusal(target.fullId);
       if (refusal) return { content: [{ type: "text", text: JSON.stringify(refusal) }], structuredContent: refusal, isError: true };
     }
-    if (this.config.disabledTools.includes(name)) return textResult(`Tool '${name}' is disabled in Studio MCP Gateway.`, true);
+    if (this.config.disabledTools.includes(name)) return textResult(`Tool '${name}' is disabled in Roblox Agent Gateway.`, true);
     try {
       if (name === "list_roblox_studios") return await this.toolListStudios();
       if (name === "copy_instance") return await this.toolCopyInstance(args);
@@ -1913,6 +1919,8 @@ class Gateway {
       if (this.playtests.toolNames.has(name)) return await this.playtests.handleTool(name, args || {});
       if (this.launcher.toolNames.has(name)) return await this.launcher.handleTool(name, args || {});
       if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
+      if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
+      if (this.devices?.toolNames.has(name)) return await this.devices.handleTool(name, args || {});
     } catch (e) {
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
     }
@@ -1921,7 +1929,7 @@ class Gateway {
     const rt = target.rt;
     if (!rt.tools.some((tool) => tool.name === name)) return textResult(`Tool '${name}' is not provided by machine '${target.machine}' (${this.label(rt)}). Choose a target_studio_id on a machine that provides it.`, true);
     if (this.config.disabledTools.includes(`${rt.config.name}:${name}`)) {
-      return textResult(`Tool '${name}' is disabled on machine '${rt.config.name}' (${this.label(rt)}) in Studio MCP Gateway. Choose a target on another machine or enable the tool in the gateway dashboard.`, true);
+      return textResult(`Tool '${name}' is disabled on machine '${rt.config.name}' (${this.label(rt)}) in Roblox Agent Gateway. Choose a target on another machine or enable the tool in the gateway dashboard.`, true);
     }
     const { target_studio_id: _ignored, ...rest } = args || {};
     // The playtest queue watches every mode change so the next agent's turn
@@ -1981,7 +1989,7 @@ class Gateway {
     const listTool = merged.get("list_roblox_studios");
     if (listTool) listTool.description = `List the open Roblox Studios on every connected machine: ${machines}. Pass an entry's target_studio_id (for example 'win:<id>') to every Studio-bound tool call. Each entry's agentPlay says whether agents may playtest there; on agentPlay: false, wait_for_playtest, start_stop_play and start_video_recording are refused, so pick a Studio with agentPlay: true before queueing - or leave target_studio_id out of wait_for_playtest and the gateway picks one. A Studio listed with autoPick: false is never picked for you; do not playtest there unless the user asked you to.`;
     const playTool = merged.get("start_stop_play");
-    if (playTool) playTool.description = `${playTool.description || ""} Studio MCP Gateway: queue with wait_for_playtest before starting. Starting is refused at once (status 'refused', reason 'play_disabled') on a Studio listed with agentPlay: false.`.trim();
+    if (playTool) playTool.description = `${playTool.description || ""} Roblox Agent Gateway: queue with wait_for_playtest before starting. Starting is refused at once (status 'refused', reason 'play_disabled') on a Studio listed with agentPlay: false.`.trim();
     for (const [name, tool] of merged) {
       if (name === "list_roblox_studios") continue;
       const schema = tool.inputSchema && typeof tool.inputSchema === "object"
@@ -2016,7 +2024,7 @@ class Gateway {
   // Tools implemented by the gateway itself (not forwarded to any Studio).
   gatewayTools() {
     return [
-      { name: "gateway_status", description: "Studio MCP Gateway diagnostics: machine connection states, last errors, in-flight calls, and pending Studio-to-Studio transfers.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+      { name: "gateway_status", description: "Roblox Agent Gateway diagnostics: machine connection states, last errors, in-flight calls, and pending Studio-to-Studio transfers.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
       { name: "gateway_restart", description: "Restart a machine's MCP backend process by name (names via gateway_status). Use when a machine shows as down or misbehaves.", inputSchema: { type: "object", properties: { backend: { type: "string", description: "Machine/backend name, e.g. 'win' or 'mac'" } }, required: ["backend"], additionalProperties: false } },
       {
         name: "copy_instance",
@@ -2058,7 +2066,7 @@ class Gateway {
           properties: {
             target_studio_id: { type: "string", description: "The Studio holding the KeyframeSequences, machine-prefixed, from list_roblox_studios (e.g. 'win:<id>')." },
             instance_paths: { type: "array", items: { type: "string" }, description: "Full DataModel paths of the KeyframeSequences to upload, e.g. [\"game.Workspace.Rig.AnimSaves.Walk\", \"game.Workspace.Rig.AnimSaves.Run\"]. Each becomes its own Animation asset." },
-            description: { type: "string", description: "Asset description for every entry. Defaults to 'Uploaded via Studio MCP Gateway'." },
+            description: { type: "string", description: "Asset description for every entry. Defaults to 'Uploaded via Roblox Agent Gateway'." },
             group_id: { type: "string", description: "Roblox group id that should own the animations. Omit to upload under the logged-in user." },
           },
           required: ["target_studio_id", "instance_paths"],
@@ -2069,11 +2077,13 @@ class Gateway {
       ...this.launcher.TOOLS,
       ...this.recorder.TOOLS,
       ...(this.assets ? this.assets.TOOLS : []),
+      ...(this.rojoTools ? this.rojoTools.TOOLS : []),
+      ...(this.devices ? this.devices.TOOLS : []),
     ];
   }
 
   instructions() {
-    return `Studio MCP Gateway bridges Roblox Studio on multiple machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. Call list_roblox_studios, pick the Studio for your task, and pass its target_studio_id (machine-prefixed, e.g. 'win:<id>') on every Studio-bound tool call; nothing is remembered between calls. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. INTENT: every tool takes an 'intent' - one short sentence on why you are making that call (what you want to change or find out). The user reads it beside the call in the gateway's History tab to follow what you did and why, so make it specific; it is required on every call that changes something. A Studio listed with state 'unresponsive' is connected but not answering (loading, a modal dialog, or a busy main thread): calls to it fail fast until it answers again, and it rejoins by itself - pick another Studio or ask the user to check that window; do not restart its machine for it. OPENING PLACES: if the place you need is not in list_roblox_studios, call open_place (machine + place_id or file) - never open Studio any other way. It never opens a place twice. If it answers open_without_mcp, the window is open but not connected (MCP is off in it, or it is stuck on a dialog) and only the user can fix it: stop, ask them, and do not call open_place for that place again. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. PLAYTESTS: other agents may share a Studio, and it runs one playtest at a time. Before start_stop_play { is_start: true }, call wait_for_playtest on that Studio: it queues you and returns status 'granted' once it is your turn and the Studio is free. Stop play as soon as you are done so the next agent gets its turn. You may leave target_studio_id out of wait_for_playtest (pass place_id or universe_id for the game you are testing): the gateway then picks an answering Studio that allows agent Play and holds that place, with the shortest wait, and every answer names it in target_studio_id - use exactly that id for start_stop_play, execute_luau, recording and every other call in the playtest, and keep polling with just your ticket (the gateway moves you if that Studio closes or loses Play, so take the id from the latest answer). Studios listed with autoPick: false (the user's own) are never picked; do not playtest there unless the user asked you to. A Studio listed with agentPlay: false has Play turned off for agents (start_stop_play disabled for its machine on the gateway's Tools page): wait_for_playtest, start_stop_play and start_video_recording answer status 'refused', reason 'play_disabled' there at once - that is final, so pick a Studio with agentPlay: true and never wait or retry on it. VIDEO: to record a playtest, call start_video_recording once play is running and keep driving it; stop_video_recording returns the MP4's path on the gateway machine. It records the 3D world at 30 fps but no UI - use screen_capture for UI. ASSETS: the gateway is the only upload path to Roblox on this machine. To publish KeyframeSequences (Animation Editor saves under <Rig>.AnimSaves) as Animation assets, use upload_animations (target_studio_id + instance_paths); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetids - do not hand-roll CreateAssetAsync in execute_luau. Every other tool that creates something permanent - upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, update_game_passes, upload_products, update_products, upload_badges, update_badges - is a BATCH, takes the target_studio_id of the open Studio the assets belong to (the gateway reads the place, universe and creator out of that Studio and uploads under that creator, group or user; an unpublished place is refused), and opens ONE approval request on the gateway's Assets tab where the user sees everything before it happens. Artwork - uploaded images and the icons on gamepasses, products and badges - is screened against the Roblox Community Standards while it waits; a request with no images at all is approved automatically. When the screening flags only some images, the gateway leaves those entries out and does the rest, so a completed request can be PARTLY UPLOADED: read every item's ok, and a flagged one carries error 'screening: <reason>' - do not resend it unchanged. The call blocks until decided; if it returns STILL PENDING, long-poll asset_request_status with the request_id - never create a duplicate request and never fall back to another upload path. Every result is structured: per-entry asset, name, id and error. Pass 'model' as your own official model name; the gateway writes the 'Uploaded in an automation by ...' attribution itself. Call asset_context first when the place, creator or credential state is uncertain.`;
+    return `Roblox Agent Gateway bridges Roblox Studio on multiple machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. Call list_roblox_studios, pick the Studio for your task, and pass its target_studio_id (machine-prefixed, e.g. 'win:<id>') on every Studio-bound tool call; nothing is remembered between calls. Diagnose problems with gateway_status and recover a dead machine with gateway_restart. INTENT: every tool takes an 'intent' - one short sentence on why you are making that call (what you want to change or find out). The user reads it beside the call in the gateway's History tab to follow what you did and why, so make it specific; it is required on every call that changes something. A Studio listed with state 'unresponsive' is connected but not answering (loading, a modal dialog, or a busy main thread): calls to it fail fast until it answers again, and it rejoins by itself - pick another Studio or ask the user to check that window; do not restart its machine for it. OPENING PLACES: if the place you need is not in list_roblox_studios, call open_place (machine + place_id or file) - never open Studio any other way. It never opens a place twice. If it answers open_without_mcp, the window is open but not connected (MCP is off in it, or it is stuck on a dialog) and only the user can fix it: stop, ask them, and do not call open_place for that place again. To move instances from one open Studio into another (any machines), use the gateway tools copy_instance (on the source) then paste_instance (on the destination); they relay SerializationService output through the gateway so the serialized bytes never enter your context, and both preflight HttpService/SerializationService on their Studio (check_only: true runs just that) - do NOT hand-roll SerializationService + HttpService scripts in execute_luau for this. PLAYTESTS: other agents may share a Studio, and it runs one playtest at a time. Before start_stop_play { is_start: true }, call wait_for_playtest on that Studio: it queues you and returns status 'granted' once it is your turn and the Studio is free. Stop play as soon as you are done so the next agent gets its turn. You may leave target_studio_id out of wait_for_playtest (pass place_id or universe_id for the game you are testing): the gateway then picks an answering Studio that allows agent Play and holds that place, with the shortest wait, and every answer names it in target_studio_id - use exactly that id for start_stop_play, execute_luau, recording and every other call in the playtest, and keep polling with just your ticket (the gateway moves you if that Studio closes or loses Play, so take the id from the latest answer). Studios listed with autoPick: false (the user's own) are never picked; do not playtest there unless the user asked you to. A Studio listed with agentPlay: false has Play turned off for agents (start_stop_play disabled for its machine on the gateway's Tools page): wait_for_playtest, start_stop_play and start_video_recording answer status 'refused', reason 'play_disabled' there at once - that is final, so pick a Studio with agentPlay: true and never wait or retry on it. VIDEO: to record a playtest, call start_video_recording once play is running and keep driving it; stop_video_recording returns the MP4's path on the gateway machine. It records the 3D world at 30 fps but no UI - use screen_capture for UI. ROJO: the gateway serves the user's Rojo projects on this PC (rojo_projects lists them; rojo_project adds, removes, starts, stops and restarts them). To sync a project into an open Studio on this PC, call rojo_connect with its target_studio_id and the project: the gateway starts the server if needed and accepts the initial sync itself, so never click through Rojo's prompt or hand-roll plugin calls in execute_luau. Disconnect (rojo_connect action 'disconnect') before connecting that Studio to another project. DEVICES: each machine also runs a small RAG client connected to the gateway; list_devices shows which are connected, over which route, and what they support. ASSETS: the gateway is the only upload path to Roblox on this machine. To publish KeyframeSequences (Animation Editor saves under <Rig>.AnimSaves) as Animation assets, use upload_animations (target_studio_id + instance_paths); it runs AssetService:CreateAssetAsync inside that Studio under the logged-in account (or a group_id) and returns the rbxassetids - do not hand-roll CreateAssetAsync in execute_luau. Every other tool that creates something permanent - upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, update_game_passes, upload_products, update_products, upload_badges, update_badges - is a BATCH, takes the target_studio_id of the open Studio the assets belong to (the gateway reads the place, universe and creator out of that Studio and uploads under that creator, group or user; an unpublished place is refused), and opens ONE approval request on the gateway's Assets tab where the user sees everything before it happens. Artwork - uploaded images and the icons on gamepasses, products and badges - is screened against the Roblox Community Standards while it waits; a request with no images at all is approved automatically. When the screening flags only some images, the gateway leaves those entries out and does the rest, so a completed request can be PARTLY UPLOADED: read every item's ok, and a flagged one carries error 'screening: <reason>' - do not resend it unchanged. The call blocks until decided; if it returns STILL PENDING, long-poll asset_request_status with the request_id - never create a duplicate request and never fall back to another upload path. Every result is structured: per-entry asset, name, id and error. Pass 'model' as your own official model name; the gateway writes the 'Uploaded in an automation by ...' attribution itself. Call asset_context first when the place, creator or credential state is uncertain.`;
   }
 
   status() {
@@ -2087,6 +2097,9 @@ class Gateway {
       playtests: this.playtests.summary(),
       launches: this.launcher.summary(),
       recordings: this.recorder.summary(),
+      rojo: this.rojo ? this.rojo.summary() : null,
+      devices: this.devices ? { ...this.devices.summary(), devices: this.devices.list() } : null,
+      updates: this.updates ? this.updates.summary() : null,
       // Studios that stopped answering, with what is known about them.
       studios: this.health.summary().map((entry) => {
         const machine = entry.targetStudioId.slice(0, entry.targetStudioId.indexOf(":"));
@@ -2135,6 +2148,91 @@ gateway.assets = createAssetService({
   importLegacy: process.env.STUDIO_GATEWAY_SKIP_IMPORT !== "1",
 });
 
+// Rojo projects (formerly the Rojo Multiplex app). The bundled rojo.exe is
+// the 7.7 build with the Windows symlink fix; RAG_ROJO overrides it (e.g.
+// "rojo" to use a Rokit/Aftman shim on PATH).
+function bundledFile(...parts) {
+  const candidates = [process.resourcesPath && path.join(process.resourcesPath, ...parts), path.join(ROOT, "bin", ...parts)].filter(Boolean);
+  return candidates.find((file) => fs.existsSync(file)) || null;
+}
+// The servers outlive the app and Windows locks a running exe, so they run a
+// copy kept in the data directory (named by its contents); running the
+// bundled file itself would stop the next build from replacing it.
+function runnableRojo(bundled) {
+  if (!bundled) return null;
+  try {
+    const bytes = fs.readFileSync(bundled);
+    const hash = crypto.createHash("sha1").update(bytes).digest("hex").slice(0, 12);
+    const dir = path.join(DATA_ROOT, "rojo-bin");
+    const copy = path.join(dir, `rojo-${hash}${path.extname(bundled)}`);
+    if (!fs.existsSync(copy)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(`${copy}.tmp`, bytes);
+      fs.renameSync(`${copy}.tmp`, copy);
+      if (process.platform !== "win32") fs.chmodSync(copy, 0o755);
+    }
+    // Older copies go once nothing runs them (a running one stays locked).
+    for (const name of fs.readdirSync(dir)) {
+      if (path.join(dir, name) !== copy) fs.rm(path.join(dir, name), { force: true }, () => {});
+    }
+    return copy;
+  } catch {
+    return bundled;
+  }
+}
+const ROJO_COMMAND = process.env.RAG_ROJO || process.env.ROJO_MULTIPLEX_ROJO || runnableRojo(bundledFile("rojo", process.platform === "win32" ? "rojo.exe" : "rojo")) || "rojo";
+gateway.rojo = createRojoProjects({
+  dataRoot: DATA_ROOT,
+  rojoCommand: ROJO_COMMAND,
+  pluginFile: bundledFile("rojo", "RojoMultiplex.rbxm"),
+  log: (entry) => gateway.log(entry),
+  config: gateway.config.rojo || {},
+});
+gateway.rojoTools = createRojoTools({ rojo: gateway.rojo, studio: gateway, log: (entry) => gateway.log(entry) });
+
+// Devices: the RAG client on this PC and the app on every other machine (see
+// docs/DEVICES.md), which also shows this dashboard on the device port.
+// Throwaway gateways (tests) get a random device port, no
+// Tailscale and no clients of their own unless asked.
+const TEST_GATEWAY = process.env.STUDIO_GATEWAY_SKIP_IMPORT === "1";
+const DEVICE_PORT = process.env.STUDIO_GATEWAY_DEVICE_PORT != null
+  ? Number(process.env.STUDIO_GATEWAY_DEVICE_PORT)
+  : TEST_GATEWAY ? 0 : Number(gateway.config.devices?.port) || 4760;
+const devicesTailscale = !TEST_GATEWAY && gateway.config.devices?.tailscale !== false && gateway.config.transfer.tailscale !== false;
+gateway.devices = createDevices({
+  dataRoot: DATA_ROOT,
+  clientFile: path.join(ROOT, "client", "rag-client.mjs"),
+  machines: () => [...gateway.backends.values()].map((rt) => {
+    const remote = gateway.backendIsRemote(rt);
+    return { name: rt.config.name, label: gateway.label(rt), remote, os: backendOs(rt.config, remote) };
+  }),
+  network: async () => {
+    if (!devicesTailscale) return { tailscaleHost: null };
+    const status = await tailscale(["status", "--json"]);
+    let host = null;
+    if (!status.error) { try { host = String(JSON.parse(status.stdout)?.Self?.DNSName || "").replace(/\.$/, "") || null; } catch {} }
+    return { tailscaleHost: host };
+  },
+  publish: async (port) => {
+    const result = await tailscale(["serve", "--bg", `--http=${port}`, `http://127.0.0.1:${port}`]);
+    return result.error ? `failed: ${(result.stderr || errorText(result.error)).trim()}` : "published";
+  },
+  unpublish: (port) => { try { execFileSync(tailscaleBinary(), ["serve", `--http=${port}`, "off"], { windowsHide: true, timeout: 10000, stdio: "ignore" }); } catch {} },
+  log: (entry) => gateway.log(entry),
+  config: gateway.config.devices || {},
+  port: DEVICE_PORT,
+  hub: { name: "RAG - Roblox Agent Gateway", version: APP_VERSION },
+  clientHome: TEST_GATEWAY ? path.join(DATA_ROOT, "client-home") : null,
+  autoStart: !TEST_GATEWAY || process.env.STUDIO_GATEWAY_DEVICES === "1",
+});
+// Releases for the apps on devices, fetched from GitHub with this PC's gh login.
+gateway.updates = createUpdates({
+  dataRoot: DATA_ROOT,
+  config: gateway.config.updates || {},
+  log: (entry) => gateway.log(entry),
+  enabled: !TEST_GATEWAY && gateway.config.updates?.enabled !== false,
+});
+
 // Behind the doorway (lib/doorway.mjs) the public ports belong to it, and the
 // gateway listens on the internal ones the desktop app hands it. config.port
 // and transfer.port stay the addresses agents and Studios are given.
@@ -2151,7 +2249,7 @@ const DRAINING_HEADER = "x-gateway-draining";
 function trackRequests(req, res, next) {
   if (draining && !req.path.startsWith("/transfer")) {
     res.set(DRAINING_HEADER, "1").set("connection", "close");
-    return res.status(503).json({ error: "Studio MCP Gateway is restarting; try again in a moment." });
+    return res.status(503).json({ error: "Roblox Agent Gateway is restarting; try again in a moment." });
   }
   inflight++;
   let counted = true;
@@ -2166,9 +2264,13 @@ app.use(trackRequests);
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "public")));
 app.use("/api/assets", gateway.assets.router);
+app.use("/api/rojo", gateway.rojo.router);
+app.use("/api/devices", gateway.devices.router);
+app.use("/api/updates", gateway.updates.router);
+gateway.devices.setHttpHandler(app);
 
 function makeMcpServer() {
-  const server = new Server({ name: "studio-mcp-gateway", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: gateway.instructions() });
+  const server = new Server({ name: "roblox-agent-gateway", version: "1.1.0" }, { capabilities: { tools: {} }, instructions: gateway.instructions() });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: gateway.tools() }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     // The intent is for the History page only; no tool or backend sees it.
@@ -2190,7 +2292,7 @@ function makeMcpServer() {
 
 async function handleToolCall(name, args) {
   if ((name === "gateway_status" || name === "gateway_restart") && gateway.config.disabledTools.includes(name)) {
-    return textResult(`Tool '${name}' is disabled in Studio MCP Gateway.`, true);
+    return textResult(`Tool '${name}' is disabled in Roblox Agent Gateway.`, true);
   }
   if (name === "gateway_status") {
     // Diagnostics only: places live in list_roblox_studios, the endpoint is
@@ -2260,7 +2362,7 @@ app.use("/transfer", transferRouter);
 const relayApp = express();
 relayApp.use(trackRequests);
 relayApp.use("/transfer", transferRouter);
-relayApp.use((_req, res) => res.status(404).json({ error: "studio-mcp-gateway transfer relay" }));
+relayApp.use((_req, res) => res.status(404).json({ error: "roblox-agent-gateway transfer relay" }));
 const relayServer = relayApp.listen(RELAY_LISTEN_PORT, "127.0.0.1", () => {
   gateway.log({ type: "transfer", message: `relay listening on 127.0.0.1:${RELAY_LISTEN_PORT}${RELAY_LISTEN_PORT !== gateway.config.transfer.port ? ` behind the doorway at ${gateway.transferLocalUrl()}` : ""}` });
   gateway.initTransferNetwork().catch((e) => gateway.log({ type: "transfer", message: `network init failed: ${errorText(e)}` }));
@@ -2275,7 +2377,7 @@ app.get("/api/tools", (_req, res) => {
   res.json({
     machines: [{
       name: "gateway",
-      label: "Studio MCP Gateway (built-in tools, not forwarded to a Studio)",
+      label: "Roblox Agent Gateway (built-in tools, not forwarded to a Studio)",
       state: "connected",
       tools: gateway.gatewayTools().map((t) => ({ name: t.name, enabled: !disabled.has(t.name) })),
     }, ...[...gateway.backends.values()].map((rt) => ({
@@ -2367,7 +2469,7 @@ app.delete("/api/backends/:name", async (req, res) => {
   await gateway.stop(rt, true); gateway.backends.delete(req.params.name); gateway.save(); res.json({ ok: true });
 });
 app.post("/api/quit", (_req, res) => {
-  if (EMBEDDED) return res.status(409).json({ error: "Quit the Studio MCP Gateway desktop app from its tray menu." });
+  if (EMBEDDED) return res.status(409).json({ error: "Quit the Roblox Agent Gateway desktop app from its tray menu." });
   res.json({ ok: true });
   setTimeout(shutdown, 100);
 });
@@ -2378,6 +2480,41 @@ const httpServer = app.listen(LISTEN_PORT, "127.0.0.1", () => {
 });
 export { gateway };
 export const assets = gateway.assets;
+
+// The Rojo Multiplex Studio plugin reads the project list from this port.
+// Until the old app lets go of it (or in tests), keep retrying quietly.
+// Throwaway gateways (tests) leave the real port alone unless given one.
+const ROJO_MANAGER_PORT = process.env.STUDIO_GATEWAY_ROJO_PORT != null
+  ? Number(process.env.STUDIO_GATEWAY_ROJO_PORT)
+  : process.env.STUDIO_GATEWAY_SKIP_IMPORT === "1" ? 0 : gateway.rojo.settings.managerPort;
+const rojoManagerApp = express();
+rojoManagerApp.use("/api", gateway.rojo.router);
+let rojoManagerServer = null;
+let rojoManagerRetry = null;
+let rojoManagerWarned = false;
+function listenRojoManager() {
+  if (draining || ROJO_MANAGER_PORT <= 0) return;
+  const server = rojoManagerApp.listen(ROJO_MANAGER_PORT, "127.0.0.1");
+  server.on("listening", () => {
+    rojoManagerServer = server;
+    gateway.log({ type: "rojo", message: `Rojo plugin API on http://127.0.0.1:${ROJO_MANAGER_PORT}` });
+  });
+  server.on("error", (e) => {
+    if (!rojoManagerWarned) gateway.log({ type: "rojo", level: "warn", message: `port ${ROJO_MANAGER_PORT} is busy (${e.code || e.message}); is the old Rojo Multiplex app still running? Retrying every 10s.` });
+    rojoManagerWarned = true;
+    rojoManagerRetry = setTimeout(listenRojoManager, 10_000);
+    rojoManagerRetry.unref?.();
+  });
+}
+if (process.env.STUDIO_GATEWAY_NO_ROJO !== "1") {
+  gateway.rojo.start().catch((e) => gateway.log({ type: "rojo", level: "error", message: `could not start Rojo projects: ${e.message}` }));
+  listenRojoManager();
+}
+
+gateway.updates.start();
+if (process.env.STUDIO_GATEWAY_NO_DEVICES !== "1") {
+  gateway.devices.start().catch((e) => gateway.log({ type: "devices", level: "error", message: `could not start devices: ${e.message}` }));
+}
 
 const DRAIN_MS = 90_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2413,6 +2550,12 @@ export function shutdown(exitProcess = !EMBEDDED, { drainMs = DRAIN_MS, unpublis
     gateway.launcher.shutdown();
     gateway.recorder.shutdown();
     gateway.health.shutdown();
+    clearTimeout(rojoManagerRetry);
+    rojoManagerServer?.close();
+    // A restart leaves the Rojo servers running for the next process to adopt.
+    await gateway.rojo.shutdown({ quit: unpublish });
+    await gateway.devices.shutdown({ quit: unpublish });
+    gateway.updates.shutdown();
     await Promise.all([...gateway.backends.values()].map((rt) => gateway.stop(rt, true)));
     if (exitProcess) process.exit(0);
   })();

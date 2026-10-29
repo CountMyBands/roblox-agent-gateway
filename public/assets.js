@@ -817,7 +817,14 @@ window.Assets = (() => {
     $("account-switch").onclick = (event) => {
       event.stopPropagation();
       const menu = $("account-menu");
-      if (menu.hidden) { renderMenu(); menu.hidden = false; } else menu.hidden = true;
+      if (menu.hidden) {
+        renderMenu();
+        // Opens under the switch, right edges aligned, wherever the page puts it.
+        const box = $("account-switch").getBoundingClientRect();
+        menu.style.top = `${Math.round(box.bottom + 8)}px`;
+        menu.style.right = `${Math.round(window.innerWidth - box.right)}px`;
+        menu.hidden = false;
+      } else menu.hidden = true;
     };
     document.addEventListener("click", (event) => {
       if (!event.target.closest("#account-menu, #account-switch")) $("account-menu").hidden = true;

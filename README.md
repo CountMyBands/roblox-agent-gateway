@@ -1,11 +1,13 @@
-# Studio MCP Gateway
+# RAG - Roblox Agent Gateway
 
-A persistent Windows desktop app that bridges Roblox Studio on multiple machines into one shared tool set, so MCP clients such as Codex, Claude Code, and T3 Code do not need restarting when a Studio connection drops.
+A persistent Windows desktop app that bridges Roblox Studio on multiple machines into one shared tool set, serves your Rojo projects so agents can sync them into Studio, and is the only path through which agents upload assets to Roblox: every upload, gamepass, product and badge is a batch request that waits for your approval on the app's Assets tab.
+
+Until 2026-10-29 it was called Studio MCP Gateway, and Rojo projects ran in a separate Rojo Multiplex app. The first start under the new name moves the data folder from `%APPDATA%\studio-mcp-gateway` to `%APPDATA%\roblox-agent-gateway`.
 
 - **MCP endpoint:** `http://127.0.0.1:4747/mcp` (Streamable HTTP)
-- **Routing:** stateless and explicit per Studio-bound tool call
-- **Desktop app:** the dashboard opens in its own Electron window instead of a browser tab
-- **Tray:** green means all machines connected, amber means partial, red means none, and gray means starting. Closing the window keeps the gateway running; click the tray icon to reopen it.
+- **Routing:** every Studio-bound tool call names its Studio with `target_studio_id` - including every asset upload
+- **Desktop app:** the dashboard opens in its own Electron window; asset requests raise a desktop notification and a taskbar badge
+- **Tray:** green means all machines connected, amber means partial, red means none, and gray means starting. The tooltip and menu show how many asset requests are waiting. Closing the window keeps the gateway running; click the tray icon to reopen it.
 
 ## How routing works
 
@@ -13,17 +15,122 @@ Each machine (backend) in `config.json` runs an MCP server as a supervised stdio
 
 Tools are unified rather than namespaced per machine:
 
-1. `list_roblox_studios` merges studios from every machine. Each result includes a machine-prefixed `target_studio_id`, such as `win:<id>` or `mac:<id>`.
-2. Every Studio-bound tool call must include that `target_studio_id`. The gateway never inherits a target from an earlier call or another agent.
-3. Newer stateless Studio proxies receive the selected `studio_id` on each request and can serve agents concurrently. Legacy proxies that still expose a mutable `set_active_studio` pointer remain serialized so agents cannot redirect one another.
+1. `list_roblox_studios` merges the open Studios from every machine. Each entry has a machine-prefixed `target_studio_id`, such as `win:<id>` or `mac:<id>`, plus `name`, `machine` and - once the gateway has read it - `place` (place id, universe id, name, creator type and creator id) or `placeProblem`.
+2. Every Studio-bound tool call includes that `target_studio_id`. The gateway strips it, fills in the proxy's own per-call `studio_id`, and forwards the call. Nothing is remembered between calls, so several agents can drive different Studios on the same machine at once.
 
-`set_active_studio` remains available for compatibility and validation, but its selection is not stored as a gateway route. A later tool call still requires `target_studio_id`.
+The gateway expects the current Roblox Studio MCP proxy, which takes `studio_id` on every call. Older builds that exposed a mutable `set_active_studio` pointer are not driven; the gateway logs a warning at connect time and hides that tool.
 
-This design gives Codex, Claude Code, and T3 Code independent routing without requiring MCP v2 client support. The public endpoint remains compatible with the MCP version implemented by current clients; only the gateway's application-level routing is stateless.
+Gateway meta-tools are `gateway_status` (diagnostics, including the place cache and pending approvals) and `gateway_restart` (recover a machine). Agents open places with `open_place`, which never opens a place twice (see [Opening places](#opening-places)), and are told never to launch Studio any other way.
 
-Gateway meta-tools are `gateway_status` (diagnostics) and `gateway_restart` (recover a machine). Opening or closing Studio windows is left to the user; agents are instructed to ask instead of launching Studio.
+Tools can be disabled per machine (`disabledTools` entries such as `"win:http_get"`). A disabled tool is refused for that target machine but remains available through other machines that provide it. Roblox's own URL-based `upload_image` (which uploads as whatever account Studio is logged into, with no approval) is disabled by default on first run in favour of the gateway's approved `upload_images`; re-enable it from the Tools page if you want it.
 
-Tools can be disabled per machine (`disabledTools` entries such as `"win:http_get"`). A disabled tool is refused for that target machine but remains available through other machines that provide it.
+## History and intent
+
+Every tool takes an `intent`: one short sentence from the agent on why it is making that call ("Start a playtest to check the sword swing plays on click"). It is required on every tool that changes something and optional on reads (`list_roblox_studios`, `get_studio_state`, `inspect_instance`, `script_read` and the like). The gateway takes it out before forwarding, so no backend or gateway tool ever sees it, and a call without one is still run.
+
+The dashboard's **History** page lists every call agents made through the gateway, newest first: what it did (`start_stop_play` reads as "Start playtest" or "Stop playtest"), the intent, the device it ran on (machine name and label, e.g. `Office Mac (SSH) (mac)`), the place open in that Studio (name and place id, or "unpublished"), the `target_studio_id`, how long it took and how it ended. Click a call for its arguments (long strings cut to 400 characters; a Luau script shown as text), its result or error, and its timing. Reads are hidden unless *Include reads* is ticked; the page also filters by device, errors and free text. Calls the gateway makes on its own (place probes, transfer chunks, playtest polling) are not agent calls and stay in the activity log instead.
+
+Finished calls are appended to `logs/history.jsonl`, and the newest 2000 are read back at startup. The file is rotated to `.old` past 5 MB. An optional `history` block in `config.json` overrides `limit` and `maxFileBytes`. `GET /api/history?limit=N` returns the same entries as JSON.
+
+## Which place a Studio has open
+
+For every open Studio the gateway reads `game.PlaceId`, `game.GameId` (the universe), `game.CreatorType` and `game.CreatorId` out of the DataModel and caches them per `target_studio_id`. The cache is refreshed in the background whenever the Studio list is read, dropped when a Studio closes, and never trusted for an upload past ten minutes without being read again.
+
+Nothing is cached unless it passed validation: the place id, universe id and creator id must all be positive integers and the creator type must be `User` or `Group`. An unpublished place (PlaceId 0) or a place reporting creator 0 is recorded as a problem, shown on the Studios page, and refused by every asset tool until the place is published and reopened. A garbage answer from a Studio is never data.
+
+## Studios that stop answering
+
+A Studio can accept its MCP connection and then never answer a call: it is still loading, a modal dialog is up, or its main thread is busy. One such window must not take its machine down with it, so the gateway handles it on its own:
+
+- **Short probes.** The place read in `list_roblox_studios` waits at most `probeTimeoutMs` (8 s) per Studio, all Studios in parallel. A Studio that does not answer is listed with `state: "unresponsive"`, `since`, `lastError` and its last good place marked `stale`. Every other entry has `state: "ok"`.
+- **Circuit breaker.** One timeout marks the Studio unresponsive and triggers an immediate re-check. A second timeout (or a single ordinary call that waited out the full `callTimeoutMs`, 90 s) quarantines it. While it is quarantined, calls to it fail fast with an explanation and are never sent. `get_studio_state` answers "connected but not responding" instead of timing out. A cheap background re-check (`get_studio_state`) runs with backoff from `quarantineMs` (15 s) to `maxQuarantineMs` (2 min). Any answer, from a re-check or from a call already in flight, lifts the quarantine at once. A timeout while another call to the same Studio is running counts as busy, not stuck, and is not held against it.
+- **Restarts are scoped.** A timeout never restarts a machine's backend by itself. The backend is restarted only when it stops answering an MCP ping (5 s), or when every Studio on the machine is quarantined (at most once per `allStuckRestartCooldownMs`, 10 min). Each restart is recorded with its reason as `lastRestart: { at, reason, triggeringCall }` per machine in `gateway_status`, alongside a `restarts` count.
+- **Naming without Luau.** When a Studio has no title and its place cannot be read, the gateway names it from the machine's Studio processes (the same `ps` / PowerShell reads `open_place` uses). The proxy's GUID appears in none of them, so processes belonging to Studios whose place is known are set aside by place id, file or window title. If exactly one process is left, the entry gets its `identity` (pid, window title, launch place or file, process uptime). If several are left, it gets them as `candidates`. The name says what is known, for example `Unresponsive Studio (pid 4242 up 15m, listed for 2m)`. It is never just the GUID.
+
+Unresponsive Studios are listed under `unresponsiveStudios` in `gateway_status` and flagged on the Studios page. The timings can be overridden with an optional `health` block in `config.json` (`probeTimeoutMs`, `callTimeoutMs`, `quarantineAfter`, `quarantineMs`, `maxQuarantineMs`, `allStuckRestartCooldownMs`, all in milliseconds except `quarantineAfter`).
+
+## Asset uploads
+
+Every tool that creates something permanent is a **batch** bound to one Studio. The gateway resolves the place, universe and creator from that Studio and creates everything under that creator - `groupId` when the place belongs to a group, `userId` otherwise - signed with the Open Cloud key of the account that is active on the Assets tab. A user-owned place can only be uploaded to by that same user's account; the gateway says so on the card and refuses to send anything otherwise.
+
+| Tool | What it does |
+|---|---|
+| `upload_images` | `.png .jpg .jpeg .bmp .tga`, ≤8000×8000; a list of `{file, name?, description?}` or a `folder` |
+| `upload_audios` | `.mp3 .ogg .wav .flac`, ≤7 min - the card plays every file |
+| `upload_videos` | `.mp4 .mov`, ≤5 min, ≤4096×2160 |
+| `upload_models` | `.fbx .gltf .glb .rbxm .rbxmx` |
+| `upload_meshes` | `.fbx .gltf .glb` uploaded as Models, then inserted into the target Studio under `parent` (default `game.Workspace`) with `InsertService:LoadAsset` |
+| `upload_game_passes` | from `.lua` definitions, optional icons, prices; rewrites each id in place |
+| `update_game_passes` | edit existing gamepasses: name, description, price, on-sale state, icon; read back afterwards |
+| `upload_products` | from `.lua` definitions, price required per entry, optional icons |
+| `update_products` | edit existing developer products: name, description, price, on-sale state, icon; read back afterwards |
+| `upload_badges` | quota-aware as a batch; blocked past the free quota unless `paid` is set |
+| `update_badges` | rename / re-describe existing badges |
+| `asset_request_status` | long-poll a pending request |
+| `asset_context` | resolve a Studio's place, creator, credential state and badge quota; read-only |
+
+Every tool takes `target_studio_id` and `model` (the agent's own model name; the gateway writes the `Uploaded in an automation by <model>` attribution itself, stripping any the caller wrote). Every result is structured (`structuredContent` plus the same JSON as text): `request_id`, `state`, `decided_by`, `place`, and `items[]` with `asset` (file, definition path, instance path or badge id), `name`, `ok`, `id` / `reference` and `error`. A batch with some failures is reported entry by entry, because the ones that worked are permanent.
+
+### How a request flows
+
+1. The agent calls a tool. The gateway validates the whole batch first - files, definitions, duplicate names, Roblox's hard limits - and refuses it before anything is queued if it cannot be honoured.
+2. A card appears on the Assets tab and a desktop notification fires. Media is copied into `snapshots/`; the preview, the screening and the upload all use that copy, so later changes to the source do not change the request.
+3. The MCP call blocks for the approval wait window (default 110 s). Approve runs the Open Cloud calls one entry at a time and returns the ids; Deny returns the reason. If the wait elapses first, the result says `STILL PENDING` and the agent long-polls `asset_request_status`.
+4. Undecided requests expire after the request lifetime (default 24 h).
+
+`upload_meshes` is `upload_models` plus the step that puts the result in the game. Open Cloud's `Mesh` asset type only accepts re-uploads from Asset Delivery, so a mesh file goes up as a `Model` and Roblox's importer turns it into MeshParts. The `parent` path is resolved in the Studio before anything is queued, and after each upload the gateway loads the new asset there, names it, selects it and records one undo step. Each entry reports `inserted: {ok, path, className, meshParts}`. A failed insert (Studio closed, in play mode, asset not loadable yet) comes back as `inserted.error` with the upload's id intact.
+
+Animations are different: `upload_animations` takes `instance_paths` of KeyframeSequences in the target Studio and runs `AssetService:CreateAssetAsync` inside that Studio, under the account logged into it (or `group_id`), with no approval step - exactly what a bulk-uploader plugin does. It returns the same per-entry shape.
+
+Requests carrying no image at all - audio, video, models, a gamepass or product with no icon, a badge rename - go straight through unless that rule ("Auto-approve anything without images") is switched off in the Assets settings. Only images are ever screened, so a request without one has nothing to wait for. With that rule off, the narrower one applies: requests with nothing to look at or play still pass, while audio and video wait because you can still play them. Any request carrying an image always needs the screening's verdict or your decision, whichever rules are on.
+
+### Screening
+
+Every request carrying an image is screened: `upload_images` batches, and the icons on `upload_game_passes`, `update_game_passes`, `upload_products`, `update_products` and `upload_badges`. While one waits, its images are checked against the Roblox Community Standards by Codex (`gpt-5.6-luna` at `max` reasoning by default, with a 10-minute limit per call and `gpt-reserve` as the fallback when the first model is out of usage; the model, effort and limit are all in the Assets settings). Only the artwork is sent: never the titles, descriptions or prices. A batch larger than one call can carry is screened in several calls and the verdicts merged, so every image is seen; each concern names the image it is about. An image in a format the model cannot be shown (`.tga`) is not screened and waits for you.
+
+| Verdict | What happens |
+|---|---|
+| `clear` | auto-approved only when every file in the request was a screened image; otherwise waits for you |
+| `caution` | waits for you - open the card and read the concerns |
+| `violation` | auto-denied |
+
+Both automatic rules are switchable in the Assets settings, as is the pass-through for requests without images. **Auto-approve when clear is the setting that lets artwork reach Roblox with no human in the loop.** With screening off, every request carrying an image waits for you. The prompt lives in `reference/screening-prompt.md` and the standards in `reference/community-standards.md`; both are re-read on every screening.
+
+### Accounts
+
+Credentials belong to a Roblox **user**: an Open Cloud key is issued by a user and a `.ROBLOSECURITY` cookie is that user's session. Which creator an asset lands under is a property of the place, read from the Studio, never typed. Exactly one account is active at a time; whichever is active when you click Approve is the account that signs the upload. Keys can be scoped per kind of asset. Pasting a cookie makes the gateway ask Roblox who it belongs to. Secrets never leave the process - the window only learns that one is set and how long it is.
+
+### Locking uploads
+
+**Lock uploads** in the Assets settings is a hard stop, checked inside the approval queue at the last moment before anything leaves the machine. Requests still arrive and are still screened; approving one records the decision and sends nothing. `--lock-uploads` on the command line forces it on for the whole run.
+
+### Bleeding transparent edges
+
+**Bleed transparent edges (chipng)** in the Assets settings is on by default. Every PNG headed for Roblox - uploaded images and the icons on gamepasses, products and badges - is run through [chipng](https://github.com/rbxxaxa/chipng)'s alpha bleeding (urraka's [alpha-bleeding](https://github.com/urraka/alpha-bleeding) algorithm) before the request is made: fully transparent pixels keep alpha 0 but take the average colour of their visible neighbours, so edges do not go dark when Roblox scales the image. It happens in-process with no extra dependency, and the bled copy is what gets previewed, screened, snapshotted and uploaded. PNGs with no transparent pixels to fix, 16-bit PNGs and non-PNG formats go up untouched; a PNG the codec cannot read (e.g. interlaced) is uploaded as-is with a warning on the card.
+
+### Migrating from the standalone Roblox Asset Gateway
+
+On first start with no `accounts.json` of its own, the gateway imports accounts, the upload ledger, the request history with its media snapshots, and the screening settings from the old app's data directory (`%APPDATA%\rbx-asset-gateway`, or a sibling `rbx-asset-gateway` checkout, whichever is newer). Requests that were still undecided there are marked expired; ask the agent to submit them again. After that the old app can be uninstalled and its `asset_gateway` entry removed from every MCP client config.
+
+## Rojo projects
+
+The Projects page serves one `rojo serve` per `.project.json`, each on a port it keeps (34900 upward), so every Studio window can sync a different project. It replaced the Rojo Multiplex desktop app and took over its projects and ports. The Rojo Multiplex Studio plugin still reads the project list from `http://localhost:34871/api/projects`, which the gateway now answers.
+
+- **The servers outlive the app.** They are started detached and their pids kept in `rojo-projects.json`, so a restart or `npm run update` adopts them and Studios stay synced. Quitting the app stops them. A started project is restarted (with backoff) if it crashes.
+- **Rojo itself** is the bundled 7.7.1 build from the [rojo-multiplex](https://github.com/CountMyBands/rojo-multiplex) fork, which also fixes syncing through Windows symlinks. It runs from a copy in the data folder (`rojo-bin\rojo-<hash>.exe`) because Windows locks a running exe and the build must be able to replace the bundled one. Set `RAG_ROJO` to use another Rojo, for example `rojo` for a Rokit/Aftman shim on PATH.
+- **Agent tools:** `rojo_projects` lists them; `rojo_project` adds, removes, starts, stops and restarts one; `rojo_connect` connects a Studio on this PC to a project, disconnects it, or reports its status. Connecting goes through the plugin's automation folder (`CoreGui.RojoMultiplex`, AutomationVersion 2) with `execute_luau`, and accepts the initial sync without the confirmation prompt.
+- **The plugin** ships with the app; **Install Studio plugin** copies it to `%LOCALAPPDATA%\Roblox\Plugins`. Studios load it when they start. `npm run prepare:rojo` refreshes `bin/rojo/` from the rojo-multiplex repo after rebuilding `rojo.exe` or the plugin there.
+- **Studios on other machines** cannot be connected yet: their plugin only reaches projects on their own machine.
+- Each project's output is in `logs\rojo\<id>.log` (the Logs action on the Projects page).
+
+## Devices
+
+This PC is the **hub**. Every other machine can run the same app in **device mode**: a window onto the hub's dashboard (tools, machines, projects, upload approvals), plus a small **RAG client** (`client/rag-client.mjs`) that keeps the machine connected so the gateway can grow its own tools there. The Devices page lists them like T3's environments: the route in use, app and client version, system info, and each route in priority order. The design and protocol are in [docs/DEVICES.md](docs/DEVICES.md).
+
+- **Install on a machine:** `npm run install:device -- <machine>` from the hub PC. It pairs the device and installs the app over the machine's SSH settings (a Mac builds the app itself; Windows gets `dist\win-unpacked`).
+- **Routes:** *local* (this PC's own client), *tailscale* (`ws://<hub>.ts.net:4760/devices`, published with `tailscale serve`), *lan* (off until **Allow LAN connections** is ticked) and *manual* URLs. The device port also serves the dashboard to paired devices; every request needs the device's token (the hub keeps only hashes, in `devices.json`). **Unpair** revokes a device.
+- **Agent tool:** `list_devices` (read-only). New device tools call `devices.call(name, method, params)` and add a handler to the client's `METHODS`.
+- Each device's log is in `logs\devices\<name>.log`. The device port is set with `devices.port` in `config.json`; `devices.tailscale: false` keeps it off the tailnet.
 
 ## Moving instances between Studios
 
@@ -36,21 +143,86 @@ Both tools first preflight their Studio: SerializationService present, HttpServi
 
 If HttpService is unusable in a Studio (some Studio builds run `execute_luau` without the Network capability, so even reading `HttpEnabled` throws), that side automatically switches to an **inline mode**: the bytes travel base64-encoded inside the `execute_luau` exchange, staged through a temporary non-archivable `__StudioGatewayTransfer_<key>` Folder in ServerStorage because nothing else persists between calls. It is slower (about 67 KB per call when copying, 150 KB per call when pasting) but the payload still never enters the agent's context. Every result reports `mode` and `check.modeReason`.
 
-## Uploading animations from a Studio
-
-`upload_animation` publishes `KeyframeSequence` instances (the Animation Editor saves them under `<Rig>.AnimSaves.<Name>`) as Animation assets by running `AssetService:CreateAssetAsync(sequence, Enum.AssetType.Animation, params)` inside the target Studio - exactly what a bulk-uploader plugin does, without a prompt. Pass `target_studio_id` plus `instance_path` (one sequence) or `instance_paths` (many); optional `name` (single upload only, default = the sequence's Name), `description` (default "Uploaded via Studio MCP Gateway") and `group_id` (owner becomes that group instead of the logged-in user). The result lists each sequence's `assetId` / `assetUrl` (`rbxassetid://...`, ready for `Animation.AnimationId`) or its error; a partial batch is reported with `ok: false` but is not an MCP error. Pointing at a container fails and lists the KeyframeSequences it holds. The upload runs under whichever Roblox account is logged into that Studio, and animation assets cannot be deleted afterwards (only archived), so agents are told to confirm bulk uploads first. Only animations are supported for now.
-
 Relay plumbing (all automatic; see `transfer` in `gateway_status`):
 
 - Routes `POST/GET/DELETE /transfer[...]` are served on the main port and on a dedicated relay listener (`transfer.port`, default main port + 3) that is published tailnet-only with `tailscale serve --http=<port>` so Studios on remote machines can reach it. Every request needs the per-install `X-Transfer-Token` (`transfer.token`, generated on first start), which the gateway injects into the Luau it runs.
 - A backend launched through `ssh` is treated as remote and uses `transfer.publicUrl` (auto-detected from `tailscale ip -4`); local backends use loopback. Override per backend with `transferUrl`, or set `transfer.tailscale: false` to skip publishing.
 - Payloads live in `transfers/<key>.rbxm` (+ `.json` metadata) under the data directory.
 
+## Playtest queue
+
+A Studio runs one playtest at a time, and several agents often share one. `wait_for_playtest` makes them take turns instead of stopping each other's sessions:
+
+1. `wait_for_playtest` (`target_studio_id`, optional `label`) puts a ticket in that Studio's FIFO queue and long-polls (default 100 s, `wait_seconds` 0-110). It returns `status: "waiting"` with the ticket, the agent's position, who is ahead and whose turn it is; the agent calls again with the same `ticket` to keep its place.
+2. Once the ticket is at the front **and** the Studio is settled in Edit mode, the call returns `status: "granted"`: it is that agent's turn.
+3. The agent starts and stops play with `start_stop_play` as usual. Its turn ends when the Studio is back in Edit mode, and the next ticket is granted.
+
+Nothing is enforced: `start_stop_play` is never refused and the gateway never stops a playtest itself. The queue only watches the Studio - Play coming up means the turn is in use, Edit coming back means it is over, however either happened (an agent, the user pressing Stop, a timed-out transition). A playtest started outside the queue is simply waited out, and waiting agents are told why. `release: true` with a ticket leaves the queue or gives up a turn.
+
+So that an agent that disappears cannot hold up the queue, a waiting ticket not polled for 60 s is dropped, and a granted turn that is not started within 2 minutes expires.
+
+The queue lives in memory, so restarting the gateway clears it; queues are listed under `playtests` in `gateway_status`. The timings can be overridden with an optional `playtest` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `waitingTtlMs`, `grantTtlMs`, all in milliseconds).
+
+## Recording playtest video
+
+`start_video_recording` (`target_studio_id`, optional `max_seconds` and `label`) records a running playtest with Roblox's own CaptureService, in the Studio's Client datamodel: 30 fps H.264 MP4 with game audio, at the viewport's size. It returns a `recording_id` at once and records in the background, so the agent keeps driving the playtest. `stop_video_recording` (`recording_id`, or the `target_studio_id`) returns the finished file's path on the gateway machine plus `duration_seconds`, `bytes`, `segments`, `stopped_by` and any `warnings`. The video never enters the agent's context.
+
+- **Playtests only, and no UI.** CaptureService only works in the Client datamodel, so a Studio in Edit mode is refused with a pointer to `wait_for_playtest`. Roblox does not draw GUIs into video captures (`StartVideoCaptureAsync` ignores `UICaptureMode`); `screen_capture` is the way to see UI.
+- **Longer than 30 s.** One capture stops itself at 30 s, so a recording is a chain of captures, each started from the previous one's callback (the gaps are a millisecond or two). Stop joins them with `ffmpeg -c copy`, without re-encoding. Without ffmpeg on the gateway machine, a one-capture recording still works and a longer one comes back as `segment_paths`, each a playable MP4.
+- **Getting the file.** Luau cannot read a capture's `FilePath` (it needs the RobloxScript capability), but each capture is a complete MP4 in Studio's `tmp-capture-storage` folder on that machine (`%LOCALAPPDATA%\Roblox` on Windows, `~/Library/Roblox` on the Mac). The gateway matches the file to its capture by the time it was last written and the MP4 signature (screenshots in the same folder are PNGs), and copies it - directly on this PC, over the backend's own SSH arguments elsewhere. It does this every `pollMs` while recording, because Studio deletes the file once nothing holds the capture, and always when play stops.
+- **Nothing lost at the end.** A recording stops itself after `max_seconds` (default 120, at most 600). `start_stop_play { is_start: false }` on a Studio being recorded finishes the recording before play stops. If play stops some other way (the user presses Stop), what was already copied is kept and `warnings` says the capture in progress was lost. A gateway restart finishes running recordings while draining; if the gateway dies instead, Studio stops capturing by itself shortly after the limit.
+
+Recordings are saved as `recordings/<recording_id>.mp4` in the data folder, with the result beside it as `.json`, so `stop_video_recording` still answers after a restart. They are deleted after `keepDays` (7; 0 keeps them). Running recordings are listed under `recordings` in `gateway_status`. An optional `recording` block in `config.json` overrides `defaultSeconds`, `maxSeconds`, `pollMs`, `keepDays` and `ffmpeg` (the executable to run).
+
+## Opening places
+
+Agents open places themselves with `open_place` (`machine` plus either `place_id` for a published place or `file` for an absolute `.rbxl`/`.rbxlx` path on that machine). A place whose Studio MCP connection is off never appears in `list_roblox_studios`, so an agent that only looks there would open it again and again. `open_place` exists so that cannot happen: **it never launches a place that is already open, MCP or not.**
+
+Every call, in order:
+
+1. **Listed in MCP?** Then it answers `connected` with the `target_studio_id`. A published place is matched by the `(placeId: N)` in its name or its probed place; a file by its file name.
+2. **Running without MCP?** The gateway lists the machine's Studio processes. Windows names the place in each process's command line (`-placeId N`, a `roblox-studio:` protocol string, or the file path) and in the window title; the Mac usually does. Every window the gateway launched is also recognised by the pid it recorded. A window that has been up for longer than 3 minutes without appearing in MCP is `open_without_mcp` (MCP is off in it, or it is stuck on a dialog such as "no access to this place"), which is terminal: the agent is told only the user can fix it and not to call again. A younger one is waited for instead of launched.
+3. **One decision per place:** concurrent and repeated calls for the same place share one launch and one wait.
+4. **Guards:** after a launch that never connected (`failed` or `open_without_mcp`), the place is not relaunched for 10 minutes. Launches are capped at 3 per place per hour and 4 per machine per 10 minutes. A place that connected and was later closed can be reopened straight away.
+5. **Launch** (recorded first, so even a launch that dies halfway counts), find the new Studio process, then wait for MCP to list it. A call waits up to 100 s (`wait_seconds` 0-110) and answers `starting` if it is still loading; calling again keeps waiting on the same window.
+
+How each machine launches:
+
+- **Local Windows:** Studio (the exe the `roblox-studio:` protocol is registered to) is spawned detached, so restarting the gateway leaves it open.
+- **Windows over SSH:** anything SSH starts runs in session 0, which has no desktop. The gateway registers a one-shot scheduled task with an Interactive logon for the SSH user, starts it, and deletes it, so Studio opens on that user's desktop. Somebody must be logged in.
+- **Mac:** a published place opens with `open` and the `roblox-studio:` protocol string. A file is opened by starting the Studio binary (next to the backend's `StudioMCP`) directly with `-task EditFile -localPlaceFile <file>`, detached with `nohup`; its window still appears in the logged-in session. `open -a RobloxStudio <file>` does not work: Studio's protocol-handler stub turns it into `-protocolString file://...`, which Studio 0.741 treats as no launch intent, showing a start page and quitting after 120 s.
+
+Remote machines reuse their backend's own `ssh` arguments with the remote command swapped. The OS is inferred from the StudioMCP command; set `"os": "windows"` or `"mac"` on a backend if it cannot be, or `"openPlace": false` to keep agents from opening places on it.
+
+Launch records live in `launches.json` in the data directory (24 hours), so a gateway restart or update forgets nothing; recent ones are listed under `launches` in `gateway_status`. The timings and caps can be overridden with an optional `openPlace` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `connectTimeoutMs`, `identifyTimeoutMs`, `relaunchCooldownMs`, `maxLaunchesPerPlacePerHour`, `maxLaunchesPerMachine`, `machineWindowMs`).
+
+One gap: on the Mac, a window opened by hand from inside Studio may carry no place id, so if its MCP is off the gateway cannot tell which place it holds and may open that place once more. Its own launch record stops it from happening a second time.
+
 ## Desktop app
 
-- **Studios** (default): shows all machines and open Studios, exposes copyable target IDs, and marks the backend's last pinned Studio for diagnostics only.
-- **Tools:** per-machine card grid of enable/disable toggles.
+- **Studios** (default): every machine and open Studio with copyable target IDs and the place each one has open.
+- **Tools:** per-machine card grid of enable/disable toggles, including the gateway's own tools.
+- **Assets:** pending requests as cards (click one for the full record and the decision), History, Accounts, and the screening / lock / notification settings.
 - **Machine detail:** overview, live tool/stderr logs, and backend settings.
+
+The dashboard and its REST API are served on loopback only, with no credential.
+
+## Restarts and updates without downtime
+
+Agents never connect to the gateway itself. They connect to the **doorway** (`lib/doorway.mjs`), a small, separate process that owns the public ports (`port`, 4747, and the relay's `transfer.port`, 4750) and forwards every request to the gateway behind it on internal ports (4748 and 4751 by default). The doorway outlives the app. While the gateway is restarting or being updated, a request is **held** rather than refused, then delivered as soon as the gateway is back. To the agent it is one slow call.
+
+- **What gets held:** anything the gateway did not receive: the connection was refused, or the old gateway turned it away while draining. Each request waits up to `doorway.holdSeconds` (120 s), then fails with a readable error.
+- **What is never replayed:** a request the gateway received and then lost because its process died mid-call. An upload or tool call may already have happened, so the agent gets an error saying so instead of a second run. Only GETs are retried in that case.
+- **Draining:** a graceful stop (Restart, Quit, `npm run update`) first stops taking new requests, then lets calls already running finish, for up to 90 s. That includes tool calls and uploads already approved. Approval and playtest long-polls answer straight away with their current state, so the agent's next poll goes to the new process. Pending approvals are on disk and carry over. Running video recordings are finished and saved. A playtest ticket does not: the new gateway queues that agent again at the back.
+- **Machines reconnecting:** for the first seconds after a restart, MCP calls also wait until no machine is still `connecting` (up to 30 s), so a call doesn't fail just because its machine hasn't come back yet. The dashboard isn't held for this.
+
+Lifecycle:
+
+- **Tray → Restart Gateway**, or `"Roblox Agent Gateway.exe" --restart`: drain, exit, start again. The doorway holds requests meanwhile.
+- **`npm run update`**: asks the running app to drain and stop (`--stop`), runs `npm run pack`, starts the new build, and waits for it to answer through the doorway. Add `-- --force` to kill an app that won't stop.
+- **Tray → Quit**, or `--quit`: drain and exit, and close the doorway too, so agents are refused again.
+
+The doorway runs on plain `node` from a copy in the data folder (`doorway/`), not from the packaged app. Windows won't let an update overwrite a running exe. If Node isn't installed (or `STUDIO_GATEWAY_NODE` doesn't point at it), the app runs without a doorway exactly as before, and `desktop.log` says so. When the app starts and finds a doorway from an older build, it replaces it. The doorway logs to `logs/doorway.log` and exits by itself if the gateway has been gone for 30 minutes with nothing waiting. Set `"doorway": { "enabled": false }` in `config.json` to turn it off; `gatewayPort` and `relayPort` there change the internal ports.
 
 ## Run
 
@@ -64,12 +236,13 @@ Use `npm run server` to run only the HTTP/MCP server without the desktop app.
 Diagnostics:
 
 ```powershell
+npm test                   # everything, one file at a time (each starts its own gateway on a reserved port), with a mock Studio backend and mocked Roblox calls
 npm run smoke              # routing and one live read call
 npm run probe:tools        # every advertised tool, using non-destructive inputs
 npm run probe:concurrency  # verifies same-machine calls overlap
 ```
 
-Ordinary calls time out after 90 seconds and restart a wedged backend without repeating the operation. Generation and job-wait tools retain the 10-minute timeout. `/api/status` and `gateway_status` expose active calls plus per-backend in-flight/queue counts.
+Ordinary calls time out after 90 seconds and restart a wedged backend without repeating the operation. Generation and job-wait tools retain the 10-minute timeout. Approval waits are handled by the gateway itself and do not touch a backend. `/api/status` and `gateway_status` expose active calls plus per-backend in-flight counts.
 
 Build a Windows installer with:
 
@@ -77,15 +250,27 @@ Build a Windows installer with:
 npm run build
 ```
 
-**Start at login:** enable **Launch at Login** from the app's tray menu, or run `npm run install:startup`.
+**Start at login:** enable **Launch at Login** from the app's tray menu, or run `npm run install:startup`. Both register only the packaged `dist\win-unpacked\Roblox Agent Gateway.exe`.
+
+**"Electron" in Task Manager:** Task Manager names a process after its exe's version info. The packaged exe says "Roblox Agent Gateway"; the dev runtime used by `npm start` (`node_modules\electron\dist\electron.exe`) says "Electron". If you see "Electron", a dev run is still open, or a login entry points at `electron.exe`. Check `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and `shell:startup`. Close the dev run, delete the stale entry, then run `npm run update` or `npm run install:startup`. To confirm the production build is running, check that `(Get-Process "Studio MCP Gateway").Path` ends in `dist\win-unpacked\Roblox Agent Gateway.exe`. The doorway (`node.exe ...\doorway\doorway.mjs`) is expected to show up as Node.js.
 
 ## Files
 
-- `config.json` - port, machines (name/label/command/args/env), and per-machine disabled tools. Backend names use letters, numbers, and hyphens; `:` and `_` are reserved. Packaged builds copy this to the app's user-data directory on first launch.
+- `config.json` - port, machines (name/label/command/args/env), per-machine disabled tools, and the `assets` block (approval wait, request lifetime, screening, automatic decisions, notifications, lock). Backend names use letters, numbers, and hyphens; `:` and `_` are reserved. Packaged builds copy this to the app's user-data directory on first launch.
+- `lib/assets/` - the approval service: `service.js` (the batch tools, the cards, the runners, the REST routes), `roblox.js` (every Open Cloud call, plus the cookie/CSRF badge-icon path), `media.js` (hashing and header-level probing), `luafile.js` (definition parsing and in-place id rewrite), `accounts.js`, `review.js` (the Codex screening), `requests.js` (the queue and the ledger), `snapshots.js`, `png.js`, `migrate.js`.
+- `lib/doorway.mjs` - the doorway: holds requests across restarts (no dependencies; also runs as `node doorway.mjs --config doorway.json`).
+- `lib/playtest-queue.js` - the playtest queue: `wait_for_playtest`, and the watcher that follows each Studio's mode and expires abandoned tickets.
+- `lib/place-launcher.js` - `open_place`: the already-open checks, launch records, guards and the wait for MCP. `lib/place-hosts.js` - how it lists Studio processes, checks files and launches on local Windows, Windows over SSH and the Mac. `lib/studio-identity.js` - matching a listed Studio to its process.
+- `lib/video-recorder.js` - `start_video_recording` / `stop_video_recording`: the CaptureService Luau, collecting each capture off its machine (through `lib/place-hosts.js`), and joining them.
+- `lib/luau.js` - Luau helpers shared by every gateway script.
+- `reference/` - the screening prompt and the saved Community Standards.
 - `cache/<machine>.tools.json` - cached tool catalogs so the merged tool list stays stable while a machine is down.
-- `logs/gateway.log` - activity plus captured backend stderr (rotated at 2 MB on startup).
+- `logs/gateway.log` - activity plus captured backend stderr (rotated at 2 MB on startup). `logs/history.jsonl` - every agent tool call with its intent, device and place (see [History and intent](#history-and-intent)). `logs/doorway.log` - the doorway's state changes.
+- `doorway/` - the running doorway's copy of `doorway.mjs` and its `doorway.json` (routes and the stop token).
 - `transfers/` - staged Studio-to-Studio payloads awaiting download (6-hour TTL).
-- `electron/main.cjs` - desktop window, system tray, gateway supervisor, and login-launch integration.
-- `scripts/tray.ps1` and `scripts/launch-hidden.vbs` - compatibility launchers for the Electron app. `scripts/install-startup.ps1` installs login autostart.
+- `recordings/` - finished playtest videos and their results (7-day TTL by default).
+- `launches.json` - `open_place` launch records. `accounts.json`, `ledger.json`, `requests.json`, `snapshots/` - asset state. `accounts.json` holds keys and cookies; none of these are ever committed.
+- `electron/main.cjs` - desktop window, system tray, notifications, gateway supervisor, and login-launch integration.
+- `scripts/tray.ps1` and `scripts/launch-hidden.vbs` - compatibility launchers for the Electron app. `scripts/install-startup.ps1` installs login autostart. `scripts/update.mjs` is `npm run update`.
 
 The app binds only to `127.0.0.1` and opens its locally served dashboard inside Electron. The only thing published beyond loopback is the token-guarded transfer relay port, and only to the tailnet.

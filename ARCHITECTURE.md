@@ -1,0 +1,119 @@
+# How RAG (Roblox Agent Gateway) works
+
+## What it is
+
+Roblox Studio ships with an MCP server, but it only reaches the Studios on one computer. The gateway is a Windows desktop app (Electron, with a Node/Express server inside) that connects to those MCP servers on several computers and gives agents **one MCP endpoint** with **one shared set of tools**. It also adds things Studio's MCP can't do: approved asset uploads, a playtest queue, opening places, copying instances between Studios, and recording video.
+
+```
+ Agents (MCP clients)
+        │  Streamable HTTP, localhost
+        ▼
+ ┌──────────────┐
+ │   Doorway    │  small separate Node process that owns the public ports
+ └──────┬───────┘  and holds requests while the gateway restarts
+        ▼
+ ┌─────────────────────────────────────────────┐
+ │  Gateway (server.js inside the Electron app)│
+ │  • merged tool list + routing               │
+ │  • gateway-only tools (assets, playtests,   │
+ │    open_place, transfer, video)             │
+ │  • dashboard + REST API (loopback only)     │
+ └───┬───────────────┬───────────────┬─────────┘
+     │ stdio         │ stdio over ssh│ stdio over ssh
+     ▼               ▼               ▼
+  Studio MCP      Studio MCP      Studio MCP
+  (local PC)      (remote Mac)    (remote PC)
+     │               │               │
+  Studios         Studios         Studios
+```
+
+## Core idea: routing with no saved state
+
+1. **Backends.** Each machine in `config.json` gets a command that starts its Studio MCP server: a local `.bat` file, or `ssh` for a remote machine. The gateway runs each one as a supervised child process over stdio. It reconnects automatically and retries a failed call once.
+2. **Merged tools.** The gateway combines the tool lists from every machine into one set, without per-machine prefixes. It caches each machine's tool list on disk, so the merged list stays the same while a machine is down.
+3. **`list_roblox_studios`** returns every open Studio on every machine. Each entry has an ID prefixed with its machine name (`<machine>:<id>`), and once the gateway has read it, the place that Studio has open.
+4. **Every call names its target.** Studio tools take a `target_studio_id`. The gateway removes it, swaps in the proxy's own per-call `studio_id`, and forwards the call to the right machine (`callUnified` in `server.js`). Nothing is remembered between calls, so many agents can work on different Studios at the same time, even on the same machine.
+5. **Per-machine tool switches.** A tool can be turned off for one machine (e.g. `<machine>:http_get`) and stay available on the others.
+
+## Intent and History
+
+Every tool call takes an `intent`: one sentence explaining why the agent made the call. The gateway removes it before forwarding, so backends never see it, and records it on the dashboard's **History** page next to the tool, device, place, duration and result. History is saved to a rotating `logs/history.jsonl`.
+
+## Knowing which place is open
+
+For each Studio, the gateway runs a short Luau read of `PlaceId`, `GameId`, `CreatorType` and `CreatorId`, and caches the result. The checks are strict: every ID must be a positive integer and the creator type must be `User` or `Group`. An unpublished place, or one that reports creator 0, is recorded as a problem, not as data. Asset tools refuse that Studio until the place is published and reopened. Before any upload, a cached value older than ten minutes is read again.
+
+## Handling Studios that stop answering
+
+A Studio can be connected and still not answer, for example while it is loading or has a dialog open. Per Studio:
+
+- Place reads in `list_roblox_studios` time out after a few seconds, and all Studios are checked in parallel.
+- A **circuit breaker** marks a Studio `unresponsive`, then quarantines it. Calls to a quarantined Studio fail immediately instead of hanging. Background re-checks back off over time, and any answer lifts the quarantine.
+- A machine's backend restarts only when the whole MCP connection stops answering pings, or when every Studio on that machine is stuck. One bad window never restarts a machine.
+
+## Gateway-only features
+
+### Asset uploads (approval-gated)
+
+The gateway is meant to be the only way agents upload to Roblox. Each upload tool (images, audio, video, models, meshes, game passes, products, badges) takes a batch tied to one Studio:
+
+1. The whole batch is checked up front (files, limits, duplicate names) and refused if any of it can't be honored.
+2. A card appears on the **Assets** tab, with a desktop notification. Media is copied into `snapshots/`, and that copy is what gets previewed, screened and uploaded.
+3. Images are **screened** by an AI model against the Roblox Community Standards. Only the image itself is sent. The verdict can auto-approve (`clear`), wait for a human (`caution`), or auto-deny (`violation`); each rule can be switched on or off. Requests with no images can pass straight through.
+4. The call waits up to about 110 s for a decision. If none arrives, the agent checks back with `asset_request_status`.
+5. Once approved, the upload goes out through the Open Cloud API, signed by whichever account is active. The asset is created under the place's real creator (the group or user read from the Studio, never typed in). A global **Lock uploads** switch can block everything at the last step.
+
+PNGs get alpha-bleeding applied so their edges don't go dark when Roblox scales them. `upload_animations` is the exception to all of this: it runs `CreateAssetAsync` inside Studio under the logged-in account, with no approval step.
+
+### Playtest queue
+
+A Studio can run only one playtest at a time. `wait_for_playtest` hands out FIFO tickets and returns `granted` when the Studio is in Edit mode and it's your turn. The queue doesn't enforce anything. It watches the Studio's mode, so play starting means the turn is in use and Edit returning means it's over. Tickets nobody polls expire. If no target is given, the gateway can pick an eligible Studio itself. Studios marked as user-owned, or with Play turned off for agents, are never picked.
+
+### `open_place`
+
+Agents open places through this tool, never directly. It never opens a place that is already open. It checks the MCP list first, then the machine's Studio processes (command lines, window titles, and the process IDs of windows it launched), to catch windows where MCP is off. It also limits relaunches. How it launches depends on the machine:
+
+- **Local Windows:** spawns Studio detached.
+- **Windows over SSH:** uses a one-shot interactive scheduled task, because SSH sessions have no desktop.
+- **Mac:** uses `open` or starts the Studio binary directly.
+
+### Copying instances between Studios
+
+`copy_instance` serializes instances in the source Studio, and `paste_instance` deserializes them in the destination. The bytes go through a token-protected HTTP relay on the gateway, published to remote machines over the tailnet, so they never enter the agent's context. If HttpService can't be used, the bytes travel base64-encoded in chunks inside `execute_luau` calls instead.
+
+### Video recording
+
+The gateway chains 30-second CaptureService clips during a playtest. It copies each MP4 off the machine before Studio deletes it, then joins them with `ffmpeg` without re-encoding. It records the 3D world only, not UI.
+
+## Restarts without downtime
+
+Agents connect to the **doorway**, not the gateway. It's a small Node process that owns the public ports and forwards to the gateway on internal ports.
+
+- While the gateway restarts or updates, requests are **held**, and the agent just sees one slow call.
+- A request the gateway had already received when it died is **never replayed** (except GETs), because the action may already have happened.
+- A graceful stop **drains**: it stops accepting new work and lets running calls finish. Long-polls answer immediately. Pending approvals are saved to disk and carry over.
+
+`npm run update` drains, rebuilds and restarts the app while the doorway holds incoming requests.
+
+## Desktop app and security
+
+- **Tabs:** Studios (target IDs and places), Tools (per-machine on/off switches), Assets (approvals, accounts, screening settings), History, and per-machine logs and settings.
+- **Tray icon** colour shows connection health. Closing the window leaves the gateway running.
+- **Network exposure:** everything binds to `127.0.0.1`. The only thing reachable from other machines is the token-protected transfer relay, and only on the tailnet.
+- **Secrets:** API keys and cookies stay inside the process, and the UI only learns whether one is set.
+
+## Where the code lives
+
+| Area | File |
+|---|---|
+| Routing, backends, health, transfer, MCP endpoint | `server.js` |
+| Restart-proof front door | `lib/doorway.mjs` |
+| Upload approvals, screening, Open Cloud | `lib/assets/` |
+| Playtest queue | `lib/playtest-queue.js` |
+| Opening places and per-OS launching | `lib/place-launcher.js`, `lib/place-hosts.js` |
+| Unresponsive-Studio circuit breaker | `lib/target-health.js` |
+| Video capture | `lib/video-recorder.js` |
+| Call history | `lib/call-history.js` |
+| Desktop window, tray, supervisor | `electron/main.cjs` |
+
+See `README.md` for each section in more depth, including the config blocks that change the timeouts.
