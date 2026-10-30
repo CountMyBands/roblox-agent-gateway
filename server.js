@@ -2272,11 +2272,13 @@ gateway.testCopies = createTestCopies({
 });
 // Every minute, close copies their agents left open; every fifth, also copy
 // windows that never connected as a Studio (one process list per machine).
+// Stops with the gateway: asking stopped backends would start them again.
+let testCopySweep;
 {
   let tick = 0;
   let sweeping = false;
-  const timer = setInterval(async () => {
-    if (sweeping) return;
+  const timer = testCopySweep = setInterval(async () => {
+    if (sweeping || draining) return;
     sweeping = true;
     try {
       const machines = tick++ % 5 === 0 ? gateway.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name) : [];
@@ -2641,12 +2643,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // tool calls and uploads already under way complete, for up to drainMs.
 async function drain(drainMs) {
   draining = true;
+  clearInterval(testCopySweep);
   httpServer.close();
   gateway.assets.drain();
   gateway.playtests.drain();
   gateway.launcher.drain();
-  // Running recordings are finished and saved, not cut off.
-  await Promise.race([gateway.recorder.drain(), sleep(drainMs)]);
+  // Running recordings are finished and saved, not cut off. The timer goes
+  // once they are, or it would hold the process open for drainMs.
+  let giveUp;
+  await Promise.race([gateway.recorder.drain(), new Promise((resolve) => { giveUp = setTimeout(resolve, drainMs); })]);
+  clearTimeout(giveUp);
   const busy = () => inflight + gateway.activeCalls.size + gateway.assets.busy();
   const deadline = Date.now() + drainMs;
   if (busy()) gateway.log({ type: "gateway", message: `draining: waiting for ${inflight} request(s), ${gateway.activeCalls.size} tool call(s), ${gateway.assets.busy()} upload(s)` });
