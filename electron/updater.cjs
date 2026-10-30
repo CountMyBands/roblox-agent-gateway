@@ -93,6 +93,18 @@ Stop-Transcript | Out-Null
 `;
 }
 
+// Starts the swap script so that it outlives this process. On Windows a
+// detached powershell.exe (no console) exits 0 without running its script, so
+// a normal one hands the script to a Start-Process'd powershell and exits.
+function startSwap(script) {
+  if (process.platform === "darwin") {
+    spawn("/bin/sh", [script], { detached: true, stdio: "ignore" }).unref();
+    return Promise.resolve();
+  }
+  const relay = `Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',${psQuote(`"${script}"`)}`;
+  return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", relay]);
+}
+
 // options: app (Electron), hubOrigin (or a function returning the current one), token, dataRoot, log(line),
 // quit() (quits the app cleanly), onUpdate({ version }) (tells the user).
 function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, onUpdate = () => {} }) {
@@ -139,10 +151,7 @@ function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, 
       const logFile = path.join(dir, "update.log");
       const script = path.join(dir, process.platform === "darwin" ? "swap.sh" : "swap.ps1");
       fs.writeFileSync(script, swapScript({ platform: process.platform, pid: process.pid, unpacked, target, exe: path.join(target, exeName), log: logFile }), { mode: 0o755 });
-      const child = process.platform === "darwin"
-        ? spawn("/bin/sh", [script], { detached: true, stdio: "ignore" })
-        : spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script], { detached: true, stdio: "ignore", windowsHide: true });
-      child.unref();
+      await startSwap(script);
       log(`installing ${latest.version}: the app restarts by itself`);
       onUpdate({ version: latest.version });
       await quit();
@@ -166,4 +175,4 @@ function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, 
   };
 }
 
-module.exports = { createUpdater, compareVersions, installTarget, findUnpacked, swapScript, platformKey };
+module.exports = { createUpdater, compareVersions, installTarget, findUnpacked, swapScript, startSwap, platformKey };

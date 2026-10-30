@@ -141,14 +141,15 @@ A test copy is a sandbox. Nothing done in it reaches the real place or the repo;
 
 **Test copy windows:**
 - `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
-- Agents close their copy with `close_test_copy` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. The tool stops only Studio processes that have a test copy open, never yours.
+- Agents close their copy with `close_test_copy` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. The tool stops only Studio processes that have a test copy open, never yours. Closing ends the process (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file.
+- Copies an agent leaves open are closed for it: any copy no agent tool has touched for 15 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
 - Test copies don't count toward `open_place`'s per-machine launch cap. There is no limit by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
 
 **Downloading needs permission.** The active account (Settings > Accounts) needs one of:
 - an Open Cloud key with the Legacy Assets **manage** permission (`legacy-asset:manage`), ticked for **Place downloads**, or a key with nothing ticked;
 - a `.ROBLOSECURITY` cookie.
 
-Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add lune-org/lune`). The optional `"testCopies"` block in `config.json` overrides `keep`, `reuseSnapshotSeconds`, `buildTimeoutMs` and `downloadTimeoutMs`.
+Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add lune-org/lune`). The optional `"testCopies"` block in `config.json` overrides `keep`, `reuseSnapshotSeconds`, `idleCloseMinutes`, `buildTimeoutMs` and `downloadTimeoutMs`.
 
 ## Devices
 
@@ -262,7 +263,7 @@ npm install
 npm start
 ```
 
-Use `npm run server` to run only the HTTP/MCP server without the desktop app.
+Use `npm run server` to run only the HTTP/MCP server without the desktop app. It keeps its state (config, accounts, devices) in `data\` inside the checkout, which git ignores; the tracked `config.json` is only the default a new install starts from.
 
 Diagnostics:
 

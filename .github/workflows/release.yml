@@ -22,8 +22,11 @@ on:
       - ".github/workflows/release.yml"
   workflow_dispatch:
 
+# Read-only by default; only the release job can write (to create the release),
+# so install scripts in the test and build jobs never hold a write token.
+# Actions are pinned to commits; the comment names the tag.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -35,15 +38,15 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: version
         run: echo "version=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
@@ -54,8 +57,8 @@ jobs:
     needs: [version, test]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
@@ -65,7 +68,7 @@ jobs:
       - run: New-Item -ItemType Directory -Force bin\rojo | Out-Null
       - run: npx electron-builder --win dir --x64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}"
       - run: Compress-Archive -Path "dist\win-unpacked\*" -DestinationPath "RAG-${{ needs.version.outputs.version }}-win32-x64.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: win32-x64
           path: RAG-*-win32-x64.zip
@@ -75,8 +78,8 @@ jobs:
     needs: [version, test]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm
@@ -86,7 +89,7 @@ jobs:
       # valid on Apple silicon.
       - run: codesign --force --deep --sign - "dist/mac-arm64/Roblox Agent Gateway.app"
       - run: ditto -c -k --keepParent "dist/mac-arm64/Roblox Agent Gateway.app" "RAG-${{ needs.version.outputs.version }}-darwin-arm64.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: darwin-arm64
           path: RAG-*-darwin-arm64.zip
@@ -95,9 +98,11 @@ jobs:
   release:
     needs: [version, build-windows, build-mac]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release
           merge-multiple: true

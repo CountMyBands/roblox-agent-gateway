@@ -19,7 +19,7 @@
       "args": [
         "-T",
         "-i",
-        "C:\\path\to\\ssh_key",
+        "C:\\path\\to\\ssh_key",
         "-o",
         "IdentitiesOnly=yes",
         "-o",

@@ -50,6 +50,8 @@ test("adds a project, keeps its port and serves it", async (t) => {
 
   const found = rojo.find("game/sprint game");
   assert.equal(found.project.id, added.project.id, "labels match regardless of case and slashes");
+  assert.equal(rojo.find("default").project?.id, added.project.id, "so does the project file's own name");
+  assert.equal(rojo.find("Game/default").project?.id, added.project.id);
   rojo.setRunning(found.project, true);
   assert.equal(await rojo.waitRunning(found.project, 10_000), true);
   assert.equal(rojo.publicProject(found.project).server.projectName, "Sprint Game");

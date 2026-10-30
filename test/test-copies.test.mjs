@@ -245,6 +245,48 @@ test("test copies are limited per machine and close_test_copy closes nothing els
   }
 });
 
+test("copies left unused, and copy windows that never connected, are closed", async () => {
+  const used = "/Users/agent/.rag/places/game-20261030-010000.rbxl";
+  const idle = "/Users/agent/.rag/places/game-20261030-010001.rbxl";
+  const stray = "/Users/agent/.rag/places/game-20261030-010002.rbxl";
+  let procs = [{ pid: 1, file: used }, { pid: 2, file: idle }, { pid: 3, file: stray }, { pid: 4, file: "/Users/agent/Games/Mine.rbxl" }];
+  const stopped = [];
+  const launches = {
+    "agent:used": { machine: "agent", place: { file: used }, pid: 1, testCopy: true },
+    "agent:idle": { machine: "agent", place: { file: idle }, pid: 2, testCopy: true },
+    "agent:user": { machine: "agent", place: { file: "/Users/agent/Games/Mine.rbxl" }, pid: 4 },
+  };
+  const copies = createTestCopies({
+    dataRoot: os.tmpdir(),
+    rojo: { find: () => ({ error: "unused" }) },
+    rojoCommand: "rojo",
+    luneCommand: "lune",
+    credentials: () => ({ apiKey: "", cookie: "" }),
+    hubMachine: () => "win",
+    hostFor: () => ({ host: {
+      listStudioProcesses: async () => procs,
+      stopStudio: async (pid, { file }) => { stopped.push({ pid, file }); procs = procs.filter((p) => p.pid !== pid); },
+    } }),
+    launcher: { openedAs: (id) => launches[id] || null },
+    config: { idleCloseMinutes: 15 },
+  });
+  const studios = Object.keys(launches).map((id) => ({ target_studio_id: id }));
+  const min = 60_000;
+  const t0 = Date.now();
+
+  assert.deepEqual(await copies.closeIdle(studios, { machines: ["agent"], now: t0 }), [], "first sight starts the clock");
+  copies.touch("agent:used", t0 + 5 * min);
+  copies.touch("agent:user", t0 + 5 * min);
+  assert.deepEqual(await copies.closeIdle(studios, { machines: ["agent"], now: t0 + 14 * min }), []);
+  const later = t0 + 16 * min;
+  const closed = await copies.closeIdle(studios, { machines: ["agent"], now: later });
+  assert.deepEqual(stopped, [{ pid: 2, file: idle }, { pid: 3, file: stray }], "the unused copy and the stray window go, with their files; the used copy and the user's Studio stay");
+  assert.equal(closed.length, 2);
+
+  const off = createTestCopies({ dataRoot: os.tmpdir(), rojo: {}, credentials: () => ({}), hubMachine: () => "win", hostFor: () => assert.fail("never asked"), launcher: { openedAs: () => null }, config: { idleCloseMinutes: 0 } });
+  assert.deepEqual(await off.closeIdle(studios, { machines: ["agent"], now: later }), [], "0 turns it off");
+});
+
 test("a machine's test copy limit is a whole number above 0, or none", () => {
   assert.equal(testCopyLimit(4), 4);
   assert.equal(testCopyLimit("3"), 3);

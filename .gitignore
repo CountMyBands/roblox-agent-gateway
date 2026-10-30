@@ -24,7 +24,10 @@ desktop.log
 # The doorway copy and its token (written by the desktop app in dev runs)
 doorway/
 
-# More runtime state from dev runs (the data folder is the repo root then)
+# `npm run server` keeps its state here (server.js DATA_ROOT)
+data/
+
+# Runtime state from dev runs before data/ (the data folder was the repo root)
 devices.json
 rojo-projects.json
 rojo-bin/

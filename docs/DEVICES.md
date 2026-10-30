@@ -29,7 +29,11 @@ hidden or not focused). The device port also serves the whole hub
 (dashboard, API, MCP) to paired devices: every request needs the device's token
 (`Authorization: Bearer`, or a `rag_token` cookie), because requests arrive through
 Tailscale serve and the LAN, where the address proves nothing. The port listens on
-127.0.0.1 (and the LAN address when allowed).
+127.0.0.1 (and the LAN address when allowed). A device's changes need the
+`Authorization` header (a cookie rides along on any site's form post), and some things
+stay with the hub PC: revealing or changing Roblox accounts (Open Cloud keys and the
+cookie), screening settings, adding or editing backends, pairing, unpairing, routes,
+the LAN switch, adding Rojo projects and quitting (`lib/request-guard.js`).
 
 A machine in another tailnet that the hub is shared into reaches only the ports your
 tailnet's access rules give the share; 4760 has to be among them.

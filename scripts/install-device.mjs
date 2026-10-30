@@ -33,8 +33,10 @@ if (!name) {
 }
 
 function hubConfig() {
-  for (const dir of [DATA_NAME, "studio-mcp-gateway"]) {
-    const file = path.join(process.env.APPDATA || "", dir, "config.json");
+  // The desktop app's data folder, then `npm run server`'s (data/ in the checkout).
+  const files = [DATA_NAME, "studio-mcp-gateway"].map((dir) => path.join(process.env.APPDATA || "", dir, "config.json"));
+  files.push(path.join(ROOT, "data", "config.json"));
+  for (const file of files) {
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
   }
   return JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf8"));

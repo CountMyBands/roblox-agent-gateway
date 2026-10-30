@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -237,6 +238,13 @@ test("a throwaway gateway serves /api/devices and list_devices", { timeout: 30_0
     });
     const text = await mcp.text();
     assert.match(text, /\\"state\\":\\"connected\\"/);
+
+    // Other sites and DNS-rebinding pages are refused on this PC's port.
+    assert.equal((await fetch(`${base}/api/devices/win/ping`, { method: "POST", headers: { origin: "https://evil.example" } })).status, 403);
+    const rebound = await new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/status", headers: { host: `evil.example:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
+    });
+    assert.equal(rebound, 403);
   } finally {
     child.kill();
     await new Promise((resolve) => child.once("exit", resolve));

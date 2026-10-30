@@ -25,15 +25,17 @@ import { createRojoTools } from "./lib/rojo-tools.js";
 import { createTestCopies, testCopyLimit } from "./lib/test-copies.js";
 import { createDevices } from "./lib/devices.js";
 import { createUpdates } from "./lib/updates.js";
+import { guardRequests } from "./lib/request-guard.js";
 import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // A packaged desktop app is installed in a read-only location. Keep mutable
-// state in Electron's userData directory while retaining the project folder
-// layout for `npm run server` and development.
+// state in Electron's userData directory; `npm run server` from a checkout
+// keeps it in data/ (gitignored), never in the tracked config.json, which is
+// the default every install starts from.
 const DATA_ROOT = process.env.STUDIO_GATEWAY_DATA_DIR
   ? path.resolve(process.env.STUDIO_GATEWAY_DATA_DIR)
-  : ROOT;
+  : path.join(ROOT, "data");
 const CONFIG_PATH = path.join(DATA_ROOT, "config.json");
 const APP_VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version || "0"; } catch { return "0"; } })();
 // What this hub was built from: npm run update stamps the commit into the
@@ -2138,6 +2140,7 @@ class Gateway {
 Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way.
 - Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it when done. Never playtest on an autoPick: false Studio unless the user asked.
+- Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
 - Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.
@@ -2267,6 +2270,25 @@ gateway.testCopies = createTestCopies({
   log: (entry) => gateway.log(entry),
   config: gateway.config.testCopies || {},
 });
+// Every minute, close copies their agents left open; every fifth, also copy
+// windows that never connected as a Studio (one process list per machine).
+{
+  let tick = 0;
+  let sweeping = false;
+  const timer = setInterval(async () => {
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      const machines = tick++ % 5 === 0 ? gateway.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name) : [];
+      await gateway.testCopies.closeIdle((await gateway.listStudios()).studios, { machines });
+    } catch (e) {
+      gateway.log({ type: "test-copy", message: `closing unused test copies failed: ${errorText(e)}` });
+    } finally {
+      sweeping = false;
+    }
+  }, 60_000);
+  timer.unref?.();
+}
 
 // Devices: the RAG client on this PC and the app on every other machine (see
 // docs/DEVICES.md), which also shows this dashboard on the device port.
@@ -2339,6 +2361,7 @@ function trackRequests(req, res, next) {
 
 const app = express();
 app.use(trackRequests);
+app.use(guardRequests);
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "public")));
 app.use("/api/assets", gateway.assets.router);
@@ -2354,6 +2377,8 @@ function makeMcpServer() {
     // The intent is for the History page only; no tool or backend sees it.
     const { intent, ...args } = params.arguments || {};
     const call = gateway.history.start(params.name, args, intent);
+    // An agent's call on its test copy keeps the copy from being closed as unused.
+    if (args.target_studio_id) gateway.testCopies.touch(String(args.target_studio_id));
     let result;
     try {
       result = await handleToolCall(params.name, args);
@@ -2363,6 +2388,7 @@ function makeMcpServer() {
       throw e;
     } finally {
       gateway.history.finish(call, result);
+      if (args.target_studio_id) gateway.testCopies.touch(String(args.target_studio_id));
     }
   });
   return server;
@@ -2411,8 +2437,10 @@ app.delete("/mcp", (_req, res) => res.status(405).send("Stateless MCP endpoint."
 // browse or plant payloads by accident.
 const transferRouter = express.Router();
 transferRouter.use((req, res, next) => {
-  const token = req.get("x-transfer-token") || req.query.token;
-  if (token !== gateway.config.transfer.token) return res.status(401).json({ error: "missing or invalid X-Transfer-Token" });
+  // Header only: a token in the URL ends up in logs and proxies.
+  const token = Buffer.from(String(req.get("x-transfer-token") || ""));
+  const expected = Buffer.from(String(gateway.config.transfer.token || ""));
+  if (!expected.length || token.length !== expected.length || !crypto.timingSafeEqual(token, expected)) return res.status(401).json({ error: "missing or invalid X-Transfer-Token" });
   next();
 });
 transferRouter.get("/ping", (_req, res) => res.json({ ok: true, ttlHours: TRANSFER_TTL_MS / 3600000 }));
@@ -2577,6 +2605,7 @@ const ROJO_MANAGER_PORT = process.env.STUDIO_GATEWAY_ROJO_PORT != null
   ? Number(process.env.STUDIO_GATEWAY_ROJO_PORT)
   : process.env.STUDIO_GATEWAY_SKIP_IMPORT === "1" ? 0 : gateway.rojo.settings.managerPort;
 const rojoManagerApp = express();
+rojoManagerApp.use(guardRequests);
 rojoManagerApp.use("/api", gateway.rojo.router);
 let rojoManagerServer = null;
 let rojoManagerRetry = null;

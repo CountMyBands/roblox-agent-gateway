@@ -115,3 +115,20 @@ test("the app knows what to replace and how", async () => {
   assert.match(win, /Get-Process -Id 7/);
   assert.match(win, /robocopy 'C:\\u\\new' 'C:\\Apps\\RAG' \/MIR/);
 });
+
+// A detached powershell.exe used to exit without running the script, so
+// Windows devices quit for an update and never came back.
+test("the swap script really runs", { timeout: 30_000 }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "rag swap '"));
+  try {
+    const marker = path.join(dir, "ran.txt");
+    const windows = process.platform === "win32";
+    const script = path.join(dir, windows ? "swap.ps1" : "swap.sh");
+    await writeFile(script, windows ? `Set-Content -LiteralPath '${marker.replace(/'/g, "''")}' -Value ran\r\n` : `echo ran > '${marker.replace(/'/g, `'\\''`)}'\n`, { mode: 0o755 });
+    await updater.startSwap(script);
+    for (let i = 0; i < 100 && !(await readFile(marker, "utf8").catch(() => "")).includes("ran"); i++) await new Promise((r) => setTimeout(r, 200));
+    assert.match(await readFile(marker, "utf8"), /ran/);
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
