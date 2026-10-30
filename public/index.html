@@ -78,13 +78,15 @@
   button.ghost:hover { background: var(--raised); color: var(--ink); }
   button.small { height: 30px; font-size: 13px; padding: 0 12px; }
   button:disabled { opacity: .45; cursor: default; }
-  /* Mobbin-style text actions. */
-  button.link { height: auto; padding: 2px 0; background: none; border: none; color: var(--ink); font-size: 14px; }
-  button.link:hover { background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-  button.link.dim { color: var(--muted); }
-  button.link.dim:hover { color: var(--ink); }
+  /* Row and card actions: small real buttons. */
+  button.link { height: 30px; padding: 0 12px; font-size: 13px; background: var(--raised); border: 1px solid var(--line-2); color: var(--ink); }
+  button.link:hover { background: #2e3036; }
+  button.link.dim { color: var(--ink-2); }
   button.link.danger { color: var(--critical); }
-  button.link.danger:hover { background: none; color: #ff8a65; }
+  button.link.danger:hover { background: var(--critical); color: #fff; border-color: transparent; }
+  button.link.primary, button.link.white { background: var(--ink); color: #26282d; border-color: transparent; }
+  button.link .ic { margin-left: -2px; }
+  button.icon { width: 30px; height: 30px; padding: 0; }
 
   /* ---------- sidebar (Nightbot) ---------- */
   aside.side {
@@ -118,23 +120,55 @@
   }
   .nav-item.active .count { background: rgba(255,255,255,0.10); }
   .nav-item .count.hot { background: #c2410c; color: #fff; }
-  .nav-item .m-sub { margin-left: auto; flex: none; font-size: 12px; font-weight: 500; color: var(--faint); }
-  .nav-item.active .m-sub { color: #aab4c8; }
-  .nav-item.add { color: var(--muted); }
-  .nav-item.add:hover { color: var(--ink); }
-  .side-label { font-size: 12px; font-weight: 500; color: var(--faint); padding: 18px 12px 8px; }
   .side-foot { margin-top: auto; padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
-  .health { font-size: 12px; color: var(--muted); padding: 0 4px; }
-  .health b { color: var(--ink-2); font-weight: 600; }
-  .endpoint {
-    display: flex; align-items: center; gap: 10px;
-    background: var(--raised); border: 1px solid var(--line-2);
-    border-radius: 6px; padding: 9px 8px 9px 12px;
+  /* The sidebar foot, as in T3 Code: Settings on the left, round Updates and
+     MCP buttons on the right. */
+  .foot-row { display: flex; align-items: center; gap: 4px; }
+  .foot-icon, .foot-round { width: 32px; height: 32px; padding: 0; border: none; background: transparent; color: var(--muted); position: relative; }
+  .foot-icon { border-radius: 6px; }
+  .foot-round { border-radius: 999px; }
+  .foot-icon:hover, .foot-round:hover { background: var(--raised); color: var(--ink); }
+  .foot-icon.active { background: var(--nav-on); color: var(--nav-on-ic); }
+  .foot-round.attn, .foot-round.open { background: var(--raised); color: var(--ink); }
+  .foot-round .pip { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--side); }
+  .foot-round .pip.hot { background: var(--critical); }
+  .foot-round .pip.good { background: var(--good); }
+  /* Settings opens as a window over the current page. */
+  .settings-overlay { position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.6); display: grid; place-items: center; padding: 28px; }
+  .settings-window {
+    width: min(1060px, 100%); height: min(880px, 100%); display: flex;
+    background: var(--page); border: 1px solid var(--line-2); border-radius: 14px;
+    box-shadow: 0 30px 90px rgba(0,0,0,.6); overflow: hidden;
   }
-  .endpoint .k { font-size: 11px; color: var(--muted); font-weight: 500; }
-  .endpoint > div { min-width: 0; }
-  .endpoint .v { font-family: var(--mono); font-size: 12px; color: var(--ink); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .endpoint button { margin-left: auto; width: 30px; height: 30px; padding: 0; background: var(--side); }
+  .settings-window > main { padding: 0 32px 32px; }
+  /* The Updates popover, above the footer. */
+  .pop {
+    position: fixed; left: 12px; bottom: 56px; width: 340px; z-index: 40;
+    background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px;
+    box-shadow: 0 18px 50px rgba(0,0,0,.55); padding: 6px 0;
+  }
+  .pop .p-head { display: flex; align-items: center; gap: 8px; padding: 8px 14px 10px; border-bottom: 1px solid var(--line); }
+  .pop .p-head .t { font-size: 14px; font-weight: 700; }
+  .pop .p-head .actions { margin-left: auto; }
+  .pop .p-row { display: flex; align-items: center; gap: 10px; padding: 9px 14px; }
+  .pop .p-row + .p-row { border-top: 1px solid var(--hair); }
+  .pop .p-row .k { font-size: 13px; font-weight: 500; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pop .p-row .v { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pop .p-row .tag { margin-left: 0; }
+  .pop .p-label { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 10px 14px 2px; }
+  .pop .p-err { color: var(--critical); font-size: 12.5px; padding: 4px 14px 8px; overflow-wrap: anywhere; }
+  /* The MCP setup dialog. */
+  #mcp-dialog { width: min(560px, 92vw); }
+  .mcp-top { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .mcp-bot { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--nav-on); color: var(--nav-on-ic); flex: none; }
+  .mcp-status { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  #mcp-dialog label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
+  .copy-line { display: flex; align-items: center; gap: 8px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 6px 6px 12px; }
+  .copy-line code { font-family: var(--mono); font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .copy-block { position: relative; margin-top: 10px; }
+  .copy-block pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; background: var(--page); border: 1px solid var(--line-2); border-radius: 6px; padding: 12px 70px 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+  .copy-block button { position: absolute; top: 8px; right: 8px; }
+  #mcp-where { margin-top: 8px; }
 
   .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
   .dot.connected, .dot.running { background: var(--good); }
@@ -163,10 +197,9 @@
   .wrap.narrow { max-width: 720px; }
 
   /* Page heads. .page-head/.actions are also used by the Assets page. */
-  .page-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
+  .page-head { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; min-height: 36px; }
   .page-head h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
-  .page-head .sub, .page-head .hint { color: var(--muted); font-size: 14.5px; margin-top: 4px; max-width: 62ch; }
-  .page-head .sub b { color: var(--ink-2); font-weight: 500; }
+  .page-head h2 .tag { font-size: 12.5px; font-weight: 500; vertical-align: 4px; letter-spacing: 0; }
   .actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .hint { font-size: 13px; color: var(--muted); }
 
@@ -199,7 +232,29 @@
   .g-head .state.down, .g-head .state.error { color: var(--critical); }
   .g-head .state.connecting, .g-head .state.starting { color: var(--warning); }
   .g-head .state.disabled, .g-head .state.stopped { color: var(--muted); }
-  .g-head .acts { margin-left: auto; display: flex; gap: 20px; align-items: center; }
+  .g-head .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .log.page-log { max-height: none; min-height: 200px; }
+  /* The filters stay at the top while the log scrolls under them. */
+  #logs-page { padding-top: 0; }
+  #logs-page .page-head { padding-top: 30px; }
+  #logs-page .toolbar { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 10px 0 12px; margin: -10px 0 0; }
+  .seg.log-seg { margin-bottom: 0; flex: none; }
+  .seg.log-seg button { flex: none; }
+  .dev-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+  .dev-tiles .stat { padding: 11px 20px 12px; background: color-mix(in srgb, var(--raised) 70%, var(--panel)); border-right-color: var(--line-2); }
+  .dev-tiles .stat .k { font-size: 12px; color: var(--muted); }
+  .dev-tiles .stat .v { flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
+  .dev-tiles .stat .v .n { font-size: 16px; font-weight: 600; line-height: 1.25; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev-tiles .stat .v .s { font-size: 12px; max-width: 100%; }
+  .dev-tiles .stat .v .s.warn { color: var(--warning); }
+  .g-note { display: flex; align-items: center; gap: 14px; padding: 10px 20px; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warning) 8%, transparent); }
+  .g-note > span { flex: 1; min-width: 0; }
+  .g-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 9px 20px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--raised) 45%, transparent); }
+  .g-meta b { color: var(--ink-2); font-weight: 500; }
+  .g-meta .bad, .g-meta .bad b { color: var(--critical); }
+  .g-meta .warn b { color: var(--warning); }
+  .group.flash { animation: group-flash 1.6s ease-out; }
+  @keyframes group-flash { 0%, 30% { box-shadow: 0 0 0 2px var(--accent); } 100% { box-shadow: 0 0 0 2px transparent; } }
   .g-err { color: var(--critical); font-size: 13px; padding: 10px 20px; border-bottom: 1px solid var(--hair); overflow-wrap: anywhere; }
   .g-empty { color: var(--muted); font-size: 13.5px; padding: 14px 20px; }
   .row { display: flex; align-items: center; gap: 16px; padding: 13px 20px; }
@@ -212,27 +267,23 @@
   .row .s.err { color: var(--critical); }
   .row .s .warn { color: var(--warning); font-weight: 500; }
   .row .id { font-family: var(--mono); font-size: 12px; color: var(--faint); white-space: nowrap; }
-  .row .acts { display: flex; gap: 18px; flex: none; align-items: center; }
+  .row .acts { display: flex; gap: 8px; flex: none; align-items: center; }
+  .row .acts .tag { margin-left: 0; }
+  /* A row that opens something (Devices page). */
+  .row.click { cursor: pointer; }
+  .row.click:hover { background: color-mix(in srgb, var(--raised) 60%, transparent); }
+  .row .l { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 8px; }
   .row .st { width: 70px; flex: none; font-size: 12.5px; font-weight: 500; color: var(--good); }
   .row .st.stopped { color: var(--faint); }
   .row .st.starting { color: var(--warning); }
   .row .st.error { color: var(--critical); }
   .tag.good { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
   .tag.dim { color: var(--muted); background: var(--raised); }
+  .tag.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
   .tag { display: inline-flex; align-items: center; font-size: 12px; font-weight: 500; color: #b9c6e4; background: var(--nav-on); border-radius: 999px; padding: 1px 8px; margin-left: 8px; vertical-align: 1px; white-space: nowrap; }
 
-  /* A machine whose Studios cannot reach the transfer relay. */
-  .relay-pill {
-    display: inline-flex; align-items: center; gap: 5px;
-    font-size: 11.5px; font-weight: 600; color: var(--warning);
-    background: color-mix(in srgb, var(--warning) 12%, var(--panel));
-    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-    border-radius: 999px; padding: 1px 9px; cursor: pointer; white-space: nowrap;
-  }
-  .relay-pill.small { margin-left: auto; font-size: 10.5px; padding: 0 7px; }
-  .relay-pill.checking { opacity: .6; cursor: progress; }
 
-  /* ---------- machine detail (Mobbin settings) ---------- */
+  /* ---------- device detail (Mobbin settings) ---------- */
   .crumb { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
   .crumb a { color: var(--muted); cursor: pointer; }
   .crumb a:hover { color: var(--ink); }
@@ -294,16 +345,23 @@
   .form-actions { display: flex; gap: 8px; margin-top: 18px; align-items: center; }
 
   /* ---------- tools ---------- */
-  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; padding: 14px 20px 18px; }
-  .tool-card { display: flex; align-items: center; gap: 10px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 7px 11px; min-width: 0; }
-  .tool-card .name { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool-card .name.off { color: var(--muted); text-decoration: line-through; }
-  .switch { margin-left: auto; position: relative; width: 36px; height: 20px; flex: none; cursor: pointer; }
+  /* Each device's tools: a grid of cells split by hairlines, inside its box. */
+  /* Each cell draws its right and bottom line; the grid reaches 1px past the
+     box so the last column's and last row's lines sit under its edge. */
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin: 0 -1px -1px 0; }
+  .tool-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 20px; border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+  .tool-card:hover { background: var(--raised); }
+  .tool-card .name { font-family: var(--mono); font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-card .name.off { color: var(--faint); }
+  .tool-grid .g-empty { grid-column: 1 / -1; }
+  /* Switches: rounded squares, like the rest of the controls. */
+  .switch { display: inline-block; margin-left: auto; position: relative; width: 34px; height: 20px; flex: none; cursor: pointer; vertical-align: middle; }
   .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; position: absolute; z-index: 1; }
-  .switch .track { position: absolute; inset: 0; border-radius: 999px; background: #34363c; transition: background .12s; }
-  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-2); transition: transform .12s, background .12s; }
+  .switch .track { position: absolute; inset: 0; border-radius: 5px; background: #34363c; transition: background .12s; }
+  .switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 3px; background: var(--ink-2); transition: transform .12s, background .12s; }
   .switch input:checked + .track { background: var(--good); }
-  .switch input:checked + .track::after { transform: translateX(16px); background: #fff; }
+  .switch input:focus-visible + .track { box-shadow: 0 0 0 2px var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(14px); background: #fff; }
 
   /* ---------- logs ---------- */
   .toolbar { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
@@ -373,7 +431,22 @@
   dialog.wide { width: min(900px, 94vw); }
   dialog::backdrop { background: rgba(0,0,0,0.6); }
   dialog h2 { margin: 0 0 4px; font-size: 19px; font-weight: 650; }
+  dialog > h2 { margin-bottom: 18px; }
   dialog .hint { margin: 0 0 16px; }
+  /* Add device: kind picker, Advanced disclosure, install step. */
+  .seg { display: flex; gap: 3px; padding: 3px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; margin-bottom: 4px; }
+  .seg button { flex: 1; height: 30px; padding: 0 10px; font-size: 13px; background: transparent; border: none; color: var(--ink-2); }
+  .seg button:hover { background: #2e3036; color: var(--ink); }
+  .seg button.on { background: var(--ink); color: #26282d; }
+  #a-ssh label:first-of-type, #a-advanced label:first-of-type { margin-top: 14px; }
+  #a-advanced { margin-top: 16px; }
+  #a-advanced summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); width: fit-content; }
+  #a-advanced summary:hover { color: var(--ink); }
+  #add-dialog.custom #a-advanced summary { display: none; }
+  #add-dialog.custom #a-advanced { margin-top: 0; }
+  #a-connect .k { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+  .cmd-line { display: flex; align-items: center; gap: 8px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 5px 5px 5px 12px; }
+  .cmd-line code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
   #toast {
     position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(8px);
     background: var(--raised); border: 1px solid var(--line-2);
@@ -399,23 +472,22 @@
     <div><div class="name">RAG</div><div class="full">Roblox Agent Gateway</div></div>
   </div>
   <nav>
-    <div class="nav-item" id="nav-studios"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
-    <div class="nav-item" id="nav-projects"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
-    <div class="nav-item" id="nav-devices"><span class="glyph"></span><span class="n">Devices</span><span class="count" id="nav-devices-count" hidden></span></div>
-    <div class="nav-item" id="nav-tools"><span class="glyph"></span><span class="n">Tools</span></div>
-    <div class="nav-item" id="nav-assets"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
-    <div class="nav-item" id="nav-history"><span class="glyph"></span><span class="n">History</span><span class="count" id="nav-history-count" hidden></span></div>
-    <div class="side-label">Machines</div>
-    <div id="backend-nav"></div>
-    <div class="nav-item add" id="add-backend"><span class="glyph"></span><span class="n">Add machine</span></div>
+    <div class="nav-item" id="nav-studios" title="Studios (1)"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
+    <div class="nav-item" id="nav-projects" title="Projects (2)"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
+    <div class="nav-item" id="nav-tools" title="Tools (3)"><span class="glyph"></span><span class="n">Tools</span></div>
+    <div class="nav-item" id="nav-assets" title="Assets (4)"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
+    <div class="nav-item" id="nav-history" title="History (5)"><span class="glyph"></span><span class="n">History</span><span class="count" id="nav-history-count" hidden></span></div>
+    <div class="nav-item" id="nav-logs" title="Logs (6)"><span class="glyph"></span><span class="n">Logs</span><span class="count hot" id="nav-logs-count" hidden></span></div>
   </nav>
   <div class="side-foot">
-    <div class="health" id="health-sub">Loading…</div>
-    <div class="endpoint">
-      <div><div class="k">MCP endpoint</div><div class="v" id="endpoint-url" data-url="http://127.0.0.1:4747/mcp">127.0.0.1:4747/mcp</div></div>
-      <button id="copy-endpoint" title="Copy the MCP endpoint"></button>
+    <div class="foot-row">
+      <button class="foot-icon" id="nav-settings" title="Settings (,)" aria-label="Settings"></button>
+      <span class="spacer"></span>
+      <button class="foot-round" id="updates-btn" aria-label="Updates"><span class="pip" id="updates-pip" hidden></span></button>
+      <button class="foot-round" id="mcp-btn" title="Connect an agent (M)" aria-label="Connect an agent"></button>
     </div>
   </div>
+  <div class="pop" id="updates-pop" hidden></div>
 </aside>
 
 <div class="content">
@@ -424,12 +496,10 @@
   <!-- ============ STUDIOS ============ -->
   <main id="studios-page"><div class="wrap">
     <div class="page-head">
-      <div>
-        <h2>Studios</h2>
-        <div class="sub">Agents pass a <b>target Studio ID</b> on every tool call. <span id="studios-updated"></span></div>
-      </div>
+      <h2>Studios</h2>
       <div class="actions">
         <button id="restart-all">Restart all</button>
+        <button id="device-add">Add device</button>
         <button id="studios-refresh" class="white">Refresh</button>
       </div>
     </div>
@@ -440,10 +510,7 @@
   <!-- ============ PROJECTS (Rojo) ============ -->
   <main id="projects-page" hidden><div class="wrap">
     <div class="page-head">
-      <div>
-        <h2>Projects</h2>
-        <div class="sub">Rojo projects for Studios on this PC (the hub). Each keeps its port; a Studio syncs one through the Rojo Multiplex plugin, and agents connect Studios with <b>rojo_connect</b>. Remote machines have no Rojo.</div>
-      </div>
+      <h2>Projects<span class="tag dim" id="projects-where" title="Rojo projects run on the hub PC" hidden></span></h2>
       <div class="actions">
         <button id="rojo-install-plugin">Install Studio plugin</button>
         <button id="rojo-add" class="white">Add project</button>
@@ -453,31 +520,13 @@
     <div id="project-groups"></div>
   </div></main>
 
-  <!-- ============ DEVICES ============ -->
-  <main id="devices-page" hidden><div class="wrap">
-    <div class="page-head">
-      <div>
-        <h2>Devices</h2>
-        <div class="sub">This PC is the <b>hub</b>. Every other machine runs the Roblox Agent Gateway app, which shows this dashboard and keeps a <b>RAG client</b> connected, using the first route that works, top to bottom. <span id="devices-viewer"></span></div>
-      </div>
-      <div class="actions">
-        <label class="check" title="Lets devices on your local network connect to this PC (opens the device port on the LAN address)"><input type="checkbox" id="devices-lan"> Allow LAN connections</label>
-      </div>
-    </div>
-    <div class="panel-box stats" id="device-stats" style="--n:3"></div>
-    <div id="device-groups"></div>
-  </div></main>
-
   <!-- ============ TOOLS ============ -->
   <main id="tools-page" hidden><div class="wrap">
     <div class="page-head">
-      <div>
-        <h2>Tools</h2>
-        <div class="sub">Per-machine access. A tool turned off here is refused when an agent's call routes to that machine.</div>
-      </div>
+      <h2>Tools</h2>
       <div class="actions">
         <input type="search" id="tool-filter" placeholder="Filter tools…">
-        <button id="tools-all">Enable all</button>
+        <button id="tools-all">Enable all everywhere</button>
       </div>
     </div>
     <div id="tool-groups"></div>
@@ -486,10 +535,7 @@
   <!-- ============ ASSETS ============ -->
   <main id="assets-page" hidden><div class="wrap">
     <div class="page-head">
-      <div>
-        <h2>Assets</h2>
-        <div class="sub" id="assets-hint"></div>
-      </div>
+      <h2>Assets</h2>
       <div class="actions">
         <select id="assets-sort" title="Sort requests">
           <option value="newest">Newest first</option>
@@ -509,20 +555,29 @@
     <div class="tabs" id="assets-tabs">
       <button class="tab active" data-sub="requests">Requests<span class="count" id="assets-count-requests">0</span></button>
       <button class="tab" data-sub="history">History<span class="count" id="assets-count-history">0</span></button>
-      <button class="tab" data-sub="accounts">Accounts<span class="count" id="assets-count-accounts">0</span></button>
-      <button class="tab" data-sub="settings">Settings</button>
     </div>
     <div id="assets-lockbar" class="lockbar" hidden></div>
     <div id="assets-content"></div>
   </div></main>
 
+  <!-- ============ LOGS ============ -->
+  <main id="logs-page" hidden><div class="wrap">
+    <div class="page-head">
+      <h2>Logs</h2>
+      <div class="actions"><button id="logs-clear" title="Hide what is listed now">Clear</button></div>
+    </div>
+    <div class="toolbar">
+      <div class="seg log-seg" id="logs-machine"></div>
+      <input type="search" id="logs-filter" placeholder="Search logs…">
+      <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
+    </div>
+    <div class="log page-log" id="log-view"></div>
+  </div></main>
+
   <!-- ============ HISTORY ============ -->
   <main id="history-page" hidden><div class="wrap">
     <div class="page-head">
-      <div>
-        <h2>History</h2>
-        <div class="sub">Every tool call agents made through the gateway, with the reason they gave, the device it ran on and the place it touched.</div>
-      </div>
+      <h2>History</h2>
     </div>
     <div class="toolbar">
       <select id="history-machine" title="Device"><option value="">All devices</option></select>
@@ -533,118 +588,60 @@
     <div id="history-list"></div>
   </div></main>
 
-  <!-- ============ MACHINE DETAIL ============ -->
-  <main id="detail" hidden><div class="wrap narrow">
-    <div class="crumb"><a id="d-crumb-studios">Machines</a> <span style="color:var(--faint)">/</span> <b id="d-crumb"></b></div>
-    <div class="title-big">
-      <h2 id="d-name">–</h2>
-      <span class="badge"><span class="dot" id="d-dot"></span><span id="d-state">–</span></span>
-      <div class="actions"><button id="d-restart" class="white">Restart</button></div>
-    </div>
-    <div class="title-sub" id="d-label"></div>
+</div>
 
-    <div class="panel-box stats small" style="--n:5">
-      <div class="stat"><div class="k">Process ID</div><div class="v"><span class="n" id="t-pid">–</span></div></div>
-      <div class="stat"><div class="k">Uptime</div><div class="v"><span class="n" id="t-uptime">–</span></div></div>
-      <div class="stat"><div class="k">Tools</div><div class="v"><span class="n" id="t-tools">–</span></div></div>
-      <div class="stat"><div class="k">Studios</div><div class="v"><span class="n" id="t-studios">–</span></div></div>
-      <div class="stat" id="tile-errors"><div class="k">Recent errors</div><div class="v"><span class="n" id="t-errors">0</span></div></div>
-    </div>
-
-    <div class="tabs" id="tabs">
-      <button class="tab active" data-panel="overview">Overview<span class="err-chip" id="ov-err" hidden></span></button>
-      <button class="tab" data-panel="logs">Logs</button>
-      <button class="tab" data-panel="settings">Settings</button>
-    </div>
-
-    <section class="panel active" id="panel-overview">
-      <div id="overview-rows"></div>
-      <div class="sec-gap"></div>
-      <h3 class="sec">Client</h3>
-      <div id="client-rows"></div>
-    </section>
-
-    <section class="panel" id="panel-logs">
-      <div class="toolbar">
-        <label class="check"><input type="checkbox" id="logs-all"> All machines</label>
-        <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
-        <div class="spacer"></div>
-        <button id="logs-clear" class="link dim">Clear view</button>
-      </div>
-      <div class="log" id="log-view"></div>
-    </section>
-
-    <section class="panel" id="panel-settings">
-      <h3 class="sec">Connection</h3>
-      <div class="srow" data-field="s-name">
-        <div class="txt"><div class="t">Machine name</div><div class="s" id="v-name"></div>
-          <div class="edit"><input type="text" id="s-name" autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9-]+"><div class="hint" style="margin-top:6px">The prefix on every target Studio ID. Agents using an old ID must list Studios again.</div></div></div>
-        <button class="link">Edit</button>
-      </div>
-      <div class="srow" data-field="s-label">
-        <div class="txt"><div class="t">Display label</div><div class="s" id="v-label"></div>
-          <div class="edit"><input type="text" id="s-label" autocomplete="off" spellcheck="false" placeholder="e.g. MacBook (SSH)"></div></div>
-        <button class="link">Edit</button>
-      </div>
-      <div class="srow" data-field="s-command">
-        <div class="txt"><div class="t">Command</div><div class="s mono" id="v-command"></div>
-          <div class="edit"><input type="text" id="s-command" class="mono-input" autocomplete="off" spellcheck="false"></div></div>
-        <button class="link">Edit</button>
-      </div>
-      <div class="srow" data-field="s-args">
-        <div class="txt"><div class="t">Arguments</div><div class="s mono" id="v-args"></div>
-          <div class="edit"><textarea id="s-args" rows="8" spellcheck="false" placeholder="One per line"></textarea></div></div>
-        <button class="link">Edit</button>
-      </div>
-      <div class="srow" data-field="s-env">
-        <div class="txt"><div class="t">Environment</div><div class="s mono" id="v-env"></div>
-          <div class="edit"><textarea id="s-env" rows="4" spellcheck="false" placeholder="KEY=VALUE, one per line"></textarea></div></div>
-        <button class="link">Edit</button>
-      </div>
-      <div class="save-bar" id="s-bar" hidden>
-        <button id="s-save" class="white">Save &amp; restart MCP</button>
-        <button id="s-reset" class="ghost">Discard</button>
-        <span class="hint" id="s-dirty"></span>
-      </div>
-
-      <div class="sec-gap"></div>
-      <h3 class="sec">Manage machine</h3>
-      <div class="srow">
-        <div class="txt"><div class="t" id="d-toggle-title">Disable machine</div><div class="s" id="d-toggle-desc">Stops its MCP process and routes no agent calls here until you turn it back on.</div></div>
-        <button class="link" id="d-toggle">Disable</button>
-      </div>
-      <div class="srow">
-        <div class="txt"><div class="t">Delete machine</div><div class="s">Stops its MCP process and removes it from the gateway. Its Studios drop off the list.</div></div>
-        <button class="link danger" id="d-delete">Delete</button>
-      </div>
-    </section>
-  </div></main>
+<!-- ============ SETTINGS: a window over the current page (settings.js renders it) ============ -->
+<div class="settings-overlay" id="settings-overlay" hidden>
+  <div class="settings-window" role="dialog" aria-modal="true" aria-label="Settings">
+    <main id="settings-page" hidden><div class="wrap"><div class="page-head"><h2>Settings</h2><div class="actions"><button class="icon ghost" id="settings-close" title="Close (Esc)" aria-label="Close settings"></button></div></div><div id="settings-content"></div></div></main>
+  </div>
 </div>
 
 <dialog id="add-dialog">
-  <h2>Add machine</h2>
-  <p class="hint">Runs an MCP server as a child process, supervised and reconnected by the gateway. Its Studios join the shared Studio list.</p>
+  <h2 id="a-title">Add device</h2>
   <form id="add-form">
-    <label for="a-name">Name (short; the prefix on its target Studio IDs)</label>
-    <input type="text" id="a-name" placeholder="e.g. laptop (letters, numbers, hyphens)" autocomplete="off" spellcheck="false">
-    <label for="a-label">Display label</label>
-    <input type="text" id="a-label" placeholder="e.g. Gaming laptop (SSH)" autocomplete="off" spellcheck="false">
-    <label for="a-command">Command</label>
-    <input type="text" id="a-command" class="mono-input" placeholder="C:\path\to\program.exe" autocomplete="off" spellcheck="false">
-    <label for="a-args">Arguments (one per line)</label>
-    <textarea id="a-args" rows="5" spellcheck="false"></textarea>
-    <label for="a-env">Environment (KEY=VALUE, one per line)</label>
-    <textarea id="a-env" rows="3" spellcheck="false"></textarea>
+    <div class="seg" id="a-kind">
+      <button type="button" data-kind="mac">Mac (SSH)</button>
+      <button type="button" data-kind="windows">Windows PC (SSH)</button>
+      <button type="button" data-kind="custom">Custom</button>
+    </div>
+    <label for="a-name">Name</label>
+    <input type="text" id="a-name" placeholder="laptop" title="Letters, numbers and hyphens; the prefix on its target Studio IDs" autocomplete="off" spellcheck="false">
+    <label for="a-label">Label</label>
+    <input type="text" id="a-label" placeholder="Gaming laptop" autocomplete="off" spellcheck="false">
+    <div id="a-ssh">
+      <label for="a-target">SSH address</label>
+      <input type="text" id="a-target" class="mono-input" placeholder="user@host" title="user@host: a Tailscale name, hostname or IP" autocomplete="off" spellcheck="false">
+      <label for="a-key">SSH key</label>
+      <input type="text" id="a-key" class="mono-input" placeholder="C:\Users\you\.ssh\id_ed25519" autocomplete="off" spellcheck="false">
+    </div>
+    <details id="a-advanced">
+      <summary>Advanced</summary>
+      <label for="a-command">Command</label>
+      <input type="text" id="a-command" class="mono-input" placeholder="C:\path\to\program.exe" autocomplete="off" spellcheck="false">
+      <label for="a-args">Arguments</label>
+      <textarea id="a-args" rows="6" spellcheck="false" placeholder="One per line"></textarea>
+      <label for="a-env">Environment</label>
+      <textarea id="a-env" rows="3" spellcheck="false" placeholder="KEY=VALUE, one per line"></textarea>
+    </details>
     <div class="form-actions">
-      <button id="a-submit" class="white" type="submit">Add machine</button>
+      <button id="a-submit" class="white" type="submit">Add device</button>
       <button id="a-cancel" class="ghost" type="button">Cancel</button>
     </div>
   </form>
+  <div id="a-connect" hidden>
+    <div class="k" title="Installs the app over SSH and pairs it. Run it in the hub repo.">Install command</div>
+    <div class="cmd-line"><code id="a-install"></code><button type="button" id="a-copy-install" class="small">Copy</button></div>
+    <div class="hint" style="margin-top:10px">Or put device.json in the app's data folder on that machine.</div>
+    <div class="form-actions">
+      <button type="button" id="a-pair">Download pairing file</button>
+      <button type="button" id="a-done" class="white">Done</button>
+    </div>
+  </div>
 </dialog>
 
 <dialog id="project-dialog">
   <h2>Add project</h2>
-  <p class="hint">The full path of a <b>.project.json</b> on this PC. It gets a port it keeps; projects from the same folder are grouped together.</p>
   <form id="project-form">
     <label for="p-path">Project file</label>
     <input type="text" id="p-path" class="mono-input" placeholder="C:\Users\you\Documents\GitHub\Game\default.project.json" autocomplete="off" spellcheck="false">
@@ -667,8 +664,7 @@
 </dialog>
 
 <dialog id="route-dialog">
-  <h2>Add route</h2>
-  <p class="hint">A WebSocket address the <b id="r-device"></b> client can reach this hub at, e.g. through a tunnel or another network. It is tried after the built-in routes.</p>
+  <h2 id="r-title">Add route</h2>
   <form id="route-form">
     <label for="r-url">URL</label>
     <input type="text" id="r-url" class="mono-input" placeholder="ws://host:4760/devices" autocomplete="off" spellcheck="false">
@@ -686,6 +682,26 @@
     <button id="dl-close" class="small">Close</button>
   </div>
   <div class="log" id="dl-lines" style="margin-top:14px;max-height:60vh"></div>
+</dialog>
+
+<dialog id="mcp-dialog">
+  <div class="mcp-top">
+    <span class="mcp-bot" id="mcp-bot"></span>
+    <div><h2>Connect an agent</h2><div class="mcp-status" id="mcp-status"></div></div>
+  </div>
+  <label>Endpoint</label>
+  <div class="copy-line"><code id="mcp-url"></code><button class="link" type="button" id="mcp-url-copy">Copy</button></div>
+  <label>Agent</label>
+  <div class="seg" id="mcp-agent">
+    <button type="button" data-agent="claude">Claude Code</button>
+    <button type="button" data-agent="codex">Codex</button>
+    <button type="button" data-agent="cursor">Cursor</button>
+    <button type="button" data-agent="vscode">VS Code</button>
+    <button type="button" data-agent="json">Other</button>
+  </div>
+  <div class="copy-block"><pre id="mcp-snippet"></pre><button class="link" type="button" id="mcp-snippet-copy">Copy</button></div>
+  <div class="hint" id="mcp-where"></div>
+  <div class="form-actions"><button class="white" type="button" id="mcp-done">Done</button></div>
 </dialog>
 
 <div id="assets-detail" class="modal" hidden></div>
@@ -708,8 +724,13 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  logs: '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+  bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
 };
 const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const state = {
@@ -720,9 +741,8 @@ const state = {
   history: { entries: [], running: 0 },
   projects: null,
   assetsPending: 0,
-  view: "studios",      // "studios" | "projects" | "devices" | "tools" | "assets" | "history" | "machine"
+  view: "studios",      // a PAGES key
   selected: null,
-  settingsDirty: false,
   navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "", historyKey: "", projectsKey: "", statsKey: "", devicesKey: "",
 };
 
@@ -758,7 +778,7 @@ function parseEnvironment(text) {
 }
 
 function validateMachineName(name) {
-  if (!/^[A-Za-z0-9-]+$/.test(name)) throw new Error("Machine name must use only letters, numbers, or hyphens.");
+  if (!/^[A-Za-z0-9-]+$/.test(name)) throw new Error("Device name must use only letters, numbers, or hyphens.");
 }
 
 const STATE_LABEL = { connected: "Connected", connecting: "Connecting", down: "Down", disabled: "Disabled" };
@@ -778,16 +798,9 @@ const studiosFor = (machine) => (state.studios?.studios || []).filter((s) => s.m
 const errorCountFor = (machine) => state.activity.filter((a) => a.backend === machine && a.ok === false).length;
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
 
-/* ---------- sidebar health + alerts ---------- */
-function renderHealth() {
-  const s = state.status;
-  if (!s) { $("health-sub").textContent = "Gateway unreachable"; return; }
-  const enabled = s.backends.filter((b) => b.enabled);
-  const up = enabled.filter((b) => b.state === "connected");
+/* ---------- sidebar counts + alerts ---------- */
+function renderStudioCount() {
   const studioCount = state.studios ? state.studios.studios.length : null;
-  const parts = [`<b>${up.length}/${enabled.length}</b> machines`];
-  if (studioCount != null) parts.push(`<b>${studioCount}</b> Studio${studioCount === 1 ? "" : "s"} open`);
-  $("health-sub").innerHTML = parts.join(" · ");
   const count = $("nav-studio-count");
   count.hidden = studioCount == null;
   if (studioCount != null) count.textContent = studioCount;
@@ -796,7 +809,7 @@ function renderHealth() {
 function renderAlerts() {
   const alerts = [];
   if (!state.status) {
-    alerts.push({ kind: "err", html: `<b>Gateway unreachable</b>: the dashboard cannot reach the API. The tray app should restart it shortly.` });
+    alerts.push({ kind: "err", html: `<b>Gateway unreachable</b>` });
   } else {
     for (const b of state.status.backends) {
       if (!b.enabled) continue;
@@ -822,49 +835,99 @@ function renderAlerts() {
 }
 
 /* ---------- sidebar / view switching ---------- */
-const PAGES = { studios: "studios-page", projects: "projects-page", devices: "devices-page", tools: "tools-page", assets: "assets-page", history: "history-page" };
+// Each page's sidebar item is #nav-<key> (Settings and Updates are footer cards).
+const PAGES = { studios: "studios-page", projects: "projects-page", tools: "tools-page", assets: "assets-page", history: "history-page", logs: "logs-page", settings: "settings-page" };
 function renderNav() {
-  const backends = state.status?.backends || [];
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, studiosFor(b.name).length, b.relay?.mode, b.relay?.checking]), state.selected, state.view]);
+  const key = JSON.stringify([state.selected, state.view, state.under, Boolean(selectedBackend())]);
   if (key === state.navKey) return;
   state.navKey = key;
-  for (const view of Object.keys(PAGES)) $(`nav-${view}`).classList.toggle("active", state.view === view);
-  const nav = $("backend-nav");
-  nav.innerHTML = "";
-  for (const b of backends) {
-    const item = el("div", "nav-item" + (state.view === "machine" && b.name === state.selected ? " active" : ""));
-    item.title = `${b.label || b.name} · ${STATE_LABEL[b.state] || b.state}`;
-    item.innerHTML = `<span class="glyph"><span class="dot ${b.state}"></span></span><span class="n"></span>`;
-    item.querySelector(".n").textContent = b.name;
-    const pill = relayPill(b, true);
-    if (pill) item.appendChild(pill);
-    else item.appendChild(el("span", "m-sub", b.state === "connected" ? `${studiosFor(b.name).length} open` : STATE_LABEL[b.state] || b.state));
-    item.onclick = () => selectBackend(b.name);
-    nav.appendChild(item);
-  }
-  for (const [view, page] of Object.entries(PAGES)) $(page).hidden = state.view !== view;
-  window.Assets?.setVisible(state.view === "assets");
-  $("detail").hidden = state.view !== "machine" || !selectedBackend();
+  // Settings is a window over the page it was opened from.
+  const settingsOpen = state.view === "settings";
+  const base = settingsOpen ? state.under || "studios" : state.view;
+  const current = base;
+  for (const view of Object.keys(PAGES)) $(`nav-${view}`)?.classList.toggle("active", view === "settings" ? settingsOpen : current === view);
+  for (const [view, page] of Object.entries(PAGES)) $(page).hidden = view === "settings" ? !settingsOpen : base !== view;
+  $("settings-overlay").hidden = !settingsOpen;
+  window.Assets?.setVisible(base === "assets");
+}
+
+// The page (and device) to come back to on the next load.
+function rememberView() {
+  const view = state.view === "settings" ? state.under : state.view;
+  try { localStorage.setItem("rag.view", JSON.stringify({ view, device: state.selected })); } catch {}
+}
+function savedView() {
+  try { return JSON.parse(localStorage.getItem("rag.view")) || {}; } catch { return {}; }
 }
 
 function showView(view) {
+  if (view === "settings" && state.view !== "settings") state.under = state.view;
   state.view = view;
   state.navKey = "";
+  rememberView();
   if (view === "studios") state.groupsKey = state.statsKey = "";
   if (view === "tools") state.toolsKey = "";
   if (view === "history") state.historyKey = "";
+  if (view === "logs") state.logKey = "";
   if (view === "projects") state.projectsKey = "";
-  if (view === "devices") state.devicesKey = "";
   renderNav();
   if (view === "studios") { renderStats(); renderStudioGroups(); }
   if (view === "tools") renderToolsPage();
   if (view === "history") { renderHistory(); refreshHistory(); }
+  if (view === "logs") { renderLogs(); refreshActivity(); }
   if (view === "projects") { renderProjects(); refreshProjects(); }
-  if (view === "devices") renderDevices();
+  if (view === "settings") window.Settings?.render();
 }
 const showStudiosView = () => showView("studios");
-for (const view of Object.keys(PAGES)) $(`nav-${view}`).onclick = () => showView(view);
-$("d-crumb-studios").onclick = showStudiosView;
+for (const view of Object.keys(PAGES)) { const item = $(`nav-${view}`); if (item) item.onclick = () => showView(view); }
+// Closing Settings returns to the page (or device) it was opened from.
+function closeSettings() {
+  if (state.view !== "settings") return;
+  showView(state.under || "studios");
+}
+$("nav-settings").onclick = () => (state.view === "settings" ? closeSettings() : showView("settings"));
+$("settings-close").onclick = closeSettings;
+$("settings-overlay").addEventListener("mousedown", (event) => { if (event.target === event.currentTarget) closeSettings(); });
+// Every dialog closes on a click on its backdrop: one that both starts and
+// ends outside its box, so a drag out of a text field does not close it.
+const outsideDialog = (dialog, event) => {
+  const box = dialog.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+};
+let backdropPress = null;
+document.addEventListener("mousedown", (event) => {
+  const dialog = event.target;
+  backdropPress = dialog instanceof HTMLDialogElement && dialog.open && outsideDialog(dialog, event) ? dialog : null;
+});
+document.addEventListener("click", (event) => {
+  const dialog = backdropPress;
+  backdropPress = null;
+  if (dialog && event.target === dialog && outsideDialog(dialog, event)) dialog.close();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || state.view !== "settings" || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  closeSettings();
+});
+
+/* ---------- keyboard shortcuts ---------- */
+const SHORTCUTS = { 1: "studios", 2: "projects", 3: "tools", 4: "assets", 5: "history", 6: "logs", ",": "settings" };
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+  if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (document.querySelector("dialog[open], .modal:not([hidden])")) return;
+  if (event.key === "/") {
+    const page = $(PAGES[state.view]);
+    const search = page?.querySelector('input[type="search"]');
+    if (search) { event.preventDefault(); search.focus(); search.select(); }
+    return;
+  }
+  if (event.key.toLowerCase() === "u") { event.preventDefault(); toggleUpdatesPop(); return; }
+  if (event.key.toLowerCase() === "m") { event.preventDefault(); openMcpDialog(); return; }
+  if (event.key === "," && state.view === "settings") { event.preventDefault(); closeSettings(); return; }
+  const view = SHORTCUTS[event.key.toLowerCase()];
+  if (view) { event.preventDefault(); showView(view); }
+});
 window.addEventListener("assets-pending", (event) => {
   state.assetsPending = Number(event.detail) || 0;
   const count = $("nav-assets-count");
@@ -874,44 +937,24 @@ window.addEventListener("assets-pending", (event) => {
   renderStats();
 });
 
-function selectBackend(name, force = false) {
-  if (state.view === "machine" && state.selected === name && !force) return;
-  state.view = "machine";
+// A device: its box on the Studios page, scrolled into view.
+function selectBackend(name) {
   state.selected = name;
-  state.navKey = state.logKey = "";
-  state.settingsDirty = false;
-  renderNav();
-  renderDetail();
-  renderClient();
-  populateSettings();
-  renderLogs();
+  if (state.view !== "studios") showView("studios");
+  requestAnimationFrame(() => {
+    const group = [...document.querySelectorAll("#studio-groups .group")].find((g) => g.dataset.machine === name);
+    if (!group) return;
+    group.scrollIntoView({ behavior: "smooth", block: "start" });
+    group.classList.remove("flash");
+    void group.offsetWidth;
+    group.classList.add("flash");
+  });
 }
 
 /* ---------- relay reachability pill ---------- */
 // Shown only on a machine whose Studios could not reach the transfer relay at
 // the last check: copy_instance / paste_instance there fall back to the slower
 // inline mode. Clicking it re-checks now.
-function relayPill(b, small = false) {
-  if (b.relay?.mode !== "inline") return null;
-  const pill = el("span", "relay-pill" + (small ? " small" : "") + (b.relay.checking ? " checking" : ""), small ? "Relay unreachable" : "Relay unreachable · slow copies");
-  const when = b.relay.checkedAt ? new Date(b.relay.checkedAt).toLocaleTimeString() : "?";
-  pill.title = `${b.relay.reason || "This machine's Studios could not reach the transfer relay."}
-
-Checked ${when} from ${b.relay.target || "a Studio"}. Click to check again.`;
-  pill.onclick = async (event) => {
-    event.stopPropagation();
-    pill.classList.add("checking");
-    pill.textContent = "Checking…";
-    try {
-      const result = await api(`/api/backends/${encodeURIComponent(b.name)}/relay-check`, "POST", {});
-      toast(result.relay?.mode === "http" ? `${b.name} reaches the relay now` : `${b.name} still cannot reach the relay`, result.relay?.mode !== "http");
-    } catch (e) { toast(e.message, true); }
-    state.navKey = state.groupsKey = "";
-    refreshStatus();
-  };
-  return pill;
-}
-
 /* ---------- stat strips ---------- */
 function stat(label, value, sub = "", subClass = "", bad = false) {
   const box = el("div", "stat" + (bad ? " bad" : ""));
@@ -934,11 +977,12 @@ function renderStats() {
   const today = new Date().toDateString();
   const calls = state.history.entries.filter((e) => new Date(e.startedAt).toDateString() === today);
   const failed = calls.filter((e) => e.status === "error").length;
+  const machines = new Set(studios.map((s) => s.machine)).size;
   const values = [
-    ["Machines", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} not connected`, up === backends.length ? "good" : "hot"],
-    ["Studios open", String(studios.length), `across ${new Set(studios.map((s) => s.machine)).size} machine${new Set(studios.map((s) => s.machine)).size === 1 ? "" : "s"}`],
+    ["Devices", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} not connected`, up === backends.length ? "good" : "hot"],
+    ["Studios open", String(studios.length), `on ${machines} device${machines === 1 ? "" : "s"}`],
     ["Rojo projects", state.projects ? String(running) : "–", state.projects ? `of ${projects.length} running` : ""],
-    ["Asset requests", String(state.assetsPending), state.assetsPending ? "awaiting approval" : "none waiting", state.assetsPending ? "hot" : ""],
+    ["Asset requests", String(state.assetsPending), state.assetsPending ? "waiting" : "", state.assetsPending ? "hot" : ""],
   ];
   const key = JSON.stringify(values);
   if (key === state.statsKey) return;
@@ -958,44 +1002,100 @@ function renderStudioGroups() {
   if (state.view !== "studios") return;
   const backends = state.status?.backends || [];
   const data = state.studios;
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking]), data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds])]);
+  const devices = backends.map((b) => deviceFor(b.name));
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking, Math.floor((b.uptimeMs || 0) / 60000), errorCountFor(b.name)]), devices.map((d) => d && [d.state, d.app, d.route, d.info?.os, d.lastError]), state.status?.updates?.latest?.version, data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds])]);
   if (key === state.groupsKey) return;
   state.groupsKey = key;
-  if (data) $("studios-updated").textContent = `Updated ${new Date(data.at).toLocaleTimeString()}.`;
+  if (data) $("studios-refresh").title = `Updated ${new Date(data.at).toLocaleTimeString()}`;
   const host = $("studio-groups");
   host.innerHTML = "";
-  if (!backends.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
+  if (!backends.length) { host.innerHTML = `<div class="empty">No devices</div>`; return; }
   for (const b of backends) {
     const group = el("div", "panel-box group");
+    group.dataset.machine = b.name;
     group.innerHTML = `
       <div class="g-head">
         <span class="dot ${b.state}"></span>
         <span class="t"></span>
         <span class="l"></span>
-        <span class="state ${b.state}"></span>
         <div class="acts">
           <button class="link act-restart">Restart</button>
-          <button class="link act-detail">Details</button>
+          <button class="link dim act-logs">Logs</button>
+          <button class="link act-settings">Settings</button>
         </div>
       </div>`;
     group.querySelector(".t").textContent = b.name;
     group.querySelector(".l").textContent = b.label && b.label !== b.name ? b.label : "";
-    group.querySelector(".state").textContent = STATE_LABEL[b.state] || b.state;
-    const pill = relayPill(b);
-    if (pill) group.querySelector(".state").after(pill);
-    group.querySelector(".act-detail").onclick = () => selectBackend(b.name);
+    const d = deviceFor(b.name);
+    if (b.name === state.viewer || (!state.viewer && d?.local)) group.querySelector(".l").after(el("span", "tag", "This device"));
+    group.querySelector(".act-logs").onclick = () => openMachineLog(b.name);
+    group.querySelector(".act-settings").onclick = () => window.Settings?.open("device-" + b.name);
+    group.querySelector(".g-head").after(...deviceTiles(b, d));
     group.querySelector(".act-restart").onclick = async () => {
       toast(`Restarting ${b.name}…`);
       try { await api(`/api/backends/${b.name}/restart`, "POST", {}); refreshStatus(); refreshStudios(); } catch (e) { toast(e.message, true); }
     };
-    if (b.state === "down" && b.lastError) group.appendChild(el("div", "g-err", b.lastError));
     const problems = (data?.problems || []).filter((p) => p.startsWith(`${b.name} `) || p.startsWith(`${b.name}:`));
     for (const p of problems) group.appendChild(el("div", "g-err", p));
     const studios = studiosFor(b.name);
-    if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Studios open on this machine."));
+    if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Studios"));
     for (const s of studios) group.appendChild(studioRow(s));
     host.appendChild(group);
   }
+}
+
+// A device at a glance, as tiles under its head: Status (with why, when it is
+// not connected), Uptime, App version and Connection; then, when its Studios
+// cannot reach the transfer relay, a line saying what that means.
+const UNREACHABLE = /timed? ?out|refused|unreachable|could not resolve|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|no route to host|connection (closed|reset)/i;
+function deviceTiles(b, d) {
+  const short = (text) => String(text || "").split(/\r?\n/)[0].slice(0, 120);
+  const errors = errorCountFor(b.name);
+  const relaySlow = b.state === "connected" && b.relay?.mode === "inline";
+  // Status: connected, on its way, or not, and why.
+  const [status, statusSub, statusCls, statusTitle] = b.state === "connected"
+    ? ["Connected", relaySlow ? "Relay unreachable" : errors ? `${errors} recent error${errors === 1 ? "" : "s"}` : "", relaySlow ? "warn" : errors ? "hot" : "good", ""]
+    : b.state === "connecting" ? ["Connecting", "", "warn", ""]
+    : !b.enabled ? ["Disconnected", "Turned off in Settings", "", ""]
+    : UNREACHABLE.test(b.lastError || "") ? ["Unreachable", short(b.lastError) || "The gateway cannot reach this device", "hot", b.lastError || ""]
+    : ["Disconnected", short(b.lastError) || "Its MCP is not running", "hot", b.lastError || ""];
+  // App: this hub's own version, or the device app's against the release.
+  const release = state.status?.updates?.latest?.version;
+  const [app, appSub, appCls] = d?.local ? [updatesSummary().version, "this hub", ""]
+    : d?.app ? [`v${d.app}`, release && versionBelow(d.app, release) ? `update to v${release}` : "", release && versionBelow(d.app, release) ? "warn" : ""]
+    : ["Not installed", "", ""];
+  // Connection: how it reaches this hub.
+  const remote = b.remote;
+  const [link, linkSub] = d?.local || !remote ? ["Local", "this PC"]
+    : d?.state === "connected" ? [ROUTE_NAME[d.route] || d.route || "–", "MCP over SSH"]
+    : ["SSH", d?.app ? `app ${(DEVICE_LABEL[d.state] || d.state).toLowerCase()}` : "no app"];
+  const tiles = el("div", "dev-tiles");
+  const tile = (label, value, sub, cls = "", title = "") => {
+    const box = stat(label, value, sub, cls);
+    if (title) box.title = title;
+    tiles.appendChild(box);
+  };
+  tile("Status", status, statusSub, statusCls, statusTitle);
+  tile("Uptime", b.state === "connected" && b.uptimeMs != null ? fmtUptime(b.uptimeMs) : "–");
+  tile("App version", app, appSub, appCls);
+  tile("Connection", link, linkSub);
+  if (!relaySlow) return [tiles];
+  const note = el("div", "g-note");
+  note.append(el("span", "", "Relay unreachable: this device's Studios cannot reach the gateway's transfer relay, so copying instances to or from them uses a slower fallback."));
+  const recheck = el("button", "link", "Re-check");
+  recheck.title = b.relay.reason || "";
+  recheck.onclick = async () => {
+    recheck.disabled = true;
+    recheck.textContent = "Checking…";
+    try {
+      const result = await api(`/api/backends/${encodeURIComponent(b.name)}/relay-check`, "POST", {});
+      toast(result.relay?.mode === "http" ? `${b.name} reaches the relay now` : `${b.name} still cannot reach the relay`, result.relay?.mode !== "http");
+    } catch (e) { toast(e.message, true); }
+    state.navKey = state.groupsKey = "";
+    refreshStatus();
+  };
+  note.appendChild(recheck);
+  return [tiles, note];
 }
 
 function studioRow(s) {
@@ -1017,9 +1117,10 @@ function studioRow(s) {
   id.title = targetStudioId;
   const facts = row.querySelector(".s");
   if (s.place) {
-    const parts = [`${s.place.creatorType === "Group" ? "Group" : "User"} ${s.place.creatorId}`, `Universe ${s.place.universeId}`, `Place ${s.place.placeId}`];
-    facts.innerHTML = parts.map(() => "<span></span>").join('<span class="sep">·</span>');
-    facts.querySelectorAll("span:not(.sep)").forEach((span, index) => { span.textContent = parts[index]; });
+    // Who made it (by name once the gateway has looked it up), then the place.
+    const by = s.place.creatorName || `${s.place.creatorType === "Group" ? "group" : "user"} ${s.place.creatorId}`;
+    facts.replaceChildren(el("div", "", `by ${by}`), el("div", "", `Place ${s.place.placeId}`));
+    facts.title = `${s.place.creatorType} ${s.place.creatorId} · Universe ${s.place.universeId}`;
   } else if (s.placeProblem) {
     facts.textContent = /not published/i.test(s.placeProblem) ? "Unpublished place" : "Place unavailable";
     facts.title = s.placeProblem;
@@ -1053,6 +1154,10 @@ function renderProjects() {
   const count = $("nav-projects-count");
   count.hidden = !projects;
   if (projects) count.textContent = `${running}/${projects.length}`;
+  // Projects live on the hub PC, which may not be the device viewing this.
+  const hub = state.status?.backends.find((b) => b.remote === false)?.name;
+  $("projects-where").hidden = !hub;
+  $("projects-where").textContent = hub ? `on ${hub}` : "";
   if (state.view !== "projects") return;
   const key = JSON.stringify(projects);
   if (key === state.projectsKey) return;
@@ -1062,25 +1167,29 @@ function renderProjects() {
   const folders = new Set(all.map((p) => p.folderPath)).size;
   const failing = all.filter((p) => p.state === "error").length;
   $("project-stats").replaceChildren(
-    stat("Running", projects ? String(running) : "–", failing ? `${failing} failing` : "serving to Studio", failing ? "hot" : running ? "good" : ""),
-    stat("Configured", projects ? String(all.length) : "–", `in ${folders} folder${folders === 1 ? "" : "s"}`),
-    stat("Rojo", version || "–", version ? "bundled, plugin port 34871" : "no server running"),
+    stat("Running", projects ? String(running) : "–", failing ? `${failing} failing` : projects ? `of ${all.length} project${all.length === 1 ? "" : "s"}` : "", failing ? "hot" : ""),
+    stat("Folders", projects ? String(folders) : "–"),
+    stat("Rojo", version || "–", version ? "" : "not running"),
   );
   const host = $("project-groups");
   host.innerHTML = "";
-  if (!projects) { host.innerHTML = `<div class="empty">Loading projects…</div>`; return; }
-  if (!all.length) { host.innerHTML = `<div class="empty">No projects yet. Add a .project.json to serve it to Studio.</div>`; return; }
+  if (!projects) { host.innerHTML = `<div class="empty">Loading…</div>`; return; }
+  if (!all.length) { host.innerHTML = `<div class="empty">No projects</div>`; return; }
   const groups = new Map();
   for (const p of all) { if (!groups.has(p.folderPath)) groups.set(p.folderPath, []); groups.get(p.folderPath).push(p); }
   for (const [folder, items] of groups) {
     const group = el("div", "panel-box group");
-    const anyRunning = items.some((p) => p.state === "running");
-    group.innerHTML = `<div class="g-head"><span class="dot ${anyRunning ? "running" : "stopped"}"></span><span class="t"></span><span class="l mono"></span><div class="acts"><button class="link act-start">Start all</button><button class="link act-stop">Stop all</button></div></div>`;
+    const live = (p) => p.state === "running" || p.state === "starting" || p.desiredRunning;
+    const running = items.filter(live).length;
+    group.innerHTML = `<div class="g-head"><span class="dot ${running ? "running" : "stopped"}"></span><span class="t"></span><span class="l"></span><div class="acts"></div></div>`;
     group.querySelector(".t").textContent = folderName(folder);
-    group.querySelector(".l").textContent = folder;
-    group.querySelector(".l").title = folder;
-    group.querySelector(".act-start").onclick = () => projectBatch(items, "start");
-    group.querySelector(".act-stop").onclick = () => projectBatch(items, "stop");
+    // The folder, shortened under the user's home; the full path on hover.
+    const where = group.querySelector(".l");
+    where.textContent = String(folder).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~").replace(/^\/(?:Users|home)\/[^/]+/, "~");
+    where.title = folder;
+    const acts = group.querySelector(".acts");
+    if (items.length > 1 && running < items.length) { const b = el("button", "link", "Start all"); b.onclick = () => projectBatch(items, "start"); acts.appendChild(b); }
+    if (items.length > 1 && running) { const b = el("button", "link", "Stop all"); b.onclick = () => projectBatch(items, "stop"); acts.appendChild(b); }
     for (const p of items) group.appendChild(projectRow(p));
     host.appendChild(group);
   }
@@ -1088,8 +1197,8 @@ function renderProjects() {
 
 function projectRow(p) {
   const row = el("div", "row");
-  row.innerHTML = `<span class="st ${p.state}"></span><div class="txt"><div class="t"></div><div class="s"><span class="mono"></span><span class="sep">·</span><span class="file"></span></div></div><div class="acts"></div>`;
-  row.querySelector(".st").textContent = PROJECT_LABEL[p.state] || p.state;
+  row.innerHTML = `<span class="dot ${p.state}"></span><div class="txt"><div class="t"></div><div class="s"><span class="mono"></span><span class="sep">·</span><span class="file"></span></div></div><div class="acts"></div>`;
+  row.querySelector(".dot").title = PROJECT_LABEL[p.state] || p.state;
   row.querySelector(".t").textContent = p.name;
   row.querySelector(".mono").textContent = `localhost:${p.port}`;
   row.querySelector(".file").textContent = fileName(p.projectPath);
@@ -1102,8 +1211,8 @@ function projectRow(p) {
     action("Restart", "", () => projectAction(p, "restart"));
     action("Stop", "", () => projectAction(p, "stop"));
   } else {
-    action("Remove", "danger", () => removeProject(p));
     action("Start", "", () => projectAction(p, "start"));
+    action("Remove", "danger", () => removeProject(p));
   }
   return row;
 }
@@ -1139,7 +1248,7 @@ async function refreshProjectLog(scroll = false) {
     const view = $("pl-lines");
     const stick = scroll || view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
     $("pl-path").textContent = data.logPath;
-    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries yet.";
+    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries";
     if (stick) view.scrollTop = view.scrollHeight;
   } catch (e) { toast(e.message, true); }
 }
@@ -1212,81 +1321,9 @@ function deviceLine(d) {
 }
 function deviceInfoLine(d) {
   const i = d.info;
-  if (!i) return d.state === "not_installed" ? installHint(d) : d.lastSeen ? `Last connected ${new Date(d.lastSeen).toLocaleString()}.` : "No system info yet.";
+  if (!i) return d.state === "not_installed" ? installHint(d) : d.lastSeen ? `Last seen ${new Date(d.lastSeen).toLocaleString()}` : "No system info";
   const parts = [i.os, i.arch, i.cpu?.count ? `${i.cpu.count} cores` : null, i.memory ? `${fmtBytes(i.memory.totalBytes)} RAM` : null, i.uptimeSeconds != null ? `up ${fmtUptime(i.uptimeSeconds * 1000)}` : null, i.runtime];
   return parts.filter(Boolean).join(" · ");
-}
-
-function renderDevices() {
-  const info = state.status?.devices;
-  const devices = info?.devices || [];
-  const count = $("nav-devices-count");
-  count.hidden = !info;
-  if (info) count.textContent = `${info.connected}/${info.total}`;
-  if (state.view === "machine") renderClient();
-  if (state.view !== "devices") return;
-  const updates = state.status?.updates;
-  const key = JSON.stringify([info || null, updates || null]);
-  if (key === state.devicesKey) return;
-  state.devicesKey = key;
-  $("devices-lan").checked = Boolean(info?.allowLan);
-  $("devices-viewer").textContent = state.viewer ? `You are on ${state.viewer}.` : "";
-  const reach = info ? [info.listening?.local ? "127.0.0.1" : "not listening", info.tailscale?.state === "published" ? "Tailscale" : null, info.listening?.lan ? `LAN ${info.listening.lan}` : null].filter(Boolean).join(" · ") : "";
-  $("device-stats").replaceChildren(
-    stat("Connected", info ? `${info.connected}/${info.total}` : "–", "clients online", info && info.connected ? "good" : ""),
-    stat("App release", updates?.latest?.version || "–", updates?.lastError ? "could not reach GitHub" : updates?.latest ? "devices update to it by themselves" : updates?.enabled === false ? "updates off" : "no release yet", updates?.lastError ? "hot" : ""),
-    stat("Device port", info ? String(info.port) : "–", reach),
-  );
-  const host = $("device-groups");
-  host.innerHTML = "";
-  if (!info) { host.innerHTML = `<div class="empty">Loading devices…</div>`; return; }
-  if (!devices.length) { host.innerHTML = `<div class="empty">Add a machine to get a device.</div>`; return; }
-  for (const d of devices) host.appendChild(deviceGroup(d));
-}
-
-function deviceGroup(d) {
-  const group = el("div", "panel-box group");
-  group.innerHTML = `<div class="g-head"><span class="dot"></span><span class="t"></span><span class="l"></span><span class="state"></span><div class="acts"></div></div>`;
-  group.querySelector(".dot").className = `dot ${DEVICE_DOT[d.state] || "disabled"}`;
-  group.querySelector(".t").textContent = d.name;
-  group.querySelector(".l").textContent = d.label && d.label !== d.name ? d.label : "";
-  const stateEl = group.querySelector(".state");
-  stateEl.textContent = deviceLine(d);
-  stateEl.classList.add(DEVICE_DOT[d.state] === "down" ? "error" : DEVICE_DOT[d.state] || "disabled");
-  const acts = group.querySelector(".acts");
-  for (const btn of deviceActions(d)) acts.appendChild(btn);
-  const toggle = el("label", "switch");
-  toggle.title = d.enabled ? "Turn this device's client off" : "Turn this device's client on";
-  toggle.innerHTML = `<input type="checkbox"><span class="track"></span>`;
-  const box = toggle.querySelector("input");
-  box.checked = d.enabled;
-  box.onchange = () => deviceAction(d, box.checked ? "enable" : "disable");
-  acts.appendChild(toggle);
-  if (d.lastError && d.state !== "connected") group.appendChild(el("div", "g-err", d.lastError));
-  for (const r of d.routes) {
-    const row = el("div", "row");
-    row.innerHTML = `<div class="txt"><div class="t"></div><div class="s"><span></span></div></div><div class="acts"></div>`;
-    row.querySelector(".t").textContent = r.label;
-    const sub = row.querySelector(".s span");
-    sub.textContent = r.detail || "";
-    if (r.kind !== "local" && r.kind !== "ssh" && r.available) sub.className = "mono";
-    const racts = row.querySelector(".acts");
-    if (r.kind === "manual") {
-      const remove = el("button", "link danger", "Remove");
-      remove.onclick = async () => {
-        try { await api(`/api/devices/${encodeURIComponent(d.name)}/routes?url=${encodeURIComponent(r.url)}`, "DELETE"); refreshStatus(); } catch (e) { toast(e.message, true); }
-      };
-      racts.appendChild(remove);
-    }
-    racts.appendChild(el("span", r.inUse ? "tag good" : "tag dim", r.inUse ? "In use" : r.available ? "Available" : "Off"));
-    group.appendChild(row);
-  }
-  const foot = el("div", "row");
-  foot.innerHTML = `<div class="txt"><div class="s"></div></div><div class="acts"><button class="link">Add route</button></div>`;
-  foot.querySelector(".s").textContent = deviceInfoLine(d);
-  foot.querySelector("button").onclick = () => openRouteDialog(d);
-  group.appendChild(foot);
-  return group;
 }
 
 function deviceActions(d) {
@@ -1298,7 +1335,7 @@ function deviceActions(d) {
   return out;
 }
 // How to put the app on a machine that does not have it yet.
-const installHint = (d) => `Install the app there from the hub PC: npm run install:device -- ${d.name}`;
+const installHint = (d) => `Not installed · npm run install:device -- ${d.name}`;
 
 async function deviceAction(d, action) {
   try {
@@ -1307,23 +1344,184 @@ async function deviceAction(d, action) {
   } catch (e) { toast(e.message, true); }
   refreshStatus();
 }
+/* ---------- updates: the release, this hub, and every device's app ---------- */
+const shortCommit = (sha) => (sha ? String(sha).slice(0, 7) : "");
+// Where a device's app stands against the release: { tag, cls, behind }.
+function deviceUpdateState(d, release) {
+  if (d.state === "not_installed") return { tag: "Not installed", cls: "dim" };
+  if (!d.app) return d.state === "connected" ? { tag: "No app", cls: "dim" } : { tag: "Offline", cls: "dim" };
+  const behind = Boolean(release && versionBelow(d.app, release));
+  if (d.state !== "connected") return { tag: behind ? "Offline, behind" : "Offline", cls: "dim", behind };
+  return behind ? { tag: "Update available", cls: "warn", behind } : { tag: "Up to date", cls: "good", behind };
+}
+// The sidebar footer's Updates button (a dot when something needs a look) and
+// its popover: the version this hub runs, the latest release, devices behind.
+function updatesSummary() {
+  const updates = state.status?.updates || null;
+  const hub = updates?.hub || null;
+  const latest = updates?.latest || null;
+  const release = latest?.version || null;
+  const devices = (state.status?.devices?.devices || []).filter((d) => !d.local);
+  const behind = devices.filter((d) => deviceUpdateState(d, release).behind);
+  const released = Boolean(hub?.commit && latest?.commit && hub.commit === latest.commit);
+  // A packed hub built from the release's commit is that release.
+  const version = !hub ? "–" : released ? `v${release}` : hub.commit ? `${hub.version} · ${shortCommit(hub.commit)}` : `${hub.version} · source`;
+  const [status, tone] = !updates ? ["–", ""]
+    : updates.lastError ? ["Update check failed", "hot"]
+    : behind.length ? [`${behind.length} device${behind.length === 1 ? "" : "s"} behind`, "warn"]
+    : hub?.dirty ? ["Uncommitted changes", "warn"]
+    : released ? ["Up to date", "good"]
+    : updates.enabled === false ? ["Updates off", ""]
+    : release ? [`Latest release v${release}`, ""] : ["No release yet", ""];
+  return { updates, hub, latest, release, devices, behind, released, version, status, tone };
+}
+function renderFoot() {
+  const u = updatesSummary();
+  const btn = $("updates-btn");
+  const attn = u.tone === "warn" || u.tone === "hot";
+  btn.classList.toggle("attn", attn);
+  btn.title = `${u.version} · ${u.status} (U)`;
+  const pip = $("updates-pip");
+  pip.hidden = !attn;
+  pip.className = `pip${u.tone === "hot" ? " hot" : ""}`;
+  if (!$("updates-pop").hidden) renderUpdatesPop();
+  if ($("mcp-dialog").open) renderMcpDialog();
+}
+function renderUpdatesPop() {
+  const u = updatesSummary();
+  const key = JSON.stringify([u.version, u.status, u.latest, u.updates?.checkedAt, u.updates?.checking, u.updates?.lastError, u.devices.map((d) => [d.name, d.state, d.app, d.capabilities]), state.updatesBusy || null]);
+  const pop = $("updates-pop");
+  if (pop.dataset.key === key) return;
+  pop.dataset.key = key;
+  pop.innerHTML = "";
+  const head = el("div", "p-head");
+  head.append(el("span", "t", "Updates"));
+  const actions = el("div", "actions");
+  const check = el("button", "link", u.updates?.checking || state.updatesBusy === "check" ? "Checking…" : "Check now");
+  check.disabled = Boolean(u.updates?.checking || state.updatesBusy);
+  check.onclick = checkForRelease;
+  actions.appendChild(check);
+  head.appendChild(actions);
+  pop.appendChild(head);
+  const row = (k, v, tag, tagCls) => {
+    const r = el("div", "p-row");
+    r.append(el("span", "k", k));
+    if (v) r.append(el("span", "v", v));
+    if (tag) r.append(el("span", `tag ${tagCls || ""}`, tag));
+    pop.appendChild(r);
+    return r;
+  };
+  const hubTag = !u.hub?.commit ? ["Source", "dim"] : u.released && !u.hub.dirty ? ["Up to date", "good"] : u.hub.dirty ? ["Uncommitted", "warn"] : ["Differs", "warn"];
+  row("This hub", u.version, ...hubTag).title = u.hub?.commit ? `Built from ${u.hub.commit}` : "Packed builds come from npm run update";
+  row("Latest release", u.release ? `v${u.release}` : "none", u.updates?.checkedAt ? `checked ${new Date(u.updates.checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "", "dim");
+  if (u.updates?.lastError) pop.appendChild(el("div", "p-err", u.updates.lastError));
+  if (u.devices.length) {
+    pop.appendChild(el("div", "p-label", "Devices"));
+    for (const d of u.devices) {
+      const now = deviceUpdateState(d, u.release);
+      const r = row(d.name, d.app ? `app ${d.app}` : "");
+      if (now.behind && d.state === "connected" && d.capabilities.includes("update")) {
+        const go = el("button", "link", state.updatesBusy === d.name ? "Asking…" : "Update now");
+        go.disabled = Boolean(state.updatesBusy);
+        go.onclick = () => updateDevice(d);
+        r.appendChild(go);
+      } else r.appendChild(el("span", `tag ${now.cls}`, now.tag));
+    }
+  }
+}
+function toggleUpdatesPop(force) {
+  const pop = $("updates-pop");
+  const open = force ?? pop.hidden;
+  pop.hidden = !open;
+  $("updates-btn").classList.toggle("open", open);
+  if (open) { pop.dataset.key = ""; renderUpdatesPop(); }
+}
+const closeUpdatesPop = () => toggleUpdatesPop(false);
+async function checkForRelease() {
+  state.updatesBusy = "check";
+  renderUpdatesPop();
+  try {
+    const result = await api("/api/updates/check", "POST", {});
+    toast(result.lastError ? `Could not reach GitHub: ${result.lastError}` : result.latest ? `Latest release: v${result.latest.version}` : "No release yet", Boolean(result.lastError));
+  } catch (e) { toast(e.message, true); }
+  state.updatesBusy = null;
+  refreshStatus();
+}
+async function updateDevice(d) {
+  state.updatesBusy = d.name;
+  renderUpdatesPop();
+  try {
+    const { result } = await api(`/api/devices/${encodeURIComponent(d.name)}/update`, "POST", {});
+    toast(result?.checking === false ? `${d.name} cannot update itself` : `${d.name} is updating`, result?.checking === false);
+  } catch (e) { toast(e.message, true); }
+  state.updatesBusy = null;
+  refreshStatus();
+}
+$("updates-btn").onclick = (event) => { event.stopPropagation(); toggleUpdatesPop(); };
+document.addEventListener("click", (event) => {
+  if (!$("updates-pop").hidden && !event.target.closest("#updates-pop, #updates-btn")) closeUpdatesPop();
+});
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !$("updates-pop").hidden) closeUpdatesPop(); });
+
+// The MCP button: how to point an agent at this gateway. On a device the
+// gateway is the hub's, reached through the device port with its token.
+const MCP_NAME = "studio_gateway";
+const MCP_AGENTS = {
+  claude: { where: "Run in a terminal, then restart Claude Code.", snippet: (url, auth) => `claude mcp add --transport http --scope user ${MCP_NAME} ${url}${auth ? ` --header "Authorization: Bearer <device token>"` : ""}` },
+  codex: { where: "Add to ~/.codex/config.toml, then restart Codex.", snippet: (url, auth) => `[mcp_servers.${MCP_NAME}]\nurl = "${url}"${auth ? `\nbearer_token_env_var = "RAG_DEVICE_TOKEN"` : ""}` },
+  cursor: { where: "Add to ~/.cursor/mcp.json.", snippet: (url, auth) => JSON.stringify({ mcpServers: { [MCP_NAME]: { url, ...(auth ? { headers: { Authorization: "Bearer <device token>" } } : {}) } } }, null, 2) },
+  vscode: { where: "Add to .vscode/mcp.json in your workspace.", snippet: (url, auth) => JSON.stringify({ servers: { [MCP_NAME]: { type: "http", url, ...(auth ? { headers: { Authorization: "Bearer <device token>" } } : {}) } } }, null, 2) },
+  json: { where: "Any MCP client that takes a Streamable HTTP URL (e.g. a project's .mcp.json).", snippet: (url, auth) => JSON.stringify({ mcpServers: { [MCP_NAME]: { type: "http", url, ...(auth ? { headers: { Authorization: "Bearer <device token>" } } : {}) } } }, null, 2) },
+};
+function mcpEndpoint() {
+  const hubUrl = state.status?.devices?.hubUrl;
+  if (state.viewer && hubUrl) return { url: `${hubUrl.replace(/\/$/, "")}/mcp`, auth: true };
+  return { url: state.status?.endpoint || "http://127.0.0.1:4747/mcp", auth: false };
+}
+function renderMcpDialog() {
+  const { url, auth } = mcpEndpoint();
+  const agent = state.mcpAgent || "claude";
+  $("mcp-url").textContent = url;
+  $("mcp-agent").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.agent === agent));
+  $("mcp-snippet").textContent = MCP_AGENTS[agent].snippet(url, auth);
+  $("mcp-where").textContent = MCP_AGENTS[agent].where + (auth ? " Use this device's token from its device.json." : "");
+  const backends = (state.status?.backends || []).filter((b) => b.enabled);
+  const up = backends.filter((b) => b.state === "connected").length;
+  const studios = state.studios ? state.studios.studios.length : null;
+  $("mcp-status").textContent = state.status ? `${up}/${backends.length} devices connected${studios != null ? ` · ${studios} Studio${studios === 1 ? "" : "s"} open` : ""}` : "Gateway unreachable";
+}
+function openMcpDialog() {
+  closeUpdatesPop();
+  renderMcpDialog();
+  $("mcp-dialog").showModal();
+}
+$("mcp-btn").onclick = openMcpDialog;
+$("mcp-done").onclick = () => $("mcp-dialog").close();
+$("mcp-agent").onclick = (event) => {
+  const b = event.target.closest("button[data-agent]");
+  if (!b) return;
+  state.mcpAgent = b.dataset.agent;
+  try { localStorage.setItem("rag.mcpAgent", b.dataset.agent); } catch {}
+  renderMcpDialog();
+};
+const copyText = async (text, what) => {
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  catch { toast("Copy failed; select the text manually", true); }
+};
+$("mcp-url-copy").onclick = () => copyText($("mcp-url").textContent, "Endpoint");
+$("mcp-snippet-copy").onclick = () => copyText($("mcp-snippet").textContent, "Setup");
+try { state.mcpAgent = localStorage.getItem("rag.mcpAgent") || "claude"; } catch { state.mcpAgent = "claude"; }
+
 async function unpairDevice(d) {
   if (!confirm(`Unpair ${d.name}? Its app is refused (dashboard and client) until it is installed again with npm run install:device.`)) return;
   try { await api(`/api/devices/${encodeURIComponent(d.name)}/unpair`, "POST", {}); toast(`${d.name} unpaired`); } catch (e) { toast(e.message, true); }
   refreshStatus();
 }
-$("devices-lan").onchange = async () => {
-  const allowLan = $("devices-lan").checked;
-  if (allowLan && !confirm("Open the device port on this PC's LAN address? Clients still need their device token, but Windows may ask to allow it through the firewall.")) { $("devices-lan").checked = false; return; }
-  try { await api("/api/devices/settings", "POST", { allowLan }); toast(allowLan ? "LAN connections allowed" : "LAN connections off"); } catch (e) { toast(e.message, true); }
-  refreshStatus();
-};
-
 let routeDevice = null;
 function openRouteDialog(d) {
   routeDevice = d;
   $("route-form").reset();
-  $("r-device").textContent = d.name;
+  $("r-title").textContent = `Add route to ${d.name}`;
   $("route-dialog").showModal();
   setTimeout(() => $("r-url").focus(), 0);
 }
@@ -1352,83 +1550,12 @@ async function refreshDeviceLog(scroll = false) {
     const view = $("dl-lines");
     const stick = scroll || view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
     $("dl-path").textContent = data.logPath;
-    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries since the app started.";
+    view.textContent = data.lines.length ? data.lines.join("\n") : "No log entries";
     if (stick) view.scrollTop = view.scrollHeight;
   } catch (e) { toast(e.message, true); }
 }
 $("dl-close").onclick = () => $("device-log-dialog").close();
 $("dl-copy").onclick = async () => { try { await navigator.clipboard.writeText($("dl-lines").textContent); toast("Log copied"); } catch { toast("Copy failed", true); } };
-
-// The machine page's Client section: the same device, as settings rows.
-function renderClient() {
-  const b = selectedBackend();
-  const host = $("client-rows");
-  if (!b) return;
-  const d = deviceFor(b.name);
-  const key = JSON.stringify([b.name, d]);
-  if (host.dataset.key === key) return;
-  host.dataset.key = key;
-  host.innerHTML = "";
-  if (!d) { host.appendChild(el("div", "hint", "No client information yet.")); return; }
-  const row = (title, body, buttons = [], err = false) => {
-    const r = el("div", "srow");
-    r.innerHTML = `<div class="txt"><div class="t"></div><div class="s${err ? " err" : ""}"></div></div>`;
-    r.querySelector(".t").textContent = title;
-    r.querySelector(".s").textContent = body;
-    for (const btn of buttons) r.appendChild(btn);
-    host.appendChild(r);
-  };
-  row("Status", deviceLine(d), deviceActions(d));
-  if (d.lastError && d.state !== "connected") row("Last error", d.lastError, [], true);
-  row("System", deviceInfoLine(d));
-  if (d.capabilities.length) row("Supports", d.capabilities.join(", "));
-  const open = el("button", "link", "Devices page");
-  open.onclick = () => showView("devices");
-  row("Routes", d.routes.map((r) => `${r.label}${r.inUse ? " (in use)" : r.available ? "" : " (off)"}`).join(" · "), [open]);
-}
-
-/* ---------- machine detail ---------- */
-function renderDetail() {
-  const b = selectedBackend();
-  if (!b || state.view !== "machine") return;
-  $("d-name").textContent = b.name;
-  $("d-crumb").textContent = b.name;
-  $("d-label").textContent = b.label && b.label !== b.name ? b.label : "";
-  $("d-state").textContent = STATE_LABEL[b.state] || b.state;
-  $("d-dot").className = `dot ${b.state}`;
-  $("d-toggle").textContent = b.enabled ? "Disable" : "Enable";
-  $("d-toggle-title").textContent = b.enabled ? "Disable machine" : "Enable machine";
-  $("d-toggle-desc").textContent = b.enabled
-    ? "Stops its MCP process and routes no agent calls here until you turn it back on."
-    : "Starts its MCP process again and routes agent calls here.";
-  $("d-restart").disabled = !b.enabled;
-  $("t-pid").textContent = b.pid ?? "–";
-  $("t-uptime").textContent = fmtUptime(b.uptimeMs);
-  $("t-tools").textContent = b.toolCount;
-  $("t-studios").textContent = b.state === "connected" && state.studios ? studiosFor(b.name).length : "–";
-  const errs = errorCountFor(b.name);
-  $("t-errors").textContent = errs;
-  $("tile-errors").classList.toggle("bad", errs > 0);
-  $("ov-err").hidden = !b.lastError;
-
-  const rows = [
-    ["Connection", `${STATE_LABEL[b.state] || b.state}${b.enabled ? "" : " (disabled: the gateway will not launch this machine's MCP)"}`],
-    ["Last error", b.lastError || "None", false, Boolean(b.lastError)],
-    ["Restarts", `${b.restarts || 0}${b.lastRestart ? ` · last ${new Date(b.lastRestart.at || b.lastRestart).toLocaleString()}` : ""}`],
-    ["Process", [b.command, ...(b.args || [])].join("\n"), true],
-  ];
-  const key = JSON.stringify(rows);
-  const host = $("overview-rows");
-  if (host.dataset.key === key) return;
-  host.dataset.key = key;
-  host.replaceChildren(...rows.map(([title, body, mono, err]) => {
-    const row = el("div", "srow");
-    row.innerHTML = `<div class="txt"><div class="t"></div><div class="s${mono ? " mono" : ""}${err ? " err" : ""}"></div></div>`;
-    row.querySelector(".t").textContent = title;
-    row.querySelector(".s").textContent = body;
-    return row;
-  }));
-}
 
 /* ---------- tools (grouped per machine) ---------- */
 function renderToolsPage() {
@@ -1440,29 +1567,44 @@ function renderToolsPage() {
   state.toolsKey = key;
   const host = $("tool-groups");
   host.innerHTML = "";
-  if (!machines.length) { host.innerHTML = `<div class="empty">Add an MCP machine to get started.</div>`; return; }
+  if (!machines.length) { host.innerHTML = `<div class="empty">No devices</div>`; return; }
   for (const m of machines) {
     const rows = m.tools.filter((t) => t.name.toLowerCase().includes(filter));
+    if (filter && !rows.length) continue;
+    const on = m.tools.filter((t) => t.enabled).length;
     const group = el("div", "panel-box group");
     group.innerHTML = `
       <div class="g-head">
         <span class="dot ${m.state}"></span>
         <span class="t"></span>
         <span class="l"></span>
-        <div class="acts"><span class="hint count-line"></span></div>
+        <span class="tag dim"></span>
+        <div class="acts">
+          <button class="link act-on">Enable all</button>
+          <button class="link dim act-off">Disable all</button>
+        </div>
       </div>
       <div class="tool-grid"></div>`;
-    group.querySelector(".t").textContent = m.name;
-    group.querySelector(".l").textContent = m.label && m.label !== m.name ? m.label : "";
-    group.querySelector(".count-line").textContent = `${m.tools.filter((t) => t.enabled).length}/${m.tools.length} enabled`;
+    group.querySelector(".t").textContent = m.name === "gateway" ? "Gateway" : m.name;
+    // The gateway's own tools need no long label.
+    group.querySelector(".l").textContent = m.name === "gateway" ? "built-in tools" : m.label && m.label !== m.name ? m.label : "";
+    const count = group.querySelector(".tag");
+    count.textContent = `${on} of ${m.tools.length} enabled`;
+    count.className = `tag ${on === m.tools.length ? "good" : on ? "warn" : "dim"}`;
+    group.querySelector(".act-on").disabled = on === m.tools.length;
+    group.querySelector(".act-off").disabled = on === 0;
+    group.querySelector(".act-on").onclick = () => setMachineTools(m.name, true);
+    group.querySelector(".act-off").onclick = () => {
+      if (confirm(`Disable every tool on ${m.name === "gateway" ? "the gateway" : m.name}? Agents' calls to them are refused until you enable them again.`)) setMachineTools(m.name, false);
+    };
     const list = group.querySelector(".tool-grid");
-    if (!rows.length) list.appendChild(el("div", "hint", filter ? "No tools match." : "No tools reported yet."));
+    if (!rows.length) list.appendChild(el("div", "g-empty", "No tools"));
     for (const t of rows) {
-      const card = el("div", "tool-card");
-      card.innerHTML = `<span class="name"></span><label class="switch" title="Allow this tool on this machine"><input type="checkbox"><span class="track"></span></label>`;
+      const card = el("label", "tool-card");
+      card.title = `${t.name} on ${m.name}`;
+      card.innerHTML = `<span class="name"></span><span class="switch"><input type="checkbox"><span class="track"></span></span>`;
       const nm = card.querySelector(".name");
       nm.textContent = t.name;
-      nm.title = t.name;
       nm.classList.toggle("off", !t.enabled);
       const box = card.querySelector("input");
       box.checked = t.enabled;
@@ -1471,6 +1613,21 @@ function renderToolsPage() {
     }
     host.appendChild(group);
   }
+  if (!host.children.length) host.innerHTML = `<div class="empty">No matching tools</div>`;
+}
+
+// Every tool on one device on or off at once.
+async function setMachineTools(machine, enabled) {
+  const target = state.tools.machines.find((m) => m.name === machine);
+  if (!target) return;
+  for (const t of target.tools) t.enabled = enabled;
+  const disabled = [];
+  for (const m of state.tools.machines) for (const t of m.tools) if (!t.enabled) disabled.push(`${m.name}:${t.name}`);
+  try {
+    await api("/api/tools/enabled", "POST", { disabled });
+    toast(`All tools ${enabled ? "enabled" : "disabled"} on ${machine}`);
+  } catch (e) { toast(e.message, true); }
+  await refreshTools();
 }
 
 async function saveTool(machine, tool, enabled) {
@@ -1490,7 +1647,7 @@ $("tools-all").onclick = async () => {
   try {
     await api("/api/tools/enabled", "POST", { disabled: [] });
     await refreshTools();
-    toast("All tools enabled on all machines");
+    toast("All tools enabled on all devices");
   } catch (e) { toast(e.message, true); }
 };
 
@@ -1505,9 +1662,8 @@ async function refreshStudios(fromButton = false) {
     if (data.studios.some((s) => !s.place && !s.placeProblem)) state.placeRetry = setTimeout(() => refreshStudios(), 2000);
     renderStats();
     renderStudioGroups();
-    renderDetail();
     renderNav();
-    renderHealth();
+    renderStudioCount();
     if (fromButton) toast("Studios refreshed");
   } catch (e) { if (fromButton) toast(e.message, true); }
 }
@@ -1599,7 +1755,7 @@ function renderHistory() {
   const host = $("history-list");
   host.innerHTML = "";
   if (!rows.length) {
-    host.appendChild(el("div", "empty", state.history.entries.length ? "No calls match these filters." : "No tool calls yet. Calls agents make through the gateway show up here."));
+    host.appendChild(el("div", "empty", state.history.entries.length ? "No matching calls" : "No calls"));
     return;
   }
   let day = null;
@@ -1622,7 +1778,7 @@ function renderHistory() {
     row.querySelector(".h-action").textContent = actionOf(e);
     row.querySelector(".h-tool").textContent = e.tool;
     const intent = row.querySelector(".h-intent");
-    intent.textContent = e.intent || (e.read ? "Read only - no reason needed" : "No reason given");
+    intent.textContent = e.intent || (e.read ? "Read only" : "No reason given");
     intent.classList.toggle("none", !e.intent);
     const where = row.querySelector(".h-where");
     const fact = (iconName, text, cls = "") => {
@@ -1672,25 +1828,50 @@ async function refreshHistory() {
 
 /* ---------- logs ---------- */
 const isErrEntry = (a) => a.ok === false || (a.type === "backend" && String(a.message || "").startsWith("down"));
+// The gateway's activity, newest last: every device, or one (state.logMachine),
+// optionally only errors or lines matching the search.
 function renderLogs() {
-  const all = $("logs-all").checked;
+  const errors = state.activity.filter((a) => isErrEntry(a) && Date.parse(a.timestamp || 0) > (state.logClearedAt || 0)).length;
+  $("nav-logs-count").hidden = !errors;
+  $("nav-logs-count").textContent = String(errors);
+  if (state.view !== "logs") return;
+  const machine = state.logMachine || "";
   const errsOnly = $("logs-errors").checked;
+  const query = $("logs-filter").value.trim().toLowerCase();
+  const names = (state.status?.backends || []).map((b) => b.name);
+  const segKey = JSON.stringify([names, machine]);
+  const seg = $("logs-machine");
+  if (seg.dataset.key !== segKey) {
+    seg.dataset.key = segKey;
+    seg.replaceChildren(...["", ...names].map((name) => {
+      const b = el("button", name === machine ? "on" : "", name || "All devices");
+      b.type = "button";
+      b.onclick = () => { state.logMachine = name; state.logKey = ""; renderLogs(); };
+      return b;
+    }));
+  }
+  const text = (a) => [a.tool, a.message, a.error, a.targetStudioId, a.backend].filter(Boolean).join(" ").toLowerCase();
+  // A line's device: its backend, else the prefix of the Studio it names.
+  const machineOf = (a) => a.backend || (a.targetStudioId ? String(a.targetStudioId).split(":")[0] : null);
   const rows = state.activity
-    .filter((a) => all || !a.backend || a.backend === state.selected)
-    .filter((a) => !errsOnly || isErrEntry(a));
-  const key = JSON.stringify([rows.length, rows[rows.length - 1]?.timestamp, all, errsOnly, state.selected]);
+    .filter((a) => Date.parse(a.timestamp || 0) > (state.logClearedAt || 0))
+    .filter((a) => !machine || machineOf(a) === machine)
+    .filter((a) => !errsOnly || isErrEntry(a))
+    .filter((a) => !query || text(a).includes(query));
+  const key = JSON.stringify([rows.length, rows[rows.length - 1]?.timestamp, machine, errsOnly, query]);
   if (key === state.logKey) return;
   state.logKey = key;
   const view = $("log-view");
-  const stick = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
+  const page = $("logs-page");
+  const stick = page.scrollTop + page.clientHeight >= page.scrollHeight - 30;
   view.innerHTML = "";
-  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors. All clear." : "No activity yet."}</div>`; return; }
+  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors" : query ? "No matching lines" : "No activity"}</div>`; return; }
   for (const a of rows) {
     const line = el("span", "row" + (isErrEntry(a) ? " is-err" : ""));
     const time = a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour12: false }) : "";
     const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : "backend";
     const main = a.tool || a.message || a.error || "";
-    const extra = [a.backend && all ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `- ${a.error}` : ""].filter(Boolean).join(" ");
+    const extra = [a.backend && !machine && !a.targetStudioId ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `- ${a.error}` : ""].filter(Boolean).join(" ");
     line.innerHTML = `<span class="t"></span>  <span class="tag ${cls}"></span> <span class="m"></span> <span class="dur"></span>`;
     line.querySelector(".t").textContent = time;
     line.querySelector(".tag").textContent = (a.type || "log").padEnd(7);
@@ -1698,111 +1879,76 @@ function renderLogs() {
     line.querySelector(".dur").textContent = extra;
     view.appendChild(line);
   }
-  if (stick) view.scrollTop = view.scrollHeight;
+  if (stick) page.scrollTop = page.scrollHeight;
 }
-$("logs-all").onchange = () => { state.logKey = ""; renderLogs(); };
+// A device's Logs button: the Logs page, filtered to it.
+function openMachineLog(name) {
+  state.logMachine = name;
+  state.logKey = "";
+  showView("logs");
+  requestAnimationFrame(() => { const page = $("logs-page"); page.scrollTop = page.scrollHeight; });
+}
 $("logs-errors").onchange = () => { state.logKey = ""; renderLogs(); };
-$("logs-clear").onclick = () => { state.activity = []; state.logKey = ""; renderLogs(); };
-
-/* ---------- settings: label-over-value rows, Edit opens the field inline ---------- */
-const SETTING_FIELDS = ["s-name", "s-label", "s-command", "s-args", "s-env"];
-function showSettingValues(b) {
-  const args = b.args || [];
-  const env = Object.entries(b.env || {});
-  $("v-name").textContent = b.name;
-  $("v-label").textContent = b.label && b.label !== b.name ? b.label : "None (the machine name is shown)";
-  $("v-command").textContent = b.command || "–";
-  $("v-args").textContent = args.length ? args.join(" ") : "None";
-  $("v-env").textContent = env.length ? env.map(([k]) => `${k}=•••`).join("\n") : "No variables set";
-}
-function populateSettings() {
-  const b = selectedBackend();
-  if (!b) return;
-  $("s-name").value = b.name;
-  $("s-label").value = b.label === b.name ? "" : (b.label || "");
-  $("s-command").value = b.command || "";
-  $("s-args").value = (b.args || []).join("\n");
-  $("s-env").value = Object.entries(b.env || {}).map(([k, v]) => `${k}=${v}`).join("\n");
-  showSettingValues(b);
-  document.querySelectorAll("#panel-settings .srow.editing").forEach((row) => row.classList.remove("editing"));
-  document.querySelectorAll("#panel-settings .srow[data-field] > button").forEach((btn) => { btn.textContent = "Edit"; });
-  state.settingsDirty = false;
-  $("s-dirty").textContent = "";
-  $("s-bar").hidden = true;
-}
-document.querySelectorAll("#panel-settings .srow[data-field]").forEach((row) => {
-  const btn = row.querySelector(":scope > button");
-  btn.onclick = () => {
-    const editing = row.classList.toggle("editing");
-    btn.textContent = editing ? "Close" : "Edit";
-    if (editing) setTimeout(() => $(row.dataset.field).focus(), 0);
-  };
-});
-for (const id of SETTING_FIELDS) {
-  $(id).addEventListener("input", () => { state.settingsDirty = true; $("s-dirty").textContent = "Unsaved changes"; $("s-bar").hidden = false; });
-}
-$("s-reset").onclick = () => populateSettings();
-$("s-save").onclick = async () => {
-  const b = selectedBackend();
-  if (!b) return;
-  try {
-    const name = $("s-name").value.trim();
-    validateMachineName(name);
-    const command = $("s-command").value.trim();
-    if (!command) throw new Error("Command is required.");
-    const result = await api(`/api/backends/${b.name}`, "PUT", {
-      name,
-      label: $("s-label").value.trim(),
-      command,
-      args: $("s-args").value.split("\n").map((l) => l.trim()).filter(Boolean),
-      env: parseEnvironment($("s-env").value),
-      enabled: b.enabled,
-    });
-    state.selected = result.backend.name;
-    state.settingsDirty = false;
-    toast(name === b.name ? "Saved: the machine's MCP is restarting" : `Renamed '${b.name}' to '${name}'`);
-    await refreshStatus();
-    await refreshTools();
-    selectBackend(name, true);
-  } catch (e) { toast(e.message, true); }
+$("logs-filter").addEventListener("input", () => { state.logKey = ""; renderLogs(); });
+$("logs-clear").onclick = () => {
+  const last = state.activity[state.activity.length - 1];
+  state.logClearedAt = last?.timestamp ? Date.parse(last.timestamp) : Date.now();
+  state.logKey = "";
+  renderLogs();
 };
 
 /* ---------- actions ---------- */
-$("copy-endpoint").onclick = async () => {
-  try { await navigator.clipboard.writeText($("endpoint-url").dataset.url); toast("Endpoint copied"); }
-  catch { toast("Copy failed; select the text manually", true); }
-};
 $("restart-all").onclick = async () => {
-  if (!confirm("Restart every machine's MCP? Calls in progress on them are cut off.")) return;
-  toast("Restarting all machines…");
-  try { await api("/api/backends/restart-all", "POST", {}); toast("All machines restarted"); refreshStatus(); refreshStudios(); }
+  if (!confirm("Restart every device's MCP? Calls in progress on them are cut off.")) return;
+  toast("Restarting all devices…");
+  try { await api("/api/backends/restart-all", "POST", {}); toast("All devices restarted"); refreshStatus(); refreshStudios(); }
   catch (e) { toast(e.message, true); }
-};
-$("d-restart").onclick = async () => {
-  toast(`Restarting ${state.selected}…`);
-  try { const r = await api(`/api/backends/${state.selected}/restart`, "POST", {}); toast(r.ok ? "Machine connected" : "Restart started; still connecting", !r.ok); refreshStatus(); }
-  catch (e) { toast(e.message, true); }
-};
-$("d-toggle").onclick = async () => {
-  const b = selectedBackend();
-  if (!b) return;
-  try { await api(`/api/backends/${b.name}/enabled`, "POST", { enabled: !b.enabled }); toast(b.enabled ? "Machine disabled" : "Machine enabled"); refreshStatus(); }
-  catch (e) { toast(e.message, true); }
-};
-$("d-delete").onclick = async () => {
-  const b = selectedBackend();
-  if (!b || !confirm(`Delete machine '${b.name}'? Its process will be stopped and removed from the gateway.`)) return;
-  try {
-    await api(`/api/backends/${b.name}`, "DELETE");
-    state.selected = null;
-    await refreshStatus();
-    showStudiosView();
-    toast("Machine deleted");
-  } catch (e) { toast(e.message, true); }
 };
 
-/* ---------- add machine ---------- */
-$("add-backend").onclick = () => { $("add-form").reset(); $("add-dialog").showModal(); setTimeout(() => $("a-name").focus(), 0); };
+/* ---------- add device ---------- */
+// SSH devices run Studio's MCP with the same options as the existing ones.
+const SSH_COMMAND = "C:\Program Files\OpenSSH\OpenSSH-Win64\ssh.exe";
+const SSH_REMOTE = { mac: "/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP", windows: "cd /d %LOCALAPPDATA%\Roblox && mcp.bat" };
+const sshArgs = (key, target, remote) => ["-T", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", target, remote];
+const addDevice = { kind: "mac", argsEdited: false, name: null };
+
+function setAddKind(kind) {
+  const wasCustom = addDevice.kind === "custom";
+  addDevice.kind = kind;
+  $("a-kind").querySelectorAll("button").forEach((btn) => btn.classList.toggle("on", btn.dataset.kind === kind));
+  $("add-dialog").classList.toggle("custom", kind === "custom");
+  $("a-ssh").hidden = kind === "custom";
+  if (kind === "custom") $("a-advanced").open = true;
+  else if (wasCustom) $("a-advanced").open = false;
+  fillAddArgs();
+}
+// The SSH fields write the arguments until they are edited by hand.
+function fillAddArgs() {
+  if (addDevice.kind === "custom" || addDevice.argsEdited) return;
+  $("a-args").value = sshArgs($("a-key").value.trim() || "<key>", $("a-target").value.trim() || "<user@host>", SSH_REMOTE[addDevice.kind]).join("\n");
+}
+
+function openAddDevice() {
+  $("add-form").reset();
+  $("add-form").hidden = false;
+  $("a-connect").hidden = true;
+  $("a-title").textContent = "Add device";
+  addDevice.argsEdited = false;
+  addDevice.kind = "mac";
+  // Prefilled from the newest SSH device.
+  const last = (state.status?.backends || []).filter((b) => b.remote).at(-1);
+  const keyAt = last?.args?.indexOf("-i") ?? -1;
+  $("a-key").value = keyAt >= 0 ? last.args[keyAt + 1] || "" : "";
+  $("a-command").value = last && /ssh(\.exe)?$/i.test(last.command || "") ? last.command : SSH_COMMAND;
+  $("a-advanced").open = false;
+  setAddKind("mac");
+  $("add-dialog").showModal();
+  setTimeout(() => $("a-name").focus(), 0);
+}
+$("device-add").onclick = openAddDevice;
+$("a-kind").onclick = (event) => { const btn = event.target.closest("button[data-kind]"); if (btn) setAddKind(btn.dataset.kind); };
+for (const id of ["a-target", "a-key"]) $(id).addEventListener("input", fillAddArgs);
+$("a-args").addEventListener("input", () => { addDevice.argsEdited = true; });
 $("a-cancel").onclick = () => $("add-dialog").close();
 $("add-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1810,33 +1956,49 @@ $("add-form").addEventListener("submit", async (event) => {
   try {
     const name = $("a-name").value.trim();
     validateMachineName(name);
+    const ssh = addDevice.kind !== "custom";
+    const target = $("a-target").value.trim();
+    const key = $("a-key").value.trim().replace(/^"(.*)"$/, "$1");
+    if (ssh && !addDevice.argsEdited && !target) throw new Error("SSH address is required.");
+    if (ssh && !addDevice.argsEdited && !key) throw new Error("SSH key is required.");
     const command = $("a-command").value.trim();
     if (!command) throw new Error("Command is required.");
+    const args = ssh && !addDevice.argsEdited ? sshArgs(key, target, SSH_REMOTE[addDevice.kind]) : $("a-args").value.split("\n").map((l) => l.trim()).filter(Boolean);
     submit.disabled = true;
     submit.textContent = "Adding…";
-    await api("/api/backends", "POST", {
-      name,
-      label: $("a-label").value.trim(),
-      command,
-      args: $("a-args").value.split("\n").map((l) => l.trim()).filter(Boolean),
-      env: parseEnvironment($("a-env").value),
-      enabled: true,
-    });
-    $("add-dialog").close();
+    await api("/api/backends", "POST", { name, label: $("a-label").value.trim(), command, args, env: parseEnvironment($("a-env").value), enabled: true });
     await refreshStatus();
-    selectBackend(name, true);
-    toast(`Machine '${name}' added`);
+    toast(`Added ${name}`);
+    if (!ssh) { $("add-dialog").close(); selectBackend(name, true); return; }
+    // Step 2: put the app on it.
+    addDevice.name = name;
+    $("add-form").hidden = true;
+    $("a-connect").hidden = false;
+    $("a-title").textContent = `Connect the app on ${name}`;
+    $("a-install").textContent = `npm run install:device -- ${name}`;
   } catch (e) { toast(e.message, true); }
-  finally { submit.disabled = false; submit.textContent = "Add machine"; }
+  finally { submit.disabled = false; submit.textContent = "Add device"; }
 });
+$("a-copy-install").onclick = async () => {
+  try { await navigator.clipboard.writeText($("a-install").textContent); toast("Command copied"); } catch { toast("Copy failed", true); }
+};
+$("a-pair").onclick = async () => {
+  const name = addDevice.name;
+  try {
+    const pairing = await api(`/api/devices/${encodeURIComponent(name)}/pair`, "POST", {});
+    const url = URL.createObjectURL(new Blob([JSON.stringify(pairing, null, 2)], { type: "application/json" }));
+    const link = el("a");
+    link.href = url;
+    link.download = "device.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Pairing file for ${name} saved`);
+  } catch (e) { toast(e.message, true); }
+};
+$("a-done").onclick = () => { $("add-dialog").close(); if (addDevice.name) selectBackend(addDevice.name, true); };
 
-/* ---------- tabs ---------- */
-$("tabs").addEventListener("click", (e) => {
-  const tab = e.target.closest(".tab");
-  if (!tab) return;
-  $("tabs").querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-  document.querySelectorAll("#detail .panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${tab.dataset.panel}`));
-});
 $("tool-filter").addEventListener("input", renderToolsPage);
 $("studios-refresh").onclick = () => refreshStudios(true);
 
@@ -1844,21 +2006,15 @@ $("studios-refresh").onclick = () => refreshStudios(true);
 async function refreshStatus() {
   try {
     state.status = await api("/api/status");
-    // Shown without the scheme so it fits; copied in full.
-    $("endpoint-url").dataset.url = state.status.endpoint;
-    $("endpoint-url").textContent = state.status.endpoint.replace(/^https?:\/\//, "");
-    $("endpoint-url").title = state.status.endpoint;
-    renderHealth();
     renderAlerts();
     renderNav();
     renderStats();
     renderStudioGroups();
-    renderDetail();
-    renderDevices();
+    renderFoot();
     document.title = "RAG - Roblox Agent Gateway";
+    window.Settings?.update();
   } catch {
     state.status = null;
-    renderHealth();
     renderAlerts();
     document.title = "⚠ RAG - Roblox Agent Gateway (offline)";
   }
@@ -1867,23 +2023,32 @@ async function refreshTools() {
   try { state.tools = await api("/api/tools"); state.toolsKey = ""; renderToolsPage(); } catch {}
 }
 async function refreshActivity() {
-  try { state.activity = await api("/api/activity?limit=300"); renderLogs(); renderDetail(); } catch {}
+  try { state.activity = await api("/api/activity?limit=300"); renderLogs(); renderStudioGroups(); } catch {}
 }
 
 (async function init() {
   $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 16);
   $("nav-projects").querySelector(".glyph").innerHTML = icon("folder", 16);
-  $("nav-devices").querySelector(".glyph").innerHTML = icon("server", 15);
   $("nav-tools").querySelector(".glyph").innerHTML = icon("wrench", 15);
   $("nav-assets").querySelector(".glyph").innerHTML = icon("upload", 16);
   $("nav-history").querySelector(".glyph").innerHTML = icon("history", 16);
-  $("add-backend").querySelector(".glyph").innerHTML = icon("plus", 16);
-  $("copy-endpoint").innerHTML = icon("copy", 14);
+  $("nav-logs").querySelector(".glyph").innerHTML = icon("logs", 16);
+  $("nav-settings").innerHTML = icon("settings", 17);
+  $("settings-close").innerHTML = icon("close", 16);
+  $("updates-btn").insertAdjacentHTML("afterbegin", icon("download", 16));
+  $("mcp-btn").innerHTML = icon("bot", 17);
+  $("mcp-bot").innerHTML = icon("bot", 22);
   window.Assets?.init();
+  // Back to the page from last time.
+  const saved = savedView();
+  if (PAGES[saved.view]) state.view = saved.view;
+  renderNav();
   // Which device this window is on (null on the hub PC itself).
   try { state.viewer = (await api("/api/devices")).viewer; } catch {}
   await refreshStatus();
-  renderNav();
+  // settings.js loads after this script.
+  if (document.readyState === "loading") await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  showView(state.view);
   refreshTools();
   refreshActivity();
   refreshStudios();
@@ -1898,5 +2063,6 @@ async function refreshActivity() {
   setInterval(refreshStudios, 20000);
 })();
 </script>
+<script src="/settings.js"></script>
 </body>
 </html>

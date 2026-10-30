@@ -42,7 +42,7 @@ function hubFor(dataRoot, machines, extra = {}) {
     clientHome: path.join(dataRoot, "client-home"),
     nodeCommand: process.execPath,
     hub: { name: "test hub", version: "0" },
-    config: { restartMinMs: 100, heartbeatMs: 1000 },
+    config: { restartMinMs: 100, heartbeatMs: 1000, allowLan: false },
     ...extra,
   });
 }
@@ -159,11 +159,17 @@ test("a paired device app sees the dashboard with its token and connects its cli
     await writeFile(path.join(appHome, "client.json"), JSON.stringify({ device: "agent", token: paired.token, routes: paired.routes.map((route) => ({ ...route, pinned: true })) }));
     const { startDevice } = await import(`${new URL(`file:///${CLIENT.replace(/\\/g, "/")}`).href}?app`);
     const states = [];
-    app = startDevice({ configDir: appHome, app: "9.9.9", logger: () => {}, onState: (next) => states.push(next.state) });
+    // The app adds its own methods: update is the Updates page's Update now.
+    let updateAsked = 0;
+    const methods = { update: async () => { updateAsked++; return { version: "9.9.9", checking: true }; } };
+    app = startDevice({ configDir: appHome, app: "9.9.9", logger: () => {}, onState: (next) => states.push(next.state), methods });
     const device = await until(() => devices.describe("agent").state === "connected" && devices.describe("agent"), 10000, "the app's client");
     assert.equal(device.route, "manual");
     assert.equal(device.app, "9.9.9");
+    assert.ok(device.capabilities.includes("update"), "the app's methods are advertised");
     assert.equal((await devices.call("agent", "info")).app, "9.9.9");
+    assert.deepEqual(await devices.call("agent", "update"), { version: "9.9.9", checking: true });
+    assert.equal(updateAsked, 1);
     assert.ok(states.includes("connected"));
 
     // Unpaired, the app is refused everywhere.

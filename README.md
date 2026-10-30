@@ -51,7 +51,7 @@ Unresponsive Studios are listed under `unresponsiveStudios` in `gateway_status` 
 
 ## Asset uploads
 
-Every tool that creates something permanent is a **batch** bound to one Studio. The gateway resolves the place, universe and creator from that Studio and creates everything under that creator - `groupId` when the place belongs to a group, `userId` otherwise - signed with the Open Cloud key of the account that is active on the Assets tab. A user-owned place can only be uploaded to by that same user's account; the gateway says so on the card and refuses to send anything otherwise.
+Every tool that creates something permanent is a **batch** bound to one Studio. The gateway resolves the place, universe and creator from that Studio and creates everything under that creator - `groupId` when the place belongs to a group, `userId` otherwise - signed with the Open Cloud key of the account that is active in Settings > Accounts. A user-owned place can only be uploaded to by that same user's account; the gateway says so on the card and refuses to send anything otherwise.
 
 | Tool | What it does |
 |---|---|
@@ -60,20 +60,20 @@ Every tool that creates something permanent is a **batch** bound to one Studio. 
 | `upload_videos` | `.mp4 .mov`, ≤5 min, ≤4096×2160 |
 | `upload_models` | `.fbx .gltf .glb .rbxm .rbxmx` |
 | `upload_meshes` | `.fbx .gltf .glb` uploaded as Models, then inserted into the target Studio under `parent` (default `game.Workspace`) with `InsertService:LoadAsset` |
-| `upload_game_passes` | from `.lua` definitions, optional icons, prices; rewrites each id in place |
+| `upload_game_passes` | a list of `{name, description?, price, icon?}`; returns each new id |
 | `update_game_passes` | edit existing gamepasses: name, description, price, on-sale state, icon; read back afterwards |
-| `upload_products` | from `.lua` definitions, price required per entry, optional icons |
+| `upload_products` | a list of `{name, description?, price, icon?}`; returns each new id |
 | `update_products` | edit existing developer products: name, description, price, on-sale state, icon; read back afterwards |
-| `upload_badges` | quota-aware as a batch; blocked past the free quota unless `paid` is set |
+| `upload_badges` | a list of `{name, description?, icon?}`; quota-aware as a batch, blocked past the free quota unless `paid` is set |
 | `update_badges` | rename / re-describe existing badges |
 | `asset_request_status` | long-poll a pending request |
 | `asset_context` | resolve a Studio's place, creator, credential state and badge quota; read-only |
 
-Every tool takes `target_studio_id` and `model` (the agent's own model name; the gateway writes the `Uploaded in an automation by <model>` attribution itself, stripping any the caller wrote). Every result is structured (`structuredContent` plus the same JSON as text): `request_id`, `state`, `decided_by`, `place`, and `items[]` with `asset` (file, definition path, instance path or badge id), `name`, `ok`, `id` / `reference` and `error`. A batch with some failures is reported entry by entry, because the ones that worked are permanent.
+Every tool takes `target_studio_id` and `model` (the agent's own model name; the gateway writes the `Uploaded in an automation by <model>` attribution itself, stripping any the caller wrote). Every result is structured (`structuredContent` plus the same JSON as text): `request_id`, `state`, `decided_by`, `place`, and `items[]` with `asset` (file, instance path or edited id, where there is one), `name`, `ok`, `id` / `reference` and `error`. A batch with some failures is reported entry by entry, because the ones that worked are permanent.
 
 ### How a request flows
 
-1. The agent calls a tool. The gateway validates the whole batch first - files, definitions, duplicate names, Roblox's hard limits - and refuses it before anything is queued if it cannot be honoured.
+1. The agent calls a tool. The gateway validates the whole batch first - files, names, prices, duplicate names, Roblox's hard limits - and refuses it before anything is queued if it cannot be honoured.
 2. A card appears on the Assets tab and a desktop notification fires. Media is copied into `snapshots/`; the preview, the screening and the upload all use that copy, so later changes to the source do not change the request.
 3. The MCP call blocks for the approval wait window (default 110 s). Approve runs the Open Cloud calls one entry at a time and returns the ids; Deny returns the reason. If the wait elapses first, the result says `STILL PENDING` and the agent long-polls `asset_request_status`.
 4. Undecided requests expire after the request lifetime (default 24 h).
@@ -123,12 +123,39 @@ The Projects page serves one `rojo serve` per `.project.json`, each on a port it
 - **Only the hub PC has Rojo.** Remote machines get no Rojo plugin or sync; `rojo_connect` refuses their Studios (in every action), the tool descriptions and server instructions name the hub's machine, and the dashboard tags only its Studios with their Rojo project.
 - Each project's output is in `logs\rojo\<id>.log` (the Logs action on the Projects page).
 
+## The hub and test copies
+
+One machine is the **hub**: the PC the gateway runs on, where you work in your own Studio (Team Create) and the repos live. `"hub": "win"` in `config.json` names it. It must be a backend not reached over SSH; without the setting, the first such backend is the hub. Rojo runs only there, `list_roblox_studios` marks it `hub: true`, and the server instructions tell agents which machine it is.
+
+**Many playtests of one game at once.** Studio can't edit a place while it playtests it, and a Studio runs one playtest at a time. So agents don't playtest in your Studio or queue behind each other. Each one calls `open_test_copy` (project, machine) and gets its own **test copy** of the game in its own Studio window, on any machine, the hub included. Building one takes these steps:
+
+1. **Snapshot.** The hub downloads the place's latest saved version: the project's `servePlaceIds` entry, or `place_id`. A Team Create place saves itself every few minutes, so the snapshot holds the map and every asset as you and your agents left them. Downloads that start within `reuse_snapshot_seconds` (default 60) of each other share one copy. `place_file` uses a `.rbxl` on the hub instead.
+2. **Build.** `rojo build` of the project as it is on disk, uncommitted edits included. The answer reports the repo's commit, branch and number of uncommitted files.
+3. **Merge.** `lib/place-merge.luau`, run with [Lune](https://github.com/lune-org/lune), lays the build over the snapshot by Rojo's sync rules:
+   - Project nodes without `$path` keep what the place has under them.
+   - `$path` nodes drop instances the repo doesn't have, unless `$ignoreUnknownInstances` is set.
+   - Only properties the project sets are written onto services.
+4. **Deliver and open.** The `.rbxl` is piped over the machine's SSH connection into `%LOCALAPPDATA%RAGplaces` (Windows) or `~/.rag/places` (Mac). Files older than three days there are deleted. Then `open_place` opens it on that machine, and the answer carries its `target_studio_id` for the playtest queue. On the hub, the copy opens from `<data>placescopies` (the newest 10 are kept).
+
+A test copy is a sandbox. Nothing done in it reaches the real place or the repo; code changes go into the repo, followed by a new copy. Its PlaceId is 0, so DataStores, teleports and uploads don't work in it.
+
+**Test copy windows:**
+- `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
+- Agents close their copy with `close_test_copy` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. The tool stops only Studio processes that have a test copy open, never yours.
+- Test copies don't count toward `open_place`'s per-machine launch cap. There is no limit by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
+
+**Downloading needs permission.** The active account (Settings > Accounts) needs one of:
+- an Open Cloud key with the Legacy Assets **manage** permission (`legacy-asset:manage`), ticked for **Place downloads**, or a key with nothing ticked;
+- a `.ROBLOSECURITY` cookie.
+
+Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add lune-org/lune`). The optional `"testCopies"` block in `config.json` overrides `keep`, `reuseSnapshotSeconds`, `buildTimeoutMs` and `downloadTimeoutMs`.
+
 ## Devices
 
 This PC is the **hub**. Every other machine can run the same app in **device mode**: a window onto the hub's dashboard (tools, machines, projects, upload approvals), plus a small **RAG client** (`client/rag-client.mjs`) that keeps the machine connected so the gateway can grow its own tools there. The Devices page lists them like T3's environments: the route in use, app and client version, system info, and each route in priority order. The design and protocol are in [docs/DEVICES.md](docs/DEVICES.md).
 
 - **Install on a machine:** `npm run install:device -- <machine>` from the hub PC. It pairs the device and installs the app over the machine's SSH settings (a Mac builds the app itself; Windows gets `dist\win-unpacked`).
-- **Routes:** *local* (this PC's own client), *tailscale* (`ws://<hub>.ts.net:4760/devices`, published with `tailscale serve`), *lan* (off until **Allow LAN connections** is ticked) and *manual* URLs. The device port also serves the dashboard to paired devices; every request needs the device's token (the hub keeps only hashes, in `devices.json`). **Unpair** revokes a device.
+- **Routes:** *local* (this PC's own client), *tailscale* (`ws://<hub>.ts.net:4760/devices`, published with `tailscale serve`), *lan* (on by default; the **LAN** switch under Settings > Devices) and *manual* URLs. The device port also serves the dashboard to paired devices; every request needs the device's token (the hub keeps only hashes, in `devices.json`). **Unpair** revokes a device.
 - **Agent tool:** `list_devices` (read-only). New device tools call `devices.call(name, method, params)` and add a handler to the client's `METHODS`.
 - Each device's log is in `logs\devices\<name>.log`. The device port is set with `devices.port` in `config.json`; `devices.tailscale: false` keeps it off the tailnet.
 
@@ -200,10 +227,14 @@ One gap: on the Mac, a window opened by hand from inside Studio may carry no pla
 
 ## Desktop app
 
-- **Studios** (default): every machine and open Studio with copyable target IDs and the place each one has open.
-- **Tools:** per-machine card grid of enable/disable toggles, including the gateway's own tools.
-- **Assets:** pending requests as cards (click one for the full record and the decision), History, Accounts, and the screening / lock / notification settings.
-- **Machine detail:** overview, live tool/stderr logs, and backend settings.
+The sidebar lists Studios, Projects, Tools, Assets, History and Logs. Its footer works like T3 Code's: **Settings** (gear) on the left; on the right a round **Updates** button (a dot when something needs a look; it opens a popover with the version this hub runs, the latest release, **Check now** and devices behind) and a robot **MCP** button that opens **Connect an agent**: the endpoint plus the exact setup for Claude Code, Codex, Cursor, VS Code or any Streamable HTTP client. Keys 1-6 switch pages, `,` opens Settings, `u` Updates, `m` Connect an agent, `/` focuses the page's search. The app reopens on the last page.
+
+- **Studios** (default): one box per device: its name, state and, at a glance, how long its MCP has run, its app and route, the machine and recent errors (**Restart**, **Logs**, **Settings**), then its open Studios, each with who made it (`by @username` or the group's name), its place ID and a copyable target ID. **Add device** walks through a Mac or Windows PC over SSH, then shows the install command and a pairing file.
+- **Projects:** the Rojo projects on the hub (the title says which machine that is).
+- **Tools:** per-device enable/disable toggles, including the gateway's own tools.
+- **Assets:** pending requests (click one for the full record and the decision) and History.
+- **Logs:** the gateway's activity, for every device or one (a device's **Logs** button opens it filtered), with search and **Errors only**; the sidebar counts errors.
+- **Settings** (the gear): a window over the current page (Esc or × closes it). A list on its left shows one section at a time: Devices (how devices connect: LAN and Tailscale; then per device: connection, playtests at once, enabled, client, routes, unpair, delete), Accounts, Assets (lock, screening, waiting, alerts) and Rojo. Updates live in the footer's Updates popover.
 
 The dashboard and its REST API are served on loopback only, with no credential.
 
@@ -257,7 +288,7 @@ npm run build
 ## Files
 
 - `config.json` - port, machines (name/label/command/args/env), per-machine disabled tools, and the `assets` block (approval wait, request lifetime, screening, automatic decisions, notifications, lock). Backend names use letters, numbers, and hyphens; `:` and `_` are reserved. Packaged builds copy this to the app's user-data directory on first launch.
-- `lib/assets/` - the approval service: `service.js` (the batch tools, the cards, the runners, the REST routes), `roblox.js` (every Open Cloud call, plus the cookie/CSRF badge-icon path), `media.js` (hashing and header-level probing), `luafile.js` (definition parsing and in-place id rewrite), `accounts.js`, `review.js` (the Codex screening), `requests.js` (the queue and the ledger), `snapshots.js`, `png.js`, `migrate.js`.
+- `lib/assets/` - the approval service: `service.js` (the batch tools, the cards, the runners, the REST routes), `roblox.js` (every Open Cloud call, plus the cookie/CSRF badge-icon path), `media.js` (hashing and header-level probing), `accounts.js`, `review.js` (the Codex screening), `requests.js` (the queue and the ledger), `snapshots.js`, `png.js`, `migrate.js`.
 - `lib/doorway.mjs` - the doorway: holds requests across restarts (no dependencies; also runs as `node doorway.mjs --config doorway.json`).
 - `lib/playtest-queue.js` - the playtest queue: `wait_for_playtest`, and the watcher that follows each Studio's mode and expires abandoned tickets.
 - `lib/place-launcher.js` - `open_place`: the already-open checks, launch records, guards and the wait for MCP. `lib/place-hosts.js` - how it lists Studio processes, checks files and launches on local Windows, Windows over SSH and the Mac. `lib/studio-identity.js` - matching a listed Studio to its process.

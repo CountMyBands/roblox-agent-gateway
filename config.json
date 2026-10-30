@@ -1,5 +1,6 @@
 {
   "port": 4747,
+  "hub": "win",
   "backends": [
     {
       "name": "win",

@@ -59,9 +59,9 @@ The gateway is meant to be the only way agents upload to Roblox. Each upload too
 
 1. The whole batch is checked up front (files, limits, duplicate names) and refused if any of it can't be honored.
 2. A card appears on the **Assets** tab, with a desktop notification. Media is copied into `snapshots/`, and that copy is what gets previewed, screened and uploaded.
-3. Images are **screened** by an AI model against the Roblox Community Standards. Only the image itself is sent. The verdict can auto-approve (`clear`), wait for a human (`caution`), or auto-deny (`violation`); each rule can be switched on or off. Requests with no images can pass straight through.
+3. Images are **screened** by an AI model against the Roblox Community Standards. Only the image itself is sent. The verdict can auto-approve (`clear`), wait for a human (`caution`), or auto-deny (`violation`); each rule can be switched on or off in the **Assets** section of the dashboard's Settings window. Requests with no images can pass straight through.
 4. The call waits up to about 110 s for a decision. If none arrives, the agent checks back with `asset_request_status`.
-5. Once approved, the upload goes out through the Open Cloud API, signed by whichever account is active. The asset is created under the place's real creator (the group or user read from the Studio, never typed in). A global **Lock uploads** switch can block everything at the last step.
+5. Once approved, the upload goes out through the Open Cloud API, signed by whichever account is active (accounts are managed in the Settings window's **Accounts** section). The asset is created under the place's real creator (the group or user read from the Studio, never typed in). A global **Lock uploads** switch in Settings > Assets can block everything at the last step.
 
 PNGs get alpha-bleeding applied so their edges don't go dark when Roblox scales them. `upload_animations` is the exception to all of this: it runs `CreateAssetAsync` inside Studio under the logged-in account, with no approval step.
 
@@ -85,6 +85,10 @@ Agents open places through this tool, never directly. It never opens a place tha
 
 The gateway chains 30-second CaptureService clips during a playtest. It copies each MP4 off the machine before Studio deletes it, then joins them with `ffmpeg` without re-encoding. It records the 3D world only, not UI.
 
+### Test copies
+
+The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub downloads the place's latest saved version from Roblox, runs `rojo build` on the project as it is on disk, and lays that build over the download with Lune, following Rojo's sync rules. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. Test copies don't count toward the per-machine launch cap, and a machine can set its own limit (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_test_copy` (which closes nothing else) when done.
+
 ## Restarts without downtime
 
 Agents connect to the **doorway**, not the gateway. It's a small Node process that owns the public ports and forwards to the gateway on internal ports.
@@ -97,7 +101,8 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 
 ## Desktop app and security
 
-- **Tabs:** Studios (target IDs and places), Tools (per-machine on/off switches), Assets (approvals, accounts, screening settings), History, and per-machine logs and settings.
+- **Pages:** Studios (target IDs and places), Projects (Rojo), Tools (per-machine on/off switches), Assets (approval requests and their history), History, and Logs.
+- **Settings window** (opened from the sidebar foot): Devices (how devices connect, and per-machine settings), Accounts (Roblox accounts, Open Cloud keys and cookies), Assets (screening, auto-decide rules, Lock uploads) and Rojo.
 - **Tray icon** colour shows connection health. Closing the window leaves the gateway running.
 - **Network exposure:** everything binds to `127.0.0.1`. The only thing reachable from other machines is the token-protected transfer relay, and only on the tailnet.
 - **Secrets:** API keys and cookies stay inside the process, and the UI only learns whether one is set.
@@ -113,6 +118,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Opening places and per-OS launching | `lib/place-launcher.js`, `lib/place-hosts.js` |
 | Unresponsive-Studio circuit breaker | `lib/target-health.js` |
 | Video capture | `lib/video-recorder.js` |
+| Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |
 | Call history | `lib/call-history.js` |
 | Desktop window, tray, supervisor | `electron/main.cjs` |
 

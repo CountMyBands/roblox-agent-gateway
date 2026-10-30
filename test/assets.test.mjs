@@ -93,11 +93,11 @@ const png = (name, fill = 120, size = 4) => {
   fs.writeFileSync(file, encode({ width: size, height: size, data: Buffer.alloc(size * size * 4, fill) }));
   return file;
 };
-const lua = (name, content) => {
-  const file = path.join(DATA_DIR, name);
-  fs.writeFileSync(file, content);
-  return file;
-};
+// Every file in a folder with its bytes and mtime, to show nothing wrote there.
+const snapshotFolder = (folder) => Object.fromEntries(fs.readdirSync(folder).sort().map((entry) => {
+  const file = path.join(folder, entry);
+  return [entry, { bytes: fs.readFileSync(file).toString("base64"), mtimeMs: fs.statSync(file).mtimeMs }];
+}));
 const latest = () => [...assets.queue.pending(), ...assets.queue.history()].sort((a, b) => b.id - a.id)[0];
 const MODEL = "Claude Fable 5.1";
 
@@ -442,32 +442,64 @@ test("a mesh batch with a bad parent or a non-mesh file is refused before anythi
 
 // -------------------------------------------------- passes and products
 
-test("a batch of gamepasses is created in the place's universe and every definition is rewritten", async () => {
-  const definitions = ["Lucky Shovel", "Golden Pick"].map((name, index) => lua(`Pass${index}.lua`, `return {\n\tName = "${name}",\n\tPrice = ${99 + index},\n\tIds = { Default = 0 },\n}\n`));
-  const done = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ definition: definitions[0] }, { definition: definitions[1], price: 250 }], model: MODEL }));
+test("a batch of gamepasses is created in the place's universe and every id comes back", async () => {
+  const done = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Lucky Shovel", price: 99 }, { name: "Golden Pick", description: "Digs faster.", price: 250 }], model: MODEL }));
   assert.equal(done.state, "completed", JSON.stringify(done));
   assert.equal(done.decided_by, "no-images", "no icons, nothing to screen");
   assert.equal(done.uploaded, 2);
+  assert.deepEqual(done.items.map((item) => item.name), ["Lucky Shovel", "Golden Pick"]);
   assert.deepEqual(done.items.map((item) => item.price), [99, 250]);
   assert.ok(done.items.every((item) => item.ok && /^\d+$/.test(item.id)));
-  assert.match(fs.readFileSync(definitions[0], "utf8"), new RegExp(`Default = ${done.items[0].id} `));
-  assert.match(fs.readFileSync(definitions[1], "utf8"), new RegExp(`Default = ${done.items[1].id} `));
-  assert.equal(done.items[0].rewrite.line, 4);
+  assert.ok(done.items.every((item) => !("rewrite" in item) && !("asset" in item)), "nothing about files in the result");
   const creates = outbound.filter((entry) => entry.url.endsWith("/universes/2000/game-passes"));
   assert.equal(creates.length, 2, "both created in the place's universe");
   assert.match(creates[1].body.toString("latin1"), /name="price"\r\n\r\n250/);
+  assert.match(creates[1].body.toString("latin1"), /Digs faster\.\r?\n\r?\nUploaded in an automation by Claude Fable 5\.1/);
+});
+
+test("gamepass entries need a name and a whole-number price, once per batch", async () => {
+  const before = outbound.length;
+  const noName = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ price: 10 }], model: MODEL }));
+  assert.match(noName.error, /needs a name/);
+  const noPrice = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Free Lunch" }], model: MODEL }));
+  assert.match(noPrice.error, /needs a price/);
+  const badPrice = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Half", price: 2.5 }], model: MODEL }));
+  assert.match(badPrice.error, /whole number/);
+  const twice = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Twin", price: 5 }, { name: "twin", price: 6 }], model: MODEL }));
+  assert.match(twice.error, /"twin" appears twice/);
+  assert.equal(outbound.slice(before).filter((entry) => entry.url.endsWith("/game-passes")).length, 0, "nothing was created");
+});
+
+test("a gamepass batch with icons creates every pass, returns the ids and never touches the agent's files", async () => {
+  const folder = fs.mkdtempSync(path.join(DATA_DIR, "agent-repo-"));
+  const icon = path.join(folder, "speed.png");
+  fs.writeFileSync(icon, encode({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 140) }));
+  fs.writeFileSync(path.join(folder, "Passes.lua"), 'return {\n\tSpeed = { Name = "Speed Coil", Price = 75, Ids = { Default = 0 } },\n}\n');
+  const untouched = snapshotFolder(folder);
+
+  const pending = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Speed Coil", price: 75, icon }, { name: "Jump Coil", price: 50 }], model: MODEL }));
+  assert.equal(pending.state, "pending", "an icon is something to look at");
+  const request = assets.queue.get(pending.request_id);
+  assert.deepEqual(request.batch.map((row) => [row.name, row.priceLabel]), [["Speed Coil", "75 Robux"], ["Jump Coil", "50 Robux"]]);
+  assert.ok(request.batch.every((row) => !("rewrite" in row) && !("option" in row)));
+
+  const approved = await post(`/api/assets/requests/${request.id}/approve`, {});
+  assert.equal(approved.body.request.state, "completed", JSON.stringify(approved.body));
+  const done = structured(await assets.handleTool("asset_request_status", { request_id: request.id }));
+  assert.equal(done.uploaded, 2);
+  assert.deepEqual(done.items.map((item) => [item.name, item.ok, item.icon]), [["Speed Coil", true, "speed.png"], ["Jump Coil", true, null]]);
+  assert.ok(done.items.every((item) => /^\d+$/.test(item.id)));
+  assert.deepEqual(snapshotFolder(folder), untouched, "the gateway reads only the icon it was given and writes nothing there");
 });
 
 test("a gamepass with an icon waits for a human and flags a duplicate name", async () => {
-  const definition = lua("Iconed.lua", 'return {\n\tName = "Already There",\n\tIds = { Default = 0 },\n}\n');
-  const pending = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ definition, price: 25, icon: png("pass-icon.png", 99, 8) }], model: MODEL }));
+  const pending = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Already There", price: 25, icon: png("pass-icon.png", 99, 8) }], model: MODEL }));
   assert.equal(pending.state, "pending", "an icon is something to look at");
   const request = assets.queue.get(pending.request_id);
   assert.equal(request.batch[0].duplicate, true);
   assert.ok(request.banners.some((banner) => banner.level === "danger" && /already exists/.test(banner.text)));
   assert.equal(request.preview.kind, "image");
   assets.queue.deny(request.id, "test cleanup");
-  assert.equal(fs.readFileSync(definition, "utf8").includes("Default = 0"), true, "a denied definition is untouched");
 });
 
 test("gamepass edits patch only the changed fields in the place's universe and read each pass back", async () => {
@@ -495,12 +527,16 @@ test("gamepass edits patch only the changed fields in the place's universe and r
 });
 
 test("developer products need a price per entry and go straight through without icons", async () => {
-  const definition = lua("Product.lua", 'return {\n\tName = "Coins",\n\tIds = { Default = 0 },\n}\n');
-  const refused = structured(await assets.handleTool("upload_products", { target_studio_id: "test:alpha", products: [{ definition }], model: MODEL }));
-  assert.match(refused.error, /price is required/);
-  const done = structured(await assets.handleTool("upload_products", { target_studio_id: "test:alpha", products: [{ definition, price: 10 }], model: MODEL }));
+  const before = outbound.length;
+  const refused = structured(await assets.handleTool("upload_products", { target_studio_id: "test:alpha", products: [{ name: "Coins" }], model: MODEL }));
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /needs a price/);
+  assert.equal(outbound.slice(before).filter((entry) => entry.url.endsWith("/developer-products")).length, 0, "nothing was created");
+  const done = structured(await assets.handleTool("upload_products", { target_studio_id: "test:alpha", products: [{ name: "Coins", price: 10 }], model: MODEL }));
   assert.equal(done.state, "completed", JSON.stringify(done));
-  assert.match(fs.readFileSync(definition, "utf8"), /Default = \d{3} /);
+  assert.equal(done.items[0].name, "Coins");
+  assert.equal(done.items[0].price, 10);
+  assert.match(done.items[0].id, /^\d+$/);
 });
 
 test("developer product edits send only the changed fields and read the product back", async () => {
@@ -548,27 +584,57 @@ test("a product edit with an icon waits for a human and flags a name another pro
 // -------------------------------------------------------------- badges
 
 test("badges are counted against the daily quota as a batch, and blocked past it without authorisation", async () => {
-  const definitions = ["First Dig", "Second Dig", "Third Dig"].map((name, index) => lua(`Badge${index}.lua`, `return {\n\tName = "${name}",\n\tDescription = "Dig.",\n\tId = 0,\n}\n`));
+  const badges = ["First Dig", "Second Dig", "Third Dig"].map((name) => ({ name, description: "Dig." }));
   process.env.TEST_BADGE_QUOTA = "2";
   try {
-    const blocked = structured(await assets.handleTool("upload_badges", { target_studio_id: "test:alpha", badges: definitions.map((definition) => ({ definition })), model: MODEL }));
+    const blocked = structured(await assets.handleTool("upload_badges", { target_studio_id: "test:alpha", badges, model: MODEL }));
     assert.equal(blocked.state, "pending");
     const request = assets.queue.get(blocked.request_id);
     assert.equal(request.blocked, true);
     assert.match(request.blockedReason, /2 left, 3 requested/);
     assert.ok(request.banners.some((banner) => banner.level === "danger" && /SPENDS|did not authorise/.test(banner.text)));
     assets.queue.deny(request.id, "test cleanup");
-    assert.ok(definitions.every((definition) => fs.readFileSync(definition, "utf8").includes("Id = 0")));
   } finally {
     delete process.env.TEST_BADGE_QUOTA;
   }
 
   // Within quota, with no icons, the whole batch goes straight through.
-  const done = structured(await assets.handleTool("upload_badges", { target_studio_id: "test:alpha", badges: definitions.slice(0, 2).map((definition) => ({ definition })), model: MODEL }));
+  const before = outbound.length;
+  const done = structured(await assets.handleTool("upload_badges", { target_studio_id: "test:alpha", badges: badges.slice(0, 2), model: MODEL }));
   assert.equal(done.state, "completed", JSON.stringify(done));
   assert.equal(done.uploaded, 2);
-  assert.ok(done.items.every((item) => item.ok && item.cost === 0 && item.icon === null));
-  assert.match(fs.readFileSync(definitions[0], "utf8"), /Id = \d+,/);
+  assert.deepEqual(done.items.map((item) => item.name), ["First Dig", "Second Dig"]);
+  assert.ok(done.items.every((item) => item.ok && /^\d+$/.test(item.id) && item.cost === 0 && item.icon === null));
+  const creates = outbound.slice(before).filter((entry) => /\/legacy-badges\/v1\/universes\/2000\/badges$/.test(entry.url));
+  assert.equal(creates.length, 2);
+  assert.match(creates[0].body.toString("latin1"), /name="name"\r\n\r\nFirst Dig\r\n/);
+  assert.match(creates[0].body.toString("latin1"), /Dig\.\r?\n\r?\nUploaded in an automation by Claude Fable 5\.1/);
+
+  const refused = structured(await assets.handleTool("upload_badges", { target_studio_id: "test:alpha", badges: [{ description: "No name." }], model: MODEL }));
+  assert.match(refused.error, /needs a name/);
+});
+
+test("requests saved before definitions were dropped still read back and finish", async () => {
+  // A record from before: batch rows and results carry the old definition fields.
+  const old = assets.queue.create({
+    tool: "upload_game_passes", type: "Gamepasses", title: "Create 1 gamepass", account: "User Eleven", editable: {}, files: [],
+    batchKind: "monetization",
+    batch: [{ name: "Old Pass", asset: "C:/repo/Old.lua", option: "Default", price: 5, priceLabel: "5 Robux", net: "3 Robux", rewrite: { file: "C:/repo/Old.lua", line: 3, before: "Ids = { Default = 0 }", after: "Ids = { Default = <new id> }" }, fileIndex: -1, url: null }],
+  });
+  const pending = structured(await assets.handleTool("asset_request_status", { request_id: old.id, wait: false }));
+  assert.equal(pending.state, "pending");
+  // No runner survives a restart, so approving it fails cleanly rather than throwing.
+  const approved = await post(`/api/assets/requests/${old.id}/approve`, {});
+  assert.equal(approved.body.request.state, "failed");
+  const done = structured(await assets.handleTool("asset_request_status", { request_id: old.id, wait: false }));
+  assert.equal(done.state, "failed");
+
+  const finished = assets.queue.create({ tool: "upload_badges", type: "Badges", title: "Create 1 badge", account: "User Eleven", editable: {}, files: [], batchKind: "badges", batch: [{ name: "Old Badge", asset: "C:/repo/Badge.lua", rewrite: { file: "C:/repo/Badge.lua", line: 2, before: "Id = 0", after: "Id = 1" }, fileIndex: -1 }] });
+  assets.queue.update(finished, { state: "completed", result: { items: [{ asset: "C:/repo/Badge.lua", name: "Old Badge", ok: true, id: "77", rewrite: { file: "C:/repo/Badge.lua", line: 2, before: "Id = 0", after: "Id = 77" } }], uploaded: 1, failed: 0 } });
+  const read = structured(await assets.handleTool("asset_request_status", { request_id: finished.id, wait: false }));
+  assert.equal(read.ok, true);
+  assert.equal(read.items[0].id, "77");
+  assert.ok((await getJson("/api/assets/state")).history.some((request) => request.id === finished.id), "the dashboard state still serves it");
 });
 
 test("badge edits are a batch with nothing to review, read back after moderation", async () => {
@@ -703,18 +769,17 @@ test("PNG edges are bled before the request is made, and the setting turns that 
 test("the automatic pass-throughs can be switched off, one layer at a time", async () => {
   const previous = (await getJson("/api/assets/state")).config.autoDecide;
   assert.equal(previous.approveWithoutImages, true, "on by default");
-  const pass = (name) => lua(`${name}.lua`, `return {\n\tName = "${name} Pass",\n\tIds = { Default = 0 },\n}\n`);
   try {
     // With only the broad rule off, an iconless gamepass still has nothing to
     // see or play, so the narrower rule passes it.
     await post("/api/assets/config", { autoDecide: { ...previous, approveWithoutImages: false } });
-    const narrow = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ definition: pass("Narrow"), price: 25 }], model: MODEL }));
+    const narrow = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "Narrow Pass", price: 25 }], model: MODEL }));
     assert.equal(narrow.state, "completed");
     assert.equal(narrow.decided_by, "nothing-to-review");
 
     // With both off, everything waits.
     await post("/api/assets/config", { autoDecide: { ...previous, approveWithoutImages: false, approveUnreviewable: false } });
-    const pending = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ definition: pass("OffSwitch"), price: 25 }], model: MODEL }));
+    const pending = structured(await assets.handleTool("upload_game_passes", { target_studio_id: "test:alpha", game_passes: [{ name: "OffSwitch Pass", price: 25 }], model: MODEL }));
     assert.equal(pending.state, "pending", "with both rules off, it must wait");
     assets.queue.deny(pending.request_id, "test cleanup");
   } finally {

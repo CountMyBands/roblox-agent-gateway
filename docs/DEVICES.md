@@ -16,9 +16,9 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 | Route | How the client reaches the hub |
 |---|---|
 | **Local** | This PC: the hub runs `client/rag-client.mjs` itself (plain Node) over stdin/stdout. |
-| **LAN** | `ws://<hub LAN IP>:4760/devices`, the shortest path at home. Off until **Allow LAN connections** is ticked on the Devices page. |
+| **LAN** | `ws://<hub LAN IP>:4760/devices`, the shortest path at home. On by default; the **LAN** switch under Settings > Devices turns it off (`devices.allowLan` in `config.json` sets the default). |
 | **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
-| **Manual** | A `ws://` or `wss://` URL added on the Devices page. |
+| **Manual** | A `ws://` or `wss://` URL added in Settings > Devices. |
 
 The client tries them top to bottom and reconnects through the first that works; the
 one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN
@@ -116,5 +116,19 @@ place (the `.app` bundle on a Mac, the app folder on Windows) and starts it agai
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
 
 The hub itself is not updated from releases: it is where the code is changed, and it
-deploys itself with `npm run update`. `config.json` can set `updates.repo`,
-`updates.checkMinutes`, or `updates.enabled: false`.
+deploys itself with `npm run update`. That stamps the commit it was built from (and
+whether it had uncommitted changes) into the packed app. `config.json` can set
+`updates.repo`, `updates.checkMinutes`, or `updates.enabled: false`.
+
+The round **Updates** button at the bottom of the dashboard's sidebar shows a dot when something
+needs a look. It opens a popover with:
+- the version this hub runs (the release it was built from, or its version and commit), and
+  whether it matches the release's commit;
+- the latest release, with **Check now** (`POST /api/updates/check`);
+- every device's app version, and whether it is behind.
+
+**Update now** asks a connected device to
+check for an update immediately instead of within 15 minutes. It goes through
+`POST /api/devices/<name>/update`, which calls the `update` method the app adds to its
+client (`startDevice({ methods })`). Apps from before this method existed show no
+button and still update by themselves.

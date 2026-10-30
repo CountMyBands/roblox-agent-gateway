@@ -94,7 +94,7 @@ test("wait_for_playtest without a target picks an eligible Studio with the short
     const tool = catalog.tools.find((t) => t.name === "wait_for_playtest");
     assert.ok(!(tool.inputSchema.required || []).includes("target_studio_id"), "target_studio_id is optional");
     assert.ok(tool.inputSchema.properties.place_id && tool.inputSchema.properties.universe_id);
-    assert.match(tool.description, /LEAVE target_studio_id OUT/);
+    assert.match(tool.description, /Omit target_studio_id/);
     assert.match(tool.description, /autoPick/);
     const listing = JSON.parse(textOf(await call("list_roblox_studios", {})));
     assert.equal(listing.studios.find((s) => s.target_studio_id === "home:s1").autoPick, false);

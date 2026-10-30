@@ -559,6 +559,14 @@ async function startDeviceClient() {
     configDir,
     app: app.getVersion(),
     logger: (line) => appendDesktopLog(`[client] ${line}`),
+    // The hub's Updates page: check for a release now instead of within 15
+    // minutes. Answered before the check starts, since installing quits the app.
+    methods: {
+      update: async () => {
+        setTimeout(() => void deviceUpdater?.check(), 500);
+        return { version: app.getVersion(), checking: Boolean(deviceUpdater) && app.isPackaged };
+      },
+    },
     onState: (next) => {
       const changed = next.state !== deviceState.state || next.route !== deviceState.route;
       deviceState = next;

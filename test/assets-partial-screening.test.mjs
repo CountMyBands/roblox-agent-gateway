@@ -88,11 +88,6 @@ const png = (name) => {
   fs.writeFileSync(file, encode({ width: 4, height: 4, data: Buffer.alloc(64, fill++) }));
   return file;
 };
-const lua = (name, content) => {
-  const file = path.join(DATA_DIR, name);
-  fs.writeFileSync(file, content);
-  return file;
-};
 const MODEL = "Claude Opus 5.5";
 const uploads = () => outbound.filter((entry) => entry.url.endsWith("/assets/v1/assets"));
 const displayName = (entry) => entry.body.toString("latin1").match(/"displayName":"([^"]*)"/)[1];
@@ -181,13 +176,12 @@ test("a violation the screening cannot pin on single images still denies the who
 });
 
 test("a gamepass whose icon is flagged is skipped; the other passes are created", async () => {
-  const definitions = ["Fine Pass", "Fire Pass", "Plain Pass"].map((name, index) => lua(`Partial${index}.lua`, `return {\n\tName = "${name}",\n\tPrice = ${10 + index},\n\tIds = { Default = 0 },\n}\n`));
   const done = structured(await assets.handleTool("upload_game_passes", {
     target_studio_id: "test:alpha",
     game_passes: [
-      { definition: definitions[0], icon: png("pass-fine.png") },
-      { definition: definitions[1], icon: png("pass-molotov.png") },
-      { definition: definitions[2] },
+      { name: "Fine Pass", price: 10, icon: png("pass-fine.png") },
+      { name: "Fire Pass", price: 11, icon: png("pass-molotov.png") },
+      { name: "Plain Pass", price: 12 },
     ],
     model: MODEL,
   }));
@@ -195,8 +189,7 @@ test("a gamepass whose icon is flagged is skipped; the other passes are created"
   assert.equal(done.decided_by, "screening");
   assert.equal(done.uploaded, 2);
   assert.equal(done.failed, 1);
-  assert.deepEqual(done.items[1], { asset: definitions[1], name: "Fire Pass", ok: false, error: "screening: depicts a Molotov cocktail" });
+  assert.deepEqual(done.items[1], { name: "Fire Pass", ok: false, error: "screening: depicts a Molotov cocktail" });
   assert.ok(done.items[0].ok && done.items[2].ok);
-  assert.match(fs.readFileSync(definitions[1], "utf8"), /Default = 0/, "the skipped definition is untouched");
-  assert.doesNotMatch(fs.readFileSync(definitions[0], "utf8"), /Default = 0/);
+  assert.ok(/^\d+$/.test(done.items[0].id) && /^\d+$/.test(done.items[2].id));
 });

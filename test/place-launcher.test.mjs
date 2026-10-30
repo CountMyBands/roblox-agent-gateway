@@ -193,6 +193,23 @@ test("launches are capped per place per hour and per machine", async (t) => {
   assert.equal(world.launches.length, 3);
 });
 
+// Each agent opens its own test copy, so copies are limited by the machine's
+// own test copy limit instead, and do not use up its launches either.
+test("test copies neither meet nor use the per-machine launch cap", async (t) => {
+  const { world, open, launcher } = await setup(t, { maxLaunchesPerMachine: 2 });
+  world.onLaunch = (spec) => { world.spawn(spec); world.list(spec, "x"); };
+  const copies = ["a", "b", "c", "d"].map((n) => `C:\\Users\\me\\AppData\\Local\\RAG\\places\\game-2026102${n === "a" ? 1 : 2}-12000${"abcd".indexOf(n)}.rbxl`);
+  for (const file of copies) world.files.add(file);
+  for (const file of copies) assert.equal((await open({ machine: "win", file })).status, "connected");
+  assert.equal((await open({ machine: "win", place_id: 1 })).status, "connected");
+  assert.equal((await open({ machine: "win", place_id: 2 })).status, "connected");
+  assert.equal((await open({ machine: "win", place_id: 3 })).status, "refused");
+  const opened = launcher.openedAs("win:studio-1");
+  assert.deepEqual(opened, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true });
+  assert.equal(launcher.openedAs("win:studio-5").testCopy, false);
+  assert.equal(launcher.openedAs("win:nope"), null);
+});
+
 test("a Studio the user just opened is waited for, not launched again", async (t) => {
   const { world, open } = await setup(t);
   world.procs.push({ pid: 77, age: 0, placeId: 42 });

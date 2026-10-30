@@ -306,13 +306,16 @@ function runSocket({ onState = () => {}, exitOnFailure = true } = {}) {
 // The desktop app in device mode: keep this device connected to the hub.
 // configDir holds client.json ({ device, token, routes }); app is the app's
 // version, reported to the hub.
-export function startDevice({ configDir, app = null, logger = null, onState } = {}) {
+// methods: extra handlers the app adds (e.g. update), advertised like the
+// client's own.
+export function startDevice({ configDir, app = null, logger = null, onState, methods = {} } = {}) {
   if (configDir) {
     CONFIG_DIR = configDir;
     CONFIG_PATH = path.join(configDir, "client.json");
   }
   if (logger) log = (...parts) => logger(parts.join(" "));
   APP = app;
+  Object.assign(METHODS, methods);
   return runSocket({ onState, exitOnFailure: false });
 }
 export { CLIENT_VERSION };

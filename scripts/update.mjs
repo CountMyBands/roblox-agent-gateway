@@ -98,8 +98,14 @@ if (fromDist.length) {
   for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
-say("packing...");
-const pack = spawnSync("npm run pack", { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
+// The commit the hub runs, for its Updates page (package.json's buildCommit
+// and buildDirty in the packed app).
+const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });
+const commit = /^[0-9a-f]{40}$/.test(git("rev-parse", "HEAD").stdout.trim()) ? git("rev-parse", "HEAD").stdout.trim() : null;
+const dirty = commit ? git("status", "--porcelain").stdout.trim() !== "" : false;
+const buildInfo = commit ? ` -- "-c.extraMetadata.buildCommit=${commit}" "-c.extraMetadata.buildDirty=${dirty}"` : "";
+say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
+const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
 if (pack.status !== 0) {
   console.error(`[update] npm run pack failed (exit ${pack.status}).${fs.existsSync(EXE) ? " Starting whatever is in dist so agents are not left waiting." : ""}`);
 }
