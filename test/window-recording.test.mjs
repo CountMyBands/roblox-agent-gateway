@@ -58,6 +58,9 @@ test("capture scripts only take the gateway's own ids and integers", () => {
 test("the machines fetch the pinned ffmpeg and check its SHA-256", () => {
   const win = psEnsureFfmpeg();
   assert.match(win, new RegExp(FFMPEG_BUILDS["win32-x64"].archives[0].sha256));
+  // A decoded value passed as a cmdlet argument must be in parentheses, or
+  // PowerShell reads it as text plus a stray byte array.
+  assert.match(win, /-Uri \(\[Text\.Encoding\]::UTF8\.GetString\(/);
   assert.match(win, new RegExp(`'${FFMPEG_VERSION.replace(/\./g, "\\.")}'`));
   const mac = macInstallScript();
   for (const name of ["mac-capture-host.c", "mac-window-recorder.swift", "install-mac.sh", "ffmpeg.txt"]) assert.match(mac, new RegExp(`cat > "\\$S/${name.replace(/\./g, "\\.")}"`));
