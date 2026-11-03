@@ -10,18 +10,68 @@
 //   rag-window-recorder --pid N --out file.mp4 --status file.json
 //                       [--stop file] [--max seconds] [--fps 30]
 //       Records the pid's largest window until the stop file appears, SIGTERM
-//       or SIGINT, or --max seconds. The window is captured even when other
-//       windows cover it. The status file is rewritten as the state changes:
-//       {"state":"starting"|"recording"|"done"|"error", ...}.
+//       or SIGINT, the pid exits, or --max seconds. The window is captured
+//       even when other windows cover it. The status file is rewritten as the
+//       state changes: {"state":"starting"|"recording"|"done"|"error", ...}.
+//
+// Whatever ScreenCaptureKit does, a recorder exits: one that lingers breaks
+// every later recording on the Mac (see runFromOwnCopy).
 
 import AppKit
 import AVFoundation
 import CoreGraphics
 import CoreMedia
+import Darwin
 import Foundation
 import ScreenCaptureKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
+
+// Each recording runs from its own copy of this binary,
+// ~/.rag/bin/recorders/rag-window-recorder-<recording id>. replayd, the
+// daemon behind ScreenCaptureKit, tells its clients apart by executable path,
+// so two recorders started from one path keep knocking each other's
+// connection off: both streams die with SCStreamErrorDomain -3805 ("the
+// application connection being interrupted"). That broke recordings whenever
+// two sessions recorded at once, and for good once one such recorder hung.
+// execv keeps the pid, so the capture host stays the parent and its Screen
+// Recording grant still covers us. The copy is deleted on exit.
+var ownCopy: String? = nil
+
+func runFromOwnCopy() {
+  let args = CommandLine.arguments
+  guard !args.contains("--probe"), let i = args.firstIndex(of: "--status"), i + 1 < args.count else { return }
+  let exe = URL(fileURLWithPath: Bundle.main.executablePath ?? args[0]).resolvingSymlinksInPath()
+  let dir = exe.deletingLastPathComponent()
+  if dir.lastPathComponent == "recorders" { ownCopy = exe.path; return }
+  let stem = URL(fileURLWithPath: args[i + 1]).deletingPathExtension().lastPathComponent
+  guard !stem.isEmpty, stem.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return }
+  let fm = FileManager.default
+  let copies = dir.appendingPathComponent("recorders")
+  try? fm.createDirectory(at: copies, withIntermediateDirectories: true)
+  // Copies of recorders that died without cleaning up.
+  let dayAgo = Date().addingTimeInterval(-86_400)
+  for name in (try? fm.contentsOfDirectory(atPath: copies.path)) ?? [] {
+    let file = copies.appendingPathComponent(name).path
+    if let modified = (try? fm.attributesOfItem(atPath: file))?[.modificationDate] as? Date, modified < dayAgo { try? fm.removeItem(atPath: file) }
+  }
+  let copy = copies.appendingPathComponent("rag-window-recorder-\(stem)").path
+  try? fm.removeItem(atPath: copy)
+  do {
+    try fm.copyItem(atPath: exe.path, toPath: copy)
+    try fm.setAttributes([.modificationDate: Date(), .posixPermissions: 0o755], ofItemAtPath: copy)
+  } catch { return } // record from the shared path rather than not at all
+  var argv: [UnsafeMutablePointer<CChar>?] = ([copy] + args.dropFirst()).map { strdup($0) }
+  argv.append(nil)
+  execv(copy, argv)
+  try? fm.removeItem(atPath: copy) // execv failed: carry on from here
+}
+runFromOwnCopy()
+
+func quit(_ code: Int32) -> Never {
+  if let ownCopy { unlink(ownCopy) }
+  exit(code)
+}
 // A capture stream needs this process's WindowServer connection, which only
 // AppKit sets up (without it: "Assertion failed: (did_initialize)"). No Dock
 // icon, no menu bar.
@@ -80,7 +130,7 @@ func writeStatus(_ value: [String: Any]) {
 
 func fail(_ code: String, _ message: String) -> Never {
   writeStatus(["state": "error", "code": code, "error": message, "at": nowMs()])
-  exit(1)
+  quit(1)
 }
 
 func describe(_ error: Error) -> (String, String) {
@@ -259,6 +309,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   func finish(error: (String, String)?) {
     if stopping { return }
     stopping = true
+    // Past this the MP4 is lost anyway; exiting is what matters.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+      fail(error?.0 ?? "stuck", "the recorder could not finish its file within 20 s of stopping\(error.map { " (\($0.1))" } ?? "")")
+    }
     let done: () -> Void = { [self] in
       guard let writer, let input, firstPts != nil else {
         if let error { fail(error.0, error.1) }
@@ -274,13 +328,18 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         var status: [String: Any] = ["state": "done", "ok": true, "path": options.out, "frames": self.frames, "dropped": self.dropped, "width": self.width, "height": self.height, "durationSeconds": duration, "firstFrameAt": self.firstFrameAt, "at": nowMs()]
         if let error { status["warning"] = "capture ended early: \(error.1)" }
         writeStatus(status)
-        exit(0)
+        quit(0)
       }
     }
+    // After an interrupted connection stopCapture may never call back (a
+    // recorder waited on it for hours), so the file is finished either way.
+    var finishing = false
+    let once = { [self] in queue.async { if !finishing { finishing = true; done() } } }
     if let stream {
-      stream.stopCapture { _ in self.queue.async(execute: done) }
+      stream.stopCapture { _ in once() }
+      queue.asyncAfter(deadline: .now() + 3) { once() }
     } else {
-      done()
+      once()
     }
   }
 }
@@ -301,5 +360,11 @@ if !options.stop.isEmpty {
     if FileManager.default.fileExists(atPath: options.stop) { recorder.requestStop() }
   }
 }
+// Studio closed: keep what was recorded.
+Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+  if kill(options.pid, 0) != 0 && errno == ESRCH { recorder.requestStop() }
+}
 DispatchQueue.main.asyncAfter(deadline: .now() + options.maxSeconds) { recorder.requestStop() }
+// The last word: never outlive --max by much, whatever hangs.
+DispatchQueue.main.asyncAfter(deadline: .now() + options.maxSeconds + 30) { fail("stuck", "the recorder was still running 30 s past --max") }
 RunLoop.main.run()
