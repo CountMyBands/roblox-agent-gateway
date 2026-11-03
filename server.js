@@ -17,6 +17,7 @@ import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
 import { createVideoRecorder } from "./lib/video-recorder.js";
 import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
+import { findFfmpeg } from "./lib/ffmpeg.js";
 import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
 import { createTargetHealth } from "./lib/target-health.js";
 import { createCallHistory } from "./lib/call-history.js";
@@ -778,15 +779,18 @@ class Gateway {
       log: (entry) => this.log(entry),
       config: this.config.openPlace || {},
     });
-    // Playtest video through CaptureService, copied off each Studio's machine.
+    // Playtest video: the Studio window recorded on its own machine, cropped
+    // to the viewport with the bundled ffmpeg (lib/window-capture.js).
     // config.json's optional "recording" block overrides the defaults (see
     // DEFAULT_RECORDING_CONFIG).
+    this.ffmpeg = findFfmpeg({ configured: this.config.recording?.ffmpeg, root: ROOT });
     this.recorder = createVideoRecorder({
       studio: this,
       hostFor: (machine) => this.machineHostFor(machine),
+      machines: () => this.enabledBackends().map((rt) => rt.config.name),
       dataRoot: DATA_ROOT,
       log: (entry) => this.log(entry),
-      config: this.config.recording || {},
+      config: { ...(this.config.recording || {}), ffmpeg: this.ffmpeg.path },
     });
     // Every agent tool call, with its intent, machine and place, for the
     // dashboard's History page. config.json's optional "history" block
@@ -1610,9 +1614,35 @@ class Gateway {
   machineHostFor(machine) {
     const rt = this.backends.get(machine);
     if (!rt || rt.config.enabled === false) return { problem: `Machine '${machine}' is not enabled in the gateway. Machines: ${this.enabledBackends().map((b) => `'${b.config.name}'`).join(", ") || "none"}.` };
-    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt) });
+    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt), ffmpeg: this.ffmpeg?.path || null });
     if (host.problem) return { problem: host.problem };
     return { host, label: this.label(rt) };
+  }
+
+  // The OS process behind a listed Studio, for recording its window: the
+  // file open_place / open_test_copy opened it with, else the one process
+  // its place, file or window title points to. { pid } or { problem }.
+  async studioProcess(fullId) {
+    const target = this.parseTargetStudioId(fullId);
+    if (target.problem) return { problem: target.problem };
+    const reach = this.machineHostFor(target.machine);
+    if (reach.problem) return { problem: reach.problem };
+    let procs;
+    try { procs = await reach.host.listStudioProcesses(); }
+    catch (e) { return { problem: `could not list the Studios on '${target.machine}': ${e.message}` }; }
+    const base = (file) => String(file || "").split(/[\\/]/).pop().toLowerCase();
+    const opened = this.launcher.openedAs?.(target.fullId);
+    let matches = opened?.place?.file ? procs.filter((p) => p.file && base(p.file) === base(opened.place.file)) : [];
+    if (!matches.length) {
+      const identity = this.identityOf(target.fullId, this.listed.get(target.machine)?.get(target.fullId)?.name);
+      const lower = (text) => String(text || "").toLowerCase();
+      const names = identity.names.filter(Boolean).map(lower);
+      matches = procs.filter((p) => (identity.placeId && p.placeId === identity.placeId)
+        || (identity.file && p.file && base(p.file) === lower(identity.file))
+        || (p.title && names.some((name) => lower(p.title).startsWith(`${name} - `))));
+    }
+    if (matches.length === 1) return { pid: matches[0].pid };
+    return { problem: matches.length ? `${matches.length} Studio processes on '${target.machine}' match it` : `no Studio process on '${target.machine}' matches it` };
   }
 
   // open_place's way into a machine. A backend opts out with "openPlace": false.

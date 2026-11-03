@@ -19,6 +19,7 @@
     "install:startup": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\install-startup.ps1",
     "update": "node scripts/update.mjs",
     "prepare:rojo": "node scripts/prepare-rojo.mjs",
+    "prepare:ffmpeg": "node scripts/prepare-ffmpeg.mjs",
     "install:device": "node scripts/install-device.mjs"
   },
   "dependencies": {
@@ -63,6 +64,16 @@
         {
           "from": "bin/rojo",
           "to": "rojo"
+        },
+        {
+          "from": "bin/ffmpeg/win32-x64",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg.exe",
+            "LICENSE.txt",
+            "SOURCE.txt",
+            "VERSION"
+          ]
         }
       ]
     },

@@ -81,7 +81,7 @@ function recorderFor(world, dataRoot, config = {}) {
     studio: world.studio,
     hostFor: () => ({ host: world.host }),
     dataRoot,
-    config: { pollMs: 20, ...config },
+    config: { method: "capture_service", pollMs: 20, ...config },
     concat: async (inputs, output) => {
       joins.push(inputs.map((file) => path.basename(file)));
       fs.writeFileSync(output, Buffer.concat(inputs.map((file) => fs.readFileSync(file))));
