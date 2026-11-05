@@ -546,6 +546,11 @@ async function quitApp(mode = "quit") {
   if (mode === "restart") app.relaunch({ args: loginSettings().args });
   shutdownComplete = true;
   app.quit();
+  // A quit that began outside the app (SIGTERM, macOS's "Quit & Reopen")
+  // was cancelled by before-quit so this could drain first, and Electron then
+  // ignores this app.quit(): the process stayed up for good. Everything is
+  // finished by now, so leave anyway.
+  setTimeout(() => app.exit(0), 3000);
 }
 
 // The device's RAG client runs inside this process. Its saved state
@@ -624,6 +629,7 @@ async function startDevice() {
       dataRoot,
       log: (line) => appendDesktopLog(`[mac] ${line}`),
       icon: assetPath("icon.png"),
+      restart: () => quitApp("restart"),
     });
     let granted = null;
     macAccess.onStatus((next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });

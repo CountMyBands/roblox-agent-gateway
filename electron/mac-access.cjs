@@ -70,8 +70,9 @@ function lastJson(text) {
 }
 
 // electron: { app, shell, systemPreferences, BrowserWindow, ipcMain }.
-// dataRoot: the data folder. log(line). icon: the window's icon.
-function createMacAccess({ electron, dataRoot, log = () => {}, icon = null }) {
+// dataRoot: the data folder. log(line). icon: the window's icon. restart():
+// quits cleanly and starts the app again.
+function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, restart = null }) {
   const { app, shell, systemPreferences, BrowserWindow, ipcMain } = electron;
   let window = null;
   let reason = null;
@@ -156,7 +157,11 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null }) {
     ipcReady = true;
     ipcMain.handle("rag-permissions:status", () => status());
     ipcMain.handle("rag-permissions:request", (_event, kind) => request(kind));
-    ipcMain.handle("rag-permissions:relaunch", () => { app.relaunch({ args: ["--hidden"] }); app.quit(); });
+    ipcMain.handle("rag-permissions:relaunch", () => {
+      if (restart) return void restart();
+      app.relaunch({ args: ["--hidden"] });
+      app.exit(0);
+    });
     ipcMain.handle("rag-permissions:close", () => { if (window && !window.isDestroyed()) window.close(); });
   }
 

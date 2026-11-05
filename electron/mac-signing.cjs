@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const SIGN_SOURCE = path.join(__dirname, "mac", "sign-app.sh");
-// One try per version per half hour: a Mac that cannot sign keeps running
+// One try per build per half hour: a Mac that cannot sign keeps running
 // ad-hoc (and says so in its Permissions window) instead of restarting forever.
 const RETRY_MS = 30 * 60 * 1000;
 
@@ -94,11 +94,13 @@ async function ensureStableSignature({ app, dataRoot, log = () => {} }) {
   const attemptFile = path.join(dir, "attempt.json");
   let attempt = null;
   try { attempt = JSON.parse(fs.readFileSync(attemptFile, "utf8")); } catch {}
-  if (attempt?.version === app.getVersion() && Date.now() - Number(attempt.at) < RETRY_MS) {
+  // The same code as last time means that try failed (signing changes the
+  // requirement); a new build, even of the same version, gets its own try.
+  if (attempt?.requirement === status.requirement && Date.now() - Number(attempt.at) < RETRY_MS) {
     log(`still not signed with this Mac's identity after a try at ${new Date(attempt.at).toISOString()}; see ${path.join(dir, "sign.log")}`);
     return { ...status, failed: true };
   }
-  fs.writeFileSync(attemptFile, JSON.stringify({ version: app.getVersion(), at: Date.now() }));
+  fs.writeFileSync(attemptFile, JSON.stringify({ version: app.getVersion(), requirement: status.requirement, at: Date.now() }));
   const script = path.join(dir, "resign.sh");
   fs.writeFileSync(script, resignScript({ pid: process.pid, bundle: status.bundle, signScript, dir, log: path.join(dir, "sign.log") }), { mode: 0o700 });
   spawn("/bin/sh", [script], { detached: true, stdio: "ignore" }).unref();
