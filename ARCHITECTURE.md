@@ -83,7 +83,7 @@ Agents open places through this tool, never directly. It never opens a place tha
 
 ### Video recording
 
-Roblox's CaptureService stopped returning videos in Studio 0.745, so the gateway records the Studio window on its own machine, in the user's session: a ScreenCaptureKit recorder under a "RAG Screen Recorder" app that holds the Mac's Screen Recording permission, or ffmpeg's Windows Graphics Capture on Windows. A magenta overlay flashed over the viewport at the start tells the hub exactly where the viewport is; the bundled ffmpeg (FFmpeg 9.0.2, pinned GPL builds fetched at install time) crops the video to it and trims the flash. The result is the game view with its UI, without Studio's panels. The old CaptureService path stays behind a setting.
+Roblox's CaptureService stopped returning videos in Studio 0.745, so the gateway records the Studio window on its own machine, in the user's session: a ScreenCaptureKit recorder that the Roblox Agent Gateway app on the Mac runs as its own child, so the app's own Screen Recording permission covers it (the app re-signs itself with a Mac-local identity so that permission survives updates), or ffmpeg's Windows Graphics Capture on Windows. The same app takes OS-level screenshots and sends mouse and keyboard input for agents (`machine_screenshot`, `machine_input`); nothing that captures or types is ever started over SSH. A magenta overlay flashed over the viewport at the start tells the hub exactly where the viewport is; the bundled ffmpeg (FFmpeg 9.0.2, pinned GPL builds fetched at install time) crops the video to it and trims the flash. The result is the game view with its UI, without Studio's panels. The old CaptureService path stays behind a setting.
 
 ### Test copies
 

@@ -85,9 +85,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The recorder and the input/permissions tool the app carries in
+      # Contents/MacOS (signed with it, so macOS lists only the app).
+      - run: sh lib/recorder/build-mac-tools.sh bin/mac-tools
       - run: npx electron-builder --mac dir --arm64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}"
       # Not signed with a Developer ID: an ad-hoc signature keeps the bundle
-      # valid on Apple silicon.
+      # valid on Apple silicon. Each Mac re-signs it with its own identity
+      # (electron/mac/sign-app.sh) so its privacy permissions last.
       - run: codesign --force --deep --sign - "dist/mac-arm64/Roblox Agent Gateway.app"
       - run: ditto -c -k --keepParent "dist/mac-arm64/Roblox Agent Gateway.app" "RAG-${{ needs.version.outputs.version }}-darwin-arm64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -111,6 +111,10 @@ test("the app knows what to replace and how", async () => {
   assert.match(mac, /kill -0 42/);
   assert.match(mac, /mv '\/Applications\/Roblox Agent Gateway\.app' "\$old"/);
   assert.match(mac, /open '\/Applications\/Roblox Agent Gateway\.app'/);
+  assert.doesNotMatch(mac, /sign-app/, "nothing to sign with unless asked");
+  const signed = updater.swapScript({ platform: "darwin", pid: 42, unpacked: "/tmp/new/Roblox Agent Gateway.app", target: "/Applications/Roblox Agent Gateway.app", exe: "x", log: "/tmp/u.log", sign: { script: "/d/signing/sign-app.sh", dir: "/d/signing" } });
+  const signAt = signed.indexOf("sh '/d/signing/sign-app.sh' '/Applications/Roblox Agent Gateway.app' '/d/signing'");
+  assert.ok(signAt > signed.indexOf("ditto") && signAt < signed.indexOf("open '"), "the new app is signed after the swap, before it opens");
   const win = updater.swapScript({ platform: "win32", pid: 7, unpacked: "C:\\u\\new", target: "C:\\Apps\\RAG", exe: "C:\\Apps\\RAG\\Roblox Agent Gateway.exe", log: "C:\\u\\u.log" });
   assert.match(win, /Get-Process -Id 7/);
   assert.match(win, /robocopy 'C:\\u\\new' 'C:\\Apps\\RAG' \/MIR/);

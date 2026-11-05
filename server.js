@@ -16,6 +16,7 @@ import { groupInfo, userInfo } from "./lib/assets/roblox.js";
 import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
 import { createVideoRecorder } from "./lib/video-recorder.js";
+import { createMachineControl } from "./lib/machine-control.js";
 import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
 import { findFfmpeg } from "./lib/ffmpeg.js";
 import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
@@ -792,6 +793,9 @@ class Gateway {
       log: (entry) => this.log(entry),
       config: { ...(this.config.recording || {}), ffmpeg: this.ffmpeg.path },
     });
+    // OS-level screenshots and input, run by the Roblox Agent Gateway app on
+    // the machine (a Mac) so macOS attributes them to the app, never to ssh.
+    this.machineControl = createMachineControl({ studio: this, devices: () => this.devices, dataRoot: DATA_ROOT, log: (entry) => this.log(entry) });
     // Every agent tool call, with its intent, machine and place, for the
     // dashboard's History page. config.json's optional "history" block
     // overrides the limits (see DEFAULT_HISTORY_CONFIG).
@@ -1614,7 +1618,9 @@ class Gateway {
   machineHostFor(machine) {
     const rt = this.backends.get(machine);
     if (!rt || rt.config.enabled === false) return { problem: `Machine '${machine}' is not enabled in the gateway. Machines: ${this.enabledBackends().map((b) => `'${b.config.name}'`).join(", ") || "none"}.` };
-    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt), ffmpeg: this.ffmpeg?.path || null });
+    // The app on the machine, over its device connection: a Mac records there.
+    const device = this.devices ? { call: (method, params, options) => this.devices.call(machine, method, params, options) } : null;
+    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt), ffmpeg: this.ffmpeg?.path || null, device });
     if (host.problem) return { problem: host.problem };
     return { host, label: this.label(rt) };
   }
@@ -1997,6 +2003,7 @@ class Gateway {
       if (this.playtests.toolNames.has(name)) return await this.playtests.handleTool(name, args || {});
       if (this.launcher.toolNames.has(name)) return await this.launcher.handleTool(name, args || {});
       if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
+      if (this.machineControl.toolNames.has(name)) return await this.machineControl.handleTool(name, args || {});
       if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
       if (this.testCopies?.toolNames.has(name)) return await this.testCopies.handleTool(name, args || {});
       if (this.devices?.toolNames.has(name)) return await this.devices.handleTool(name, args || {});
@@ -2158,6 +2165,7 @@ class Gateway {
       ...this.playtests.TOOLS,
       ...this.launcher.TOOLS,
       ...this.recorder.TOOLS,
+      ...this.machineControl.TOOLS,
       ...(this.assets ? this.assets.TOOLS : []),
       ...(this.rojoTools ? this.rojoTools.TOOLS : []),
       ...(this.testCopies ? this.testCopies.TOOLS : []),

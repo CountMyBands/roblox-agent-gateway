@@ -88,9 +88,9 @@ working. New tools add a handler to the client's `METHODS` and call
 `npm run install:device -- <machine>` from the hub PC, over the machine's SSH settings
 in `config.json`:
 
-- **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci` and
-  `electron-builder --mac --dir --arm64`, ad-hoc signed; a Mac app cannot be built on
-  Windows), installs it to `/Applications`, adds a login item
+- **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci`, the Mac tools
+  from `lib/recorder/build-mac-tools.sh`, and `electron-builder --mac --dir --arm64`; a
+  Mac app cannot be built on Windows), signs it with the Mac's own identity (see below), installs it to `/Applications`, adds a login item
   (`~/Library/LaunchAgents/com.robloxagentgateway.app.plist`) and opens it.
   `--no-build` reuses the last build.
 - **Windows:** copies `dist\win-unpacked` (from `npm run update`) to
@@ -136,3 +136,28 @@ check for an update immediately instead of within 15 minutes. It goes through
 `POST /api/devices/<name>/update`, which calls the `update` method the app adds to its
 client (`startDevice({ methods })`). Apps from before this method existed show no
 button and still update by themselves.
+
+## The app on a Mac: recording, screenshots, input
+
+On a Mac the app adds methods that macOS guards with privacy permissions
+(`electron/mac-access.cjs`):
+
+| Method | What it does |
+|---|---|
+| `screen.record` | starts `rag-window-recorder` on a Studio's window (`{ id, pid, maxSeconds, fps }`); the hub collects the MP4 from `~/.rag/recordings` over SSH |
+| `screen.capture` | a screenshot of a pid's main window or the main display, as base64 PNG (JPEG when large) |
+| `input.send` | mouse and keyboard events through `rag-mac-control` (`{ pid?, actions }`) |
+| `permissions.status` / `permissions.show` | whether Screen Recording and Accessibility are on; show the Permissions window |
+
+The tools ship in the bundle (`Contents/MacOS`) and run as the app's children,
+so macOS holds the app responsible: System Settings lists only **Roblox Agent
+Gateway**, and its two switches (Screen & System Audio Recording, Accessibility)
+cover everything. Nothing of the kind is ever run over SSH, where sshd would be
+the responsible process. Agents reach them through `machine_screenshot`,
+`machine_input` and `start_video_recording`.
+
+The permissions last across updates because each Mac signs the app with its
+own self-signed identity (`electron/mac/sign-app.sh`, keychain and password in
+`signing/` in the data folder): the updater signs each new version before
+opening it, and a version that starts unsigned signs itself and reopens
+(`electron/mac-signing.cjs`).

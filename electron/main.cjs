@@ -1,10 +1,14 @@
-const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, Tray, ipcMain, nativeImage, session, shell, systemPreferences } = require("electron");
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createUpdater } = require("./updater.cjs");
+// A Mac: recording, screenshots and input run here, under this app's own
+// privacy permissions (electron/mac-access.cjs), signed so they last.
+const macAccessModule = process.platform === "darwin" ? require("./mac-access.cjs") : null;
+const macSigning = process.platform === "darwin" ? require("./mac-signing.cjs") : null;
 
 const hiddenAtLaunch = process.argv.includes("--hidden");
 // Lifecycle flags, sent to the running instance by launching the exe again:
@@ -59,6 +63,7 @@ const device = readDeviceConfig();
 let deviceClient = null;
 let deviceUpdater = null;
 let deviceState = { state: "starting" };
+let macAccess = null;
 
 const hasLock = app.requestSingleInstanceLock();
 
@@ -373,6 +378,7 @@ function buildTrayMenu() {
       { label: deviceLine(), enabled: false },
       { type: "separator" },
       { label: "Open Roblox Agent Gateway", click: showWindow },
+      ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? "Permissions… (needs you)" : "Permissions…", click: () => macAccess.showPermissions() }] : []),
       { label: "Reload", click: () => { if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(dashboardUrl()); } },
       { label: `Check for Updates (this is ${app.getVersion()})`, click: () => void deviceUpdater?.check() },
       { type: "separator" },
@@ -562,6 +568,7 @@ async function startDeviceClient() {
     // The hub's Updates page: check for a release now instead of within 15
     // minutes. Answered before the check starts, since installing quits the app.
     methods: {
+      ...(macAccess ? macAccess.methods() : {}),
       update: async () => {
         setTimeout(() => void deviceUpdater?.check(), 500);
         return { version: app.getVersion(), checking: Boolean(deviceUpdater) && app.isPackaged };
@@ -607,6 +614,20 @@ async function useHubOrigin(origin) {
 async function startDevice() {
   dataRoot = app.getPath("userData");
   fs.mkdirSync(dataRoot, { recursive: true });
+  if (macSigning) {
+    // Before anything runs: an app still ad-hoc signed has itself signed with
+    // this Mac's identity and comes back, so its permissions survive updates.
+    const signing = await macSigning.ensureStableSignature({ app, dataRoot, log: (line) => appendDesktopLog(`[signing] ${line}`) });
+    if (signing.restarting) { shutdownComplete = true; app.quit(); return; }
+    macAccess = macAccessModule.createMacAccess({
+      electron: { app, shell, systemPreferences, BrowserWindow, ipcMain },
+      dataRoot,
+      log: (line) => appendDesktopLog(`[mac] ${line}`),
+      icon: assetPath("icon.png"),
+    });
+    let granted = null;
+    macAccess.onStatus((next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });
+  }
   await useHubOrigin(await pickHubOrigin());
   // Every request to one of the hub's addresses carries this device's token.
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
@@ -616,6 +637,8 @@ async function startDevice() {
   createWindow();
   createTray();
   await startDeviceClient();
+  // First start (and every start until both are on): the Permissions window.
+  if (macAccess) void macAccess.checkAtStart().catch((error) => appendDesktopLog(`[mac] permissions check failed: ${error.message}`));
   // Move the window to a better address (back on the LAN) while nobody is
   // looking at it, so a reload never interrupts.
   setInterval(async () => {
@@ -630,6 +653,8 @@ async function startDevice() {
     dataRoot,
     log: (line) => appendDesktopLog(`[update] ${line}`),
     quit: () => quitApp(),
+    // A Mac signs each new version with its own identity before opening it.
+    signApp: macSigning && app.isPackaged ? { script: macSigning.installSignScript(dataRoot), dir: macSigning.signingDir(dataRoot) } : null,
     onUpdate: ({ version }) => {
       if (Notification.isSupported()) new Notification({ title: "Roblox Agent Gateway is updating", body: `Installing ${version}; it restarts by itself.`, icon: assetPath("icon.png") }).show();
     },

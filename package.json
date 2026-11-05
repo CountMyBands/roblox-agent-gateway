@@ -94,6 +94,20 @@
       ],
       "icon": "electron/assets/icon-1024.png",
       "category": "public.app-category.developer-tools",
+      "extraFiles": [
+        {
+          "from": "bin/mac-tools",
+          "to": "MacOS",
+          "filter": [
+            "rag-window-recorder",
+            "rag-mac-control"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSScreenCaptureUsageDescription": "Roblox Agent Gateway records playtest videos and takes screenshots of Roblox Studio windows for your agents.",
+        "LSMinimumSystemVersion": "14.0"
+      },
       "identity": null
     }
   }

@@ -1,61 +1,28 @@
 #!/bin/sh
-# Installs the gateway's capture tools on the Mac into ~/.rag/bin. The gateway
-# runs this over ssh with the sources already written beside it ($SRC):
+# Installs what a Mac needs in ~/.rag/bin beside the Roblox Agent Gateway app.
+# The gateway runs this over ssh with its inputs already written beside it
+# ($SRC). Nothing here touches the screen: recording, screenshots and input
+# run inside the app (electron/mac-access.cjs), which carries its own tools.
 #
-#   RAG Screen Recorder.app   the host macOS grants Screen Recording to; built
-#                             once and never again unless it is missing, so
-#                             the grant survives gateway updates
-#   rag-window-recorder       ScreenCaptureKit window recorder, rebuilt when
-#                             its source changes
-#   ffmpeg, ffprobe           the pinned static build ($SRC/ffmpeg.txt lists
-#                             "<platform> <url> <sha256> <file in zip> <name>"),
-#                             downloaded and checked when the version changes
+#   ffmpeg, ffprobe   the pinned static build ($SRC/ffmpeg.txt lists
+#                     "<platform> <url> <sha256> <file in zip> <name>"),
+#                     downloaded and checked when the version changes
+#
+# It also retires what the gateway used before the app did the recording:
+# "RAG Screen Recorder.app" (a separate app holding its own Screen Recording
+# grant) and the rag-window-recorder that was built here.
 #
 # Prints GATEWAY_JSON:{...} with what it did.
 set -u
 SRC="$1"
 BIN="$HOME/.rag/bin"
-APP="$BIN/RAG Screen Recorder.app"
 mkdir -p "$BIN"
 built=""
-problem=""
 
-if [ ! -x "$APP/Contents/MacOS/rag-capture-host" ]; then
-  mkdir -p "$APP/Contents/MacOS"
-  cat > "$APP/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.robloxagentgateway.screen-recorder</string>
-  <key>CFBundleName</key><string>RAG Screen Recorder</string>
-  <key>CFBundleDisplayName</key><string>RAG Screen Recorder</string>
-  <key>CFBundleExecutable</key><string>rag-capture-host</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>1</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>LSUIElement</key><true/>
-  <key>NSScreenCaptureUsageDescription</key><string>Roblox Agent Gateway records Roblox Studio playtest windows for agents.</string>
-</dict></plist>
-PLIST
-  if clang -O2 -o "$APP/Contents/MacOS/rag-capture-host" "$SRC/mac-capture-host.c" 2>"$SRC/clang.log"; then
-    codesign --force --sign - --identifier com.robloxagentgateway.screen-recorder "$APP" >/dev/null 2>&1
-    built="$built host"
-  else
-    problem="clang failed: $(tail -3 "$SRC/clang.log" | tr '\n"\\' '   ')"
-  fi
-fi
-
-want=$(shasum -a 256 "$SRC/mac-window-recorder.swift" | cut -d' ' -f1)
-have=$(cat "$BIN/rag-window-recorder.sha256" 2>/dev/null || true)
-if [ -z "$problem" ] && { [ ! -x "$BIN/rag-window-recorder" ] || [ "$want" != "$have" ]; }; then
-  if swiftc -O -swift-version 5 -o "$BIN/rag-window-recorder.new" "$SRC/mac-window-recorder.swift" 2>"$SRC/swiftc.log"; then
-    mv -f "$BIN/rag-window-recorder.new" "$BIN/rag-window-recorder"
-    printf '%s' "$want" > "$BIN/rag-window-recorder.sha256"
-    built="$built recorder"
-  else
-    problem="swiftc failed (install Xcode or its command line tools): $(grep -m3 error: "$SRC/swiftc.log" | tr '\n"\\' '   ')"
-  fi
-fi
+retired=""
+for old in "$BIN/RAG Screen Recorder.app" "$BIN/rag-window-recorder" "$BIN/rag-window-recorder.sha256"; do
+  if [ -e "$old" ]; then rm -rf "$old" && retired="$retired $(basename "$old")"; fi
+done
 
 # ffmpeg: optional for recording on the Mac (the hub crops and encodes), so a
 # failed download is reported, not fatal.
@@ -82,8 +49,4 @@ fi
 
 rm -rf "$SRC"
 esc() { printf '%s' "$1" | tr '"\\' "''"; }
-if [ -n "$problem" ]; then
-  printf 'GATEWAY_JSON:{"error":"%s","ffmpeg":"%s"}\n' "$(esc "$problem")" "$(esc "$ffmpeg_state")"
-else
-  printf 'GATEWAY_JSON:{"ok":true,"built":"%s","bin":"%s","ffmpeg":"%s"}\n' "$(echo $built)" "$(esc "$BIN")" "$(esc "$ffmpeg_state")"
-fi
+printf 'GATEWAY_JSON:{"ok":true,"built":"%s","retired":"%s","bin":"%s","ffmpeg":"%s"}\n' "$(echo $built)" "$(esc "$(echo $retired)")" "$(esc "$BIN")" "$(esc "$ffmpeg_state")"

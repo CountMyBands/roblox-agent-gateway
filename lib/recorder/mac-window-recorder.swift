@@ -1,7 +1,9 @@
 // rag-window-recorder: records one app window on macOS with ScreenCaptureKit
-// and writes it as an H.264 MP4. The gateway builds it on the Mac (swiftc)
-// and runs it as a launchd job in the user's GUI session, so macOS asks for
-// Screen Recording permission for this binary, not for ssh or the app.
+// and writes it as an H.264 MP4. It ships inside the Roblox Agent Gateway app
+// (Contents/MacOS, built by build-mac-tools.sh) and the app starts it as its
+// own child (electron/mac-access.cjs), so macOS holds the app responsible:
+// the app's Screen Recording grant covers it, and System Settings only ever
+// lists "Roblox Agent Gateway". Never start it over ssh.
 //
 //   rag-window-recorder --probe [--pid N] [--request]
 //       JSON: whether Screen Recording is allowed, and the pid's windows.
@@ -34,20 +36,20 @@ setvbuf(stdout, nil, _IOLBF, 0)
 // connection off: both streams die with SCStreamErrorDomain -3805 ("the
 // application connection being interrupted"). That broke recordings whenever
 // two sessions recorded at once, and for good once one such recorder hung.
-// execv keeps the pid, so the capture host stays the parent and its Screen
-// Recording grant still covers us. The copy is deleted on exit.
+// execv keeps the pid and the responsible app, so the app's Screen Recording
+// grant still covers us. The copies live outside the app bundle (writing into
+// it would break its signature) and are deleted on exit.
 var ownCopy: String? = nil
 
 func runFromOwnCopy() {
   let args = CommandLine.arguments
   guard !args.contains("--probe"), let i = args.firstIndex(of: "--status"), i + 1 < args.count else { return }
   let exe = URL(fileURLWithPath: Bundle.main.executablePath ?? args[0]).resolvingSymlinksInPath()
-  let dir = exe.deletingLastPathComponent()
-  if dir.lastPathComponent == "recorders" { ownCopy = exe.path; return }
+  let copies = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".rag/bin/recorders").resolvingSymlinksInPath()
+  if exe.deletingLastPathComponent().path == copies.path { ownCopy = exe.path; return }
   let stem = URL(fileURLWithPath: args[i + 1]).deletingPathExtension().lastPathComponent
   guard !stem.isEmpty, stem.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil else { return }
   let fm = FileManager.default
-  let copies = dir.appendingPathComponent("recorders")
   try? fm.createDirectory(at: copies, withIntermediateDirectories: true)
   // Copies of recorders that died without cleaning up.
   let dayAgo = Date().addingTimeInterval(-86_400)

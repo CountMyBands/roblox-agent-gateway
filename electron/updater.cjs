@@ -62,9 +62,13 @@ function findUnpacked(staging, exeName, platform = process.platform) {
 const shQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
 
-// The script that swaps the app once this process (pid) has exited.
-function swapScript({ platform, pid, unpacked, target, exe, log }) {
+// The script that swaps the app once this process (pid) has exited. sign: on
+// a Mac, { script, dir } to sign the new app with the Mac's own identity
+// before it opens (electron/mac-signing.cjs), so its permissions carry over.
+function swapScript({ platform, pid, unpacked, target, exe, log, sign = null }) {
   if (platform === "darwin") {
+    const signing = sign ? `  sh ${shQuote(sign.script)} ${shQuote(target)} ${shQuote(sign.dir)} || echo "[$(date)] signing failed; the app signs itself when it starts"
+` : "";
     return `#!/bin/sh
 exec >>${shQuote(log)} 2>&1
 echo "[$(date)] waiting for pid ${pid} to exit"
@@ -74,7 +78,7 @@ rm -rf "$old"
 if mv ${shQuote(target)} "$old" && ditto ${shQuote(unpacked)} ${shQuote(target)}; then
   rm -rf "$old"
   echo "[$(date)] updated ${target}"
-else
+${signing}else
   echo "[$(date)] update failed; putting the old app back"
   rm -rf ${shQuote(target)}
   mv "$old" ${shQuote(target)}
@@ -107,7 +111,7 @@ function startSwap(script) {
 
 // options: app (Electron), hubOrigin (or a function returning the current one), token, dataRoot, log(line),
 // quit() (quits the app cleanly), onUpdate({ version }) (tells the user).
-function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, onUpdate = () => {} }) {
+function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, onUpdate = () => {}, signApp = null }) {
   const dir = path.join(dataRoot, "updates");
   let busy = false;
   let timers = [];
@@ -150,7 +154,7 @@ function createUpdater({ app, hubOrigin, token, dataRoot, log = () => {}, quit, 
 
       const logFile = path.join(dir, "update.log");
       const script = path.join(dir, process.platform === "darwin" ? "swap.sh" : "swap.ps1");
-      fs.writeFileSync(script, swapScript({ platform: process.platform, pid: process.pid, unpacked, target, exe: path.join(target, exeName), log: logFile }), { mode: 0o755 });
+      fs.writeFileSync(script, swapScript({ platform: process.platform, pid: process.pid, unpacked, target, exe: path.join(target, exeName), log: logFile, sign: signApp }), { mode: 0o755 });
       await startSwap(script);
       log(`installing ${latest.version}: the app restarts by itself`);
       onUpdate({ version: latest.version });

@@ -132,7 +132,7 @@ async function installMac(machine, deviceJson) {
     await ssh(machine, `${env}; rm -rf ${build}/src && mkdir -p ${build}/src && tar -xzf - -C ${build}/src`, { input: tarStream(ROOT, SOURCES) });
     step(`Building the app on ${machine.name} (npm ci + electron-builder; the first run downloads Electron)`);
     // node_modules is kept between builds so later ones are quick.
-    await ssh(machine, `${env}; set -e; cd ${build}/src; if [ -d ${build}/node_modules ]; then mv ${build}/node_modules node_modules; fi; npm ci --no-audit --no-fund; npx electron-builder --mac --dir --arm64 --publish never; mv node_modules ${build}/node_modules; codesign --force --deep --sign - "dist/mac-arm64/${APP_NAME}.app"; echo built`, { echo: true });
+    await ssh(machine, `${env}; set -e; cd ${build}/src; if [ -d ${build}/node_modules ]; then mv ${build}/node_modules node_modules; fi; npm ci --no-audit --no-fund; sh lib/recorder/build-mac-tools.sh bin/mac-tools; npx electron-builder --mac --dir --arm64 --publish never; mv node_modules ${build}/node_modules; codesign --force --deep --sign - "dist/mac-arm64/${APP_NAME}.app"; echo built`, { echo: true });
   }
 
   step(`Installing on ${machine.name}`);
@@ -159,6 +159,9 @@ if [ -w /Applications ]; then dest="/Applications/${APP_NAME}.app"; else mkdir -
 rm -rf "$dest"
 ditto "$built" "$dest"
 mkdir -p ${data}
+# Signed with this Mac's own identity, so its privacy permissions survive
+# updates (electron/mac/sign-app.sh; the app would do it on its first start).
+sh ${build}/src/electron/mac/sign-app.sh "$dest" ${data}/signing || echo "signing failed; the app signs itself when it starts"
 ${deviceJson ? `printf '%s' '${Buffer.from(JSON.stringify(deviceJson, null, 2)).toString("base64")}' | base64 -D > ${data}/device.json
 chmod 600 ${data}/device.json` : ""}
 mkdir -p "$HOME/Library/LaunchAgents"
