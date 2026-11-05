@@ -143,7 +143,7 @@ A test copy is a sandbox. Nothing done in it reaches the real place or the repo;
 - `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
 - Agents close their copy with `close_test_copy` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. The tool stops only Studio processes that have a test copy open, never yours. Closing ends the process (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file.
 - Copies an agent leaves open are closed for it: any copy no agent tool has touched for 15 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
-- Test copies don't count toward `open_place`'s per-machine launch cap. There is no limit by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
+- There is no limit on test copies by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
 
 **Downloading needs permission.** The active account (Settings > Accounts) needs one of:
 - an Open Cloud key with the Legacy Assets **manage** permission (`legacy-asset:manage`), ticked for **Place downloads**, or a key with nothing ticked;
@@ -234,7 +234,7 @@ Every call, in order:
 1. **Listed in MCP?** Then it answers `connected` with the `target_studio_id`. A published place is matched by the `(placeId: N)` in its name or its probed place; a file by its file name.
 2. **Running without MCP?** The gateway lists the machine's Studio processes. Windows names the place in each process's command line (`-placeId N`, a `roblox-studio:` protocol string, or the file path) and in the window title; the Mac usually does. Every window the gateway launched is also recognised by the pid it recorded. A window that has been up for longer than 3 minutes without appearing in MCP is `open_without_mcp` (MCP is off in it, or it is stuck on a dialog such as "no access to this place"), which is terminal: the agent is told only the user can fix it and not to call again. A younger one is waited for instead of launched.
 3. **One decision per place:** concurrent and repeated calls for the same place share one launch and one wait.
-4. **Guards:** after a launch that never connected (`failed` or `open_without_mcp`), the place is not relaunched for 10 minutes. Launches are capped at 3 per place per hour and 4 per machine per 10 minutes. A place that connected and was later closed can be reopened straight away.
+4. **Guards:** after a launch that never connected (`failed` or `open_without_mcp`), the place is not relaunched for 10 minutes. There is no cap on how many places or windows the gateway launches. A place that connected and was later closed can be reopened straight away.
 5. **Launch** (recorded first, so even a launch that dies halfway counts), find the new Studio process, then wait for MCP to list it. A call waits up to 100 s (`wait_seconds` 0-110) and answers `starting` if it is still loading; calling again keeps waiting on the same window.
 
 How each machine launches:
@@ -245,7 +245,7 @@ How each machine launches:
 
 Remote machines reuse their backend's own `ssh` arguments with the remote command swapped. The OS is inferred from the StudioMCP command; set `"os": "windows"` or `"mac"` on a backend if it cannot be, or `"openPlace": false` to keep agents from opening places on it.
 
-Launch records live in `launches.json` in the data directory (24 hours), so a gateway restart or update forgets nothing; recent ones are listed under `launches` in `gateway_status`. The timings and caps can be overridden with an optional `openPlace` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `connectTimeoutMs`, `identifyTimeoutMs`, `relaunchCooldownMs`, `maxLaunchesPerPlacePerHour`, `maxLaunchesPerMachine`, `machineWindowMs`).
+Launch records live in `launches.json` in the data directory (24 hours), so a gateway restart or update forgets nothing; recent ones are listed under `launches` in `gateway_status`. The timings and the cooldown can be overridden with an optional `openPlace` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `connectTimeoutMs`, `identifyTimeoutMs`, `relaunchCooldownMs`).
 
 One gap: on the Mac, a window opened by hand from inside Studio may carry no place id, so if its MCP is off the gateway cannot tell which place it holds and may open that place once more. Its own launch record stops it from happening a second time.
 

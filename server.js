@@ -772,7 +772,7 @@ class Gateway {
     this.playtests = createPlaytestQueue({ studio: this, log: (entry) => this.log(entry), config: this.config.playtest || {} });
     // Agents open places themselves through open_place, which never opens
     // the same place twice. config.json's optional "openPlace" block overrides
-    // the timings and caps (see DEFAULT_OPEN_PLACE_CONFIG).
+    // the timings and the cooldown (see DEFAULT_OPEN_PLACE_CONFIG).
     this.launcher = createPlaceLauncher({
       studio: this,
       hostFor: (machine) => this.placeHostFor(machine),

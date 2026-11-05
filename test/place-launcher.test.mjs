@@ -177,33 +177,26 @@ test("a place that connected and was then closed by the user can be reopened", a
   assert.equal(world.launches.length, 2);
 });
 
-test("launches are capped per place per hour and per machine", async (t) => {
-  const { world, open } = await setup(t, { maxLaunchesPerPlacePerHour: 2, maxLaunchesPerMachine: 3 });
+// No rate caps: a place that connected and was closed reopens as often as
+// asked, and a machine takes as many windows as agents open on it.
+test("launches are not capped per place or per machine", async (t) => {
+  const { world, open } = await setup(t);
   world.onLaunch = (spec) => { world.spawn(spec); world.list(spec, "x"); };
   const cycle = async (args) => { const body = await open(args); world.procs = []; world.listed = []; return body; };
-  assert.equal((await cycle({ machine: "win", place_id: 1 })).status, "connected");
-  assert.equal((await cycle({ machine: "win", place_id: 1 })).status, "connected");
-  const perPlace = await cycle({ machine: "win", place_id: 1 });
-  assert.equal(perPlace.status, "refused");
-  assert.match(perPlace.message, /last hour/);
-  assert.equal((await cycle({ machine: "win", place_id: 2 })).status, "connected");
-  const perMachine = await cycle({ machine: "win", place_id: 3 });
-  assert.equal(perMachine.status, "refused");
-  assert.match(perMachine.message, /Studio windows on 'win'/);
-  assert.equal(world.launches.length, 3);
+  for (let i = 0; i < 5; i++) assert.equal((await cycle({ machine: "win", place_id: 1 })).status, "connected");
+  for (let place = 2; place <= 8; place++) assert.equal((await cycle({ machine: "win", place_id: place })).status, "connected");
+  assert.equal(world.launches.length, 12);
 });
 
-// Each agent opens its own test copy, so copies are limited by the machine's
-// own test copy limit instead, and do not use up its launches either.
-test("test copies neither meet nor use the per-machine launch cap", async (t) => {
-  const { world, open, launcher } = await setup(t, { maxLaunchesPerMachine: 2 });
+test("test copies and places open side by side and are told apart", async (t) => {
+  const { world, open, launcher } = await setup(t);
   world.onLaunch = (spec) => { world.spawn(spec); world.list(spec, "x"); };
   const copies = ["a", "b", "c", "d"].map((n) => `C:\\Users\\me\\AppData\\Local\\RAG\\places\\game-2026102${n === "a" ? 1 : 2}-12000${"abcd".indexOf(n)}.rbxl`);
   for (const file of copies) world.files.add(file);
   for (const file of copies) assert.equal((await open({ machine: "win", file })).status, "connected");
   assert.equal((await open({ machine: "win", place_id: 1 })).status, "connected");
   assert.equal((await open({ machine: "win", place_id: 2 })).status, "connected");
-  assert.equal((await open({ machine: "win", place_id: 3 })).status, "refused");
+  assert.equal((await open({ machine: "win", place_id: 3 })).status, "connected");
   const opened = launcher.openedAs("win:studio-1");
   assert.deepEqual(opened, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true });
   assert.equal(launcher.openedAs("win:studio-5").testCopy, false);
