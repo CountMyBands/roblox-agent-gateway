@@ -25,10 +25,11 @@ import { createCallHistory } from "./lib/call-history.js";
 import { createRojoProjects } from "./lib/rojo-projects.js";
 import { createRojoTools } from "./lib/rojo-tools.js";
 import { createTestCopies, testCopyLimit } from "./lib/test-copies.js";
+import { LUAU_EDIT_STATE, createStudioCloser, undoStep } from "./lib/studio-closer.js";
 import { createDevices } from "./lib/devices.js";
 import { createUpdates } from "./lib/updates.js";
 import { guardRequests } from "./lib/request-guard.js";
-import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
+import { claimsProcess, describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // A packaged desktop app is installed in a read-only location. Keep mutable
@@ -779,6 +780,7 @@ class Gateway {
       dataRoot: DATA_ROOT,
       log: (entry) => this.log(entry),
       config: this.config.openPlace || {},
+      onConnected: (fullId) => { void this.captureUndoBaseline(fullId); },
     });
     // Playtest video: the Studio window recorded on its own machine, cropped
     // to the viewport with the bundled ffmpeg (lib/window-capture.js).
@@ -973,6 +975,13 @@ class Gateway {
     const local = this.enabledBackends().filter((rt) => !this.backendIsRemote(rt));
     return (local.find((rt) => rt.config.name === this.config.hub) || local[0])?.config.name || null;
   }
+  // Where playtests go: config.json's "playtestMachine" if it names an
+  // enabled machine, connected or not (a copy never falls back to the hub);
+  // without one, the hub. Edits stay on the hub.
+  playtestMachine() {
+    const rt = this.backends.get(this.config.playtestMachine);
+    return rt && rt.config.enabled !== false ? rt.config.name : this.hubMachine();
+  }
   // Rojo runs on the hub only, so only its Studios can sync.
   rojoMachines() { const hub = this.hubMachine(); return hub ? [hub] : []; }
   backendIsRemote(rt) { return rt.config.remote === true || /(^|[\\/])ssh(\.exe)?$/i.test(String(rt.config.command || "")); }
@@ -1053,8 +1062,9 @@ class Gateway {
     catch { return { error: `Could not parse the report from '${target.fullId}': ${text.slice(0, 500)}` }; }
   }
 
+  // The relay check flips HttpEnabled and back, which leaves an undo step.
   async transferCheck(targetStudioId) {
-    const outcome = await this.runTransferLuau(targetStudioId, LUAU_CHECK, {});
+    const outcome = await this.keepingUndoBaseline(targetStudioId, () => this.runTransferLuau(targetStudioId, LUAU_CHECK, {}));
     if (outcome.error) return { target: targetStudioId, ok: false, error: outcome.error };
     const check = { target: targetStudioId, ...outcome.report };
     this.recordRelayCheck(check);
@@ -1169,9 +1179,10 @@ class Gateway {
     if (problem) return json({ ok: false, stage: "preflight", error: problem }, true);
     if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: this.describeCheck(check) });
     const label = String(args.label || paths.join(", ")).slice(0, 200);
-    const up = check.mode === "http"
-      ? await this.runTransferLuau(source, LUAU_UPLOAD, { PATHS: luauStringList(paths), LABEL: luauString(label) })
-      : await this.inlineCopy(source, paths, label);
+    // Copying out edits nothing, but the HttpEnabled flip leaves an undo step.
+    const up = await this.keepingUndoBaseline(source, () => check.mode === "http"
+      ? this.runTransferLuau(source, LUAU_UPLOAD, { PATHS: luauStringList(paths), LABEL: luauString(label) })
+      : this.inlineCopy(source, paths, label));
     if (up.error) return json({ ok: false, stage: "copy", mode: check.mode, error: up.error }, true);
     this.log({ type: "transfer", targetStudioId: source, message: `copied ${up.report.count} instance(s), ${up.report.bytes} bytes, key ${up.report.key} (${check.mode})` });
     return json({ ok: true, stage: "copied", mode: check.mode, key: up.report.key, count: up.report.count, bytes: up.report.bytes, expiresAt: up.report.expiresAt });
@@ -1672,12 +1683,13 @@ class Gateway {
 
   // The listed Studio on one machine that has this place open, or null. A
   // published place is matched by the placeId in its name or its probed
-  // place; a file by its file name.
-  async findOpenStudio(machine, spec) {
+  // place; a file by its file name. skip(target_studio_id) leaves windows
+  // out (open_place: ones close_studio ended that are still listed).
+  async findOpenStudio(machine, spec, { skip = () => false } = {}) {
     const rt = this.backends.get(machine);
     if (!rt) return null;
     const parsed = await this.listedOn(rt);
-    const entries = parsed.map((s) => ({ target_studio_id: `${machine}:${s.id}`, name: String(s.name ?? s.id) }));
+    const entries = parsed.map((s) => ({ target_studio_id: `${machine}:${s.id}`, name: String(s.name ?? s.id) })).filter((e) => !skip(e.target_studio_id));
     if (spec.file) {
       const wanted = spec.file.split(/[\\/]/).pop().toLowerCase();
       return entries.find((e) => e.name.toLowerCase() === wanted) || null;
@@ -1710,7 +1722,7 @@ class Gateway {
       agentPlay,
       ...(agentPlay ? {} : { agentPlayNote: `Play is turned off for agents here (${this.playRefusal(target_studio_id).setting}): wait_for_playtest, start_stop_play and start_video_recording are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.` }),
       // A test copy is its agent's own, whatever its machine's autoPick.
-      ...(this.testCopies?.testCopyOf(target_studio_id) ? { testCopy: true, testCopyNote: "A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_test_copy when done." }
+      ...(this.testCopies?.testCopyOf(target_studio_id) ? { testCopy: true, testCopyNote: "A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done." }
         : this.autoPick(target_studio_id.slice(0, target_studio_id.indexOf(":"))) ? {} : { autoPick: false, autoPickNote: "Kept out of automatic picks (its machine has \"autoPick\": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to." }),
       place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
       ...(placeProblem ? { placeProblem } : {}),
@@ -1925,6 +1937,61 @@ class Gateway {
     return reply.isError ? null : parseStudioState(textOf(reply));
   }
 
+  // Whether a Studio has edits it may not have saved, for close_studio
+  // (lib/studio-closer.js): its undo history and whether it is a Team Create
+  // session. { report } or { error }.
+  async editState(fullId) {
+    const target = this.parseTargetStudioId(fullId);
+    if (target.problem) return { error: target.problem };
+    return this.runLuauReport(target, LUAU_EDIT_STATE, {}, "EDIT_STATE_ERROR:", "Edit", { timeoutMs: this.health.settings.probeTimeoutMs, quiet: true });
+  }
+
+  // close_studio tells edits from the noise every window collects (Studio's
+  // load-time changes, the gateway's housekeeping) by the window's last undo
+  // step when it opened (lib/studio-closer.js). Taken once a window the
+  // gateway launched first connects, reading until two reads agree: the
+  // first execute_luau in a fresh window records Studio's pending load-time
+  // changes as an undo step of its own. open_place answers after it.
+  captureUndoBaseline(fullId) {
+    this.undoBaselines ||= new Map();
+    if (this.undoBaselines.has(fullId)) return this.undoBaselines.get(fullId);
+    const capture = (async () => {
+      let step = undoStep(await this.editState(fullId));
+      for (let i = 0; i < 3 && step !== null; i++) {
+        const again = undoStep(await this.editState(fullId));
+        if (again === step) break;
+        step = again;
+      }
+      if (step !== null) this.launcher.setUndoBaseline(fullId, step);
+      else this.log({ type: "close-studio", targetStudioId: fullId, message: "could not read the window's undo history when it opened; close_studio will ask before closing it" });
+    })().catch(() => {}).finally(() => this.undoBaselines.delete(fullId));
+    this.undoBaselines.set(fullId, capture);
+    return capture;
+  }
+
+  // Runs the gateway's own housekeeping in a Studio (work that edits
+  // nothing but leaves an undo step) and moves the window's undo baseline
+  // past it, provided nothing had been edited before. Only windows with a
+  // baseline pay the two extra reads.
+  async keepingUndoBaseline(fullId, task) {
+    const baseline = this.launcher.openedAs(fullId)?.undoBaseline ?? null;
+    if (baseline === null) return task();
+    const before = undoStep(await this.editState(fullId));
+    try {
+      return await task();
+    } finally {
+      if (before === baseline) {
+        const after = undoStep(await this.editState(fullId));
+        if (after !== null) this.launcher.setUndoBaseline(fullId, after);
+      }
+    }
+  }
+
+  // The agent holding a playtest turn on a Studio ({ state, label, ... }), or null.
+  playtestHolder(fullId) {
+    return this.playtests.summary()[fullId]?.holder || null;
+  }
+
   // Whether agents may start play on a machine's Studios (see playRefusal).
   agentPlay(machine) {
     return !["start_stop_play", `${machine}:start_stop_play`].some((entry) => this.config.disabledTools.includes(entry));
@@ -2001,11 +2068,19 @@ class Gateway {
       if (name === "upload_animations") return await this.toolUploadAnimations(args);
       if (this.assets?.toolNames.has(name)) return await this.assets.handleTool(name, args || {});
       if (this.playtests.toolNames.has(name)) return await this.playtests.handleTool(name, args || {});
-      if (this.launcher.toolNames.has(name)) return await this.launcher.handleTool(name, args || {});
+      if (this.launcher.toolNames.has(name)) {
+        const opened = await this.launcher.handleTool(name, args || {});
+        // A window that just connected is not handed over before close_studio's
+        // undo baseline is taken, so an agent's first edit is never part of it.
+        const id = opened.structuredContent?.status === "connected" ? opened.structuredContent.target_studio_id : null;
+        if (id && this.undoBaselines?.has(id)) await Promise.race([this.undoBaselines.get(id), sleepMs(15_000)]);
+        return opened;
+      }
       if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
       if (this.machineControl.toolNames.has(name)) return await this.machineControl.handleTool(name, args || {});
       if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
       if (this.testCopies?.toolNames.has(name)) return await this.testCopies.handleTool(name, args || {});
+      if (this.closer?.toolNames.has(name) || this.closer?.aliases.has(name)) return await this.closer.handleTool(name, args || {});
       if (this.devices?.toolNames.has(name)) return await this.devices.handleTool(name, args || {});
     } catch (e) {
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
@@ -2046,7 +2121,7 @@ class Gateway {
             result.content = [...(result.content || []), { type: "text", text: readiness }];
           }
           if (forwardedArgs.is_start === false && this.testCopies?.testCopyOf(target.fullId)) {
-            result.content = [...(result.content || []), { type: "text", text: `This is your test copy. If you are done testing, close it now with close_test_copy { target_studio_id: '${target.fullId}' }.` }];
+            result.content = [...(result.content || []), { type: "text", text: `This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '${target.fullId}' }.` }];
           }
         }
       }
@@ -2169,15 +2244,20 @@ class Gateway {
       ...(this.assets ? this.assets.TOOLS : []),
       ...(this.rojoTools ? this.rojoTools.TOOLS : []),
       ...(this.testCopies ? this.testCopies.TOOLS : []),
+      ...(this.closer ? this.closer.TOOLS : []),
       ...(this.devices ? this.devices.TOOLS : []),
     ];
   }
 
   instructions() {
+    const hub = this.hubMachine() ? `'${this.hubMachine()}'` : "the hub";
+    const testRt = this.backends.get(this.config.playtestMachine);
+    const tester = testRt && testRt.config.enabled !== false && testRt.config.name !== this.hubMachine() ? `'${testRt.config.name}'` : null;
     return `Roblox Agent Gateway (RAG) bridges Roblox Studio on several machines into one tool set. Machines: ${this.machinesSummary() || "none configured"}. The hub, ${this.hubMachine() ? `'${this.hubMachine()}'` : "the gateway's own PC"}, is the user's own PC, with their Studio and repos. Every Studio-bound call takes a target_studio_id from list_roblox_studios (machine-prefixed, e.g. 'win:<id>'); nothing is remembered between calls. Every call also takes an intent: one specific sentence on why, which the user reads in History.
 Rules:
-- Open Studio only through open_place (or open_test_copy), never any other way.
-- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it when done. Never playtest on an autoPick: false Studio unless the user asked.
+- Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
+- Make in-Studio edits (building, moving instances, editing the place) on the hub, ${hub}, where the user's place and Rojo live; never edit the game in another machine's Studio.
+- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.${tester ? ` Playtests go to ${tester}, never ${hub}: leave out machine and open_test_copy picks it. If ${tester} is down, wait and retry, or report the test as untested; open_test_copy refuses ${hub}.` : ""} Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
@@ -2302,11 +2382,25 @@ gateway.testCopies = createTestCopies({
     return { apiKey: accounts ? accounts.keyFor(account, "place") : "", cookie: account?.cookie || "" };
   },
   hubMachine: () => gateway.hubMachine(),
+  playtestMachine: () => gateway.playtestMachine(),
+  isConnected: (machine) => gateway.backends.get(machine)?.state === "connected",
   hostFor: (machine) => gateway.machineHostFor(machine),
   limitFor: (machine) => testCopyLimit(gateway.backends.get(machine)?.config.maxTestCopies),
   launcher: gateway.launcher,
   log: (entry) => gateway.log(entry),
   config: gateway.config.testCopies || {},
+});
+// close_studio: any Studio window on any machine, test copies included (it
+// replaces close_test_copy, still accepted as a hidden alias). Windows the
+// gateway did not open, a running playtest and edits that may not be saved
+// are each refused unless the agent says the user asked (lib/studio-closer.js).
+gateway.closer = createStudioCloser({
+  studio: gateway,
+  launcher: gateway.launcher,
+  testCopies: gateway.testCopies,
+  hostFor: (machine) => gateway.machineHostFor(machine),
+  claimsProcess,
+  log: (entry) => gateway.log(entry),
 });
 // Every minute, close copies their agents left open; every fifth, also copy
 // windows that never connected as a Studio (one process list per machine).

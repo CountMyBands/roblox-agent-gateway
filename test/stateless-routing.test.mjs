@@ -111,6 +111,24 @@ test("routes every Studio-bound call by its explicit target without cross-agent 
     assert.match(gamma.placeProblem, /not published/);
     assert.equal(catalog.tools.some((tool) => tool.name === "set_active_studio"), false);
 
+    // One close tool. close_studio is listed and named in the instructions;
+    // close_test_copy is gone from the list but still answers, for test copies only.
+    assert.ok(catalog.tools.some((tool) => tool.name === "close_studio"));
+    assert.equal(catalog.tools.some((tool) => tool.name === "close_test_copy"), false);
+    assert.match(client.getInstructions(), /close it with close_studio when done/);
+    assert.doesNotMatch(client.getInstructions(), /close_test_copy/);
+    // The mock's Studios were not opened by the gateway: refused before anything is asked.
+    const notOurs = await client.callTool({ name: "close_studio", arguments: { target_studio_id: "test:alpha" } });
+    assert.equal(notOurs.isError, true);
+    assert.equal(jsonText(notOurs).reason, "not_opened_by_gateway");
+    // With user_studio, the gateway asks the Studio about unsaved edits; the
+    // mock cannot answer that script, so it counts as possibly unsaved.
+    const unknown = jsonText(await client.callTool({ name: "close_studio", arguments: { target_studio_id: "test:alpha", user_studio: true } }));
+    assert.equal(unknown.reason, "unsaved_changes");
+    assert.equal(unknown.unsaved_work, "unknown");
+    const alias = jsonText(await client.callTool({ name: "close_test_copy", arguments: { target_studio_id: "test:alpha" } }));
+    assert.equal(alias.reason, "not_a_test_copy");
+
     const missingTarget = await client.callTool({ name: "echo_active", arguments: { marker: "missing" } });
     assert.equal(missingTarget.isError, true);
     assert.match(missingTarget.content[0].text, /target_studio_id/);

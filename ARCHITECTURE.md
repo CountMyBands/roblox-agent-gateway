@@ -77,6 +77,10 @@ Agents open places through this tool, never directly. It never opens a place tha
 - **Windows over SSH:** uses a one-shot interactive scheduled task, because SSH sessions have no desktop.
 - **Mac:** uses `open` or starts the Studio binary directly.
 
+### `close_studio`
+
+Agents close any Studio window with this tool, test copies included (it replaced `close_test_copy`, still accepted unlisted for test copies). Closing ends the Studio process, so unsaved work is gone; a test copy just closes. Any other window is refused unless the gateway launched it (`user_studio: true` overrides that), unless it is in Edit mode with no agent holding a playtest turn on it, and unless it has no undo step newer than the one recorded when it first connected (`undoBaseline`), or it is a Team Create session (`discard_unsaved: true` overrides that). Closing settles the launch record as `closed`, so `open_place` can reopen the place at once and never answers with the dead window.
+
 ### Copying instances between Studios
 
 `copy_instance` serializes instances in the source Studio, and `paste_instance` deserializes them in the destination. The bytes go through a token-protected HTTP relay on the gateway, published to remote machines over the tailnet, so they never enter the agent's context. If HttpService can't be used, the bytes travel base64-encoded in chunks inside `execute_luau` calls instead.
@@ -87,7 +91,7 @@ Roblox's CaptureService stopped returning videos in Studio 0.745, so the gateway
 
 ### Test copies
 
-The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub downloads the place's latest saved version from Roblox, runs `rojo build` on the project as it is on disk, and lays that build over the download with Lune, following Rojo's sync rules. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. A machine can limit how many copies are open at once (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_test_copy` (which closes nothing else) when done.
+The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub downloads the place's latest saved version from Roblox, runs `rojo build` on the project as it is on disk, and lays that build over the download with Lune, following Rojo's sync rules. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. A machine can limit how many copies are open at once (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_studio` when done.
 
 ## Restarts without downtime
 
@@ -116,6 +120,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Upload approvals, screening, Open Cloud | `lib/assets/` |
 | Playtest queue | `lib/playtest-queue.js` |
 | Opening places and per-OS launching | `lib/place-launcher.js`, `lib/place-hosts.js` |
+| Closing Studios | `lib/studio-closer.js` |
 | Unresponsive-Studio circuit breaker | `lib/target-health.js` |
 | Video capture | `lib/video-recorder.js` |
 | Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |

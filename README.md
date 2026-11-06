@@ -20,7 +20,7 @@ Tools are unified rather than namespaced per machine:
 
 The gateway expects the current Roblox Studio MCP proxy, which takes `studio_id` on every call. Older builds that exposed a mutable `set_active_studio` pointer are not driven; the gateway logs a warning at connect time and hides that tool.
 
-Gateway meta-tools are `gateway_status` (diagnostics, including the place cache and pending approvals) and `gateway_restart` (recover a machine). Agents open places with `open_place`, which never opens a place twice (see [Opening places](#opening-places)), and are told never to launch Studio any other way.
+Gateway meta-tools are `gateway_status` (diagnostics, including the place cache and pending approvals) and `gateway_restart` (recover a machine). Agents open places with `open_place`, which never opens a place twice (see [Opening places](#opening-places)), and are told never to launch Studio any other way. They close windows with `close_studio` (see [Closing Studios](#closing-studios)).
 
 Tools can be disabled per machine (`disabledTools` entries such as `"win:http_get"`). A disabled tool is refused for that target machine but remains available through other machines that provide it. Roblox's own URL-based `upload_image` (which uploads as whatever account Studio is logged into, with no approval) is disabled by default on first run in favour of the gateway's approved `upload_images`; re-enable it from the Tools page if you want it.
 
@@ -125,7 +125,9 @@ The Projects page serves one `rojo serve` per `.project.json`, each on a port it
 
 ## The hub and test copies
 
-One machine is the **hub**: the PC the gateway runs on, where you work in your own Studio (Team Create) and the repos live. `"hub": "win"` in `config.json` names it. It must be a backend not reached over SSH; without the setting, the first such backend is the hub. Rojo runs only there, `list_roblox_studios` marks it `hub: true`, and the server instructions tell agents which machine it is.
+One machine is the **hub**: the PC the gateway runs on, where you work in your own Studio (Team Create) and the repos live. `"hub": "win"` in `config.json` names it. It must be a backend not reached over SSH; without the setting, the first such backend is the hub. Rojo runs only there, `list_roblox_studios` marks it `hub: true`, and the server instructions tell agents which machine it is. Agents make their in-Studio edits there.
+
+**Where playtests go.** `"playtestMachine": "mac"` in `config.json` names the machine that takes playtests first. An `open_test_copy` without a `machine` opens there. With the setting, the hub never takes a playtest copy: asking for it is refused, and when the playtest machine is down or full the agent gets an error telling it to wait or report the test as untested. Without the setting, copies open on the hub.
 
 **Many playtests of one game at once.** Studio can't edit a place while it playtests it, and a Studio runs one playtest at a time. So agents don't playtest in your Studio or queue behind each other. Each one calls `open_test_copy` (project, machine) and gets its own **test copy** of the game in its own Studio window, on any machine, the hub included. Building one takes these steps:
 
@@ -141,7 +143,7 @@ A test copy is a sandbox. Nothing done in it reaches the real place or the repo;
 
 **Test copy windows:**
 - `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
-- Agents close their copy with `close_test_copy` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. The tool stops only Studio processes that have a test copy open, never yours. Closing ends the process (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file.
+- Agents close their copy with `close_studio` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. For a test copy it ends the process that has the copy open (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file, with no further checks: nothing in a copy is worth keeping. `close_studio` replaced `close_test_copy`; the old name is still accepted, unlisted, and still closes only test copies.
 - Copies an agent leaves open are closed for it: any copy no agent tool has touched for 15 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
 - There is no limit on test copies by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
 
@@ -245,6 +247,21 @@ How each machine launches:
 
 Remote machines reuse their backend's own `ssh` arguments with the remote command swapped. The OS is inferred from the StudioMCP command; set `"os": "windows"` or `"mac"` on a backend if it cannot be, or `"openPlace": false` to keep agents from opening places on it.
 
+## Closing Studios
+
+Agents close a window with `close_studio` (`target_studio_id`), on any machine. Studio can't be told from outside to save and close, and a polite close would leave a "Save changes?" dialog that nobody at the machine may answer. So closing ends the Studio process, the same way on every OS (`Stop-Process` on Windows, local or over SSH; `kill`, then SIGKILL, on the Mac), and whatever the window hadn't saved is gone. A test copy just closes (see above). For any other window the gateway checks three things first, and each answer says what happened in `unsaved_work`:
+
+1. **Who opened it.** Without flags, only windows the gateway launched itself through `open_place`. Any other window, such as your own Studios on the hub, a window you opened by hand, or one `open_place` only found already open, is refused unless the agent passes `user_studio: true`. Agents are told to pass that only when you asked them to close that window.
+2. **A playtest.** A window in Play mode, or one an agent holds a `wait_for_playtest` turn on, is never closed. The agent has to stop play first, and a playtest it didn't start (yours) is left alone.
+3. **Unsaved work**, read from the Studio itself in its Edit datamodel. Its last undo step (`ChangeHistoryService:GetCanUndo()`) is compared with the one it had when it opened:
+   - Nothing newer than that: nothing was edited since the place opened, so it closes (`unsaved_work: "none"`).
+   - Edits in a Team Create session (in Edit mode, `Players` lists the editors only in Team Create): Team Create sends edits to Roblox as they're made, so it closes (`"team_create"`). Only uncommitted script drafts, in the old Drafts mode, would be lost.
+   - Edits in any other session, undo history in a window with no baseline (any window the gateway didn't launch), or a Studio that can't be asked (unresponsive, MCP gone): refused with `reason: "unsaved_changes"`, unless the agent passes `discard_unsaved: true` (`"discarded"`). Agents are told to pass that only when you said to throw the changes away.
+
+   Undo history alone doesn't mean anyone edited a window. Studio makes changes of its own while a place loads, and the first `execute_luau` in a fresh window records them as an undo step ("Assistant 1"). The gateway's relay check (copy/paste preflight) also flips `HttpEnabled` on and back, which leaves a step of its own. So when a window the gateway launched first connects, the gateway reads its undo step until two reads agree, and stores it in the launch record as `undoBaseline`. `open_place` answers only after that. After its relay check or the reading side of `copy_instance` in such a window, the gateway moves the baseline past the step it left, unless the window had already been edited. A read-only `execute_luau` adds no step. A paste, an inserted asset or any agent edit does, and counts.
+
+The process is found by the pid `open_place` recorded, checked against the process's age and place so a reused pid is never ended. For a window the gateway didn't launch, it's the one Studio process showing that window's place; if there are none or several, nothing is closed. Closing settles the window's launch record as `closed`, so `open_place` opens the place again right away, with no cooldown. And the closed window's `target_studio_id`, which a machine's MCP proxy can list for a few seconds more, is never answered as the place being open.
+
 Launch records live in `launches.json` in the data directory (24 hours), so a gateway restart or update forgets nothing; recent ones are listed under `launches` in `gateway_status`. The timings and the cooldown can be overridden with an optional `openPlace` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `connectTimeoutMs`, `identifyTimeoutMs`, `relaunchCooldownMs`).
 
 One gap: on the Mac, a window opened by hand from inside Studio may carry no place id, so if its MCP is off the gateway cannot tell which place it holds and may open that place once more. Its own launch record stops it from happening a second time.
@@ -315,7 +332,7 @@ npm run build
 - `lib/assets/` - the approval service: `service.js` (the batch tools, the cards, the runners, the REST routes), `roblox.js` (every Open Cloud call, plus the cookie/CSRF badge-icon path), `media.js` (hashing and header-level probing), `accounts.js`, `review.js` (the Codex screening), `requests.js` (the queue and the ledger), `snapshots.js`, `png.js`, `migrate.js`.
 - `lib/doorway.mjs` - the doorway: holds requests across restarts (no dependencies; also runs as `node doorway.mjs --config doorway.json`).
 - `lib/playtest-queue.js` - the playtest queue: `wait_for_playtest`, and the watcher that follows each Studio's mode and expires abandoned tickets.
-- `lib/place-launcher.js` - `open_place`: the already-open checks, launch records, guards and the wait for MCP. `lib/place-hosts.js` - how it lists Studio processes, checks files and launches on local Windows, Windows over SSH and the Mac. `lib/studio-identity.js` - matching a listed Studio to its process.
+- `lib/place-launcher.js` - `open_place`: the already-open checks, launch records, guards and the wait for MCP. `lib/place-hosts.js` - how it lists Studio processes, checks files and launches on local Windows, Windows over SSH and the Mac. `lib/studio-identity.js` - matching a listed Studio to its process. `lib/studio-closer.js` - `close_studio`: who opened a window, the playtest and unsaved-work checks, and ending its process.
 - `lib/video-recorder.js` - `start_video_recording` / `stop_video_recording`. `lib/window-capture.js` - the viewport marker and the ffmpeg crop. `lib/recorder/` - the Mac window recorder, its capture host app and their installer; `lib/place-hosts.js` runs them (and the Windows recorder) on each machine. `lib/ffmpeg.js` - the pinned ffmpeg builds.
 - `lib/luau.js` - Luau helpers shared by every gateway script.
 - `reference/` - the screening prompt and the saved Community Standards.

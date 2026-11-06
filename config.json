@@ -1,6 +1,7 @@
 {
   "port": 4747,
   "hub": "win",
+  "playtestMachine": "mac",
   "backends": [
     {
       "name": "win",

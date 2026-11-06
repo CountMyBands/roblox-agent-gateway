@@ -148,7 +148,13 @@ test("open_test_copy lays the project over the downloaded place and opens it on 
     assert.equal(again.ok, true, again.error);
     assert.equal(again.snapshot.downloaded, false);
     assert.equal(requests.length, 2);
-    assert.match(again.file, /copies[\\/]game-\d{8}-\d{6}\.rbxl$/, "the hub opens its own copy");
+    assert.match(again.file, /copies[\\/]game(-\d+)?-\d{8}-\d{6}\.rbxl$/, "the hub opens its own copy");
+
+    // Copies opened in the same second never share a file.
+    const pair = await Promise.all([1, 2].map(() => copies.handleTool("open_test_copy", { project: "Game", machine: "agent" })));
+    const files = pair.map((r) => r.structuredContent.file);
+    assert.notEqual(files[0], files[1]);
+    for (const file of files) assert.ok(isTestCopyFile(file), file);
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   }
@@ -180,6 +186,67 @@ test("a place nobody can download says how to allow it", async () => {
   }
 });
 
+// With a playtest machine set, copies go there and never to the hub: not
+// when it is full, not when it is down, not when the hub is asked for.
+test("open_test_copy uses the playtest machine and never the hub", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rag-copy-"));
+  try {
+    write(root, "game.project.json", JSON.stringify({ name: "Game", servePlaceIds: [7], tree: { $className: "DataModel" } }));
+    let agentOpen = 0;
+    let agentUp = true;
+    const reached = [];
+    const copies = createTestCopies({
+      dataRoot: path.join(root, "data"),
+      rojo: { find: () => ({ project: { id: "g", name: "Game", projectPath: path.join(root, "game.project.json") } }) },
+      rojoCommand: "rojo",
+      luneCommand: "lune",
+      credentials: () => ({ apiKey: "key", cookie: "" }),
+      hubMachine: () => "win",
+      playtestMachine: () => "agent",
+      isConnected: (machine) => machine !== "agent" || agentUp,
+      hostFor: (machine) => {
+        reached.push(machine);
+        const procs = machine === "agent" ? Array.from({ length: agentOpen }, (_, i) => ({ pid: i, file: `/Users/agent/.rag/places/game-20261029-15450${i}.rbxl` })) : [];
+        return { host: { listStudioProcesses: async () => procs } };
+      },
+      limitFor: (machine) => ({ agent: 1, win: 1 })[machine] ?? null,
+      launcher: { handleTool: async () => assert.fail("nothing to open") },
+      fetchImpl: async () => new Response("{}", { status: 403 }),
+    });
+    const open = async (args) => (await copies.handleTool("open_test_copy", { project: "Game", ...args })).structuredContent;
+
+    // Room on the playtest machine: it gets the copy (as far as the download).
+    assert.equal((await open({})).stage, "build");
+    assert.deepEqual(reached.splice(0), ["agent"]);
+
+    // Full: an error, not the hub.
+    agentOpen = 1;
+    const full = await open({});
+    assert.equal(full.ok, false);
+    assert.match(full.error, /already has 1 test copies open/);
+    assert.deepEqual(reached.splice(0), ["agent"]);
+
+    // Down (the gateway just restarted, say): an error, not the hub.
+    agentOpen = 0;
+    agentUp = false;
+    const down = await open({});
+    assert.equal(down.ok, false);
+    assert.match(down.error, /'agent' is not connected.*Do not playtest on the hub/);
+    assert.deepEqual(reached.splice(0), []);
+
+    // The hub by name is refused, up or down.
+    for (const up of [false, true]) {
+      agentUp = up;
+      const hub = await open({ machine: "win" });
+      assert.equal(hub.ok, false);
+      assert.match(hub.error, /Playtests go to 'agent', never the hub/);
+    }
+    assert.deepEqual(reached.splice(0), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+  }
+});
+
 test("test copy files are told apart from every other place file", () => {
   assert.ok(isTestCopyFile(String.raw`C:\Users\friend\AppData\Local\RAG\places\game-20261029-154501.rbxl`));
   assert.ok(isTestCopyFile("/Users/agent/.rag/places/my-obby-20261029-154501.rbxl"));
@@ -190,8 +257,9 @@ test("test copy files are told apart from every other place file", () => {
 });
 
 // Several agents at once: each test copy is one window, up to the machine's
-// own limit if it has one, and close_test_copy closes only test copies.
-test("test copies are limited per machine and close_test_copy closes nothing else", async () => {
+// own limit if it has one, and closeCopy (close_studio's way to close a
+// copy) closes only test copies and marks their launch closed.
+test("test copies are limited per machine and closeCopy closes nothing else", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rag-copy-"));
   try {
     write(root, "game.project.json", JSON.stringify({ name: "Game", servePlaceIds: [7], tree: { $className: "DataModel" } }));
@@ -203,6 +271,7 @@ test("test copies are limited per machine and close_test_copy closes nothing els
       { pid: 14, file: null },
     ];
     const stopped = [];
+    const marked = [];
     const launches = {
       "agent:copy": { machine: "agent", place: { file: mine }, pid: 11, testCopy: true },
       "agent:user": { machine: "agent", place: { file: "/Users/agent/Games/Mine.rbxl" }, pid: 13, testCopy: false },
@@ -216,14 +285,14 @@ test("test copies are limited per machine and close_test_copy closes nothing els
       credentials: () => ({ apiKey: "", cookie: "" }),
       hubMachine: () => "win",
       hostFor: () => ({ host: { listStudioProcesses: async () => procs, stopStudio: async (pid) => { stopped.push(pid); } } }),
-      launcher: { openedAs: (id) => launches[id] || null, handleTool: async () => assert.fail("nothing to open") },
+      launcher: { openedAs: (id) => launches[id] || null, markClosed: (id) => { marked.push(id); }, handleTool: async () => assert.fail("nothing to open") },
       limitFor: (machine) => ({ agent: 2 })[machine] ?? null,
     });
     const call = async (name, args) => (await copies.handleTool(name, args)).structuredContent;
 
     const full = await call("open_test_copy", { project: "Game", machine: "agent" });
     assert.equal(full.ok, false);
-    assert.match(full.error, /already has 2 test copies open, its limit.*close_test_copy/);
+    assert.match(full.error, /already has 2 test copies open, its limit.*close_studio/);
     // A machine without a limit takes any number: this one gets as far as the download.
     const unlimited = await call("open_test_copy", { project: "Game", machine: "example-pc" });
     assert.equal(unlimited.stage, "build");
@@ -231,15 +300,20 @@ test("test copies are limited per machine and close_test_copy closes nothing els
     assert.deepEqual(copies.testCopyOf("agent:copy"), { machine: "agent", file: mine, pid: 11 });
     assert.equal(copies.testCopyOf("agent:user"), null);
 
-    const refused = await call("close_test_copy", { target_studio_id: "agent:user" });
+    assert.deepEqual(copies.TOOLS.map((tool) => tool.name), ["open_test_copy"], "closing is close_studio's");
+    await assert.rejects(copies.handleTool("close_test_copy", { target_studio_id: "agent:copy" }), /Unknown test copy tool/);
+    const close = async (id) => (await copies.closeCopy(id)).structuredContent;
+
+    const refused = await close("agent:user");
     assert.equal(refused.ok, false);
     assert.match(refused.error, /not a test copy/);
-    assert.equal((await call("close_test_copy", { target_studio_id: "agent:unknown" })).ok, false);
+    assert.equal((await close("agent:unknown")).ok, false);
 
-    assert.deepEqual(await call("close_test_copy", { target_studio_id: "agent:copy" }), { ok: true, target_studio_id: "agent:copy", closed: true, pid: 11 });
-    const gone = await call("close_test_copy", { target_studio_id: "agent:gone" });
+    assert.deepEqual(await close("agent:copy"), { ok: true, target_studio_id: "agent:copy", closed: true, pid: 11 });
+    const gone = await close("agent:gone");
     assert.equal(gone.closed, false);
     assert.deepEqual(stopped, [11], "only the copy's own process was stopped");
+    assert.deepEqual(marked, ["agent:copy", "agent:gone"], "a closed copy's launch is settled closed, found closed or closed now");
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   }
@@ -267,7 +341,7 @@ test("copies left unused, and copy windows that never connected, are closed", as
       listStudioProcesses: async () => procs,
       stopStudio: async (pid, { file }) => { stopped.push({ pid, file }); procs = procs.filter((p) => p.pid !== pid); },
     } }),
-    launcher: { openedAs: (id) => launches[id] || null },
+    launcher: { openedAs: (id) => launches[id] || null, markClosed: () => {} },
     config: { idleCloseMinutes: 15 },
   });
   const studios = Object.keys(launches).map((id) => ({ target_studio_id: id }));

@@ -34,15 +34,15 @@ function fakeWorld() {
     async launch(spec) { world.launches.push({ ...spec }); world.onLaunch(spec); return { pid: null }; },
   };
   world.studio = {
-    async findOpenStudio(machine, spec) {
-      const hit = world.listed.find((entry) => matches(entry, spec));
+    async findOpenStudio(machine, spec, { skip = () => false } = {}) {
+      const hit = world.listed.find((entry) => matches(entry, spec) && !skip(entry.target_studio_id));
       return hit ? { target_studio_id: hit.target_studio_id, name: hit.name } : null;
     },
   };
   return world;
 }
 
-async function setup(t, config = {}, world = fakeWorld(), dataRoot = null) {
+async function setup(t, config = {}, world = fakeWorld(), dataRoot = null, extra = {}) {
   const dir = dataRoot || await mkdtemp(path.join(os.tmpdir(), "studio-gateway-open-place-"));
   if (!dataRoot) t.after(() => rm(dir, { recursive: true, force: true }));
   const launcher = createPlaceLauncher({
@@ -51,6 +51,7 @@ async function setup(t, config = {}, world = fakeWorld(), dataRoot = null) {
     dataRoot: dir,
     config: { ...FAST, ...config },
     findUniverse: async (placeId) => placeId === 404 ? null : 7,
+    ...extra,
   });
   t.after(() => launcher.shutdown());
   const open = async (args) => {
@@ -177,6 +178,62 @@ test("a place that connected and was then closed by the user can be reopened", a
   assert.equal(world.launches.length, 2);
 });
 
+// close_studio ends a window and marks its launch closed. The machine's MCP
+// proxy may list the dead window a little longer; open_place must neither
+// answer with it nor hold the place in cooldown.
+test("a place close_studio closed reopens at once, never answering with the closed window", async (t) => {
+  const { world, open, launcher, dir } = await setup(t);
+  world.onLaunch = (spec) => { world.spawn(spec); world.list(spec, "Game (placeId: 42)"); };
+  const first = await open({ machine: "win", place_id: 42 });
+  assert.equal(first.status, "connected");
+  assert.equal(launcher.openedAs(first.target_studio_id).launched, true);
+
+  world.procs = []; // the process is gone, but the proxy still lists win:studio-1
+  assert.equal(launcher.markClosed(first.target_studio_id), true);
+  assert.equal(launcher.isClosed(first.target_studio_id), true);
+  assert.equal(launcher.markClosed("win:nope"), false);
+  assert.equal(launcher.summary().recent.at(-1).outcome, "closed");
+
+  const again = await open({ machine: "win", place_id: 42 });
+  assert.equal(again.status, "connected");
+  assert.notEqual(again.target_studio_id, first.target_studio_id, "the closed window is never handed back");
+  assert.equal(world.launches.length, 2, "reopened right away, no cooldown");
+
+  // The closed mark is on disk: a restarted gateway skips that window too.
+  launcher.shutdown();
+  const restarted = await setup(t, {}, world, dir);
+  assert.equal(restarted.launcher.isClosed(first.target_studio_id), true);
+  assert.equal((await restarted.open({ machine: "win", place_id: 42 })).target_studio_id, again.target_studio_id);
+});
+
+// close_studio's undo baseline is taken when a window the gateway launched
+// first connects; test copies and windows it only found open get none.
+test("a launched window's first connect asks for its undo baseline, which is kept on disk", async (t) => {
+  const connected = [];
+  const { world, open, launcher, dir } = await setup(t, {}, fakeWorld(), null, { onConnected: (id) => connected.push(id) });
+  world.onLaunch = (spec) => { world.spawn(spec); world.list(spec, spec.file ? "x.rbxl" : "Game (placeId: 42)"); };
+  const first = await open({ machine: "win", place_id: 42 });
+  assert.deepEqual(connected, [first.target_studio_id]);
+  assert.equal(launcher.openedAs(first.target_studio_id).undoBaseline, null);
+  assert.equal(launcher.setUndoBaseline(first.target_studio_id, "Assistant 1"), true);
+  assert.equal(launcher.setUndoBaseline("win:nope", "x"), false);
+  await open({ machine: "win", place_id: 42 });
+  assert.equal(connected.length, 1, "asked once, not on every open_place answer");
+
+  // A test copy, and a window the user opened: no baseline.
+  const copy = String.raw`C:\Users\me\AppData\Local\RAG\places\game-20261102-120000.rbxl`;
+  world.files.add(copy);
+  assert.equal((await open({ machine: "win", file: copy })).status, "connected");
+  world.procs.push({ pid: 77, age: 0, placeId: 99 });
+  world.list({ placeId: 99 }, "Mine (placeId: 99)");
+  assert.equal((await open({ machine: "win", place_id: 99 })).status, "connected");
+  assert.equal(connected.length, 1);
+
+  launcher.shutdown();
+  const restarted = await setup(t, {}, world, dir);
+  assert.equal(restarted.launcher.openedAs(first.target_studio_id).undoBaseline, "Assistant 1");
+});
+
 // No rate caps: a place that connected and was closed reopens as often as
 // asked, and a machine takes as many windows as agents open on it.
 test("launches are not capped per place or per machine", async (t) => {
@@ -198,7 +255,7 @@ test("test copies and places open side by side and are told apart", async (t) =>
   assert.equal((await open({ machine: "win", place_id: 2 })).status, "connected");
   assert.equal((await open({ machine: "win", place_id: 3 })).status, "connected");
   const opened = launcher.openedAs("win:studio-1");
-  assert.deepEqual(opened, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true });
+  assert.deepEqual({ ...opened, launchedAt: typeof opened.launchedAt }, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true, launched: true, launchedAt: "number", undoBaseline: null });
   assert.equal(launcher.openedAs("win:studio-5").testCopy, false);
   assert.equal(launcher.openedAs("win:nope"), null);
 });

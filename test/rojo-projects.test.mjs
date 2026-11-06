@@ -128,3 +128,21 @@ test("reads Rojo 7.7's MessagePack server info", async () => {
   assert.deepEqual(info.expectedPlaceIds, [100000000000034]);
   assert.equal(info.unexpectedPlaceIds, null);
 });
+
+test("reports each project's servePlaceIds, following edits to the file", async (t) => {
+  const { rojo, dataRoot } = await setup(t);
+  await rojo.start();
+  const dir = path.join(dataRoot, "Placed");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "default.project.json");
+  fs.writeFileSync(file, JSON.stringify({ name: "Placed", servePlaceIds: [123, "456", -1, "x"], tree: { $className: "DataModel" } }));
+  const added = rojo.add(file);
+  assert.deepEqual(added.project.placeIds, [123, 456], "numbers and numeric strings, nothing else");
+
+  fs.writeFileSync(file, JSON.stringify({ name: "Placed", servePlaceIds: [789], tree: { $className: "DataModel" } }));
+  fs.utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+  assert.deepEqual(rojo.list()[0].placeIds, [789]);
+
+  const bare = rojo.add(project(path.join(dataRoot, "Bare"), "default.project.json", "Bare"));
+  assert.equal(bare.project.placeIds, null, "a project without servePlaceIds names no places");
+});
