@@ -45,14 +45,17 @@ const jsonText = (result) => JSON.parse(result.content.find((item) => item.type 
 // Test files run in parallel and reservePort() can hand two of them the same
 // free port, so verify the gateway we reached is really ours (unique label on
 // the main port, token accepted on the relay port) and retry otherwise.
-async function startGateway(mockEnv, attempt = 0) {
+// extra(relayPort) -> { backend, transfer }, merged into the test backend and
+// transfer config.
+async function startGateway(mockEnv, attempt = 0, extra = () => ({})) {
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-transfer-test-"));
   const port = await reservePort();
   const relayPort = await reservePort();
   const label = `Test machine ${process.pid}-${Date.now()}-${attempt}`;
+  const more = extra(relayPort);
   await writeFile(path.join(dataRoot, "config.json"), JSON.stringify({
     port,
-    transfer: { port: relayPort, tailscale: false, token: "test-token" },
+    transfer: { port: relayPort, tailscale: false, token: "test-token", ...more.transfer },
     backends: [{
       name: "test",
       label,
@@ -60,6 +63,7 @@ async function startGateway(mockEnv, attempt = 0) {
       args: [path.join(TEST_DIR, "mock-studio-backend.mjs")],
       env: { ...mockEnv },
       enabled: true,
+      ...more.backend,
     }],
     disabledTools: [],
   }, null, 2));
@@ -80,7 +84,7 @@ async function startGateway(mockEnv, attempt = 0) {
     await new Promise((resolve) => child.once("exit", resolve));
     await rm(dataRoot, { recursive: true, force: true });
     if (attempt >= 4) throw new Error(`could not start an isolated gateway (label match: ${status.backends[0]?.label === label}, relay ping: ${relayPing})`);
-    return startGateway(mockEnv, attempt + 1);
+    return startGateway(mockEnv, attempt + 1, extra);
   }
   const client = new Client({ name: "transfer-test", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${baseUrl}/mcp`)));
@@ -293,6 +297,55 @@ test("each Studio's relay reach is checked on its own, with the cause and fix of
     assert.equal((await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:nope")}/relay-check`, { method: "POST" })).status, 404);
   } catch (error) {
     error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+  }
+});
+
+test("a remote machine reaches the relay at its forwarded 127.0.0.1 first, and falls back to the tailnet address per Studio", { timeout: 30_000 }, async () => {
+  // A remote machine whose 127.0.0.1:<relay port> is forwarded here, with
+  // "localhost" standing in for the tailnet name. beta's place allows only
+  // the tailnet name; gamma's allows neither.
+  const gw = await startGateway({ MOCK_HTTP_DENIED: "beta@127.0.0.1,gamma" }, 0, (relayPort) => ({
+    backend: { remote: true, relayForward: true },
+    transfer: { publicUrl: `http://localhost:${relayPort}` },
+  }));
+  const { client, baseUrl, relayPort } = gw;
+  try {
+    const machine = gw.status.transfer.machines[0];
+    assert.equal(machine.remote, true);
+    assert.deepEqual(machine.relayUrls, [`http://127.0.0.1:${relayPort}`, `http://localhost:${relayPort}`]);
+
+    const alpha = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", check_only: true } }));
+    assert.equal(alpha.mode, "http", JSON.stringify(alpha));
+    assert.equal(alpha.check.gatewayUrl, `http://127.0.0.1:${relayPort}`);
+    assert.equal(alpha.check.triedUrls, undefined);
+
+    const beta = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } }));
+    assert.equal(beta.mode, "http", JSON.stringify(beta));
+    assert.equal(beta.check.gatewayUrl, `http://localhost:${relayPort}`);
+    assert.deepEqual(beta.check.triedUrls, [`http://127.0.0.1:${relayPort}`, `http://localhost:${relayPort}`]);
+
+    // Blocked at both: the fix names the address it should allow, the first.
+    const gamma = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:gamma", check_only: true } }));
+    assert.equal(gamma.mode, "inline", JSON.stringify(gamma));
+    assert.equal(gamma.check.cause, "allowlist");
+    assert.match(gamma.check.fix, new RegExp(`Add 127\.0\.0\.1:${relayPort} `));
+
+    // A copy out of alpha and a paste into beta each use the address their check reached.
+    const copied = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.House"] } }));
+    assert.equal(copied.ok, true, JSON.stringify(copied));
+    assert.equal(copied.mode, "http");
+    const pasted = jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", key: copied.key } }));
+    assert.equal(pasted.ok, true, JSON.stringify(pasted));
+    assert.equal(pasted.mode, "http");
+    const { studios } = await fetch(`${baseUrl}/api/studios`).then((r) => r.json());
+    assert.equal(studios.find((s) => s.target_studio_id === "test:beta").relay.url, `http://localhost:${relayPort}`);
+  } catch (error) {
+    error.message += `
+Gateway output:
+${gw.output()}`;
     throw error;
   } finally {
     await gw.stop();

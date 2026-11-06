@@ -26,6 +26,7 @@ import { createRojoProjects } from "./lib/rojo-projects.js";
 import { createRojoTools } from "./lib/rojo-tools.js";
 import { createTestCopies, testCopyLimit } from "./lib/test-copies.js";
 import { LUAU_EDIT_STATE, createStudioCloser, undoStep } from "./lib/studio-closer.js";
+import { createRelayForward } from "./lib/relay-forward.js";
 import { createDevices } from "./lib/devices.js";
 import { createUpdates } from "./lib/updates.js";
 import { guardRequests } from "./lib/request-guard.js";
@@ -988,11 +989,47 @@ class Gateway {
   // Rojo runs on the hub only, so only its Studios can sync.
   rojoMachines() { const hub = this.hubMachine(); return hub ? [hub] : []; }
   backendIsRemote(rt) { return rt.config.remote === true || /(^|[\\/])ssh(\.exe)?$/i.test(String(rt.config.command || "")); }
-  // The URL a Studio on this backend's machine must use to reach the relay.
+  // Whether this backend's machine reaches the relay at its own
+  // 127.0.0.1:<transfer.port>: an `ssh -N -R` beside its MCP connection
+  // forwards that port back to this PC (lib/relay-forward.js), and ssh has
+  // said the forward is up. "relayForward": true on a backend says the port is
+  // forwarded some other way; false turns the forward off.
+  relayForwarded(rt) {
+    if (rt.config.relayForward === true) return true;
+    return rt.relayForward?.state() === "up";
+  }
+  // Start (or, after its ssh settings changed, restart) a remote backend's
+  // relay forward; stop it for one that no longer wants it.
+  ensureRelayForward(rt) {
+    const port = this.config.transfer.port;
+    const args = rt.config.args || [];
+    const wanted = rt.config.enabled !== false && this.backendIsRemote(rt) && rt.config.relayForward !== true && rt.config.relayForward !== false
+      && !rt.config.transferUrl && /(^|[\\/])ssh(\.exe)?$/i.test(String(rt.config.command || "")) && args.length >= 2;
+    const key = wanted ? JSON.stringify([rt.config.command, args, port]) : null;
+    if (rt.relayForward && rt.relayForwardKey === key) return;
+    rt.relayForward?.stop();
+    rt.relayForward = null;
+    rt.relayForwardKey = key;
+    if (!wanted) return;
+    rt.relayForward = createRelayForward({
+      name: rt.config.name, command: rt.config.command, args, port,
+      env: { ...process.env, ...(rt.config.env || {}) },
+      log: (message) => this.log({ type: "transfer", backend: rt.config.name, message }),
+    });
+    rt.relayForward.start();
+  }
+  // The URLs a Studio on this backend's machine may reach the relay at, best
+  // first. A remote machine prefers the forwarded 127.0.0.1 address, so one
+  // allow-list entry (127.0.0.1:<port>) serves a place on every machine; the
+  // tailnet name stays as the fallback, for places that allow only it.
+  relayUrlsFor(rt) {
+    if (rt.config.transferUrl) return [rt.config.transferUrl];
+    if (!this.backendIsRemote(rt)) return [this.transferLocalUrl()];
+    return [...new Set([this.relayForwarded(rt) ? this.transferLocalUrl() : null, this.transferPublicUrl].filter(Boolean))];
+  }
+  // The URL a Studio on this backend's machine uses to reach the relay.
   transferUrlFor(rt) {
-    if (rt.config.transferUrl) return rt.config.transferUrl;
-    if (!this.backendIsRemote(rt)) return this.transferLocalUrl();
-    return this.transferPublicUrl;
+    return this.relayUrlsFor(rt)[0] || null;
   }
 
   // Publish the relay port to the tailnet so remote machines' Studios can reach
@@ -1031,17 +1068,20 @@ class Gateway {
       tailscale: this.transferTailscale,
       ttlHours: TRANSFER_TTL_MS / 3600000,
       pending: this.transfers.list().map(({ key, bytes, name, source, createdAt, expiresAt }) => ({ key, bytes, name, source, createdAt, expiresAt })),
-      machines: this.enabledBackends().map((rt) => ({ name: rt.config.name, remote: this.backendIsRemote(rt), transferUrl: this.transferUrlFor(rt) })),
+      machines: this.enabledBackends().map((rt) => ({ name: rt.config.name, remote: this.backendIsRemote(rt), transferUrl: this.transferUrlFor(rt), relayUrls: this.relayUrlsFor(rt), ...(rt.relayForward ? { forward: rt.relayForward.summary() } : {}) })),
     };
   }
 
   // Run one of the transfer scripts in a Studio through its own execute_luau
   // and parse the small JSON report it returns. The serialized payload itself
   // travels Studio -> gateway -> Studio over HTTP and never enters a result.
-  async runTransferLuau(targetStudioId, template, values, { quiet = false } = {}) {
+  // url: the relay address to use; by default the one this Studio's last
+  // check reached it at, else its machine's best.
+  async runTransferLuau(targetStudioId, template, values, { quiet = false, url = null } = {}) {
     const target = this.parseTargetStudioId(targetStudioId);
     if (target.problem) return { error: target.problem };
-    const baseUrl = this.transferUrlFor(target.rt);
+    const known = this.studioRelay.get(target.fullId)?.url;
+    const baseUrl = url || (known && this.relayUrlsFor(target.rt).includes(known) ? known : this.transferUrlFor(target.rt));
     if (!baseUrl) return { error: `Machine '${target.machine}' is remote but the gateway has no address it can reach the relay at. Set transfer.publicUrl (or transferUrl on that backend) in config.json, or make sure Tailscale is running on this PC.` };
     return this.runLuauReport(target, template, { BASE_URL: luauString(baseUrl), TOKEN: luauString(this.config.transfer.token), REQUIRE_CLASS: luauString(""), ...values }, "TRANSFER_ERROR:", "Edit", { quiet });
   }
@@ -1068,10 +1108,28 @@ class Gateway {
   // The relay check flips HttpEnabled and back, which leaves an undo step.
   // sweep: the background check of one Studio, which leaves its machine's
   // entry alone and writes no activity line.
+  // A machine with several relay addresses (relayUrlsFor) is tried at each in
+  // turn until one works, but only past a block that another address could
+  // get around (the allow list, or no answer). The answer kept is the first
+  // that works; failing that, the best address's, unless nothing answered
+  // there and a later address got a reason a person can fix.
   async transferCheck(targetStudioId, { sweep = false } = {}) {
-    const outcome = await this.keepingUndoBaseline(targetStudioId, () => this.runTransferLuau(targetStudioId, LUAU_CHECK, {}, { quiet: sweep }));
-    if (outcome.error) return { target: targetStudioId, ok: false, error: outcome.error };
-    const check = { target: targetStudioId, ...outcome.report };
+    const target = this.parseTargetStudioId(targetStudioId);
+    const urls = target.problem ? [null] : this.relayUrlsFor(target.rt);
+    const checks = [];
+    for (const url of urls.length ? urls : [null]) {
+      const outcome = await this.keepingUndoBaseline(targetStudioId, () => this.runTransferLuau(targetStudioId, LUAU_CHECK, {}, { quiet: sweep, url }));
+      if (outcome.error) return { target: targetStudioId, ok: false, error: outcome.error };
+      const check = { target: targetStudioId, ...outcome.report };
+      checks.push(check);
+      if (check.mode === "http" || !check.serializationService) break;
+      const cause = this.relayCause(check)?.cause;
+      if (cause !== "allowlist" && cause !== "unreachable") break;
+    }
+    const check = checks.find((c) => c.mode === "http")
+      || (this.relayCause(checks[0])?.cause === "unreachable" && checks.find((c) => this.relayCause(c)?.cause !== "unreachable"))
+      || checks[0];
+    if (checks.length > 1) check.triedUrls = checks.map((c) => c.gatewayUrl);
     this.recordRelayCheck(check, { machine: !sweep });
     return check;
   }
@@ -1086,7 +1144,7 @@ class Gateway {
     const described = this.describeCheck(check);
     const previousStudio = this.studioRelay.get(check.target) || {};
     if (previousStudio.mode && previousStudio.mode !== check.mode) this.log({ type: "transfer", backend: machine, message: `relay from ${check.target} (${check.place || "?"}): ${previousStudio.mode} -> ${check.mode}` });
-    this.studioRelay.set(check.target, { ...previousStudio, mode: check.mode, reason: described.modeReason, cause: described.cause || null, fix: described.fix || null, placeId: check.placeId ?? null, checkedAt: Date.now() });
+    this.studioRelay.set(check.target, { ...previousStudio, mode: check.mode, reason: described.modeReason, cause: described.cause || null, fix: described.fix || null, url: check.mode === "http" ? check.gatewayUrl || null : null, placeId: check.placeId ?? null, checkedAt: Date.now() });
     if (!updateMachine) return;
     const previous = this.relayChecks.get(machine) || {};
     const entry = { ...previous, mode: check.mode, reason: described.modeReason, target: check.target, checkedAt: Date.now() };
@@ -1131,6 +1189,9 @@ class Gateway {
     }
     for (const [machine, list] of byMachine) {
       if (this.relaySweeps.has(machine)) continue;
+      // Not while its relay forward is still coming up, or every Studio there
+      // would settle on the fallback address.
+      if (this.backends.get(machine)?.relayForward?.state() === "starting") continue;
       this.relaySweeps.add(machine);
       void (async () => {
         for (const studio of list) await this.checkStudioRelay(studio.target_studio_id, { placeId: studio.place.placeId }).catch(() => {});
@@ -1141,7 +1202,7 @@ class Gateway {
   studioRelaySummary(fullId) {
     const entry = this.studioRelay.get(fullId);
     if (!entry?.mode) return entry?.checking ? { mode: null, checking: true } : null;
-    return { mode: entry.mode, reason: entry.reason, ...(entry.mode === "inline" ? { cause: entry.cause, fix: entry.fix } : {}), checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking) };
+    return { mode: entry.mode, reason: entry.reason, ...(entry.url ? { url: entry.url } : {}), ...(entry.mode === "inline" ? { cause: entry.cause, fix: entry.fix } : {}), checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking) };
   }
 
   // Check one machine in the background, through a Studio that has a place
@@ -1342,6 +1403,7 @@ class Gateway {
     rt.connecting = (async () => {
       try {
         const client = new Client({ name: `roblox-agent-gateway-${rt.config.name}`, version: "1.1.0" });
+        this.ensureRelayForward(rt);
         const transport = new StdioClientTransport({
           command: rt.config.command,
           args: rt.config.args || [],
@@ -1411,6 +1473,9 @@ class Gateway {
     const client = rt.client;
     rt.client = null; rt.transport = null; rt.pid = null; rt.connectedAt = null; rt.connecting = null;
     rt.state = disabled ? "disabled" : "down";
+    // A restart keeps the relay forward (its own ssh); turning the machine
+    // off, removing it or shutting down ends it.
+    if (disabled) { rt.relayForward?.stop(); rt.relayForward = null; rt.relayForwardKey = null; }
     if (client) await client.close().catch(() => {});
   }
 

@@ -214,8 +214,13 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     if (code.includes("/transfer/ping")) {
       if (noNetwork) return text({ place: "MockPlace", placeId: 1, httpEnabled: false, networkCapability: false, networkError: "The current thread cannot read 'HttpEnabled' (lacking capability Network)", canToggleHttp: false, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: false, gatewayError: "no network", httpUsable: false, mode: "inline", ok: true });
       // MOCK_HTTP_DENIED: Studios whose place has not allowed the relay's
-      // domain, refused the way Studio words it.
-      if (String(process.env.MOCK_HTTP_DENIED || "").split(",").includes(String(args.studio_id))) {
+      // domain, refused the way Studio words it. "beta" denies every address,
+      // "beta@127.0.0.1" only that host.
+      const denied = String(process.env.MOCK_HTTP_DENIED || "").split(",").filter(Boolean).some((entry) => {
+        const [id, host] = entry.split("@");
+        return id === String(args.studio_id) && (!host || host === new URL(baseUrl).hostname);
+      });
+      if (denied) {
         return text({ place: "MockPlace", placeId: PLACES[args.studio_id]?.placeId ?? 1, httpEnabled: true, networkCapability: true, canToggleHttp: true, serializationService: true, gatewayUrl: baseUrl, gatewayReachable: false, gatewayError: `HttpService request denied: domain ${new URL(baseUrl).host} is not in the Assistant HTTP allowlist`, httpUsable: false, mode: "inline", ok: true });
       }
       const response = await fetch(`${baseUrl}/transfer/ping`, { headers }).catch((e) => ({ ok: false, status: 0, text: async () => e.message }));

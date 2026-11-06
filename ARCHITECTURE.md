@@ -83,7 +83,7 @@ Agents close any Studio window with this tool, test copies included (it replaced
 
 ### Copying instances between Studios
 
-`copy_instance` serializes instances in the source Studio, and `paste_instance` deserializes them in the destination. The bytes go through a token-protected HTTP relay on the gateway, published to remote machines over the tailnet, so they never enter the agent's context. If HttpService can't be used, the bytes travel base64-encoded in chunks inside `execute_luau` calls instead.
+`copy_instance` serializes instances in the source Studio, and `paste_instance` deserializes them in the destination. The bytes go through a token-protected HTTP relay on the gateway, published to remote machines over the tailnet, so they never enter the agent's context. Each remote machine also gets the relay at its own `127.0.0.1:<port>`, through a forward-only `ssh -N -R`, so a place's HTTP allow list needs the same one entry on every machine; the tailnet address is the fallback. Each Studio is checked on its own, because the allow list is per place. If HttpService can't be used, the bytes travel base64-encoded in chunks inside `execute_luau` calls instead.
 
 ### Video recording
 
@@ -121,6 +121,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Playtest queue | `lib/playtest-queue.js` |
 | Opening places and per-OS launching | `lib/place-launcher.js`, `lib/place-hosts.js` |
 | Closing Studios | `lib/studio-closer.js` |
+| Relay forward to remote machines | `lib/relay-forward.js` |
 | Unresponsive-Studio circuit breaker | `lib/target-health.js` |
 | Video capture | `lib/video-recorder.js` |
 | Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |
