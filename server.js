@@ -761,6 +761,9 @@ class Gateway {
     // copies there fall back to inline mode? machine -> { mode, reason, target,
     // checkedAt } from the latest preflight, plus attemptAt/checking.
     this.relayChecks = new Map();
+    // Per Studio, the same answer: target_studio_id -> { mode, reason, cause,
+    // fix, placeId, checkedAt } plus attemptAt/checking (checkStudioRelay).
+    this.studioRelay = new Map();
     this.config.assets = { ...(this.config.assets || {}) };
     if (!Array.isArray(this.config.assets.shadowedBackendTools)) {
       for (const name of SHADOWED_BACKEND_TOOLS) if (!this.config.disabledTools.includes(name)) this.config.disabledTools.push(name);
@@ -1035,12 +1038,12 @@ class Gateway {
   // Run one of the transfer scripts in a Studio through its own execute_luau
   // and parse the small JSON report it returns. The serialized payload itself
   // travels Studio -> gateway -> Studio over HTTP and never enters a result.
-  async runTransferLuau(targetStudioId, template, values) {
+  async runTransferLuau(targetStudioId, template, values, { quiet = false } = {}) {
     const target = this.parseTargetStudioId(targetStudioId);
     if (target.problem) return { error: target.problem };
     const baseUrl = this.transferUrlFor(target.rt);
     if (!baseUrl) return { error: `Machine '${target.machine}' is remote but the gateway has no address it can reach the relay at. Set transfer.publicUrl (or transferUrl on that backend) in config.json, or make sure Tailscale is running on this PC.` };
-    return this.runLuauReport(target, template, { BASE_URL: luauString(baseUrl), TOKEN: luauString(this.config.transfer.token), REQUIRE_CLASS: luauString(""), ...values }, "TRANSFER_ERROR:");
+    return this.runLuauReport(target, template, { BASE_URL: luauString(baseUrl), TOKEN: luauString(this.config.transfer.token), REQUIRE_CLASS: luauString(""), ...values }, "TRANSFER_ERROR:", "Edit", { quiet });
   }
 
   // Run a gateway Luau template in a Studio (Edit mode unless told otherwise)
@@ -1063,24 +1066,82 @@ class Gateway {
   }
 
   // The relay check flips HttpEnabled and back, which leaves an undo step.
-  async transferCheck(targetStudioId) {
-    const outcome = await this.keepingUndoBaseline(targetStudioId, () => this.runTransferLuau(targetStudioId, LUAU_CHECK, {}));
+  // sweep: the background check of one Studio, which leaves its machine's
+  // entry alone and writes no activity line.
+  async transferCheck(targetStudioId, { sweep = false } = {}) {
+    const outcome = await this.keepingUndoBaseline(targetStudioId, () => this.runTransferLuau(targetStudioId, LUAU_CHECK, {}, { quiet: sweep }));
     if (outcome.error) return { target: targetStudioId, ok: false, error: outcome.error };
     const check = { target: targetStudioId, ...outcome.report };
-    this.recordRelayCheck(check);
+    this.recordRelayCheck(check, { machine: !sweep });
     return check;
   }
 
-  // Every preflight - an agent's copy or paste, or the background check -
-  // updates its machine's entry. A check that could not run says nothing
-  // about the relay, so it leaves the last answer in place.
-  recordRelayCheck(check) {
+  // Every preflight - an agent's copy or paste, or a background check -
+  // updates its Studio's entry and (unless it was a sweep) its machine's. A
+  // check that could not run says nothing about the relay, so it leaves the
+  // last answer in place.
+  recordRelayCheck(check, { machine: updateMachine = true } = {}) {
     if (check.error || !check.serializationService || !check.mode) return;
     const machine = String(check.target).split(":")[0];
+    const described = this.describeCheck(check);
+    const previousStudio = this.studioRelay.get(check.target) || {};
+    if (previousStudio.mode && previousStudio.mode !== check.mode) this.log({ type: "transfer", backend: machine, message: `relay from ${check.target} (${check.place || "?"}): ${previousStudio.mode} -> ${check.mode}` });
+    this.studioRelay.set(check.target, { ...previousStudio, mode: check.mode, reason: described.modeReason, cause: described.cause || null, fix: described.fix || null, placeId: check.placeId ?? null, checkedAt: Date.now() });
+    if (!updateMachine) return;
     const previous = this.relayChecks.get(machine) || {};
-    const entry = { ...previous, mode: check.mode, reason: this.describeCheck(check).modeReason, target: check.target, checkedAt: Date.now() };
+    const entry = { ...previous, mode: check.mode, reason: described.modeReason, target: check.target, checkedAt: Date.now() };
     if (previous.mode && previous.mode !== entry.mode) this.log({ type: "transfer", backend: machine, message: `relay from ${machine}: ${previous.mode} -> ${entry.mode}` });
     this.relayChecks.set(machine, entry);
+  }
+
+  // Each Studio's own check. Whether HTTP reaches the relay is a per-place
+  // setting (the Assistant HTTP allow list, Network), so one Studio's answer
+  // says little about the next. A Studio is checked once when first seen with
+  // a place; one that falls back is re-checked every RELAY_FRESH_MS so a fix is
+  // noticed, and one that works is left alone (each check leaves an undo
+  // step), until a preflight or a Re-check asks again.
+  async checkStudioRelay(fullId, { force = false, placeId = null } = {}) {
+    const entry = this.studioRelay.get(fullId) || {};
+    if (entry.checking) return entry.checking.then(() => this.studioRelay.get(fullId));
+    const now = Date.now();
+    const samePlace = !placeId || !entry.placeId || Number(entry.placeId) === Number(placeId);
+    if (!force && samePlace && entry.mode === "http") return entry;
+    if (!force && samePlace && entry.checkedAt && now - entry.checkedAt < RELAY_FRESH_MS) return entry;
+    if (!force && entry.attemptAt && now - entry.attemptAt < RELAY_RETRY_MS) return entry;
+    entry.attemptAt = now;
+    entry.checking = this.transferCheck(fullId, { sweep: !force })
+      .catch(() => null)
+      .finally(() => { const current = this.studioRelay.get(fullId); if (current) delete current.checking; });
+    this.studioRelay.set(fullId, entry);
+    await entry.checking;
+    return this.studioRelay.get(fullId);
+  }
+
+  // Background: check each listed Studio that has a place and is free, one at
+  // a time per machine. Test copies are skipped (they come and go, and are
+  // busy playtesting); a preflight there still records its answer.
+  sweepStudioRelays(studios) {
+    this.relaySweeps ||= new Set();
+    const byMachine = new Map();
+    for (const studio of studios) {
+      const fullId = studio.target_studio_id;
+      if (!studio.place || studio.state !== "ok" || this.health.blocked(fullId) || this.busy(fullId) || this.testCopies?.testCopyOf(fullId)) continue;
+      if (!byMachine.has(studio.machine)) byMachine.set(studio.machine, []);
+      byMachine.get(studio.machine).push(studio);
+    }
+    for (const [machine, list] of byMachine) {
+      if (this.relaySweeps.has(machine)) continue;
+      this.relaySweeps.add(machine);
+      void (async () => {
+        for (const studio of list) await this.checkStudioRelay(studio.target_studio_id, { placeId: studio.place.placeId }).catch(() => {});
+      })().finally(() => this.relaySweeps.delete(machine));
+    }
+  }
+
+  studioRelaySummary(fullId) {
+    const entry = this.studioRelay.get(fullId);
+    if (!entry?.mode) return entry?.checking ? { mode: null, checking: true } : null;
+    return { mode: entry.mode, reason: entry.reason, ...(entry.mode === "inline" ? { cause: entry.cause, fix: entry.fix } : {}), checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking) };
   }
 
   // Check one machine in the background, through a Studio that has a place
@@ -1103,10 +1164,12 @@ class Gateway {
     return this.relayChecks.get(machine);
   }
 
+  // The machine's latest check, plus which of its Studios fall back (blocked).
   relaySummary(machine) {
     const entry = this.relayChecks.get(machine);
-    if (!entry?.mode) return { mode: null, checking: Boolean(entry?.checking) };
-    return { mode: entry.mode, reason: entry.reason, target: entry.target, checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking) };
+    const blocked = [...this.studioRelay].filter(([fullId, studio]) => fullId.startsWith(`${machine}:`) && studio.mode === "inline").map(([fullId]) => fullId);
+    if (!entry?.mode) return { mode: null, checking: Boolean(entry?.checking), blocked };
+    return { mode: entry.mode, reason: entry.reason, target: entry.target, checkedAt: new Date(entry.checkedAt).toISOString(), checking: Boolean(entry.checking), blocked };
   }
 
   // Only a missing SerializationService (or a failed probe) blocks a transfer.
@@ -1117,8 +1180,21 @@ class Gateway {
     if (!check.serializationService) return `${check.target}: SerializationService is not available in this Studio (update Roblox Studio).`;
     return null;
   }
+  // Why a Studio falls back to inline, as a cause and the fix a person can
+  // make; null when HTTP works.
+  relayCause(check) {
+    if (check.mode === "http") return null;
+    const where = "Assistant Settings > MCP Permissions > Connect to the internet";
+    if (check.networkCapability === false) return { cause: "network", fix: `Turn on Network for this place under ${where}.` };
+    const denied = String(check.gatewayError || "").match(/domain\s+(\S+)\s+is not in the Assistant HTTP allow ?list/i);
+    if (denied) return { cause: "allowlist", domain: denied[1], fix: `Add ${denied[1]} to this place's HTTP domain allow list under ${where}.` };
+    if (!check.httpEnabled && !check.canToggleHttp) return { cause: "http-off", fix: "Turn on Game Settings > Security > Allow HTTP Requests for this place." };
+    const remote = this.backends.get(String(check.target || "").split(":")[0]);
+    return { cause: "unreachable", fix: `This Studio could not reach the relay at ${check.gatewayUrl || "the gateway"}${remote && this.backendIsRemote(remote) ? "; check Tailscale is running on both machines" : ""}.` };
+  }
   describeCheck(check) {
     if (check.error || !check.serializationService) return check;
+    const cause = this.relayCause(check);
     const reasons = [];
     if (check.networkCapability === false) reasons.push("execute_luau in this Studio has no Network capability (HttpService cannot be used at all)");
     else {
@@ -1127,6 +1203,7 @@ class Gateway {
     }
     return {
       ...check,
+      ...(cause ? { cause: cause.cause, fix: cause.fix } : {}),
       modeReason: check.mode === "http"
         ? "HttpService works here: bytes go Studio <-> gateway relay over HTTP."
         : `Inline mode: ${reasons.join("; ") || "HttpService unusable"}. Bytes ride base64-chunked inside execute_luau (slower, still never in agent context).`,
@@ -1593,10 +1670,21 @@ class Gateway {
       studio.name ||=studio.place?.name || entry?.reportedName
         || describeUnknownStudio({ unresponsive, identity, listedForSeconds: firstSeenAt ? (Date.now() - firstSeenAt) / 1000 : null });
       delete studio.listedName;
+      const relay = this.studioRelaySummary(fullId);
+      if (relay) studio.relay = relay;
     }
-    // Keep each machine's relay check current, in the background, so the
-    // dashboard can flag a machine whose copies would fall back to inline.
+    // Forget the relay answers of Studios that are gone (from machines that
+    // listed fine, so a machine that failed to list keeps its answers).
+    const listedIds = new Set(studios.map((s) => s.target_studio_id));
+    const failed = new Set(problems.map((p) => String(p).split(/[\s:]/)[0]));
+    for (const fullId of this.studioRelay.keys()) {
+      if (!listedIds.has(fullId) && !failed.has(fullId.split(":")[0]) && !this.studioRelay.get(fullId).checking) this.studioRelay.delete(fullId);
+    }
+    // Keep each machine's and each Studio's relay check current, in the
+    // background, so the dashboard can flag the Studios whose copies would
+    // fall back to inline, and why.
     for (const rt of this.enabledBackends()) void this.checkRelayFor(rt.config.name, studios).catch(() => {});
+    this.sweepStudioRelays(studios);
     const hub = this.hubMachine();
     const machines = this.enabledBackends().map((rt) => ({ name: rt.config.name, label: this.label(rt), state: rt.state, autoPick: this.autoPick(rt.config.name), ...(rt.config.name === hub ? { hub: true } : {}) }));
     return { machines, studios, problems };
@@ -2652,6 +2740,18 @@ app.post("/api/backends/:name/relay-check", async (req, res) => {
     await gateway.checkRelayFor(rt.config.name, studios, { force: true });
     const relay = gateway.relaySummary(rt.config.name);
     if (!relay.mode) return res.status(409).json({ error: `No Studio with a place open on '${rt.config.name}' to check from.`, relay });
+    res.json({ ok: true, relay });
+  } catch (e) { res.status(400).json({ error: errorText(e) }); }
+});
+// Re-run one Studio's relay check now (the Re-check on its row).
+app.post("/api/studios/:id/relay-check", async (req, res) => {
+  const fullId = String(req.params.id);
+  try {
+    const { studios } = await gateway.listStudios();
+    if (!studios.some((s) => s.target_studio_id === fullId)) return res.status(404).json({ error: `No open Studio '${fullId}'.` });
+    await gateway.checkStudioRelay(fullId, { force: true });
+    const relay = gateway.studioRelaySummary(fullId);
+    if (!relay?.mode) return res.status(409).json({ error: `Could not check '${fullId}' (is a place open and the Studio answering?).`, relay });
     res.json({ ok: true, relay });
   } catch (e) { res.status(400).json({ error: errorText(e) }); }
 });

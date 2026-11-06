@@ -249,6 +249,8 @@
   .dev-tiles .stat .v .s.warn { color: var(--warning); }
   .g-note { display: flex; align-items: center; gap: 14px; padding: 10px 20px; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warning) 8%, transparent); }
   .g-note > span { flex: 1; min-width: 0; }
+  .relay-note { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); background: color-mix(in srgb, var(--warning) 10%, transparent); }
+  .relay-note > span { flex: 1; min-width: 0; }
   .g-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 9px 20px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--raised) 45%, transparent); }
   .g-meta b { color: var(--ink-2); font-weight: 500; }
   .g-meta .bad, .g-meta .bad b { color: var(--critical); }
@@ -951,10 +953,6 @@ function selectBackend(name) {
   });
 }
 
-/* ---------- relay reachability pill ---------- */
-// Shown only on a machine whose Studios could not reach the transfer relay at
-// the last check: copy_instance / paste_instance there fall back to the slower
-// inline mode. Clicking it re-checks now.
 /* ---------- stat strips ---------- */
 function stat(label, value, sub = "", subClass = "", bad = false) {
   const box = el("div", "stat" + (bad ? " bad" : ""));
@@ -1045,16 +1043,19 @@ function renderStudioGroups() {
 }
 
 // A device at a glance, as tiles under its head: Status (with why, when it is
-// not connected), Uptime, App version and Connection; then, when its Studios
-// cannot reach the transfer relay, a line saying what that means.
+// not connected, or how many of its Studios cannot reach the transfer relay),
+// Uptime, App version and Connection.
 const UNREACHABLE = /timed? ?out|refused|unreachable|could not resolve|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|no route to host|connection (closed|reset)/i;
 function deviceTiles(b, d) {
   const short = (text) => String(text || "").split(/\r?\n/)[0].slice(0, 120);
   const errors = errorCountFor(b.name);
-  const relaySlow = b.state === "connected" && b.relay?.mode === "inline";
+  // Relay reach is per Studio (each place has its own HTTP allow list); the
+  // device only counts the Studios that fall back. Each row says why.
+  const blocked = b.state === "connected" ? studiosFor(b.name).filter((s) => s.relay?.mode === "inline").length : 0;
+  const blockedText = `Relay blocked in ${blocked} Studio${blocked === 1 ? "" : "s"}`;
   // Status: connected, on its way, or not, and why.
   const [status, statusSub, statusCls, statusTitle] = b.state === "connected"
-    ? ["Connected", relaySlow ? "Relay unreachable" : errors ? `${errors} recent error${errors === 1 ? "" : "s"}` : "", relaySlow ? "warn" : errors ? "hot" : "good", ""]
+    ? ["Connected", blocked ? blockedText : errors ? `${errors} recent error${errors === 1 ? "" : "s"}` : "", blocked ? "warn" : errors ? "hot" : "good", blocked ? "Copies to or from those Studios use a slower fallback; each one's row says how to fix it." : ""]
     : b.state === "connecting" ? ["Connecting", "", "warn", ""]
     : !b.enabled ? ["Disconnected", "Turned off in Settings", "", ""]
     : UNREACHABLE.test(b.lastError || "") ? ["Unreachable", short(b.lastError) || "The gateway cannot reach this device", "hot", b.lastError || ""]
@@ -1079,23 +1080,30 @@ function deviceTiles(b, d) {
   tile("Uptime", b.state === "connected" && b.uptimeMs != null ? fmtUptime(b.uptimeMs) : "–");
   tile("App version", app, appSub, appCls);
   tile("Connection", link, linkSub);
-  if (!relaySlow) return [tiles];
-  const note = el("div", "g-note");
-  note.append(el("span", "", "Relay unreachable: this device's Studios cannot reach the gateway's transfer relay, so copying instances to or from them uses a slower fallback."));
-  const recheck = el("button", "link", "Re-check");
-  recheck.title = b.relay.reason || "";
+  return [tiles];
+}
+
+// A Studio whose own relay check fell back: what that means, how to fix it,
+// and a Re-check for once it is fixed.
+function relayNote(s) {
+  const note = el("div", "relay-note");
+  const why = el("span", "", `Relay blocked: copies use a slower fallback. ${s.relay.fix || ""}`.trim());
+  why.title = s.relay.reason || "";
+  const recheck = el("button", "link", s.relay.checking ? "Checking…" : "Re-check");
+  recheck.disabled = Boolean(s.relay.checking);
   recheck.onclick = async () => {
     recheck.disabled = true;
     recheck.textContent = "Checking…";
+    const name = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
     try {
-      const result = await api(`/api/backends/${encodeURIComponent(b.name)}/relay-check`, "POST", {});
-      toast(result.relay?.mode === "http" ? `${b.name} reaches the relay now` : `${b.name} still cannot reach the relay`, result.relay?.mode !== "http");
+      const result = await api(`/api/studios/${encodeURIComponent(s.target_studio_id)}/relay-check`, "POST", {});
+      toast(result.relay?.mode === "http" ? `${name} reaches the relay now` : `${name} still cannot reach the relay`, result.relay?.mode !== "http");
     } catch (e) { toast(e.message, true); }
     state.navKey = state.groupsKey = "";
-    refreshStatus();
+    refreshStudios();
   };
-  note.appendChild(recheck);
-  return [tiles, note];
+  note.append(why, recheck);
+  return note;
 }
 
 function studioRow(s) {
@@ -1135,6 +1143,7 @@ function studioRow(s) {
     warn.title = s.lastError || "";
     facts.prepend(warn);
   }
+  if (s.relay?.mode === "inline") row.querySelector(".txt").appendChild(relayNote(s));
   row.querySelector("button").onclick = async () => {
     try {
       await navigator.clipboard.writeText(targetStudioId);

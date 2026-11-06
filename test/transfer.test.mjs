@@ -257,3 +257,44 @@ test("falls back to base64 chunks through execute_luau when a Studio has no Netw
     await gw.stop();
   }
 });
+
+test("each Studio's relay reach is checked on its own, with the cause and fix of a block", { timeout: 30_000 }, async () => {
+  // beta's place has not allowed the relay's domain; alpha's has.
+  const gw = await startGateway({ MOCK_HTTP_DENIED: "beta" });
+  const { baseUrl } = gw;
+  const studioRelay = async () => {
+    const { studios } = await fetch(`${baseUrl}/api/studios`).then((r) => r.json());
+    return Object.fromEntries(studios.map((s) => [s.target_studio_id, s.relay]));
+  };
+  try {
+    // Listing starts the background sweep; wait until both are answered.
+    let relay = {};
+    for (let i = 0; i < 100 && !(relay["test:alpha"]?.mode && relay["test:beta"]?.mode); i++) {
+      relay = await studioRelay();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(relay["test:alpha"]?.mode, "http", JSON.stringify(relay));
+    assert.equal(relay["test:alpha"].fix, undefined);
+    assert.equal(relay["test:beta"]?.mode, "inline", JSON.stringify(relay));
+    assert.equal(relay["test:beta"].cause, "allowlist");
+    assert.match(relay["test:beta"].fix, new RegExp(`Add 127\.0\.0\.1:${gw.relayPort} to this place's HTTP domain allow list`));
+    // The device lists the blocked Studios, not one machine-wide verdict.
+    const status = await fetch(`${baseUrl}/api/status`).then((r) => r.json());
+    assert.deepEqual(status.backends.find((b) => b.name === "test").relay.blocked, ["test:beta"]);
+    // An agent's preflight carries the fix too.
+    const check = jsonText(await gw.client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } }));
+    assert.equal(check.mode, "inline");
+    assert.equal(check.check.cause, "allowlist");
+    // Re-check one Studio from its row.
+    const recheck = await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:beta")}/relay-check`, { method: "POST" }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    assert.equal(recheck.status, 200, JSON.stringify(recheck.body));
+    assert.equal(recheck.body.relay.mode, "inline");
+    assert.equal(recheck.body.relay.cause, "allowlist");
+    assert.equal((await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:nope")}/relay-check`, { method: "POST" })).status, 404);
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+  }
+});
