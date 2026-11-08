@@ -64,8 +64,8 @@ test("the hub fetches a release, checks its hashes and serves it to devices", { 
 
     releases.publish("v1");
     summary = await updates.check();
-    assert.equal(summary.latest.version, "2.0.1");
     assert.equal(summary.lastError, null);
+    assert.equal(summary.latest.version, "2.0.1");
     assert.deepEqual(summary.latest.assets.map((asset) => asset.platform).sort(), ["darwin-arm64", "win32-x64"]);
     const download = await fetch(`${base}/download/RAG-2.0.1-darwin-arm64.zip`);
     assert.equal(await download.text(), "mac one");
@@ -80,7 +80,7 @@ test("the hub fetches a release, checks its hashes and serves it to devices", { 
 
     releases.publish("v3");
     summary = await (await fetch(`${base}/check`, { method: "POST" })).json();
-    assert.equal(summary.latest.version, "2.0.3");
+    assert.equal(summary.latest.version, "2.0.3", `the check said: ${summary.lastError}`);
 
     // A new hub process picks up what is already downloaded.
     const again = createUpdates({ dataRoot, releases: fakeReleases({}) });
