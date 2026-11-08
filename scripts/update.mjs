@@ -108,7 +108,20 @@ if (ffmpeg.status !== 0) say("could not fetch the bundled ffmpeg; recordings wil
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });
 const commit = /^[0-9a-f]{40}$/.test(git("rev-parse", "HEAD").stdout.trim()) ? git("rev-parse", "HEAD").stdout.trim() : null;
 const dirty = commit ? git("status", "--porcelain").stdout.trim() !== "" : false;
-const buildInfo = commit ? ` -- "-c.extraMetadata.buildCommit=${commit}" "-c.extraMetadata.buildDirty=${dirty}"` : "";
+// The Electron npm installed (node_modules/electron/dist) when it is the
+// version package.json names, so packing never waits on GitHub's release
+// downloads (electron-builder fetches its checksums from there every time).
+const electronDist = path.join(ROOT, "node_modules", "electron", "dist");
+let localElectron = false;
+try {
+  const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "electron", "package.json"), "utf8")).version;
+  localElectron = fs.readFileSync(path.join(electronDist, "version"), "utf8").trim() === wanted && fs.existsSync(path.join(electronDist, "electron.exe"));
+} catch {}
+const packFlags = [
+  ...(commit ? [`-c.extraMetadata.buildCommit=${commit}`, `-c.extraMetadata.buildDirty=${dirty}`] : []),
+  ...(localElectron ? [`-c.electronDist=${electronDist}`] : []),
+];
+const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`).join(" ")}` : "";
 say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
 const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
 if (pack.status !== 0) {
