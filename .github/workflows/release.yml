@@ -97,7 +97,11 @@ jobs:
       # Contents/MacOS (signed with it, so macOS lists only the app).
       - run: sh lib/recorder/build-mac-tools.sh bin/mac-tools
       - run: npx install-electron || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npx install-electron
-      - run: npx electron-builder --mac dir --arm64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}" "-c.electronDist=node_modules/electron/dist"
+      # Once more through the mirrors if a download from GitHub fails;
+      # electron-builder checks every tool it fetches against a pinned checksum.
+      - run: |
+          build() { npx electron-builder --mac dir --arm64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}" "-c.electronDist=node_modules/electron/dist"; }
+          build || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ build
       # Not signed with a Developer ID: an ad-hoc signature keeps the bundle
       # valid on Apple silicon. Each Mac re-signs it with its own identity
       # (electron/mac/sign-app.sh) so its privacy permissions last.
