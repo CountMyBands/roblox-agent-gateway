@@ -219,6 +219,10 @@ Recordings are saved as `recordings/<recording_id>.mp4` in the data folder, with
 
 `machine_screenshot` (a Studio's `target_studio_id`, or a `machine` for its whole screen) returns an OS-level screenshot: the Studio window with its panels, menus and dialogs, which `screen_capture` (the viewport only) cannot show. `machine_input` sends mouse and keyboard input (`move`, `click`, `down`/`up`, `drag`, `scroll`, `key` with modifiers, `text`, `wait`); with a `target_studio_id` the window comes to the front first and coordinates are points from its top-left. Both run inside the Roblox Agent Gateway app on that machine (`screen.capture` and `input.send` over its device connection; `lib/machine-control.js`, `electron/mac-access.cjs`), so they work on Macs running the app, and macOS attributes them to it. Screenshots are kept in `screenshots/` in the data folder.
 
+### Saving images
+
+Every image a tool returns (`screen_capture`, `capture_plugin_gui`, `machine_screenshot`, ...) is saved on the hub in `screenshots/` in the data folder, and the result says where. `save_image` copies one to a file the agent names (`destination`, an absolute `.png`/`.jpg` path on the hub): pass the saved path as `source`, or `from_tool` (with `target_studio_id`) for that tool's newest image. It never overwrites a file unless `overwrite: true`, and it only copies images the gateway saved. Agents use it instead of decoding base64 through a shell, which antivirus blocks. Saved images are removed after 7 days.
+
 ### Mac permissions
 
 Everything on a Mac that macOS guards (recording, screenshots, input) runs as a child of the Roblox Agent Gateway app, so System Settings lists only **Roblox Agent Gateway**, with its icon, and two switches cover it all:

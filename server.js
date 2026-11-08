@@ -17,6 +17,7 @@ import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
 import { createVideoRecorder } from "./lib/video-recorder.js";
 import { createMachineControl } from "./lib/machine-control.js";
+import { createSavedImages } from "./lib/saved-images.js";
 import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
 import { findFfmpeg } from "./lib/ffmpeg.js";
 import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
@@ -802,6 +803,9 @@ class Gateway {
     // OS-level screenshots and input, run by the Roblox Agent Gateway app on
     // the machine (a Mac) so macOS attributes them to the app, never to ssh.
     this.machineControl = createMachineControl({ studio: this, devices: () => this.devices, dataRoot: DATA_ROOT, log: (entry) => this.log(entry) });
+    // Saves every image a tool returns on the hub, and save_image copies one
+    // where an agent needs it, so no agent decodes base64 through a shell.
+    this.savedImages = createSavedImages({ dataRoot: DATA_ROOT });
     // Every agent tool call, with its intent, machine and place, for the
     // dashboard's History page. config.json's optional "history" block
     // overrides the limits (see DEFAULT_HISTORY_CONFIG).
@@ -2231,6 +2235,7 @@ class Gateway {
       }
       if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
       if (this.machineControl.toolNames.has(name)) return await this.machineControl.handleTool(name, args || {});
+      if (this.savedImages.toolNames.has(name)) return await this.savedImages.handleTool(name, args || {});
       if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
       if (this.testCopies?.toolNames.has(name)) return await this.testCopies.handleTool(name, args || {});
       if (this.closer?.toolNames.has(name) || this.closer?.aliases.has(name)) return await this.closer.handleTool(name, args || {});
@@ -2394,6 +2399,7 @@ class Gateway {
       ...this.launcher.TOOLS,
       ...this.recorder.TOOLS,
       ...this.machineControl.TOOLS,
+      ...this.savedImages.TOOLS,
       ...(this.assets ? this.assets.TOOLS : []),
       ...(this.rojoTools ? this.rojoTools.TOOLS : []),
       ...(this.testCopies ? this.testCopies.TOOLS : []),
@@ -2415,6 +2421,7 @@ Rules:
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
 - Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.
+- Every image a tool returns is also saved on the hub and the result says where. Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).
 - Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.`;
   }
 
@@ -2668,7 +2675,7 @@ function makeMcpServer() {
     if (args.target_studio_id) gateway.testCopies.touch(String(args.target_studio_id));
     let result;
     try {
-      result = await handleToolCall(params.name, args);
+      result = gateway.savedImages.save(params.name, await handleToolCall(params.name, args), args);
       return result;
     } catch (e) {
       result = e instanceof Error ? e : new Error(errorText(e));
