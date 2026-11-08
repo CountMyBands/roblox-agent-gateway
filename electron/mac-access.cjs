@@ -1,6 +1,7 @@
 // Everything the app does on a Mac that macOS guards with a privacy
-// permission: recording a Studio window, screenshots, and mouse/keyboard
-// input. The hub asks for them over this device's connection (methods(),
+// permission: recording a Studio window, screenshots, and keeping test
+// copies out of the way (the focus guard, which uses Accessibility to give the
+// front back). There is no mouse or keyboard input on purpose. The hub asks for them over this device's connection (methods(),
 // advertised like the client's own), and this process runs the tools that
 // ship in the bundle (Contents/MacOS: rag-window-recorder, rag-mac-control)
 // or /usr/sbin/screencapture as its own children. macOS holds the responsible
@@ -287,25 +288,53 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, rest
     }
   }
 
-  // ---------------------------------------------------------------- input
+  // ---------------------------------------------------------- focus guard
 
-  // { pid?, actions } -> { ok, done, window? } (see rag-mac-control).
-  async function input(params = {}) {
-    if (!Array.isArray(params.actions) || !params.actions.length) throw new Error("input needs a list of actions");
-    const args = ["input"];
-    if (params.pid !== undefined) {
-      const pid = Number(params.pid);
-      if (!Number.isInteger(pid) || pid <= 0) throw new Error(`not a process id: ${params.pid}`);
-      args.push("--pid", String(pid));
+  // rag-mac-control keep-back, for as long as the app runs: test copies open
+  // in the background, and when one takes the front by itself (starting or
+  // stopping play does), the user's app gets it back. It exits when its stdin
+  // closes, so it never outlives the app.
+  const focusGuard = (() => {
+    let child = null;
+    let stopped = false;
+    let failures = 0;
+    function start() {
+      if (stopped || child) return;
+      const tool = toolPath("rag-mac-control");
+      if (!fs.existsSync(tool)) return;
+      const started = Date.now();
+      child = spawn(tool, ["keep-back"], { stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.on("error", () => {});
+      let buffered = "";
+      child.stdout.on("data", (chunk) => {
+        buffered += chunk;
+        const lines = buffered.split("\n");
+        buffered = lines.pop();
+        for (const line of lines) {
+          const event = lastJson(line);
+          if (event?.event === "returned") log(`focus guard: Studio ${event.from} took the front, gave it back to ${event.to}`);
+          else if (event?.event === "watching" && !event.accessibility) log("focus guard: running without Accessibility, so it may not get the front back");
+        }
+      });
+      child.stderr.on("data", (chunk) => log(`focus guard: ${String(chunk).trim().slice(0, 300)}`));
+      const mine = child;
+      const restart = () => {
+        if (child !== mine) return; // "error" and "exit" can both come
+        child = null;
+        if (stopped) return;
+        failures = Date.now() - started > 60_000 ? 0 : failures + 1;
+        setTimeout(start, Math.min(5 * 60_000, 2000 * 2 ** Math.min(failures, 8))).unref?.();
+      };
+      child.once("error", (error) => { log(`focus guard did not start: ${error.message}`); restart(); });
+      child.once("exit", restart);
     }
-    args.push("--actions", JSON.stringify(params.actions));
-    const waits = params.actions.reduce((sum, a) => sum + (a?.type === "wait" ? Math.min(10_000, Math.max(0, Number(a.ms) || 0)) : 0), 0);
-    const result = await control(args, { timeout: 20_000 + waits });
-    const parsed = lastJson(result.stdout);
-    if (!parsed) return { ok: false, code: "tool_failed", error: (result.stderr || result.error?.message || "rag-mac-control gave no answer").trim().slice(0, 300) };
-    if (parsed.code === "accessibility_permission") showPermissions("accessibility");
-    return parsed;
-  }
+    return {
+      start,
+      stop() { stopped = true; child?.kill(); },
+    };
+  })();
+  focusGuard.start();
+  app.once("will-quit", () => focusGuard.stop());
 
   // What the device client advertises to the hub.
   function methods() {
@@ -314,7 +343,6 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, rest
       "permissions.show": async () => { showPermissions("hub"); return status(); },
       "screen.record": (params) => startRecording(params),
       "screen.capture": (params) => capture(params),
-      "input.send": (params) => input(params),
     };
   }
 

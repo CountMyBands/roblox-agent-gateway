@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createPlaceLauncher } from "../lib/place-launcher.js";
-import { backendOs, macStudioBinary, parseElapsed, parseMacProcesses, parseWindowsProcesses, placeFromCommandLine, protocolLaunch, shQuote } from "../lib/place-hosts.js";
+import { backendOs, macLaunchScript, macStudioBinary,parseElapsed, parseMacProcesses, parseWindowsProcesses, placeFromCommandLine, protocolLaunch, shQuote } from "../lib/place-hosts.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const FAST = { waitMs: 2_000, maxWaitMs: 2_000, pollMs: 20, connectTimeoutMs: 400, identifyTimeoutMs: 200, identifyPollMs: 10 };
@@ -371,6 +371,11 @@ test("host helpers: elapsed times, command lines, OS detection, quoting", () => 
   assert.equal(macStudioBinary({ args: ["host", "/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP"] }, true), "/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio");
   assert.equal(macStudioBinary({ args: ["host", "~/bin/StudioMCP"] }, true), "/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio");
   assert.equal(protocolLaunch({ placeId: 5, universeId: 6 }), "roblox-studio:1+launchmode:edit+task:EditPlace+placeId:5+universeId:6");
+  // A Mac opens Studio behind whatever its user is doing, as a new instance.
+  const fileLaunch = macLaunchScript("/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio", { file: "/Users/me/.rag/places/g-20261108-010203.rbxl" });
+  assert.match(fileLaunch, /open -g -n -a '\/Applications\/RobloxStudio\.app' --args -task EditFile -localPlaceFile '\/Users\/me\/\.rag\/places\/g-20261108-010203\.rbxl'/);
+  assert.doesNotMatch(fileLaunch, /nohup/);
+  assert.equal(macLaunchScript("/x/RobloxStudio", { placeId: 5 }), "open -g 'roblox-studio:1+launchmode:edit+task:EditPlace+placeId:5'");
   assert.equal(backendOs({ args: ["host", "/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP"] }, true), "mac");
   assert.equal(backendOs({ args: ["host", "cd /d %LOCALAPPDATA%\\Roblox && mcp.bat"] }, true), "windows");
   assert.equal(backendOs({ args: ["host", "something"] }, true), null);

@@ -1,6 +1,7 @@
-// OS-level screenshots and input go to the Roblox Agent Gateway app on the
-// machine, so macOS attributes them to the app (never to ssh), and the app on
-// a Mac keeps itself signed with that Mac's identity so its permissions last.
+// OS-level screenshots go to the Roblox Agent Gateway app on the machine, so
+// macOS attributes them to the app (never to ssh), and the app on a Mac keeps
+// itself signed with that Mac's identity so its permissions last. There is no
+// OS-level input, and the emulated device changes through Studio's own API.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -8,34 +9,57 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { checkActions, createMachineControl, permissionProblem } from "../lib/machine-control.js";
+import { LUAU_EMULATED_DEVICE, createDeviceSimulator } from "../lib/device-simulator.js";
+import { createMachineControl, permissionProblem } from "../lib/machine-control.js";
 
 const require = createRequire(import.meta.url);
 const signing = require("../electron/mac-signing.cjs");
-
-test("input actions are checked before they reach a machine", () => {
-  assert.deepEqual(checkActions([{ type: "click", x: 10, y: 20, button: "right", extra: "dropped" }]).actions, [{ type: "click", x: 10, y: 20, button: "right" }]);
-  assert.deepEqual(checkActions([{ type: "key", key: "s", modifiers: ["cmd"] }, { type: "text", text: "hi" }, { type: "wait", ms: 50 }]).actions.length, 3);
-  for (const [actions, problem] of [
-    [[], /non-empty/],
-    ["click", /non-empty/],
-    [[{ type: "rm -rf" }], /type 'rm -rf'/],
-    [[{ type: "click", x: 1 }], /needs x and y/],
-    [[{ type: "click", x: "1; echo", y: 2 }], /x must be a number/],
-    [[{ type: "drag", x: 1, y: 2 }], /toX and toY/],
-    [[{ type: "key" }], /key name/],
-    [[{ type: "key", key: "a", modifiers: "cmd" }], /modifiers must be an array/],
-    [[{ type: "text", text: "x".repeat(2001) }], /2000 characters/],
-    [Array.from({ length: 201 }, () => ({ type: "wait", ms: 1 })), /at most 200/],
-  ]) assert.match(checkActions(actions).problem, problem);
-});
 
 test("a missing permission names the one app and the switch to flip", () => {
   const screen = permissionProblem("screen_recording_permission", "agent");
   assert.match(screen, /Screen & System Audio Recording > "Roblox Agent Gateway"/);
   assert.match(screen, /never fall back to ssh/);
-  assert.match(permissionProblem("accessibility_permission", "agent"), /Accessibility > "Roblox Agent Gateway"/);
   assert.equal(permissionProblem("capture_failed", "agent"), null);
+});
+
+test("agents get no tool that moves a machine's real mouse or keyboard", async () => {
+  const control = createMachineControl({ studio: {}, devices: () => null, dataRoot: os.tmpdir() });
+  assert.deepEqual([...control.toolNames], ["machine_screenshot"]);
+  await assert.rejects(control.handleTool("machine_input", { machine: "agent", actions: [{ type: "click", x: 1, y: 1 }] }), /Unknown machine tool/);
+  const app = fs.readFileSync(new URL("../electron/mac-access.cjs", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /"input\.send"/, "the Mac app offers the hub no input method");
+  const tool = fs.readFileSync(new URL("../lib/recorder/mac-control.swift", import.meta.url), "utf8");
+  assert.doesNotMatch(tool, /\.post\(tap:|CGEvent\(mouseEventSource|keyboardEventSource/, "rag-mac-control posts no events");
+});
+
+test("set_emulated_device switches through StudioDeviceSimulatorService, Edit first, then the play client", async () => {
+  const runs = [];
+  let editAvailable = true;
+  const studio = {
+    parseTargetStudioId(raw) { return String(raw || "").includes(":") ? { fullId: String(raw) } : { problem: "no target" }; },
+    async runLuauReport(target, template, values, prefix, datamodel) {
+      runs.push({ target: target.fullId, values, prefix, datamodel });
+      if (datamodel === "Edit" && !editAvailable) return { error: "execute_luau failed: Edit datamodel is not available" };
+      return { report: { device: { id: "iphone_16", name: "iPhone 16" }, orientation: "Portrait", stopped: false } };
+    },
+    log() {},
+  };
+  const sim = createDeviceSimulator({ studio });
+  const set = await sim.handleTool("set_emulated_device", { target_studio_id: "agent:abc", device: "iPhone 16", orientation: "Portrait" });
+  assert.equal(set.isError, false, set.structuredContent.error);
+  assert.equal(set.structuredContent.device.id, "iphone_16");
+  assert.deepEqual(runs[0], { target: "agent:abc", values: { DEVICE: '"iPhone 16"', ORIENTATION: '"portrait"', LIST: "false" }, prefix: "DEVICE_ERROR:", datamodel: "Edit" });
+
+  editAvailable = false;
+  runs.length = 0;
+  await sim.handleTool("set_emulated_device", { target_studio_id: "agent:abc", device: "ipad\"; os.exit()" });
+  assert.deepEqual(runs.map((r) => r.datamodel), ["Edit", "Client"], "in play mode it goes to the client");
+  assert.equal(runs[0].values.DEVICE, JSON.stringify("ipad\"; os.exit()"), "the device name reaches Luau only as a quoted string");
+
+  assert.equal((await sim.handleTool("set_emulated_device", { target_studio_id: "agent:abc", orientation: "sideways" })).isError, true);
+  assert.equal((await sim.handleTool("set_emulated_device", {})).isError, true);
+  assert.match(LUAU_EMULATED_DEVICE, /SetDeviceAsync/);
+  assert.match(LUAU_EMULATED_DEVICE, /StopSimulationAsync/);
 });
 
 function world() {
@@ -89,30 +113,6 @@ test("machine_screenshot asks the app on the Studio's machine and hands back the
 
     assert.match((await control.handleTool("machine_screenshot", {})).structuredContent.error, /needs a target_studio_id/);
     assert.match((await control.handleTool("machine_screenshot", { target_studio_id: "agent:gone" })).structuredContent.error, /no Studio process/);
-  } finally {
-    await rm(dataRoot, { recursive: true, force: true });
-  }
-});
-
-test("machine_input sends checked actions to the app, relative to the Studio's window", async () => {
-  const dataRoot = await mkdtemp(path.join(os.tmpdir(), "rag-machine-"));
-  const w = world();
-  const control = createMachineControl({ studio: w.studio, devices: () => w.devices, dataRoot });
-  try {
-    w.replies["input.send"] = (params) => ({ ok: true, done: params.actions.length, window: { id: 77, x: 0, y: 25, width: 1512, height: 982 } });
-    const sent = await control.handleTool("machine_input", { target_studio_id: "agent:abc", actions: [{ type: "click", x: 100, y: 40 }, { type: "wait", ms: 2000 }, { type: "key", key: "escape" }] });
-    assert.equal(sent.isError, false, sent.structuredContent.error);
-    assert.equal(sent.structuredContent.done, 3);
-    assert.deepEqual(w.calls[0].params, { pid: 4242, actions: [{ type: "click", x: 100, y: 40 }, { type: "wait", ms: 2000 }, { type: "key", key: "escape" }] });
-    assert.equal(w.calls[0].options.timeoutMs, 32_000, "waits extend the time allowed");
-
-    const bad = await control.handleTool("machine_input", { machine: "agent", actions: [{ type: "click" }] });
-    assert.equal(bad.isError, true);
-    assert.equal(w.calls.length, 1, "bad actions never reach the machine");
-
-    w.replies["input.send"] = { ok: false, code: "accessibility_permission", error: "not trusted" };
-    const denied = await control.handleTool("machine_input", { machine: "agent", actions: [{ type: "move", x: 1, y: 1 }] });
-    assert.match(denied.structuredContent.error, /Accessibility > "Roblox Agent Gateway"/);
   } finally {
     await rm(dataRoot, { recursive: true, force: true });
   }

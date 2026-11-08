@@ -217,7 +217,9 @@ Recordings are saved as `recordings/<recording_id>.mp4` in the data folder, with
 
 ## Screenshots and input on a machine
 
-`machine_screenshot` (a Studio's `target_studio_id`, or a `machine` for its whole screen) returns an OS-level screenshot: the Studio window with its panels, menus and dialogs, which `screen_capture` (the viewport only) cannot show. `machine_input` sends mouse and keyboard input (`move`, `click`, `down`/`up`, `drag`, `scroll`, `key` with modifiers, `text`, `wait`); with a `target_studio_id` the window comes to the front first and coordinates are points from its top-left. Both run inside the Roblox Agent Gateway app on that machine (`screen.capture` and `input.send` over its device connection; `lib/machine-control.js`, `electron/mac-access.cjs`), so they work on Macs running the app, and macOS attributes them to it. Screenshots are kept in `screenshots/` in the data folder.
+`machine_screenshot` (a Studio's `target_studio_id`, or a `machine` for its whole screen) returns an OS-level screenshot: the Studio window with its panels, menus and dialogs, which `screen_capture` (the viewport only) cannot show. It runs inside the Roblox Agent Gateway app on that machine (`screen.capture` over its device connection; `lib/machine-control.js`, `electron/mac-access.cjs`), so it works on Macs running the app, and macOS attributes it to it. There is no OS-level input tool on purpose: people work on those machines, and an agent driving the real mouse took it and the front window away from them. Agents click and type in the game with `user_mouse_input` / `user_keyboard_input` and change the emulated device and orientation with `set_emulated_device` (`lib/device-simulator.js`, through `StudioDeviceSimulatorService`, the API behind Studio's Device dropdown).
+
+Test copies on a Mac open in the background (`open -g`), and the app's focus guard (`rag-mac-control keep-back`) gives the front back to whatever the user was in when a test copy takes it by itself, as Studio does when it opens and when play starts or stops. Clicking a test copy, its Dock icon, or Cmd-Tabbing to it still brings it forward. Screenshots are kept in `screenshots/` in the data folder.
 
 ### Saving images
 
@@ -228,7 +230,7 @@ Every image a tool returns (`screen_capture`, `capture_plugin_gui`, `machine_scr
 Everything on a Mac that macOS guards (recording, screenshots, input) runs as a child of the Roblox Agent Gateway app, so System Settings lists only **Roblox Agent Gateway**, with its icon, and two switches cover it all:
 
 - **Privacy & Security > Screen & System Audio Recording > Roblox Agent Gateway**: recordings and screenshots.
-- **Privacy & Security > Accessibility > Roblox Agent Gateway**: mouse and keyboard input.
+- **Privacy & Security > Accessibility > Roblox Agent Gateway**: the focus guard, which hands the front back from a test copy.
 
 No Automation permission is needed: input is posted as events (`rag-mac-control`, `lib/recorder/mac-control.swift`), not through System Events. The app's **Permissions** window (its menu-bar menu, and opened by itself at start until both are on, or when a recording or input needs one) shows both, with a button that asks macOS and opens the right list, so the user only flips the switch. The older entries **RAG Screen Recorder** and **sshd-keygen-wrapper** are not used any more and can be removed with **-**.
 

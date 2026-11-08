@@ -17,6 +17,7 @@ import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
 import { createVideoRecorder } from "./lib/video-recorder.js";
 import { createMachineControl } from "./lib/machine-control.js";
+import { createDeviceSimulator } from "./lib/device-simulator.js";
 import { createSavedImages } from "./lib/saved-images.js";
 import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
 import { findFfmpeg } from "./lib/ffmpeg.js";
@@ -800,9 +801,11 @@ class Gateway {
       log: (entry) => this.log(entry),
       config: { ...(this.config.recording || {}), ffmpeg: this.ffmpeg.path },
     });
-    // OS-level screenshots and input, run by the Roblox Agent Gateway app on
-    // the machine (a Mac) so macOS attributes them to the app, never to ssh.
+    // OS-level screenshots, run by the Roblox Agent Gateway app on the
+    // machine (a Mac) so macOS attributes them to the app, never to ssh.
     this.machineControl = createMachineControl({ studio: this, devices: () => this.devices, dataRoot: DATA_ROOT, log: (entry) => this.log(entry) });
+    // set_emulated_device: Studio's Device dropdown through its own API.
+    this.deviceSimulator = createDeviceSimulator({ studio: this });
     // Saves every image a tool returns on the hub, and save_image copies one
     // where an agent needs it, so no agent decodes base64 through a shell.
     this.savedImages = createSavedImages({ dataRoot: DATA_ROOT });
@@ -2235,6 +2238,7 @@ class Gateway {
       }
       if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
       if (this.machineControl.toolNames.has(name)) return await this.machineControl.handleTool(name, args || {});
+      if (this.deviceSimulator.toolNames.has(name)) return await this.deviceSimulator.handleTool(name, args || {});
       if (this.savedImages.toolNames.has(name)) return await this.savedImages.handleTool(name, args || {});
       if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
       if (this.testCopies?.toolNames.has(name)) return await this.testCopies.handleTool(name, args || {});
@@ -2399,6 +2403,7 @@ class Gateway {
       ...this.launcher.TOOLS,
       ...this.recorder.TOOLS,
       ...this.machineControl.TOOLS,
+      ...this.deviceSimulator.TOOLS,
       ...this.savedImages.TOOLS,
       ...(this.assets ? this.assets.TOOLS : []),
       ...(this.rojoTools ? this.rojoTools.TOOLS : []),
@@ -2419,6 +2424,7 @@ Rules:
 - Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.${tester ? ` Playtests go to ${tester}, never ${hub}: leave out machine and open_test_copy picks it. If ${tester} is down, wait and retry, or report the test as untested; open_test_copy refuses ${hub}.` : ""} Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
+- Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
 - Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.
 - Every image a tool returns is also saved on the hub and the result says where. Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).
