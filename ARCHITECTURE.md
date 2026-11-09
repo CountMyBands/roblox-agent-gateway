@@ -60,7 +60,7 @@ The gateway is meant to be the only way agents upload to Roblox. Each upload too
 1. The whole batch is checked up front (files, limits, duplicate names) and refused if any of it can't be honored.
 2. A card appears on the **Assets** tab, with a desktop notification. Media is copied into `snapshots/`, and that copy is what gets previewed, screened and uploaded.
 3. Images are **screened** by an AI model against the Roblox Community Standards. Only the image itself is sent. The verdict can auto-approve (`clear`), wait for a human (`caution`), or auto-deny (`violation`); each rule can be switched on or off in the **Assets** section of the dashboard's Settings window. Requests with no images can pass straight through.
-4. The call waits up to about 110 s for a decision. If none arrives, the agent checks back with `asset_request_status`.
+4. The call waits up to about 110 s for a decision. If none arrives, the agent checks back with `asset_request_status`. While it is still pending, the agent can withdraw it with `cancel_asset_request`, which marks it `cancelled` and wakes every waiter; once approved it can't be cancelled.
 5. Once approved, the upload goes out through the Open Cloud API, signed by whichever account is active (accounts are managed in the Settings window's **Accounts** section). The asset is created under the place's real creator (the group or user read from the Studio, never typed in). A global **Lock uploads** switch in Settings > Assets can block everything at the last step.
 
 PNGs get alpha-bleeding applied so their edges don't go dark when Roblox scales them. `upload_animations` is the exception to all of this: it runs `CreateAssetAsync` inside Studio under the logged-in account, with no approval step.

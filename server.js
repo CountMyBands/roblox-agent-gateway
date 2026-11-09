@@ -2426,7 +2426,7 @@ Rules:
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.
 - Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
-- Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.
+- Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending. To withdraw a pending request you no longer want, cancel it with cancel_asset_request instead of asking the user to decline it.
 - Every image a tool returns is also saved on the hub and the result says where. Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).
 - Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.`;
   }

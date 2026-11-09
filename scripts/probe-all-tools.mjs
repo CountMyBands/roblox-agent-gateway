@@ -21,6 +21,8 @@ const safeArgs = {
   update_products: { products: [], model: "probe" },
   update_badges: { badges: [], model: "probe" },
   asset_request_status: { request_id: 0, wait: false },
+  // Request 0 never exists, so this is refused without touching the queue.
+  cancel_asset_request: { request_id: 0, reason: "probe" },
   copy_instance: { check_only: true },
   paste_instance: { check_only: true },
   search_game_tree: { datamodel_type: "Client", path: "Workspace", max_depth: 1, head_limit: 5 },

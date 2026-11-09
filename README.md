@@ -67,6 +67,7 @@ Every tool that creates something permanent is a **batch** bound to one Studio. 
 | `upload_badges` | a list of `{name, description?, icon?}`; quota-aware as a batch, blocked past the free quota unless `paid` is set |
 | `update_badges` | rename / re-describe existing badges |
 | `asset_request_status` | long-poll a pending request |
+| `cancel_asset_request` | withdraw a still-pending request (`request_id`, `reason`); refused once approved or decided |
 | `asset_context` | resolve a Studio's place, creator, credential state and badge quota; read-only |
 
 Every tool takes `target_studio_id` and `model` (the agent's own model name; the gateway writes the `Uploaded in an automation by <model>` attribution itself, stripping any the caller wrote). Every result is structured (`structuredContent` plus the same JSON as text): `request_id`, `state`, `decided_by`, `place`, and `items[]` with `asset` (file, instance path or edited id, where there is one), `name`, `ok`, `id` / `reference` and `error`. A batch with some failures is reported entry by entry, because the ones that worked are permanent.
@@ -77,6 +78,7 @@ Every tool takes `target_studio_id` and `model` (the agent's own model name; the
 2. A card appears on the Assets tab and a desktop notification fires. Media is copied into `snapshots/`; the preview, the screening and the upload all use that copy, so later changes to the source do not change the request.
 3. The MCP call blocks for the approval wait window (default 110 s). Approve runs the Open Cloud calls one entry at a time and returns the ids; Deny returns the reason. If the wait elapses first, the result says `STILL PENDING` and the agent long-polls `asset_request_status`.
 4. Undecided requests expire after the request lifetime (default 24 h).
+5. An agent that no longer wants a pending request withdraws it with `cancel_asset_request`. It becomes `cancelled` (not `denied`): it leaves the queue, nothing goes to Roblox, History shows the agent's reason, and any call waiting on it returns `state: "cancelled"`. A request that is approved, uploading or already decided cannot be cancelled. MCP calls are stateless and requests don't record which agent made them, so any agent can cancel any pending request; each cancel is logged with the agent's model and reason, and the call (with its intent) appears in History.
 
 `upload_meshes` is `upload_models` plus the step that puts the result in the game. Open Cloud's `Mesh` asset type only accepts re-uploads from Asset Delivery, so a mesh file goes up as a `Model` and Roblox's importer turns it into MeshParts. The `parent` path is resolved in the Studio before anything is queued, and after each upload the gateway loads the new asset there, names it, selects it and records one undo step. Each entry reports `inserted: {ok, path, className, meshParts}`. A failed insert (Studio closed, in play mode, asset not loadable yet) comes back as `inserted.error` with the upload's id intact.
 

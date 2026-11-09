@@ -149,6 +149,7 @@ window.Assets = (() => {
       case "failed": return tag("bad", "Failed", onRow ? request.error || "" : "");
       case "denied": return tag("bad", "Declined", onRow ? request.denyReason || "" : "");
       case "expired": return tag("dim", "Expired");
+      case "cancelled": return tag("dim", "Cancelled", onRow ? request.cancelReason || "" : "");
       default: return request.state ? tag("dim", esc(capFirst(String(request.state)))) : "";
     }
   }
@@ -226,6 +227,10 @@ window.Assets = (() => {
       }
       case "expired":
         return band("dim", "Expired", [esc(request.error || "Nothing was sent to Roblox.")]);
+      case "cancelled": {
+        const who = request.cancelledBy?.model ? `the agent (${request.cancelledBy.model})` : "the agent";
+        return band("dim", `Cancelled by ${esc(who)}`, [request.cancelReason ? esc(request.cancelReason) : "", "Withdrawn before approval. Nothing was sent to Roblox."]);
+      }
       default:
         return band("dim", esc(capFirst(String(request.state || "Unknown"))));
     }

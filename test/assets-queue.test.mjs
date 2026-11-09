@@ -156,3 +156,74 @@ test("draining answers every long-poll at once and counts uploads still running"
   await running;
   assert.equal(queue.busy(), 0);
 });
+
+// ------------------------------------------------------------ cancelling
+
+test("cancelling a pending request never runs it, wakes waiters and keeps it apart from denied", async () => {
+  const queue = new RequestQueue({ dataDir: scratch() });
+  let ran = false;
+  const request = queue.create(stub(), async () => { ran = true; return { assetId: "1" }; });
+  const waiters = [queue.wait(request.id, 60_000), queue.wait(request.id, 60_000)];
+
+  queue.cancel(request.id, { reason: "user rejected the art", model: "Claude Opus 5" });
+
+  for (const woken of await Promise.all(waiters)) assert.equal(woken.state, "cancelled", "every waiter wakes with the cancellation");
+  assert.equal(ran, false, "a cancelled request must never reach Roblox");
+  assert.equal(request.state, "cancelled");
+  assert.ok(isTerminal("cancelled"));
+  assert.equal(request.cancelReason, "user rejected the art");
+  assert.deepEqual(request.cancelledBy, { by: "agent", model: "Claude Opus 5" });
+  assert.equal(request.denyReason, null, "not a denial");
+  assert.ok(request.finishedAt);
+  assert.equal(queue.pending().length, 0, "it leaves the approval queue");
+  assert.equal(queue.history()[0].id, request.id, "and shows in History");
+  await assert.rejects(queue.approve(request.id), /already cancelled/);
+  assert.throws(() => queue.deny(request.id), /already cancelled/);
+  assert.equal(ran, false);
+});
+
+test("cancelling is refused once a request is approved, uploading or decided", async () => {
+  const queue = new RequestQueue({ dataDir: scratch() });
+  let release;
+  const uploading = queue.create(stub(), () => new Promise((resolve) => { release = resolve; }));
+  const running = queue.approve(uploading.id);
+  assert.equal(uploading.state, "running");
+  assert.throws(() => queue.cancel(uploading.id, { reason: "too late" }), /already approved and uploading.*cannot be cancelled/);
+  assert.equal(uploading.state, "running", "a refused cancel changes nothing");
+  release({ assetId: "9" });
+  await running;
+  assert.equal(uploading.state, "completed");
+  assert.throws(() => queue.cancel(uploading.id), /already finished uploading/);
+
+  const denied = queue.create(stub(), async () => ({}));
+  queue.deny(denied.id, "no");
+  assert.throws(() => queue.cancel(denied.id), /already declined/);
+
+  const expired = queue.create(stub(), async () => ({}));
+  expired.createdAt = new Date(0).toISOString();
+  queue.sweep();
+  assert.throws(() => queue.cancel(expired.id), /already expired/);
+
+  const twice = queue.create(stub(), async () => ({}));
+  queue.cancel(twice.id, { reason: "once" });
+  assert.throws(() => queue.cancel(twice.id), /already cancelled/);
+  assert.equal(twice.cancelReason, "once");
+
+  assert.throws(() => queue.cancel(424242), /No request 424242/);
+});
+
+test("a pending request left from before a restart can still be cancelled, and stays cancelled", async () => {
+  const dataDir = scratch();
+  const first = new RequestQueue({ dataDir });
+  const left = first.create(stub(), async () => ({}));
+  first.save();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  const second = new RequestQueue({ dataDir });
+  second.cancel(left.id, { reason: "no longer needed" });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  const third = new RequestQueue({ dataDir });
+  assert.equal(third.get(left.id).state, "cancelled");
+  assert.equal(third.get(left.id).cancelReason, "no longer needed");
+});

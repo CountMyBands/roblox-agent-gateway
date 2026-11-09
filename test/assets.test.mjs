@@ -680,6 +680,117 @@ test("denial, expiry and the lock all read back as structured refusals", async (
   assert.match(gone.error, /No request/);
 });
 
+test("an agent cancels its own pending request over MCP: nothing is sent, waiters wake, History shows why", async () => {
+  const client = new Client({ name: "assets-cancel-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`)));
+  try {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === "cancel_asset_request");
+    assert.ok(tool, "cancel_asset_request is advertised");
+    assert.deepEqual([...tool.inputSchema.required].sort(), ["intent", "reason", "request_id"], "it changes something, so it needs an intent");
+    for (const name of ["upload_images", "upload_badges", "update_products"]) {
+      assert.match(tools.find((entry) => entry.name === name).description, /cancel_asset_request/, `${name} says how to withdraw a request`);
+    }
+    assert.match(client.getInstructions(), /cancel it with cancel_asset_request instead of asking the user to decline it/);
+    assert.match(client.getInstructions(), /never use another path or resend a request that is still pending/, "the no-resend rule stays");
+
+    const pending = structured(await assets.handleTool("upload_images", { target_studio_id: "test:alpha", images: [{ file: png("tutorial-tap-hand.png", 12) }], model: MODEL }));
+    assert.equal(pending.state, "pending");
+    assert.match(pending.note, /cancel_asset_request/);
+    const before = outbound.length;
+
+    // A waiter already blocked on it, with a window far longer than the test.
+    assets.config.approvalWaitMs = 30_000;
+    let waiter;
+    try {
+      waiter = assets.handleTool("asset_request_status", { request_id: pending.request_id });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      const cancelled = await client.callTool({ name: "cancel_asset_request", arguments: { request_id: pending.request_id, reason: "User rejected the Tutorial Tap Hand image", model: MODEL, intent: "Withdraw the rejected tap-hand upload" } });
+      assert.equal(cancelled.isError, false, JSON.stringify(structured(cancelled)));
+      assert.equal(structured(cancelled).ok, true);
+      assert.equal(structured(cancelled).state, "cancelled");
+
+      const woken = await waiter;
+      assert.equal(structured(woken).state, "cancelled", "the blocked waiter wakes with the cancellation");
+    } finally {
+      assets.config.approvalWaitMs = 400;
+    }
+
+    assert.equal(outbound.slice(before).some((entry) => entry.url.endsWith("/assets/v1/assets")), false, "nothing reaches Roblox");
+    const status = await assets.handleTool("asset_request_status", { request_id: pending.request_id, wait: false });
+    assert.equal(status.isError, true);
+    assert.equal(structured(status).state, "cancelled");
+    assert.equal(structured(status).decided_by, "agent");
+    assert.equal(structured(status).cancel_reason, "User rejected the Tutorial Tap Hand image");
+    assert.equal(structured(status).cancelled_by, `agent (${MODEL})`);
+    assert.match(structured(status).note, /nothing was sent to Roblox/);
+
+    const view = await getJson("/api/assets/state");
+    assert.equal(view.pending.some((request) => request.id === pending.request_id), false, "off the approval queue");
+    const shown = view.history.find((request) => request.id === pending.request_id);
+    assert.equal(shown.state, "cancelled");
+    assert.equal(shown.cancelReason, "User rejected the Tutorial Tap Hand image");
+    assert.deepEqual(shown.cancelledBy, { by: "agent", model: MODEL });
+    const call = gateway.history.list().find((entry) => entry.tool === "cancel_asset_request");
+    assert.equal(call?.intent, "Withdraw the rejected tap-hand upload", "the cancel call and its intent are in the gateway's History");
+    assert.equal(call.status, "ok");
+    assert.equal(call.args.reason, "User rejected the Tutorial Tap Hand image");
+
+    // The user can no longer approve or decline it, and a second cancel is refused.
+    const approve = await post(`/api/assets/requests/${pending.request_id}/approve`, {});
+    assert.equal(approve.status, 400);
+    assert.match(approve.body.error, /already cancelled/);
+    assert.equal((await post(`/api/assets/requests/${pending.request_id}/deny`, {})).status, 400);
+    const again = await assets.handleTool("cancel_asset_request", { request_id: pending.request_id, reason: "again" });
+    assert.equal(again.isError, true);
+    assert.match(structured(again).error, /already cancelled/);
+    assert.equal(outbound.slice(before).some((entry) => entry.url.endsWith("/assets/v1/assets")), false);
+  } finally {
+    await client.close();
+  }
+});
+
+test("cancel_asset_request refuses anything that is not pending, and bad arguments", async () => {
+  // Uploading: the runner is held open mid-upload.
+  let release;
+  const uploading = assets.queue.create({ tool: "upload_images", type: "Images", title: "Upload 1 image", editable: {}, files: [] }, () => new Promise((resolve) => { release = resolve; }));
+  const running = assets.queue.approve(uploading.id);
+  const refused = await assets.handleTool("cancel_asset_request", { request_id: uploading.id, reason: "changed my mind" });
+  assert.equal(refused.isError, true);
+  assert.equal(structured(refused).state, "running");
+  assert.match(structured(refused).error, /already approved and uploading.*cannot be cancelled/);
+  const mid = structured(await assets.handleTool("asset_request_status", { request_id: uploading.id, wait: false }));
+  assert.match(mid.note, /APPROVED AND UPLOADING: it can no longer be cancelled/);
+  release({ items: [{ ok: true, id: "1" }], uploaded: 1, failed: 0 });
+  await running;
+  assert.equal(uploading.state, "completed");
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { request_id: uploading.id, reason: "x" })).error, /already finished uploading/);
+
+  // Declined and failed requests are already decided.
+  const declined = assets.queue.create({ tool: "upload_badges", type: "Badges", title: "Create 1 badge", editable: {}, files: [] }, async () => ({}));
+  assets.queue.deny(declined.id, "no");
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { request_id: declined.id, reason: "x" })).error, /already declined/);
+  const failedOne = assets.queue.create({ tool: "update_products", type: "Product edits", title: "Edit product", editable: {}, files: [] }, async () => { throw new Error("HTTP 500"); });
+  await assets.queue.approve(failedOne.id);
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { request_id: failedOne.id, reason: "x" })).error, /already ran and failed/);
+
+  // Every approval-gated tool goes through the same queue, so any pending one cancels.
+  for (const tool of ["upload_meshes", "upload_audios", "upload_game_passes", "upload_products", "update_badges", "update_game_passes"]) {
+    const request = assets.queue.create({ tool, type: tool, title: tool, editable: {}, files: [] }, async () => { throw new Error("must not run"); });
+    const done = await assets.handleTool("cancel_asset_request", { request_id: request.id, reason: `withdraw ${tool}` });
+    assert.equal(done.isError, false, tool);
+    assert.equal(request.state, "cancelled", tool);
+  }
+
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { request_id: 999999, reason: "x" })).error, /No request 999999/);
+  const pending = assets.queue.create({ tool: "upload_images", type: "Images", title: "Upload 1 image", editable: {}, files: [] }, async () => ({}));
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { request_id: pending.id })).error, /needs a reason/);
+  assert.match(structured(await assets.handleTool("cancel_asset_request", { reason: "x" })).error, /needs request_id/);
+  assert.equal(pending.state, "pending", "a refused call leaves it waiting");
+  assets.queue.deny(pending.id, "test cleanup");
+});
+
 test("a screening verdict decides only what it is allowed to", async () => {
   const queueFor = (verdict, files = [], type = "Badge edits", tool = "update_badges") => {
     const sha256 = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
