@@ -1381,6 +1381,7 @@ class Gateway {
   log(entry) {
     const item = { timestamp: now(), ...entry };
     this.activity.push(item);
+    this.activityCount = (this.activityCount || 0) + 1;
     if (this.activity.length > RING_SIZE) this.activity.splice(0, this.activity.length - RING_SIZE);
     fs.appendFile(LOG_PATH, JSON.stringify(item) + "\n", () => {});
   }
@@ -1657,6 +1658,24 @@ class Gateway {
   // Nothing here can wait on a Studio for long: place reads are short, run in
   // parallel, and skip quarantined Studios, so one stuck window costs the
   // listing at most one probe timeout, once.
+  // Just which Studios are open, for the test-copy sweep: no place reads and no
+  // process lists, which listStudios starts for every stale window. A machine
+  // that cannot be listed is left out, so nothing on it looks closed.
+  async listStudioIds() {
+    const studios = [];
+    await Promise.all(this.enabledBackends().map(async (rt) => {
+      const machine = rt.config.name;
+      try {
+        const result = await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
+        const parsed = result.isError ? null : this.parseStudios(result);
+        if (!parsed) return;
+        this.noteListed(machine, parsed);
+        for (const s of parsed) studios.push({ target_studio_id: `${machine}:${s.id}`, machine });
+      } catch {}
+    }));
+    return studios;
+  }
+
   async listStudios() {
     const studios = [];
     const problems = [];
@@ -2608,7 +2627,7 @@ let testCopySweep;
     sweeping = true;
     try {
       const machines = tick++ % 5 === 0 ? gateway.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name) : [];
-      await gateway.testCopies.closeIdle((await gateway.listStudios()).studios, { machines });
+      await gateway.testCopies.closeIdle(await gateway.listStudioIds(), { machines });
     } catch (e) {
       gateway.log({ type: "test-copy", message: `closing unused test copies failed: ${errorText(e)}` });
     } finally {
@@ -2804,8 +2823,28 @@ const relayServer = relayApp.listen(RELAY_LISTEN_PORT, "127.0.0.1", () => {
 relayServer.on("error", (e) => gateway.log({ type: "transfer", message: `relay listener failed on port ${RELAY_LISTEN_PORT}: ${errorText(e)}` }));
 
 app.get("/api/status", (_req, res) => res.json(gateway.status()));
-app.get("/api/history", (req, res) => res.json({ entries: gateway.history.list({ limit: Number(req.query.limit) || 500 }), running: gateway.history.runningCount }));
-app.get("/api/activity", (req, res) => res.json(gateway.activity.slice(-Math.min(Number(req.query.limit) || 200, 500))));
+// The dashboard polls these every few seconds. Given what it saw last
+// (epoch + finished / after), it gets only what is new instead of the whole
+// list again (hundreds of KB a poll).
+app.get("/api/history", (req, res) => {
+  const limit = Number(req.query.limit) || 500;
+  if (req.query.epoch != null) return res.json(gateway.history.since({ after: req.query.finished, epoch: req.query.epoch, limit }));
+  res.json({ entries: gateway.history.list({ limit }), running: gateway.history.runningCount });
+});
+app.get("/api/activity", (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 200, 500);
+  if (req.query.epoch == null) return res.json(gateway.activity.slice(-limit));
+  const epoch = String(gateway.startedAt);
+  const count = gateway.activityCount || 0;
+  const fresh = count - Number(req.query.after);
+  const delta = req.query.epoch === epoch && Number.isInteger(fresh) && fresh >= 0 && fresh <= Math.min(limit, gateway.activity.length);
+  res.json({ epoch, count, delta, entries: delta ? (fresh ? gateway.activity.slice(-fresh) : []) : gateway.activity.slice(-limit) });
+});
+// Just what the tray icon shows, polled every few seconds.
+app.get("/api/tray", (_req, res) => res.json({
+  backends: [...gateway.backends.values()].map((rt) => ({ name: rt.config.name, state: rt.state, enabled: rt.config.enabled !== false })),
+  assets: gateway.assets ? { pending: gateway.assets.pendingCount() } : null,
+}));
 app.get("/api/tools", (_req, res) => {
   const disabled = new Set(gateway.config.disabledTools);
   res.json({

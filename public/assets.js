@@ -1039,7 +1039,9 @@ window.Assets = (() => {
     renderDetail();
   }
 
+  let lastRefreshAt = 0;
   async function refresh(force = false) {
+    lastRefreshAt = Date.now();
     let data;
     try { data = await api("/api/assets/state"); }
     catch { return; }
@@ -1111,12 +1113,20 @@ window.Assets = (() => {
       if (menu) menu.hidden = true;
     });
     refresh(true);
-    setInterval(refresh, 1500);
+    // The state is large (every request's review), so: every 1.5 s while the
+    // Assets page is showing, every 15 s behind another page (the dashboard
+    // asks at once when its status shows the pending count change), and not
+    // at all while the window is minimized or covered.
+    setInterval(() => {
+      if (document.hidden || (!visible && Date.now() - lastRefreshAt < 15_000)) return;
+      void refresh();
+    }, 1500);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
   }
 
   return {
     init,
-    setVisible(next) { visible = next; if (next) { lastSignature = ""; render(); } },
+    setVisible(next) { const was = visible; visible = next; if (next) { lastSignature = ""; render(); if (!was) void refresh(); } },
     pendingCount: () => state.pending.length,
     refresh: () => refresh(true),
     renderAccounts,

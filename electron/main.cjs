@@ -11,6 +11,9 @@ const macAccessModule = process.platform === "darwin" ? require("./mac-access.cj
 const macSigning = process.platform === "darwin" ? require("./mac-signing.cjs") : null;
 
 const hiddenAtLaunch = process.argv.includes("--hidden");
+// The dashboard is tables and text; drawing it in software keeps Chromium's
+// GPU process from holding ~200 MB for the life of the app.
+app.disableHardwareAcceleration();
 // Lifecycle flags, sent to the running instance by launching the exe again:
 //   --restart  drain, exit, start again; the doorway holds requests meanwhile
 //   --stop     drain and exit, leaving the doorway up (used by `npm run update`)
@@ -82,6 +85,7 @@ let gatewayOrigin = null;
 let windowOrigin = null;
 let doorway = null; // ports and options; doorway.active once it fronts the gateway
 let pendingCount = 0;
+let windowAllowed = false; // set once startup knows the dashboard's address
 const dashboardUrl = () => `${windowOrigin}/`;
 
 if (!hasLock) {
@@ -260,6 +264,17 @@ async function readStatus() {
   catch { return null; }
 }
 
+// The tray needs only backend states and the pending count; /api/tray is that
+// much (a hub from before it existed answers 404, so ask for the full status).
+let trayEndpoint = "/api/tray";
+async function readTrayStatus() {
+  try { return await request(trayEndpoint); }
+  catch (error) {
+    if (trayEndpoint !== "/api/status" && /HTTP 404/.test(error.message)) { trayEndpoint = "/api/status"; return readStatus(); }
+    return null;
+  }
+}
+
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -412,15 +427,22 @@ function buildTrayMenu() {
   ]));
 }
 
+// The window exists only while it is open. Closing it destroys it, so a
+// dashboard nobody is looking at holds no renderer memory and does not poll
+// the gateway (or every machine's Studio list) in the background.
 function showWindow() {
-  if (!mainWindow) return;
+  if (!windowAllowed || isQuitting) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ showWhenReady: true });
+    return;
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
   mainWindow.flashFrame(false);
 }
 
-function createWindow() {
+function createWindow({ showWhenReady }) {
   mainWindow = new BrowserWindow({
     width: 1240,
     height: 820,
@@ -455,21 +477,18 @@ function createWindow() {
       void mainWindow.loadURL(dashboardUrl());
     }, device ? 5000 : 1000);
   });
-  mainWindow.on("close", (event) => {
-    if (isQuitting) return;
-    event.preventDefault();
-    mainWindow.hide();
+  const window = mainWindow;
+  window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
+  window.once("ready-to-show", () => {
+    if (showWhenReady && mainWindow === window) showWindow();
   });
-  mainWindow.on("closed", () => { mainWindow = null; });
-  mainWindow.once("ready-to-show", () => {
-    if (!hiddenAtLaunch) showWindow();
-  });
-  void mainWindow.loadURL(dashboardUrl());
+  if (process.platform === "win32" && pendingCount) window.setOverlayIcon(icons.pending(), `${pendingCount} waiting`);
+  void window.loadURL(dashboardUrl());
 }
 
 async function refreshTray() {
   if (!tray || isQuitting) return;
-  let status = await readStatus();
+  let status = await readTrayStatus();
   if (!status && device) {
     tray.setImage(icons.critical());
     tray.setToolTip(`Roblox Agent Gateway - cannot reach the hub at ${device.hubOrigin}`.slice(0, 127));
@@ -640,7 +659,8 @@ async function startDevice() {
     if (hubOrigins().some((origin) => details.url.startsWith(`${origin}/`))) details.requestHeaders.Authorization = `Bearer ${device.token}`;
     callback({ requestHeaders: details.requestHeaders });
   });
-  createWindow();
+  windowAllowed = true;
+  if (!hiddenAtLaunch) createWindow({ showWhenReady: true });
   createTray();
   await startDeviceClient();
   // First start (and every start until both are on): the Permissions window.
@@ -686,7 +706,8 @@ if (hasLock) {
     doorway.active = await ensureDoorway();
     if (doorway.active) gatewayOrigin = `http://127.0.0.1:${doorway.gatewayPort}`;
     await ensureGateway();
-    createWindow();
+    windowAllowed = true;
+    if (!hiddenAtLaunch) createWindow({ showWhenReady: true });
     createTray();
   }).catch((error) => {
     appendDesktopLog(`Desktop startup failed: ${error.stack || error.message}`);

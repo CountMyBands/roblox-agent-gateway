@@ -1833,8 +1833,19 @@ function renderHistory() {
 for (const id of ["history-machine", "history-reads", "history-errors"]) $(id).addEventListener("change", renderHistory);
 $("history-filter").addEventListener("input", renderHistory);
 
+// After the first full list, the gateway sends only running calls and those
+// finished since this window's last look (delta), which go on top.
 async function refreshHistory() {
-  try { state.history = await api("/api/history?limit=1000"); renderHistory(); } catch {}
+  try {
+    const had = state.history;
+    const data = await api(`/api/history?limit=1000&epoch=${encodeURIComponent(had.epoch || "")}&finished=${had.finished ?? ""}`);
+    const done = (entry) => entry.status !== "running";
+    const entries = data.delta
+      ? [...data.entries.filter((e) => !done(e)), ...data.entries.filter(done), ...had.entries.filter(done)].slice(0, 1000)
+      : data.entries;
+    state.history = { entries, running: data.running, epoch: data.epoch, finished: data.finished };
+    renderHistory();
+  } catch {}
 }
 
 /* ---------- logs ---------- */
@@ -2016,7 +2027,11 @@ $("studios-refresh").onclick = () => refreshStudios(true);
 /* ---------- polling ---------- */
 async function refreshStatus() {
   try {
+    const pendingBefore = state.status?.assets?.pending;
     state.status = await api("/api/status");
+    // The Assets page polls slowly when not shown; a new or settled request
+    // shows up here first.
+    if (pendingBefore != null && state.status.assets?.pending !== pendingBefore) window.Assets?.refresh();
     renderAlerts();
     renderNav();
     renderStats();
@@ -2034,7 +2049,16 @@ async function refreshTools() {
   try { state.tools = await api("/api/tools"); state.toolsKey = ""; renderToolsPage(); } catch {}
 }
 async function refreshActivity() {
-  try { state.activity = await api("/api/activity?limit=300"); renderLogs(); renderStudioGroups(); } catch {}
+  try {
+    // Only the lines logged since this window's last look, after the first.
+    const seen = state.activitySeen || {};
+    const data = await api(`/api/activity?limit=300&epoch=${encodeURIComponent(seen.epoch || "")}&after=${seen.count ?? ""}`);
+    state.activitySeen = { epoch: data.epoch, count: data.count };
+    if (data.delta && !data.entries.length) return;
+    state.activity = data.delta ? [...state.activity, ...data.entries].slice(-300) : data.entries;
+    renderLogs();
+    renderStudioGroups();
+  } catch {}
 }
 
 (async function init() {
@@ -2065,13 +2089,18 @@ async function refreshActivity() {
   refreshStudios();
   refreshHistory();
   refreshProjects();
-  setInterval(refreshStatus, 3000);
-  setInterval(refreshHistory, 3000);
-  setInterval(refreshActivity, 4000);
-  setInterval(refreshProjects, 3000);
-  setInterval(refreshDeviceLog, 3000);
-  setInterval(refreshTools, 15000);
-  setInterval(refreshStudios, 20000);
+  // Nothing polls while the window is minimized or covered; it catches up
+  // the moment it is seen again.
+  const pollers = [];
+  const poll = (refresh, ms) => { pollers.push(refresh); setInterval(() => { if (!document.hidden) refresh(); }, ms); };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) for (const refresh of pollers) refresh(); });
+  poll(refreshStatus, 3000);
+  poll(refreshHistory, 3000);
+  poll(refreshActivity, 4000);
+  poll(refreshProjects, 3000);
+  poll(refreshDeviceLog, 3000);
+  poll(refreshTools, 15000);
+  poll(refreshStudios, 20000);
 })();
 </script>
 <script src="/settings.js"></script>
