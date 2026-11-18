@@ -255,7 +255,7 @@ test("test copies and places open side by side and are told apart", async (t) =>
   assert.equal((await open({ machine: "win", place_id: 2 })).status, "connected");
   assert.equal((await open({ machine: "win", place_id: 3 })).status, "connected");
   const opened = launcher.openedAs("win:studio-1");
-  assert.deepEqual({ ...opened, launchedAt: typeof opened.launchedAt }, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true, launched: true, launchedAt: "number", undoBaseline: null });
+  assert.deepEqual({ ...opened, launchedAt: typeof opened.launchedAt, connectedAt: typeof opened.connectedAt }, { machine: "win", place: { file: copies[0] }, pid: 1000, testCopy: true, launched: true, launchedAt: "number", connectedAt: "number", undoBaseline: null });
   assert.equal(launcher.openedAs("win:studio-5").testCopy, false);
   assert.equal(launcher.openedAs("win:nope"), null);
 });

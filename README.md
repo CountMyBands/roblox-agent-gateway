@@ -146,7 +146,7 @@ A test copy is a sandbox. Nothing done in it reaches the real place or the repo;
 **Test copy windows:**
 - `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
 - Agents close their copy with `close_studio` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. For a test copy it ends the process that has the copy open (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file, with no further checks: nothing in a copy is worth keeping. `close_studio` replaced `close_test_copy`; the old name is still accepted, unlisted, and still closes only test copies.
-- Copies an agent leaves open are closed for it: any copy no agent tool has touched for 15 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
+- Copies an agent leaves open are closed for it: any copy no agent tool has touched for 10 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
 - There is no limit on test copies by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
 
 **Downloading needs permission.** The active account (Settings > Accounts) needs one of:
@@ -193,6 +193,8 @@ A Studio runs one playtest at a time, and several agents often share one. `wait_
 3. The agent starts and stops play with `start_stop_play` as usual. Its turn ends when the Studio is back in Edit mode, and the next ticket is granted.
 
 Nothing is enforced: `start_stop_play` is never refused and the gateway never stops a playtest itself. The queue only watches the Studio - Play coming up means the turn is in use, Edit coming back means it is over, however either happened (an agent, the user pressing Stop, a timed-out transition). A playtest started outside the queue is simply waited out, and waiting agents are told why. `release: true` with a ticket leaves the queue or gives up a turn.
+
+Studio sometimes crashes ("quit unexpectedly") when play starts while a place it just opened is still loading, so `start_stop_play` on a window that connected less than 30 s ago waits until it is 30 s old before starting, and says so in its result (`playWarmupSeconds` in `config.json`; 0 turns this off).
 
 So that an agent that disappears cannot hold up the queue, a waiting ticket not polled for 60 s is dropped, and a granted turn that is not started within 2 minutes expires.
 

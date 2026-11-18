@@ -240,6 +240,10 @@ test("open_test_copy uses the playtest machine and never the hub", async () => {
       const hub = await open({ machine: "win" });
       assert.equal(hub.ok, false);
       assert.match(hub.error, /Playtests go to 'agent', never the hub/);
+      // So is any other machine (someone's own PC).
+      const other = await open({ machine: "igloo" });
+      assert.equal(other.ok, false);
+      assert.match(other.error, /Playtests go to 'agent' only, never 'igloo'/);
     }
     assert.deepEqual(reached.splice(0), []);
   } finally {

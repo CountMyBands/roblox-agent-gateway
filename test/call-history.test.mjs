@@ -171,3 +171,34 @@ test("every agent call lands in the history with its intent, device and place, a
     await rm(dataRoot, { recursive: true, force: true });
   }
 });
+
+test("play on a window that just connected waits until it has loaded", { timeout: 40_000 }, async () => {
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-warmup-test-"));
+  const port = await reservePort();
+  await writeFile(path.join(dataRoot, "config.json"), JSON.stringify({
+    port,
+    transfer: { port: await reservePort(), tailscale: false },
+    backends: [{ name: "test", label: "Test machine", command: process.execPath, args: [path.join(TEST_DIR, "mock-studio-backend.mjs")], enabled: true }],
+    disabledTools: [],
+    playWarmupSeconds: 3,
+  }, null, 2));
+  // The gateway opened test:alpha and it connected just now; test:beta was open before.
+  const now = Date.now();
+  await writeFile(path.join(dataRoot, "launches.json"), JSON.stringify({ records: [
+    { key: "test|place:1000", machine: "test", place: { place_id: 1000 }, launched: true, pid: 1, launchedAt: now - 5000, outcome: "connected", outcomeAt: now, message: null, targetStudioId: "test:alpha" },
+  ] }));
+  const gw = await startGateway(dataRoot, port);
+  try {
+    const play = (id) => gw.client.callTool({ name: "start_stop_play", arguments: { target_studio_id: id, is_start: true, intent: "Playtest the door" } });
+    const young = await play("test:alpha");
+    assert.match(young.content.map((c) => c.text).join(" "), /held this start for [1-3]s/);
+    const old = await play("test:beta");
+    assert.doesNotMatch(old.content.map((c) => c.text).join(" "), /held this start/, "a window open since the gateway started is not held");
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+    await rm(dataRoot, { recursive: true, force: true });
+  }
+});

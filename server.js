@@ -2212,6 +2212,30 @@ class Gateway {
     return Boolean(listed) && !listed.some((s) => String(s.id) === target.studioId);
   }
 
+  // Studio (seen on the Mac) segfaults now and then when play starts while a
+  // place it just opened is still loading: over ~2,300 agent starts, 4% of
+  // those within 30 s of the window connecting crashed it, against 0.3% of
+  // later ones. So a start on a window younger than playWarmupSeconds
+  // (config.json, default 30; 0 turns it off) waits until it is that old.
+  // Its age comes from the launch record, or else from when this gateway
+  // first listed it; a window already open when the gateway started is old.
+  // Returns how long it waited (ms).
+  async playWarmup(fullId) {
+    const seconds = Number(this.config.playWarmupSeconds ?? 30);
+    if (!(seconds > 0)) return 0;
+    const opened = this.launcher.openedAs(fullId);
+    let since = opened?.launched ? opened.connectedAt : null;
+    if (!since) {
+      const firstSeenAt = this.listed.get(fullId.slice(0, fullId.indexOf(":")))?.get(fullId)?.firstSeenAt;
+      if (firstSeenAt && firstSeenAt - this.startedAt > 60_000) since = firstSeenAt;
+    }
+    const waitMs = since ? since + seconds * 1000 - Date.now() : 0;
+    if (waitMs <= 0) return 0;
+    this.log({ type: "playtest", targetStudioId: fullId, message: `holding play start ${Math.round(waitMs / 1000)}s: the window connected ${Math.round((Date.now() - since) / 1000)}s ago` });
+    await sleepMs(waitMs);
+    return waitMs;
+  }
+
   // options.timeoutMs overrides the per-tool timeout (the gateway's own short
   // probes use it).
   async callUnified(name, args, options = {}) {
@@ -2258,6 +2282,7 @@ class Gateway {
     // The playtest queue watches every mode change so the next agent's turn
     // starts as soon as a playtest ends. It never blocks one.
     const isPlayCall = name === "start_stop_play";
+    const warmedUpMs = isPlayCall && rest.is_start !== false ? await this.playWarmup(target.fullId) : 0;
     if (isPlayCall) this.playtests.beforePlay(target.fullId, rest.is_start !== false);
     // A recording's last capture is lost once play stops; finish it first.
     if (isPlayCall && rest.is_start === false) await this.recorder.beforePlayStop(target.fullId).catch(() => {});
@@ -2281,6 +2306,9 @@ class Gateway {
             result = textResult(`start_stop_play accepted; Studio reported the transition as in progress and the gateway waited for it. ${readiness}`);
           } else if (readiness) {
             result.content = [...(result.content || []), { type: "text", text: readiness }];
+          }
+          if (warmedUpMs) {
+            result.content = [...(result.content || []), { type: "text", text: `The gateway held this start for ${Math.round(warmedUpMs / 1000)}s: the window had just connected, and Studio crashes when play starts while a place is still loading. No need to wait yourself.` }];
           }
           if (forwardedArgs.is_start === false && this.testCopies?.testCopyOf(target.fullId)) {
             result.content = [...(result.content || []), { type: "text", text: `This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '${target.fullId}' }.` }];
@@ -2421,7 +2449,7 @@ class Gateway {
 Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
 - Make in-Studio edits (building, moving instances, editing the place) on the hub, ${hub}, where the user's place and Rojo live; never edit the game in another machine's Studio.
-- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.${tester ? ` Playtests go to ${tester}, never ${hub}: leave out machine and open_test_copy picks it. If ${tester} is down, wait and retry, or report the test as untested; open_test_copy refuses ${hub}.` : ""} Never playtest on an autoPick: false Studio unless the user asked.
+- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.${tester ? ` Playtests go to ${tester} only, never ${hub} or any other machine: leave out machine and open_test_copy picks it. If ${tester} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.` : ""} Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.

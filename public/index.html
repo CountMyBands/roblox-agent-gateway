@@ -1144,7 +1144,9 @@ function studioRow(s) {
     facts.prepend(warn);
   }
   if (s.relay?.mode === "inline") row.querySelector(".txt").appendChild(relayNote(s));
-  row.querySelector("button").onclick = async () => {
+  // The Copy ID button in .acts, not the first button in the row (a relay
+  // note's Re-check comes before it).
+  row.querySelector(".acts button").onclick = async () => {
     try {
       await navigator.clipboard.writeText(targetStudioId);
       toast(`Copied ${targetStudioId}`);
