@@ -137,14 +137,13 @@ check for an update immediately instead of within 15 minutes. It goes through
 client (`startDevice({ methods })`). Apps from before this method existed show no
 button and still update by themselves.
 
-## The app on a Mac: recording, screenshots, focus guard
+## The app on a Mac: screenshots, focus guard
 
 On a Mac the app adds methods that macOS guards with privacy permissions
 (`electron/mac-access.cjs`):
 
 | Method | What it does |
 |---|---|
-| `screen.record` | starts `rag-window-recorder` on a Studio's window (`{ id, pid, maxSeconds, fps }`); the hub collects the MP4 from `~/.rag/recordings` over SSH |
 | `screen.capture` | a screenshot of a pid's main window or the main display, as base64 PNG (JPEG when large) |
 | `permissions.status` / `permissions.show` | whether Screen Recording and Accessibility are on; show the Permissions window |
 
@@ -152,8 +151,7 @@ The tools ship in the bundle (`Contents/MacOS`) and run as the app's children,
 so macOS holds the app responsible: System Settings lists only **Roblox Agent
 Gateway**, and its two switches (Screen & System Audio Recording, Accessibility)
 cover everything. Nothing of the kind is ever run over SSH, where sshd would be
-the responsible process. Agents reach them through `machine_screenshot`,
-`start_video_recording`. The app also runs `rag-mac-control keep-back` for as long as it is open: when a test copy (a Studio on a place in `~/.rag/places`) takes the front by itself, it hands the front back to the app the user was in. It offers no mouse or keyboard input.
+the responsible process. Agents reach them through `machine_screenshot`. The app also runs `rag-mac-control keep-back` for as long as it is open: when a test copy (a Studio on a place in `~/.rag/places`) takes the front by itself, it hands the front back to the app the user was in. It offers no mouse or keyboard input.
 
 The permissions last across updates because each Mac signs the app with its
 own self-signed identity (`electron/mac/sign-app.sh`, keychain and password in

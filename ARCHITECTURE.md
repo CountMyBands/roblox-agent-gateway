@@ -16,7 +16,7 @@ Roblox Studio ships with an MCP server, but it only reaches the Studios on one c
  │  Gateway (server.js inside the Electron app)│
  │  • merged tool list + routing               │
  │  • gateway-only tools (assets, playtests,   │
- │    open_place, transfer, video)             │
+ │    open_place, transfer)                    │
  │  • dashboard + REST API (loopback only)     │
  └───┬───────────────┬───────────────┬─────────┘
      │ stdio         │ stdio over ssh│ stdio over ssh
@@ -87,7 +87,9 @@ Agents close any Studio window with this tool, test copies included (it replaced
 
 ### Video recording
 
-Roblox's CaptureService stopped returning videos in Studio 0.745, so the gateway records the Studio window on its own machine, in the user's session: a ScreenCaptureKit recorder that the Roblox Agent Gateway app on the Mac runs as its own child, so the app's own Screen Recording permission covers it (the app re-signs itself with a Mac-local identity so that permission survives updates), or ffmpeg's Windows Graphics Capture on Windows. The same app takes OS-level screenshots for agents (`machine_screenshot`) and keeps test copies from taking the front (its focus guard); nothing that captures is ever started over SSH, and no agent can move a machine's real mouse or keyboard. A magenta overlay flashed over the viewport at the start tells the hub exactly where the viewport is; the bundled ffmpeg (FFmpeg 9.0.2, pinned GPL builds fetched at install time) crops the video to it and trims the flash. The result is the game view with its UI, without Studio's panels. The old CaptureService path stays behind a setting.
+Studio records playtest video itself through its `video_capture` tool (Studio 0.748 and later), which the gateway forwards. Studio writes the files on its own machine, so when a recording stops the gateway copies them to the hub and answers with the hub's paths. Stopping play stops a running recording first, so its video is kept. (From Studio 0.745 until then, the gateway recorded the Studio window itself, with a recorder in the Mac app and a bundled ffmpeg; both are gone.)
+
+The Roblox Agent Gateway app on a Mac still takes OS-level screenshots for agents (`machine_screenshot`) and keeps test copies from taking the front (its focus guard). It runs them as its own children, so the app's own Screen Recording permission covers them (the app re-signs itself with a Mac-local identity so that permission survives updates). Nothing that captures is ever started over SSH, and no agent can move a machine's real mouse or keyboard.
 
 ### Test copies
 
@@ -123,7 +125,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Closing Studios | `lib/studio-closer.js` |
 | Relay forward to remote machines | `lib/relay-forward.js` |
 | Unresponsive-Studio circuit breaker | `lib/target-health.js` |
-| Video capture | `lib/video-recorder.js` |
+| Video capture (copies `video_capture`'s files to the hub) | `lib/video-capture.js` |
 | Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |
 | Call history | `lib/call-history.js` |
 | Desktop window, tray, supervisor | `electron/main.cjs` |

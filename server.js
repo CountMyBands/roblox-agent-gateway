@@ -15,12 +15,12 @@ import { createAssetService } from "./lib/assets/service.js";
 import { groupInfo, userInfo } from "./lib/assets/roblox.js";
 import { createPlaytestQueue } from "./lib/playtest-queue.js";
 import { createPlaceLauncher } from "./lib/place-launcher.js";
-import { createVideoRecorder } from "./lib/video-recorder.js";
+import { createVideoCapture } from "./lib/video-capture.js";
+import { currentStudioMcp } from "./lib/studio-mcp-path.js";
 import { createMachineControl } from "./lib/machine-control.js";
 import { createDeviceSimulator } from "./lib/device-simulator.js";
 import { createSavedImages } from "./lib/saved-images.js";
 import { backendOs, createPlaceHost } from "./lib/place-hosts.js";
-import { findFfmpeg } from "./lib/ffmpeg.js";
 import { LUAU_RESOLVE_PATH, fillLuau, luauString, luauStringList } from "./lib/luau.js";
 import { createTargetHealth } from "./lib/target-health.js";
 import { createCallHistory } from "./lib/call-history.js";
@@ -788,18 +788,15 @@ class Gateway {
       config: this.config.openPlace || {},
       onConnected: (fullId) => { void this.captureUndoBaseline(fullId); },
     });
-    // Playtest video: the Studio window recorded on its own machine, cropped
-    // to the viewport with the bundled ffmpeg (lib/window-capture.js).
-    // config.json's optional "recording" block overrides the defaults (see
-    // DEFAULT_RECORDING_CONFIG).
-    this.ffmpeg = findFfmpeg({ configured: this.config.recording?.ffmpeg, root: ROOT });
-    this.recorder = createVideoRecorder({
-      studio: this,
+    // Playtest video is Studio's own video_capture tool, forwarded like any
+    // other; this copies each recording's files from the Studio's machine to
+    // the hub (lib/video-capture.js). config.json's optional "recording"
+    // block overrides keepDays.
+    this.videoCapture = createVideoCapture({
       hostFor: (machine) => this.machineHostFor(machine),
-      machines: () => this.enabledBackends().map((rt) => rt.config.name),
       dataRoot: DATA_ROOT,
       log: (entry) => this.log(entry),
-      config: { ...(this.config.recording || {}), ffmpeg: this.ffmpeg.path },
+      config: { keepDays: this.config.recording?.keepDays ?? 7 },
     });
     // OS-level screenshots, run by the Roblox Agent Gateway app on the
     // machine (a Mac) so macOS attributes them to the app, never to ssh.
@@ -1412,8 +1409,20 @@ class Gateway {
       try {
         const client = new Client({ name: `roblox-agent-gateway-${rt.config.name}`, version: "1.1.0" });
         this.ensureRelayForward(rt);
+        // A local StudioMCP.exe named by its Roblox/Versions/version-<hash> folder
+        // is swapped for the current Studio's (lib/studio-mcp-path.js), so a
+        // Studio update never leaves the machine on the old MCP server.
+        let command = rt.config.command;
+        if (!this.backendIsRemote(rt) && process.platform === "win32") {
+          const current = await currentStudioMcp(command).catch(() => ({ command, changed: false }));
+          if (current.changed) {
+            command = current.command;
+            this.log({ type: "backend", backend: rt.config.name, message: `running the current Studio's MCP server ${command} (config.json names ${current.from}, an older Studio version)` });
+          }
+        }
+        if (generation !== rt.generation) return false;
         const transport = new StdioClientTransport({
-          command: rt.config.command,
+          command,
           args: rt.config.args || [],
           // Windows OpenSSH requires more than the SDK's intentionally reduced
           // default environment (notably for its Windows runtime/config lookup).
@@ -1808,14 +1817,12 @@ class Gateway {
   machineHostFor(machine) {
     const rt = this.backends.get(machine);
     if (!rt || rt.config.enabled === false) return { problem: `Machine '${machine}' is not enabled in the gateway. Machines: ${this.enabledBackends().map((b) => `'${b.config.name}'`).join(", ") || "none"}.` };
-    // The app on the machine, over its device connection: a Mac records there.
-    const device = this.devices ? { call: (method, params, options) => this.devices.call(machine, method, params, options) } : null;
-    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt), ffmpeg: this.ffmpeg?.path || null, device });
+    const host = createPlaceHost(rt.config, { remote: this.backendIsRemote(rt) });
     if (host.problem) return { problem: host.problem };
     return { host, label: this.label(rt) };
   }
 
-  // The OS process behind a listed Studio, for recording its window: the
+  // The OS process behind a listed Studio, for screenshotting its window: the
   // file open_place / open_test_copy opened it with, else the one process
   // its place, file or window title points to. { pid } or { problem }.
   async studioProcess(fullId) {
@@ -1899,7 +1906,7 @@ class Gateway {
       name,
       state,
       agentPlay,
-      ...(agentPlay ? {} : { agentPlayNote: `Play is turned off for agents here (${this.playRefusal(target_studio_id).setting}): wait_for_playtest, start_stop_play and start_video_recording are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.` }),
+      ...(agentPlay ? {} : { agentPlayNote: `Play is turned off for agents here (${this.playRefusal(target_studio_id).setting}): wait_for_playtest and start_stop_play are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.` }),
       // A test copy is its agent's own, whatever its machine's autoPick.
       ...(this.testCopies?.testCopyOf(target_studio_id) ? { testCopy: true, testCopyNote: "A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done." }
         : this.autoPick(target_studio_id.slice(0, target_studio_id.indexOf(":"))) ? {} : { autoPick: false, autoPickNote: "Kept out of automatic picks (its machine has \"autoPick\": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to." }),
@@ -2178,9 +2185,9 @@ class Gateway {
 
   // Agents may start play on a Studio unless start_stop_play is turned off for
   // it on the dashboard's Tools page - everywhere, or for its machine. null
-  // when they may; otherwise the refusal wait_for_playtest, start_stop_play
-  // and start_video_recording all answer with, so nobody queues for a turn
-  // that could never be used.
+  // when they may; otherwise the refusal wait_for_playtest and
+  // start_stop_play both answer with, so nobody queues for a turn that could
+  // never be used.
   playRefusal(fullId) {
     const machine = String(fullId).slice(0, String(fullId).indexOf(":"));
     if (this.agentPlay(machine)) return null;
@@ -2279,7 +2286,6 @@ class Gateway {
         if (id && this.undoBaselines?.has(id)) await Promise.race([this.undoBaselines.get(id), sleepMs(15_000)]);
         return opened;
       }
-      if (this.recorder.toolNames.has(name)) return await this.recorder.handleTool(name, args || {});
       if (this.machineControl.toolNames.has(name)) return await this.machineControl.handleTool(name, args || {});
       if (this.deviceSimulator.toolNames.has(name)) return await this.deviceSimulator.handleTool(name, args || {});
       if (this.savedImages.toolNames.has(name)) return await this.savedImages.handleTool(name, args || {});
@@ -2303,8 +2309,16 @@ class Gateway {
     const isPlayCall = name === "start_stop_play";
     const warmedUpMs = isPlayCall && rest.is_start !== false ? await this.playWarmup(target.fullId) : 0;
     if (isPlayCall) this.playtests.beforePlay(target.fullId, rest.is_start !== false);
-    // A recording's last capture is lost once play stops; finish it first.
-    if (isPlayCall && rest.is_start === false) await this.recorder.beforePlayStop(target.fullId).catch(() => {});
+    // Stopping play under a running video_capture: stop the recording first
+    // and keep its result for the agent's own stop (lib/video-capture.js).
+    if (isPlayCall && rest.is_start === false) {
+      await this.videoCapture.beforePlayStop(target, () => this.callOnTarget(rt, target, "video_capture", this.withStudioId(rt, "video_capture", { is_start: false, datamodel_type: "Client" }, target.studioId), {})).catch(() => {});
+    }
+    const isCaptureStop = name === "video_capture" && rest.is_start === false;
+    if (isCaptureStop) {
+      const kept = this.videoCapture.takeStoppedByPlay(target.fullId);
+      if (kept) return kept;
+    }
     let playAccepted = false;
     const forwardedArgs = this.withStudioId(rt, name, rest, target.studioId);
     const started = Date.now();
@@ -2333,6 +2347,10 @@ class Gateway {
             result.content = [...(result.content || []), { type: "text", text: `This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '${target.fullId}' }.` }];
           }
         }
+      }
+      if (name === "video_capture" && result) {
+        if (isCaptureStop) result = await this.videoCapture.collect(target, result);
+        else if (!result.isError) this.videoCapture.started(target);
       }
       if (result?.isError && TRANSIENT_PLAY_ERRORS.test(textOf(result))) {
         const hint = await this.datamodelHint(rt, target, forwardedArgs.datamodel_type, textOf(result));
@@ -2363,6 +2381,8 @@ class Gateway {
     if (listTool) listTool.description = `List the open Studios on every machine (${machines}) with the target_studio_id each Studio-bound call takes, e.g. 'win:<id>'. agentPlay: false - playtest tools are refused there (play_disabled). autoPick: false - the user's own, never picked; don't playtest there unless asked (your own testCopy: true is fine). state 'unresponsive' - not answering, rejoins by itself: pick another or ask the user; don't restart its machine.`;
     const playTool = merged.get("start_stop_play");
     if (playTool) playTool.description = `${playTool.description || ""} Queue with wait_for_playtest before starting. Refused at once ('refused', reason 'play_disabled', final) where agentPlay: false.`.trim();
+    const captureTool = merged.get("video_capture");
+    if (captureTool) captureTool.description = `${captureTool.description || ""}\nThrough the gateway: the stop's artifact paths are on the hub PC (the gateway copies the files there from the Studio's machine; machine_artifacts has the originals), and stopping play with start_stop_play stops a running recording first and keeps its result for your stop call.`.trim();
     for (const [name, tool] of merged) {
       if (name === "list_roblox_studios") continue;
       const schema = tool.inputSchema && typeof tool.inputSchema === "object"
@@ -2448,7 +2468,6 @@ class Gateway {
       },
       ...this.playtests.TOOLS,
       ...this.launcher.TOOLS,
-      ...this.recorder.TOOLS,
       ...this.machineControl.TOOLS,
       ...this.deviceSimulator.TOOLS,
       ...this.savedImages.TOOLS,
@@ -2488,7 +2507,7 @@ Rules:
       assets: this.assets ? { pending: this.assets.pendingCount(), uploadsLocked: Boolean(this.assets.config.uploadsLocked), account: this.assets.accounts.describe(this.assets.accounts.active())?.label || null } : null,
       playtests: this.playtests.summary(),
       launches: this.launcher.summary(),
-      recordings: this.recorder.summary(),
+      recordings: this.videoCapture.summary(),
       rojo: this.rojo ? this.rojo.summary() : null,
       devices: this.devices ? { ...this.devices.summary(), devices: this.devices.list() } : null,
       updates: this.updates ? { ...this.updates.summary(), hub: { version: APP_VERSION, ...HUB_BUILD } } : null,
@@ -3025,11 +3044,6 @@ async function drain(drainMs) {
   gateway.assets.drain();
   gateway.playtests.drain();
   gateway.launcher.drain();
-  // Running recordings are finished and saved, not cut off. The timer goes
-  // once they are, or it would hold the process open for drainMs.
-  let giveUp;
-  await Promise.race([gateway.recorder.drain(), new Promise((resolve) => { giveUp = setTimeout(resolve, drainMs); })]);
-  clearTimeout(giveUp);
   const busy = () => inflight + gateway.activeCalls.size + gateway.assets.busy();
   const deadline = Date.now() + drainMs;
   if (busy()) gateway.log({ type: "gateway", message: `draining: waiting for ${inflight} request(s), ${gateway.activeCalls.size} tool call(s), ${gateway.assets.busy()} upload(s)` });
@@ -3049,7 +3063,7 @@ export function shutdown(exitProcess = !EMBEDDED, { drainMs = DRAIN_MS, unpublis
     gateway.assets.shutdown();
     gateway.playtests.shutdown();
     gateway.launcher.shutdown();
-    gateway.recorder.shutdown();
+    gateway.videoCapture.shutdown();
     gateway.health.shutdown();
     clearTimeout(rojoManagerRetry);
     rojoManagerServer?.close();

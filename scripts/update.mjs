@@ -98,11 +98,6 @@ if (fromDist.length) {
   for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
-// The ffmpeg the packed app carries (bin/ffmpeg, pinned and checked; a no-op
-// once it is there). Without it the gateway falls back to ffmpeg on PATH.
-const ffmpeg = spawnSync(process.execPath, [path.join(ROOT, "scripts", "prepare-ffmpeg.mjs")], { cwd: ROOT, stdio: "inherit", windowsHide: true });
-if (ffmpeg.status !== 0) say("could not fetch the bundled ffmpeg; recordings will use ffmpeg from PATH");
-
 // The commit the hub runs, for its Updates page (package.json's buildCommit
 // and buildDirty in the packed app).
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });

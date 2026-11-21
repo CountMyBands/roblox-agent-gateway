@@ -36,9 +36,8 @@ const safeArgs = {
   // A machine that does not exist is refused before anything could launch.
   open_place: { machine: "__studio_gateway_probe_missing__", place_id: 1 },
   // The probe passes a real target: only ever report, never close it.
-  // Refused unless the Studio is playtesting; then a one-second recording.
-  start_video_recording: { max_seconds: 1, label: "studio-gateway probe" },
-  stop_video_recording: { recording_id: "rec_000000000000" },
+  // A stop with nothing recording only reports.
+  video_capture: { is_start: false, datamodel_type: "Client" },
   get_console_output: {},
   user_mouse_input: { actions: [], datamodel_type: "Client" },
   store_image: { filePath: "C:\\__studio_gateway_probe_missing__.png" },

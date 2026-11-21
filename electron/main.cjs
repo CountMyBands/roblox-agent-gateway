@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createUpdater } = require("./updater.cjs");
-// A Mac: recording, screenshots and input run here, under this app's own
+// A Mac: screenshots and the focus guard run here, under this app's own
 // privacy permissions (electron/mac-access.cjs), signed so they last.
 const macAccessModule = process.platform === "darwin" ? require("./mac-access.cjs") : null;
 const macSigning = process.platform === "darwin" ? require("./mac-signing.cjs") : null;

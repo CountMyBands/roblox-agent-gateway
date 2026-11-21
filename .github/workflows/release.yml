@@ -63,10 +63,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # The bundled Rojo and ffmpeg are only for the hub PC (npm run
-      # prepare:rojo, prepare:ffmpeg); apps on devices do not serve projects,
-      # and the hub installs ffmpeg on the machines that record.
-      - run: New-Item -ItemType Directory -Force bin\rojo, bin\ffmpeg\win32-x64 | Out-Null
+      # The bundled Rojo is only for the hub PC (npm run prepare:rojo); apps
+      # on devices do not serve projects.
+      - run: New-Item -ItemType Directory -Force bin\rojo | Out-Null
       # Packed with the Electron that install-electron puts in node_modules\electron\dist
       # (checked against the checksums the electron package ships), so a build
       # never needs GitHub's SHASUMS256.txt, which electron-builder otherwise
@@ -93,8 +92,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # The recorder and the permissions/focus-guard tool the app carries in
-      # Contents/MacOS (signed with it, so macOS lists only the app).
+      # The permissions/focus-guard tool the app carries in Contents/MacOS
+      # (signed with it, so macOS lists only the app).
       - run: sh lib/recorder/build-mac-tools.sh bin/mac-tools
       - run: npx install-electron || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npx install-electron
       # Once more through the mirrors if a download from GitHub fails;

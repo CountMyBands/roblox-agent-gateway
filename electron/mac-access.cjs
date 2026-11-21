@@ -1,9 +1,9 @@
 // Everything the app does on a Mac that macOS guards with a privacy
-// permission: recording a Studio window, screenshots, and keeping test
+// permission: screenshots, and keeping test
 // copies out of the way (the focus guard, which uses Accessibility to give the
 // front back). There is no mouse or keyboard input on purpose. The hub asks for them over this device's connection (methods(),
 // advertised like the client's own), and this process runs the tools that
-// ship in the bundle (Contents/MacOS: rag-window-recorder, rag-mac-control)
+// ship in the bundle (Contents/MacOS: rag-mac-control)
 // or /usr/sbin/screencapture as its own children. macOS holds the responsible
 // app accountable for its children, so System Settings lists only "Roblox
 // Agent Gateway", with its icon, and two switches cover everything:
@@ -20,38 +20,12 @@ const os = require("node:os");
 const path = require("node:path");
 const { signatureStatus } = require("./mac-signing.cjs");
 
-const RECORDING_ID = /^rec_[a-f0-9]{12}$/;
-const RECORDINGS = path.join(os.homedir(), ".rag", "recordings");
 const PANES = {
   screen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 };
 // Screenshots bigger than this go back as JPEG, so they fit a device message.
 const PNG_LIMIT = 4 * 1024 * 1024;
-
-// ps etime: [[dd-]hh:]mm:ss -> seconds.
-function etimeSeconds(text) {
-  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
-  if (!match) return 0;
-  const [, d = 0, h = 0, m, s] = match;
-  return Number(d) * 86400 + Number(h) * 3600 + Number(m) * 60 + Number(s);
-}
-
-// Recorders still running well past their own --max. A recorder always
-// exits by then (it gives up 30 s past --max), so one still here is hung, and
-// a hung one knocks every later recorder off replayd (-3805). Input:
-// `ps -axo pid=,etime=,command=`.
-function staleRecorders(psOutput) {
-  const stale = [];
-  for (const line of String(psOutput || "").split("\n")) {
-    // The executable's path may hold spaces ("Roblox Agent Gateway.app").
-    const match = /^\s*(\d+)\s+(\S+)\s+(\/.*?\/rag-window-recorder(?:-rec_[a-f0-9]{12})?)(?:\s|$)(.*)$/.exec(line);
-    if (!match) continue;
-    const max = /--max\s+(\d+(?:\.\d+)?)/.exec(match[4]);
-    if (etimeSeconds(match[2]) > (max ? Number(max[1]) : 3600) + 90) stale.push(Number(match[1]));
-  }
-  return stale;
-}
 
 function run(file, args, { timeout = 30_000 } = {}) {
   return new Promise((resolve) => {
@@ -176,68 +150,6 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, rest
     return current;
   }
 
-  // ---------------------------------------------------------- recordings
-
-  async function reapRecorders() {
-    const ps = await run("/bin/ps", ["-axo", "pid=,etime=,command="]);
-    for (const pid of staleRecorders(ps.stdout)) {
-      try { process.kill(pid, "SIGKILL"); log(`killed hung recorder ${pid}`); } catch {}
-    }
-  }
-
-  function readRecordingStatus(id) {
-    try { return JSON.parse(fs.readFileSync(path.join(RECORDINGS, `${id}.json`), "utf8")); } catch { return null; }
-  }
-
-  async function awaitRecordingStatus(id, states, ms) {
-    const deadline = Date.now() + ms;
-    for (;;) {
-      const current = readRecordingStatus(id);
-      if (current && states.includes(current.state)) return current;
-      if (Date.now() > deadline) return current || { state: "timeout", error: `the recorder wrote no status within ${Math.round(ms / 1000)}s` };
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  }
-
-  // { id, pid, maxSeconds, fps } -> the recorder's status once it records or
-  // fails. The files are the hub's to collect (over ssh: they are only files).
-  async function startRecording(params = {}) {
-    const id = String(params.id || "");
-    if (!RECORDING_ID.test(id)) throw new Error(`not a recording id: ${id}`);
-    const pid = Number(params.pid);
-    if (!Number.isInteger(pid) || pid <= 0) throw new Error(`not a process id: ${params.pid}`);
-    const maxSeconds = Math.max(1, Math.min(3600, Number(params.maxSeconds) || 600));
-    const fps = Math.max(1, Math.min(60, Math.round(Number(params.fps) || 30)));
-    fs.mkdirSync(RECORDINGS, { recursive: true });
-    const dayAgo = Date.now() - 86_400_000;
-    for (const name of fs.readdirSync(RECORDINGS)) {
-      const file = path.join(RECORDINGS, name);
-      try { if (fs.statSync(file).mtimeMs < dayAgo) fs.rmSync(file, { force: true }); } catch {}
-    }
-    const file = (ext) => path.join(RECORDINGS, `${id}.${ext}`);
-    for (const ext of ["mp4", "json", "stop", "log"]) fs.rmSync(file(ext), { force: true });
-    await reapRecorders();
-
-    const recorder = toolPath("rag-window-recorder");
-    if (!fs.existsSync(recorder)) return { state: "error", code: "not_installed", error: `${recorder} is missing from the app; update Roblox Agent Gateway on this Mac` };
-    const err = fs.openSync(file("log"), "a");
-    try {
-      // Detached so an app restart (an update) leaves the recording running;
-      // it stays the app's responsibility either way.
-      const child = spawn(recorder, ["--pid", String(pid), "--out", file("mp4"), "--status", file("json"), "--stop", file("stop"), "--max", String(maxSeconds), "--fps", String(fps)], { detached: true, stdio: ["ignore", "ignore", err] });
-      child.once("error", (error) => {
-        try { fs.writeFileSync(file("json"), JSON.stringify({ state: "error", code: "spawn_failed", error: error.message })); } catch {}
-      });
-      child.unref();
-    } finally {
-      fs.closeSync(err);
-    }
-    const result = await awaitRecordingStatus(id, ["recording", "error", "done"], 15_000);
-    log(`recording ${id} of pid ${pid}: ${result.state}${result.code ? ` (${result.code})` : ""}`);
-    if (result.code === "screen_recording_permission") showPermissions("screen");
-    return result;
-  }
-
   // ---------------------------------------------------------- screenshots
 
   async function imageSize(file) {
@@ -341,7 +253,6 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, rest
     return {
       "permissions.status": () => status(),
       "permissions.show": async () => { showPermissions("hub"); return status(); },
-      "screen.record": (params) => startRecording(params),
       "screen.capture": (params) => capture(params),
     };
   }
@@ -354,4 +265,4 @@ function createMacAccess({ electron, dataRoot, log = () => {}, icon = null, rest
   };
 }
 
-module.exports = { createMacAccess, staleRecorders, etimeSeconds, lastJson, PANES };
+module.exports = { createMacAccess, lastJson, PANES };

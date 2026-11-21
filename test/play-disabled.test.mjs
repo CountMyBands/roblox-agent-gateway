@@ -105,7 +105,6 @@ test("a Studio with Play turned off for agents refuses playtests at once, drops 
     const description = (name) => catalog.tools.find((tool) => tool.name === name).description;
     assert.match(description("wait_for_playtest"), /play_disabled/);
     assert.match(description("start_stop_play"), /play_disabled/);
-    assert.match(description("start_video_recording"), /play_disabled/);
     assert.match(description("list_roblox_studios"), /agentPlay/);
 
     // --- wait_for_playtest refuses at once and queues nothing.
@@ -116,9 +115,8 @@ test("a Studio with Play turned off for agents refuses playtests at once, drops 
     assert.equal(refused.ticket, undefined);
     assert.equal((await status()).playtests[locked], undefined, "no ticket was queued");
 
-    // --- start_stop_play and start_video_recording refuse with the same reason.
+    // --- start_stop_play refuses with the same reason.
     assertRefused(await parsed("start_stop_play", { target_studio_id: locked, is_start: true }), locked);
-    assertRefused(await parsed("start_video_recording", { target_studio_id: locked }), locked);
     // The open machine's Studio is untouched.
     const turn = await wait({ target_studio_id: open, wait_seconds: 0 });
     assert.equal(turn.status, "granted");

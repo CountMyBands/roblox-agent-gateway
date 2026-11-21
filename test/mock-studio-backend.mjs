@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema, PingRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -9,6 +11,9 @@ const stash = new Map(); // inline-mode staging, like the ServerStorage folder i
 // Each Studio's mode; every window starts settled in Edit.
 const states = new Map();
 const stateOf = (studioId) => states.get(studioId) || { mode: "Edit", available: ["Edit"] };
+// video_capture recordings in progress, by Studio. Like Studio's, a recording
+// still running when play stops is lost.
+const captures = new Map();
 
 // Three open places: a published user-owned one, a published group-owned one,
 // and one that was never published (PlaceId 0, no creator) which the gateway
@@ -80,6 +85,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         type: "object",
         properties: { is_start: { type: "boolean" }, studio_id: { type: "string" } },
         required: ["is_start"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "video_capture",
+      description: "Start or stop recording a video of the game during a playtest.",
+      inputSchema: {
+        type: "object",
+        properties: { is_start: { type: "boolean" }, datamodel_type: { type: "string", enum: ["Client"] }, studio_id: { type: "string" } },
+        required: ["is_start", "datamodel_type"],
         additionalProperties: false,
       },
     },
@@ -170,7 +185,26 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     if (args.is_start === true && current === "Play") return textResult("Studio is already in play mode", true);
     if (args.is_start === false && current !== "Play") return textResult("Studio is not in play mode", true);
     states.set(args.studio_id, args.is_start ? { mode: "Play", available: ["Client", "Server"] } : { mode: "Edit", available: ["Edit"] });
+    if (!args.is_start) captures.delete(args.studio_id);
     return textResult(args.is_start ? "Started play" : "Stopped play");
+  }
+  // Writes where Studio does: %LOCALAPPDATA%/Roblox/tmp-capture-storage/mcp/<uuid>.
+  if (params.name === "video_capture") {
+    if (stateOf(args.studio_id).mode !== "Play") return textResult("video_capture needs a running playtest", true);
+    if (args.is_start) {
+      if (captures.has(args.studio_id)) return textResult("Already recording", true);
+      captures.set(args.studio_id, randomUUID());
+      return textResult("Success");
+    }
+    const id = captures.get(args.studio_id);
+    if (!id) return textResult("No recording in progress", true);
+    captures.delete(args.studio_id);
+    const dir = path.join(process.env.LOCALAPPDATA || "", "Roblox", "tmp-capture-storage", "mcp", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "wob-1.mp4"), `mock video of ${args.studio_id}`);
+    fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ recording_id: id, status: "completed" }));
+    fs.writeFileSync(path.join(dir, "pts.json"), "[]");
+    return textResult({ status: "completed", warnings: [], recording_id: "wob-1", artifacts: { manifest: path.join(dir, "manifest.json"), frame_times: path.join(dir, "pts.json"), video: path.join(dir, "wob-1.mp4") } });
   }
   if (params.name === "mock_set_state") {
     states.set(args.studio_id, { mode: String(args.mode), available: Array.isArray(args.available) ? args.available : [] });

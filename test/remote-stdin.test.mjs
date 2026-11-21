@@ -1,16 +1,12 @@
-// Feeding bytes to a remote machine over ssh's stdin (test copies, long
-// PowerShell scripts) and keeping the Mac's window recorders from piling up.
+// Feeding bytes to a remote machine over ssh's stdin (test copies).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { base64Lines, execWithInput, psPlaceWrite } from "../lib/place-hosts.js";
 
-const require = createRequire(import.meta.url);
-const { etimeSeconds, staleRecorders } = require("../electron/mac-access.cjs");
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const node = process.execPath;
@@ -60,24 +56,3 @@ test("the overall timeout reports progress instead of a bare exit code", async (
   await assert.rejects(slow, /timed out after 1s \(1 of 1 bytes sent\)/);
 });
 
-test("ps elapsed times read as seconds", () => {
-  assert.equal(etimeSeconds("00:05"), 5);
-  assert.equal(etimeSeconds("12:34"), 754);
-  assert.equal(etimeSeconds("01:00:00"), 3600);
-  assert.equal(etimeSeconds("2-03:04:05"), 2 * 86400 + 3 * 3600 + 4 * 60 + 5);
-  assert.equal(etimeSeconds("garbage"), 0);
-});
-
-// A hung recorder knocked every later one off replayd (-3805) for hours, so
-// the app kills recorders still running well past their own --max.
-test("the app reaps only recorders running well past their own limit", () => {
-  const ps = [
-    "  101 00:40 /Applications/Roblox Agent Gateway.app/Contents/MacOS/Roblox Agent Gateway --hidden",
-    "  102 01:00:00 /Users/u/.rag/bin/recorders/rag-window-recorder-rec_aaaaaaaaaaaa --pid 9 --status /x/rec_aaaaaaaaaaaa.json --max 150 --fps 30",
-    "  103 02:10 /Users/u/.rag/bin/recorders/rag-window-recorder-rec_bbbbbbbbbbbb --pid 8 --max 150 --fps 30",
-    "  104 2-00:00:00 /Applications/Roblox Agent Gateway.app/Contents/MacOS/rag-window-recorder --pid 7",
-    "  105 05:00:00 /usr/bin/vim rag-window-recorder.swift",
-    "  106 00:10 /Applications/Roblox Agent Gateway.app/Contents/MacOS/rag-window-recorder --pid 7 --max 30",
-  ].join("\n");
-  assert.deepEqual(staleRecorders(ps), [102, 104]);
-});
