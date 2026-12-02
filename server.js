@@ -27,6 +27,7 @@ import { createCallHistory } from "./lib/call-history.js";
 import { createRojoProjects } from "./lib/rojo-projects.js";
 import { createRojoTools } from "./lib/rojo-tools.js";
 import { createTestCopies, testCopyLimit } from "./lib/test-copies.js";
+import { createScriptedPlaytests, logLuau } from "./lib/scripted-playtests.js";
 import { LUAU_EDIT_STATE, createStudioCloser, undoStep } from "./lib/studio-closer.js";
 import { createRelayForward } from "./lib/relay-forward.js";
 import { createDevices } from "./lib/devices.js";
@@ -67,6 +68,10 @@ const PING_TIMEOUT = 5 * 1000;
 // be asked) is reused.
 const PROCESS_FRESH_MS = 60 * 1000;
 const RING_SIZE = 500;
+// get_console_output errors_only in Edit mode: Studio's own console text has
+// no message types, so errors are picked out by their usual wording.
+const CONSOLE_PROBLEM = /\berror\b|exception|stack begin|^Script '.*', Line \d+|attempt to |failed|infinite yield/i;
+const CONSOLE_PROBLEM_OR_WARNING = /\berror\b|exception|stack begin|^Script '.*', Line \d+|attempt to |failed|infinite yield|warn|deprecated/i;
 const LONG_RUNNING_TOOLS = new Set([
   "generate_mesh",
   "generate_material",
@@ -1628,6 +1633,8 @@ class Gateway {
   forgetStudio(fullId) {
     this.places.delete(fullId);
     this.health.forget(fullId);
+    // A Studio that left its machine's list ends its playtest turn.
+    this.playtests?.studioGone(fullId);
     const machine = fullId.slice(0, fullId.indexOf(":"));
     this.listed.get(machine)?.delete(fullId);
   }
@@ -1898,7 +1905,7 @@ class Gateway {
   // What an agent needs to pick a target. The machine is already the prefix
   // of target_studio_id, and the place's DataModel name and cache time are
   // bookkeeping; the dashboard's /api/studios still gets all of it.
-  async toolListStudios() {
+  async toolListStudios(args = {}) {
     const payload = await this.listStudios();
     if (!payload.problems.length) delete payload.problems;
     payload.studios = payload.studios.map(({ target_studio_id, name, state, agentPlay, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince }) => ({
@@ -1920,7 +1927,66 @@ class Gateway {
       } : {}),
       ...(identity ? { identity } : {}),
     }));
+    // Each kind of note is said once, not on every Studio it applies to.
+    const notes = {};
+    for (const studio of payload.studios) {
+      for (const [field, key] of [["agentPlayNote", "agentPlay: false"], ["autoPickNote", "autoPick: false"], ["testCopyNote", "testCopy: true"]]) {
+        if (studio[field] == null) continue;
+        notes[key] ??= studio[field];
+        delete studio[field];
+      }
+    }
+    if (args.compact === true) {
+      const studios = payload.studios.map((s) => [s.target_studio_id, s.name, s.place?.placeId ?? null,
+        [s.state !== "ok" && s.state, s.agentPlay === false && "noPlay", s.autoPick === false && "noAutoPick", s.testCopy && "testCopy"].filter(Boolean).join(",")]);
+      const machines = (payload.machines || []).map((m) => `${m.name}:${m.state}${m.hub ? ",hub" : ""}${m.autoPick === false ? ",noAutoPick" : ""}`);
+      return textResult(JSON.stringify({ machines, columns: ["target_studio_id", "name", "placeId", "flags"], studios, ...(payload.problems ? { problems: payload.problems } : {}) }));
+    }
+    if (Object.keys(notes).length) payload.notes = notes;
     return textResult(JSON.stringify(payload));
+  }
+
+  // get_console_output with errors_only / since / tail. errors_only and since
+  // read each running datamodel's LogService, which keeps each line's type
+  // and time; tail alone trims Studio's own output.
+  async toolConsoleCompact(args) {
+    const target = this.parseTargetStudioId(args?.target_studio_id);
+    if (target.problem) return textResult(`get_console_output needs a target_studio_id. ${target.problem}`, true);
+    const tail = Number(args.tail) > 0 ? Math.floor(Number(args.tail)) : null;
+    let since = 0;
+    if (args.since != null && String(args.since).trim()) {
+      const raw = String(args.since).trim();
+      since = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : Date.parse(raw) / 1000;
+      if (!Number.isFinite(since)) return textResult(`since must be an ISO time or Unix seconds, not '${raw}'.`, true);
+    }
+    if (args.errors_only !== true && !since) {
+      const { errors_only: _e, warnings: _w, since: _s, tail: _t, ...rest } = args;
+      const full = await this.callUnified("get_console_output", rest);
+      if (full.isError || !tail) return full;
+      return textResult(textOf(full).split(/\r?\n/).slice(-tail).join("\n"));
+    }
+    const state = await this.studioState(target.fullId);
+    const datamodels = state?.available?.length ? state.available : ["Edit"];
+    const types = args.errors_only === true ? (args.warnings === true ? "warnings" : "errors") : "all";
+    const lines = [];
+    for (const datamodel of datamodels) {
+      const read = await this.callDirect("execute_luau", { target_studio_id: target.fullId, datamodel_type: datamodel, code: logLuau({ types, since, limit: tail || 200 }) });
+      if (read.isError) { lines.push({ t: 0, text: `[${datamodel}] could not read its log: ${textOf(read).slice(0, 200)}` }); continue; }
+      try { for (const e of JSON.parse(textOf(read))) lines.push({ t: e.t, text: `[${datamodel} ${e.k} ${new Date(e.t * 1000).toISOString().slice(11, 19)}] ${e.m}` }); } catch {}
+    }
+    lines.sort((a, b) => a.t - b.t);
+    // Back in Edit mode, the Play datamodels and their logs are gone, but
+    // Studio's own console still has their lines, untyped: pick out errors.
+    if (args.errors_only === true && !since && datamodels.length === 1 && datamodels[0] === "Edit") {
+      const { errors_only: _e, warnings: _w, since: _s, tail: _t, ...rest } = args;
+      const full = await this.callUnified("get_console_output", rest);
+      if (!full.isError) {
+        const pattern = args.warnings === true ? CONSOLE_PROBLEM_OR_WARNING : CONSOLE_PROBLEM;
+        for (const line of textOf(full).split(/\r?\n/)) if (pattern.test(line)) lines.push({ t: Infinity, text: `[Console] ${line}` });
+      }
+    }
+    const shown = lines.slice(-(tail || 200)).map((l) => l.text);
+    return textResult(shown.length ? shown.join("\n") : `No ${types === "all" ? "output" : types} in ${datamodels.join(", ")}${since ? ` since ${new Date(since * 1000).toISOString()}` : ""}.`);
   }
 
   parseTargetStudioId(rawValue) {
@@ -2272,7 +2338,8 @@ class Gateway {
     }
     if (this.config.disabledTools.includes(name)) return textResult(`Tool '${name}' is disabled in Roblox Agent Gateway.`, true);
     try {
-      if (name === "list_roblox_studios") return await this.toolListStudios();
+      if (name === "list_roblox_studios") return await this.toolListStudios(args || {});
+      if (name === "get_console_output" && (args?.errors_only === true || args?.since != null || args?.tail != null)) return await this.toolConsoleCompact(args);
       if (name === "copy_instance") return await this.toolCopyInstance(args);
       if (name === "paste_instance") return await this.toolPasteInstance(args);
       if (name === "upload_animations") return await this.toolUploadAnimations(args);
@@ -2291,6 +2358,7 @@ class Gateway {
       if (this.savedImages.toolNames.has(name)) return await this.savedImages.handleTool(name, args || {});
       if (this.rojoTools?.toolNames.has(name)) return await this.rojoTools.handleTool(name, args || {});
       if (this.testCopies?.toolNames.has(name)) return await this.testCopies.handleTool(name, args || {});
+      if (this.scriptedPlaytests?.toolNames.has(name)) return await this.scriptedPlaytests.handleTool(name, args || {});
       if (this.closer?.toolNames.has(name) || this.closer?.aliases.has(name)) return await this.closer.handleTool(name, args || {});
       if (this.devices?.toolNames.has(name)) return await this.devices.handleTool(name, args || {});
     } catch (e) {
@@ -2373,12 +2441,40 @@ class Gateway {
     for (const rt of this.enabledBackends()) {
       for (const tool of rt.tools) if (!merged.has(tool.name)) merged.set(tool.name, JSON.parse(JSON.stringify(tool)));
     }
-    const machines = this.enabledBackends().map((rt) => `'${rt.config.name}' (${this.label(rt)})`).join(", ") || "none";
     // The gateway routes by target_studio_id; a legacy proxy's pointer tool is
     // never forwarded.
     merged.delete("set_active_studio");
     const listTool = merged.get("list_roblox_studios");
-    if (listTool) listTool.description = `List the open Studios on every machine (${machines}) with the target_studio_id each Studio-bound call takes, e.g. 'win:<id>'. agentPlay: false - playtest tools are refused there (play_disabled). autoPick: false - the user's own, never picked; don't playtest there unless asked (your own testCopy: true is fine). state 'unresponsive' - not answering, rejoins by itself: pick another or ask the user; don't restart its machine.`;
+    if (listTool) {
+      const names = this.enabledBackends().map((rt) => rt.config.name).join(", ") || "none";
+      listTool.description = `Open Studios on every machine (${names}) with the target_studio_id each Studio call takes; notes explains the flags.`;
+      listTool.inputSchema = { type: "object", properties: { compact: { type: "boolean", description: "One row per Studio." } }, additionalProperties: false };
+    }
+    // Studio marks these always-loaded; they are rarely used, so they load on
+    // demand like the other tools, with a short description.
+    for (const [name, description] of [
+      ["list_roblox_skills", "List the Roblox skills (current guides to Roblox APIs and workflows) in a Studio. Load one with get_roblox_skill before Roblox work it covers."],
+      ["get_roblox_skill", "Load one Roblox skill by name (from list_roblox_skills) and follow it."],
+    ]) {
+      const tool = merged.get(name);
+      if (!tool) continue;
+      tool.description = description;
+      if (tool._meta) {
+        delete tool._meta["anthropic/alwaysLoad"];
+        if (!Object.keys(tool._meta).length) delete tool._meta;
+      }
+    }
+    const consoleTool = merged.get("get_console_output");
+    if (consoleTool) {
+      consoleTool.inputSchema ||= { type: "object" };
+      consoleTool.inputSchema.properties = {
+        ...(consoleTool.inputSchema.properties || {}),
+        errors_only: { type: "boolean", description: "Only errors, from every running datamodel." },
+        warnings: { type: "boolean", description: "With errors_only: warnings too." },
+        since: { type: "string", description: "Only lines after this ISO time or Unix seconds." },
+        tail: { type: "integer", minimum: 1, description: "Only the last N lines." },
+      };
+    }
     const playTool = merged.get("start_stop_play");
     if (playTool) playTool.description = `${playTool.description || ""} Queue with wait_for_playtest before starting. Refused at once ('refused', reason 'play_disabled', final) where agentPlay: false.`.trim();
     const captureTool = merged.get("video_capture");
@@ -2474,6 +2570,7 @@ class Gateway {
       ...(this.assets ? this.assets.TOOLS : []),
       ...(this.rojoTools ? this.rojoTools.TOOLS : []),
       ...(this.testCopies ? this.testCopies.TOOLS : []),
+      ...(this.scriptedPlaytests ? this.scriptedPlaytests.TOOLS : []),
       ...(this.closer ? this.closer.TOOLS : []),
       ...(this.devices ? this.devices.TOOLS : []),
     ];
@@ -2506,6 +2603,7 @@ Rules:
       places: Object.fromEntries([...this.places.entries()].map(([fullId, entry]) => [fullId, { place: entry.info || null, problem: entry.problem || null, checkedAt: entry.checkedAt ? new Date(entry.checkedAt).toISOString() : null }])),
       assets: this.assets ? { pending: this.assets.pendingCount(), uploadsLocked: Boolean(this.assets.config.uploadsLocked), account: this.assets.accounts.describe(this.assets.accounts.active())?.label || null } : null,
       playtests: this.playtests.summary(),
+      ...(this.scriptedPlaytests ? { runPlaytest: this.scriptedPlaytests.summary() } : {}),
       launches: this.launcher.summary(),
       recordings: this.videoCapture.summary(),
       rojo: this.rojo ? this.rojo.summary() : null,
@@ -2633,6 +2731,16 @@ gateway.closer = createStudioCloser({
   hostFor: (machine) => gateway.machineHostFor(machine),
   claimsProcess,
   log: (entry) => gateway.log(entry),
+});
+// run_playtest: a game's scripted unit tests and suites in test copies, in
+// one call (lib/scripted-playtests.js). config.json's optional
+// "scriptedPlaytests" block overrides DEFAULT_SCRIPTED_CONFIG.
+gateway.scriptedPlaytests = createScriptedPlaytests({
+  studio: gateway,
+  testCopies: gateway.testCopies,
+  rojo: gateway.rojo,
+  log: (entry) => gateway.log(entry),
+  config: gateway.config.scriptedPlaytests || {},
 });
 // Every minute, close copies their agents left open; every fifth, also copy
 // windows that never connected as a Studio (one process list per machine).
@@ -3044,6 +3152,8 @@ async function drain(drainMs) {
   gateway.assets.drain();
   gateway.playtests.drain();
   gateway.launcher.drain();
+  // Warm run_playtest copies close with the gateway, not ten minutes later.
+  await Promise.race([gateway.scriptedPlaytests.shutdown().catch(() => {}), sleep(15_000)]);
   const busy = () => inflight + gateway.activeCalls.size + gateway.assets.busy();
   const deadline = Date.now() + drainMs;
   if (busy()) gateway.log({ type: "gateway", message: `draining: waiting for ${inflight} request(s), ${gateway.activeCalls.size} tool call(s), ${gateway.assets.busy()} upload(s)` });

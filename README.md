@@ -16,6 +16,7 @@ Each machine (backend) in `config.json` runs an MCP server as a supervised stdio
 Tools are unified rather than namespaced per machine:
 
 1. `list_roblox_studios` merges the open Studios from every machine. Each entry has a machine-prefixed `target_studio_id`, such as `win:<id>` or `mac:<id>`, plus `name`, `machine` and - once the gateway has read it - `place` (place id, universe id, name, creator type and creator id) or `placeProblem`.
+   Notes that apply to several Studios (`agentPlay: false`, `autoPick: false`, `testCopy: true`) are given once under `notes`, not on every entry. `compact: true` returns one row per Studio instead: `[target_studio_id, name, placeId, flags]`.
 2. Every Studio-bound tool call includes that `target_studio_id`. The gateway strips it, fills in the proxy's own per-call `studio_id`, and forwards the call. Nothing is remembered between calls, so several agents can drive different Studios on the same machine at once.
 
 A local Windows backend whose command is a `StudioMCP.exe` inside a `Roblox/Versions/version-<hash>` folder runs the current Studio's `StudioMCP.exe` instead. That is the one the `roblox-studio:` protocol is registered to, or failing that the newest version folder. Studio installs every update into a new folder, so a pinned path would otherwise keep running the old MCP server. Each machine's tool list is read when the gateway connects to it, so a tool a Studio update adds appears after that machine reconnects (`gateway_restart`, or a gateway restart).
@@ -23,6 +24,10 @@ A local Windows backend whose command is a `StudioMCP.exe` inside a `Roblox/Vers
 The gateway expects the current Roblox Studio MCP proxy, which takes `studio_id` on every call. Older builds that exposed a mutable `set_active_studio` pointer are not driven; the gateway logs a warning at connect time and hides that tool.
 
 Gateway meta-tools are `gateway_status` (diagnostics, including the place cache and pending approvals) and `gateway_restart` (recover a machine). Agents open places with `open_place`, which never opens a place twice (see [Opening places](#opening-places)), and are told never to launch Studio any other way. They close windows with `close_studio` (see [Closing Studios](#closing-studios)).
+
+`get_console_output` takes `errors_only` (with `warnings` for warnings too), `since` (an ISO time or Unix seconds) and `tail` (the last N lines). `errors_only` and `since` read each running datamodel's LogService, which records every line's type and time; Studio's own console output has neither. With none of them, the call goes to Studio as before.
+
+Studio marks `list_roblox_skills`, `get_roblox_skill` and `list_roblox_studios` as always loaded (`anthropic/alwaysLoad`), which puts their full descriptions in every agent session's prompt. The gateway removes that flag from the two skill tools, so they load on demand like the rest, and gives all three short descriptions.
 
 Tools can be disabled per machine (`disabledTools` entries such as `"win:http_get"`). A disabled tool is refused for that target machine but remains available through other machines that provide it. Roblox's own URL-based `upload_image` (which uploads as whatever account Studio is logged into, with no approval) is disabled by default on first run in favour of the gateway's approved `upload_images`; re-enable it from the Tools page if you want it.
 
@@ -186,6 +191,26 @@ Relay plumbing (all automatic; see `transfer` in `gateway_status`):
 - A backend launched through `ssh` is treated as remote and uses `transfer.publicUrl` (auto-detected from `tailscale ip -4`); local backends use loopback. Override per backend with `transferUrl`, or set `transfer.tailscale: false` to skip publishing.
 - Payloads live in `transfers/<key>.rbxm` (+ `.json` metadata) under the data directory.
 
+## Scripted playtests (run_playtest)
+
+`run_playtest` runs a game's own tests in one call, with no agent turns in between. It replaces most AI playtester runs: before it, each check was an `opus-playtester` child spending about 100 model turns opening a copy, writing a temporary module, playing, reading results and deleting the module.
+
+```json
+{ "project": "Throw Game", "suites": "all", "copies": 1 }
+```
+
+1. **Copy.** It opens a test copy (`open_test_copy`), or reuses a warm one of the same game if the repo's code is unchanged: same `HEAD` and the same uncommitted files outside `PlayTest/Units` and `PlayTest/Suites`. Launches on one machine are spaced `openGapMs` apart, because copies launched within seconds of each other can come up without MCP.
+2. **Inject.** One Edit-mode `execute_luau` writes the Framework PlayTest harness (`Service`, `Controller`, `Runner`) and the game's `PlayTest/Units` and `PlayTest/Suites` modules (server and client) from the repo on disk into the copy, as fresh ModuleScripts. Old `Units`/`Suites` folders are removed first, so a run tests exactly what is on disk. The game code under test is the copy's: the saved place.
+3. **Units** (when asked, or by default with `suites: "all"`): one Edit-mode call to `Runner:RunUnits`, which loads Knit's Libraries, Settings, Structures and Utilities like the server boot but starts no Service.
+4. **Suites.** It queues with `wait_for_playtest`, sets the device if asked, starts Play, and waits until the client harness says it's ready (`PlayTestReady` on the player). Then it sends one `Suites` request through the harness's Request/Response attributes and polls the answer. Inside the game, each suite's cases start together (`task.spawn`) and are awaited once, and the server and client halves of a suite run side by side. Afterwards it reads errors from LogService in the Server and Client datamodels, records one clip if `clip: true`, and stops Play.
+5. **Answer.** Pass/fail counts, one line per failure (`FAIL Suite > case [Client] (1.2s): message`) with its traceback, metrics, console errors, the commit, and timings per stage (`open`, `inject`, `units`, `boot`, `suites`, `stop`). `verbose: true` lists passing cases too. The copy stays open for `warmSeconds` (default 600) unless `keep_warm: false`, and is closed if the run hit an error.
+
+`copies: 2` or `3` spreads suites over that many copies at once. One agent's gateway calls in one message run one after another, so parallelism has to come from inside one call. `project: "all"` runs every Rojo project's tests (one per repo; games with no `Units`/`Suites` are listed under `no_tests`). `report: true` also writes `<game>-<yyyy-mm-dd-hhmm>.md` and `.json` to `reportDir` (default `%USERPROFILE%\.t3\userdata\attachments\release-checks`), failures first. The `release-check` skill is that call. At most `maxCopies` (default 3) run_playtest copies are open at once across all callers; further runs wait for a slot. Warm copies close when the gateway drains. `gateway_status` lists them under `runPlaytest`.
+
+Measured on Throw Game (11 unit cases, 8 suite cases, Mac): 60 s cold (open 12 s, boot 36 s including the 30 s play warmup, suites 2.3 s, stop 5 s) and 15 s warm.
+
+The folder layout, the suite and unit module format and the result JSON are defined by the Framework PlayTest harness and documented in each game's `playtesting` skill. The optional `"scriptedPlaytests"` block in `config.json` overrides `maxCopies`, `warmSeconds`, `openGapMs`, `bootTimeoutMs`, `suiteTimeoutMs`, `unitTimeoutMs` and `reportDir`.
+
 ## Playtest queue
 
 A Studio runs one playtest at a time, and several agents often share one. `wait_for_playtest` makes them take turns instead of stopping each other's sessions:
@@ -200,7 +225,7 @@ Studio sometimes crashes ("quit unexpectedly") when play starts while a place it
 
 So that an agent that disappears cannot hold up the queue, a waiting ticket not polled for 60 s is dropped, and a granted turn that is not started within 2 minutes expires.
 
-The queue lives in memory, so restarting the gateway clears it; queues are listed under `playtests` in `gateway_status`. The timings can be overridden with an optional `playtest` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `waitingTtlMs`, `grantTtlMs`, all in milliseconds).
+A turn also ends when its Studio goes away: when it drops off its machine's list, or when the watcher finds it closed. So `gateway_status` never shows a holder "playing" in a window that no longer exists. The queue lives in memory, so restarting the gateway clears it; queues are listed under `playtests` in `gateway_status`. The timings can be overridden with an optional `playtest` block in `config.json` (`waitMs`, `maxWaitMs`, `pollMs`, `waitingTtlMs`, `grantTtlMs`, all in milliseconds).
 
 ## Recording playtest video
 
@@ -341,6 +366,7 @@ npm run build
 - `config.json` - port, machines (name/label/command/args/env), per-machine disabled tools, and the `assets` block (approval wait, request lifetime, screening, automatic decisions, notifications, lock). Backend names use letters, numbers, and hyphens; `:` and `_` are reserved. Packaged builds copy this to the app's user-data directory on first launch.
 - `lib/assets/` - the approval service: `service.js` (the batch tools, the cards, the runners, the REST routes), `roblox.js` (every Open Cloud call, plus the cookie/CSRF badge-icon path), `media.js` (hashing and header-level probing), `accounts.js`, `review.js` (the Codex screening), `requests.js` (the queue and the ledger), `snapshots.js`, `png.js`, `migrate.js`.
 - `lib/doorway.mjs` - the doorway: holds requests across restarts (no dependencies; also runs as `node doorway.mjs --config doorway.json`).
+- `lib/scripted-playtests.js` - `run_playtest`: finding a repo's harness, units and suites, injecting them into a copy, the Edit-mode and Play runs, warm copies and the release-check report.
 - `lib/playtest-queue.js` - the playtest queue: `wait_for_playtest`, and the watcher that follows each Studio's mode and expires abandoned tickets.
 - `lib/place-launcher.js` - `open_place`: the already-open checks, launch records, guards and the wait for MCP. `lib/place-hosts.js` - how it lists Studio processes, checks files and launches on local Windows, Windows over SSH and the Mac. `lib/studio-identity.js` - matching a listed Studio to its process. `lib/studio-closer.js` - `close_studio`: who opened a window, the playtest and unsaved-work checks, and ending its process. `lib/relay-forward.js` - the `ssh -N -R` that gives each remote machine the relay at its own `127.0.0.1`.
 - `lib/video-capture.js` - around Roblox's `video_capture`: copies each recording's files to the hub (through `readCapture` in `lib/place-hosts.js`) and stops a recording before play stops. `lib/recorder/` - `rag-mac-control`, the Mac app's permissions and focus-guard tool, and its build script.

@@ -67,7 +67,7 @@ PNGs get alpha-bleeding applied so their edges don't go dark when Roblox scales 
 
 ### Playtest queue
 
-A Studio can run only one playtest at a time. `wait_for_playtest` hands out FIFO tickets and returns `granted` when the Studio is in Edit mode and it's your turn. The queue doesn't enforce anything. It watches the Studio's mode, so play starting means the turn is in use and Edit returning means it's over. Tickets nobody polls expire. If no target is given, the gateway can pick an eligible Studio itself. Studios marked as user-owned, or with Play turned off for agents, are never picked.
+A Studio can run only one playtest at a time. `wait_for_playtest` hands out FIFO tickets and returns `granted` when the Studio is in Edit mode and it's your turn. The queue doesn't enforce anything. It watches the Studio's mode, so play starting means the turn is in use and Edit returning means it's over. Tickets nobody polls expire, and a turn ends when its Studio goes away (it leaves its machine's list, or the watcher finds it closed). If no target is given, the gateway can pick an eligible Studio itself. Studios marked as user-owned, or with Play turned off for agents, are never picked.
 
 ### `open_place`
 
@@ -94,6 +94,10 @@ The Roblox Agent Gateway app on a Mac still takes OS-level screenshots for agent
 ### Test copies
 
 The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub downloads the place's latest saved version from Roblox, runs `rojo build` on the project as it is on disk, and lays that build over the download with Lune, following Rojo's sync rules. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. A machine can limit how many copies are open at once (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_studio` when done.
+
+### Scripted playtests
+
+`run_playtest` runs a game's own tests in one call, with no agent turns in between. It opens a test copy, or reuses a warm one of the same game while the repo's code is unchanged. It writes the Framework PlayTest harness and the game's `PlayTest/Units` and `PlayTest/Suites` modules from disk into the copy, runs the units in Edit mode, then starts Play. Inside the game, the harness runs each suite's cases together on the server and the client. The tool reads errors from LogService, stops Play, and answers pass/fail JSON. Suites can be spread over up to three copies at once, which is how one agent gets parallel runs: its own calls in one message are serialized. `report: true` writes the release-check report. The game code under test is the copy's (the saved place); only the harness and the tests come from disk.
 
 ## Restarts without downtime
 
@@ -128,6 +132,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Video capture (copies `video_capture`'s files to the hub) | `lib/video-capture.js` |
 | Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |
 | Call history | `lib/call-history.js` |
+| Scripted playtests (`run_playtest`) | `lib/scripted-playtests.js` |
 | Desktop window, tray, supervisor | `electron/main.cjs` |
 
 See `README.md` for each section in more depth, including the config blocks that change the timeouts.

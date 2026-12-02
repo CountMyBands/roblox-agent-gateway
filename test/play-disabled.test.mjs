@@ -96,16 +96,20 @@ test("a Studio with Play turned off for agents refuses playtests at once, drops 
     const listing = JSON.parse(textOf(await call("list_roblox_studios", {})));
     const entry = (id) => listing.studios.find((studio) => studio.target_studio_id === id);
     assert.equal(entry(locked).agentPlay, false);
-    assert.match(entry(locked).agentPlayNote, /Play is turned off for agents/);
+    // The note is said once for the listing, not on every Studio it applies to.
+    assert.match(listing.notes["agentPlay: false"], /Play is turned off for agents/);
+    assert.equal(entry(locked).agentPlayNote, undefined);
     assert.equal(entry(open).agentPlay, true);
-    assert.equal(entry(open).agentPlayNote, undefined);
+    const compact = JSON.parse(textOf(await call("list_roblox_studios", { compact: true })));
+    assert.deepEqual(compact.columns, ["target_studio_id", "name", "placeId", "flags"]);
+    assert.match(compact.studios.find((row) => row[0] === locked)[3], /noPlay/);
     const machines = Object.fromEntries((await status()).machines.map((machine) => [machine.name, machine.agentPlay]));
     assert.deepEqual(machines, { locked: false, open: true });
     const catalog = await client.listTools();
     const description = (name) => catalog.tools.find((tool) => tool.name === name).description;
     assert.match(description("wait_for_playtest"), /play_disabled/);
     assert.match(description("start_stop_play"), /play_disabled/);
-    assert.match(description("list_roblox_studios"), /agentPlay/);
+    assert.match(description("list_roblox_studios"), /notes explains the flags/);
 
     // --- wait_for_playtest refuses at once and queues nothing.
     const startedAt = Date.now();
