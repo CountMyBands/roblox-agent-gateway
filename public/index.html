@@ -253,9 +253,9 @@
   .g-head .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
   .g-head.collapsible { cursor: pointer; user-select: none; }
   .g-head.collapsible:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
-  .g-head .chev { color: var(--muted); display: inline-flex; transition: transform .15s; flex: none; }
+  .g-head .chev { color: var(--muted); display: inline-flex; transition: transform .15s; flex: none; transform: rotate(90deg); }
   .group.collapsed .g-head { border-bottom: none; }
-  .group.collapsed .g-head .chev { transform: rotate(-90deg); }
+  .group.collapsed .g-head .chev { transform: rotate(0deg); }
   .group.collapsed .tool-grid { display: none; }
   /* Logs viewport: header and filter toolbar stay pinned; only the log scrolls. */
   #logs-page { display: flex; flex-direction: column; overflow: hidden; padding: 30px 40px 24px; }
@@ -426,16 +426,18 @@
     padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
     max-height: 62vh; overflow-y: auto;
   }
-  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; width: 66px; }
-  .log .tag { all: unset; font-weight: 700; flex: none; width: 58px; }
+  .log.page-log { white-space: normal; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; width: 70px; white-space: nowrap; }
+  .log .tag { all: unset; font-weight: 700; flex: none; width: 78px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .log .tag.tool { color: var(--nav-on-ic); }
   .log .tag.start { color: var(--muted); font-weight: 500; }
   .log .tag.err { color: var(--critical); }
   .log .tag.stderr { color: var(--warning); }
   .log .tag.backend { color: var(--ink-2); }
-  .log .m { color: var(--ink); flex: none; }
-  .log .dur { color: var(--muted); min-width: 0; }
-  .log .row { all: unset; display: flex; align-items: baseline; gap: 10px; padding: 1px 6px; margin: 0 -6px; border-radius: 4px; }
+  .log .msg-col { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .log .m { color: var(--ink); }
+  .log .dur { color: var(--muted); margin-left: 8px; }
+  .log .row { all: unset; display: flex; align-items: baseline; gap: 10px; padding: 2px 6px; margin: 0 -6px; border-radius: 4px; }
   .log .row:hover { background: color-mix(in srgb, var(--raised) 65%, transparent); }
   .log .row.is-err { background: color-mix(in srgb, var(--critical) 11%, transparent); }
   .log .row.is-err .dur { color: color-mix(in srgb, var(--critical) 85%, var(--ink)); }
@@ -2271,20 +2273,22 @@ function renderLogs() {
       : a.type === "tool-start" ? "start"
       : a.type === "stderr" ? "stderr" : "backend";
     const label = a.ok === false ? "error" : (LOG_TYPE_LABEL[a.type] || a.type || "log");
-    const main = a.tool || a.message || a.error || "";
+    const main = String(a.tool || a.message || a.error || "").replace(/\s+/g, " ").trim();
     const extra = [
       a.backend && !machine && !a.targetStudioId ? `[${a.backend}]` : "",
       a.targetStudioId ? shortStudioId(a.targetStudioId) : "",
       a.durationMs != null ? `${a.durationMs}ms` : "",
-      a.ok === false && a.error ? `— ${a.error}` : "",
+      a.ok === false && a.error ? `— ${String(a.error).replace(/\s+/g, " ").trim()}` : "",
     ].filter(Boolean).join("  ");
-    line.innerHTML = `<span class="t"></span><span class="tag ${cls}"></span><span class="m"></span><span class="dur"></span>`;
+    line.innerHTML = `<span class="t"></span><span class="tag ${cls}"></span><span class="msg-col"><span class="m"></span>${extra ? `<span class="dur"></span>` : ""}</span>`;
     line.querySelector(".t").textContent = time;
     line.querySelector(".tag").textContent = label;
     line.querySelector(".m").textContent = main;
-    const dur = line.querySelector(".dur");
-    dur.textContent = extra;
-    if (a.targetStudioId) dur.title = a.targetStudioId;
+    if (extra) {
+      const dur = line.querySelector(".dur");
+      dur.textContent = extra;
+      if (a.targetStudioId) dur.title = a.targetStudioId;
+    }
     view.appendChild(line);
   }
   if (stick) view.scrollTop = view.scrollHeight;

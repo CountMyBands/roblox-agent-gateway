@@ -264,12 +264,15 @@ table.batch .diff .a { color: var(--good); }
 .asset-settings .unit { min-width: 54px; font-size: 13px; color: var(--muted); }
 .asset-settings input:disabled, .asset-settings select:disabled, .switch input:disabled { cursor: default; }
 .as-foot {
-  position: sticky; bottom: 0; z-index: 5;
   display: flex; align-items: center; gap: 10px;
   margin-top: 18px; padding: 12px 16px;
   background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius);
   transition: border-color .15s, background .15s;
 }
-.as-foot.dirty { background: var(--raised); border-color: var(--accent); }
+.as-foot.dirty {
+  position: sticky; bottom: 0; z-index: 5;
+  background: var(--raised); border-color: var(--accent);
+  box-shadow: 0 10px 30px rgba(0,0,0,.55);
+}
 .as-foot .as-status { font-size: 13px; color: var(--muted); margin-right: auto; }
 .as-foot.dirty .as-status { color: var(--ink); font-weight: 500; }

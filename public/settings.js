@@ -47,6 +47,8 @@ window.Settings = (() => {
 #settings-page .set-device > .g-err { border: 1px solid color-mix(in srgb, var(--critical) 45%, transparent); border-radius: var(--radius); margin-bottom: 14px; }
 #settings-page .set-row { padding: 12px 0; }
 #settings-page .set-row .k { width: 220px; flex: none; padding-right: 14px; }
+#settings-page .set-row.wide-k .k { width: auto; flex: 1; }
+#settings-page .set-row.wide-k .v { display: none; }
 #settings-page .set-row .k .sub { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 2px; line-height: 1.4; }
 #settings-page .set-row .v { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 #settings-page .set-row .v input[type="text"], #settings-page .set-row .v textarea { width: 100%; }
@@ -411,7 +413,7 @@ window.Settings = (() => {
     copiesRow.v.appendChild(copies);
     body.appendChild(copiesRow.row);
 
-    const machineRow = row("Device enabled", "", "Allow agents to connect to Studios on this device");
+    const machineRow = row("Device enabled", "wide-k", "Allow agents to connect to Studios on this device");
     const machine = toggle(async (on) => {
       try {
         await api(`/api/backends/${enc}/enabled`, "POST", { enabled: on });
@@ -633,7 +635,7 @@ window.Settings = (() => {
 
   /* ---------- rojo ---------- */
   function buildRojo() {
-    const r = row("Studio plugin", "", "Syncs Rojo projects with Roblox Studio on this PC. Restart open Studios after installing.");
+    const r = row("Studio plugin", "wide-k", "Syncs Rojo projects with Roblox Studio on this PC. Restart open Studios after installing.");
     r.row.appendChild(button("Install", "link", async () => {
       try {
         const result = await api("/api/rojo/plugin/install", "POST", {});
