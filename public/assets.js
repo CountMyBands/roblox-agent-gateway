@@ -22,6 +22,8 @@ window.Assets = (() => {
   let loaded = false;
   let sub = "requests";
   let sortBy = "newest";
+  let historyFilter = "all"; // all | uploaded | declined | failed
+  let historyQuery = "";
   let visible = false;
   let detailId = null;
   let lastSignature = "";
@@ -69,11 +71,21 @@ window.Assets = (() => {
 
   // The asset's own name is the title: the names in a batch, or the legacy
   // "Create thing: Name" title with its prefix dropped.
+  const batchNames = (request) => (Array.isArray(request.batch) ? request.batch : []).map((row) => row?.name).filter(Boolean);
   const displayTitle = (request) => {
-    const names = (Array.isArray(request.batch) ? request.batch : []).map((row) => row?.name).filter(Boolean);
+    const names = batchNames(request);
     if (names.length) return names.join(", ");
     const title = String(request.title || "");
     return title.includes(": ") ? title.slice(title.indexOf(": ") + 2) : title;
+  };
+  const rowTitleHtml = (request) => {
+    const names = batchNames(request);
+    if (names.length > 2) {
+      const shown = names.slice(0, 2).join(", ");
+      const rest = names.length - 2;
+      return `<span class="t-name">${esc(shown)}</span><span class="tag dim">+${rest} more</span>`;
+    }
+    return `<span class="t-name">${esc(titleOf(request))}</span>`;
   };
   const gameName = (request) => {
     const name = request.project?.game?.name;
@@ -83,8 +95,14 @@ window.Assets = (() => {
   // requests, or the legacy per-request type as it was.
   const TYPE_WORDS = { Images: "Image", Audios: "Audio", Videos: "Video", Models: "Model", Meshes: "Mesh", Animations: "Animation", Gamepasses: "Gamepass", Products: "Developer Product", Badges: "Badge", "Badge edits": "Badge Edit", "Product edits": "Developer Product Edit", "Gamepass edits": "Gamepass Edit", "Developer product": "Developer Product" };
   const typeWord = (request) => TYPE_WORDS[request.type] || request.type || "";
-  // "Image · Game", like the facts line under a Studio row.
-  const metaHtml = (request) => [typeWord(request), gameName(request) || "Unknown game"].filter(Boolean).map(esc).join('<span class="sep">·</span>');
+  const typeWithCount = (request) => {
+    const word = typeWord(request);
+    const n = Array.isArray(request.batch) ? request.batch.filter(Boolean).length : 0;
+    if (n > 1) return `${n} ${request.type || `${word}s`}`;
+    return word;
+  };
+  // "9 Images · Game", like the facts line under a Studio row.
+  const metaHtml = (request) => [typeWithCount(request), gameName(request) || "Unknown game"].filter(Boolean).map(esc).join('<span class="sep">·</span>');
   const fieldValue = (request, label) => (request.fields || []).find((field) => field.label === label)?.value;
   const findRequest = (id) => state.pending.find((item) => item.id === id) || state.history.find((item) => item.id === id);
 
@@ -299,7 +317,7 @@ window.Assets = (() => {
     return `<div class="req${isPending ? " has-acts" : ""}" data-open="${id}" tabindex="0">
       ${thumbHtml(request)}
       <div class="txt">
-        <div class="t" title="${esc(titleOf(request))}">${esc(titleOf(request))}</div>
+        <div class="t" title="${esc(titleOf(request))}">${rowTitleHtml(request)}</div>
         <div class="s">${metaHtml(request)}${stamp ? `<span class="sep">·</span>${stamp}` : ""}</div>
       </div>
       <div class="st">${statusTag(request, true)}</div>
@@ -359,7 +377,8 @@ window.Assets = (() => {
     } else {
       add("Account", esc(request.result?.account || request.account || ""));
     }
-    const creator = fieldValue(request, "Creator") || (project.creatorType ? `${project.creatorType} ${project.creatorId ?? ""}`.trim() : "");
+    const rawCreator = fieldValue(request, "Creator") || (project.creatorType ? `${project.creatorType} ${project.creatorId ?? ""}`.trim() : "");
+    const creator = String(rawCreator).replace(/\s*·\s*from the place$/i, "");
     add("Creator", esc(creator));
     const game = project.game?.name && !/^\[.*\]$/.test(project.game.name) ? project.game.name : "";
     const place = fieldValue(request, "Place") || (project.name ? `${project.name}${project.placeId ? ` (${project.placeId})` : ""}` : "");
@@ -399,9 +418,10 @@ window.Assets = (() => {
     if (!entry) return "<td></td>";
     if (entry.ok) {
       const ref = entry.reference || (entry.id != null ? String(entry.id) : "");
+      const refHtml = ref ? `<div class="ref-line"><span class="ref-id">${esc(ref)}</span><button class="ref-copy" type="button" data-copy-ref="${esc(ref)}">Copy</button></div>` : "";
       const icon = entry.icon && typeof entry.icon === "object" && entry.icon.ok === false ? `<span class="sub bad">Icon failed: ${esc(entry.icon.error || "")}</span>` : "";
       const inserted = entry.inserted && entry.inserted.ok === false ? `<span class="sub bad">Not inserted: ${esc(entry.inserted.error || "")}</span>` : "";
-      return `<td class="res">${tag("good", edits ? "Updated" : "Uploaded")}${ref ? `<span class="sub mono">${esc(ref)}</span>` : ""}${icon}${inserted}</td>`;
+      return `<td class="res">${tag("good", edits ? "Updated" : "Uploaded")}${refHtml}${icon}${inserted}</td>`;
     }
     const text = String(entry.error || "");
     if (text.startsWith(SCREENED_OUT)) return `<td class="res">${tag("warn", "Left out")}<span class="sub">${esc(text.slice(SCREENED_OUT.length))}</span></td>`;
@@ -525,8 +545,51 @@ window.Assets = (() => {
     </div>`).join("");
   }
 
+  function historyBucket(request) {
+    if (request.state === "completed") {
+      const items = resultItems(request);
+      if (items.length && !okItems(request).length) return "failed";
+      return "uploaded";
+    }
+    if (request.state === "denied" || request.state === "cancelled" || request.state === "expired") return "declined";
+    if (request.state === "failed") return "failed";
+    return "other";
+  }
+
+  function filteredHistory() {
+    const q = historyQuery.trim().toLowerCase();
+    return state.history.filter((request) => {
+      if (historyFilter !== "all" && historyBucket(request) !== historyFilter) return false;
+      if (!q) return true;
+      const hay = [titleOf(request), typeWord(request), gameName(request), request.model, request.error, request.denyReason].filter(Boolean).join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
   function renderList(content, list, isPending) {
-    content.innerHTML = list.length ? listHtml(list, isPending) : `<div class="empty">${isPending ? "No requests" : "No decisions yet"}</div>`;
+    const filtered = !isPending && (historyFilter !== "all" || historyQuery.trim());
+    if (!list.length) {
+      const checkSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+      const upSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>';
+      if (isPending) {
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${checkSvg}</div><div class="es-title">All caught up</div><div class="es-desc">No asset uploads waiting. Requests from AI agents will appear here for your approval.</div></div>`;
+      } else if (filtered) {
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No matching uploads</div><div class="es-desc">Try a different search term or clear your status filter.</div><button class="small" type="button" data-clear-history-filter>Clear filters</button></div>`;
+        const clearBtn = content.querySelector("[data-clear-history-filter]");
+        if (clearBtn) clearBtn.onclick = () => {
+          historyFilter = "all";
+          historyQuery = "";
+          const search = $("assets-search");
+          if (search) search.value = "";
+          lastSignature = "";
+          render();
+        };
+      } else {
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No upload history yet</div><div class="es-desc">Approved, declined, and failed upload requests will be logged here.</div></div>`;
+      }
+      return;
+    }
+    content.innerHTML = listHtml(list, isPending);
     bindRequests(content);
   }
 
@@ -549,6 +612,19 @@ window.Assets = (() => {
       button.onclick = (event) => { event.stopPropagation(); act(Number(button.dataset.id), button.dataset.action); };
     });
     root.querySelectorAll("[data-close-detail]").forEach((button) => { button.onclick = closeDetail; });
+    root.querySelectorAll("[data-copy-ref]").forEach((button) => {
+      button.onclick = async (event) => {
+        event.stopPropagation();
+        const ref = button.dataset.copyRef;
+        try {
+          await navigator.clipboard.writeText(ref);
+          const prev = button.textContent;
+          button.textContent = "Copied";
+          setTimeout(() => { button.textContent = prev; }, 1400);
+          toast(`Copied ${ref}`);
+        } catch { toast("Copy failed", true); }
+      };
+    });
   }
 
   function openDetail(id) { detailId = id; renderDetail(); }
@@ -1027,11 +1103,25 @@ window.Assets = (() => {
     renderHeader();
     if (!visible) return;
     document.querySelectorAll("#assets-tabs .tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.sub === sub));
+    const activeList = sub === "history" ? filteredHistory() : state.pending;
     const sort = $("assets-sort");
-    if (sort) sort.hidden = !(sub === "requests" || sub === "history");
+    if (sort) sort.hidden = !((sub === "requests" || sub === "history") && activeList.length > 0);
+    const bar = $("assets-history-bar");
+    if (bar) {
+      bar.hidden = !(sub === "history" && state.history.length > 0);
+      if (!bar.hidden) {
+        const counts = { all: state.history.length, uploaded: 0, declined: 0, failed: 0 };
+        for (const r of state.history) { const b = historyBucket(r); if (b in counts) counts[b]++; }
+        const labels = { all: `All (${counts.all})`, uploaded: `Uploaded (${counts.uploaded})`, declined: `Declined (${counts.declined})`, failed: `Failed (${counts.failed})` };
+        bar.querySelectorAll("button[data-afilter]").forEach((btn) => {
+          btn.classList.toggle("on", btn.dataset.afilter === historyFilter);
+          if (labels[btn.dataset.afilter]) btn.textContent = labels[btn.dataset.afilter];
+        });
+      }
+    }
     const content = $("assets-content");
     if (content) {
-      if (sub === "history") renderList(content, state.history, false);
+      if (sub === "history") renderList(content, activeList, false);
       else if (sub === "accounts") { if (accountsHost !== content) renderAccounts(content); }
       else if (sub === "settings") { if (settingsHost !== content) renderSettings(content); }
       else renderList(content, state.pending, true);
@@ -1084,20 +1174,41 @@ window.Assets = (() => {
     });
     const sort = $("assets-sort");
     if (sort) sort.onchange = () => { sortBy = sort.value; lastSignature = ""; render(); };
+    const statusFilter = $("assets-status-filter");
+    if (statusFilter) {
+      statusFilter.onclick = (event) => {
+        const btn = event.target.closest("button[data-afilter]");
+        if (!btn) return;
+        historyFilter = btn.dataset.afilter;
+        lastSignature = "";
+        render();
+      };
+    }
+    const search = $("assets-search");
+    if (search) {
+      search.addEventListener("input", () => {
+        historyQuery = search.value;
+        lastSignature = "";
+        render();
+      });
+    }
     const switcher = $("account-switch");
     if (switcher) {
-      switcher.onclick = (event) => {
+      const toggleMenu = (event) => {
         event.stopPropagation();
         const menu = $("account-menu");
         if (!menu) return;
         if (menu.hidden) {
           renderMenu(menu);
-          // Opens under the switch, right edges aligned, wherever the page puts it.
           const box = switcher.getBoundingClientRect();
           menu.style.top = `${Math.round(box.bottom + 8)}px`;
           menu.style.right = `${Math.round(window.innerWidth - box.right)}px`;
           menu.hidden = false;
         } else menu.hidden = true;
+      };
+      switcher.onclick = toggleMenu;
+      switcher.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleMenu(event); }
       };
     }
     document.addEventListener("click", (event) => {

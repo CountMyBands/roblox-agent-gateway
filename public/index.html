@@ -624,7 +624,7 @@
           <option value="type">By type</option>
           <option value="game">By game</option>
         </select>
-        <div class="account-switch" id="account-switch" title="The account that signs uploads">
+        <div class="account-switch" id="account-switch" role="button" tabindex="0" aria-haspopup="menu" title="The Roblox account that signs uploads">
           <img class="avatar" id="account-avatar" alt="">
           <div>
             <div class="who">Uploading as</div>
@@ -637,6 +637,15 @@
     <div class="tabs" id="assets-tabs">
       <button class="tab active" data-sub="requests">Requests<span class="count" id="assets-count-requests">0</span></button>
       <button class="tab" data-sub="history">History<span class="count" id="assets-count-history">0</span></button>
+    </div>
+    <div class="toolbar" id="assets-history-bar" hidden>
+      <div class="seg inline-seg" id="assets-status-filter">
+        <button type="button" data-afilter="all" class="on">All</button>
+        <button type="button" data-afilter="uploaded">Uploaded</button>
+        <button type="button" data-afilter="declined">Declined</button>
+        <button type="button" data-afilter="failed">Failed</button>
+      </div>
+      <input type="search" id="assets-search" placeholder="Search uploads…">
     </div>
     <div id="assets-lockbar" class="lockbar" hidden></div>
     <div id="assets-content"></div>
