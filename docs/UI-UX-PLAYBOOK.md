@@ -231,3 +231,47 @@ The menu searches every page, machine, Studio, project, tool, Settings section a
 - **Colours, fonts, the dark theme and the overall look:** the user likes them.
 - **The Uploads window** (`assets.js` detail view): it already follows P9 and P10 well (status band, screening, items table, one primary button).
 - **Every feature, API and MCP tool:** this branch changes no server behaviour.
+
+---
+
+## Part 4: What changed, by screen
+
+| Screen | Before | After |
+|---|---|---|
+| **Landing page** | Studios: a 4-tile stat strip and a tall panel for each machine, with the third machine below the fold. | **Home**: Needs you, then the machines as three equal cards, then Right now. On a healthy day it shows one calm line and all three machines without scrolling. |
+| **What needs me** | Up to three stacked banners on every page, plus pills, tiles and badges that repeated the same facts. | One **Needs you** list on Home, where each item has its own fix button. Other pages show **one** slim line ("2 uploads waiting and 3 more · View"). The Home badge has the same number as the list, and it is red only when something is urgent. |
+| **Approving uploads** | Only possible on the Assets page. | Possible inline on Home with the same rows and rules: Approve only when the screening is clear, otherwise Review. The page is renamed **Uploads**, with **Waiting** and **History** tabs. The sort menu appears only once there are 3 or more uploads. |
+| **Machines** | A name/label header, a status strip with far-right pills, and a "Copy ID" button on every Studio. | One status line ("Connected · up 2h · v2.0.25 ↑ · LAN"), plus a plain sentence when something's wrong. The error count sits on the Logs button. Copy ID is a small icon. A test copy reads "jungle-base · Test copy · Opened 3:27 AM". The slow-transfer fix is behind a "how to fix" disclosure on its Studio. |
+| **Navigation** | 6 equal tabs: Studios, Projects, Tools, Assets, History/Activity, Logs. | **Home, Uploads, Activity, Projects, Logs**, plus Connect agent, Updates and Settings in the footer. A **Search (Ctrl+K)** button sits at the top. |
+| **Search** | None across the app. | A **command menu** that finds pages, actions, settings sections, machines (and their logs and settings), Studios, projects and all 155 tools. Choosing a tool opens Settings › Tools filtered to it. The menu only navigates. |
+| **Tools** | A top-level page. | **Settings › Tools**, with "All / Off" filters, a sticky search box and "Turn on N tools". |
+| **Activity** | "Include reads" and "Errors only" checkboxes. Every row repeated the tool's name and had a green bar and green "Done". | A **Changes · Everything · Failed** switch. The tool id shows only when it adds something. Finished rows are quiet, and only running and failed rows are coloured. |
+| **Projects** | A stat strip, a "Studio plugin" button (duplicating Settings › Rojo), and a red "Remove" at the same weight as Start. | A header hint ("Rojo 7.7.1 · runs on win"). Remove is a quiet ✕ that still asks first. The sidebar badge appears only when a project fails. |
+| **Logs** | Red badge counting every past error. | Neutral count. Filters say "All / win / agent / igloo". |
+| **Settings** | Devices, Accounts, Assets, Rojo. "Device enabled", "Companion app", "How devices connect" above the list. | **Machines, Tools, Accounts, Uploads, Rojo.** "Machine on", "RAG app", and the list first with "Connections" below it. Upload settings are reordered the way an upload flows: *When an upload arrives → Screening → Safety → Tell me → Timing*. The Screening group hides while screening is off. |
+| **Keyboard** | 1–6, `,`, U and M, with nothing to teach them. | 1–5, `,`, U, M, **Ctrl+K**, `/` (page search, or the command menu when the page has none) and **`?`**, which opens a shortcuts sheet. |
+
+## Screenshots
+
+`before/` comes from the live app on :4747 (main's build), plus main's code in the preview for demo states. `after/` comes from this branch in the preview server. "Demo" shots use fake states layered on the live data (2 uploads waiting, a signed-out Studio, a down machine, a failing project, a machine behind on updates); see `scripts/ui-preview.mjs --demo`.
+
+| | Before | After |
+|---|---|---|
+| Landing / Home | `before/01-studios.png` | `after/01-home.png` |
+| Problems + uploads | `before/10-demo-studios-problems.png` | `after/10-demo-home-needs-you.png`, `after/10b-demo-home-machines.png` |
+| Other pages while things need you | (three stacked banners, see the shot above) | `after/13-demo-slim-line-on-other-pages.png` |
+| Uploads waiting | `before/11-demo-uploads-waiting.png` | `after/11-demo-uploads-waiting.png` |
+| Uploads (empty) | `before/04-assets.png` | `after/04-uploads.png` |
+| Projects | `before/02-projects.png` | `after/02-projects.png` |
+| Tools | `before/03-tools.png` | `after/03-tools-in-settings.png` |
+| Activity | `before/05-activity.png` | `after/05-activity.png` |
+| Logs | `before/06-logs.png` | `after/06-logs.png` |
+| Settings | `before/07-settings.png`, `before/12-settings-uploads.png` | `after/07-settings-machines.png`, `after/12-settings-uploads.png` |
+| Search | none | `after/08-command-menu.png`, `after/09-command-menu-search.png` |
+
+## Left for later
+
+- **Single-key approve/decline on the Uploads list** (Linear's triage keys). This was left out on purpose: a stray keypress shouldn't upload to Roblox. Revisit with a visible focus row and an undo window.
+- **Logs** still uses an "Errors only" checkbox rather than a segmented control, to keep that change small. The project and machine log dialogs are unchanged.
+- **The upload detail window** (assets.js) was already strong and was left as it is.
+- **Sparklines** of each machine's call rate or errors on its card (Tufte's word-sized graphics). This needs a small history endpoint, which this branch deliberately doesn't add.
