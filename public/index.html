@@ -251,13 +251,20 @@
   .g-head .state.connecting, .g-head .state.starting { color: var(--warning); }
   .g-head .state.disabled, .g-head .state.stopped { color: var(--muted); }
   .g-head .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-  .log.page-log { max-height: none; min-height: 200px; }
-  /* The filters stay at the top while the log scrolls under them. */
-  #logs-page { padding-top: 0; }
-  #logs-page .page-head { padding-top: 30px; }
-  #logs-page .toolbar { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 10px 0 12px; margin: -10px 0 0; }
-  .seg.log-seg { margin-bottom: 0; flex: none; }
-  .seg.log-seg button { flex: none; }
+  .g-head.collapsible { cursor: pointer; user-select: none; }
+  .g-head.collapsible:hover { background: color-mix(in srgb, var(--raised) 55%, transparent); }
+  .g-head .chev { color: var(--muted); display: inline-flex; transition: transform .15s; flex: none; }
+  .group.collapsed .g-head { border-bottom: none; }
+  .group.collapsed .g-head .chev { transform: rotate(-90deg); }
+  .group.collapsed .tool-grid { display: none; }
+  /* Logs viewport: header and filter toolbar stay pinned; only the log scrolls. */
+  #logs-page { display: flex; flex-direction: column; overflow: hidden; padding: 30px 40px 24px; }
+  #logs-page > .wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
+  #logs-page .page-head { flex: none; margin-bottom: 14px; }
+  #logs-page .toolbar { flex: none; margin-bottom: 12px; }
+  .log.page-log { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
+  .seg.log-seg, .seg.inline-seg { margin-bottom: 0; flex: none; }
+  .seg.log-seg button, .seg.inline-seg button { flex: none; }
   .dev-strip {
     display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap;
     padding: 8px 20px; font-size: 12.5px; color: var(--muted);
@@ -396,10 +403,11 @@
   /* Each cell draws its right and bottom line; the grid reaches 1px past the
      box so the last column's and last row's lines sit under its edge. */
   .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin: 0 -1px -1px 0; }
-  .tool-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 20px; border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+  .tool-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 20px; border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair); cursor: pointer; }
   .tool-card:hover { background: var(--raised); }
+  .tool-card.is-off { background: color-mix(in srgb, var(--page) 45%, var(--panel)); }
   .tool-card .name { font-family: var(--mono); font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool-card .name.off { color: var(--faint); }
+  .tool-card .name.off { color: var(--muted); }
   .tool-grid .g-empty { grid-column: 1 / -1; }
   /* Switches: rounded squares, like the rest of the controls. */
   .switch { display: inline-block; margin-left: auto; position: relative; width: 34px; height: 20px; flex: none; cursor: pointer; vertical-align: middle; }
@@ -411,50 +419,56 @@
   .switch input:checked + .track::after { transform: translateX(14px); background: #fff; }
 
   /* ---------- logs ---------- */
-  .toolbar { display: flex; gap: 14px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
   .log {
     font-family: var(--mono); font-size: 12.5px; line-height: 1.65;
     background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 12px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+    padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
     max-height: 62vh; overflow-y: auto;
   }
-  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; }
-  .log .tag { all: unset; font-weight: 700; }
+  .log .t { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; width: 66px; }
+  .log .tag { all: unset; font-weight: 700; flex: none; width: 58px; }
   .log .tag.tool { color: var(--nav-on-ic); }
+  .log .tag.start { color: var(--muted); font-weight: 500; }
   .log .tag.err { color: var(--critical); }
   .log .tag.stderr { color: var(--warning); }
   .log .tag.backend { color: var(--ink-2); }
-  .log .dur { color: var(--muted); }
-  .log .row { all: unset; display: block; }
-  .log .row.is-err { background: color-mix(in srgb, var(--critical) 10%, transparent); }
+  .log .m { color: var(--ink); flex: none; }
+  .log .dur { color: var(--muted); min-width: 0; }
+  .log .row { all: unset; display: flex; align-items: baseline; gap: 10px; padding: 1px 6px; margin: 0 -6px; border-radius: 4px; }
+  .log .row:hover { background: color-mix(in srgb, var(--raised) 65%, transparent); }
+  .log .row.is-err { background: color-mix(in srgb, var(--critical) 11%, transparent); }
+  .log .row.is-err .dur { color: color-mix(in srgb, var(--critical) 85%, var(--ink)); }
 
-  /* ---------- history ---------- */
-  .h-day { font-size: 13px; font-weight: 600; color: var(--muted); padding: 18px 2px 8px; }
+  /* ---------- activity (history) ---------- */
+  .h-day { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 18px 2px 8px; }
   .h-day:first-child { padding-top: 0; }
   .h-row {
     display: grid; grid-template-columns: 64px 1fr auto; gap: 4px 14px;
     background: var(--panel); border: 1px solid var(--line);
     border-left: 3px solid var(--line-2); border-radius: var(--radius);
     padding: 11px 16px; margin-bottom: 6px; cursor: pointer;
+    transition: border-color .12s, background .12s;
   }
-  .h-row:hover { border-color: var(--line-2); }
+  .h-row:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--raised) 40%, var(--panel)); }
   .h-row.ok { border-left-color: var(--good); }
   .h-row.error { border-left-color: var(--critical); }
   .h-row.running { border-left-color: var(--warning); }
-  .h-row.read { opacity: .72; }
+  .h-row.read { opacity: .78; }
   .h-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
   .h-main { min-width: 0; }
   .h-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
   .h-action { font-weight: 600; font-size: 14.5px; }
   .h-tool { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
-  .h-intent { margin-top: 4px; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
+  .h-intent { margin-top: 3px; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; overflow-wrap: anywhere; }
   .h-intent.none { color: var(--muted); font-style: italic; }
-  .h-where { margin-top: 6px; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .h-where { margin-top: 5px; display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
   .h-where span { display: inline-flex; align-items: center; gap: 5px; }
   .h-where b { color: var(--ink-2); font-weight: 500; }
-  .h-where .id { font-family: var(--mono); }
-  .h-side { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 2px; }
+  .h-side { display: flex; align-items: flex-start; gap: 10px; text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; padding-top: 2px; }
   .h-side .st { font-weight: 600; font-size: 12px; }
+  .h-side .chev { color: var(--muted); display: inline-flex; margin-top: 2px; transition: transform .15s; }
+  .h-row.open .h-side .chev { transform: rotate(90deg); color: var(--ink-2); }
   .h-row.ok .h-side .st { color: var(--good); }
   .h-row.error .h-side .st { color: var(--critical); }
   .h-row.running .h-side .st { color: var(--warning); }
@@ -564,13 +578,21 @@
   <!-- ============ PROJECTS (Rojo) ============ -->
   <main id="projects-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>Projects<span class="tag dim" id="projects-where" title="Rojo projects run on the hub PC" hidden></span></h2>
+      <h2>Projects<span class="tag dim" id="projects-where" title="Rojo projects run on this hub PC" hidden></span></h2>
       <div class="actions">
-        <button id="rojo-install-plugin">Install Studio plugin</button>
+        <button id="rojo-install-plugin" class="ghost" title="Install the Rojo plugin into Roblox Studio on this PC">Studio plugin</button>
         <button id="rojo-add" class="white">Add project</button>
       </div>
     </div>
     <div class="panel-box stats" id="project-stats" style="--n:3"></div>
+    <div class="toolbar">
+      <div class="seg inline-seg" id="projects-state">
+        <button type="button" data-pfilter="all" class="on">All</button>
+        <button type="button" data-pfilter="running">Running</button>
+        <button type="button" data-pfilter="stopped">Stopped</button>
+      </div>
+      <input type="search" id="projects-filter" placeholder="Filter projects…">
+    </div>
     <div id="project-groups"></div>
   </div></main>
 
@@ -579,9 +601,15 @@
     <div class="page-head">
       <h2>Tools</h2>
       <div class="actions">
-        <input type="search" id="tool-filter" placeholder="Filter tools…">
-        <button id="tools-all">Enable all everywhere</button>
+        <button id="tools-all" class="ghost">Enable all disabled</button>
       </div>
+    </div>
+    <div class="toolbar">
+      <div class="seg inline-seg" id="tools-state">
+        <button type="button" data-tfilter="all" class="on">All</button>
+        <button type="button" data-tfilter="disabled">Disabled only</button>
+      </div>
+      <input type="search" id="tool-filter" placeholder="Filter tools…">
     </div>
     <div id="tool-groups"></div>
   </div></main>
@@ -618,7 +646,11 @@
   <main id="logs-page" hidden><div class="wrap">
     <div class="page-head">
       <h2>Logs</h2>
-      <div class="actions"><button id="logs-clear" title="Hide what is listed now">Clear</button></div>
+      <span class="hint" id="logs-count-hint"></span>
+      <div class="actions">
+        <button id="logs-copy" class="ghost" title="Copy visible log lines">Copy</button>
+        <button id="logs-clear" class="ghost" title="Hide log entries shown so far">Clear</button>
+      </div>
     </div>
     <div class="toolbar">
       <div class="seg log-seg" id="logs-machine"></div>
@@ -628,14 +660,14 @@
     <div class="log page-log" id="log-view"></div>
   </div></main>
 
-  <!-- ============ HISTORY ============ -->
+  <!-- ============ ACTIVITY (History) ============ -->
   <main id="history-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>History</h2>
+      <h2>Activity<span class="tag warn" id="history-running-tag" hidden></span></h2>
     </div>
     <div class="toolbar">
-      <select id="history-machine" title="Device"><option value="">All devices</option></select>
-      <input type="search" id="history-filter" placeholder="Search tool, reason, place…">
+      <select id="history-machine" title="Filter by device"><option value="">All devices</option></select>
+      <input type="search" id="history-filter" placeholder="Search action, reason, place…">
       <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
       <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
     </div>
@@ -1314,6 +1346,21 @@ function studioRow(s) {
 /* ---------- projects (Rojo) ---------- */
 const folderName = (folder) => String(folder).split(/[\\/]/).filter(Boolean).at(-1) || folder;
 const fileName = (file) => String(file).split(/[\\/]/).at(-1);
+const shortFolder = (folder) => String(folder).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~").replace(/^\/(?:Users|home)\/[^/]+/, "~");
+const isLiveProject = (p) => p.state === "running" || p.state === "starting" || p.desiredRunning;
+let projectFilterState = "all"; // all | running | stopped
+
+function setProjectFilter(next) {
+  projectFilterState = next;
+  $("projects-state").querySelectorAll("button[data-pfilter]").forEach((b) => b.classList.toggle("on", b.dataset.pfilter === next));
+  state.projectsKey = "";
+  renderProjects();
+}
+$("projects-state").onclick = (event) => {
+  const b = event.target.closest("button[data-pfilter]");
+  if (b) setProjectFilter(b.dataset.pfilter);
+};
+$("projects-filter").addEventListener("input", () => { state.projectsKey = ""; renderProjects(); });
 
 function renderProjects() {
   const projects = state.projects;
@@ -1326,56 +1373,110 @@ function renderProjects() {
   $("projects-where").hidden = !hub;
   $("projects-where").textContent = hub ? `on ${hub}` : "";
   if (state.view !== "projects") return;
-  const key = JSON.stringify(projects);
+  const query = $("projects-filter").value.trim().toLowerCase();
+  const key = JSON.stringify([projects, projectFilterState, query]);
   if (key === state.projectsKey) return;
   state.projectsKey = key;
   const all = projects || [];
+  const stoppedCount = all.filter((p) => !isLiveProject(p)).length;
   const version = all.find((p) => p.server?.serverVersion)?.server.serverVersion;
-  const folders = new Set(all.map((p) => p.folderPath)).size;
   const failing = all.filter((p) => p.state === "error").length;
+
+  // Update segmented filter labels with live counts.
+  const segBtns = $("projects-state").querySelectorAll("button[data-pfilter]");
+  if (segBtns.length === 3) {
+    segBtns[0].textContent = `All (${all.length})`;
+    segBtns[1].textContent = `Running (${running})`;
+    segBtns[2].textContent = `Stopped (${stoppedCount})`;
+  }
+
   $("project-stats").replaceChildren(
-    stat("Running", projects ? String(running) : "–", failing ? `${failing} failing` : projects ? `of ${all.length} project${all.length === 1 ? "" : "s"}` : "", failing ? "hot" : ""),
-    stat("Folders", projects ? String(folders) : "–"),
-    stat("Rojo", version || "–", version ? "" : "not running"),
+    stat("Running", projects ? String(running) : "–", failing ? `${failing} failing` : projects ? `of ${all.length} project${all.length === 1 ? "" : "s"}` : "", failing ? "hot" : running ? "good" : "", { onClick: () => setProjectFilter("running") }),
+    stat("Stopped", projects ? String(stoppedCount) : "–", stoppedCount ? "click to filter" : "all active", "", { onClick: () => setProjectFilter("stopped") }),
+    stat("Rojo", version || "–", version ? "server ready" : "not running"),
   );
   const host = $("project-groups");
   host.innerHTML = "";
   if (!projects) { host.innerHTML = `<div class="empty">Loading…</div>`; return; }
-  if (!all.length) { host.innerHTML = `<div class="empty">No projects</div>`; return; }
-  const groups = new Map();
-  for (const p of all) { if (!groups.has(p.folderPath)) groups.set(p.folderPath, []); groups.get(p.folderPath).push(p); }
-  for (const [folder, items] of groups) {
+  if (!all.length) {
+    host.innerHTML = `<div class="empty-state"><div class="es-ic">${icon("folder", 20)}</div><div class="es-title">No Rojo projects yet</div><div class="es-desc">Add a default.project.json file so agents can sync code into Roblox Studio.</div></div>`;
+    return;
+  }
+
+  const matches = all.filter((p) => {
+    if (projectFilterState === "running" && !isLiveProject(p)) return false;
+    if (projectFilterState === "stopped" && isLiveProject(p)) return false;
+    if (!query) return true;
+    return [p.name, p.folderPath, p.projectPath, String(p.port)].some((v) => v && String(v).toLowerCase().includes(query));
+  });
+
+  if (!matches.length) {
+    const empty = el("div", "empty-state");
+    empty.innerHTML = `<div class="es-ic">${icon("folder", 20)}</div><div class="es-title">No matching projects</div><div class="es-desc">Try another search term or switch the status filter.</div>`;
+    const clearBtn = el("button", "small", "Clear filters");
+    clearBtn.onclick = () => { $("projects-filter").value = ""; setProjectFilter("all"); };
+    empty.appendChild(clearBtn);
+    host.appendChild(empty);
+    return;
+  }
+
+  // Group by folder so multi-project folders keep batch Start all / Stop all,
+  // while single-project folders collapse into one clean unified list with no duplicate headers.
+  const byFolder = new Map();
+  for (const p of matches) {
+    if (!byFolder.has(p.folderPath)) byFolder.set(p.folderPath, []);
+    byFolder.get(p.folderPath).push(p);
+  }
+  const singles = [];
+  const multis = [];
+  for (const [folder, items] of byFolder) {
+    if (items.length === 1) singles.push(items[0]);
+    else multis.push([folder, items]);
+  }
+  // Sort running projects to the top for instant visibility.
+  singles.sort((a, b) => Number(isLiveProject(b)) - Number(isLiveProject(a)) || a.name.localeCompare(b.name));
+  multis.sort((a, b) => {
+    const aLive = a[1].some(isLiveProject) ? 1 : 0;
+    const bLive = b[1].some(isLiveProject) ? 1 : 0;
+    return bLive - aLive || folderName(a[0]).localeCompare(folderName(b[0]));
+  });
+
+  if (singles.length) {
+    const box = el("div", "panel-box group");
+    for (const p of singles) box.appendChild(projectRow(p, true));
+    host.appendChild(box);
+  }
+  for (const [folder, items] of multis) {
     const group = el("div", "panel-box group");
-    const live = (p) => p.state === "running" || p.state === "starting" || p.desiredRunning;
-    const running = items.filter(live).length;
-    group.innerHTML = `<div class="g-head"><span class="dot ${running ? "running" : "stopped"}"></span><span class="t"></span><span class="l"></span><div class="acts"></div></div>`;
+    const liveCount = items.filter(isLiveProject).length;
+    group.innerHTML = `<div class="g-head"><span class="dot ${liveCount ? "running" : "stopped"}"></span><span class="t"></span><span class="l"></span><div class="acts"></div></div>`;
     group.querySelector(".t").textContent = folderName(folder);
-    // The folder, shortened under the user's home; the full path on hover.
     const where = group.querySelector(".l");
-    where.textContent = String(folder).replace(/^[A-Za-z]:\\Users\\[^\\]+/, "~").replace(/^\/(?:Users|home)\/[^/]+/, "~");
+    where.textContent = shortFolder(folder);
     where.title = folder;
     const acts = group.querySelector(".acts");
-    if (items.length > 1 && running < items.length) { const b = el("button", "link", "Start all"); b.onclick = () => projectBatch(items, "start"); acts.appendChild(b); }
-    if (items.length > 1 && running) { const b = el("button", "link", "Stop all"); b.onclick = () => projectBatch(items, "stop"); acts.appendChild(b); }
-    for (const p of items) group.appendChild(projectRow(p));
+    if (liveCount < items.length) { const b = el("button", "link", "Start all"); b.onclick = () => projectBatch(items, "start"); acts.appendChild(b); }
+    if (liveCount) { const b = el("button", "link", "Stop all"); b.onclick = () => projectBatch(items, "stop"); acts.appendChild(b); }
+    for (const p of items) group.appendChild(projectRow(p, false));
     host.appendChild(group);
   }
 }
 
-function projectRow(p) {
+function projectRow(p, showFolder = false) {
   const row = el("div", "row");
   row.innerHTML = `<span class="dot ${p.state}"></span><div class="txt"><div class="t"></div><div class="s"><span class="mono"></span><span class="sep">·</span><span class="file"></span></div></div><div class="acts"></div>`;
   row.querySelector(".dot").title = PROJECT_LABEL[p.state] || p.state;
   row.querySelector(".t").textContent = p.name;
   row.querySelector(".mono").textContent = `localhost:${p.port}`;
-  row.querySelector(".file").textContent = fileName(p.projectPath);
-  row.querySelector(".file").title = p.projectPath;
+  const fileEl = row.querySelector(".file");
+  fileEl.textContent = showFolder ? `${shortFolder(p.folderPath)}\\${fileName(p.projectPath)}` : fileName(p.projectPath);
+  fileEl.title = p.projectPath;
   if (p.detail && p.state !== "running") row.querySelector(".txt").appendChild(el("div", "s" + (p.state === "error" ? " err" : ""), p.detail));
   const acts = row.querySelector(".acts");
   const action = (label, cls, fn) => { const btn = el("button", `link${cls ? " " + cls : ""}`, label); btn.onclick = fn; acts.appendChild(btn); };
   action("Logs", "dim", () => openProjectLog(p));
-  if (p.state === "running" || p.state === "starting" || p.desiredRunning) {
-    action("Restart", "", () => projectAction(p, "restart"));
+  if (isLiveProject(p)) {
+    action("Restart", "dim", () => projectAction(p, "restart"));
     action("Stop", "", () => projectAction(p, "stop"));
   } else {
     action("Start", "", () => projectAction(p, "start"));
@@ -1733,23 +1834,59 @@ $("dl-close").onclick = () => $("device-log-dialog").close();
 $("dl-copy").onclick = async () => { try { await navigator.clipboard.writeText($("dl-lines").textContent); toast("Log copied"); } catch { toast("Copy failed", true); } };
 
 /* ---------- tools (grouped per machine) ---------- */
+let toolsFilterState = "all"; // all | disabled
+const collapsedToolGroups = new Set();
+
+function setToolsFilter(next) {
+  toolsFilterState = next;
+  $("tools-state").querySelectorAll("button[data-tfilter]").forEach((b) => b.classList.toggle("on", b.dataset.tfilter === next));
+  state.toolsKey = "";
+  renderToolsPage();
+}
+$("tools-state").onclick = (event) => {
+  const b = event.target.closest("button[data-tfilter]");
+  if (b) setToolsFilter(b.dataset.tfilter);
+};
+
 function renderToolsPage() {
   if (state.view !== "tools") return;
-  const filter = $("tool-filter").value.toLowerCase();
+  const filter = $("tool-filter").value.trim().toLowerCase();
   const machines = state.tools?.machines || [];
-  const key = JSON.stringify([machines, filter]);
+  const totalTools = machines.reduce((n, m) => n + m.tools.length, 0);
+  const totalDisabled = machines.reduce((n, m) => n + m.tools.filter((t) => !t.enabled).length, 0);
+
+  const segBtns = $("tools-state").querySelectorAll("button[data-tfilter]");
+  if (segBtns.length === 2) {
+    segBtns[0].textContent = `All (${totalTools})`;
+    segBtns[1].textContent = `Disabled (${totalDisabled})`;
+  }
+  const enableAllBtn = $("tools-all");
+  enableAllBtn.disabled = totalDisabled === 0;
+  enableAllBtn.textContent = totalDisabled ? `Enable ${totalDisabled} disabled` : "All tools enabled";
+
+  const key = JSON.stringify([machines, filter, toolsFilterState, [...collapsedToolGroups]]);
   if (key === state.toolsKey) return;
   state.toolsKey = key;
   const host = $("tool-groups");
   host.innerHTML = "";
   if (!machines.length) { host.innerHTML = `<div class="empty">No devices</div>`; return; }
+
+  const filterActive = Boolean(filter || toolsFilterState === "disabled");
   for (const m of machines) {
-    const rows = m.tools.filter((t) => t.name.toLowerCase().includes(filter));
-    if (filter && !rows.length) continue;
+    const rows = m.tools.filter((t) => {
+      if (toolsFilterState === "disabled" && t.enabled) return false;
+      if (!filter) return true;
+      const lower = t.name.toLowerCase();
+      return lower.includes(filter) || lower.replace(/_/g, " ").includes(filter);
+    });
+    if (filterActive && !rows.length) continue;
     const on = m.tools.filter((t) => t.enabled).length;
-    const group = el("div", "panel-box group");
+    const off = m.tools.length - on;
+    const isCollapsed = !filterActive && collapsedToolGroups.has(m.name);
+    const group = el("div", "panel-box group" + (isCollapsed ? " collapsed" : ""));
     group.innerHTML = `
-      <div class="g-head">
+      <div class="g-head collapsible" role="button" tabindex="0" aria-expanded="${!isCollapsed}">
+        <span class="chev">${icon("chevron", 14)}</span>
         <span class="dot ${m.state}"></span>
         <span class="t"></span>
         <span class="l"></span>
@@ -1760,13 +1897,22 @@ function renderToolsPage() {
         </div>
       </div>
       <div class="tool-grid"></div>`;
+    const head = group.querySelector(".g-head");
+    const toggleGroup = () => {
+      if (collapsedToolGroups.has(m.name)) collapsedToolGroups.delete(m.name);
+      else collapsedToolGroups.add(m.name);
+      state.toolsKey = "";
+      renderToolsPage();
+    };
+    head.onclick = (event) => { if (!event.target.closest("button")) toggleGroup(); };
+    head.onkeydown = (event) => { if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggleGroup(); } };
     group.querySelector(".t").textContent = m.name === "gateway" ? "Gateway" : m.name;
-    // The gateway's own tools need no long label.
-    group.querySelector(".l").textContent = m.name === "gateway" ? "built-in tools" : m.label && m.label !== m.name ? m.label : "";
+    const cleanLabel = m.label && m.label !== m.name ? m.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+    group.querySelector(".l").textContent = m.name === "gateway" ? "built-in tools" : cleanLabel;
     const count = group.querySelector(".tag");
-    count.textContent = `${on} of ${m.tools.length} enabled`;
-    count.className = `tag ${on === m.tools.length ? "good" : on ? "warn" : "dim"}`;
-    group.querySelector(".act-on").disabled = on === m.tools.length;
+    count.textContent = off ? `${on}/${m.tools.length} on · ${off} off` : `${m.tools.length} on`;
+    count.className = `tag ${off === 0 ? "good" : on ? "warn" : "dim"}`;
+    group.querySelector(".act-on").disabled = off === 0;
     group.querySelector(".act-off").disabled = on === 0;
     group.querySelector(".act-on").onclick = () => setMachineTools(m.name, true);
     group.querySelector(".act-off").onclick = () => {
@@ -1775,7 +1921,7 @@ function renderToolsPage() {
     const list = group.querySelector(".tool-grid");
     if (!rows.length) list.appendChild(el("div", "g-empty", "No tools"));
     for (const t of rows) {
-      const card = el("label", "tool-card");
+      const card = el("label", "tool-card" + (!t.enabled ? " is-off" : ""));
       card.title = `${t.name} on ${m.name}`;
       card.innerHTML = `<span class="name"></span><span class="switch"><input type="checkbox"><span class="track"></span></span>`;
       const nm = card.querySelector(".name");
@@ -1788,7 +1934,14 @@ function renderToolsPage() {
     }
     host.appendChild(group);
   }
-  if (!host.children.length) host.innerHTML = `<div class="empty">No matching tools</div>`;
+  if (!host.children.length) {
+    const empty = el("div", "empty-state");
+    empty.innerHTML = `<div class="es-ic">${icon("wrench", 20)}</div><div class="es-title">${toolsFilterState === "disabled" && !filter ? "All tools are enabled" : "No matching tools"}</div><div class="es-desc">${toolsFilterState === "disabled" && !filter ? "Every tool across the gateway and your devices is turned on." : "Try another search term or clear your filter."}</div>`;
+    const clearBtn = el("button", "small", "Show all tools");
+    clearBtn.onclick = () => { $("tool-filter").value = ""; setToolsFilter("all"); };
+    empty.appendChild(clearBtn);
+    host.appendChild(empty);
+  }
 }
 
 // Every tool on one device on or off at once.
@@ -1819,6 +1972,10 @@ async function saveTool(machine, tool, enabled) {
 }
 
 $("tools-all").onclick = async () => {
+  const machines = state.tools?.machines || [];
+  const off = machines.reduce((n, m) => n + m.tools.filter((t) => !t.enabled).length, 0);
+  if (!off) return;
+  if (!confirm(`Re-enable all ${off} disabled tool${off === 1 ? "" : "s"} across every device?`)) return;
   try {
     await api("/api/tools/enabled", "POST", { disabled: [] });
     await refreshTools();
@@ -1879,7 +2036,8 @@ const placeText = (entry) => {
 };
 const deviceText = (entry) => {
   if (!entry.machine) return entry.tool === "list_roblox_studios" ? "All devices" : "";
-  return entry.machineLabel && entry.machineLabel !== entry.machine ? `${entry.machineLabel} (${entry.machine})` : entry.machine;
+  const clean = entry.machineLabel ? entry.machineLabel.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+  return clean && clean !== entry.machine ? clean : entry.machine;
 };
 const expandedHistory = new Set();
 
@@ -1893,7 +2051,7 @@ function historyRows() {
     if (!reads && e.read) return false;
     if (errorsOnly && e.status !== "error") return false;
     if (!filter) return true;
-    return [e.tool, actionOf(e), e.intent, placeText(e), deviceText(e), e.targetStudioId]
+    return [e.tool, actionOf(e), e.intent, placeText(e), deviceText(e), e.machine, e.targetStudioId]
       .some((value) => value && String(value).toLowerCase().includes(filter));
   });
 }
@@ -1909,7 +2067,8 @@ function renderHistoryMachines() {
   for (const [name, label] of names) {
     const option = document.createElement("option");
     option.value = name;
-    option.textContent = label && label !== name ? `${label} (${name})` : name;
+    const clean = label ? label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+    option.textContent = clean && clean !== name ? `${clean} (${name})` : name;
     select.appendChild(option);
   }
   select.value = names.some(([name]) => name === current) ? current : "";
@@ -1919,6 +2078,11 @@ function renderHistory() {
   const count = $("nav-history-count");
   count.hidden = !state.history.running;
   count.textContent = state.history.running ? `${state.history.running} running` : "";
+  const runTag = $("history-running-tag");
+  if (runTag) {
+    runTag.hidden = !state.history.running;
+    runTag.textContent = state.history.running ? `${state.history.running} running` : "";
+  }
   renderStats();
   if (state.view !== "history") return;
   renderHistoryMachines();
@@ -1930,7 +2094,21 @@ function renderHistory() {
   const host = $("history-list");
   host.innerHTML = "";
   if (!rows.length) {
-    host.appendChild(el("div", "empty", state.history.entries.length ? "No matching calls" : "No calls"));
+    const filtered = state.history.entries.length > 0;
+    const empty = el("div", "empty-state");
+    empty.innerHTML = `<div class="es-ic">${icon("history", 20)}</div><div class="es-title">${filtered ? "No matching activity" : "No agent activity yet"}</div><div class="es-desc">${filtered ? "Adjust your search or filters to see other calls." : "Tool calls made by connected AI agents will appear here in real time."}</div>`;
+    if (filtered) {
+      const clearBtn = el("button", "small", "Clear filters");
+      clearBtn.onclick = () => {
+        $("history-machine").value = "";
+        $("history-filter").value = "";
+        $("history-errors").checked = false;
+        $("history-reads").checked = true;
+        renderHistory();
+      };
+      empty.appendChild(clearBtn);
+    }
+    host.appendChild(empty);
     return;
   }
   let day = null;
@@ -1939,7 +2117,11 @@ function renderHistory() {
       day = dayOf(e.startedAt);
       host.appendChild(el("div", "h-day", day));
     }
-    const row = el("div", `h-row ${e.status}${e.read ? " read" : ""}${expandedHistory.has(e.id) ? " open" : ""}`);
+    const isOpen = expandedHistory.has(e.id);
+    const row = el("div", `h-row ${e.status}${e.read ? " read" : ""}${isOpen ? " open" : ""}`);
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.setAttribute("aria-expanded", String(isOpen));
     row.innerHTML = `
       <div class="h-time"></div>
       <div class="h-main">
@@ -1947,7 +2129,7 @@ function renderHistory() {
         <div class="h-intent"></div>
         <div class="h-where"></div>
       </div>
-      <div class="h-side"><div class="st"></div><div class="dur"></div></div>
+      <div class="h-side"><div><div class="st"></div><div class="dur"></div></div><span class="chev">${icon("chevron", 14)}</span></div>
       <div class="h-detail"></div>`;
     row.querySelector(".h-time").textContent = new Date(e.startedAt).toLocaleTimeString([], { hour12: false });
     row.querySelector(".h-action").textContent = actionOf(e);
@@ -1956,19 +2138,18 @@ function renderHistory() {
     intent.textContent = e.intent || (e.read ? "Read only" : "No reason given");
     intent.classList.toggle("none", !e.intent);
     const where = row.querySelector(".h-where");
-    const fact = (iconName, text, cls = "") => {
+    const fact = (iconName, text, title = "") => {
       if (!text) return;
       const span = document.createElement("span");
-      if (cls) span.className = cls;
+      if (title) span.title = title;
       span.innerHTML = iconName ? icon(iconName, 12) : "";
-      const value = document.createElement(cls ? "span" : "b");
+      const value = document.createElement("b");
       value.textContent = text;
       span.appendChild(value);
       where.appendChild(span);
     };
-    fact("monitor", deviceText(e));
-    fact("gamepad", placeText(e));
-    fact("", e.targetStudioId, "id");
+    fact("monitor", deviceText(e), e.machine || "");
+    fact("gamepad", placeText(e), e.targetStudioId || "");
     row.querySelector(".st").textContent = e.status === "running" ? "Running" : e.status === "error" ? "Failed" : "Done";
     row.querySelector(".dur").textContent = e.status === "running" ? "" : fmtDuration(e.durationMs);
     const detail = row.querySelector(".h-detail");
@@ -1976,6 +2157,7 @@ function renderHistory() {
       const pre = el("pre", cls, text);
       detail.append(el("div", "k", title), pre);
     };
+    if (e.targetStudioId) section("Studio ID", e.targetStudioId);
     // Multi-line arguments (a Luau script, a script edit) read better as text.
     const args = { ...(e.args || {}) };
     const blocks = Object.entries(args).filter(([, value]) => typeof value === "string" && value.includes("\n"));
@@ -1985,11 +2167,16 @@ function renderHistory() {
     if (e.error) section("Error", e.error, "err");
     else if (e.preview) section("Result", e.preview);
     section("Timing", `Started ${new Date(e.startedAt).toLocaleString()}\n${e.finishedAt ? `Finished ${new Date(e.finishedAt).toLocaleString()} (${fmtDuration(e.durationMs)})` : "Still running"}`);
-    row.onclick = (event) => {
-      // Text in the details stays selectable.
-      if (event.target.closest(".h-detail")) return;
+    const toggle = () => {
       if (expandedHistory.has(e.id)) expandedHistory.delete(e.id); else expandedHistory.add(e.id);
       renderHistory();
+    };
+    row.onclick = (event) => {
+      if (event.target.closest(".h-detail")) return;
+      toggle();
+    };
+    row.onkeydown = (event) => {
+      if (event.target === row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggle(); }
     };
     host.appendChild(row);
   }
@@ -2014,8 +2201,12 @@ async function refreshHistory() {
 
 /* ---------- logs ---------- */
 const isErrEntry = (a) => a.ok === false || (a.type === "backend" && String(a.message || "").startsWith("down"));
-// The gateway's activity, newest last: every device, or one (state.logMachine),
-// optionally only errors or lines matching the search.
+const shortStudioId = (id) => {
+  const s = String(id || "");
+  return s.length > 22 ? `${s.slice(0, s.indexOf(":") + 9)}…${s.slice(-4)}` : s;
+};
+const LOG_TYPE_LABEL = { "tool-start": "start", tool: "tool", stderr: "stderr", backend: "device" };
+
 function renderLogs() {
   const errors = state.activity.filter((a) => isErrEntry(a) && Date.parse(a.timestamp || 0) > (state.logClearedAt || 0)).length;
   $("nav-logs-count").hidden = !errors;
@@ -2037,36 +2228,63 @@ function renderLogs() {
     }));
   }
   const text = (a) => [a.tool, a.message, a.error, a.targetStudioId, a.backend].filter(Boolean).join(" ").toLowerCase();
-  // A line's device: its backend, else the prefix of the Studio it names.
   const machineOf = (a) => a.backend || (a.targetStudioId ? String(a.targetStudioId).split(":")[0] : null);
   const rows = state.activity
     .filter((a) => Date.parse(a.timestamp || 0) > (state.logClearedAt || 0))
     .filter((a) => !machine || machineOf(a) === machine)
     .filter((a) => !errsOnly || isErrEntry(a))
     .filter((a) => !query || text(a).includes(query));
+  const hint = $("logs-count-hint");
+  if (hint) hint.textContent = `${rows.length} line${rows.length === 1 ? "" : "s"}${errors ? ` · ${errors} error${errors === 1 ? "" : "s"}` : ""}`;
   const key = JSON.stringify([rows.length, rows[rows.length - 1]?.timestamp, machine, errsOnly, query]);
   if (key === state.logKey) return;
   state.logKey = key;
   const view = $("log-view");
-  const page = $("logs-page");
-  const stick = page.scrollTop + page.clientHeight >= page.scrollHeight - 30;
+  const stick = view.scrollTop + view.clientHeight >= view.scrollHeight - 40;
   view.innerHTML = "";
-  if (!rows.length) { view.innerHTML = `<div class="empty">${errsOnly ? "No errors" : query ? "No matching lines" : "No activity"}</div>`; return; }
+  if (!rows.length) {
+    const empty = el("div", "empty");
+    empty.style.padding = "24px 12px";
+    empty.textContent = errsOnly ? "No errors recorded." : query ? "No matching log lines." : "No log entries yet.";
+    if (errsOnly || query || machine) {
+      const btn = el("button", "small", "Clear filters");
+      btn.style.marginLeft = "12px";
+      btn.onclick = () => { state.logMachine = ""; $("logs-filter").value = ""; $("logs-errors").checked = false; state.logKey = ""; renderLogs(); };
+      empty.appendChild(btn);
+    }
+    view.appendChild(empty);
+    return;
+  }
   for (const a of rows) {
-    const line = el("span", "row" + (isErrEntry(a) ? " is-err" : ""));
+    const line = el("div", "row" + (isErrEntry(a) ? " is-err" : ""));
     const time = a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour12: false }) : "";
-    const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool") : a.type === "stderr" ? "stderr" : "backend";
+    const cls = a.type === "tool" ? (a.ok === false ? "err" : "tool")
+      : a.type === "tool-start" ? "start"
+      : a.type === "stderr" ? "stderr" : "backend";
+    const label = a.ok === false ? "error" : (LOG_TYPE_LABEL[a.type] || a.type || "log");
     const main = a.tool || a.message || a.error || "";
-    const extra = [a.backend && !machine && !a.targetStudioId ? `[${a.backend}]` : "", a.targetStudioId || "", a.durationMs != null ? `${a.durationMs}ms` : "", a.ok === false && a.error ? `- ${a.error}` : ""].filter(Boolean).join(" ");
-    line.innerHTML = `<span class="t"></span>  <span class="tag ${cls}"></span> <span class="m"></span> <span class="dur"></span>`;
+    const extra = [
+      a.backend && !machine && !a.targetStudioId ? `[${a.backend}]` : "",
+      a.targetStudioId ? shortStudioId(a.targetStudioId) : "",
+      a.durationMs != null ? `${a.durationMs}ms` : "",
+      a.ok === false && a.error ? `— ${a.error}` : "",
+    ].filter(Boolean).join("  ");
+    line.innerHTML = `<span class="t"></span><span class="tag ${cls}"></span><span class="m"></span><span class="dur"></span>`;
     line.querySelector(".t").textContent = time;
-    line.querySelector(".tag").textContent = (a.type || "log").padEnd(7);
+    line.querySelector(".tag").textContent = label;
     line.querySelector(".m").textContent = main;
-    line.querySelector(".dur").textContent = extra;
+    const dur = line.querySelector(".dur");
+    dur.textContent = extra;
+    if (a.targetStudioId) dur.title = a.targetStudioId;
     view.appendChild(line);
   }
-  if (stick) page.scrollTop = page.scrollHeight;
+  if (stick) view.scrollTop = view.scrollHeight;
 }
+$("logs-copy").onclick = (e) => {
+  const lines = [...$("log-view").querySelectorAll(".row")].map((r) => [...r.children].map((c) => c.textContent).filter(Boolean).join("  ")).join("\n");
+  if (!lines) { toast("Nothing to copy"); return; }
+  copyText(lines, "Logs", e.currentTarget);
+};
 // A device's Logs button (or recent errors pill): the Logs page, filtered to it.
 function openMachineLog(name, errorsOnly = false) {
   state.logMachine = name;
