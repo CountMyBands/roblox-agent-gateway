@@ -27,6 +27,7 @@ import { createCallHistory } from "./lib/call-history.js";
 import { createRojoProjects } from "./lib/rojo-projects.js";
 import { createRojoTools } from "./lib/rojo-tools.js";
 import { createTestCopies, testCopyLimit } from "./lib/test-copies.js";
+import { createSignInWatch } from "./lib/studio-signin.js";
 import { createScriptedPlaytests, logLuau } from "./lib/scripted-playtests.js";
 import { LUAU_EDIT_STATE, createStudioCloser, undoStep } from "./lib/studio-closer.js";
 import { createRelayForward } from "./lib/relay-forward.js";
@@ -782,6 +783,17 @@ class Gateway {
     // Agents sharing a Studio queue for its one playtest. config.json's
     // optional "playtest" block overrides the timings (see DEFAULT_PLAYTEST_CONFIG).
     this.playtests = createPlaytestQueue({ studio: this, log: (entry) => this.log(entry), config: this.config.playtest || {} });
+    // Whether Studio is signed in on each machine, from Studio's own logs
+    // (lib/studio-signin.js). A signed-out machine raises the app's "Sign in
+    // needed" alert, and open_place / open_test_copy refuse to launch there.
+    // config.json's optional "signIn" block overrides the timings.
+    this.signIn = createSignInWatch({
+      hostFor: (machine) => this.machineHostFor(machine),
+      machines: () => this.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name),
+      log: (entry) => this.log(entry),
+      onChange: (change) => { events.emit("sign-in", { machine: change.machine, label: this.backends.has(change.machine) ? this.label(this.backends.get(change.machine)) : change.machine, state: change.state.state, previous: change.previous?.state || null }); events.emit("changed"); },
+      config: this.config.signIn || {},
+    });
     // Agents open places themselves through open_place, which never opens
     // the same place twice. config.json's optional "openPlace" block overrides
     // the timings and the cooldown (see DEFAULT_OPEN_PLACE_CONFIG).
@@ -792,6 +804,7 @@ class Gateway {
       log: (entry) => this.log(entry),
       config: this.config.openPlace || {},
       onConnected: (fullId) => { void this.captureUndoBaseline(fullId); },
+      signIn: this.signIn,
     });
     // Playtest video is Studio's own video_capture tool, forwarded like any
     // other; this copies each recording's files from the Studio's machine to
@@ -1677,7 +1690,8 @@ class Gateway {
   // Just which Studios are open, for the test-copy sweep: no place reads and no
   // process lists, which listStudios starts for every stale window. A machine
   // that cannot be listed is left out, so nothing on it looks closed.
-  async listStudioIds() {
+  // listedMachines (a Set), when given, gets the machines whose list came back.
+  async listStudioIds({ listedMachines = null } = {}) {
     const studios = [];
     await Promise.all(this.enabledBackends().map(async (rt) => {
       const machine = rt.config.name;
@@ -1685,6 +1699,7 @@ class Gateway {
         const result = await this.callOnBackend(rt, "list_roblox_studios", {}, STUDIO_TIMEOUT);
         const parsed = result.isError ? null : this.parseStudios(result);
         if (!parsed) return;
+        listedMachines?.add(machine);
         this.noteListed(machine, parsed);
         for (const s of parsed) studios.push({ target_studio_id: `${machine}:${s.id}`, machine });
       } catch {}
@@ -2605,6 +2620,8 @@ Rules:
       playtests: this.playtests.summary(),
       ...(this.scriptedPlaytests ? { runPlaytest: this.scriptedPlaytests.summary() } : {}),
       launches: this.launcher.summary(),
+      // Per machine: signed_in / signed_out (with what to do) / unknown.
+      signIn: this.signIn.summary(),
       recordings: this.videoCapture.summary(),
       rojo: this.rojo ? this.rojo.summary() : null,
       devices: this.devices ? { ...this.devices.summary(), devices: this.devices.list() } : null,
@@ -2630,6 +2647,7 @@ Rules:
         restarts: rt.restarts || 0,
         unresponsiveStudios: this.health.summary().filter((entry) => entry.targetStudioId.startsWith(`${rt.config.name}:`)).length,
         relay: this.relaySummary(rt.config.name),
+        signIn: this.signIn.summary()[rt.config.name]?.state || "unknown",
         command: rt.config.command, args: rt.config.args || [], env: rt.config.env || {},
       })),
     };
@@ -2716,6 +2734,7 @@ gateway.testCopies = createTestCopies({
   isConnected: (machine) => gateway.backends.get(machine)?.state === "connected",
   hostFor: (machine) => gateway.machineHostFor(machine),
   limitFor: (machine) => testCopyLimit(gateway.backends.get(machine)?.config.maxTestCopies),
+  signInProblem: (machine) => gateway.signIn.problemNow(machine),
   launcher: gateway.launcher,
   log: (entry) => gateway.log(entry),
   config: gateway.config.testCopies || {},
@@ -2742,26 +2761,42 @@ gateway.scriptedPlaytests = createScriptedPlaytests({
   log: (entry) => gateway.log(entry),
   config: gateway.config.scriptedPlaytests || {},
 });
-// Every minute, close copies their agents left open; every fifth, also copy
-// windows that never connected as a Studio (one process list per machine).
-// Stops with the gateway: asking stopped backends would start them again.
+// Every minute, close copies their agents left open or that stopped
+// answering; every second minute, also copy windows no listed Studio
+// accounts for (one process list per machine): ones that never connected,
+// or were left behind by a gateway that restarted. The first sweep runs soon
+// after startup. Only test copies, never a window the user opened, and never
+// one with a playtest held or a call running. Stops with the gateway: asking
+// stopped backends would start them again.
 let testCopySweep;
+let testCopyFirstSweep;
 {
   let tick = 0;
   let sweeping = false;
-  const timer = testCopySweep = setInterval(async () => {
+  const sweep = async () => {
     if (sweeping || draining) return;
     sweeping = true;
     try {
-      const machines = tick++ % 5 === 0 ? gateway.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name) : [];
-      await gateway.testCopies.closeIdle(await gateway.listStudioIds(), { machines });
+      const machines = tick++ % 2 === 0 ? gateway.enabledBackends().filter((rt) => rt.state === "connected").map((rt) => rt.config.name) : [];
+      const listedMachines = new Set();
+      const studios = await gateway.listStudioIds({ listedMachines });
+      const holders = gateway.playtests.summary();
+      await gateway.testCopies.closeIdle(studios, {
+        machines,
+        listedMachines,
+        unresponsive: gateway.health.summary(),
+        isActive: (fullId) => Boolean(holders[fullId]?.holder) || gateway.busy(fullId) > 0,
+      });
     } catch (e) {
       gateway.log({ type: "test-copy", message: `closing unused test copies failed: ${errorText(e)}` });
     } finally {
       sweeping = false;
     }
-  }, 60_000);
+  };
+  const timer = testCopySweep = setInterval(sweep, 60_000);
   timer.unref?.();
+  testCopyFirstSweep = setTimeout(sweep, 30_000);
+  testCopyFirstSweep.unref?.();
 }
 
 // Devices: the RAG client on this PC and the app on every other machine (see
@@ -2769,6 +2804,11 @@ let testCopySweep;
 // Throwaway gateways (tests) get a random device port, no
 // Tailscale and no clients of their own unless asked.
 const TEST_GATEWAY = process.env.STUDIO_GATEWAY_SKIP_IMPORT === "1";
+// Throwaway gateways (tests) only check sign-in when asked: their machines
+// are mocks, and the hub's real Studio logs are not theirs to read.
+if (!TEST_GATEWAY || gateway.config.signIn?.enabled === true) {
+  if (gateway.config.signIn?.enabled !== false) gateway.signIn.start();
+}
 const DEVICE_PORT = process.env.STUDIO_GATEWAY_DEVICE_PORT != null
   ? Number(process.env.STUDIO_GATEWAY_DEVICE_PORT)
   : TEST_GATEWAY ? 0 : Number(gateway.config.devices?.port) || 4760;
@@ -2970,6 +3010,8 @@ app.get("/api/activity", (req, res) => {
 // Just what the tray icon shows, polled every few seconds.
 app.get("/api/tray", (_req, res) => res.json({
   backends: [...gateway.backends.values()].map((rt) => ({ name: rt.config.name, state: rt.state, enabled: rt.config.enabled !== false })),
+  // Machines whose Studio is signed out: the app's "Sign in needed" alert.
+  signIn: gateway.signIn.signedOut(),
   assets: gateway.assets ? { pending: gateway.assets.pendingCount(), needsYou: gateway.assets.needsYouCount() } : null,
 }));
 app.get("/api/tools", (_req, res) => {
@@ -3148,6 +3190,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function drain(drainMs) {
   draining = true;
   clearInterval(testCopySweep);
+  clearTimeout(testCopyFirstSweep);
   httpServer.close();
   gateway.assets.drain();
   gateway.playtests.drain();
@@ -3173,6 +3216,7 @@ export function shutdown(exitProcess = !EMBEDDED, { drainMs = DRAIN_MS, unpublis
     gateway.assets.shutdown();
     gateway.playtests.shutdown();
     gateway.launcher.shutdown();
+    gateway.signIn.shutdown();
     gateway.videoCapture.shutdown();
     gateway.health.shutdown();
     clearTimeout(rojoManagerRetry);

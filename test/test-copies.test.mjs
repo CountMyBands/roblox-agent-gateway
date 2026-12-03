@@ -355,13 +355,13 @@ test("copies left unused, and copy windows that never connected, are closed", as
   assert.deepEqual(await copies.closeIdle(studios, { machines: ["agent"], now: t0 }), [], "first sight starts the clock");
   copies.touch("agent:used", t0 + 5 * min);
   copies.touch("agent:user", t0 + 5 * min);
-  assert.deepEqual(await copies.closeIdle(studios, { machines: ["agent"], now: t0 + 14 * min }), []);
+  assert.deepEqual((await copies.closeIdle(studios, { machines: ["agent"], now: t0 + 14 * min })).map((c) => c.pid), [3], "the stray window goes after strayCloseMinutes");
   const later = t0 + 16 * min;
   const closed = await copies.closeIdle(studios, { machines: ["agent"], now: later });
-  assert.deepEqual(stopped, [{ pid: 2, file: idle }, { pid: 3, file: stray }], "the unused copy and the stray window go, with their files; the used copy and the user's Studio stay");
-  assert.equal(closed.length, 2);
+  assert.deepEqual(stopped, [{ pid: 3, file: stray }, { pid: 2, file: idle }], "the stray window and the unused copy go, with their files; the used copy and the user's Studio stay");
+  assert.equal(closed.length, 1);
 
-  const off = createTestCopies({ dataRoot: os.tmpdir(), rojo: {}, credentials: () => ({}), hubMachine: () => "win", hostFor: () => assert.fail("never asked"), launcher: { openedAs: () => null }, config: { idleCloseMinutes: 0 } });
+  const off = createTestCopies({ dataRoot: os.tmpdir(), rojo: {}, credentials: () => ({}), hubMachine: () => "win", hostFor: () => assert.fail("never asked"), launcher: { openedAs: () => null }, config: { idleCloseMinutes: 0, strayCloseMinutes: 0, unresponsiveCloseMinutes: 0 } });
   assert.deepEqual(await off.closeIdle(studios, { machines: ["agent"], now: later }), [], "0 turns it off");
 });
 

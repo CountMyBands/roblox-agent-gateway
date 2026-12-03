@@ -153,14 +153,21 @@ A test copy is a sandbox. Nothing done in it reaches the real place or the repo;
 **Test copy windows:**
 - `list_roblox_studios` marks test copies `testCopy: true`. A copy belongs to its agent even on a machine with `autoPick: false`, so an agent can playtest its copy on the hub.
 - Agents close their copy with `close_studio` (target_studio_id) as soon as they are done. Stopping play in a copy reminds them. For a test copy it ends the process that has the copy open (on a Mac, Studio ignores a plain `kill`, so it gets SIGKILL after a few seconds) and deletes the copy's file, with no further checks: nothing in a copy is worth keeping. `close_studio` replaced `close_test_copy`; the old name is still accepted, unlisted, and still closes only test copies.
-- Copies an agent leaves open are closed for it: any copy no agent tool has touched for 10 minutes, and any copy window that never connected as a Studio for that long (`idleCloseMinutes` in the `"testCopies"` block; 0 turns this off).
+- Copies an agent leaves open are closed for it: any copy no agent tool has touched for 10 minutes (`idleCloseMinutes`), any copy quarantined as unresponsive for 5 minutes (`unresponsiveCloseMinutes`), and any copy window no listed Studio accounts for, seen unlisted for 2 minutes and running for at least 4 (`strayCloseMinutes`, `orphanMinAgeMinutes`): one that never connected, or one a restarted gateway left behind. The sweep runs every minute (window lists every second minute) and 30 s after the gateway starts. It only ever closes test copies (files in a machine's places folder, `~/.rag/places` on a Mac), never a window the user opened, never one with a playtest held or a call running, and never on a machine whose Studio list just failed. 0 turns each one off.
+- A test copy that never connects is closed as soon as `open_place` gives up on it, instead of being left open: the answer is `failed` with `closed: true`. Any other window is left for the user (`open_without_mcp`).
 - There is no limit on test copies by default. To limit how many can be open at once on a machine, set **Test copies open at once** for that device in Settings > Devices. This is `"maxTestCopies"` on its backend in `config.json`, and it applies without restarting anything.
 
 **Downloading needs permission.** The active account (Settings > Accounts) needs one of:
 - an Open Cloud key with the Legacy Assets **manage** permission (`legacy-asset:manage`), ticked for **Place downloads**, or a key with nothing ticked;
 - a `.ROBLOSECURITY` cookie.
 
-Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add lune-org/lune`). The optional `"testCopies"` block in `config.json` overrides `keep`, `reuseSnapshotSeconds`, `idleCloseMinutes`, `buildTimeoutMs` and `downloadTimeoutMs`.
+Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add lune-org/lune`). The optional `"testCopies"` block in `config.json` overrides `keep`, `reuseSnapshotSeconds`, `idleCloseMinutes`, `strayCloseMinutes`, `orphanMinAgeMinutes`, `unresponsiveCloseMinutes`, `buildTimeoutMs` and `downloadTimeoutMs`.
+
+**Sign in needed.** A signed-out Studio opens on its login dialog and never loads the MCP plugin, so a window launched there never connects. On 2026-12-03 the Mac's session ended at 04:06 UTC and agents opened eleven test copies in 20 minutes, each waiting out the 3-minute connect timeout on the login dialog. The gateway now reads each machine's sign-in state from Studio's own logs (`~/Library/Logs/Roblox` on a Mac, `%LOCALAPPDATA%\Roblox\logs` on Windows): every start logs `login [end][success]` or `show login dialog [start]`, and the newest of those across the newest Studio logs is the machine's state (`lib/studio-signin.js`). It checks every connected machine at startup and every 10 minutes, a signed-out one every 30 s, and a launch that has not connected after 8 s. While a machine is signed out:
+- `open_test_copy` and `open_place` refuse to launch there, with `signed_out: true` and "Studio on <machine> is signed out: sign in".
+- A launch that opens on the login dialog fails within seconds with that message, and a test copy's window is closed.
+- `gateway_status` shows it under `signIn` and on the machine (`signIn: "signed_out"`); the app shows a **Sign in needed** alert in the dashboard, the tray and taskbar badge (more urgent than upload approvals), and a desktop notification.
+The alert clears by itself once Studio there has signed in. The optional `"signIn"` block overrides `checkEveryMs`, `signedOutCheckEveryMs`, `reuseMs` and `startupDelayMs`, and `"enabled": false` turns the checks off.
 
 ## Devices
 

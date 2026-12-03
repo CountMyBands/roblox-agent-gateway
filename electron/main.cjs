@@ -86,6 +86,7 @@ let windowOrigin = null;
 let doorway = null; // ports and options; doorway.active once it fronts the gateway
 let approvalsWaiting = 0; // asset requests waiting on the user's decision
 let badge = null; // the app icon's current badge (pickBadge)
+let signedOut = []; // machines whose Studio is signed out: [{ machine, label, since, fix }]
 let windowAllowed = false; // set once startup knows the dashboard's address
 const dashboardUrl = () => `${windowOrigin}/`;
 
@@ -382,8 +383,9 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 // nothing. Each badge has art in electron/assets: badge-<kind>.png for the
 // taskbar overlay and status-<state>-<kind>.png for the tray
 // (scripts/generate-icons.mjs draws both).
-function pickBadge({ approvals = 0 } = {}) {
+function pickBadge({ approvals = 0, signIn = [] } = {}) {
   const candidates = [
+    signIn.length > 0 && { kind: "signin", count: null, text: `Sign in needed: Studio on ${signIn.map((m) => m.machine).join(", ")} is signed out` },
     approvals > 0 && { kind: "approval", count: approvals, text: `${plural(approvals, "upload")} waiting for your approval` },
   ];
   return candidates.find(Boolean) || null;
@@ -391,6 +393,35 @@ function pickBadge({ approvals = 0 } = {}) {
 
 // A hub from before needsYou counts every pending request.
 const approvalsFrom = (status) => status?.assets?.needsYou ?? status?.assets?.pending ?? 0;
+
+// Signed-out machines: /api/tray lists them; /api/status has a per-machine map.
+function signInFrom(status) {
+  const signIn = status?.signIn;
+  if (Array.isArray(signIn)) return signIn;
+  if (!signIn || typeof signIn !== "object") return [];
+  return Object.entries(signIn).filter(([, s]) => s?.state === "signed_out").map(([machine, s]) => ({ machine, label: machine, since: s.since, fix: s.fix }));
+}
+
+// A machine that has just signed out: a desktop notification, and the
+// taskbar button flashing until the window is looked at. The badge and the
+// dashboard's alert stay until Studio there has signed in again.
+function announceSignIn(machine) {
+  if (Notification.isSupported()) {
+    const notification = new Notification({
+      title: "Sign in needed",
+      body: `Studio on ${machine.machine}${machine.label && machine.label !== machine.machine ? ` (${machine.label})` : ""} is signed out. ${machine.fix || "Open Roblox Studio there and sign in."}`,
+      urgency: "critical",
+      icon: assetPath("icon.png"),
+    });
+    notification.on("click", showWindow);
+    notification.show();
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+}
+
+const signInMenuItems = () => signedOut.length
+  ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.machine} is signed out`, click: showWindow })), { type: "separator" }]
+  : [];
 
 function showBadge(next) {
   badge = next;
@@ -427,6 +458,7 @@ function buildTrayMenu() {
   if (!tray) return;
   if (device) {
     tray.setContextMenu(Menu.buildFromTemplate([
+      ...signInMenuItems(),
       { label: approvalsWaiting ? `${plural(approvalsWaiting, "asset request")} waiting for you` : "No asset requests waiting for you", enabled: false },
       { label: deviceLine(), enabled: false },
       { type: "separator" },
@@ -440,6 +472,7 @@ function buildTrayMenu() {
     return;
   }
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...signInMenuItems(),
     { label: approvalsWaiting ? `${plural(approvalsWaiting, "asset request")} waiting for you` : "No asset requests waiting for you", enabled: false },
     { type: "separator" },
     { label: "Open Roblox Agent Gateway", click: showWindow },
@@ -551,7 +584,11 @@ async function refreshTray() {
         : "critical";
   const previous = approvalsWaiting;
   approvalsWaiting = approvalsFrom(status);
-  showBadge(pickBadge({ approvals: approvalsWaiting }));
+  const wasSignedOut = signedOut;
+  signedOut = signInFrom(status);
+  for (const machine of signedOut) if (!wasSignedOut.some((m) => m.machine === machine.machine)) announceSignIn(machine);
+  const signInChanged = signedOut.map((m) => m.machine).join() !== wasSignedOut.map((m) => m.machine).join();
+  showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut }));
   tray.setImage(trayIcon(state, badge?.kind));
   const summary = status.backends.map((backend) => `${backend.name}: ${backend.state}`).join(", ");
   // The badge leads the tooltip: it is why the user is looking.
@@ -560,7 +597,7 @@ async function refreshTray() {
   if (device && approvalsWaiting > previous) {
     announce({ title: `${plural(approvalsWaiting, "asset request")} waiting`, target: "Review it in Roblox Agent Gateway" });
   }
-  if (previous !== approvalsWaiting) buildTrayMenu();
+  if (previous !== approvalsWaiting || signInChanged) buildTrayMenu();
 }
 
 function createTray() {

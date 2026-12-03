@@ -191,6 +191,10 @@
   .alert .msg { color: var(--ink-2); overflow-wrap: anywhere; }
   .alert .msg b { color: var(--ink); }
   .alert button { margin-left: auto; flex: none; }
+  .alert.signin { align-items: flex-start; }
+  .alert.signin .icon { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--critical); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .alert.signin .msg { display: flex; flex-direction: column; gap: 2px; }
+  .alert.signin .title { color: var(--ink); font-weight: 600; font-size: 14.5px; }
 
   main { flex: 1; min-height: 0; overflow-y: auto; padding: 30px 40px 40px; }
   .wrap { max-width: 980px; margin: 0 auto; }
@@ -813,6 +817,13 @@ function renderAlerts() {
   if (!state.status) {
     alerts.push({ kind: "err", html: `<b>Gateway unreachable</b>` });
   } else {
+    // Studio signed out on a machine: first, since nothing opens there until
+    // someone signs in. The gateway clears it once Studio has signed in.
+    for (const [machine, s] of Object.entries(state.status.signIn || {})) {
+      if (s.state !== "signed_out") continue;
+      const b = state.status.backends.find((x) => x.name === machine);
+      alerts.push({ kind: "signin", machine, label: b?.label || machine, since: s.since, fix: s.fix });
+    }
     for (const b of state.status.backends) {
       if (!b.enabled) continue;
       if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down: ${b.lastError || "no error recorded"}` });
@@ -825,6 +836,18 @@ function renderAlerts() {
   const host = $("alerts");
   host.innerHTML = "";
   for (const a of alerts) {
+    if (a.kind === "signin") {
+      const box = el("div", "alert signin");
+      box.setAttribute("role", "alert");
+      box.appendChild(el("span", "icon", "!"));
+      const msg = el("span", "msg");
+      msg.appendChild(el("span", "title", `Sign in needed: Studio on ${a.machine} (${a.label}) is signed out`));
+      const when = a.since ? new Date(a.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
+      msg.appendChild(el("span", null, `${a.fix || `Open Roblox Studio on ${a.label} and sign in.`}${when ? ` Signed out since ${when}.` : ""} Until then, agents cannot open test copies or places there.`));
+      box.appendChild(msg);
+      host.appendChild(box);
+      continue;
+    }
     const box = el("div", "alert" + (a.kind === "warn" ? " warn" : ""));
     box.innerHTML = `<span class="msg">${a.html}</span>`;
     if (a.backend && a.kind === "err") {

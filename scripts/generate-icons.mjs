@@ -66,6 +66,8 @@ await sharp(Buffer.from(gatewaySvg(COLORS.good)), { density: 288 }).resize(1024,
 const BADGES = {
   // An upload waiting for approval: a bold up arrow.
   approval: `<path fill="#fff" d="M16 5.5 L26 16 H19.75 V25.5 H12.25 V16 H6 Z"/>`,
+  // Studio signed out on a machine: a bold exclamation mark.
+  signin: `<rect fill="#fff" x="12.5" y="5" width="7" height="13.5" rx="2"/><circle fill="#fff" cx="16" cy="23.75" r="3.6"/>`,
 };
 const badgeSvg = (symbol, size) => Buffer.from(`
   <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32">
