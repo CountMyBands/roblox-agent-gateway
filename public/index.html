@@ -24,9 +24,9 @@
     --line-2:    #35373b;
     --hair:      rgba(255,255,255,0.06);
     --ink:       #f1f1f2;
-    --ink-2:     #c9c9cb;
-    --muted:     #8b8c90;
-    --faint:     #6b6c70;
+    --ink-2:     #cecfd3;
+    --muted:     #9a9ba2;
+    --faint:     #82848c;
     --nav-on:    #223355;
     --nav-on-ic: #8fb0ff;
     --accent:    #5b8def;
@@ -87,6 +87,12 @@
   button.link.primary, button.link.white { background: var(--ink); color: #26282d; border-color: transparent; }
   button.link .ic { margin-left: -2px; }
   button.icon { width: 30px; height: 30px; padding: 0; }
+  button.ghost.danger { color: var(--muted); }
+  button.ghost.danger:hover { background: color-mix(in srgb, var(--critical) 16%, transparent); color: var(--critical); border-color: color-mix(in srgb, var(--critical) 40%, transparent); }
+  button:focus-visible, .nav-item:focus-visible, .foot-item:focus-visible, .stat.clickable:focus-visible, .h-row:focus-visible, .row.click:focus-visible, .account-switch:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 
   /* ---------- sidebar (Nightbot) ---------- */
   aside.side {
@@ -120,19 +126,22 @@
   }
   .nav-item.active .count { background: rgba(255,255,255,0.10); }
   .nav-item .count.hot { background: #c2410c; color: #fff; }
-  .side-foot { margin-top: auto; padding-top: 14px; display: flex; flex-direction: column; gap: 8px; }
-  /* The sidebar foot, as in T3 Code: Settings on the left, round Updates and
-     MCP buttons on the right. */
-  .foot-row { display: flex; align-items: center; gap: 4px; }
-  .foot-icon, .foot-round { width: 32px; height: 32px; padding: 0; border: none; background: transparent; color: var(--muted); position: relative; }
-  .foot-icon { border-radius: 6px; }
-  .foot-round { border-radius: 999px; }
-  .foot-icon:hover, .foot-round:hover { background: var(--raised); color: var(--ink); }
-  .foot-icon.active { background: var(--nav-on); color: var(--nav-on-ic); }
-  .foot-round.attn, .foot-round.open { background: var(--raised); color: var(--ink); }
-  .foot-round .pip { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px var(--side); }
-  .foot-round .pip.hot { background: var(--critical); }
-  .foot-round .pip.good { background: var(--good); }
+  .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  .foot-item {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    height: 34px; padding: 0 10px 0 12px;
+    border: none; border-radius: 6px; background: transparent;
+    color: var(--ink-2); font-size: 13.5px; font-weight: 500;
+    justify-content: flex-start; cursor: pointer; position: relative;
+  }
+  .foot-item:hover { background: var(--raised); color: var(--ink); }
+  .foot-item.active, .foot-item.open { background: var(--nav-on); color: #dfe4ee; }
+  .foot-item .ic { color: var(--muted); flex: none; }
+  .foot-item.active .ic, .foot-item.open .ic { color: var(--nav-on-ic); }
+  .foot-item .meta { margin-left: auto; font-size: 11.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 6px; }
+  .foot-item .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex: none; }
+  .foot-item .pip.hot { background: var(--critical); }
+  .foot-item .pip.good { background: var(--good); }
   /* Settings opens as a window over the current page. */
   .settings-overlay { position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.6); display: grid; place-items: center; padding: 28px; }
   .settings-window {
@@ -141,9 +150,9 @@
     box-shadow: 0 30px 90px rgba(0,0,0,.6); overflow: hidden;
   }
   .settings-window > main { padding: 0 32px 32px; }
-  /* The Updates popover, above the footer. */
+  /* The Updates popover, above the sidebar footer. */
   .pop {
-    position: fixed; left: 12px; bottom: 56px; width: 340px; z-index: 40;
+    position: fixed; left: 12px; bottom: 128px; width: 340px; z-index: 40;
     background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px;
     box-shadow: 0 18px 50px rgba(0,0,0,.55); padding: 6px 0;
   }
@@ -188,6 +197,7 @@
     padding: 10px 14px; font-size: 13.5px;
   }
   .alert.warn { background: color-mix(in srgb, var(--warning) 10%, var(--panel)); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+  .alert.info { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
   .alert .msg { color: var(--ink-2); overflow-wrap: anywhere; }
   .alert .msg b { color: var(--ink); }
   .alert button { margin-left: auto; flex: none; }
@@ -213,8 +223,12 @@
   .card h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
   .card .body { font-size: 14px; color: var(--ink-2); line-height: 1.5; overflow-wrap: anywhere; }
   .stats { display: grid; grid-template-columns: repeat(var(--n, 4), 1fr); margin-bottom: 20px; }
-  .stat { padding: 16px 22px 18px; border-right: 1px solid var(--line); min-width: 0; }
+  .stat { padding: 15px 20px 16px; border-right: 1px solid var(--line); min-width: 0; transition: background .12s; }
   .stat:last-child { border-right: none; }
+  .stat.clickable { cursor: pointer; }
+  .stat.clickable:hover { background: color-mix(in srgb, var(--raised) 70%, transparent); }
+  .stat.clickable .k::after { content: " ›"; color: var(--faint); font-weight: 600; }
+  .stat.clickable:hover .k::after { color: var(--ink-2); }
   .stat .k { font-size: 13px; color: var(--ink-2); font-weight: 500; }
   .stat .v { display: flex; align-items: baseline; gap: 8px; margin-top: 5px; min-width: 0; }
   .stat .v .n { font-size: 28px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -244,17 +258,44 @@
   #logs-page .toolbar { position: sticky; top: 0; z-index: 2; background: var(--page); padding: 10px 0 12px; margin: -10px 0 0; }
   .seg.log-seg { margin-bottom: 0; flex: none; }
   .seg.log-seg button { flex: none; }
-  .dev-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
-  .dev-tiles .stat { padding: 11px 20px 12px; background: color-mix(in srgb, var(--raised) 70%, var(--panel)); border-right-color: var(--line-2); }
-  .dev-tiles .stat .k { font-size: 12px; color: var(--muted); }
-  .dev-tiles .stat .v { flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; }
-  .dev-tiles .stat .v .n { font-size: 16px; font-weight: 600; line-height: 1.25; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dev-tiles .stat .v .s { font-size: 12px; max-width: 100%; }
-  .dev-tiles .stat .v .s.warn { color: var(--warning); }
+  .dev-strip {
+    display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap;
+    padding: 8px 20px; font-size: 12.5px; color: var(--muted);
+    background: color-mix(in srgb, var(--raised) 55%, var(--panel));
+    border-bottom: 1px solid var(--line);
+  }
+  .dev-strip .ds-status { font-weight: 600; color: var(--good); }
+  .dev-strip .ds-status.warn { color: var(--warning); }
+  .dev-strip .ds-status.hot { color: var(--critical); }
+  .dev-strip .ds-status.dim { color: var(--muted); }
+  .dev-strip .ds-sep { color: var(--line-2); user-select: none; }
+  .dev-strip .ds-mono { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .dev-strip .ds-why { color: var(--critical); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48ch; }
+  .dev-strip .ds-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .ds-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    border: 1px solid transparent; cursor: pointer; background: var(--raised); color: var(--ink-2);
+  }
+  .ds-pill.hot { color: var(--critical); background: color-mix(in srgb, var(--critical) 13%, transparent); border-color: color-mix(in srgb, var(--critical) 32%, transparent); }
+  .ds-pill.hot:hover { background: color-mix(in srgb, var(--critical) 22%, transparent); }
+  .ds-pill.warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 13%, transparent); border-color: color-mix(in srgb, var(--warning) 32%, transparent); }
+  .ds-pill.warn:hover { background: color-mix(in srgb, var(--warning) 22%, transparent); }
   .g-note { display: flex; align-items: center; gap: 14px; padding: 10px 20px; font-size: 13px; color: var(--ink-2); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--warning) 8%, transparent); }
   .g-note > span { flex: 1; min-width: 0; }
-  .relay-note { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 6px 10px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); background: color-mix(in srgb, var(--warning) 10%, transparent); }
-  .relay-note > span { flex: 1; min-width: 0; }
+  .studio-item { padding: 11px 20px; }
+  .studio-item + .studio-item { border-top: 1px solid var(--hair); }
+  .studio-item .studio-main { display: flex; align-items: center; gap: 14px; }
+  .studio-item .txt { min-width: 0; flex: 1; }
+  .studio-item .t { font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .studio-item .s { font-size: 12.5px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; }
+  .studio-item .s .sep { color: var(--faint); padding: 0 6px; }
+  .studio-item .s .warn { color: var(--warning); font-weight: 500; }
+  .studio-item .id { font-family: var(--mono); font-size: 12px; color: var(--faint); white-space: nowrap; }
+  .studio-item .acts { display: flex; gap: 8px; flex: none; align-items: center; }
+  .relay-note { display: flex; align-items: center; gap: 12px; margin-top: 8px; padding: 7px 10px; border-radius: 6px; font-size: 12.5px; color: var(--ink-2); background: color-mix(in srgb, var(--warning) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent); }
+  .relay-note > span { flex: 1; min-width: 0; line-height: 1.4; }
+  .relay-note b { color: var(--warning); font-weight: 600; }
   .g-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 9px 20px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--raised) 45%, transparent); }
   .g-meta b { color: var(--ink-2); font-weight: 500; }
   .g-meta .bad, .g-meta .bad b { color: var(--critical); }
@@ -342,7 +383,7 @@
   textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: 13px; }
   .edit input[type="text"] { width: 100%; }
   .mono-input { font-family: var(--mono) !important; font-size: 13px !important; }
-  input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+  input:focus, textarea:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent); }
   .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); cursor: pointer; }
   .check input { accent-color: var(--accent); }
   form label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 14px 0 6px; }
@@ -465,6 +506,15 @@
   #toast.error { border-color: var(--critical); }
 
   .empty { color: var(--muted); font-size: 14px; padding: 20px 4px; }
+  .empty-state {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+    padding: 56px 24px; gap: 8px; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  }
+  .empty-state .es-ic { width: 42px; height: 42px; border-radius: 10px; background: var(--raised); color: var(--muted); display: grid; place-items: center; margin-bottom: 4px; }
+  .empty-state .es-title { font-size: 15.5px; font-weight: 600; color: var(--ink); }
+  .empty-state .es-desc { font-size: 13.5px; color: var(--muted); max-width: 42ch; line-height: 1.45; }
+  .empty-state button { margin-top: 8px; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: #34363c; border-radius: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
@@ -477,21 +527,18 @@
     <img src="/app-icon.svg" alt="">
     <div><div class="name">RAG</div><div class="full">Roblox Agent Gateway</div></div>
   </div>
-  <nav>
-    <div class="nav-item" id="nav-studios" title="Studios (1)"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
-    <div class="nav-item" id="nav-projects" title="Projects (2)"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
-    <div class="nav-item" id="nav-tools" title="Tools (3)"><span class="glyph"></span><span class="n">Tools</span></div>
-    <div class="nav-item" id="nav-assets" title="Assets (4)"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
-    <div class="nav-item" id="nav-history" title="History (5)"><span class="glyph"></span><span class="n">History</span><span class="count" id="nav-history-count" hidden></span></div>
-    <div class="nav-item" id="nav-logs" title="Logs (6)"><span class="glyph"></span><span class="n">Logs</span><span class="count hot" id="nav-logs-count" hidden></span></div>
+  <nav aria-label="Main navigation">
+    <div class="nav-item" id="nav-studios" role="button" tabindex="0" title="Studios (1)"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
+    <div class="nav-item" id="nav-projects" role="button" tabindex="0" title="Projects (2)"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
+    <div class="nav-item" id="nav-tools" role="button" tabindex="0" title="Tools (3)"><span class="glyph"></span><span class="n">Tools</span></div>
+    <div class="nav-item" id="nav-assets" role="button" tabindex="0" title="Assets (4)"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
+    <div class="nav-item" id="nav-history" role="button" tabindex="0" title="Activity (5)"><span class="glyph"></span><span class="n">Activity</span><span class="count" id="nav-history-count" hidden></span></div>
+    <div class="nav-item" id="nav-logs" role="button" tabindex="0" title="Logs (6)"><span class="glyph"></span><span class="n">Logs</span><span class="count hot" id="nav-logs-count" hidden></span></div>
   </nav>
   <div class="side-foot">
-    <div class="foot-row">
-      <button class="foot-icon" id="nav-settings" title="Settings (,)" aria-label="Settings"></button>
-      <span class="spacer"></span>
-      <button class="foot-round" id="updates-btn" aria-label="Updates"><span class="pip" id="updates-pip" hidden></span></button>
-      <button class="foot-round" id="mcp-btn" title="Connect an agent (M)" aria-label="Connect an agent"></button>
-    </div>
+    <button class="foot-item" id="mcp-btn" title="Connect an agent (M)"><span class="glyph"></span><span>Connect agent</span></button>
+    <button class="foot-item" id="updates-btn" title="Updates (U)"><span class="glyph"></span><span>Updates</span><span class="meta"><span id="updates-ver"></span><span class="pip" id="updates-pip" hidden></span></span></button>
+    <button class="foot-item" id="nav-settings" title="Settings (,)"><span class="glyph"></span><span>Settings</span></button>
   </div>
   <div class="pop" id="updates-pop" hidden></div>
 </aside>
@@ -503,10 +550,11 @@
   <main id="studios-page"><div class="wrap">
     <div class="page-head">
       <h2>Studios</h2>
+      <span class="hint" id="studios-updated"></span>
       <div class="actions">
-        <button id="restart-all">Restart all</button>
+        <button id="restart-all" class="ghost danger" title="Restart Studio MCP on every device">Restart all</button>
+        <button id="studios-refresh">Refresh</button>
         <button id="device-add">Add device</button>
-        <button id="studios-refresh" class="white">Refresh</button>
       </div>
     </div>
     <div class="panel-box stats" id="studio-stats" style="--n:4"></div>
@@ -737,6 +785,9 @@ const ICONS = {
   server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  chevron: '<path d="m9 18 6-6-6-6"/>',
+  alert: '<path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
 };
 const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const state = {
@@ -826,8 +877,12 @@ function renderAlerts() {
     }
     for (const b of state.status.backends) {
       if (!b.enabled) continue;
-      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down: ${b.lastError || "no error recorded"}` });
-      else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is connecting…` });
+      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, label: b.label, detail: b.lastError || "connection lost" });
+      else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, label: b.label });
+    }
+    const baseView = state.view === "settings" ? state.under || "studios" : state.view;
+    if (state.assetsPending > 0 && baseView !== "assets") {
+      alerts.push({ kind: "assets", count: state.assetsPending });
     }
   }
   const key = JSON.stringify(alerts);
@@ -843,17 +898,39 @@ function renderAlerts() {
       const msg = el("span", "msg");
       msg.appendChild(el("span", "title", `Sign in needed: Studio on ${a.machine} is signed out`));
       const when = a.since ? new Date(a.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-      msg.appendChild(el("span", null, `${a.fix || `Open Roblox Studio on ${a.label} and sign in.`}${when ? ` Signed out since ${when}.` : ""} Until then, agents cannot open test copies or places there.`));
+      msg.appendChild(el("span", null, `${a.fix || `Open Roblox Studio on ${a.label} and sign in.`}${when ? ` (since ${when})` : ""}`));
       box.appendChild(msg);
       host.appendChild(box);
       continue;
     }
+    if (a.kind === "assets") {
+      const box = el("div", "alert info");
+      box.setAttribute("role", "status");
+      const msg = el("span", "msg");
+      msg.innerHTML = `<b>${a.count} asset upload${a.count === 1 ? "" : "s"} waiting</b> for your approval.`;
+      const btn = el("button", "small white", "Review");
+      btn.onclick = () => showView("assets");
+      box.append(msg, btn);
+      host.appendChild(box);
+      continue;
+    }
     const box = el("div", "alert" + (a.kind === "warn" ? " warn" : ""));
-    box.innerHTML = `<span class="msg">${a.html}</span>`;
+    box.setAttribute("role", "alert");
+    const msg = el("span", "msg");
     if (a.backend && a.kind === "err") {
+      const shortErr = String(a.detail || "").split(/\r?\n/)[0].slice(0, 140);
+      const bEl = el("b", "", a.backend);
+      msg.append(bEl, document.createTextNode(` is down — ${shortErr}`));
+      box.appendChild(msg);
       const btn = el("button", "small", "Restart");
       btn.onclick = async () => { toast(`Restarting ${a.backend}…`); try { await api(`/api/backends/${a.backend}/restart`, "POST", {}); refreshStatus(); } catch (e) { toast(e.message, true); } };
       box.appendChild(btn);
+    } else if (a.backend && a.kind === "warn") {
+      msg.append(el("b", "", a.backend), document.createTextNode(" is reconnecting…"));
+      box.appendChild(msg);
+    } else {
+      msg.innerHTML = a.html || "";
+      box.appendChild(msg);
     }
     host.appendChild(box);
   }
@@ -870,10 +947,20 @@ function renderNav() {
   const settingsOpen = state.view === "settings";
   const base = settingsOpen ? state.under || "studios" : state.view;
   const current = base;
-  for (const view of Object.keys(PAGES)) $(`nav-${view}`)?.classList.toggle("active", view === "settings" ? settingsOpen : current === view);
+  for (const view of Object.keys(PAGES)) {
+    const navEl = $(`nav-${view}`);
+    if (!navEl) continue;
+    const isActive = view === "settings" ? settingsOpen : current === view;
+    navEl.classList.toggle("active", isActive);
+    if (view !== "settings") {
+      if (isActive) navEl.setAttribute("aria-current", "page");
+      else navEl.removeAttribute("aria-current");
+    }
+  }
   for (const [view, page] of Object.entries(PAGES)) $(page).hidden = view === "settings" ? !settingsOpen : base !== view;
   $("settings-overlay").hidden = !settingsOpen;
   window.Assets?.setVisible(base === "assets");
+  renderAlerts();
 }
 
 // The page (and device) to come back to on the next load.
@@ -904,7 +991,16 @@ function showView(view) {
   if (view === "settings") window.Settings?.render();
 }
 const showStudiosView = () => showView("studios");
-for (const view of Object.keys(PAGES)) { const item = $(`nav-${view}`); if (item) item.onclick = () => showView(view); }
+for (const view of Object.keys(PAGES)) {
+  const item = $(`nav-${view}`);
+  if (!item) continue;
+  item.onclick = () => showView(view);
+  if (item.tagName !== "BUTTON") {
+    item.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showView(view); }
+    });
+  }
+}
 // Closing Settings returns to the page (or device) it was opened from.
 function closeSettings() {
   if (state.view !== "settings") return;
@@ -960,6 +1056,7 @@ window.addEventListener("assets-pending", (event) => {
   count.textContent = event.detail;
   count.classList.toggle("hot", event.detail > 0);
   renderStats();
+  renderAlerts();
 });
 
 // A device: its box on the Studios page, scrolled into view.
@@ -977,14 +1074,22 @@ function selectBackend(name) {
 }
 
 /* ---------- stat strips ---------- */
-function stat(label, value, sub = "", subClass = "", bad = false) {
-  const box = el("div", "stat" + (bad ? " bad" : ""));
+function stat(label, value, sub = "", subClass = "", opts = {}) {
+  const { bad = false, onClick = null, title = "" } = typeof opts === "boolean" ? { bad: opts } : opts;
+  const box = el("div", "stat" + (bad ? " bad" : "") + (onClick ? " clickable" : ""));
   box.innerHTML = `<div class="k"></div><div class="v"><span class="n"></span><span class="s"></span></div>`;
   box.querySelector(".k").textContent = label;
   box.querySelector(".n").textContent = value;
   const s = box.querySelector(".s");
   s.textContent = sub;
   if (subClass) s.classList.add(subClass);
+  if (title) box.title = title;
+  if (onClick) {
+    box.setAttribute("role", "button");
+    box.tabIndex = 0;
+    box.onclick = onClick;
+    box.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onClick(); } };
+  }
   return box;
 }
 
@@ -995,20 +1100,17 @@ function renderStats() {
   const studios = state.studios?.studios || [];
   const projects = state.projects || [];
   const running = projects.filter((p) => p.state === "running").length;
-  const today = new Date().toDateString();
-  const calls = state.history.entries.filter((e) => new Date(e.startedAt).toDateString() === today);
-  const failed = calls.filter((e) => e.status === "error").length;
   const machines = new Set(studios.map((s) => s.machine)).size;
   const values = [
-    ["Devices", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} not connected`, up === backends.length ? "good" : "hot"],
-    ["Studios open", String(studios.length), `on ${machines} device${machines === 1 ? "" : "s"}`],
-    ["Rojo projects", state.projects ? String(running) : "–", state.projects ? `of ${projects.length} running` : ""],
-    ["Asset requests", String(state.assetsPending), state.assetsPending ? "waiting" : "", state.assetsPending ? "hot" : ""],
+    ["Devices", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} offline`, up === backends.length ? "good" : "hot", null],
+    ["Studios open", String(studios.length), machines ? `across ${machines} device${machines === 1 ? "" : "s"}` : "none open", "", null],
+    ["Rojo projects", state.projects ? String(running) : "–", state.projects ? `of ${projects.length} running` : "", "", () => showView("projects")],
+    ["Pending uploads", String(state.assetsPending), state.assetsPending ? "needs approval" : "all clear", state.assetsPending ? "hot" : "good", () => showView("assets")],
   ];
-  const key = JSON.stringify(values);
+  const key = JSON.stringify(values.map((v) => v.slice(0, 4)));
   if (key === state.statsKey) return;
   state.statsKey = key;
-  $("studio-stats").replaceChildren(...values.map(([label, value, sub, cls]) => stat(label, value, sub, cls)));
+  $("studio-stats").replaceChildren(...values.map(([label, value, sub, cls, onClick]) => stat(label, value, sub, cls, { onClick })));
 }
 
 /* ---------- studios overview page ---------- */
@@ -1027,10 +1129,18 @@ function renderStudioGroups() {
   const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking, Math.floor((b.uptimeMs || 0) / 60000), errorCountFor(b.name)]), devices.map((d) => d && [d.state, d.app, d.route, d.info?.os, d.lastError]), state.status?.updates?.latest?.version, data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds])]);
   if (key === state.groupsKey) return;
   state.groupsKey = key;
-  if (data) $("studios-refresh").title = `Updated ${new Date(data.at).toLocaleTimeString()}`;
+  if (data) {
+    const t = new Date(data.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    $("studios-refresh").title = `Last refreshed at ${t}`;
+    const upd = $("studios-updated");
+    if (upd) upd.textContent = `Updated ${t}`;
+  }
   const host = $("studio-groups");
   host.innerHTML = "";
-  if (!backends.length) { host.innerHTML = `<div class="empty">No devices</div>`; return; }
+  if (!backends.length) {
+    host.innerHTML = `<div class="empty-state"><div class="es-ic">${icon("server", 20)}</div><div class="es-title">No devices configured</div><div class="es-desc">Add a Mac or Windows PC to connect its Roblox Studio windows to agents.</div></div>`;
+    return;
+  }
   for (const b of backends) {
     const group = el("div", "panel-box group");
     group.dataset.machine = b.name;
@@ -1040,18 +1150,19 @@ function renderStudioGroups() {
         <span class="t"></span>
         <span class="l"></span>
         <div class="acts">
-          <button class="link act-restart">Restart</button>
           <button class="link dim act-logs">Logs</button>
-          <button class="link act-settings">Settings</button>
+          <button class="link dim act-settings">Settings</button>
+          <button class="link dim act-restart" title="Restart Studio MCP on ${b.name}">Restart</button>
         </div>
       </div>`;
     group.querySelector(".t").textContent = b.name;
-    group.querySelector(".l").textContent = b.label && b.label !== b.name ? b.label : "";
+    const cleanLabel = b.label && b.label !== b.name ? b.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+    group.querySelector(".l").textContent = cleanLabel;
     const d = deviceFor(b.name);
     if (b.name === state.viewer || (!state.viewer && d?.local)) group.querySelector(".l").after(el("span", "tag", "This device"));
     group.querySelector(".act-logs").onclick = () => openMachineLog(b.name);
     group.querySelector(".act-settings").onclick = () => window.Settings?.open("device-" + b.name);
-    group.querySelector(".g-head").after(...deviceTiles(b, d));
+    group.querySelector(".g-head").after(...deviceStrip(b, d));
     group.querySelector(".act-restart").onclick = async () => {
       toast(`Restarting ${b.name}…`);
       try { await api(`/api/backends/${b.name}/restart`, "POST", {}); refreshStatus(); refreshStudios(); } catch (e) { toast(e.message, true); }
@@ -1059,58 +1170,74 @@ function renderStudioGroups() {
     const problems = (data?.problems || []).filter((p) => p.startsWith(`${b.name} `) || p.startsWith(`${b.name}:`));
     for (const p of problems) group.appendChild(el("div", "g-err", p));
     const studios = studiosFor(b.name);
-    if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Studios"));
+    if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Roblox Studio windows open"));
     for (const s of studios) group.appendChild(studioRow(s));
     host.appendChild(group);
   }
 }
 
-// A device at a glance, as tiles under its head: Status (with why, when it is
-// not connected, or how many of its Studios cannot reach the transfer relay),
-// Uptime, App version and Connection.
+// A compact single-line health strip under each device header, keeping all
+// devices visible at a glance while elevating errors/warnings as clickable pills.
 const UNREACHABLE = /timed? ?out|refused|unreachable|could not resolve|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|no route to host|connection (closed|reset)/i;
-function deviceTiles(b, d) {
+function deviceStrip(b, d) {
   const short = (text) => String(text || "").split(/\r?\n/)[0].slice(0, 120);
   const errors = errorCountFor(b.name);
-  // Relay reach is per Studio (each place has its own HTTP allow list); the
-  // device only counts the Studios that fall back. Each row says why.
   const blocked = b.state === "connected" ? studiosFor(b.name).filter((s) => s.relay?.mode === "inline").length : 0;
-  const blockedText = `Relay blocked in ${blocked} Studio${blocked === 1 ? "" : "s"}`;
-  // Status: connected, on its way, or not, and why.
-  const [status, statusSub, statusCls, statusTitle] = b.state === "connected"
-    ? ["Connected", blocked ? blockedText : errors ? `${errors} recent error${errors === 1 ? "" : "s"}` : "", blocked ? "warn" : errors ? "hot" : "good", blocked ? "Copies to or from those Studios use a slower fallback; each one's row says how to fix it." : ""]
-    : b.state === "connecting" ? ["Connecting", "", "warn", ""]
-    : !b.enabled ? ["Disconnected", "Turned off in Settings", "", ""]
-    : UNREACHABLE.test(b.lastError || "") ? ["Unreachable", short(b.lastError) || "The gateway cannot reach this device", "hot", b.lastError || ""]
-    : ["Disconnected", short(b.lastError) || "Its MCP is not running", "hot", b.lastError || ""];
-  // App: this hub's own version, or the device app's against the release.
+  const [status, statusWhy, statusCls] = b.state === "connected"
+    ? ["Connected", "", ""]
+    : b.state === "connecting" ? ["Connecting…", "", "warn"]
+    : !b.enabled ? ["Disabled", "Turned off in Settings", "dim"]
+    : UNREACHABLE.test(b.lastError || "") ? ["Unreachable", short(b.lastError) || "Cannot reach this device", "hot"]
+    : ["Disconnected", short(b.lastError) || "Studio MCP is not running", "hot"];
+
   const release = state.status?.updates?.latest?.version;
-  const [app, appSub, appCls] = d?.local ? [updatesSummary().version, "this hub", ""]
-    : d?.app ? [`v${d.app}`, release && versionBelow(d.app, release) ? `update to v${release}` : "", release && versionBelow(d.app, release) ? "warn" : ""]
-    : ["Not installed", "", ""];
-  // Connection: how it reaches this hub.
-  const remote = b.remote;
-  const [link, linkSub] = d?.local || !remote ? ["Local", "this PC"]
-    : d?.state === "connected" ? [ROUTE_NAME[d.route] || d.route || "–", "MCP over SSH"]
-    : ["SSH", d?.app ? `app ${(DEVICE_LABEL[d.state] || d.state).toLowerCase()}` : "no app"];
-  const tiles = el("div", "dev-tiles");
-  const tile = (label, value, sub, cls = "", title = "") => {
-    const box = stat(label, value, sub, cls);
-    if (title) box.title = title;
-    tiles.appendChild(box);
-  };
-  tile("Status", status, statusSub, statusCls, statusTitle);
-  tile("Uptime", b.state === "connected" && b.uptimeMs != null ? fmtUptime(b.uptimeMs) : "–");
-  tile("App version", app, appSub, appCls);
-  tile("Connection", link, linkSub);
-  return [tiles];
+  const appVer = d?.local ? updatesSummary().version : d?.app ? `v${d.app}` : null;
+  const behind = !d?.local && d?.app && release && versionBelow(d.app, release);
+  const link = d?.local || !b.remote ? "Local"
+    : d?.state === "connected" ? `${ROUTE_NAME[d.route] || d.route || "SSH"} · SSH`
+    : d?.app ? `SSH (app ${(DEVICE_LABEL[d.state] || d.state).toLowerCase()})` : "SSH";
+
+  const strip = el("div", "dev-strip");
+  const sep = () => el("span", "ds-sep", "·");
+  strip.appendChild(el("span", `ds-status${statusCls ? " " + statusCls : ""}`, status));
+  if (statusWhy) {
+    const why = el("span", "ds-why", statusWhy);
+    why.title = b.lastError || statusWhy;
+    strip.append(sep(), why);
+  }
+  if (b.state === "connected" && b.uptimeMs != null) strip.append(sep(), el("span", "ds-mono", `up ${fmtUptime(b.uptimeMs)}`));
+  if (appVer) strip.append(sep(), el("span", "ds-mono", appVer));
+  strip.append(sep(), el("span", "", link));
+
+  const right = el("div", "ds-right");
+  if (behind) {
+    const upd = el("button", "ds-pill warn", `Update to v${release}`);
+    upd.type = "button";
+    upd.onclick = () => toggleUpdatesPop(true);
+    right.appendChild(upd);
+  }
+  if (blocked) {
+    const rel = el("span", "ds-pill warn", `Relay fallback (${blocked})`);
+    rel.style.cursor = "default";
+    rel.title = "Asset/instance transfers use a slower fallback in the Studio marked below.";
+    right.appendChild(rel);
+  }
+  if (errors) {
+    const errBtn = el("button", "ds-pill hot", `${errors} recent error${errors === 1 ? "" : "s"} ›`);
+    errBtn.type = "button";
+    errBtn.title = `Open Logs filtered to ${b.name} errors`;
+    errBtn.onclick = () => openMachineLog(b.name, true);
+    right.appendChild(errBtn);
+  }
+  if (right.children.length) strip.appendChild(right);
+  return [strip];
 }
 
-// A Studio whose own relay check fell back: what that means, how to fix it,
-// and a Re-check for once it is fixed.
+// A Studio whose own relay check fell back: concise instructions and Re-check.
 function relayNote(s) {
   const note = el("div", "relay-note");
-  const why = el("span", "", `Relay blocked: copies use a slower fallback. ${s.relay.fix || ""}`.trim());
+  const why = el("span");
+  why.append(el("b", "", "Slow transfer fallback: "), document.createTextNode(s.relay.fix || "Studio cannot reach the local transfer relay."));
   why.title = s.relay.reason || "";
   const recheck = el("button", "link", s.relay.checking ? "Checking…" : "Re-check");
   recheck.disabled = Boolean(s.relay.checking);
@@ -1129,13 +1256,19 @@ function relayNote(s) {
   return note;
 }
 
+const isTestCopyName = (name) => /-\d{8}-\d{6}\.rbxl$/i.test(String(name || ""));
+
 function studioRow(s) {
-  const row = el("div", "row");
-  row.innerHTML = `<div class="txt"><div class="t"></div><div class="s"></div></div><span class="id"></span><div class="acts"><button class="link">Copy ID</button></div>`;
-  // Studio names carry their own "(placeId: N)" suffix; the id is listed beside it.
+  const row = el("div", "studio-item");
+  row.innerHTML = `<div class="studio-main"><div class="txt"><div class="t"></div><div class="s"></div></div><span class="id"></span><div class="acts"><button class="link dim">Copy ID</button></div></div>`;
+  const cleanName = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
   const title = row.querySelector(".t");
-  title.textContent = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
-  // Rojo runs on the hub PC only; remote machines' Studios cannot sync.
+  title.textContent = cleanName;
+  if (isTestCopyName(cleanName)) {
+    const tag = el("span", "tag dim", "Test copy");
+    tag.title = "Temporary local copy opened for automated playtesting";
+    title.appendChild(tag);
+  }
   const hasRojo = state.status?.backends.some((b) => b.name === s.machine && !b.remote);
   for (const project of hasRojo ? projectsForPlace(s.place?.placeId) : []) {
     const tag = el("span", "tag", `Rojo: ${project.name}`);
@@ -1148,30 +1281,30 @@ function studioRow(s) {
   id.title = targetStudioId;
   const facts = row.querySelector(".s");
   if (s.place) {
-    // Who made it (by name once the gateway has looked it up), then the place.
     const by = s.place.creatorName || `${s.place.creatorType === "Group" ? "group" : "user"} ${s.place.creatorId}`;
-    facts.replaceChildren(el("div", "", `by ${by}`), el("div", "", `Place ${s.place.placeId}`));
+    facts.innerHTML = `<span></span><span class="sep">·</span><span></span>`;
+    facts.children[0].textContent = by;
+    facts.children[2].textContent = `Place ${s.place.placeId}`;
     facts.title = `${s.place.creatorType} ${s.place.creatorId} · Universe ${s.place.universeId}`;
   } else if (s.placeProblem) {
-    facts.textContent = /not published/i.test(s.placeProblem) ? "Unpublished place" : "Place unavailable";
+    facts.textContent = /not published/i.test(s.placeProblem) ? (isTestCopyName(cleanName) ? "Local test file" : "Unpublished place") : "Place unavailable";
     facts.title = s.placeProblem;
   } else if (s.state !== "unresponsive") {
-    facts.textContent = "Reading the place…";
+    facts.textContent = "Reading place info…";
   }
   if (s.state === "unresponsive") {
-    // Connected but not answering: calls to it fail fast until it does.
     const warn = el("div", "warn");
-    const time = (iso) => new Date(iso).toLocaleTimeString();
-    warn.textContent = `Not responding since ${time(s.since)}${s.quarantinedUntil ? ` · re-check ${time(s.quarantinedUntil)}` : ""}${s.placeStale ? " · place is last known" : ""}`;
+    const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    warn.textContent = `Not responding since ${time(s.since)}${s.quarantinedUntil ? ` · retrying ${time(s.quarantinedUntil)}` : ""}${s.placeStale ? " · cached place info" : ""}`;
     warn.title = s.lastError || "";
     facts.prepend(warn);
   }
-  if (s.relay?.mode === "inline") row.querySelector(".txt").appendChild(relayNote(s));
-  // The Copy ID button in .acts, not the first button in the row (a relay
-  // note's Re-check comes before it).
-  row.querySelector(".acts button").onclick = async () => {
+  if (s.relay?.mode === "inline") row.appendChild(relayNote(s));
+  const copyBtn = row.querySelector(".acts button");
+  copyBtn.onclick = async () => {
     try {
       await navigator.clipboard.writeText(targetStudioId);
+      flashCopied(copyBtn, "Copy ID");
       toast(`Copied ${targetStudioId}`);
     } catch (e) { toast(e.message, true); }
   };
@@ -1403,7 +1536,7 @@ function updatesSummary() {
   const [status, tone] = !updates ? ["–", ""]
     : updates.lastError ? ["Update check failed", "hot"]
     : behind.length ? [`${behind.length} device${behind.length === 1 ? "" : "s"} behind`, "warn"]
-    : hub?.dirty ? ["Uncommitted changes", "warn"]
+    : hub?.dirty ? ["Local changes", ""]
     : released ? ["Up to date", "good"]
     : updates.enabled === false ? ["Updates off", ""]
     : release ? [`Latest release v${release}`, ""] : ["No release yet", ""];
@@ -1415,6 +1548,8 @@ function renderFoot() {
   const attn = u.tone === "warn" || u.tone === "hot";
   btn.classList.toggle("attn", attn);
   btn.title = `${u.version} · ${u.status} (U)`;
+  const ver = $("updates-ver");
+  if (ver) ver.textContent = u.version && u.version !== "–" ? u.version.split(" · ")[0] : "";
   const pip = $("updates-pip");
   pip.hidden = !attn;
   pip.className = `pip${u.tone === "hot" ? " hot" : ""}`;
@@ -1445,8 +1580,8 @@ function renderUpdatesPop() {
     pop.appendChild(r);
     return r;
   };
-  const hubTag = !u.hub?.commit ? ["Source", "dim"] : u.released && !u.hub.dirty ? ["Up to date", "good"] : u.hub.dirty ? ["Uncommitted", "warn"] : ["Differs", "warn"];
-  row("This hub", u.version, ...hubTag).title = u.hub?.commit ? `Built from ${u.hub.commit}` : "Packed builds come from npm run update";
+  const hubTag = !u.hub?.commit ? ["Source", "dim"] : u.released && !u.hub.dirty ? ["Up to date", "good"] : u.hub.dirty ? ["Local changes", "dim"] : ["Differs", "warn"];
+  row("This device", u.version, ...hubTag).title = u.hub?.commit ? `Built from ${u.hub.commit}${u.hub.dirty ? " (with local uncommitted changes)" : ""}` : "Packed builds come from npm run update";
   row("Latest release", u.release ? `v${u.release}` : "none", u.updates?.checkedAt ? `checked ${new Date(u.updates.checkedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "", "dim");
   if (u.updates?.lastError) pop.appendChild(el("div", "p-err", u.updates.lastError));
   if (u.devices.length) {
@@ -1538,12 +1673,18 @@ $("mcp-agent").onclick = (event) => {
   try { localStorage.setItem("rag.mcpAgent", b.dataset.agent); } catch {}
   renderMcpDialog();
 };
-const copyText = async (text, what) => {
-  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+function flashCopied(btn, restore) {
+  if (!btn) return;
+  clearTimeout(btn._cp);
+  btn.innerHTML = `${icon("check", 13)} Copied`;
+  btn._cp = setTimeout(() => { btn.textContent = restore; }, 1400);
+}
+const copyText = async (text, what, btn = null) => {
+  try { await navigator.clipboard.writeText(text); if (btn) flashCopied(btn, btn.dataset.label || "Copy"); toast(`${what} copied`); }
   catch { toast("Copy failed; select the text manually", true); }
 };
-$("mcp-url-copy").onclick = () => copyText($("mcp-url").textContent, "Endpoint");
-$("mcp-snippet-copy").onclick = () => copyText($("mcp-snippet").textContent, "Setup");
+$("mcp-url-copy").onclick = (e) => copyText($("mcp-url").textContent, "Endpoint", e.currentTarget);
+$("mcp-snippet-copy").onclick = (e) => copyText($("mcp-snippet").textContent, "Setup", e.currentTarget);
 try { state.mcpAgent = localStorage.getItem("rag.mcpAgent") || "claude"; } catch { state.mcpAgent = "claude"; }
 
 async function unpairDevice(d) {
@@ -1926,12 +2067,13 @@ function renderLogs() {
   }
   if (stick) page.scrollTop = page.scrollHeight;
 }
-// A device's Logs button: the Logs page, filtered to it.
-function openMachineLog(name) {
+// A device's Logs button (or recent errors pill): the Logs page, filtered to it.
+function openMachineLog(name, errorsOnly = false) {
   state.logMachine = name;
+  $("logs-errors").checked = Boolean(errorsOnly);
   state.logKey = "";
   showView("logs");
-  requestAnimationFrame(() => { const page = $("logs-page"); page.scrollTop = page.scrollHeight; });
+  requestAnimationFrame(() => { const v = $("log-view"); if (v) v.scrollTop = v.scrollHeight; });
 }
 $("logs-errors").onchange = () => { state.logKey = ""; renderLogs(); };
 $("logs-filter").addEventListener("input", () => { state.logKey = ""; renderLogs(); });
@@ -2091,11 +2233,13 @@ async function refreshActivity() {
   $("nav-assets").querySelector(".glyph").innerHTML = icon("upload", 16);
   $("nav-history").querySelector(".glyph").innerHTML = icon("history", 16);
   $("nav-logs").querySelector(".glyph").innerHTML = icon("logs", 16);
-  $("nav-settings").innerHTML = icon("settings", 17);
+  $("nav-settings").querySelector(".glyph").innerHTML = icon("settings", 16);
   $("settings-close").innerHTML = icon("close", 16);
-  $("updates-btn").insertAdjacentHTML("afterbegin", icon("download", 16));
-  $("mcp-btn").innerHTML = icon("bot", 17);
+  $("updates-btn").querySelector(".glyph").innerHTML = icon("download", 16);
+  $("mcp-btn").querySelector(".glyph").innerHTML = icon("bot", 16);
   $("mcp-bot").innerHTML = icon("bot", 22);
+  $("studios-refresh").insertAdjacentHTML("afterbegin", icon("refresh", 14));
+  $("device-add").insertAdjacentHTML("afterbegin", icon("plus", 14));
   window.Assets?.init();
   // Back to the page from last time.
   const saved = savedView();
