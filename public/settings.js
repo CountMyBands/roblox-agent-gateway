@@ -33,7 +33,8 @@ window.Settings = (() => {
 #settings-page .srow .t, #settings-page .set-row .k { font-size: 14px; font-weight: 500; color: var(--ink); }
 #settings-page .set-body.raw { padding: 0; }
 /* Devices: a list first; one device's settings at a time. */
-#settings-page .set-drow { display: flex; align-items: center; gap: 12px; padding: 13px 0; cursor: pointer; }
+#settings-page .set-drow { display: flex; align-items: center; gap: 12px; padding: 13px 0; cursor: pointer; border-radius: 4px; }
+#settings-page .set-drow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #settings-page .set-drow + .set-drow { border-top: 1px solid var(--hair); }
 #settings-page .set-drow:hover .n { text-decoration: underline; text-underline-offset: 3px; }
 #settings-page .set-drow .n { font-size: 14.5px; font-weight: 600; }
@@ -44,13 +45,14 @@ window.Settings = (() => {
 #settings-page .set-device > .g-head { padding: 0 0 18px; border-bottom: none; }
 #settings-page .set-device > .g-head .t { font-size: 17px; }
 #settings-page .set-device > .g-err { border: 1px solid color-mix(in srgb, var(--critical) 45%, transparent); border-radius: var(--radius); margin-bottom: 14px; }
-#settings-page .set-row { padding: 11px 0; }
-#settings-page .set-row .k { width: 180px; flex: none; }
+#settings-page .set-row { padding: 12px 0; }
+#settings-page .set-row .k { width: 220px; flex: none; padding-right: 14px; }
+#settings-page .set-row .k .sub { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 2px; line-height: 1.4; }
 #settings-page .set-row .v { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 #settings-page .set-row .v input[type="text"], #settings-page .set-row .v textarea { width: 100%; }
 #settings-page .set-row .v input[type="number"] { width: 140px; }
 #settings-page .set-row.top { align-items: flex-start; }
-#settings-page .set-row.top .k { padding-top: 8px; }
+#settings-page .set-row.top .k { padding-top: 4px; }
 #settings-page .set-row .btns { display: flex; gap: 8px; flex: none; align-items: center; }
 #settings-page .val { font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; white-space: pre-wrap; }
 #settings-page .val.mono { font-family: var(--mono); font-size: 12.5px; }
@@ -59,13 +61,30 @@ window.Settings = (() => {
 #settings-page .set-row .env-input { display: none; }
 #settings-page .set-row.editing .env-input { display: block; }
 #settings-page .set-row.editing .env-keys { display: none; }
-#settings-page .set-row.top .env-keys { padding-top: 8px; }
-#settings-page .set-save { display: flex; gap: 8px; align-items: center; padding: 4px 0 14px 180px; }
-#settings-page .set-save + .srow { border-top: 1px solid var(--hair); }
+#settings-page .set-row.top .env-keys { padding-top: 6px; }
+#settings-page .set-adv { margin-top: 24px; }
+#settings-page .set-adv > summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--muted); margin: 0 0 8px 2px; user-select: none; width: fit-content;
+}
+#settings-page .set-adv > summary::-webkit-details-marker { display: none; }
+#settings-page .set-adv > summary:hover { color: var(--ink); }
+#settings-page .set-adv > summary .chev { display: inline-flex; transition: transform .15s; }
+#settings-page .set-adv[open] > summary .chev { transform: rotate(90deg); }
+#settings-page .set-save {
+  position: sticky; bottom: 0; z-index: 5;
+  display: flex; gap: 10px; align-items: center;
+  margin-top: 16px; padding: 12px 16px;
+  background: var(--raised); border: 1px solid var(--accent); border-radius: var(--radius);
+}
+#settings-page .set-save .dirty-msg { font-size: 13px; font-weight: 500; color: var(--ink); margin-right: auto; }
+#settings-page .set-save[hidden] { display: none; }
 #settings-page .set-rrow { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
 #settings-page .set-rrow + .set-rrow { border-top: 1px solid var(--hair); }
 #settings-page .set-rrow .txt { flex: 1; min-width: 0; }
 #settings-page .set-rrow .n { font-size: 14px; font-weight: 500; }
+#settings-page .set-rrow .sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 #settings-page .set-rrow .d { font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings-page .set-rrow.off .n { color: var(--muted); }
 #settings-page .set-rrow .btns { display: flex; align-items: center; gap: 8px; flex: none; }
@@ -102,11 +121,14 @@ window.Settings = (() => {
     node.onclick = onclick;
     return node;
   }
-  // A label/value row; returns the row and its value cell.
-  function row(label, cls = "") {
+  // A label/value row (with optional 1-line subtitle); returns the row and its value cell.
+  function row(label, cls = "", sub = "") {
     const node = el("div", `srow set-row${cls ? " " + cls : ""}`);
+    const k = el("div", "k");
+    k.appendChild(document.createTextNode(label));
+    if (sub) k.appendChild(el("span", "sub", sub));
     const v = el("div", "v");
-    node.append(el("div", "k", label), v);
+    node.append(k, v);
     return { row: node, v };
   }
   // A switch that runs `change(checked)` and ignores status syncs meanwhile.
@@ -137,7 +159,7 @@ window.Settings = (() => {
     cards.clear();
     root = el("div", "set-root");
     const nav = el("nav", "set-nav");
-    const NAV_ICON = { devices: "server", accounts: "monitor", uploads: "upload", rojo: "folder" };
+    const NAV_ICON = { devices: "server", accounts: "user", uploads: "upload", rojo: "folder" };
     for (const [id, title] of SECTIONS) {
       const item = button("", "", () => show(id));
       item.innerHTML = `${icon(NAV_ICON[id] || "settings", 15)}<span></span>`;
@@ -245,14 +267,19 @@ window.Settings = (() => {
     rowsKey = key;
     rows.replaceChildren(...backends.map((b) => {
       const r = el("div", "set-drow");
+      r.tabIndex = 0;
+      r.setAttribute("role", "button");
       const studios = studiosFor(b.name).length;
       const app = deviceFor(b.name)?.app;
-      r.append(el("span", `dot ${b.state}`), el("span", "n", b.name), el("span", "l", b.label && b.label !== b.name ? b.label : ""),
-        el("span", "s", [STATE_LABEL[b.state] || b.state, b.state === "connected" ? `${studios} Studio${studios === 1 ? "" : "s"}` : null, app ? `app ${app}` : null].filter(Boolean).join(" · ")));
+      const cleanLabel = b.label && b.label !== b.name ? b.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+      r.append(el("span", `dot ${b.state}`), el("span", "n", b.name), el("span", "l", cleanLabel),
+        el("span", "s", [STATE_LABEL[b.state] || b.state, b.state === "connected" ? `${studios} Studio${studios === 1 ? "" : "s"}` : null, app ? `v${app}` : null].filter(Boolean).join(" · ")));
       const chev = el("span", "chev");
       chev.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>';
       r.appendChild(chev);
-      r.onclick = () => { openDevice = b.name; safe(syncDevices); const page = byId("settings-page"); if (page) page.scrollTop = 0; };
+      const open = () => { openDevice = b.name; safe(syncDevices); const page = byId("settings-page"); if (page) page.scrollTop = 0; };
+      r.onclick = open;
+      r.onkeydown = (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } };
       return r;
     }));
   }
@@ -266,7 +293,7 @@ window.Settings = (() => {
     const stateText = el("span", "state");
     const acts = el("div", "acts");
     const logs = button("Logs", "link dim", () => { const d = deviceFor(name); if (d) openDeviceLog(d); });
-    acts.append(button("Open", "link", () => selectBackend(name)), logs);
+    acts.append(button("View Studios", "link", () => selectBackend(name)), logs);
     head.append(dot, el("span", "t", name), label, stateText, acts);
     const err = el("div", "g-err");
     err.hidden = true;
@@ -287,7 +314,7 @@ window.Settings = (() => {
     };
     const fitRows = (area) => { area.rows = Math.min(10, Math.max(2, area.value.split("\n").length)); };
     const text = (field, labelText, opts = {}) => {
-      const r = row(labelText, opts.area ? "top" : "");
+      const r = row(labelText, opts.area ? "top" : "", opts.sub || "");
       const input = el(opts.area ? "textarea" : "input", opts.mono ? "mono-input" : "");
       if (!opts.area) input.type = "text";
       input.autocomplete = "off";
@@ -299,14 +326,14 @@ window.Settings = (() => {
       body.appendChild(r.row);
       return r;
     };
-    text("label", "Label", { placeholder: name });
-    text("name", "Name");
-    text("command", "Command", { mono: true });
+    text("label", "Display label", { placeholder: name, sub: "Friendly name shown across the dashboard" });
+    text("name", "Device ID", { sub: "Prefix used on this device's Studio IDs" });
+    text("command", "Command", { mono: true, sub: "Executable launched to bridge Studio MCP" });
     text("args", "Arguments", { area: true, placeholder: "One per line" });
 
     // Environment values stay hidden until the row is opened.
     let envOpen = false;
-    const envRow = text("env", "Environment", { area: true, placeholder: "KEY=VALUE, one per line" });
+    const envRow = text("env", "Environment", { area: true, placeholder: "KEY=VALUE, one per line", sub: "Hidden until you click Edit" });
     inputs.env.classList.add("env-input");
     inputs.env.rows = 4;
     const envKeys = el("div", "val mono env-keys");
@@ -324,6 +351,8 @@ window.Settings = (() => {
     }
 
     const bar = el("div", "set-save");
+    bar.hidden = true;
+    bar.appendChild(el("span", "dirty-msg", "Unsaved changes — saving will restart this device's MCP."));
     const save = button("Save & restart", "link white", async () => {
       const b = backendFor(name);
       if (!b) return;
@@ -357,11 +386,11 @@ window.Settings = (() => {
       const b = backendFor(name);
       if (b) sync(b, deviceFor(name), true);
     });
-    bar.append(save, discard);
+    bar.append(discard, save);
     body.appendChild(bar);
 
     // Saved on its own: the limit needs no restart.
-    const copiesRow = row("Playtests happening at once");
+    const copiesRow = row("Max concurrent playtests", "", "Leave blank for no limit (saves immediately)");
     const copies = el("input");
     copies.type = "number";
     copies.min = "1";
@@ -382,7 +411,7 @@ window.Settings = (() => {
     copiesRow.v.appendChild(copies);
     body.appendChild(copiesRow.row);
 
-    const machineRow = row("Machine enabled");
+    const machineRow = row("Device enabled", "", "Allow agents to connect to Studios on this device");
     const machine = toggle(async (on) => {
       try {
         await api(`/api/backends/${enc}/enabled`, "POST", { enabled: on });
@@ -393,13 +422,13 @@ window.Settings = (() => {
     machineRow.row.appendChild(machine.label);
     body.appendChild(machineRow.row);
 
-    const clientRow = row("Client");
+    const clientRow = row("Companion app", "", "Background RAG app running on this device");
     const clientVal = el("div", "val");
     clientRow.v.appendChild(clientVal);
     const client = toggle(async (on) => {
       try {
         await api(`/api/devices/${enc}/${on ? "enable" : "disable"}`, "POST", {});
-        toast(`${name} client turned ${on ? "on" : "off"}`);
+        toast(`${name} companion app turned ${on ? "on" : "off"}`);
       } catch (e) { toast(e.message, true); client.box.checked = !on; }
       await refreshStatus();
     });
@@ -421,14 +450,22 @@ window.Settings = (() => {
       box.append(...nodes);
       return [el("div", "set-gtitle", title), box];
     };
+    const statusGroup = group("Companion app & system", [clientRow.row, systemRow.row]);
     const routesGroup = group("Routes", [routesList, routesFoot]);
     const rowOf = (field) => inputs[field].closest(".set-row");
+    const advDetails = el("details", "set-adv");
+    const advSummary = el("summary");
+    advSummary.innerHTML = `<span class="chev">${icon("chevron", 13)}</span><span>Advanced connection</span>`;
+    const advBox = el("div", "set-box");
+    advBox.append(rowOf("name"), rowOf("command"), rowOf("args"), envRow.row);
+    advDetails.append(advSummary, advBox);
     body.replaceChildren(
-      ...group("Connection", [rowOf("label"), rowOf("name"), rowOf("command"), rowOf("args"), envRow.row, bar]),
-      ...group("Playtests", [copiesRow.row]),
-      ...group("Status", [machineRow.row, clientRow.row, systemRow.row]),
+      ...group("General", [rowOf("label"), machineRow.row, copiesRow.row]),
+      ...statusGroup,
       ...routesGroup,
+      advDetails,
       ...group("Danger zone", [foot]),
+      bar,
     );
 
     function renderRoutes(d) {
@@ -473,9 +510,11 @@ window.Settings = (() => {
 
     function showDirty() {
       const dirty = drafts.has(name);
+      bar.hidden = !dirty;
       save.disabled = !dirty;
       discard.hidden = !dirty;
       node.classList.toggle("dirty", dirty);
+      if (dirty && ["name", "command", "args", "env"].some((f) => f in draft())) advDetails.open = true;
       // An edited environment stays open so the change stays in view.
       envEdit.disabled = envOpen && "env" in draft();
     }
@@ -505,8 +544,7 @@ window.Settings = (() => {
       if (!copiesDirty && document.activeElement !== copies) copies.value = b.maxTestCopies || "";
       setChecked(machine.box, b.enabled);
 
-      clientRow.row.hidden = !d;
-      systemRow.row.hidden = !d;
+      for (const node of statusGroup) node.hidden = !d;
       for (const node of routesGroup) node.hidden = !d;
       if (d) {
         setChecked(client.box, d.enabled);
@@ -524,20 +562,22 @@ window.Settings = (() => {
   }
 
   /* ---------- how devices connect ---------- */
-  // A route-style row: a name, its address under it, and a control on the right.
-  function routeRow(nameText) {
+  // A route-style row: a name, optional subtitle, its address under it, and a control on the right.
+  function routeRow(nameText, subText = "") {
     const node = el("div", "set-rrow");
     const txt = el("div", "txt");
     const n = el("div", "n", nameText);
+    txt.appendChild(n);
+    if (subText) txt.appendChild(el("div", "sub", subText));
     const d = el("div", "d");
-    txt.append(n, d);
+    txt.appendChild(d);
     const right = el("div", "btns");
     node.append(txt, right);
     return { node, d, right };
   }
   function buildNetwork() {
     const box = el("div", "set-box");
-    const lanRow = routeRow("LAN");
+    const lanRow = routeRow("LAN", "Allow devices on your local network to connect directly");
     const lan = toggle(async (on) => {
       if (on && !confirm("Open the device port on this PC's LAN address? Windows may ask to allow it through the firewall.")) { lan.box.checked = false; return; }
       try {
@@ -547,9 +587,7 @@ window.Settings = (() => {
       await refreshStatus();
     });
     lanRow.right.appendChild(lan.label);
-    lanRow.node.title = "Devices on this network connect straight to this PC";
-    const tsRow = routeRow("Tailscale");
-    tsRow.node.title = "Devices connect through your tailnet from anywhere";
+    const tsRow = routeRow("Tailscale", "Remote connections over your tailnet from anywhere");
     network.lan = lan.box;
     network.lanRow = lanRow;
     network.tsRow = tsRow;
@@ -577,11 +615,16 @@ window.Settings = (() => {
   /* ---------- accounts and uploads (rendered by assets.js) ---------- */
   function renderAssets() {
     for (const [id, method] of [["accounts", "renderAccounts"], ["uploads", "renderSettings"]]) {
-      const { card, body } = sections[id];
+      const { card, head, body } = sections[id];
       const render = window.Assets?.[method];
       const item = root.querySelector(`.set-nav button[data-id="${id}"]`);
       card.hidden = typeof render !== "function";
       if (item) item.hidden = card.hidden;
+      if (id === "accounts" && !card.hidden && !head.querySelector(".acts") && typeof window.Assets?.addAccount === "function") {
+        const acts = el("div", "acts");
+        acts.appendChild(button("Add account", "link", () => window.Assets.addAccount()));
+        head.appendChild(acts);
+      }
       if (card.hidden || body.contains(document.activeElement)) continue;
       body.className = "set-body raw";
       try { render(body); } catch (e) { console.error(`Settings: ${method} failed`, e); }
@@ -590,7 +633,7 @@ window.Settings = (() => {
 
   /* ---------- rojo ---------- */
   function buildRojo() {
-    const r = row("Studio plugin");
+    const r = row("Studio plugin", "", "Syncs Rojo projects with Roblox Studio on this PC. Restart open Studios after installing.");
     r.row.appendChild(button("Install", "link", async () => {
       try {
         const result = await api("/api/rojo/plugin/install", "POST", {});

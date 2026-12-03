@@ -716,18 +716,24 @@ window.Assets = (() => {
         <input type="text" class="acct-in" data-acc="label" data-id="${id}" value="${esc(account.label)}" spellcheck="false">
       </div>
       <div class="srow">
-        <div class="txt"><div class="t" title="Who these credentials belong to. Filled in from a valid cookie. A user-owned place can only be uploaded to by this same user; group places work for any account with rights in the group.">Roblox user ID</div></div>
+        <div class="txt">
+          <div class="t">Roblox user ID</div>
+          <div class="s">Auto-filled from cookie; required for user-owned places</div>
+        </div>
         <input type="text" class="acct-in" data-acc="userId" data-id="${id}" value="${esc(account.userId || "")}" placeholder="User ID" spellcheck="false">
       </div>
       <div class="srow wrap">
-        <div class="txt"><div class="t" title="One key can cover everything, or give each kind of asset its own">Open Cloud keys</div></div>
+        <div class="txt">
+          <div class="t">Open Cloud keys</div>
+          <div class="s">One key can cover all uploads, or scope keys to specific asset types</div>
+        </div>
         <button class="link" type="button" data-key-add="${id}">Add key</button>
         <div class="keys">${(account.keys || []).map((entry) => keyRowHtml(account.id, entry)).join("") || '<div class="hint">No keys</div>'}</div>
       </div>
       <div class="srow">
         <div class="txt">
-          <div class="t" title="Only badge icons need it. Paste without quotes; it grants full account access.">.ROBLOSECURITY cookie</div>
-          ${checked ? `<div class="s${account.cookieValid === false ? " err" : ""}">${esc(checked)}</div>` : ""}
+          <div class="t">.ROBLOSECURITY cookie</div>
+          <div class="s${account.cookieValid === false ? " err" : ""}">${esc(checked || "Only needed for badge icons · grants full account access")}</div>
         </div>
         <div class="secret acct-in">
           <input type="password" data-acc="cookie" data-id="${id}" autocomplete="off" spellcheck="false" placeholder="${account.hasCookie ? `Saved · ${account.cookieLength} characters` : "Not set"}"${account.hasCookie ? ' title="Type to replace the saved cookie"' : ""}>
@@ -753,7 +759,7 @@ window.Assets = (() => {
       account.hasCookie ? (account.cookieValid === false ? tag("bad", "Cookie", "The cookie no longer works") : tag("dim", "Cookie")) : "",
     ].join("");
     return `<div class="panel-box acct${account.isActive ? " is-active" : ""}${open ? " open" : ""}">
-      <div class="g-head" data-toggle="${esc(key)}">
+      <div class="g-head" data-toggle="${esc(key)}" role="button" tabindex="0" aria-expanded="${open}">
         <img class="avatar" src="${esc(account.avatar || BLANK_AVATAR)}" alt="">
         <span class="t">${esc(account.label)}</span>
         <span class="l">${esc(who)}</span>
@@ -773,9 +779,10 @@ window.Assets = (() => {
     accountsSig = accountsSignature();
     formDirty = false;
     if (!loaded) { host.innerHTML = '<div class="empty">Loading…</div>'; return; }
+    const standalone = host.closest("#settings-page") == null;
     host.innerHTML = `<div class="acct-list">
-      <div class="acct-top"><button class="white" type="button" data-acc-add>Add account</button></div>
-      ${state.accounts.length ? state.accounts.map(accountCard).join("") : '<div class="empty">No accounts</div>'}
+      ${standalone ? '<div class="acct-top"><button class="white" type="button" data-acc-add>Add account</button></div>' : ""}
+      ${state.accounts.length ? state.accounts.map(accountCard).join("") : '<div class="empty">No accounts configured. Click Add account to set up a Roblox uploader.</div>'}
     </div>`;
     bindAccounts(host);
   }
@@ -811,6 +818,9 @@ window.Assets = (() => {
       head.onclick = (event) => {
         if (event.target.closest("button, input, textarea, select, a")) return;
         toggle(head.dataset.toggle);
+      };
+      head.onkeydown = (event) => {
+        if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggle(head.dataset.toggle); }
       };
     });
     on("[data-toggle-btn]", (button) => toggle(button.dataset.toggleBtn));
@@ -962,8 +972,8 @@ window.Assets = (() => {
     const config = state.config || {};
     const review = config.review || {};
     const auto = config.autoDecide || {};
-    const row = (key, label, control, { sub = false, title = "" } = {}) => `<div class="srow${sub ? " sub" : ""}" data-row="${key}">
-        <div class="txt"><div class="t"${title ? ` title="${esc(title)}"` : ""}>${label}</div></div>${control}
+    const row = (key, label, control, { sub = false, desc = "", title = "" } = {}) => `<div class="srow${sub ? " sub" : ""}" data-row="${key}">
+        <div class="txt"><div class="t"${title ? ` title="${esc(title)}"` : ""}>${label}</div>${desc ? `<div class="s">${esc(desc)}</div>` : ""}</div>${control}
       </div>`;
     const toggle = (key, on) => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? "checked" : ""}><span class="track"></span></label>`;
     const number = (key, value, unit, min, max) => `<div class="ctl"><input type="number" data-set="${key}" min="${min}" max="${max}" value="${esc(value)}"><span class="unit">${unit}</span></div>`;
@@ -975,48 +985,68 @@ window.Assets = (() => {
       ${config.forcedLock ? banner("danger", "Locked by the --lock-uploads launch flag") : ""}
       ${review.enabled && config.reviewerFound === false ? banner("warn", `Screening is on, but ${esc(review.command)} is not on PATH`) : ""}
       ${group("Uploads", [
-        row("locked", "Lock uploads", toggle("locked", config.uploadsLocked), { title: "Requests still arrive and are screened, but approving one sends nothing to Roblox" }),
-        row("bleed", "Bleed transparent edges", toggle("bleed", config.bleedImages !== false), { title: "Runs every PNG through chipng's alpha bleeding so edges do not turn dark when Roblox scales it" }),
+        row("locked", "Lock all uploads", toggle("locked", config.uploadsLocked), { desc: "Queue and screen requests, but block sending anything to Roblox" }),
+        row("bleed", "Fix transparent PNG fringes", toggle("bleed", config.bleedImages !== false), { desc: "Bleed alpha edges so transparent icons don't show dark halos when scaled" }),
       ])}
-      ${group("Screening", [
-        row("review", "Enabled", toggle("review", review.enabled), { title: "Codex judges every image against the Roblox Community Standards" }),
-        row("review-model", "Model", text("review-model", review.model, "gpt-5.6-luna"), { sub: true, title: review.fallbackModel ? `${review.fallbackModel} judges when this one is out of usage` : "" }),
+      ${group("AI screening", [
+        row("review", "Screen images before upload", toggle("review", review.enabled), { desc: "Checks images against Roblox Community Standards using Codex" }),
+        row("review-model", "Model", text("review-model", review.model, "gpt-5.6-luna"), { sub: true, desc: review.fallbackModel ? `Falls back to ${review.fallbackModel} if out of usage` : "" }),
         row("review-effort", "Reasoning effort", select("review-effort", review.effort, review.efforts || ["minimal", "low", "medium", "high", "xhigh", "max"]), { sub: true }),
         row("review-timeout", "Time limit", number("review-timeout", Math.round((review.timeoutMs || 240000) / 1000), "seconds", 30, 1800), { sub: true }),
-        row("auto-clear", "Auto-approve when clear", toggle("auto-clear", auto.approveClear), { sub: true }),
-        row("auto-violation", "Auto-deny violations", toggle("auto-violation", auto.denyViolations), { sub: true, title: "Leaves out each flagged image; the rest go on by their own verdict" }),
-        row("auto-no-images", "Auto-approve without images", toggle("auto-no-images", auto.approveWithoutImages !== false), { title: "Audio, video, models, and items with no icons" }),
-        row("auto-unreviewable", "Auto-approve with nothing to see or play", toggle("auto-unreviewable", auto.approveUnreviewable !== false), { title: "When the one above is off: audio and video still wait for you" }),
+        row("auto-clear", "Auto-approve clear images", toggle("auto-clear", auto.approveClear), { sub: true, desc: "Upload automatically when screening finds no issues" }),
+        row("auto-violation", "Auto-decline flagged images", toggle("auto-violation", auto.denyViolations), { sub: true, desc: "Skip flagged items; other items in the batch continue" }),
       ])}
-      ${group("Waiting", [
-        row("wait", "Approval wait", number("wait", Math.round((config.approvalWaitMs || 110000) / 1000), "seconds", 10, 600), { title: "How long a tool call blocks before the agent polls instead" }),
-        row("ttl", "Request lifetime", number("ttl", config.requestTtlHours || 24, "hours", 1, 168)),
+      ${group("Non-image uploads", [
+        row("auto-no-images", "Auto-approve non-image uploads", toggle("auto-no-images", auto.approveWithoutImages !== false), { desc: "Audio, video, models, meshes, and items without icons" }),
+        row("auto-unreviewable", "Still auto-approve models & meshes", toggle("auto-unreviewable", auto.approveUnreviewable !== false), { sub: true, desc: "Audio and video wait for your approval; non-media items upload immediately" }),
       ])}
-      ${group("Alerts", [
-        row("sound", "Notification sound", toggle("sound", config.notify?.sound !== false)),
-        row("front", "Bring window to front", toggle("front", config.notify?.bringToFront)),
+      ${group("Timeouts", [
+        row("wait", "Agent wait time", number("wait", Math.round((config.approvalWaitMs || 110000) / 1000), "seconds", 10, 600), { desc: "How long a tool call waits before switching to polling" }),
+        row("ttl", "Request expiration", number("ttl", config.requestTtlHours || 24, "hours", 1, 168), { desc: "Expire unanswered requests after this many hours" }),
       ])}
-      <div class="as-foot"><button class="white" type="button" data-set-save>Save</button></div>
+      ${group("Notifications", [
+        row("sound", "Notification sound", toggle("sound", config.notify?.sound !== false), { desc: "Play a chime when an upload needs approval" }),
+        row("front", "Bring window to front", toggle("front", config.notify?.bringToFront), { desc: "Focus RAG automatically when an approval arrives" }),
+      ])}
+      <div class="as-foot" data-set-foot>
+        <span class="as-status" data-set-status>All changes saved</span>
+        <button class="link dim" type="button" data-set-discard hidden>Discard</button>
+        <button class="white" type="button" data-set-save disabled>Save changes</button>
+      </div>
     </div>`;
 
     const field = (key) => host.querySelector(`[data-set="${key}"]`);
-    const syncScreening = () => {
+    const foot = host.querySelector("[data-set-foot]");
+    const statusEl = host.querySelector("[data-set-status]");
+    const discardBtn = host.querySelector("[data-set-discard]");
+    const saveBtn = host.querySelector("[data-set-save]");
+    const syncDirty = () => {
+      foot.classList.toggle("dirty", settingsDirty);
+      statusEl.textContent = settingsDirty ? "You have unsaved changes" : "All changes saved";
+      discardBtn.hidden = !settingsDirty;
+      saveBtn.disabled = !settingsDirty;
+    };
+    const syncVisibility = () => {
       const on = field("review").checked;
       for (const key of ["review-model", "review-effort", "review-timeout", "auto-clear", "auto-violation"]) {
-        // Only shown while screening is on, as in T3 Code.
-        const row = host.querySelector(`[data-row="${key}"]`);
-        if (row) row.hidden = !on;
+        const r = host.querySelector(`[data-row="${key}"]`);
+        if (r) r.hidden = !on;
       }
+      const unrevRow = host.querySelector('[data-row="auto-unreviewable"]');
+      if (unrevRow) unrevRow.hidden = field("auto-no-images").checked;
     };
-    field("review").addEventListener("change", syncScreening);
-    syncScreening();
+    field("review").addEventListener("change", syncVisibility);
+    field("auto-no-images").addEventListener("change", syncVisibility);
+    syncVisibility();
+    syncDirty();
     if (config.forcedLock) field("locked").disabled = true;
     host.querySelectorAll("[data-set]").forEach((input) => {
-      input.addEventListener("input", () => { settingsDirty = true; });
-      input.addEventListener("change", () => { settingsDirty = true; });
+      input.addEventListener("input", () => { settingsDirty = true; syncDirty(); });
+      input.addEventListener("change", () => { settingsDirty = true; syncDirty(); });
     });
+    discardBtn.onclick = () => drawSettings();
 
-    host.querySelector("[data-set-save]").onclick = async () => {
+    saveBtn.onclick = async () => {
       try {
         await api("/api/assets/config", "POST", {
           approvalWaitMs: Number(field("wait").value) * 1000,
@@ -1242,5 +1272,6 @@ window.Assets = (() => {
     refresh: () => refresh(true),
     renderAccounts,
     renderSettings,
+    addAccount,
   };
 })();
