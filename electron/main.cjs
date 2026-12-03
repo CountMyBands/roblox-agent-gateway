@@ -84,7 +84,8 @@ let dataRoot = null;
 let gatewayOrigin = null;
 let windowOrigin = null;
 let doorway = null; // ports and options; doorway.active once it fronts the gateway
-let pendingCount = 0;
+let approvalsWaiting = 0; // asset requests waiting on the user's decision
+let badge = null; // the app icon's current badge (pickBadge)
 let windowAllowed = false; // set once startup knows the dashboard's address
 const dashboardUrl = () => `${windowOrigin}/`;
 
@@ -349,18 +350,55 @@ function assetPath(name) {
     : path.join(app.getAppPath(), "electron", "assets", name);
 }
 
-function trayIcon(name, fallbackColor) {
-  const icon = nativeImage.createFromPath(assetPath(`status-${name}.png`));
-  return icon.isEmpty() ? fallbackIcon(fallbackColor) : icon.resize({ width: 20, height: 20, quality: "best" });
+const STATE_COLORS = { good: "#0ca30c", warning: "#fab219", critical: "#d03b3b", off: "#898781" };
+
+// The tray icon for a gateway state, with the badge's mark in its corner when
+// one is showing. The badged icons are drawn at each display scale
+// (status-good-approval@1.25x.png and so on), so they load unscaled.
+function trayIcon(state, badgeKind = null) {
+  if (badgeKind) {
+    const badged = nativeImage.createFromPath(assetPath(`status-${state}-${badgeKind}.png`));
+    if (!badged.isEmpty()) return badged;
+  }
+  const icon = nativeImage.createFromPath(assetPath(`status-${state}.png`));
+  return icon.isEmpty() ? fallbackIcon(STATE_COLORS[state]) : icon.resize({ width: 20, height: 20, quality: "best" });
 }
 
-const icons = {
-  good: () => trayIcon("good", "#0ca30c"),
-  warning: () => trayIcon("warning", "#fab219"),
-  critical: () => trayIcon("critical", "#d03b3b"),
-  off: () => trayIcon("off", "#898781"),
-  pending: () => trayIcon("pending", "#e13835"),
-};
+const icons = Object.fromEntries(Object.keys(STATE_COLORS).map((state) => [state, () => trayIcon(state)]));
+
+// The taskbar overlay for a badge (badge-approval.png and its @Nx sizes).
+function overlayIcon(badgeKind) {
+  const icon = nativeImage.createFromPath(assetPath(`badge-${badgeKind}.png`));
+  return icon.isEmpty() ? fallbackIcon("#e0241b") : icon;
+}
+
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+// The one badge the app icon shows: the most urgent thing that needs the user
+// to act, or null. Candidates are in priority order and the first one wins:
+//   1. Studio signed out on a machine (nothing works until someone signs in)
+//   2. uploads waiting for approval
+// Uploads still being screened, running or finished need nobody, so they show
+// nothing. Each badge has art in electron/assets: badge-<kind>.png for the
+// taskbar overlay and status-<state>-<kind>.png for the tray
+// (scripts/generate-icons.mjs draws both).
+function pickBadge({ approvals = 0 } = {}) {
+  const candidates = [
+    approvals > 0 && { kind: "approval", count: approvals, text: `${plural(approvals, "upload")} waiting for your approval` },
+  ];
+  return candidates.find(Boolean) || null;
+}
+
+// A hub from before needsYou counts every pending request.
+const approvalsFrom = (status) => status?.assets?.needsYou ?? status?.assets?.pending ?? 0;
+
+function showBadge(next) {
+  badge = next;
+  if (process.platform === "win32" && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setOverlayIcon(badge ? overlayIcon(badge.kind) : null, badge ? badge.text : "");
+  }
+  if (process.platform === "darwin") app.dock?.setBadge(badge ? (badge.count ? String(badge.count) : "!") : "");
+}
 
 function loginSettings() {
   if (app.isPackaged) return { path: process.execPath, args: ["--hidden"] };
@@ -389,7 +427,7 @@ function buildTrayMenu() {
   if (!tray) return;
   if (device) {
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: pendingCount ? `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "No asset requests waiting", enabled: false },
+      { label: approvalsWaiting ? `${plural(approvalsWaiting, "asset request")} waiting for you` : "No asset requests waiting for you", enabled: false },
       { label: deviceLine(), enabled: false },
       { type: "separator" },
       { label: "Open Roblox Agent Gateway", click: showWindow },
@@ -402,7 +440,7 @@ function buildTrayMenu() {
     return;
   }
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: pendingCount ? `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "No asset requests waiting", enabled: false },
+    { label: approvalsWaiting ? `${plural(approvalsWaiting, "asset request")} waiting for you` : "No asset requests waiting for you", enabled: false },
     { type: "separator" },
     { label: "Open Roblox Agent Gateway", click: showWindow },
     {
@@ -482,7 +520,7 @@ function createWindow({ showWhenReady }) {
   window.once("ready-to-show", () => {
     if (showWhenReady && mainWindow === window) showWindow();
   });
-  if (process.platform === "win32" && pendingCount) window.setOverlayIcon(icons.pending(), `${pendingCount} waiting`);
+  if (process.platform === "win32" && badge) window.setOverlayIcon(overlayIcon(badge.kind), badge.text);
   void window.loadURL(dashboardUrl());
 }
 
@@ -504,28 +542,25 @@ async function refreshTray() {
   const enabled = status.backends.filter((backend) => backend.enabled);
   const connected = enabled.filter((backend) => backend.state === "connected");
   const connecting = enabled.filter((backend) => backend.state === "connecting");
-  const icon = enabled.length === 0
-    ? icons.off()
+  const state = enabled.length === 0
+    ? "off"
     : connected.length === enabled.length
-      ? icons.good()
+      ? "good"
       : connected.length > 0 || connecting.length > 0
-        ? icons.warning()
-        : icons.critical();
-  tray.setImage(icon);
+        ? "warning"
+        : "critical";
+  const previous = approvalsWaiting;
+  approvalsWaiting = approvalsFrom(status);
+  showBadge(pickBadge({ approvals: approvalsWaiting }));
+  tray.setImage(trayIcon(state, badge?.kind));
   const summary = status.backends.map((backend) => `${backend.name}: ${backend.state}`).join(", ");
-  const previous = pendingCount;
-  pendingCount = status.assets?.pending || 0;
-  const waiting = pendingCount ? ` - ${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting` : "";
-  tray.setToolTip(`Roblox Agent Gateway${summary ? ` - ${summary}` : ""}${waiting}`.slice(0, 127));
-  if (process.platform === "win32" && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setOverlayIcon(pendingCount ? icons.pending() : null, pendingCount ? `${pendingCount} waiting` : "");
-  }
-  if (process.platform === "darwin") app.dock?.setBadge(pendingCount ? String(pendingCount) : "");
+  // The badge leads the tooltip: it is why the user is looking.
+  tray.setToolTip(`Roblox Agent Gateway${badge ? ` - ${badge.text}` : ""}${summary ? ` - ${summary}` : ""}`.slice(0, 127));
   // The hub announces new requests itself; a device learns of them here.
-  if (device && pendingCount > previous) {
-    announce({ title: `${pendingCount} asset request${pendingCount === 1 ? "" : "s"} waiting`, target: "Review it in Roblox Agent Gateway" });
+  if (device && approvalsWaiting > previous) {
+    announce({ title: `${plural(approvalsWaiting, "asset request")} waiting`, target: "Review it in Roblox Agent Gateway" });
   }
-  if (previous !== pendingCount) buildTrayMenu();
+  if (previous !== approvalsWaiting) buildTrayMenu();
 }
 
 function createTray() {

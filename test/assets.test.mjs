@@ -984,3 +984,30 @@ test("gateway_status and the status API report the place cache and pending appro
   assert.equal(typeof status.assets.pending, "number");
   assert.equal(status.assets.account, "User Eleven");
 });
+
+test("the icon badge counts only requests waiting on the user, not ones still being screened", async () => {
+  const before = assets.needsYouCount();
+  const pendingBefore = assets.pendingCount();
+  const make = (title) => {
+    const file = png(`${title}.png`, 20);
+    const sha256 = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    return assets.queue.create({ tool: "upload_images", type: "Images", title, editable: {}, banners: [], files: [file], fileHashes: [sha256] }, async () => ({ items: [], uploaded: 0, failed: 0 }));
+  };
+  const screening = make("badge-screening");
+  assets.queue.update(screening, { review: { state: "running" } });
+  const waiting = make("badge-waiting");
+  assert.equal(assets.pendingCount(), pendingBefore + 2, "both are pending");
+  assert.equal(assets.needsYouCount(), before + 1, "only the one past the screening needs the user");
+  const tray = await getJson("/api/tray");
+  assert.equal(tray.assets.needsYou, assets.needsYouCount());
+  assert.equal(tray.assets.pending, assets.pendingCount());
+  assert.equal((await getJson("/api/status")).assets.needsYou, assets.needsYouCount());
+
+  // A verdict that leaves it for a human puts it on the badge; a decided or
+  // cancelled request leaves it.
+  assets.queue.update(screening, { review: { state: "done", verdict: "caution", summary: "look", concerns: [] } });
+  assert.equal(assets.needsYouCount(), before + 2);
+  assets.queue.deny(screening.id, "test cleanup");
+  assets.queue.deny(waiting.id, "test cleanup");
+  assert.equal(assets.needsYouCount(), before);
+});

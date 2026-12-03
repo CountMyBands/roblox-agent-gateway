@@ -60,4 +60,38 @@ await fs.writeFile(path.join(OUTPUT, "icon.ico"), await pngToIco(icoPngs));
 // drawn at 256px, so it is rendered at 4x density rather than scaled up.
 await sharp(Buffer.from(gatewaySvg(COLORS.good)), { density: 288 }).resize(1024, 1024).png().toFile(path.join(OUTPUT, "icon-1024.png"));
 
+// Badges: the app icon's "needs you" marks (electron/main.cjs pickBadge).
+// Each is a red disc with a white symbol, drawn in a 32-unit box; a white rim
+// keeps the disc apart from the dark tile and from light or dark taskbars.
+const BADGES = {
+  // An upload waiting for approval: a bold up arrow.
+  approval: `<path fill="#fff" d="M16 5.5 L26 16 H19.75 V25.5 H12.25 V16 H6 Z"/>`,
+};
+const badgeSvg = (symbol, size) => Buffer.from(`
+  <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="15.25" fill="#fff"/>
+    <circle cx="16" cy="16" r="13.5" fill="#e0241b"/>
+    ${symbol}
+  </svg>
+`);
+// Each file is drawn at its own pixel size, not scaled, so the symbol stays
+// sharp. Electron loads name@1.25x.png and the rest for high-DPI displays.
+const SCALES = [[1, ""], [1.25, "@1.25x"], [1.5, "@1.5x"], [2, "@2x"]];
+for (const [name, symbol] of Object.entries(BADGES)) {
+  for (const [scale, suffix] of SCALES) {
+    const size = Math.round(16 * scale);
+    // The taskbar overlay: Windows draws it over the button's corner.
+    await sharp(badgeSvg(symbol, size)).png().toFile(path.join(OUTPUT, `badge-${name}${suffix}.png`));
+    // The tray has no overlay, so its icon carries the badge in its corner.
+    const badge = Math.round(size * 0.75);
+    for (const [state, color] of Object.entries(COLORS)) {
+      const base = await sharp(gatewaySvg(color)).resize(size, size).png().toBuffer();
+      await sharp(base)
+        .composite([{ input: await sharp(badgeSvg(symbol, badge)).png().toBuffer(), left: size - badge, top: size - badge }])
+        .png()
+        .toFile(path.join(OUTPUT, `status-${state}-${name}${suffix}.png`));
+    }
+  }
+}
+
 console.log(`Generated RAG icons in ${OUTPUT}`);

@@ -2601,7 +2601,7 @@ Rules:
       activeCalls: [...this.activeCalls.values()].map((call) => ({ ...call, durationMs: Date.now() - call.startedAt })),
       transfer: this.transferSummary(),
       places: Object.fromEntries([...this.places.entries()].map(([fullId, entry]) => [fullId, { place: entry.info || null, problem: entry.problem || null, checkedAt: entry.checkedAt ? new Date(entry.checkedAt).toISOString() : null }])),
-      assets: this.assets ? { pending: this.assets.pendingCount(), uploadsLocked: Boolean(this.assets.config.uploadsLocked), account: this.assets.accounts.describe(this.assets.accounts.active())?.label || null } : null,
+      assets: this.assets ? { pending: this.assets.pendingCount(), needsYou: this.assets.needsYouCount(), uploadsLocked: Boolean(this.assets.config.uploadsLocked), account: this.assets.accounts.describe(this.assets.accounts.active())?.label || null } : null,
       playtests: this.playtests.summary(),
       ...(this.scriptedPlaytests ? { runPlaytest: this.scriptedPlaytests.summary() } : {}),
       launches: this.launcher.summary(),
@@ -2970,7 +2970,7 @@ app.get("/api/activity", (req, res) => {
 // Just what the tray icon shows, polled every few seconds.
 app.get("/api/tray", (_req, res) => res.json({
   backends: [...gateway.backends.values()].map((rt) => ({ name: rt.config.name, state: rt.state, enabled: rt.config.enabled !== false })),
-  assets: gateway.assets ? { pending: gateway.assets.pendingCount() } : null,
+  assets: gateway.assets ? { pending: gateway.assets.pendingCount(), needsYou: gateway.assets.needsYouCount() } : null,
 }));
 app.get("/api/tools", (_req, res) => {
   const disabled = new Set(gateway.config.disabledTools);
