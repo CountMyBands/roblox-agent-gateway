@@ -467,12 +467,21 @@
   /* Each device's tools: a grid of cells split by hairlines, inside its box. */
   /* Each cell draws its right and bottom line; the grid reaches 1px past the
      box so the last column's and last row's lines sit under its edge. */
-  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin: 0 -1px -1px 0; }
-  .tool-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 20px; border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair); cursor: pointer; }
+  .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin: 0 -1px -1px 0; }
+  .tool-card { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 18px; border-right: 1px solid var(--hair); border-bottom: 1px solid var(--hair); cursor: pointer; }
   .tool-card:hover { background: var(--raised); }
   .tool-card.is-off { background: color-mix(in srgb, var(--page) 45%, var(--panel)); }
-  .tool-card .name { font-family: var(--mono); font-size: 12.5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool-card .name.off { color: var(--muted); }
+  .tool-card .t-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .tool-card .t-label { font-size: 13.5px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-card .t-label.off { color: var(--muted); }
+  .tool-card .name { font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-card .name.off { color: var(--faint); }
+  .tool-scope-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .tool-scope-head .t { font-size: 14.5px; font-weight: 600; }
+  .tool-scope-head .l { font-size: 13px; color: var(--muted); }
+  .tool-scope-head .acts { margin-left: auto; display: flex; gap: 8px; }
+  .tool-cat-title { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 10px 18px 8px; background: color-mix(in srgb, var(--raised) 50%, var(--panel)); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .tool-cat-title .n { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
   .tool-grid .g-empty { grid-column: 1 / -1; }
   /* Switches: rounded squares, like the rest of the controls. */
   .switch { display: inline-block; margin-left: auto; position: relative; width: 34px; height: 20px; flex: none; cursor: pointer; vertical-align: middle; }
@@ -675,11 +684,8 @@
       </div>
     </div>
     <div class="toolbar">
-      <div class="seg inline-seg" id="tools-state">
-        <button type="button" data-tfilter="all" class="on">All</button>
-        <button type="button" data-tfilter="disabled">Disabled only</button>
-      </div>
-      <input type="search" id="tool-filter" placeholder="Filter tools…">
+      <div class="seg inline-seg" id="tools-scope"></div>
+      <input type="search" id="tool-filter" placeholder="Search all tools…">
     </div>
     <div id="tool-groups"></div>
   </div></main>
@@ -2087,114 +2093,166 @@ async function refreshDeviceLog(scroll = false) {
 $("dl-close").onclick = () => $("device-log-dialog").close();
 $("dl-copy").onclick = async () => { try { await navigator.clipboard.writeText($("dl-lines").textContent); toast("Log copied"); } catch { toast("Copy failed", true); } };
 
-/* ---------- tools (grouped per machine) ---------- */
-let toolsFilterState = "all"; // all | disabled
-const collapsedToolGroups = new Set();
+/* ---------- tools (device-scoped, category-grouped) ---------- */
+let toolsScope = "gateway"; // machine name or "__disabled"
 
-function setToolsFilter(next) {
-  toolsFilterState = next;
-  $("tools-state").querySelectorAll("button[data-tfilter]").forEach((b) => b.classList.toggle("on", b.dataset.tfilter === next));
-  state.toolsKey = "";
-  renderToolsPage();
+const TOOL_CATEGORIES = [
+  ["Asset uploads", /^(upload_|update_(products|game_passes|badges)|asset_|cancel_asset_|save_image)/],
+  ["Playtesting & capture", /(play|screenshot|screen_capture|video|record|emulated|mouse|keyboard|input|console)/],
+  ["Scripts & editing", /(luau|script|edit|plugin)/],
+  ["Rojo sync", /^rojo_/],
+  ["Scene & Studios", /(instance|place|studio|game_tree|selection|property|camera|terrain|mesh|model|open_test_copy)/],
+];
+function toolCategory(name) {
+  for (const [label, rx] of TOOL_CATEGORIES) if (rx.test(name)) return label;
+  return "Gateway & devices";
 }
-$("tools-state").onclick = (event) => {
-  const b = event.target.closest("button[data-tfilter]");
-  if (b) setToolsFilter(b.dataset.tfilter);
-};
+function toolLabel(name) {
+  const words = String(name).replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1).replace(/\bluau\b/gi, "Luau").replace(/\brojo\b/gi, "Rojo").replace(/\bui\b/gi, "UI");
+}
+function buildToolCard(machineName, t, showMachine = false) {
+  const card = el("label", "tool-card" + (!t.enabled ? " is-off" : ""));
+  card.title = `${t.name} on ${machineName}`;
+  card.innerHTML = `<span class="t-info"><span class="t-label"></span><span class="name"></span></span><span class="switch"><input type="checkbox"><span class="track"></span></span>`;
+  const lbl = card.querySelector(".t-label");
+  lbl.textContent = toolLabel(t.name);
+  lbl.classList.toggle("off", !t.enabled);
+  const nm = card.querySelector(".name");
+  nm.textContent = showMachine ? `${machineName} · ${t.name}` : t.name;
+  nm.classList.toggle("off", !t.enabled);
+  const box = card.querySelector("input");
+  box.checked = t.enabled;
+  box.onchange = () => saveTool(machineName, t.name, box.checked);
+  return card;
+}
 
 function renderToolsPage() {
-  if (state.view !== "tools") return;
-  const filter = $("tool-filter").value.trim().toLowerCase();
   const machines = state.tools?.machines || [];
-  const totalTools = machines.reduce((n, m) => n + m.tools.length, 0);
   const totalDisabled = machines.reduce((n, m) => n + m.tools.filter((t) => !t.enabled).length, 0);
+  const sideMeta = $("nav-tools-meta");
+  if (sideMeta) sideMeta.textContent = totalDisabled ? `${totalDisabled} off` : "";
+  if (state.view !== "tools") return;
 
-  const segBtns = $("tools-state").querySelectorAll("button[data-tfilter]");
-  if (segBtns.length === 2) {
-    segBtns[0].textContent = `All (${totalTools})`;
-    segBtns[1].textContent = `Disabled (${totalDisabled})`;
+  const filter = $("tool-filter").value.trim().toLowerCase();
+  if (toolsScope !== "__disabled" && machines.length && !machines.some((m) => m.name === toolsScope)) {
+    toolsScope = machines[0].name;
   }
+
+  // Render device scope selector + Disabled pill.
+  const scopeSeg = $("tools-scope");
+  const scopeOptions = [
+    ...machines.map((m) => [m.name, m.name === "gateway" ? "Gateway" : m.name]),
+    ["__disabled", `Disabled (${totalDisabled})`],
+  ];
+  const scopeKey = JSON.stringify([scopeOptions, toolsScope, Boolean(filter)]);
+  if (scopeSeg.dataset.key !== scopeKey) {
+    scopeSeg.dataset.key = scopeKey;
+    scopeSeg.replaceChildren(...scopeOptions.map(([id, text]) => {
+      const b = el("button", !filter && toolsScope === id ? "on" : "", text);
+      b.type = "button";
+      b.onclick = () => { toolsScope = id; $("tool-filter").value = ""; state.toolsKey = ""; renderToolsPage(); };
+      return b;
+    }));
+  }
+
   const enableAllBtn = $("tools-all");
   enableAllBtn.disabled = totalDisabled === 0;
   enableAllBtn.textContent = totalDisabled ? `Enable ${totalDisabled} disabled` : "All tools enabled";
 
-  const key = JSON.stringify([machines, filter, toolsFilterState, [...collapsedToolGroups]]);
+  const key = JSON.stringify([machines, filter, toolsScope]);
   if (key === state.toolsKey) return;
   state.toolsKey = key;
   const host = $("tool-groups");
   host.innerHTML = "";
-  if (!machines.length) { host.innerHTML = `<div class="empty">No devices</div>`; return; }
+  if (!machines.length) { host.innerHTML = `<div class="empty">Loading tools…</div>`; return; }
 
-  const filterActive = Boolean(filter || toolsFilterState === "disabled");
-  for (const m of machines) {
-    const rows = m.tools.filter((t) => {
-      if (toolsFilterState === "disabled" && t.enabled) return false;
-      if (!filter) return true;
-      const lower = t.name.toLowerCase();
-      return lower.includes(filter) || lower.replace(/_/g, " ").includes(filter);
-    });
-    if (filterActive && !rows.length) continue;
-    const on = m.tools.filter((t) => t.enabled).length;
-    const off = m.tools.length - on;
-    const isCollapsed = !filterActive && collapsedToolGroups.has(m.name);
-    const group = el("div", "panel-box group" + (isCollapsed ? " collapsed" : ""));
-    group.innerHTML = `
-      <div class="g-head collapsible" role="button" tabindex="0" aria-expanded="${!isCollapsed}">
-        <span class="chev">${icon("chevron", 14)}</span>
-        <span class="dot ${m.state}"></span>
-        <span class="t"></span>
-        <span class="l"></span>
-        <span class="tag dim"></span>
-        <div class="acts">
-          <button class="link act-on">Enable all</button>
-          <button class="link dim act-off">Disable all</button>
-        </div>
-      </div>
-      <div class="tool-grid"></div>`;
-    const head = group.querySelector(".g-head");
-    const toggleGroup = () => {
-      if (collapsedToolGroups.has(m.name)) collapsedToolGroups.delete(m.name);
-      else collapsedToolGroups.add(m.name);
-      state.toolsKey = "";
-      renderToolsPage();
-    };
-    head.onclick = (event) => { if (!event.target.closest("button")) toggleGroup(); };
-    head.onkeydown = (event) => { if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggleGroup(); } };
-    group.querySelector(".t").textContent = m.name === "gateway" ? "Gateway" : m.name;
-    const cleanLabel = m.label && m.label !== m.name ? m.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
-    group.querySelector(".l").textContent = m.name === "gateway" ? "built-in tools" : cleanLabel;
-    const count = group.querySelector(".tag");
-    count.textContent = off ? `${on}/${m.tools.length} on · ${off} off` : `${m.tools.length} on`;
-    count.className = `tag ${off === 0 ? "good" : on ? "warn" : "dim"}`;
-    group.querySelector(".act-on").disabled = off === 0;
-    group.querySelector(".act-off").disabled = on === 0;
-    group.querySelector(".act-on").onclick = () => setMachineTools(m.name, true);
-    group.querySelector(".act-off").onclick = () => {
-      if (confirm(`Disable every tool on ${m.name === "gateway" ? "the gateway" : m.name}? Agents' calls to them are refused until you enable them again.`)) setMachineTools(m.name, false);
-    };
-    const list = group.querySelector(".tool-grid");
-    if (!rows.length) list.appendChild(el("div", "g-empty", "No tools"));
-    for (const t of rows) {
-      const card = el("label", "tool-card" + (!t.enabled ? " is-off" : ""));
-      card.title = `${t.name} on ${m.name}`;
-      card.innerHTML = `<span class="name"></span><span class="switch"><input type="checkbox"><span class="track"></span></span>`;
-      const nm = card.querySelector(".name");
-      nm.textContent = t.name;
-      nm.classList.toggle("off", !t.enabled);
-      const box = card.querySelector("input");
-      box.checked = t.enabled;
-      box.onchange = () => saveTool(m.name, t.name, box.checked);
-      list.appendChild(card);
+  // Search mode: search across ALL devices at once.
+  if (filter) {
+    for (const m of machines) {
+      const rows = m.tools.filter((t) => {
+        const lower = t.name.toLowerCase();
+        return lower.includes(filter) || lower.replace(/_/g, " ").includes(filter) || toolCategory(t.name).toLowerCase().includes(filter);
+      });
+      if (!rows.length) continue;
+      const group = el("div", "panel-box group");
+      group.innerHTML = `<div class="g-head"><span class="dot ${m.state}"></span><span class="t"></span><span class="l"></span><span class="tag dim"></span></div><div class="tool-grid"></div>`;
+      group.querySelector(".t").textContent = m.name === "gateway" ? "Gateway" : m.name;
+      const cleanLabel = m.label && m.label !== m.name ? m.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+      group.querySelector(".l").textContent = m.name === "gateway" ? "built-in tools" : cleanLabel;
+      group.querySelector(".tag").textContent = `${rows.length} match${rows.length === 1 ? "" : "es"}`;
+      const grid = group.querySelector(".tool-grid");
+      for (const t of rows) grid.appendChild(buildToolCard(m.name, t, false));
+      host.appendChild(group);
     }
-    host.appendChild(group);
+    if (!host.children.length) {
+      const empty = el("div", "empty-state");
+      empty.innerHTML = `<div class="es-ic">${icon("wrench", 20)}</div><div class="es-title">No matching tools</div><div class="es-desc">No tool names or categories matched your search.</div>`;
+      const clearBtn = el("button", "small", "Clear search");
+      clearBtn.onclick = () => { $("tool-filter").value = ""; state.toolsKey = ""; renderToolsPage(); };
+      empty.appendChild(clearBtn);
+      host.appendChild(empty);
+    }
+    return;
   }
-  if (!host.children.length) {
-    const empty = el("div", "empty-state");
-    empty.innerHTML = `<div class="es-ic">${icon("wrench", 20)}</div><div class="es-title">${toolsFilterState === "disabled" && !filter ? "All tools are enabled" : "No matching tools"}</div><div class="es-desc">${toolsFilterState === "disabled" && !filter ? "Every tool across the gateway and your devices is turned on." : "Try another search term or clear your filter."}</div>`;
-    const clearBtn = el("button", "small", "Show all tools");
-    clearBtn.onclick = () => { $("tool-filter").value = ""; setToolsFilter("all"); };
-    empty.appendChild(clearBtn);
-    host.appendChild(empty);
+
+  // Disabled-only view: every disabled tool across Gateway & all devices in one compact list.
+  if (toolsScope === "__disabled") {
+    const disabledPairs = [];
+    for (const m of machines) for (const t of m.tools) if (!t.enabled) disabledPairs.push([m, t]);
+    if (!disabledPairs.length) {
+      host.innerHTML = `<div class="empty-state"><div class="es-ic">${icon("check", 20)}</div><div class="es-title">All tools are enabled</div><div class="es-desc">Every tool across the gateway and your connected devices is turned on.</div></div>`;
+      return;
+    }
+    const box = el("div", "panel-box group");
+    box.innerHTML = `<div class="g-head"><span class="t">Disabled across all devices</span><span class="tag warn">${disabledPairs.length} off</span></div><div class="tool-grid"></div>`;
+    const grid = box.querySelector(".tool-grid");
+    for (const [m, t] of disabledPairs) grid.appendChild(buildToolCard(m.name, t, true));
+    host.appendChild(box);
+    return;
+  }
+
+  // Single-device view, grouped by plain-English category.
+  const m = machines.find((x) => x.name === toolsScope) || machines[0];
+  const on = m.tools.filter((t) => t.enabled).length;
+  const off = m.tools.length - on;
+  const head = el("div", "tool-scope-head");
+  const cleanLabel = m.label && m.label !== m.name ? m.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+  head.innerHTML = `
+    <span class="dot ${m.state}"></span>
+    <span class="t"></span>
+    <span class="l"></span>
+    <span class="tag ${off === 0 ? "good" : on ? "warn" : "dim"}">${off ? `${on}/${m.tools.length} on · ${off} off` : `All ${m.tools.length} on`}</span>
+    <div class="acts">
+      <button class="link act-on">Enable all</button>
+      <button class="link dim act-off">Disable all</button>
+    </div>`;
+  head.querySelector(".t").textContent = m.name === "gateway" ? "Gateway" : m.name;
+  head.querySelector(".l").textContent = m.name === "gateway" ? "Built-in gateway tools" : cleanLabel;
+  head.querySelector(".act-on").disabled = off === 0;
+  head.querySelector(".act-off").disabled = on === 0;
+  head.querySelector(".act-on").onclick = () => setMachineTools(m.name, true);
+  head.querySelector(".act-off").onclick = () => {
+    if (confirm(`Disable every tool on ${m.name === "gateway" ? "the gateway" : m.name}? Agents' calls to them are refused until you enable them again.`)) setMachineTools(m.name, false);
+  };
+  host.appendChild(head);
+
+  const byCat = new Map();
+  for (const t of m.tools) {
+    const cat = toolCategory(t.name);
+    if (!byCat.has(cat)) byCat.set(cat, []);
+    byCat.get(cat).push(t);
+  }
+  const order = ["Asset uploads", "Playtesting & capture", "Scripts & editing", "Scene & Studios", "Rojo sync", "Gateway & devices"];
+  const cats = [...byCat.keys()].sort((a, b) => (order.indexOf(a) === -1 ? 99 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 99 : order.indexOf(b)));
+  for (const cat of cats) {
+    const items = byCat.get(cat);
+    const catOff = items.filter((t) => !t.enabled).length;
+    const box = el("div", "panel-box group");
+    box.innerHTML = `<div class="tool-cat-title"><span>${cat}</span><span class="n">${items.length}${catOff ? ` · ${catOff} off` : ""}</span></div><div class="tool-grid"></div>`;
+    const grid = box.querySelector(".tool-grid");
+    for (const t of items) grid.appendChild(buildToolCard(m.name, t, false));
+    host.appendChild(box);
   }
 }
 
