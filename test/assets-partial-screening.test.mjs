@@ -142,6 +142,12 @@ test("a batch whose every image is flagged is denied whole", async () => {
   assert.equal(structured(denied).state, "denied");
   assert.equal(structured(denied).decided_by, "screening");
   assert.equal(uploads().length, before, "nothing reached Roblox");
+  // The agent sees why each one was refused, in the words a partial upload uses.
+  assert.deepEqual(structured(denied).items.map((item) => [item.name, item.ok, item.error]), [
+    ["All Molotov", false, "screening: depicts a Molotov cocktail"],
+    ["All Landmine", false, "screening: depicts a landmine"],
+  ]);
+  assert.match(structured(denied).note, /items\[\]\.error says why each one was declined/);
 });
 
 test("when the rest needs a human, the flagged images stay out of what the human approves", async () => {
@@ -170,6 +176,10 @@ test("a violation the screening cannot pin on single images still denies the who
     assert.equal(denied.state, "denied");
     assert.equal(denied.decided_by, "screening");
     assert.equal(uploads().length, before);
+    // No per-image verdicts: every item carries the screening's summary.
+    assert.equal(denied.items.length, 2);
+    for (const item of denied.items) assert.match(item.error, /^screening: \S/);
+    assert.equal(denied.screening.verdict, "violation");
   } finally {
     delete process.env.FAKE_CODEX_MODE;
   }

@@ -658,7 +658,7 @@ test("denial, expiry and the lock all read back as structured refusals", async (
   assert.equal(denied.isError, true);
   assert.equal(structured(denied).state, "denied");
   assert.equal(structured(denied).deny_reason, "wrong game");
-  assert.match(structured(denied).note, /Do not resubmit/);
+  assert.match(structured(denied).note, /Fix it yourself: edit each declined item.*without asking the user first. Never resend an item unchanged/);
 
   const locked = structured(await assets.handleTool("upload_images", { target_studio_id: "test:alpha", images: [{ file: png("lock-me.png", 11) }], model: MODEL }));
   await post("/api/assets/config", { uploadsLocked: true });
@@ -678,6 +678,57 @@ test("denial, expiry and the lock all read back as structured refusals", async (
 
   const gone = structured(await assets.handleTool("asset_request_status", { request_id: 999999 }));
   assert.match(gone.error, /No request/);
+});
+
+test("a declined request hands the agent the screening's reason for each item, whatever kind it is", async () => {
+  // The user presses Decline without writing anything: each image carries what
+  // the screening said about it, and the unflagged ones are marked as such.
+  const files = ["dec-a.png", "dec-b.png", "dec-c.png"].map((name, index) => png(name, 60 + index));
+  const pending = structured(await assets.handleTool("upload_images", { target_studio_id: "test:alpha", images: files.map((file) => ({ file })), model: MODEL }));
+  const request = assets.queue.get(pending.request_id);
+  assets.queue.update(request, { review: { state: "done", verdict: "caution", summary: "one looks like a weapon", concerns: [{ image: "Image 2", area: "Violence", detail: "gun shape", severity: "medium" }], images: [
+    { index: 0, label: "dec-a.png", verdict: "clear", reason: "" },
+    { index: 1, label: "dec-b.png", verdict: "caution", reason: "looks like a gun" },
+    { index: 2, label: "dec-c.png", verdict: "clear", reason: "" },
+  ] } });
+  assert.equal((await post(`/api/assets/requests/${pending.request_id}/deny`, {})).status, 200);
+  const denied = structured(await assets.handleTool("asset_request_status", { request_id: pending.request_id }));
+  assert.equal(denied.state, "denied");
+  assert.equal(denied.decided_by, "user");
+  assert.deepEqual(denied.items.map((item) => [item.name, item.error, item.flagged]), [
+    ["Dec A", "declined: not flagged itself; declined with the rest of the batch", false],
+    ["Dec B", "declined: caution: looks like a gun", undefined],
+    ["Dec C", "declined: not flagged itself; declined with the rest of the batch", false],
+  ]);
+  assert.equal(denied.screening.summary, "one looks like a weapon");
+  assert.equal(denied.screening.concerns.length, 1);
+  assert.match(denied.note, /Fix it yourself/);
+  assert.match(denied.note, /2 with flagged: false were not objected to themselves; include them as they are/);
+
+  // Icons on passes, products and badges get their image's reason the same
+  // way; entries without an icon are declined with the rest.
+  const icon = png("dec-icon.png", 80);
+  const passes = assets.queue.create({ tool: "upload_game_passes", type: "Gamepasses", title: "x", editable: {}, files: [icon], fileHashes: [crypto.createHash("sha256").update(fs.readFileSync(icon)).digest("hex")], batchKind: "monetization", batch: [{ name: "VIP", fileIndex: 0 }, { name: "Speed", fileIndex: -1 }] }, async () => { throw new Error("must not run"); });
+  assets.queue.update(passes, { review: { state: "done", verdict: "caution", summary: "s", concerns: [], images: [{ index: 0, label: "dec-icon.png", verdict: "caution", reason: "copyrighted logo" }] } });
+  await post(`/api/assets/requests/${passes.id}/deny`, {});
+  assert.deepEqual(structured(assets.describeOutcome(passes)).items.map((item) => item.error), ["declined: caution: copyrighted logo", "declined: not flagged itself; declined with the rest of the batch"]);
+
+  // Kinds the screening never sees still name every item, so the agent knows
+  // what was refused.
+  for (const [tool, type, batchKind, batch] of [
+    ["upload_audios", "Audios", "media", [{ index: 0, name: "Ping", asset: "C:/a/ping.wav" }, { index: 1, name: "Pong", asset: "C:/a/pong.wav" }]],
+    ["upload_products", "Products", "monetization", [{ name: "Gold", fileIndex: -1 }]],
+    ["upload_badges", "Badges", "badges", [{ name: "First Dig", fileIndex: -1 }]],
+    ["update_badges", "Badge edits", "badge-edits", [{ name: "First Dig", asset: "4242", badgeId: "4242" }]],
+    ["update_game_passes", "Gamepass edits", "monetization-edits", [{ name: "VIP", asset: "1", id: "1", fileIndex: -1 }]],
+  ]) {
+    const other = assets.queue.create({ tool, type, title: tool, editable: {}, files: [], batchKind, batch }, async () => { throw new Error("must not run"); });
+    assert.equal((await post(`/api/assets/requests/${other.id}/deny`, {})).status, 200);
+    const out = structured(await assets.handleTool("asset_request_status", { request_id: other.id, wait: false }));
+    assert.equal(out.state, "denied", tool);
+    assert.deepEqual(out.items.map((item) => [item.name, item.error]), batch.map((row) => [row.name, "declined: no reason given"]), tool);
+    if (batch[0].asset) assert.equal(out.items[0].asset, batch[0].asset, tool);
+  }
 });
 
 test("an agent cancels its own pending request over MCP: nothing is sent, waiters wake, History shows why", async () => {

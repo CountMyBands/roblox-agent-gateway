@@ -424,8 +424,23 @@ window.Assets = (() => {
     </div>`;
   }
 
+  // What the screening said about one item of a declined request - the reason
+  // the agent is handed for it too - or "" when it said nothing about it.
+  function declineReasonFor(request, index) {
+    const images = request.review?.state === "done" && Array.isArray(request.review.images) ? request.review.images : null;
+    if (!images) return "";
+    const row = (request.batch || []).filter(Boolean)[index];
+    const at = row ? row.fileIndex ?? row.index ?? -1 : -1;
+    const image = at >= 0 ? images.find((entry) => entry.index === at) : null;
+    return image && image.verdict !== "clear" ? `${VERDICT_WORDS[image.verdict] || image.verdict}: ${image.reason || "no reason given"}` : "";
+  }
+
   // An item's outcome, in the table's last column.
   function statusCell(request, index, edits) {
+    if (request.state === "denied") {
+      const why = declineReasonFor(request, index);
+      return `<td class="res">${why ? `${tag("bad", "Declined")}<span class="sub">${esc(why)}</span>` : ""}</td>`;
+    }
     const entry = Array.isArray(request.result?.items) ? request.result.items[index] : null;
     if (!entry) return "<td></td>";
     if (entry.ok) {
@@ -442,7 +457,7 @@ window.Assets = (() => {
 
   function itemsHtml(request) {
     const rows = Array.isArray(request.batch) ? request.batch.filter(Boolean) : [];
-    const results = resultItems(request).length > 0;
+    const results = resultItems(request).length > 0 || (request.state === "denied" && rows.some((_, index) => declineReasonFor(request, index)));
     const shared = sharedDescription(request);
     const edits = /edits$/.test(request.batchKind || "");
     const sub = (text, cls = "") => (text ? `<span class="sub${cls ? ` ${cls}` : ""}">${esc(text)}</span>` : "");
