@@ -314,11 +314,23 @@ window.Assets = (() => {
       acts = `<div class="acts">${approve}<button class="link danger" data-action="deny" data-id="${id}">Decline</button></div>`;
     }
     const stamp = when(request.createdAt);
+    const byModel = isPending && request.model ? `<span class="sep">·</span>${esc(request.model)}` : "";
+    let noteHtml = "";
+    if (isPending) {
+      const cred = credentialProblem(request);
+      if (request.blocked) noteHtml = `<div class="req-note bad">${esc(request.blockedReason || "Blocked before upload")}</div>`;
+      else if (cred) noteHtml = `<div class="req-note warn">Can't upload yet: ${esc(cred)}</div>`;
+      else if (request.review?.state === "done" && request.review.summary) {
+        const cls = request.review.verdict === "violation" ? " bad" : request.review.verdict === "caution" ? " warn" : "";
+        noteHtml = `<div class="req-note${cls}">${esc(request.review.summary)}</div>`;
+      }
+    }
     return `<div class="req${isPending ? " has-acts" : ""}" data-open="${id}" tabindex="0">
       ${thumbHtml(request)}
       <div class="txt">
         <div class="t" title="${esc(titleOf(request))}">${rowTitleHtml(request)}</div>
-        <div class="s">${metaHtml(request)}${stamp ? `<span class="sep">·</span>${stamp}` : ""}</div>
+        <div class="s">${metaHtml(request)}${stamp ? `<span class="sep">·</span>${stamp}` : ""}${byModel}</div>
+        ${noteHtml}
       </div>
       <div class="st">${statusTag(request, true)}</div>
       ${acts}
@@ -483,8 +495,10 @@ window.Assets = (() => {
   function footHtml(request) {
     const id = esc(request.id);
     const held = approveBlock(request);
+    const who = state.activeAccount?.label;
+    const approveText = !held && who ? `Approve & upload as ${esc(who)}` : "Approve";
     return `<div class="d-foot">
-      <button class="white" ${held ? `disabled title="${esc(held)}"` : `data-action="approve" data-id="${id}"`}>Approve</button>
+      <button class="white" ${held ? `disabled title="${esc(held)}"` : `data-action="approve" data-id="${id}"`}>${approveText}</button>
       <button class="danger" data-action="deny" data-id="${id}">Decline</button>
     </div>`;
   }
@@ -1086,8 +1100,13 @@ window.Assets = (() => {
     if (switcher) switcher.className = `account-switch${active ? "" : " none"}`;
     const lockbar = $("assets-lockbar");
     if (lockbar) {
-      lockbar.hidden = !state.config?.uploadsLocked;
-      lockbar.textContent = "Uploads are locked";
+      const locked = Boolean(state.config?.uploadsLocked);
+      lockbar.hidden = !locked;
+      if (locked && !lockbar.dataset.built) {
+        lockbar.dataset.built = "1";
+        lockbar.innerHTML = `<span>Uploads are locked — requests are still queued and screened, but nothing will be sent to Roblox.</span><button class="small" type="button">Upload rules</button>`;
+        lockbar.querySelector("button").onclick = () => openSettings("uploads");
+      }
     }
     const count = $("assets-count-requests");
     if (count) {

@@ -7,7 +7,7 @@ window.Settings = (() => {
   const SECTIONS = [
     ["devices", "Devices"],
     ["accounts", "Accounts"],
-    ["uploads", "Assets"],
+    ["uploads", "Upload rules"],
     ["rojo", "Rojo"],
   ];
   const CSS = `
