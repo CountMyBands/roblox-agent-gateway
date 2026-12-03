@@ -98,13 +98,26 @@ A practical design and UX-writing playbook for the **Roblox Agent Gateway (RAG)*
 
 ---
 
-## Part 2: Full App Audit (the user's Jobs-to-be-Done)
+## Part 2: Information Architecture Restructure & Full Audit
 
 the user's core jobs in RAG:
-1. **Health at a glance** — Are all 3 devices (`win`, `agent`, `igloo`) and their Studios healthy?
-2. **Fast, safe asset approvals** — Spot waiting uploads immediately, understand scope & screening at a glance, approve/decline safely.
-3. **Spot what needs him** — Signed-out Studio, waiting uploads, broken device, relay fallback.
-4. **Find a setting or log fast** — Debug an error, toggle a tool, manage a Rojo project or account without hunting.
+1. **Health at a glance** — Are all 3 devices (`win`, `agent`, `igloo`) and their Studios healthy? What is running right now?
+2. **Fast, safe asset approvals** — Spot waiting uploads immediately, understand scope & screening at a glance, approve/decline safely under the right Roblox account.
+3. **Spot what needs him** — Signed-out Studio, waiting uploads, broken device, relay fallback, device updates.
+4. **Find anything fast** — Jump to a setting, device log, Rojo project, or tool without hunting through tabs.
+
+### Structural IA Changes (Before → After)
+
+| Area | Before | After | Why (Practitioner Principle) |
+|---|---|---|---|
+| **Primary Navigation** | 6 flat tabs (`Studios`, `Projects`, `Tools`, `Assets`, `History`, `Logs`) + 3 unlabeled footer icons | **Quick Jump (`Ctrl+K`)** + **4 daily tabs** (`Overview`, `Uploads`, `Projects`, `Activity`) + **labeled secondary group** (`Tools`, `Connect agent`, `Updates`, `Settings`) | **Steve Krug & Linear:** Cut primary choices to the 4 everyday workflows, label every control, and put `Ctrl+K` instant search in the sidebar. |
+| **Home Screen** | `Studios` — 70 px 4-tile device banners pushing `igloo` off-screen, plus 3–5 `.rbxl` test copies cluttering `agent` | **`Overview`** — Needs Attention banners, **Live Now** strip (when agents are active), clickable summary cards, 1-line device status strips (all 3 devices fit at once), and **collapsible Test Copies** (`3 test copies ▸`) | **Edward Tufte, Dieter Rams & Linear:** Maximize data-ink ratio; tuck ephemeral test copies behind progressive disclosure while keeping real places & anomalies prominent. |
+| **Activity & Logs** | Split across two overlapping tabs (`History` showing `1 running`, plus `Logs` whose header scrolled off-screen) | **Unified `Activity` tab** with two clear sub-tabs: **`Calls`** (human-readable actions) and **`Raw logs`** (pinned header, aligned monospace columns) | **Don Norman & Stripe:** One mental model ("What's happening / what broke?") in one destination instead of forcing users to guess between two tabs. |
+| **Tools** | 155 raw `snake_case` switches stacked in a 3-page scroll wall across 4 sections | **Device-scoped, category-grouped manager** (`Gateway \| win \| agent \| igloo \| Disabled (N)`) with readable labels + subtle monospace IDs | **Luke Wroblewski & Stripe:** Show one scope at a time, group by purpose, and surface disabled tools in 1 click. |
+| **Uploads (Assets)** | Named `Assets`; bare empty state; long truncated comma lists; no history search/filters; generic `Approve` button | Renamed **`Uploads`**; centered empty state; batch count badges (`+7 more` · `9 Images`); inline screening summary on pending cards; `Approve as <Account>` in detail modal; history filters + search; `Upload rules` shortcut | **Steve Krug, Apple HIG & Don Norman:** Make scope, screening, and target account unmistakable at decision time. |
+| **Settings** | Device CLI plumbing at the top; cryptic toggle labels (`Bleed transparent edges`, `Auto-approve with nothing to see or play`); manual Save buried off-screen | Reordered Device Detail (`General` first, `Advanced connection` collapsed); plain-English labels + inline help; conditional disclosure hiding redundant toggles; sticky unsaved-changes Save bar; `Upload rules` naming | **Luke Wroblewski & Apple HIG:** Obvious always, advanced tucked away, zero hover-only instructions. |
+
+### Detailed Audit by Area
 
 ### Global Shell & Sidebar (`public/index.html`)
 | # | Location | Problem | Principle / Source | Fix |
