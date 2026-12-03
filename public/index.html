@@ -103,10 +103,27 @@
     padding: 18px 12px 12px;
     overflow-y: auto;
   }
-  .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 20px; }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 0 8px 14px; }
   .brand img { width: 32px; height: 32px; display: block; }
   .brand .name { font-size: 18px; font-weight: 700; letter-spacing: .02em; line-height: 1.1; }
   .brand .full { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .cmd-trigger {
+    display: flex; align-items: center; gap: 8px; width: 100%; height: 32px;
+    padding: 0 8px 0 10px; margin-bottom: 14px;
+    background: var(--page); border: 1px solid var(--line-2); border-radius: 6px;
+    color: var(--muted); font-size: 12.5px; font-weight: 500; cursor: pointer;
+    justify-content: flex-start;
+  }
+  .cmd-trigger:hover { border-color: #464950; color: var(--ink-2); background: var(--page); }
+  .cmd-trigger kbd {
+    margin-left: auto; font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+    color: var(--muted); background: var(--raised); border: 1px solid var(--line-2);
+    border-radius: 4px; padding: 1px 5px;
+  }
+  .nav-sec-label {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--faint); padding: 14px 12px 6px; user-select: none;
+  }
   .nav-item {
     display: flex; align-items: center; gap: 11px;
     min-height: 36px; padding: 0 10px 0 12px;
@@ -152,7 +169,7 @@
   .settings-window > main { padding: 0 32px 32px; }
   /* The Updates popover, above the sidebar footer. */
   .pop {
-    position: fixed; left: 12px; bottom: 128px; width: 340px; z-index: 40;
+    position: fixed; left: 12px; bottom: 162px; width: 340px; z-index: 40;
     background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px;
     box-shadow: 0 18px 50px rgba(0,0,0,.55); padding: 6px 0;
   }
@@ -257,14 +274,62 @@
   .group.collapsed .g-head { border-bottom: none; }
   .group.collapsed .g-head .chev { transform: rotate(0deg); }
   .group.collapsed .tool-grid { display: none; }
-  /* Logs viewport: header and filter toolbar stay pinned; only the log scrolls. */
-  #logs-page { display: flex; flex-direction: column; overflow: hidden; padding: 30px 40px 24px; }
-  #logs-page > .wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
-  #logs-page .page-head { flex: none; margin-bottom: 14px; }
-  #logs-page .toolbar { flex: none; margin-bottom: 12px; }
+  /* Live Now strip on Overview when agents are actively calling tools. */
+  .live-now {
+    display: flex; align-items: center; gap: 10px;
+    margin-bottom: 16px; padding: 10px 14px;
+    background: color-mix(in srgb, var(--warning) 9%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
+    border-radius: var(--radius); font-size: 13px; color: var(--ink-2);
+  }
+  .live-now .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 24%, transparent); }
+  .live-now .ln-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .live-now b { color: var(--ink); font-weight: 600; }
+  /* Collapsible test copies sub-row inside a device card. */
+  .tc-toggle {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 10px 20px; border: none; border-top: 1px solid var(--hair); border-radius: 0;
+    background: color-mix(in srgb, var(--page) 35%, var(--panel));
+    color: var(--ink-2); font-size: 13px; font-weight: 500; height: auto;
+    justify-content: flex-start; cursor: pointer;
+  }
+  .tc-toggle:hover { background: var(--raised); color: var(--ink); }
+  .tc-toggle .chev { color: var(--muted); display: inline-flex; transition: transform .15s; flex: none; }
+  .tc-toggle.open .chev { transform: rotate(90deg); }
+  .tc-toggle .tc-names { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tc-toggle .tag { margin-left: auto; }
+  .tc-list { background: color-mix(in srgb, var(--page) 30%, var(--panel)); border-top: 1px solid var(--hair); }
+  .tc-list .studio-item { padding-left: 36px; }
+  /* Unified Activity page: when Raw logs sub-tab is active, lock viewport so header + toolbar stay pinned. */
+  #history-page.logs-mode { display: flex; flex-direction: column; overflow: hidden; padding: 30px 40px 24px; }
+  #history-page.logs-mode > .wrap { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
+  #history-page.logs-mode .page-head { flex: none; margin-bottom: 14px; }
+  #history-page.logs-mode .tabs { flex: none; margin-bottom: 14px; }
+  #activity-logs-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  #activity-logs-pane .toolbar { flex: none; margin-bottom: 12px; }
   .log.page-log { flex: 1; min-height: 0; max-height: none; overflow-y: auto; }
   .seg.log-seg, .seg.inline-seg { margin-bottom: 0; flex: none; }
   .seg.log-seg button, .seg.inline-seg button { flex: none; }
+  .field-hint { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+  /* Quick Jump command palette (Ctrl+K). */
+  #cmd-dialog { padding: 0; width: min(560px, 92vw); overflow: hidden; }
+  .cmd-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .cmd-head .ic { color: var(--muted); }
+  .cmd-head input { flex: 1; border: none; background: transparent; padding: 4px 0; font-size: 14.5px; color: var(--ink); box-shadow: none !important; }
+  .cmd-head kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--raised); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 6px; }
+  .cmd-list { max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; }
+  .cmd-group { font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); padding: 8px 10px 4px; }
+  .cmd-item {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 8px 10px; border: none; border-radius: 6px; background: transparent;
+    color: var(--ink); font-size: 13.5px; font-weight: 500; height: auto;
+    justify-content: flex-start; text-align: left; cursor: pointer;
+  }
+  .cmd-item .ic { color: var(--muted); }
+  .cmd-item .cmd-sub { margin-left: auto; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
+  .cmd-item.on, .cmd-item:hover { background: var(--nav-on); color: #fff; }
+  .cmd-item.on .ic, .cmd-item:hover .ic { color: var(--nav-on-ic); }
+  .cmd-empty { padding: 24px 12px; text-align: center; font-size: 13.5px; color: var(--muted); }
   .dev-strip {
     display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap;
     padding: 8px 20px; font-size: 12.5px; color: var(--muted);
@@ -543,15 +608,17 @@
     <img src="/app-icon.svg" alt="">
     <div><div class="name">RAG</div><div class="full">Roblox Agent Gateway</div></div>
   </div>
+  <button class="cmd-trigger" id="cmd-open" type="button" title="Jump to any page, device, project, or setting (Ctrl+K)">
+    <span class="glyph"></span><span>Jump to…</span><kbd>Ctrl K</kbd>
+  </button>
   <nav aria-label="Main navigation">
-    <div class="nav-item" id="nav-studios" role="button" tabindex="0" title="Studios (1)"><span class="glyph"></span><span class="n">Studios</span><span class="count" id="nav-studio-count" hidden></span></div>
-    <div class="nav-item" id="nav-projects" role="button" tabindex="0" title="Projects (2)"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
-    <div class="nav-item" id="nav-tools" role="button" tabindex="0" title="Tools (3)"><span class="glyph"></span><span class="n">Tools</span></div>
-    <div class="nav-item" id="nav-assets" role="button" tabindex="0" title="Assets (4)"><span class="glyph"></span><span class="n">Assets</span><span class="count" id="nav-assets-count" hidden></span></div>
-    <div class="nav-item" id="nav-history" role="button" tabindex="0" title="Activity (5)"><span class="glyph"></span><span class="n">Activity</span><span class="count" id="nav-history-count" hidden></span></div>
-    <div class="nav-item" id="nav-logs" role="button" tabindex="0" title="Logs (6)"><span class="glyph"></span><span class="n">Logs</span><span class="count hot" id="nav-logs-count" hidden></span></div>
+    <div class="nav-item" id="nav-studios" role="button" tabindex="0" title="Overview (1)"><span class="glyph"></span><span class="n">Overview</span><span class="count" id="nav-studio-count" hidden></span></div>
+    <div class="nav-item" id="nav-assets" role="button" tabindex="0" title="Uploads (2)"><span class="glyph"></span><span class="n">Uploads</span><span class="count" id="nav-assets-count" hidden></span></div>
+    <div class="nav-item" id="nav-projects" role="button" tabindex="0" title="Projects (3)"><span class="glyph"></span><span class="n">Projects</span><span class="count" id="nav-projects-count" hidden></span></div>
+    <div class="nav-item" id="nav-history" role="button" tabindex="0" title="Activity & Logs (4)"><span class="glyph"></span><span class="n">Activity</span><span class="count" id="nav-history-count" hidden></span><span class="count hot" id="nav-logs-count" hidden></span></div>
   </nav>
   <div class="side-foot">
+    <button class="foot-item" id="nav-tools" title="Tools (5)"><span class="glyph"></span><span>Tools</span><span class="meta" id="nav-tools-meta"></span></button>
     <button class="foot-item" id="mcp-btn" title="Connect an agent (M)"><span class="glyph"></span><span>Connect agent</span></button>
     <button class="foot-item" id="updates-btn" title="Updates (U)"><span class="glyph"></span><span>Updates</span><span class="meta"><span id="updates-ver"></span><span class="pip" id="updates-pip" hidden></span></span></button>
     <button class="foot-item" id="nav-settings" title="Settings (,)"><span class="glyph"></span><span>Settings</span></button>
@@ -562,10 +629,10 @@
 <div class="content">
   <div id="alerts"></div>
 
-  <!-- ============ STUDIOS ============ -->
+  <!-- ============ OVERVIEW (Devices & Studios) ============ -->
   <main id="studios-page"><div class="wrap">
     <div class="page-head">
-      <h2>Studios</h2>
+      <h2>Overview</h2>
       <span class="hint" id="studios-updated"></span>
       <div class="actions">
         <button id="restart-all" class="ghost danger" title="Restart Studio MCP on every device">Restart all</button>
@@ -574,6 +641,7 @@
       </div>
     </div>
     <div class="panel-box stats" id="studio-stats" style="--n:4"></div>
+    <div id="live-now" class="live-now" hidden></div>
     <div id="studio-groups"></div>
   </div></main>
 
@@ -616,11 +684,12 @@
     <div id="tool-groups"></div>
   </div></main>
 
-  <!-- ============ ASSETS ============ -->
+  <!-- ============ UPLOADS (Assets) ============ -->
   <main id="assets-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>Assets</h2>
+      <h2>Uploads</h2>
       <div class="actions">
+        <button id="assets-rules-btn" class="ghost" type="button" title="Configure upload locks, AI screening, and auto-approval">Upload rules</button>
         <select id="assets-sort" title="Sort requests">
           <option value="newest">Newest first</option>
           <option value="type">By type</option>
@@ -637,7 +706,7 @@
       </div>
     </div>
     <div class="tabs" id="assets-tabs">
-      <button class="tab active" data-sub="requests">Requests<span class="count" id="assets-count-requests">0</span></button>
+      <button class="tab active" data-sub="requests">Pending<span class="count" id="assets-count-requests">0</span></button>
       <button class="tab" data-sub="history">History<span class="count" id="assets-count-history">0</span></button>
     </div>
     <div class="toolbar" id="assets-history-bar" hidden>
@@ -653,36 +722,37 @@
     <div id="assets-content"></div>
   </div></main>
 
-  <!-- ============ LOGS ============ -->
-  <main id="logs-page" hidden><div class="wrap">
+  <!-- ============ ACTIVITY (Unified Calls + Raw Logs) ============ -->
+  <main id="history-page" hidden><div class="wrap">
     <div class="page-head">
-      <h2>Logs</h2>
-      <span class="hint" id="logs-count-hint"></span>
-      <div class="actions">
+      <h2>Activity<span class="tag warn" id="history-running-tag" hidden></span></h2>
+      <span class="hint" id="logs-count-hint" hidden></span>
+      <div class="actions" id="logs-actions" hidden>
         <button id="logs-copy" class="ghost" title="Copy visible log lines">Copy</button>
         <button id="logs-clear" class="ghost" title="Hide log entries shown so far">Clear</button>
       </div>
     </div>
-    <div class="toolbar">
-      <div class="seg log-seg" id="logs-machine"></div>
-      <input type="search" id="logs-filter" placeholder="Search logs…">
-      <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
+    <div class="tabs" id="activity-tabs">
+      <button class="tab active" data-asub="calls">Calls</button>
+      <button class="tab" data-asub="logs">Raw logs<span class="count hot" id="activity-logs-count" hidden></span></button>
     </div>
-    <div class="log page-log" id="log-view"></div>
-  </div></main>
-
-  <!-- ============ ACTIVITY (History) ============ -->
-  <main id="history-page" hidden><div class="wrap">
-    <div class="page-head">
-      <h2>Activity<span class="tag warn" id="history-running-tag" hidden></span></h2>
+    <div id="activity-calls-pane">
+      <div class="toolbar">
+        <select id="history-machine" title="Filter by device"><option value="">All devices</option></select>
+        <input type="search" id="history-filter" placeholder="Search action, reason, place…">
+        <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
+        <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
+      </div>
+      <div id="history-list"></div>
     </div>
-    <div class="toolbar">
-      <select id="history-machine" title="Filter by device"><option value="">All devices</option></select>
-      <input type="search" id="history-filter" placeholder="Search action, reason, place…">
-      <label class="check"><input type="checkbox" id="history-reads"> Include reads</label>
-      <label class="check"><input type="checkbox" id="history-errors"> Errors only</label>
+    <div id="activity-logs-pane" hidden>
+      <div class="toolbar">
+        <div class="seg log-seg" id="logs-machine"></div>
+        <input type="search" id="logs-filter" placeholder="Search logs…">
+        <label class="check"><input type="checkbox" id="logs-errors"> Errors only</label>
+      </div>
+      <div class="log page-log" id="log-view"></div>
     </div>
-    <div id="history-list"></div>
   </div></main>
 
 </div>
@@ -702,14 +772,16 @@
       <button type="button" data-kind="windows">Windows PC (SSH)</button>
       <button type="button" data-kind="custom">Custom</button>
     </div>
-    <label for="a-name">Name</label>
-    <input type="text" id="a-name" placeholder="laptop" title="Letters, numbers and hyphens; the prefix on its target Studio IDs" autocomplete="off" spellcheck="false">
-    <label for="a-label">Label</label>
+    <label for="a-name">Device ID</label>
+    <input type="text" id="a-name" placeholder="laptop" autocomplete="off" spellcheck="false">
+    <div class="field-hint">Short ID using letters, numbers, or hyphens — used as the prefix on its Studio IDs.</div>
+    <label for="a-label">Display name</label>
     <input type="text" id="a-label" placeholder="Gaming laptop" autocomplete="off" spellcheck="false">
     <div id="a-ssh">
       <label for="a-target">SSH address</label>
-      <input type="text" id="a-target" class="mono-input" placeholder="user@host" title="user@host: a Tailscale name, hostname or IP" autocomplete="off" spellcheck="false">
-      <label for="a-key">SSH key</label>
+      <input type="text" id="a-target" class="mono-input" placeholder="user@host" autocomplete="off" spellcheck="false">
+      <div class="field-hint">Tailscale name, hostname, or IP (for example, me@macbook.tailnet.ts.net).</div>
+      <label for="a-key">SSH key path</label>
       <input type="text" id="a-key" class="mono-input" placeholder="C:\Users\you\.ssh\id_ed25519" autocomplete="off" spellcheck="false">
     </div>
     <details id="a-advanced">
@@ -738,16 +810,26 @@
 </dialog>
 
 <dialog id="project-dialog">
-  <h2>Add project</h2>
+  <h2>Add Rojo project</h2>
   <form id="project-form">
     <label for="p-path">Project file</label>
     <input type="text" id="p-path" class="mono-input" placeholder="C:\Users\you\Documents\GitHub\Game\default.project.json" autocomplete="off" spellcheck="false">
-    <label class="check" style="margin-top:12px;font-weight:500"><input type="checkbox" id="p-start" checked> Start it now</label>
+    <div class="field-hint">Path to a .project.json file on this PC. Surrounding quotes are stripped automatically.</div>
+    <label class="check" style="margin-top:12px;font-weight:500"><input type="checkbox" id="p-start" checked> Start serving right away</label>
     <div class="form-actions">
       <button id="p-submit" class="white" type="submit">Add project</button>
       <button id="p-cancel" class="ghost" type="button">Cancel</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="cmd-dialog" aria-label="Quick jump">
+  <div class="cmd-head">
+    <span id="cmd-search-ic"></span>
+    <input type="text" id="cmd-input" placeholder="Jump to a tab, device, project, or setting…" autocomplete="off" spellcheck="false">
+    <kbd>Esc</kbd>
+  </div>
+  <div class="cmd-list" id="cmd-list"></div>
 </dialog>
 
 <dialog id="project-log-dialog" class="wide">
@@ -831,6 +913,8 @@ const ICONS = {
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
   alert: '<path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
 };
 const icon = (name, size = 14) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const state = {
@@ -842,6 +926,7 @@ const state = {
   projects: null,
   assetsPending: 0,
   view: "studios",      // a PAGES key
+  activitySub: "calls", // calls | logs (inside unified Activity tab)
   selected: null,
   navKey: "", toolsKey: "", logKey: "", alertKey: "", groupsKey: "", historyKey: "", projectsKey: "", statsKey: "", devicesKey: "",
 };
@@ -980,10 +1065,36 @@ function renderAlerts() {
 }
 
 /* ---------- sidebar / view switching ---------- */
-// Each page's sidebar item is #nav-<key> (Settings and Updates are footer cards).
-const PAGES = { studios: "studios-page", projects: "projects-page", tools: "tools-page", assets: "assets-page", history: "history-page", logs: "logs-page", settings: "settings-page" };
+// Unified Activity hosts both Calls and Raw logs; "logs" routes to Activity -> Raw logs.
+const PAGES = { studios: "studios-page", assets: "assets-page", projects: "projects-page", history: "history-page", tools: "tools-page", settings: "settings-page" };
+function setActivitySub(sub) {
+  state.activitySub = sub === "logs" ? "logs" : "calls";
+  const isLogs = state.activitySub === "logs";
+  $("activity-tabs").querySelectorAll("button[data-asub]").forEach((b) => b.classList.toggle("active", b.dataset.asub === state.activitySub));
+  $("activity-calls-pane").hidden = isLogs;
+  $("activity-logs-pane").hidden = !isLogs;
+  $("logs-actions").hidden = !isLogs;
+  $("logs-count-hint").hidden = !isLogs;
+  $("history-page").classList.toggle("logs-mode", isLogs);
+  if (isLogs) {
+    state.logKey = "";
+    renderLogs();
+    refreshActivity();
+    requestAnimationFrame(() => { const v = $("log-view"); if (v) v.scrollTop = v.scrollHeight; });
+  } else {
+    state.historyKey = "";
+    renderHistory();
+    refreshHistory();
+  }
+}
+$("activity-tabs").onclick = (event) => {
+  const b = event.target.closest("button[data-asub]");
+  if (b) setActivitySub(b.dataset.asub);
+};
+$("assets-rules-btn").onclick = () => window.Settings?.open("uploads");
+
 function renderNav() {
-  const key = JSON.stringify([state.selected, state.view, state.under, Boolean(selectedBackend())]);
+  const key = JSON.stringify([state.selected, state.view, state.under, state.activitySub, Boolean(selectedBackend())]);
   if (key === state.navKey) return;
   state.navKey = key;
   // Settings is a window over the page it was opened from.
@@ -1009,27 +1120,29 @@ function renderNav() {
 // The page (and device) to come back to on the next load.
 function rememberView() {
   const view = state.view === "settings" ? state.under : state.view;
-  try { localStorage.setItem("rag.view", JSON.stringify({ view, device: state.selected })); } catch {}
+  try { localStorage.setItem("rag.view", JSON.stringify({ view, activitySub: state.activitySub, device: state.selected })); } catch {}
 }
 function savedView() {
   try { return JSON.parse(localStorage.getItem("rag.view")) || {}; } catch { return {}; }
 }
 
 function showView(view) {
+  if (view === "logs") {
+    state.activitySub = "logs";
+    view = "history";
+  }
   if (view === "settings" && state.view !== "settings") state.under = state.view;
   state.view = view;
   state.navKey = "";
   rememberView();
   if (view === "studios") state.groupsKey = state.statsKey = "";
   if (view === "tools") state.toolsKey = "";
-  if (view === "history") state.historyKey = "";
-  if (view === "logs") state.logKey = "";
+  if (view === "history") state.historyKey = state.logKey = "";
   if (view === "projects") state.projectsKey = "";
   renderNav();
-  if (view === "studios") { renderStats(); renderStudioGroups(); }
+  if (view === "studios") { renderStats(); renderLiveNow(); renderStudioGroups(); }
   if (view === "tools") renderToolsPage();
-  if (view === "history") { renderHistory(); refreshHistory(); }
-  if (view === "logs") { renderLogs(); refreshActivity(); }
+  if (view === "history") setActivitySub(state.activitySub);
   if (view === "projects") { renderProjects(); refreshProjects(); }
   if (view === "settings") window.Settings?.render();
 }
@@ -1074,15 +1187,20 @@ document.addEventListener("keydown", (event) => {
   closeSettings();
 });
 
-/* ---------- keyboard shortcuts ---------- */
-const SHORTCUTS = { 1: "studios", 2: "projects", 3: "tools", 4: "assets", 5: "history", 6: "logs", ",": "settings" };
+/* ---------- keyboard shortcuts + Quick Jump (Ctrl+K) ---------- */
+const SHORTCUTS = { 1: "studios", 2: "assets", 3: "projects", 4: "history", 5: "tools", 6: "logs", ",": "settings" };
 document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    openCmdPalette();
+    return;
+  }
   if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (document.querySelector("dialog[open], .modal:not([hidden])")) return;
   if (event.key === "/") {
     const page = $(PAGES[state.view]);
-    const search = page?.querySelector('input[type="search"]');
+    const search = [...(page?.querySelectorAll('input[type="search"]') || [])].find((el) => el.offsetParent !== null);
     if (search) { event.preventDefault(); search.focus(); search.select(); }
     return;
   }
@@ -1091,6 +1209,75 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "," && state.view === "settings") { event.preventDefault(); closeSettings(); return; }
   const view = SHORTCUTS[event.key.toLowerCase()];
   if (view) { event.preventDefault(); showView(view); }
+});
+
+let cmdItems = [];
+let cmdIndex = 0;
+function buildCmdItems() {
+  const items = [
+    { group: "Views", label: "Overview", sub: "Devices & Studios", ic: "home", run: () => showView("studios") },
+    { group: "Views", label: "Uploads", sub: "Pending approvals & history", ic: "upload", run: () => showView("assets") },
+    { group: "Views", label: "Projects", sub: "Rojo sync servers", ic: "folder", run: () => showView("projects") },
+    { group: "Views", label: "Activity — Calls", sub: "Live & recent agent actions", ic: "history", run: () => { state.activitySub = "calls"; showView("history"); } },
+    { group: "Views", label: "Activity — Raw logs", sub: "Gateway & device logs", ic: "logs", run: () => showView("logs") },
+    { group: "Views", label: "Tools", sub: "Enable or disable MCP tools", ic: "wrench", run: () => showView("tools") },
+    { group: "Views", label: "Connect an agent", sub: "MCP setup snippets", ic: "bot", run: () => openMcpDialog() },
+    { group: "Views", label: "Updates", sub: "Hub & device versions", ic: "download", run: () => toggleUpdatesPop(true) },
+    { group: "Settings", label: "Settings — Devices & network", sub: "LAN, Tailscale & machines", ic: "server", run: () => window.Settings?.open("devices") },
+    { group: "Settings", label: "Settings — Accounts", sub: "Roblox uploaders, keys & cookies", ic: "user", run: () => window.Settings?.open("accounts") },
+    { group: "Settings", label: "Settings — Upload rules", sub: "Locks, AI screening & timeouts", ic: "upload", run: () => window.Settings?.open("uploads") },
+    { group: "Settings", label: "Settings — Rojo plugin", sub: "Install Studio plugin", ic: "folder", run: () => window.Settings?.open("rojo") },
+  ];
+  for (const b of state.status?.backends || []) {
+    const clean = b.label && b.label !== b.name ? b.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
+    items.push({ group: "Devices", label: `${b.name}${clean ? ` · ${clean}` : ""}`, sub: "View on Overview", ic: "monitor", run: () => selectBackend(b.name) });
+    items.push({ group: "Devices", label: `${b.name} logs`, sub: "Raw logs for device", ic: "logs", run: () => openMachineLog(b.name, false) });
+    items.push({ group: "Devices", label: `${b.name} settings`, sub: "Configure device", ic: "settings", run: () => window.Settings?.open("device-" + b.name) });
+  }
+  for (const s of state.studios?.studios || []) {
+    const clean = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
+    items.push({ group: "Open Studios", label: clean, sub: s.machine, ic: "gamepad", run: () => selectBackend(s.machine) });
+  }
+  for (const p of state.projects || []) {
+    items.push({ group: "Projects", label: p.name, sub: p.state === "running" ? `Running · :${p.port}` : `Stopped · :${p.port}`, ic: "folder", run: () => { showView("projects"); $("projects-filter").value = p.name; setProjectFilter("all"); } });
+  }
+  return items;
+}
+function renderCmdList() {
+  const q = $("cmd-input").value.trim().toLowerCase();
+  const all = buildCmdItems();
+  cmdItems = q ? all.filter((it) => `${it.group} ${it.label} ${it.sub}`.toLowerCase().includes(q)) : all.slice(0, 18);
+  cmdIndex = Math.min(cmdIndex, Math.max(0, cmdItems.length - 1));
+  const list = $("cmd-list");
+  list.innerHTML = "";
+  if (!cmdItems.length) { list.innerHTML = `<div class="cmd-empty">No matches for "${q.replace(/[<>&"]/g, "")}"</div>`; return; }
+  let grp = "";
+  cmdItems.forEach((it, idx) => {
+    if (it.group !== grp) { grp = it.group; list.appendChild(el("div", "cmd-group", grp)); }
+    const btn = el("button", "cmd-item" + (idx === cmdIndex ? " on" : ""));
+    btn.type = "button";
+    btn.innerHTML = `${icon(it.ic || "chevron", 14)}<span></span><span class="cmd-sub"></span>`;
+    btn.children[1].textContent = it.label;
+    btn.children[2].textContent = it.sub || "";
+    btn.onmouseenter = () => { cmdIndex = idx; list.querySelectorAll(".cmd-item").forEach((n, i) => n.classList.toggle("on", i === idx)); };
+    btn.onclick = () => { $("cmd-dialog").close(); it.run(); };
+    list.appendChild(btn);
+  });
+}
+function openCmdPalette() {
+  closeUpdatesPop();
+  $("cmd-input").value = "";
+  cmdIndex = 0;
+  renderCmdList();
+  $("cmd-dialog").showModal();
+  setTimeout(() => $("cmd-input").focus(), 0);
+}
+$("cmd-open").onclick = openCmdPalette;
+$("cmd-input").addEventListener("input", () => { cmdIndex = 0; renderCmdList(); });
+$("cmd-input").addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") { event.preventDefault(); cmdIndex = Math.min(cmdItems.length - 1, cmdIndex + 1); renderCmdList(); }
+  else if (event.key === "ArrowUp") { event.preventDefault(); cmdIndex = Math.max(0, cmdIndex - 1); renderCmdList(); }
+  else if (event.key === "Enter" && cmdItems[cmdIndex]) { event.preventDefault(); const fn = cmdItems[cmdIndex].run; $("cmd-dialog").close(); fn(); }
 });
 window.addEventListener("assets-pending", (event) => {
   state.assetsPending = Number(event.detail) || 0;
@@ -1136,17 +1323,38 @@ function stat(label, value, sub = "", subClass = "", opts = {}) {
   return box;
 }
 
+function renderLiveNow() {
+  const bar = $("live-now");
+  if (!bar) return;
+  const active = state.history.entries.filter((e) => e.status === "running");
+  if (!active.length || state.view !== "studios") { bar.hidden = true; return; }
+  bar.hidden = false;
+  const summary = active.slice(0, 2).map((e) => {
+    const dev = deviceText(e);
+    return `${actionOf(e)}${dev ? ` on ${dev}` : ""}`;
+  }).join(" · ");
+  const more = active.length > 2 ? ` +${active.length - 2} more` : "";
+  bar.innerHTML = `<span class="pulse"></span><span class="ln-txt"><b>${active.length} running now:</b> <span></span></span><button class="small" type="button">View activity ›</button>`;
+  bar.querySelector(".ln-txt span").textContent = summary + more;
+  bar.querySelector("button").onclick = () => { state.activitySub = "calls"; showView("history"); };
+}
+
 function renderStats() {
   if (state.view !== "studios") return;
   const backends = (state.status?.backends || []).filter((b) => b.enabled);
   const up = backends.filter((b) => b.state === "connected").length;
   const studios = state.studios?.studios || [];
+  const testCopies = studios.filter((s) => isTestCopyName(String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, ""))).length;
+  const realPlaces = studios.length - testCopies;
   const projects = state.projects || [];
   const running = projects.filter((p) => p.state === "running").length;
   const machines = new Set(studios.map((s) => s.machine)).size;
+  const studioSub = !studios.length ? "none open"
+    : testCopies ? `${realPlaces} place${realPlaces === 1 ? "" : "s"} · ${testCopies} test ${testCopies === 1 ? "copy" : "copies"}`
+    : `across ${machines} device${machines === 1 ? "" : "s"}`;
   const values = [
     ["Devices", `${up}/${backends.length}`, up === backends.length && backends.length ? "all connected" : `${backends.length - up} offline`, up === backends.length ? "good" : "hot", null],
-    ["Studios open", String(studios.length), machines ? `across ${machines} device${machines === 1 ? "" : "s"}` : "none open", "", null],
+    ["Studios open", String(studios.length), studioSub, "", null],
     ["Rojo projects", state.projects ? String(running) : "–", state.projects ? `of ${projects.length} running` : "", "", () => showView("projects")],
     ["Pending uploads", String(state.assetsPending), state.assetsPending ? "needs approval" : "all clear", state.assetsPending ? "hot" : "good", () => showView("assets")],
   ];
@@ -1164,12 +1372,14 @@ function projectsForPlace(placeId) {
   return (state.projects || []).filter((p) => (p.server?.expectedPlaceIds || []).map(Number).includes(Number(placeId)));
 }
 
+const expandedTestCopies = new Set();
+
 function renderStudioGroups() {
   if (state.view !== "studios") return;
   const backends = state.status?.backends || [];
   const data = state.studios;
   const devices = backends.map((b) => deviceFor(b.name));
-  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking, Math.floor((b.uptimeMs || 0) / 60000), errorCountFor(b.name)]), devices.map((d) => d && [d.state, d.app, d.route, d.info?.os, d.lastError]), state.status?.updates?.latest?.version, data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds])]);
+  const key = JSON.stringify([backends.map((b) => [b.name, b.state, b.label, b.lastError, b.relay?.mode, b.relay?.reason, b.relay?.checking, Math.floor((b.uptimeMs || 0) / 60000), errorCountFor(b.name)]), devices.map((d) => d && [d.state, d.app, d.route, d.info?.os, d.lastError]), state.status?.updates?.latest?.version, data?.studios, data?.problems, (state.projects || []).map((p) => [p.id, p.state, p.server?.expectedPlaceIds]), [...expandedTestCopies]]);
   if (key === state.groupsKey) return;
   state.groupsKey = key;
   if (data) {
@@ -1214,7 +1424,40 @@ function renderStudioGroups() {
     for (const p of problems) group.appendChild(el("div", "g-err", p));
     const studios = studiosFor(b.name);
     if (b.state === "connected" && data && !studios.length && !problems.length) group.appendChild(el("div", "g-empty", "No Roblox Studio windows open"));
-    for (const s of studios) group.appendChild(studioRow(s));
+    // Separate user places from temporary automated .rbxl test copies so
+    // ephemeral playtest windows don't drown out real places on Overview.
+    const realStudios = [];
+    const copies = [];
+    for (const s of studios) {
+      const clean = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
+      if (isTestCopyName(clean)) copies.push(s);
+      else realStudios.push(s);
+    }
+    for (const s of realStudios) group.appendChild(studioRow(s));
+    if (copies.length) {
+      const open = expandedTestCopies.has(b.name);
+      const unresp = copies.filter((s) => s.state === "unresponsive").length;
+      const bases = [...new Set(copies.map((s) => String(s.name).replace(/-\d{8}-\d{6}\.rbxl$/i, "")))];
+      const btn = el("button", "tc-toggle" + (open ? " open" : ""));
+      btn.type = "button";
+      btn.setAttribute("aria-expanded", String(open));
+      btn.innerHTML = `<span class="chev">${icon("chevron", 13)}</span><span></span><span class="tc-names"></span>`;
+      btn.children[1].textContent = `${copies.length} active test ${copies.length === 1 ? "copy" : "copies"}`;
+      btn.children[2].textContent = bases.join(", ");
+      if (unresp) btn.appendChild(el("span", "tag warn", `${unresp} not responding`));
+      btn.onclick = () => {
+        if (expandedTestCopies.has(b.name)) expandedTestCopies.delete(b.name);
+        else expandedTestCopies.add(b.name);
+        state.groupsKey = "";
+        renderStudioGroups();
+      };
+      group.appendChild(btn);
+      if (open) {
+        const box = el("div", "tc-list");
+        for (const s of copies) box.appendChild(studioRow(s));
+        group.appendChild(box);
+      }
+    }
     host.appendChild(group);
   }
 }
@@ -2095,7 +2338,8 @@ function renderHistory() {
     runTag.textContent = state.history.running ? `${state.history.running} running` : "";
   }
   renderStats();
-  if (state.view !== "history") return;
+  renderLiveNow();
+  if (state.view !== "history" || state.activitySub !== "calls") return;
   renderHistoryMachines();
   const rows = historyRows().slice(0, 400);
   // A running call's clock ticks on every poll; only its status matters here.
@@ -2220,9 +2464,12 @@ const LOG_TYPE_LABEL = { "tool-start": "start", tool: "tool", stderr: "stderr", 
 
 function renderLogs() {
   const errors = state.activity.filter((a) => isErrEntry(a) && Date.parse(a.timestamp || 0) > (state.logClearedAt || 0)).length;
-  $("nav-logs-count").hidden = !errors;
-  $("nav-logs-count").textContent = String(errors);
-  if (state.view !== "logs") return;
+  // Show error badge on Raw logs sub-tab, and on Activity sidebar nav when no calls are running.
+  const subBadge = $("activity-logs-count");
+  if (subBadge) { subBadge.hidden = !errors; subBadge.textContent = String(errors); }
+  const navLogs = $("nav-logs-count");
+  if (navLogs) { navLogs.hidden = !errors || Boolean(state.history.running); navLogs.textContent = String(errors); }
+  if (state.view !== "history" || state.activitySub !== "logs") return;
   const machine = state.logMachine || "";
   const errsOnly = $("logs-errors").checked;
   const query = $("logs-filter").value.trim().toLowerCase();
@@ -2298,13 +2545,13 @@ $("logs-copy").onclick = (e) => {
   if (!lines) { toast("Nothing to copy"); return; }
   copyText(lines, "Logs", e.currentTarget);
 };
-// A device's Logs button (or recent errors pill): the Logs page, filtered to it.
+// A device's Logs button (or recent errors pill): Activity -> Raw logs, filtered to it.
 function openMachineLog(name, errorsOnly = false) {
   state.logMachine = name;
   $("logs-errors").checked = Boolean(errorsOnly);
   state.logKey = "";
-  showView("logs");
-  requestAnimationFrame(() => { const v = $("log-view"); if (v) v.scrollTop = v.scrollHeight; });
+  state.activitySub = "logs";
+  showView("history");
 }
 $("logs-errors").onchange = () => { state.logKey = ""; renderLogs(); };
 $("logs-filter").addEventListener("input", () => { state.logKey = ""; renderLogs(); });
@@ -2458,23 +2705,25 @@ async function refreshActivity() {
 }
 
 (async function init() {
-  $("nav-studios").querySelector(".glyph").innerHTML = icon("gamepad", 16);
+  $("nav-studios").querySelector(".glyph").innerHTML = icon("home", 16);
   $("nav-projects").querySelector(".glyph").innerHTML = icon("folder", 16);
   $("nav-tools").querySelector(".glyph").innerHTML = icon("wrench", 15);
   $("nav-assets").querySelector(".glyph").innerHTML = icon("upload", 16);
   $("nav-history").querySelector(".glyph").innerHTML = icon("history", 16);
-  $("nav-logs").querySelector(".glyph").innerHTML = icon("logs", 16);
   $("nav-settings").querySelector(".glyph").innerHTML = icon("settings", 16);
   $("settings-close").innerHTML = icon("close", 16);
   $("updates-btn").querySelector(".glyph").innerHTML = icon("download", 16);
   $("mcp-btn").querySelector(".glyph").innerHTML = icon("bot", 16);
   $("mcp-bot").innerHTML = icon("bot", 22);
+  $("cmd-open").querySelector(".glyph").innerHTML = icon("search", 14);
+  $("cmd-search-ic").innerHTML = icon("search", 16);
   $("studios-refresh").insertAdjacentHTML("afterbegin", icon("refresh", 14));
   $("device-add").insertAdjacentHTML("afterbegin", icon("plus", 14));
   window.Assets?.init();
   // Back to the page from last time.
   const saved = savedView();
-  if (PAGES[saved.view]) state.view = saved.view;
+  if (saved.view === "logs") { state.view = "history"; state.activitySub = "logs"; }
+  else if (PAGES[saved.view]) { state.view = saved.view; if (saved.activitySub) state.activitySub = saved.activitySub; }
   renderNav();
   // Which device this window is on (null on the hub PC itself).
   try { state.viewer = (await api("/api/devices")).viewer; } catch {}
