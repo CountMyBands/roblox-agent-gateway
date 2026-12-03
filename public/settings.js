@@ -5,9 +5,10 @@
 // overwritten, and sections without text fields are rebuilt only on change.
 window.Settings = (() => {
   const SECTIONS = [
-    ["devices", "Devices"],
+    ["devices", "Machines"],
+    ["tools", "Tools"],
     ["accounts", "Accounts"],
-    ["uploads", "Assets"],
+    ["uploads", "Uploads"],
     ["rojo", "Rojo"],
   ];
   const CSS = `
@@ -112,6 +113,7 @@ window.Settings = (() => {
   const cards = new Map();  // machine name -> device card
   const drafts = new Map(); // machine name -> { field: unsaved text }
   const network = {};
+  let toolsPanel = null;    // index.html's Tools switches, hosted in the Tools section
 
   const byId = (id) => document.getElementById(id);
   const backendFor = (name) => state.status?.backends?.find((b) => b.name === name) || null;
@@ -161,7 +163,7 @@ window.Settings = (() => {
     cards.clear();
     root = el("div", "set-root");
     const nav = el("nav", "set-nav");
-    const NAV_ICON = { devices: "server", accounts: "user", uploads: "upload", rojo: "folder" };
+    const NAV_ICON = { devices: "server", tools: "wrench", accounts: "user", uploads: "upload", rojo: "folder" };
     for (const [id, title] of SECTIONS) {
       const item = button("", "", () => show(id));
       item.innerHTML = `${icon(NAV_ICON[id] || "settings", 15)}<span></span>`;
@@ -183,6 +185,7 @@ window.Settings = (() => {
     root.append(nav, main);
     host.replaceChildren(root);
     buildDevices();
+    buildTools();
     buildRojo();
     show(current, false);
     return true;
@@ -196,6 +199,7 @@ window.Settings = (() => {
     for (const [sid, { card }] of Object.entries(sections)) card.classList.toggle("active", sid === id);
     for (const item of root.querySelectorAll(".set-nav button")) item.classList.toggle("active", item.dataset.id === id);
     if (id === "devices") safe(syncDevices);
+    if (id === "tools") requestAnimationFrame(() => safe(() => renderToolsPage(true)));
     if (scroll) { const page = byId("settings-page"); if (page) page.scrollTop = 0; }
   }
   function flash(node) {
@@ -219,19 +223,20 @@ window.Settings = (() => {
     const { head, body } = sections.devices;
     body.className = "set-body";
     const acts = el("div", "acts");
-    acts.appendChild(button("Add device", "link", () => {
+    acts.appendChild(button("Add machine", "link", () => {
       if (typeof openAddDevice === "function") openAddDevice();
     }));
     head.appendChild(acts);
-    sections.devices.back = button("‹ All devices", "link dim set-back", () => { openDevice = null; safe(syncDevices); });
+    sections.devices.back = button("‹ All machines", "link dim set-back", () => { openDevice = null; safe(syncDevices); });
     sections.devices.rows = el("div", "set-box");
     sections.devices.list = el("div");
     sections.devices.empty = el("div", "set-empty", "Loading…");
-    // The list view: how devices reach this hub, then the devices.
+    // The list view: the machines, then how they reach this hub.
     sections.devices.connect = el("div");
-    sections.devices.connect.append(el("div", "set-gtitle", "How devices connect"), buildNetwork());
-    sections.devices.listTitle = el("div", "set-gtitle", "Devices");
-    body.append(sections.devices.back, sections.devices.connect, sections.devices.listTitle, sections.devices.empty, sections.devices.rows, sections.devices.list);
+    sections.devices.connect.append(el("div", "set-gtitle", "Connections"), buildNetwork());
+    sections.devices.listTitle = el("div", "set-gtitle", "Machines");
+    body.append(sections.devices.back, sections.devices.listTitle, sections.devices.empty, sections.devices.rows, sections.devices.list, sections.devices.connect);
+    sections.devices.connect.style.marginTop = "24px";
   }
 
   let rowsKey = "";
@@ -252,7 +257,7 @@ window.Settings = (() => {
       safe(() => card.sync(b, deviceFor(b.name)));
     }
     empty.hidden = backends.length > 0;
-    empty.textContent = "No devices.";
+    empty.textContent = "No machines yet.";
     // Reorder only when needed: moving a node drops the focus inside it.
     const want = backends.map((b) => cards.get(b.name).node);
     const have = [...list.children];
@@ -295,7 +300,7 @@ window.Settings = (() => {
     const stateText = el("span", "state");
     const acts = el("div", "acts");
     const logs = button("Logs", "link dim", () => { const d = deviceFor(name); if (d) openDeviceLog(d); });
-    acts.append(button("View Studios", "link", () => selectBackend(name)), logs);
+    acts.append(button("Show on Home", "link", () => { if (typeof closeSettings === "function") closeSettings(); selectBackend(name); }), logs);
     head.append(dot, el("span", "t", name), label, stateText, acts);
     const err = el("div", "g-err");
     err.hidden = true;
@@ -328,9 +333,9 @@ window.Settings = (() => {
       body.appendChild(r.row);
       return r;
     };
-    text("label", "Display label", { placeholder: name, sub: "Friendly name shown across the dashboard" });
-    text("name", "Device ID", { sub: "Prefix used on this device's Studio IDs" });
-    text("command", "Command", { mono: true, sub: "Executable launched to bridge Studio MCP" });
+    text("label", "Label", { placeholder: name, sub: "Shown next to its name, like “MacBook”" });
+    text("name", "Name", { sub: `The prefix on its Studio IDs (${name}:…)` });
+    text("command", "Command", { mono: true, sub: "The program that connects to Studio" });
     text("args", "Arguments", { area: true, placeholder: "One per line" });
 
     // Environment values stay hidden until the row is opened.
@@ -354,7 +359,7 @@ window.Settings = (() => {
 
     const bar = el("div", "set-save");
     bar.hidden = true;
-    bar.appendChild(el("span", "dirty-msg", "Unsaved changes — saving will restart this device's MCP."));
+    bar.appendChild(el("span", "dirty-msg", "Unsaved changes. Saving restarts this machine's Studio connection."));
     const save = button("Save & restart", "link white", async () => {
       const b = backendFor(name);
       if (!b) return;
@@ -392,7 +397,7 @@ window.Settings = (() => {
     body.appendChild(bar);
 
     // Saved on its own: the limit needs no restart.
-    const copiesRow = row("Max concurrent playtests", "", "Leave blank for no limit (saves immediately)");
+    const copiesRow = row("Max test copies", "", "Playtest copies open at once. Blank means no limit. Saves right away.");
     const copies = el("input");
     copies.type = "number";
     copies.min = "1";
@@ -413,24 +418,24 @@ window.Settings = (() => {
     copiesRow.v.appendChild(copies);
     body.appendChild(copiesRow.row);
 
-    const machineRow = row("Device enabled", "wide-k", "Allow agents to connect to Studios on this device");
+    const machineRow = row("Machine on", "wide-k", "Agents can use the Studios on this machine");
     const machine = toggle(async (on) => {
       try {
         await api(`/api/backends/${enc}/enabled`, "POST", { enabled: on });
-        toast(`${name} ${on ? "enabled" : "disabled"}`);
+        toast(`${name} turned ${on ? "on" : "off"}`);
       } catch (e) { toast(e.message, true); machine.box.checked = !on; }
       await refreshStatus();
     });
     machineRow.row.appendChild(machine.label);
     body.appendChild(machineRow.row);
 
-    const clientRow = row("Companion app", "", "Background RAG app running on this device");
+    const clientRow = row("RAG app", "", "The RAG app that runs in the background there");
     const clientVal = el("div", "val");
     clientRow.v.appendChild(clientVal);
     const client = toggle(async (on) => {
       try {
         await api(`/api/devices/${enc}/${on ? "enable" : "disable"}`, "POST", {});
-        toast(`${name} companion app turned ${on ? "on" : "off"}`);
+        toast(`RAG app on ${name} turned ${on ? "on" : "off"}`);
       } catch (e) { toast(e.message, true); client.box.checked = !on; }
       await refreshStatus();
     });
@@ -452,7 +457,7 @@ window.Settings = (() => {
       box.append(...nodes);
       return [el("div", "set-gtitle", title), box];
     };
-    const statusGroup = group("Companion app & system", [clientRow.row, systemRow.row]);
+    const statusGroup = group("App & system", [clientRow.row, systemRow.row]);
     const routesGroup = group("Routes", [routesList, routesFoot]);
     const rowOf = (field) => inputs[field].closest(".set-row");
     const advDetails = el("details", "set-adv");
@@ -579,9 +584,9 @@ window.Settings = (() => {
   }
   function buildNetwork() {
     const box = el("div", "set-box");
-    const lanRow = routeRow("LAN", "Allow devices on your local network to connect directly");
+    const lanRow = routeRow("LAN", "Machines on your local network connect directly");
     const lan = toggle(async (on) => {
-      if (on && !confirm("Open the device port on this PC's LAN address? Windows may ask to allow it through the firewall.")) { lan.box.checked = false; return; }
+      if (on && !confirm("Open the machine port on this PC's LAN address? Windows may ask to allow it through the firewall.")) { lan.box.checked = false; return; }
       try {
         await api("/api/devices/settings", "POST", { allowLan: on });
         toast(on ? "LAN connections allowed" : "LAN connections off");
@@ -589,7 +594,7 @@ window.Settings = (() => {
       await refreshStatus();
     });
     lanRow.right.appendChild(lan.label);
-    const tsRow = routeRow("Tailscale", "Remote connections over your tailnet from anywhere");
+    const tsRow = routeRow("Tailscale", "Machines connect over your tailnet from anywhere");
     network.lan = lan.box;
     network.lanRow = lanRow;
     network.tsRow = tsRow;
@@ -631,6 +636,15 @@ window.Settings = (() => {
       body.className = "set-body raw";
       try { render(body); } catch (e) { console.error(`Settings: ${method} failed`, e); }
     }
+  }
+
+  /* ---------- tools: the switches index.html draws, moved in here ---------- */
+  function buildTools() {
+    const { head, body } = sections.tools;
+    body.className = "set-body raw";
+    head.appendChild(el("span", "hint", "Turn off a tool and agents can't call it on that machine."));
+    toolsPanel = toolsPanel || byId("tools-panel");
+    if (toolsPanel) { toolsPanel.hidden = false; body.appendChild(toolsPanel); }
   }
 
   /* ---------- rojo ---------- */

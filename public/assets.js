@@ -30,6 +30,27 @@ window.Assets = (() => {
   let lastPending = -1;
   const expanded = new Set();
 
+  // Home's "Needs you" list shows the waiting uploads too, with the same rows and rules.
+  let pendingHost = null;
+  let pendingLimit = 5;
+  let pendingShown = "";
+  function drawPending() {
+    if (!pendingHost?.isConnected) { pendingHost = null; return; }
+    const list = sorted(state.pending).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const shown = list.slice(0, pendingLimit);
+    const html = `<div class="panel-box group reqs">${shown.map((request) => rowHtml(request, true)).join("")}</div>${list.length > shown.length ? `<div class="more-line">${list.length - shown.length} more in Uploads</div>` : ""}`;
+    if (html === pendingShown && pendingHost.innerHTML) return;
+    pendingShown = html;
+    pendingHost.innerHTML = html;
+    bindRequests(pendingHost);
+  }
+  function renderPending(container, limit = 5) {
+    pendingHost = container;
+    pendingLimit = limit;
+    pendingShown = "";
+    drawPending();
+  }
+
   // The containers the Settings page hands over, and what they last showed.
   let accountsHost = null;
   let accountsSig = "";
@@ -572,9 +593,9 @@ window.Assets = (() => {
       const checkSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
       const upSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>';
       if (isPending) {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${checkSvg}</div><div class="es-title">All caught up</div><div class="es-desc">No asset uploads waiting. Requests from AI agents will appear here for your approval.</div></div>`;
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${checkSvg}</div><div class="es-title">Nothing to approve</div><div class="es-desc">When an agent wants to upload to Roblox, it waits here for you.</div></div>`;
       } else if (filtered) {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No matching uploads</div><div class="es-desc">Try a different search term or clear your status filter.</div><button class="small" type="button" data-clear-history-filter>Clear filters</button></div>`;
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No matching uploads</div><div class="es-desc">Try another word, or show all uploads.</div><button class="small" type="button" data-clear-history-filter>Clear filters</button></div>`;
         const clearBtn = content.querySelector("[data-clear-history-filter]");
         if (clearBtn) clearBtn.onclick = () => {
           historyFilter = "all";
@@ -585,7 +606,7 @@ window.Assets = (() => {
           render();
         };
       } else {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No upload history yet</div><div class="es-desc">Approved, declined, and failed upload requests will be logged here.</div></div>`;
+        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No uploads yet</div><div class="es-desc">Uploads you approve or decline are listed here.</div></div>`;
       }
       return;
     }
@@ -1131,11 +1152,13 @@ window.Assets = (() => {
 
   function render() {
     renderHeader();
+    drawPending();
     if (!visible) return;
     document.querySelectorAll("#assets-tabs .tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.sub === sub));
     const activeList = sub === "history" ? filteredHistory() : state.pending;
     const sort = $("assets-sort");
-    if (sort) sort.hidden = !((sub === "requests" || sub === "history") && activeList.length > 0);
+    // Sorting helps only once there are a few to sort.
+    if (sort) sort.hidden = !((sub === "requests" || sub === "history") && activeList.length > 2);
     const bar = $("assets-history-bar");
     if (bar) {
       bar.hidden = !(sub === "history" && state.history.length > 0);
@@ -1272,6 +1295,8 @@ window.Assets = (() => {
     refresh: () => refresh(true),
     renderAccounts,
     renderSettings,
+    renderPending,
+    showHistory: () => setSub("history"),
     addAccount,
   };
 })();
