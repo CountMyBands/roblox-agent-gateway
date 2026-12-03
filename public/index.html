@@ -841,7 +841,7 @@ function renderAlerts() {
       box.setAttribute("role", "alert");
       box.appendChild(el("span", "icon", "!"));
       const msg = el("span", "msg");
-      msg.appendChild(el("span", "title", `Sign in needed: Studio on ${a.machine} (${a.label}) is signed out`));
+      msg.appendChild(el("span", "title", `Sign in needed: Studio on ${a.machine} is signed out`));
       const when = a.since ? new Date(a.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
       msg.appendChild(el("span", null, `${a.fix || `Open Roblox Studio on ${a.label} and sign in.`}${when ? ` Signed out since ${when}.` : ""} Until then, agents cannot open test copies or places there.`));
       box.appendChild(msg);
