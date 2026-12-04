@@ -102,12 +102,12 @@ Stack: TypeScript, Node, Electron. Tauri/Rust was ruled out in Nov 2026 (memory:
 
 ### 3.3 Security
 
-- The admin API needs a per-launch **session token** (set by the Electron shell). An Origin-less local process can no longer approve uploads or reveal secrets.
-- **Secrets live in the OS store**, never in config files. A secret is shown in the UI as "set 2 days ago · Replace". It can't be revealed, only replaced.
-- **Nothing is exposed off-box by default.** LAN, Tailscale and `tailscale serve` are opt-in rules, with the exact ports shown.
-- Paired devices get a scoped token, so they can't change hub rules.
+This carries over the v2 approval/reveal fix (being made in a separate thread) as a design rule:
 
----
+- **A real local auth token, not an Origin check.** The admin API (approve, decline, reveal, rule changes, machine changes) needs a random per-install token. Only the Electron shell and the user's dashboard session hold it. It's stored in the OS keychain and sent as a header; requests without it are refused whatever their Origin. The MCP endpoint and the admin API are separate routers, and MCP clients never hold the admin token.
+- **Secrets live in the OS keychain** (Windows Credential Manager / DPAPI via Electron `safeStorage`, macOS Keychain), never in config files. A secret is shown as "set 2 days ago · Replace". It can't be revealed, only replaced or tested.
+- **Nothing is exposed off-box by default.** LAN, Tailscale and `tailscale serve` are rules, imported as the user has them today and shown with their exact ports.
+- Paired devices get a scoped token, so they can't change hub rules.
 
 ## 4. Productization
 
@@ -236,9 +236,18 @@ RojoSync     { projectId, studioId, link: 'thisPC'|'sshTunnel'|'tailscale'|'lan'
 
 ## 6. Migration: keep the user's games working
 
-### 6.1 Where the code lives (recommendation)
+### 6.1 Where the code lives (decided 2026-12-04)
 
-**A new private repo** (`Documents/MCPs/agent-gateway`) on its own ports (5747+) and its own data folder. The live gateway can't load it, `npm run update` can't pack it, other sessions' `git add` can't sweep it in, and the history is clean for a public release later. Alternatives: a top-level `v3/` folder in this repo (safe at runtime, since `build.files` and the `test/*.test.mjs` glob both skip it, but this repo's history is full of the user's incidents); or a branch (unworkable: the shared checkout must never switch branches).
+the user's call: **this repo, replacing v2**. The rollback point is the tag `v2-final` (89d5aed).
+
+- v3 is built in **`v3/`** at the repo root. It has its own `package.json`, `node_modules`, tests, ports (5747 and up) and data folder (`%APPDATA%/agent-gateway-v3`).
+- The live gateway never sees it:
+  - `npm run update` packs only `build.files`.
+  - Root `npm test` runs `test/*.test.mjs` only.
+  - `release.yml` fires only on app paths, so pushes to `v3/**` never reach devices.
+- **v2 files are never edited by the rebuild.** Other threads keep fixing v2 in place until cut-over.
+- **Cut-over is one commit:** move `v3/*` to the root, delete v2, and update the `release.yml` paths. It happens only when parity is green and `gateway_status` shows nothing in flight, followed by `npm run update`.
+- **Rollback:** `git revert <cut-over commit>` (or `git checkout v2-final -- .`), then `npm run update`.
 
 ### 6.2 Parity checklist (abridged; the full list is generated from the inventories)
 
@@ -277,32 +286,34 @@ RojoSync     { projectId, studioId, link: 'thisPC'|'sshTunnel'|'tailscale'|'lan'
 
 ---
 
-## 7. Safety rails proposed as on-by-default
+## 7. Defaults (decided 2026-12-04)
 
-These stay on for every new install. Each is editable, with one confirmation to turn it off.
+**Every default is today's behaviour. Nothing changes by default; everything becomes visible and editable.** That includes today's upload auto-approvals (clear images, non-image assets), "save my Studio before a test copy", the 10 min idle close, the 15 s launch gap, the 30 s Play hold, refusing launches while signed out, and the rest. the user's machine-specific values (hub, playtest machine, agent Play and autoPick per machine, disabled tools) come in through the import of his live config.
 
-| Rail | Default | Protects |
+Rules that protect the account, machines or games are marked as **safety rails** (shield). Turning one off asks once and is recorded:
+
+| Rail | Default (today's) | Protects |
 |---|---|---|
 | Gap between Studio launches (per machine) | 15 s | the Roblox session (concurrent-launch sign-out) |
-| Hold Play on a new window | 30 s | Studio crashes on early Play (Mac, 4% vs 0.3%) |
+| Hold Play on a new window (per machine) | 30 s | Studio crashes on early Play |
 | Refuse launches while signed out | on | launching into a signed-out machine |
-| Every upload waits for you | on (**changed**: today's auto-approves become opt-in rules) | the Roblox account (moderation) |
 | Timed-out calls are never retried | on | double edits |
 | Never close a Studio with unsaved edits / a running playtest | on | the user's work |
-| Never use the OS mouse, keyboard or window focus on a machine | on | people working on those machines |
-| Open test copies in the background + focus guard | on (Mac) | same |
-| Playtests only on machines marked "runs playtests" | on (onboarding asks which) | the user's own Studio |
-| Agents can't change rules or approve uploads | on (not switchable) | the approval gate itself |
-| Nothing exposed off this computer | on | the network |
-| Save my Studio before a test copy | **off** by default (today it's always on) | it writes to the user's live place |
+| No OS mouse, keyboard or window focus for agents | on (not a tool at all) | people working on those machines |
+| Open test copies in the background + focus guard (Mac) | on | same |
+| Playtests only on the playtest machine(s), no fallback | on | the user's own Studio |
+| Agents can't change rules, approve uploads or read secrets | on (not switchable) | the approval gate itself |
 
----
+## 8. Decisions
 
-## 8. Decisions for the user
-
-1. **Direction:** approve the rules-registry + new app plan above?
-2. **Code location:** a new repo (recommended), a `v3/` folder, or a branch.
-3. **Safety rails:** the list in §7, especially uploads waiting for you by default and save-first off.
-4. **Licence:** (a) source-available with FSL-1.1 → Apache-2.0 after 2 years (recommended: users can read the code that holds their Roblox cookie, and nobody can resell it); (b) MIT/Apache open source; (c) closed and free; (d) paid licence keys.
-5. **Distribution:** a public GitHub Releases feed + a simple site, with signing bought before the external beta.
-6. **Mock-ups:** each batch, one view at a time.
+| # | Decision | Answer (2026-12-04) |
+|---|---|---|
+| 1 | Direction | **Approved.** Phase 2 started |
+| 2 | Code location | **This repo, replacing v2.** `v3/` until a one-commit cut-over; `v2-final` tag for rollback |
+| 3 | Defaults | **Exactly today's behaviour**, all visible and editable |
+| 4 | Licence | **FSL-1.1, converting to Apache-2.0 after 2 years** |
+| 5 | Home | **One column per machine** (Studios, test copies and Rojo projects in their machine's column; links drawn between columns) |
+| 6 | Rules | **Library**, with **per-machine values** for launch and playtest rules |
+| 7 | Tabs | Pending: one line and a thumbnail per tab sent to the user |
+| 8 | Live security gap | Fixed in v2 by a separate thread; carried into v3 (§3.3) |
+| 9 | Stack | Plain ESM JavaScript with JSDoc types, checked by `tsc --noEmit` (no build step, same as v2), Node 24 / Electron 43 |

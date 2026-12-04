@@ -1,0 +1,16 @@
+{
+  "name": "agent-gateway",
+  "version": "3.0.0-dev",
+  "private": true,
+  "description": "Agent Gateway for Roblox Studio: one MCP endpoint for AI agents across every machine running Studio, with every rule visible and editable.",
+  "license": "FSL-1.1-ALv2",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "check:rules": "node scripts/check-hidden-rules.mjs",
+    "check": "npm run check:rules && npm test"
+  }
+}

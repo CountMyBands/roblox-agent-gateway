@@ -1,0 +1,115 @@
+// @ts-check
+// Rule definitions. Every behaviour the gateway has (a number, a switch, a
+// routing choice, a refusal, a sentence sent to agents) is declared here as a
+// rule with a default, a reason and a type, so the dashboard can show it and
+// the user can change it. See docs/REBUILD-PLAN.md §3.1.
+
+/**
+ * @typedef {'global'|'machine'|'place'} Scope
+ * @typedef {'immediately'|'next-launch'|'machine-reconnect'|'app-restart'} Applies
+ * @typedef {'essential'|'advanced'|'platform'} Level
+ * @typedef {'enforced'|'advised'} Enforcement
+ *
+ * @typedef {object} RuleType
+ * @property {'number'|'duration'|'switch'|'choice'|'machines'|'text'|'list'} kind
+ * @property {string} [unit]        display unit for numbers/durations ('ms', 's', 'min', 'h', 'days', 'MB', ...)
+ * @property {number} [min]
+ * @property {number} [max]
+ * @property {boolean} [nullable]   null means "no limit" / "off"
+ * @property {string[]} [options]   for 'choice'
+ * @property {'string'|'number'} [item] for 'list'
+ *
+ * @typedef {object} RuleDef
+ * @property {string} id            dotted key, e.g. 'studio.launch.gapMs'
+ * @property {string} title         short label shown in the dashboard
+ * @property {string} group         Rules page group id
+ * @property {RuleType} type
+ * @property {*} default            today's behaviour (decision 2026-12-04: defaults never change behaviour)
+ * @property {Scope[]} scopes       where the value may be overridden; 'global' is always allowed
+ * @property {string} why           one line: why the rule exists
+ * @property {boolean} [safetyRail] protects the account, machines or games
+ * @property {{date?: string, ref?: string}} [learnedFrom] incident or commit it came from
+ * @property {Applies} [applies]
+ * @property {Level} [level]
+ * @property {Enforcement} [enforcement] enforced by the gateway, or only told to agents
+ * @property {string} [agentText]   what agents are told when this rule acts; {placeholders} filled at runtime
+ * @property {string[]} [appliesTo] tools or views it affects, for the inspector's "Applies to"
+ * @property {string} [v2]          where it lived in v2 (file:line or config key), for the import and the audit
+ * @property {boolean} [setupSpecific] the default is the user's own setup; must get a neutral default before strangers install
+ */
+
+const ID = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
+const SCOPES = new Set(['global', 'machine', 'place']);
+const KINDS = new Set(['number', 'duration', 'switch', 'choice', 'machines', 'text', 'list']);
+
+/** Type helpers, so catalog entries read like the dashboard shows them. */
+export const t = {
+  /** @param {string} unit @param {{min?: number, max?: number, nullable?: boolean}} [o] @returns {RuleType} */
+  duration: (unit, o = {}) => ({ kind: 'duration', unit, ...o }),
+  /** @param {{unit?: string, min?: number, max?: number, nullable?: boolean}} [o] @returns {RuleType} */
+  number: (o = {}) => ({ kind: 'number', ...o }),
+  /** @returns {RuleType} */
+  switch: () => ({ kind: 'switch' }),
+  /** @param {string[]} options @returns {RuleType} */
+  choice: (options) => ({ kind: 'choice', options }),
+  /** @returns {RuleType} a set of machine names */
+  machines: () => ({ kind: 'machines' }),
+  /** @returns {RuleType} */
+  text: () => ({ kind: 'text' }),
+  /** @param {'string'|'number'} [item] @returns {RuleType} */
+  list: (item = 'string') => ({ kind: 'list', item }),
+};
+
+/**
+ * Checks a value against a rule type. Returns an error string, or null if valid.
+ * @param {RuleType} type @param {*} v @returns {string|null}
+ */
+export function checkValue(type, v) {
+  if (v === null) return type.nullable ? null : 'may not be empty';
+  switch (type.kind) {
+    case 'number':
+    case 'duration':
+      if (typeof v !== 'number' || !Number.isFinite(v)) return 'must be a number';
+      if (type.min !== undefined && v < type.min) return `must be at least ${type.min}`;
+      if (type.max !== undefined && v > type.max) return `must be at most ${type.max}`;
+      return null;
+    case 'switch':
+      return typeof v === 'boolean' ? null : 'must be on or off';
+    case 'choice':
+      return type.options?.includes(v) ? null : `must be one of: ${type.options?.join(', ')}`;
+    case 'machines':
+      return Array.isArray(v) && v.every((m) => typeof m === 'string') ? null : 'must be a list of machine names';
+    case 'text':
+      return typeof v === 'string' ? null : 'must be text';
+    case 'list':
+      return Array.isArray(v) && v.every((x) => typeof x === (type.item ?? 'string')) ? null : `must be a list of ${type.item ?? 'string'}s`;
+    default:
+      return 'unknown rule type';
+  }
+}
+
+/**
+ * Declares a rule. Throws if the definition is incomplete: a rule without a
+ * reason is exactly the hidden rule this rebuild exists to remove.
+ * @param {RuleDef} def @returns {Readonly<RuleDef>}
+ */
+export function defineRule(def) {
+  const where = `rule ${def?.id ?? '(no id)'}`;
+  if (!def || typeof def.id !== 'string' || !ID.test(def.id)) throw new Error(`${where}: id must be dotted camelCase, e.g. studio.launch.gapMs`);
+  if (!def.title) throw new Error(`${where}: needs a title`);
+  if (!def.group) throw new Error(`${where}: needs a group`);
+  if (!def.why || def.why.length < 8) throw new Error(`${where}: needs a one-line why`);
+  if (!def.type || !KINDS.has(def.type.kind)) throw new Error(`${where}: unknown type`);
+  const scopes = def.scopes?.length ? def.scopes : ['global'];
+  for (const s of scopes) if (!SCOPES.has(s)) throw new Error(`${where}: unknown scope ${s}`);
+  const bad = checkValue(def.type, def.default);
+  if (bad) throw new Error(`${where}: default ${JSON.stringify(def.default)} ${bad}`);
+  return Object.freeze({
+    level: 'essential',
+    applies: 'immediately',
+    enforcement: 'enforced',
+    safetyRail: false,
+    ...def,
+    scopes: Object.freeze(scopes.includes('global') ? [...scopes] : ['global', ...scopes]),
+  });
+}

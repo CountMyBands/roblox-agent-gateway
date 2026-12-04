@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { defineRule, t } from '../src/rules/define.js';
+import { Registry } from '../src/rules/registry.js';
+import { RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
+import { Decision, RuleRefusal } from '../src/rules/decision.js';
+
+const gap = defineRule({
+  id: 'studio.launch.gapMs', title: 'Gap between Studio launches', group: 'launches',
+  type: t.duration('ms', { min: 0 }), default: 15000, scopes: ['machine'], safetyRail: true,
+  why: 'Two Studios starting together sign your Roblox account out.',
+  agentText: 'Waiting {remaining} s before this launch.',
+});
+const copies = defineRule({
+  id: 'testCopies.max', title: 'Test copies at once', group: 'playtests',
+  type: t.number({ min: 1, nullable: true }), default: null, scopes: ['machine'],
+  why: 'Caps how many throwaway copies a machine runs.',
+});
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rules-'));
+
+test('defineRule refuses a rule without a reason or with a bad default', () => {
+  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, scopes: [], why: '' }), /why/);
+  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: 3, scopes: [], why: 'because reasons' }), /default/);
+  assert.throws(() => defineRule({ id: 'Bad', title: 'x', group: 'g', type: t.switch(), default: true, scopes: [], why: 'because reasons' }), /dotted/);
+});
+
+test('layers resolve default → user → machine, with provenance', () => {
+  const r = new Registry([gap, copies]);
+  assert.deepEqual(r.effective('studio.launch.gapMs'), { value: 15000, from: 'default', default: 15000, changed: false });
+  r.useValues({ global: { 'studio.launch.gapMs': 20000 }, machines: { mac: { 'studio.launch.gapMs': 30000, 'testCopies.max': 3 } } });
+  assert.equal(r.get('studio.launch.gapMs'), 20000);
+  assert.deepEqual(r.effective('studio.launch.gapMs', { machine: 'mac' }), { value: 30000, from: 'machine', default: 15000, changed: true });
+  assert.equal(r.get('studio.launch.gapMs', { machine: 'win' }), 20000);
+  assert.equal(r.get('testCopies.max', { machine: 'win' }), null);
+});
+
+test('unknown rules, bad values and disallowed scopes are refused', () => {
+  const r = new Registry([gap]);
+  assert.throws(() => r.get('nope.never'), /unknown rule/);
+  assert.throws(() => r.useValues({ global: { 'studio.launch.gapMs': 'soon' } }), /number/);
+  assert.throws(() => r.useValues({ places: { 1: { 'studio.launch.gapMs': 1 } } }), /per place/);
+});
+
+test('store writes versioned values, keeps history and reverts', () => {
+  const dir = tmp();
+  const s = new RuleStore(dir, new Registry([gap]));
+  const c = s.set({ rule: 'studio.launch.gapMs', scope: 'machine', target: 'mac', value: 5000, by: 'test' });
+  assert.equal(s.registry.get('studio.launch.gapMs', { machine: 'mac' }), 5000);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+  assert.equal(file.schemaVersion, SCHEMA_VERSION);
+  s.revert(c, 'test');
+  assert.equal(s.registry.effective('studio.launch.gapMs', { machine: 'mac' }).from, 'default');
+  assert.equal(s.history().length, 2);
+  // a reopened store sees the same values
+  assert.equal(new RuleStore(dir, new Registry([gap])).registry.get('studio.launch.gapMs', { machine: 'mac' }), 15000);
+});
+
+test('a bad value never reaches disk', () => {
+  const dir = tmp();
+  const s = new RuleStore(dir, new Registry([gap]));
+  assert.throws(() => s.set({ rule: 'studio.launch.gapMs', value: -1, by: 'test' }), /at least/);
+  assert.equal(fs.existsSync(path.join(dir, 'rules.json')), false);
+});
+
+test('old files are migrated with a backup and a record', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ values: { global: { 'studio.launch.gapMs': 1000 } } }));
+  const s = new RuleStore(dir, new Registry([gap]));
+  assert.equal(s.registry.get('studio.launch.gapMs'), 1000);
+  assert.equal(s.data.migrations.length, 1);
+  assert.ok(fs.existsSync(path.join(dir, 'rules.json.v0.bak')));
+});
+
+test('decisions name their rule and fill the agent text', () => {
+  const r = new Registry([gap]);
+  const d = new Decision(r, { rule: 'studio.launch.gapMs', action: 'hold', summary: 'Held launch 12 s', machine: 'mac', detail: { remaining: 12 } });
+  assert.equal(d.forAgent(), 'Waiting 12 s before this launch. (rule: Gap between Studio launches)');
+  assert.throws(() => new Decision(r, { rule: 'made.up', action: 'refuse', summary: 'no' }), /unknown rule/);
+  assert.ok(new RuleRefusal(d) instanceof Error);
+});
