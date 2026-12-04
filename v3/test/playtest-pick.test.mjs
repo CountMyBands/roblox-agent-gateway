@@ -82,7 +82,7 @@ test('each machine passed over gets a Decision naming its rule; none left refuse
   for (const s of p.skipped) assert.doesNotThrow(() => new Decision(r, s.decision));
   assert.equal(p.refusal.rule, 'playtests.allowed');
   assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on 'win' or any other machine. (rule: Agents may open test copies here)");
-  assert.match(said(r, p.skipped[0].decision), /Studio on 'agent' is signed out\. Nothing was launched/);
+  assert.match(said(r, p.skipped[0].decision), /^Studio on agent is signed out: sign in\. Nothing was launched/);
 });
 
 test('the hub never steps in for unavailable allowed machines (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN)', () => {

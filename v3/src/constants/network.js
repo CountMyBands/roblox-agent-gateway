@@ -212,3 +212,31 @@ export const NETWORK_GUARD_DASHBOARD_TOKEN = true;
  * Was the agentText of the rule network.guard.dashboardToken.
  */
 export const NETWORK_GUARD_DASHBOARD_TOKEN_TEXT = 'Refused: only the Roblox Agent Gateway window can do this.';
+
+/**
+ * The header the dashboard sends the admin token in.
+ *
+ * Why: The admin API trusts a per-install random token sent as a header, never an Origin or a cookie (a cookie rides along on any page's form post), so a local agent or web page without the token is refused.
+ * v2: lib/dashboard-auth.js (x-rag-dashboard, per launch); docs/REBUILD-PLAN.md §3.3 (per install, OS keychain, header)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: dashboard
+ */
+export const NETWORK_ADMIN_TOKEN_HEADER = 'x-gateway-admin';
+
+/**
+ * Where the admin token is kept: its name in the secret store (src/secrets/).
+ *
+ * Why: One token per install, made on first start and kept in the OS keychain, so only the app and its dashboard hold it; a store that cannot be used gives a token for this run only.
+ * v2: none: v2 made a new token per launch (lib/dashboard-auth.js)
+ * Applies to: dashboard
+ */
+export const NETWORK_ADMIN_TOKEN_SECRET_NAME = 'gateway.adminToken';
+
+/**
+ * Random bytes in the admin token (hex, so twice as many characters).
+ *
+ * Why: 32 bytes cannot be guessed.
+ * v2: lib/dashboard-auth.js (crypto.randomBytes(32))
+ * Applies to: dashboard
+ */
+export const NETWORK_ADMIN_TOKEN_BYTES = 32;

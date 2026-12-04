@@ -5,6 +5,14 @@
 // merges every machine's Studio list, refuses what the rules refuse (each
 // refusal a Decision naming its rule or constant), and gives each call the
 // time limit its rule sets. A call that timed out is never sent again.
+//
+// The gateway's own tools come from the feature modules (src/features/*),
+// registered with use(): a gateway-own tool runs its handler; one with
+// extendsStudioTool: true wraps the Studio tool of the same name (listed as
+// tool.describe(studioTool), called as handler(args, {forward})); a hidden one
+// is callable but never listed. The hooks the features give (the studios
+// feature's breaker, the playtest hints, test-copy touches, saved images,
+// recordings) are applied to every Studio-bound call here.
 // v2: server.js tools(), callUnified(), callOnTarget(), parseTargetStudioId(),
 // listStudios()/toolListStudios(), checkBackendAfterTimeout().
 import { RuleRefusal } from '../rules/decision.js';
@@ -38,10 +46,37 @@ import {
  * @typedef {{fullId: string, machine: string, studioId: string, backend: Backend}} Target
  * @typedef {{name: string, label: string, state: string, autoPick: boolean, hub?: true}} MachineRow
  * @typedef {{target_studio_id: string, name: string, state: 'ok'}} StudioRow
+ *
+ * @typedef {object} FeatureTool  a tool a feature module provides (src/features/<area>/index.js)
+ * @property {string} name
+ * @property {string} description
+ * @property {*} inputSchema
+ * @property {boolean} readOnly                 observe mode runs only read-only tools
+ * @property {boolean} [hidden]                 callable, never listed (old names)
+ * @property {boolean} [extendsStudioTool]      wraps the Studio tool of the same name
+ * @property {(studioTool: Tool|undefined) => Tool} [describe]  with extendsStudioTool: the listed definition
+ * @property {(args: Record<string, *>, callCtx: CallCtx) => Promise<ToolResult>} handler
+ *
+ * @typedef {object} CallCtx
+ * @property {string} [intent]                  the call's intent (stripped from args)
+ * @property {Record<string, *>} rawArgs        the call as the agent sent it
+ * @property {(name: string, args: Record<string, *>) => Promise<ToolResult>} forward  sends a Studio call as the router forwards Studio tools
+ *
+ * @typedef {{fullId: string, machine: string}} StudioRef
+ * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
+ * @property {(target: StudioRef, tool: string, timeoutMs: number, send: () => Promise<*>) => Promise<*>} [guardCall]  the studios feature's per-Studio breaker
+ * @property {(fullId: string, tool: string) => ToolResult|null} [timeoutAnswer]  what a timed-out call answers instead
+ * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
+ * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
+ * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
+ * @property {(targetStudioId: string) => void} [touch]  test copies' idle clock
+ * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
+ * @property {{beforeStart: (t: StudioRef) => void, started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null}} [recordings]
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
 const LIST_TOOL = 'list_roblox_studios';
+const CAPTURE_TOOL = 'video_capture';
 const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_LIST_DESCRIPTION], ['get_roblox_skill', TOOLS_SKILLS_GET_DESCRIPTION]]);
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 
@@ -59,6 +94,23 @@ export class Router {
     this.backends = new Map(backends.map((b) => [b.id, b]));
     /** @type {Set<string>} machines whose MCP server is being pinged after a timeout */
     this.checking = new Set();
+    /** @type {Map<string, FeatureTool>} the gateway's own tools, by name */
+    this.features = new Map();
+    /** @type {RouterHooks} */
+    this.hooks = {};
+  }
+
+  /**
+   * Registers feature tools and hooks (src/core/gateway.js does this once).
+   * @param {{tools?: FeatureTool[], hooks?: RouterHooks}} o
+   */
+  use({ tools = [], hooks = {} }) {
+    for (const tool of tools) {
+      if (this.features.has(tool.name)) throw new Error(`tool '${tool.name}' is registered by two features`);
+      if (tool.extendsStudioTool && typeof tool.describe !== 'function') throw new Error(`tool '${tool.name}' extends a Studio tool but has no describe()`);
+      this.features.set(tool.name, tool);
+    }
+    Object.assign(this.hooks, hooks);
   }
 
   /** Machines that are on, in order. */
@@ -173,7 +225,22 @@ export class Router {
     }
     for (const name of TOOLS_LEGACY_HIDDEN) merged.delete(name);
 
-    const listTool = merged.get(LIST_TOOL);
+    // A feature tool that extends a Studio tool: the Studio's definition with
+    // the gateway's additions, then the usual target_studio_id changes below.
+    for (const ft of this.features.values()) {
+      if (!ft.extendsStudioTool || ft.hidden || !ft.describe) continue;
+      const studioTool = merged.get(ft.name);
+      if (studioTool) merged.set(ft.name, { ...ft.describe(studioTool), name: ft.name });
+    }
+    // The gateway's own tools declare their own schemas and replace a Studio tool of the same name.
+    /** @type {Map<string, Tool>} */
+    const own = new Map();
+    for (const ft of this.features.values()) {
+      if (ft.extendsStudioTool || ft.hidden) continue;
+      own.set(ft.name, { name: ft.name, description: ft.description, inputSchema: structuredClone(ft.inputSchema ?? { type: 'object' }) });
+    }
+
+    const listTool = own.has(LIST_TOOL) ? undefined : merged.get(LIST_TOOL);
     if (listTool && TOOLS_LIST_STUDIOS_REPLACE_SCHEMA) {
       const names = this.enabled().map((b) => b.id).join(', ') || AGENT_TEXT_INSTRUCTIONS_NO_MACHINES;
       listTool.description = fill(TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, { machines: names });
@@ -193,7 +260,7 @@ export class Router {
     if (TOOLS_REQUIRE_TARGET_STUDIO_ID) {
       const description = fill(TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT, { hubName: this.hubName() });
       for (const [name, tool] of merged) {
-        if (name === LIST_TOOL) continue;
+        if (name === LIST_TOOL || own.has(name)) continue;
         const schema = tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : { type: 'object' };
         schema.type ||= 'object';
         schema.properties ||= {};
@@ -209,14 +276,22 @@ export class Router {
     }
 
     const globalOff = new Set([...r.get('tools.disabled'), ...TOOLS_SHADOWED]);
-    const listed = [...merged.values()].filter((tool) => {
-      if (globalOff.has(tool.name)) return false;
+    /** @param {Tool} tool */
+    const studioListed = (tool) => {
       const providers = sources.filter((b) => b.tools.some((x) => x.name === tool.name));
       const off = providers.filter((b) => this.#offOn(b.id).has(tool.name)).length;
       if (!providers.length || !off) return true;
       return TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE ? off < providers.length : false;
-    });
-    return listed.map((tool) => this.#withIntent(tool)); // TOOLS_INTENT_REQUIRED
+    };
+    /** @type {Tool[]} */
+    const listed = [];
+    for (const [name, tool] of merged) {
+      const mine = own.get(name);
+      if (mine) { listed.push(mine); own.delete(name); continue; }
+      if (studioListed(tool)) listed.push(tool);
+    }
+    listed.push(...own.values());
+    return listed.filter((tool) => !globalOff.has(tool.name)).map((tool) => this.#withIntent(tool)); // TOOLS_INTENT_REQUIRED
   }
 
   /** Every tool takes an intent, required unless it only reads. @param {Tool} tool @returns {Tool} */
@@ -244,17 +319,59 @@ export class Router {
    */
   async call(name, rawArgs = {}) {
     // The intent is for History only; no machine or Studio sees it.
-    const { intent: _intent, ...args } = rawArgs ?? {};
+    const { intent, ...args } = rawArgs ?? {};
+    const raw = rawArgs ?? {};
+    const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
+    const startedAt = Date.now();
+    // Every call naming a test copy resets its idle clock, before and after (TEST_COPIES_TOUCH_ON_EVERY_CALL).
+    if (target) this.#hook(() => this.hooks.touch?.(target));
+    /** @type {ToolResult} */
+    let result;
     try {
-      return await this.#call(name, args);
+      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw });
+    } catch (e) {
+      result = e instanceof RuleRefusal ? textResult(e.message, true) : textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
+    }
+    if (target) this.#hook(() => this.hooks.touch?.(target));
+    // Every image a tool returns is saved on the hub and the result says where (IMAGES_SAVE_ALL).
+    if (this.hooks.saveImages) {
+      const plain = result;
+      result = this.#hook(() => this.hooks.saveImages?.(name, plain, args)) ?? plain;
+    }
+    const machine = this.#machineOf(target);
+    this.activity.event({
+      type: 'call', tool: name, ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
+      ms: Date.now() - startedAt, isError: Boolean(result?.isError),
+      message: `${name}${target ? ` on ${target}` : ''}${result?.isError ? ' (error)' : ''}`,
+    });
+    return result;
+  }
+
+  /** Runs a feature hook; a hook's own failure never fails the call. @template T @param {() => T} fn @returns {T|undefined} */
+  #hook(fn) {
+    try { return fn(); } catch { return undefined; }
+  }
+
+  /**
+   * Sends one Studio call the way agents' Studio tools are forwarded (the
+   * target's checks, the time limit, the breaker, the playtest hints), for
+   * feature tools that extend a Studio tool. Never re-enters a feature tool.
+   * A refusal comes back as an error result.
+   * @param {string} name @param {Record<string, *>} args with target_studio_id
+   * @param {{capture?: boolean}} [o] capture: false skips the recording hooks (the stop before Play stops)
+   * @returns {Promise<ToolResult>}
+   */
+  async forward(name, args, { capture = true } = {}) {
+    try {
+      return await this.#forward(name, args, { capture });
     } catch (e) {
       if (e instanceof RuleRefusal) return textResult(e.message, true);
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
     }
   }
 
-  /** @param {string} name @param {Record<string, *>} args @returns {Promise<ToolResult>} */
-  async #call(name, args) {
+  /** @param {string} name @param {Record<string, *>} args @param {Omit<CallCtx, 'forward'>} callCtx @returns {Promise<ToolResult>} */
+  async #call(name, args, callCtx) {
     const r = this.rules;
     const machine = this.#machineOf(args.target_studio_id);
     const studio = machine ? String(args.target_studio_id) : undefined;
@@ -265,11 +382,28 @@ export class Router {
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
-    if (this.mode !== 'full' && !GATEWAY_READ_ONLY_TOOLS.includes(name)) {
+    const feature = this.features.get(name);
+    const readOnly = feature ? feature.readOnly === true : GATEWAY_READ_ONLY_TOOLS.includes(name);
+    if (this.mode !== 'full' && !readOnly) {
       this.#refuse({ constant: 'tools.GATEWAY_MODE', machine, studio, summary: `Refused '${name}': observe mode forwards read-only tools only`, detail: { tool } });
     }
+    if (feature) {
+      if (machine && this.#offOn(machine).has(name)) {
+        const label = this.backends.get(machine)?.label ?? machine;
+        this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off on '${machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine, label } });
+      }
+      return feature.handler(args, { ...callCtx, forward: (n, a) => this.forward(n, a) });
+    }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
+    return this.#forward(name, args, { capture: true });
+  }
 
+  /**
+   * A Studio tool on the Studio its target_studio_id names.
+   * @param {string} name @param {Record<string, *>} args @param {{capture: boolean}} o @returns {Promise<ToolResult>}
+   */
+  async #forward(name, args, { capture }) {
+    const tool = name;
     const target = this.target(args.target_studio_id, name);
     const { backend } = target;
     const where = { machine: target.machine, studio: target.fullId };
@@ -280,7 +414,21 @@ export class Router {
       this.#refuse({ rule: 'tools.disabled', ...where, summary: `Refused '${name}': turned off on '${target.machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine: target.machine, label: backend.label } });
     }
     const { target_studio_id: _t, ...rest } = args;
-    return this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId));
+    const rec = capture && name === CAPTURE_TOOL ? this.hooks.recordings : undefined;
+    const ref = { fullId: target.fullId, machine: target.machine };
+    const isCaptureStop = Boolean(rec) && rest.is_start === false;
+    if (rec && !isCaptureStop) rec.beforeStart(ref); // recordings.allowed (throws a RuleRefusal)
+    if (rec && isCaptureStop) {
+      // Play stopping already stopped this recording: its result was kept for this call.
+      const kept = rec.takeStoppedByPlay(target.fullId);
+      if (kept) return kept;
+    }
+    let result = await this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId));
+    if (rec) {
+      if (isCaptureStop) result = await rec.collect(ref, result);
+      else if (!result.isError) rec.started(ref);
+    }
+    return result;
   }
 
   /** Studio takes the Studio per call as studio_id; agents only see target_studio_id. @param {Backend} backend @param {string} name @param {Record<string, *>} args @param {string} studioId */
@@ -320,8 +468,13 @@ export class Router {
   async #callOnTarget(target, name, args, { resent = false } = {}) {
     const { backend, fullId, machine } = target;
     const limit = this.timeoutFor(name, machine);
+    const send = () => this.#send(backend, name, args, limit.ms, fullId);
     try {
-      return /** @type {ToolResult} */ (await this.#send(backend, name, args, limit.ms, fullId));
+      // The studios feature's breaker: a quarantined Studio is answered without a send.
+      const guard = this.hooks.guardCall;
+      let result = /** @type {ToolResult} */ (guard ? await guard({ fullId, machine }, name, limit.ms, send) : await send());
+      if (this.hooks.decorateResult) result = await this.hooks.decorateResult({ fullId, args, result });
+      return result;
     } catch (e) {
       if (e instanceof NotConnected || !isTimeout(e)) {
         const text = fill(AGENT_TEXT_REFUSALS_CALL_FAILED, { target: fullId, machine, label: backend.label, tool: name, error: errorText(e) });
@@ -342,9 +495,10 @@ export class Router {
         constant: 'health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS', action: 'skip', machine, studio: fullId,
         summary: `'${name}' on ${fullId} got no answer within ${limit.ms / 1000} s (${limit.rule}); not resent`,
         agentText: transition ? AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT : AGENT_TEXT_REFUSALS_CALL_TIMED_OUT,
-        detail: { tool: name, target: fullId, seconds: Math.round(limit.ms / 1000), minutes: Math.round(limit.ms / 1000 / 60), marked: '', timeoutMs: limit.ms, timeoutRule: limit.rule, resent },
+        detail: { tool: name, target: fullId, seconds: Math.round(limit.ms / 1000), minutes: Math.round(limit.ms / 1000 / 60), marked: this.hooks.markedText?.(fullId) ?? '', timeoutMs: limit.ms, timeoutRule: limit.rule, resent },
       });
-      return textResult(d.forAgent(), true);
+      // get_studio_state answers with what the gateway knows about the Studio (the Decision above still records the skip).
+      return this.hooks.timeoutAnswer?.(fullId, name) ?? textResult(d.forAgent(), true);
     }
   }
 
@@ -397,6 +551,15 @@ export class Router {
         if (result.isError) return { problem: `${b.id}: ${textOf(result)}` };
         const parsed = Router.parseStudios(result);
         if (!parsed) return { problem: `${b.id}: could not parse its Studio list` };
+        // The studios feature forgets windows that closed (and tells the queue and Rojo leases).
+        const hook = this.hooks.noteListed;
+        if (hook) {
+          this.#hook(() => hook(b.id, parsed.map((s) => {
+            const id = String(s.id);
+            const name = typeof s.name === 'string' && s.name.trim() && s.name.trim() !== id ? s.name.trim() : null;
+            return { id, name };
+          })));
+        }
         return {
           studios: parsed.map((s) => {
             const id = String(s.id);
@@ -434,6 +597,6 @@ export class Router {
 
   /** For status views. */
   status() {
-    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()) };
+    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()), gatewayTools: [...this.features.keys()] };
   }
 }

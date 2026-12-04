@@ -1,0 +1,243 @@
+// @ts-check
+// The dashboard's HTTP API under /api (documented in API.md). Bound to
+// 127.0.0.1 with the loopback Host guard in server.js. Who calls is proved by
+// a token (auth.js), never an Origin: the hub's dashboard sends the admin
+// token, a paired device its own scoped token. Reads need either; changes to
+// rules, accounts and device tokens need the hub; approving uploads takes the
+// hub or a device with devices.canApprove (the uploads feature decides).
+// Every refusal is a Decision in Activity. GET /api/activity and /api/status
+// stay open to loopback callers, read-only, as before.
+// v2: server.js app.get/post('/api/...'), lib/request-guard.js.
+import express from 'express';
+import { RuleRefusal } from '../rules/decision.js';
+import { RuleLocked } from '../rules/store.js';
+import { errorText } from '../machines/backend.js';
+import { mayHost } from './rojoAccess.js';
+
+/**
+ * @typedef {import('../rules/registry.js').Registry} Registry
+ * @typedef {import('../rules/store.js').RuleStore} RuleStore
+ * @typedef {import('./activity.js').Activity} Activity
+ * @typedef {import('./router.js').Router} Router
+ * @typedef {import('./auth.js').Auth} Auth
+ * @typedef {import('./auth.js').Caller} Caller
+ * @typedef {import('./rojoLease.js').RojoLeases} RojoLeases
+ *
+ * @typedef {object} ApiFeatures  the feature modules the API reads (src/core/gateway.js)
+ * @property {ReturnType<typeof import('../features/studios/index.js').createFeature>} studios
+ * @property {ReturnType<typeof import('../features/playtests/index.js').createFeature>} playtests
+ * @property {ReturnType<typeof import('../features/signIn/index.js').createFeature>} signIn
+ * @property {ReturnType<typeof import('../features/testCopies/index.js').createFeature>} testCopies
+ * @property {ReturnType<typeof import('../features/uploads/index.js').createFeature>} uploads
+ */
+
+// HTTP status codes (protocol, not policy).
+const UNAUTHORIZED = 401; // not-a-rule: HTTP status
+const FORBIDDEN = 403; // not-a-rule: HTTP status
+const NOT_FOUND = 404; // not-a-rule: HTTP status
+const CONFLICT = 409; // not-a-rule: HTTP status
+const BAD_REQUEST = 400; // not-a-rule: HTTP status
+
+// What the Playtests view's timeline gathers from Activity.
+const PLAYTEST_TOOLS = new Set(['open_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'close_test_copy', 'get_console_output', 'video_capture', 'run_playtest']);
+const PLAYTEST_EVENTS = new Set(['test-copy', 'playtest', 'recording']);
+const PLAYTEST_REASONS = /^(playtests|testCopies|signIn)\./;
+
+/** Error status for a thrown error. @param {unknown} e */
+function statusOf(e) {
+  if (e instanceof RuleRefusal) return FORBIDDEN;
+  if (e instanceof RuleLocked) return CONFLICT;
+  const status = /** @type {*} */ (e)?.status;
+  return Number.isInteger(status) ? status : BAD_REQUEST;
+}
+
+/**
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void}} o
+ * @returns {import('express').Router}
+ */
+export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged }) {
+  const api = express.Router();
+  const { studios, playtests, signIn, testCopies, uploads } = features;
+
+  /** Sends an error: refusals are Forbidden, locks Conflict. @param {import('express').Response} res @param {unknown} e */
+  const fail = (res, e) => {
+    if (res.headersSent) return;
+    res.status(statusOf(e)).json({ error: errorText(e), ...(e instanceof RuleRefusal ? { reason: e.decision.rule ?? e.decision.constant } : {}), ...(e instanceof RuleLocked ? { lock: e.lock } : {}) });
+  };
+  /** An async route handler whose errors become answers. @param {(req: import('express').Request, res: import('express').Response) => *} fn */
+  const route = (fn) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res) => {
+    Promise.resolve().then(() => fn(req, res)).then((body) => { if (body !== undefined && !res.headersSent) res.json(body); }, (e) => fail(res, e));
+  };
+  /** @param {import('express').Response} res @returns {Caller} */
+  const callerOf = (res) => res.locals.caller;
+
+  /**
+   * Who may call: 'any' = the hub's dashboard or a paired device; 'hub' = the
+   * hub's dashboard only (DEVICES_HUB_ONLY_ACTIONS). action names it for the record.
+   * @param {'any'|'hub'} who @param {string} [action]
+   */
+  const need = (who, action = '') => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
+    auth.callerOf(req).then((caller) => {
+      if (!caller) {
+        const d = activity.decide({ constant: 'network.NETWORK_GUARD_DASHBOARD_TOKEN', action: 'refuse', summary: `Refused ${req.method} ${req.path}: no valid admin or device token`, detail: { path: req.path } });
+        res.status(UNAUTHORIZED).json({ error: d.forAgent() });
+        return;
+      }
+      if (who === 'hub' && !caller.hub) {
+        const d = activity.decide({ constant: 'devices.DEVICES_HUB_ONLY_ACTIONS', action: 'refuse', machine: caller.device, summary: `Refused ${req.method} ${req.path} from '${caller.device}': only the hub may ${action || 'do this'}`, detail: { device: caller.device, action, path: req.path } });
+        res.status(FORBIDDEN).json({ error: d.forAgent() });
+        return;
+      }
+      res.locals.caller = caller;
+      next();
+    }, (e) => fail(res, e));
+  };
+
+  // ------------------------------------------------------------ open reads (as before)
+
+  api.get('/activity', (req, res) => {
+    const kind = String(req.query.kind ?? '');
+    const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind));
+    res.json({ entries });
+  });
+  api.get('/status', (_req, res) => { res.json(router.status()); });
+
+  // ------------------------------------------------------------ the Devices map
+
+  /** The project a window belongs to: its place id when known, else the Rojo project it syncs. @param {{place?: *, rojo?: string[]}} row */
+  const projectKey = (row) => (row.place?.placeId ? String(row.place.placeId) : row.rojo?.[0] ?? null);
+
+  function devicesMap() {
+    const hub = router.hub();
+    const listed = studios.studios.snapshot();
+    const copies = testCopies.copies.list();
+    const signedIn = signIn.watch.summary();
+    const rows = listed.map((s) => {
+      const copy = testCopies.copies.testCopyOf(s.target_studio_id);
+      const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
+      return {
+        id: s.target_studio_id, machine: s.machine, name: s.name,
+        place: s.place ? { id: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null,
+        project: projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
+        kind: copy ? 'testCopy' : 'user', ...(copy ? { purpose: copy.purpose ?? null } : {}),
+        status: s.status, inUse: s.inUse, heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
+      };
+    });
+    const machines = [...router.backends.values()].map((b) => {
+      const mine = rows.filter((s) => s.machine === b.id);
+      /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string}[]}>} */
+      const groups = new Map();
+      const group = (/** @type {string|null} */ key, /** @type {string|null} */ name) => {
+        const k = key ?? '';
+        if (!groups.has(k)) groups.set(k, { key, name, rojo: [], studios: [], testCopies: [] });
+        const g = /** @type {*} */ (groups.get(k));
+        g.name ||= name;
+        return g;
+      };
+      for (const s of mine.filter((x) => x.kind === 'user')) {
+        const g = group(s.project, s.place?.name ?? null);
+        g.studios.push(s.id);
+        for (const p of s.rojo ?? []) if (!g.rojo.includes(p)) g.rojo.push(p);
+      }
+      for (const c of copies.filter((x) => x.machine === b.id)) {
+        group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state });
+      }
+      return {
+        id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
+        roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
+        signIn: signedIn[b.id]?.state ?? 'unknown',
+        reach: { kind: b.remote ? 'ssh' : 'thisPC' },
+        projects: [...groups.values()],
+      };
+    });
+    const links = machines.filter((m) => m.enabled).map((m) => ({
+      machineId: m.id, transport: m.reach.kind,
+      state: m.state !== 'connected' ? 'offline' : rows.some((s) => s.machine === m.id && s.inUse) ? 'inUse' : 'standby',
+    }));
+    return {
+      gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
+      hub, machines, links, studios: rows,
+      testCopies: copies,
+      rojo: leases.list(),
+    };
+  }
+  api.get('/devices-map', need('any'), route(() => devicesMap()));
+
+  // ------------------------------------------------------------ uploads
+
+  api.get('/uploads', need('any'), route(() => uploads.api.list()));
+  api.get('/uploads/requests/:id', need('any'), route((req) => {
+    const r = uploads.api.get(req.params.id);
+    if (!r) throw Object.assign(new Error(`No request ${req.params.id}.`), { status: NOT_FOUND });
+    return r;
+  }));
+  api.get('/uploads/requests/:id/file', need('any'), (req, res) => {
+    const f = uploads.api.file(req.params.id, Number(req.query.i ?? 0));
+    if (!f) { res.status(NOT_FOUND).json({ error: 'No such file.' }); return; }
+    res.set(f.headers);
+    res.sendFile(f.path, { dotfiles: 'allow' });
+  });
+  api.post('/uploads/requests/:id/approve', need('any'), route((req, res) => uploads.api.approve(req.params.id, {
+    caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '',
+  })));
+  api.post('/uploads/requests/:id/decline', need('any'), route((req, res) => uploads.api.decline(req.params.id, { caller: callerOf(res), reason: req.body?.reason ?? '' })));
+
+  // ------------------------------------------------------------ history and playtests
+
+  api.get('/history', need('any'), route(() => ({ calls: activity.list().filter((e) => e.kind === 'event' && e.type === 'call') })));
+
+  api.get('/playtests', need('any'), route(() => {
+    const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
+      || (e.kind === 'decision' && PLAYTEST_REASONS.test(String(e.rule ?? e.constant ?? ''))));
+    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: [] };
+  }));
+
+  // ------------------------------------------------------------ settings
+
+  /** @param {import('../rules/registry.js').Effective} e */
+  const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed });
+  api.get('/settings', need('any'), route((req) => {
+    const machineIds = [...router.backends.keys()];
+    const only = typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null;
+    const rulesOut = rules.list().map((def) => ({
+      id: def.id, title: def.title, group: def.group, level: def.level ?? null, type: def.type, scopes: def.scopes, why: def.why,
+      safetyRail: Boolean(def.safetyRail), lockedBy: def.lockedBy ?? null, applies: def.applies ?? null, appliesTo: def.appliesTo ?? [], default: def.default,
+      ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
+      ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
+    }));
+    return { machines: machineIds, rules: rulesOut };
+  }));
+  api.post('/settings', need('hub', 'change settings'), route((req) => {
+    const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
+    if (typeof rule !== 'string' || !rule) throw new Error('Name the rule to change.');
+    if (value === undefined && reset !== true) throw new Error('Give a value, or reset: true to go back to the layer below.');
+    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : value, by: 'dashboard', unlock: unlock === true });
+    activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} from the dashboard`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
+    onRulesChanged?.();
+    return { change, effective: shown(rules.effective(rule, scope === 'machine' && target ? { machine: String(target) } : {})) };
+  }));
+  api.get('/settings/history', need('any'), route(() => ({ changes: store.history() })));
+
+  // ------------------------------------------------------------ accounts (no secret ever leaves)
+
+  api.get('/accounts', need('any'), route(() => uploads.api.accounts.list()));
+  api.post('/accounts', need('any'), route((req, res) => uploads.api.accounts.save(req.body ?? {}, { caller: callerOf(res) })));
+  api.post('/accounts/:id/activate', need('any'), route((req, res) => uploads.api.accounts.activate(req.params.id, { caller: callerOf(res) })));
+  api.post('/accounts/:id/verify', need('any'), route((req, res) => uploads.api.accounts.verify(req.params.id, { caller: callerOf(res) })));
+  api.delete('/accounts/:id', need('any'), route((req, res) => uploads.api.accounts.remove(req.params.id, { caller: callerOf(res) })));
+
+  // ------------------------------------------------------------ device tokens
+
+  api.post('/devices/:machine/tokens', need('hub', 'pair devices'), route(async (req) => {
+    const token = await auth.issueDeviceToken(req.params.machine);
+    activity.event({ type: 'device', machine: req.params.machine, message: `New dashboard token for '${req.params.machine}'` });
+    return { machine: req.params.machine, token };
+  }));
+  api.delete('/devices/:machine/tokens', need('hub', 'unpair devices'), route(async (req) => {
+    const revoked = await auth.revokeDeviceTokens(req.params.machine);
+    activity.event({ type: 'device', machine: req.params.machine, message: `Revoked ${revoked} dashboard token(s) of '${req.params.machine}'` });
+    return { machine: req.params.machine, revoked };
+  }));
+
+  return api;
+}

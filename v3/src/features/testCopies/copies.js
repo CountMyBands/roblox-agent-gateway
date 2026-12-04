@@ -50,7 +50,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  *
  * @typedef {object} TestCopiesDeps
  * @property {{find: (project: *) => {project: Project}|{error: string}}} projects  the Rojo feature's projects (rojo_projects)
- * @property {() => {apiKey?: string, cookie?: string}} [credentials]  the active upload account's place key and cookie (accounts feature)
+ * @property {() => {apiKey?: string, cookie?: string}|Promise<{apiKey?: string, cookie?: string}>} [credentials]  the active upload account's place key and cookie (accounts feature)
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
@@ -156,8 +156,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /** The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED). */
-  function credentials() {
-    const c = deps.credentials?.() ?? {};
+  async function credentials() {
+    const c = (await deps.credentials?.()) ?? {};
     return { apiKey: c.apiKey || '', cookie: c.cookie || '' };
   }
 
@@ -165,7 +165,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // few minutes, so this is close to what its editors see.
   /** @param {number} placeId */
   async function download(placeId) {
-    const { apiKey, cookie } = credentials();
+    const { apiKey, cookie } = await credentials();
     /** @type {{via: string, url: string, headers: Record<string, string>}[]} */
     const routes = [];
     const key = apiKey ? { via: 'Open Cloud key', url: fill(TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD, { placeId }), headers: { 'x-api-key': apiKey } } : null;

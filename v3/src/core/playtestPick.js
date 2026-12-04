@@ -17,8 +17,9 @@
 //   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES).
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
-import { quoted } from './text.js';
+import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
+import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -98,7 +99,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
       ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ ...why, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
     if (checks.connected && m.state !== 'connected') return skip({ constant: 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN' }, `'${m.id}' is not connected`, { state: m.state });
     if (checks.autoPick && rules.get('playtests.autoPick', ctx) === false) return skip({ rule: 'playtests.autoPick' }, `'${m.id}' has autoPick off`, {});
-    if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: `Studio on '${m.id}' is signed out` });
+    if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;
     if (limit !== null && open >= limit) return skip({ rule: 'testCopies.maxPerMachine' }, `'${m.id}' has ${open} of ${limit} test copies open`, { open, limit });

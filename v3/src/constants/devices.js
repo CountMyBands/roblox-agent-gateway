@@ -211,6 +211,25 @@ export const DEVICES_CHANGES_NEED_BEARER = true;
  */
 export const DEVICES_HUB_DRIVEN_ONLY = true;
 
+/**
+ * Where device tokens are kept: secret names '<prefix><machine>.<sha256 of the token>'.
+ *
+ * Why: A paired device's scoped token is stored only as its hash (DEVICES_TOKENS_HASHED_ONLY), in the secret store, so a copy of the data folder cannot sign in as a device.
+ * v2: lib/devices.js:38-40 (tokens hashed in devices.json)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, dashboard
+ */
+export const DEVICES_TOKEN_SECRET_PREFIX = 'devices.token.';
+
+/**
+ * Random bytes in a device token (hex, so twice as many characters).
+ *
+ * Why: 32 bytes cannot be guessed.
+ * v2: lib/devices.js (crypto.randomBytes(32))
+ * Applies to: Devices, dashboard
+ */
+export const DEVICES_TOKEN_BYTES = 32;
+
 // ---------------------------------------------------------------- the link
 
 /**

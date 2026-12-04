@@ -20,7 +20,9 @@ const NEVER_RESEND = 'health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS';
 test('each kind of call gets the time limit its rule sets, and a timed-out call is never resent', async (t) => {
   const g = await startGateway([
     mockMachine('pc', {
-      MOCK_STUDIOS: '[{"id":"alpha","name":"Alpha"},{"id":"stuck","name":"Stuck","stuck":true}]',
+      // gamma stays responsive, so the machine never has every Studio quarantined
+      // (the studios feature's breaker would restart it: HEALTH_RESTART_WHEN_ALL_STUCK).
+      MOCK_STUDIOS: '[{"id":"alpha","name":"Alpha"},{"id":"stuck","name":"Stuck","stuck":true},{"id":"gamma","name":"Gamma"}]',
       MOCK_DELAY_TOOLS: '{"start_stop_play":4000}',
     }),
   ], {
@@ -38,7 +40,8 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
   const probeMs = Date.now() - started;
   assert.equal(probe.isError, true);
   assert.ok(probeMs >= 450 && probeMs < 2500, `probe took ${probeMs} ms`);
-  assert.match(textOf(probe), /got no answer from pc:stuck within 1s; the request was cancelled and not repeated.*\(fixed in code: health\.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS\)/s);
+  // get_studio_state answers with what the gateway knows (the studios feature's timeoutAnswer, as v2); the skip is still a Decision.
+  assert.match(textOf(probe), /^- Current Studio Mode: Unknown \(not responding\)/);
   let d = await lastDecision(g, NEVER_RESEND);
   assert.deepEqual([d.action, d.detail.timeoutMs, d.detail.timeoutRule, d.machine], ['skip', 500, 'health.probeTimeoutMs', 'pc']);
 
@@ -59,12 +62,14 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
   await sleep(3500);
   const c = await counts(g.gw, 'pc');
   assert.equal(c.echo, 1, 'the timed-out echo was not resent');
-  assert.equal(c.get_studio_state, 1);
+  // get_studio_state also counts the breaker's own re-checks of the stuck Studio (studios feature), never a resend.
+  const agentCalls = (await g.activity()).filter((e) => e.kind === 'event' && e.type === 'call' && e.tool === 'get_studio_state').length;
+  assert.equal(agentCalls, 1, 'the agent sent get_studio_state once');
   // The machine's MCP server still answered pings, so it was never restarted.
   assert.equal(await lastDecision(g, 'health.HEALTH_PING_TIMEOUT_MS'), undefined);
   assert.equal(g.gw.backends.get('pc').lastRestart, null);
-  // A responsive Studio on the same machine is unaffected.
-  const ok = await g.call('get_studio_state', { target_studio_id: 'pc:alpha' });
+  // A responsive Studio on the same machine is unaffected (alpha's full timeout quarantined alpha itself).
+  const ok = await g.call('get_studio_state', { target_studio_id: 'pc:gamma' });
   assert.equal(ok.isError, false, textOf(ok));
 });
 

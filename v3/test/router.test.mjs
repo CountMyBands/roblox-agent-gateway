@@ -40,7 +40,8 @@ test('each call goes to the machine its target_studio_id names, with studio_id f
 test('list_roblox_studios merges every enabled machine, machine-prefixed, and compact gives one row each', async () => {
   const full = JSON.parse(textOf(await g.call('list_roblox_studios')));
   assert.deepEqual(full.studios.map((s) => s.target_studio_id), ['main-pc:alpha', 'main-pc:beta', 'test-mac:gamma', 'test-mac:delta']);
-  assert.equal(full.studios.find((s) => s.target_studio_id === 'test-mac:delta').name, 'delta', 'a Studio listed without a title is named by its id');
+  // The studios feature serves the list (v2's shape): a window with no title and no known place is described, not named by its id.
+  assert.match(full.studios.find((s) => s.target_studio_id === 'test-mac:delta').name, /^Unidentified Studio/);
   assert.deepEqual(full.machines.map((m) => [m.name, m.state, m.hub ?? false]), [['main-pc', 'connected', true], ['test-mac', 'connected', false]]);
   assert.equal(full.problems, undefined);
   const compact = JSON.parse(textOf(await g.call('list_roblox_studios', { compact: true })));

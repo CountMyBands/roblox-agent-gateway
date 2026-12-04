@@ -80,13 +80,15 @@ const isImageFile = (/** @type {string} */ file) => IMAGE_EXTENSIONS.has(path.ex
 const rowFile = (row) => row.fileIndex ?? row.index ?? -1;
 
 /**
- * The screening left this file out of the upload: the error its entry
- * reports, or null. Every runner checks it before sending an entry's file.
+ * The screening (or the person approving the rest, by: 'user') left this file
+ * out of the upload: the error its entry reports, or null. Every runner checks
+ * it before sending an entry's file.
  * @param {*} request @param {number} fileIndex
  */
 const screenedOut = (request, fileIndex) => {
   const entry = fileIndex >= 0 ? (request.screenedOut || []).find((/** @type {*} */ item) => item.index === fileIndex) : null;
-  return entry ? `${UPLOADS_SCREENED_OUT_PREFIX}${entry.reason}` : null;
+  if (!entry) return null;
+  return `${entry.by === 'user' ? UPLOADS_DECLINED_PREFIX : UPLOADS_SCREENED_OUT_PREFIX}${entry.reason}`;
 };
 
 /** A file name is usually already the asset name: 'rusty_shovel.png' reads 'Rusty Shovel'. @param {string} file */
@@ -1280,13 +1282,29 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     needsYouCount,
     busy: () => queue.busy(),
     /**
-     * Approves and runs a request; resolves when the upload finished.
-     * @param {*} id @param {{caller: Caller, edits?: Record<string, *>}} o
+     * Approves and runs a request; resolves when the upload finished. Per
+     * image: declineImages lists the file indexes the person declined; those
+     * are left out (each answers `declined: <reason>`) and the rest go ahead.
+     * Declining every file declines the request.
+     * @param {*} id @param {{caller: Caller, edits?: Record<string, *>, declineImages?: number[], reason?: string}} o
      */
-    async approve(id, { caller, edits = {} }) {
+    async approve(id, { caller, edits = {}, declineImages = [], reason = '' }) {
       const who = approver(caller, 'approve', id);
       const request = queue.get(id);
       if (!request) throw new Error(`No request ${id}.`);
+      const files = Array.isArray(request.files) ? request.files.length : 0;
+      const left = [...new Set((Array.isArray(declineImages) ? declineImages : []).map(Number))];
+      const bad = left.filter((i) => !Number.isInteger(i) || i < 0 || i >= files);
+      if (bad.length) throw new Error(`Request ${id} has no file ${bad.join(', ')} (it has ${files}).`);
+      if (left.length && left.length === files) return api.decline(id, { caller, reason });
+      if (left.length) {
+        if (request.state !== 'pending') throw new Error(`Request ${id} is already ${request.state}.`);
+        const why = String(reason || '').trim() || 'the user declined this one and approved the rest';
+        const rows = Array.isArray(request.batch) ? request.batch.filter(Boolean) : [];
+        const labelOf = (/** @type {number} */ i) => rows.find((/** @type {*} */ row) => rowFile(row) === i)?.name ?? `file ${i + 1}`;
+        queue.update(request, { screenedOut: [...(request.screenedOut || []).filter((/** @type {*} */ e) => !left.includes(e.index)), ...left.map((i) => ({ index: i, label: labelOf(i), reason: why, by: 'user' }))] });
+        activity.event({ type: 'upload-images-declined', id: request.id, message: `Upload request #${request.id}: ${left.length} of ${files} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}, the rest approved` });
+      }
       // Recorded before the upload runs, so the record survives a crash mid-upload.
       activity.event({ type: 'upload-approved', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}` });
       const done = await queue.approve(id, edits, { decidedBy: 'user', approvedBy: who });

@@ -1,6 +1,8 @@
 // @ts-check
 // The agent endpoint: stateless MCP over streamable HTTP at POST /mcp, bound
-// to this PC only, plus the read-only activity feed at GET /api/activity.
+// to this PC only, and the dashboard's API under /api (api.js, API.md; its
+// admin routes need the admin token, never an Origin). Without an API router
+// only the read-only activity feed and status are served.
 // Each POST gets a fresh MCP server, so the instructions always reflect the
 // rules and machine states of the moment.
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
@@ -42,11 +44,11 @@ function hostName(hostHeader) {
 }
 
 /**
- * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number}} o
- *   port overrides the rule (tests pass 0 for any free port)
+ * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router}} o
+ *   port overrides the rule (tests pass 0 for any free port); api: the dashboard API (api.js), mounted at /api
  * @returns {Promise<RunningServer>}
  */
-export async function startServer({ rules, router, activity, version, port }) {
+export async function startServer({ rules, router, activity, version, port, api }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -79,8 +81,12 @@ export async function startServer({ rules, router, activity, version, port }) {
   app.get('/mcp', (_req, res) => { res.status(NOT_ALLOWED).send('Stateless MCP endpoint; use POST.'); });
   app.delete('/mcp', (_req, res) => { res.status(NOT_ALLOWED).send('Stateless MCP endpoint.'); });
 
-  app.get('/api/activity', (_req, res) => { res.json({ entries: activity.list() }); });
-  app.get('/api/status', (_req, res) => { res.json(router.status()); });
+  if (api) {
+    app.use('/api', api);
+  } else {
+    app.get('/api/activity', (_req, res) => { res.json({ entries: activity.list() }); });
+    app.get('/api/status', (_req, res) => { res.json(router.status()); });
+  }
 
   const host = NETWORK_LOOPBACK_ONLY ? '127.0.0.1' : '0.0.0.0';
   const listenPort = port ?? resolvePort(rules);

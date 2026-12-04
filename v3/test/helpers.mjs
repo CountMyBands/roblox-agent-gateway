@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createGateway } from '../src/core/gateway.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
+import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 
 export const MOCK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mock-studio-backend.mjs');
 
@@ -35,22 +37,72 @@ export async function waitFor(check, ms = 15000, what = 'condition') {
 }
 
 /**
+ * Gateway deps that keep a test off the network, the OS keychain, real
+ * machines and real programs: a fake keychain, a fetch that refuses, the
+ * relay on a free port with no Tailscale or ssh, no screening program and no
+ * capture folders. A test's own deps win (features are merged one level deep).
+ * @param {object} [own]
+ */
+export function testDeps(own = {}) {
+  const base = {
+    secrets: new MemorySecretStore(),
+    fetch: async (url) => { throw new Error(`tests never reach the network (${url})`); },
+    features: {
+      transfer: {
+        relayPort: 0,
+        tailscale: async () => ({ stdout: '', stderr: 'no tailscale in tests', error: new Error('no tailscale in tests') }),
+        spawn: () => { throw new Error('tests start no ssh'); },
+      },
+      uploads: {
+        screeningProvider: { name: 'none', async judge() { throw new Error('no screening in tests'); } },
+        standards: () => 'THE STANDARDS', argv: [], env: {}, approvalWaitMs: 200,
+      },
+      images: { captureHost: () => ({ problem: 'tests read no capture folders' }) },
+    },
+  };
+  const features = { ...base.features };
+  for (const [name, d] of Object.entries(own.features ?? {})) features[name] = { ...(features[name] ?? {}), ...d };
+  return { ...base, ...own, features };
+}
+
+/**
  * Starts a gateway on a free port with the given machines and rule values
  * ({rule, value, scope?, target?}) and mode (GATEWAY_MODE unless given),
  * waits for the enabled ones to connect,
- * and opens an MCP client to it.
+ * and opens an MCP client to it. deps: see testDeps.
  */
-export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode } = {}) {
-  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}) });
-  for (const v of values) gw.store.set({ by: 'test', ...v });
-  if (waitConnected) {
-    const expected = machines.filter((m) => m.enabled !== false && !String(m.transport.command).includes('missing'));
-    await waitFor(() => expected.every((m) => gw.backends.get(m.id)?.state === 'connected'), 20000, 'machines to connect');
+export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode, deps } = {}) {
+  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}), deps: testDeps(deps) });
+  try {
+    for (const v of values) gw.store.set({ by: 'test', ...v });
+    if (waitConnected) {
+      const expected = machines.filter((m) => m.enabled !== false && !String(m.transport.command).includes('missing'));
+      await waitFor(() => expected.every((m) => gw.backends.get(m.id)?.state === 'connected'), 20000, 'machines to connect');
+    }
+  } catch (e) {
+    // A bad rule value or a machine that never connects must not leave the gateway (and its timers) running.
+    await gw.close().catch(() => {});
+    throw e;
   }
   const client = new Client({ name: 'test-agent', version: '1.0.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(gw.url)));
+  const base = gw.url.replace(/\/mcp$/, '');
   return {
-    gw, client, dataDir,
+    gw, client, dataDir, base,
+    /**
+     * A dashboard API call. as: 'hub' (the admin token, default), a device token string, or null (no token).
+     * @param {string} method @param {string} route @param {object} [body] @param {{as?: string|null}} [o]
+     */
+    async api(method, route, body, { as = 'hub' } = {}) {
+      const headers = { 'content-type': 'application/json' };
+      if (as === 'hub') headers[NETWORK_ADMIN_TOKEN_HEADER] = gw.adminToken();
+      else if (as) headers.authorization = `Bearer ${as}`;
+      const res = await fetch(`${base}/api${route}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* not JSON */ }
+      return { status: res.status, body: json, text };
+    },
     /** @param {string} name @param {object} [args] */
     call: (name, args = {}) => client.callTool({ name, arguments: args }),
     activity: async () => (await (await fetch(gw.url.replace(/\/mcp$/, '/api/activity'))).json()).entries,

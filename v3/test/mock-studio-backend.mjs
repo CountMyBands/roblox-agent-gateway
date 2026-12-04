@@ -12,6 +12,8 @@
 //   MOCK_DESC          prefix for every tool description (to tell machines apart)
 //   MOCK_JUNK_SCHEMA=1 leak "__hidden_json_table" keys and a nameless tool, as some Studio builds do
 //   MOCK_LEGACY=1      also offer the legacy set_active_studio pointer tool
+//   MOCK_PLACES        JSON {studioId: {placeId, universeId, creatorId, creatorType, name}}: the
+//                      gateway's place-info script answers with that Studio's place
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -21,6 +23,7 @@ const STUDIOS = JSON.parse(process.env.MOCK_STUDIOS || '[{"id":"alpha","name":"A
 const DELAYS = JSON.parse(process.env.MOCK_DELAY_TOOLS || '{}');
 const DESC = process.env.MOCK_DESC ? `${process.env.MOCK_DESC} ` : '';
 const JUNK = process.env.MOCK_JUNK_SCHEMA === '1';
+const PLACES = JSON.parse(process.env.MOCK_PLACES || '{}');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const counts = {};
 const states = new Map();
@@ -70,6 +73,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       return text(`- Current Studio Mode: ${s.mode}\n- Available DataModels: ${s.available.join(', ')}\n- Machine: ${NAME}\n- Studio: ${args.studio_id}`);
     }
     case 'execute_luau':
+      if (String(args.code).includes('gateway:place-info') && PLACES[args.studio_id]) return text(PLACES[args.studio_id]);
       return text({ machine: NAME, studio: args.studio_id, ran: String(args.code) });
     case 'start_stop_play':
       states.set(args.studio_id, args.is_start ? { mode: 'Play', available: ['Client', 'Server'] } : { mode: 'Edit', available: ['Edit'] });
