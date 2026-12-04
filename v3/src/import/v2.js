@@ -1,0 +1,541 @@
+// @ts-check
+// Reads a v2 data folder (read-only) and maps every setting in it onto v3
+// rules, so the cut-over changes nothing. Nothing is written here: the result
+// is a plan (values for rules.json, the machines, the secrets that go to the
+// OS keychain, a line per carried setting, and every key that maps to no
+// rule), which the caller shows or applies.
+//
+// Secret values are never copied into the result. A secret is reported only
+// as "this exists, here, and goes to the OS keychain".
+import fs from 'node:fs';
+import path from 'node:path';
+import { checkValue } from '../rules/define.js';
+import { Registry } from '../rules/registry.js';
+
+/**
+ * @typedef {import('../rules/registry.js').Values} Values
+ * @typedef {{kind: 'local'|'ssh', command: string, args: string[], env: Record<string, string>}} Transport
+ * @typedef {{id: string, label: string, enabled: boolean, transport: Transport}} Machine
+ * @typedef {{what: string, source: string, to: 'osKeychain'}} Secret
+ * @typedef {{rule: string, title: string, scope: 'global'|'machine', target?: string, value: *, default: *, changed: boolean, from: string, note?: string}} ReportLine
+ * @typedef {{key: string, value?: *, reason: string}} Unmapped
+ * @typedef {object} ImportResult
+ * @property {{global: Record<string, *>, machines: Record<string, Record<string, *>>}} values  only values that differ from the default
+ * @property {Machine[]} machines
+ * @property {Secret[]} secrets
+ * @property {ReportLine[]} report     every v2 setting that maps to a rule, changed or not
+ * @property {Unmapped[]} unmapped     every v2 key that maps to no rule
+ * @property {{accounts: object[], devices: object[], signIn: object[]}} records  data carried as records, not rules
+ * @property {{file: string, reason: string}[]} notRead  other files in the folder this import leaves alone
+ */
+
+const KEYCHAIN = /** @type {const} */ ('osKeychain');
+// Key names whose values are treated as secrets wherever they appear.
+const SECRET_KEY = /token|secret|passw|cookie|api.?key|credential|sealed|private.?key|(^|_)key$/i;
+const isSsh = (/** @type {*} */ command) => /(^|[\\/])ssh(\.exe)?$/i.test(String(command || ''));
+const isObject = (/** @type {*} */ v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const same = (/** @type {*} */ a, /** @type {*} */ b) => JSON.stringify(a) === JSON.stringify(b);
+const on = (/** @type {*} */ v) => v !== false; // v2 reads these switches as "on unless false"
+const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
+
+/**
+ * A mapping entry for one v2 key:
+ *   'rule.id' or ['rule.a', 'rule.b']        carried as-is
+ *   {rules, convert?, note?}                 carried after convert(v2Value)
+ *   {nested: Table}                          an object whose keys are mapped by Table
+ *   {secret: 'what'}                         a secret: reported by name only
+ *   {dead: 'reason'}                         read by nothing; listed in unmapped with the reason
+ *   {special: true}                          handled outside the table walk
+ * @typedef {string | string[] | {rules: string|string[], convert?: (v: *) => *, note?: string} | {nested: Record<string, *>} | {secret: string} | {dead: string} | {special: true}} Entry
+ * @typedef {Record<string, Entry>} Table
+ */
+
+// config.json "openPlace" (lib/place-launcher.js DEFAULT_OPEN_PLACE_CONFIG)
+/** @type {Table} */
+const OPEN_PLACE = {
+  waitMs: 'studio.launch.waitMs',
+  maxWaitMs: 'studio.launch.maxWaitMs',
+  pollMs: 'studio.launch.pollMs',
+  connectTimeoutMs: 'studio.launch.connectTimeoutMs',
+  identifyTimeoutMs: 'studio.launch.identifyTimeoutMs',
+  identifyPollMs: 'studio.launch.identifyPollMs',
+  relaunchCooldownMs: 'studio.launch.relaunchCooldownMs',
+  signInCheckAfterMs: 'signIn.afterLaunchCheckMs',
+  signInCheckEveryMs: 'signIn.afterLaunchCheckEveryMs',
+  launchGapMs: 'studio.launch.gapMs',
+};
+
+// "playtest" (lib/playtest-queue.js DEFAULT_PLAYTEST_CONFIG)
+/** @type {Table} */
+const PLAYTEST = {
+  waitMs: 'playtests.queue.waitMs',
+  maxWaitMs: 'playtests.queue.maxWaitMs',
+  pollMs: 'playtests.queue.pollMs',
+  waitingTtlMs: 'playtests.queue.waitingTtlMs',
+  grantTtlMs: 'playtests.queue.grantTtlMs',
+};
+
+// "signIn" (lib/studio-signin.js DEFAULT_SIGNIN_CONFIG; enabled at server.js:2941)
+/** @type {Table} */
+const SIGN_IN = {
+  enabled: { rules: 'signIn.enabled', convert: on },
+  checkEveryMs: 'signIn.checkEveryMs',
+  signedOutCheckEveryMs: 'signIn.signedOutCheckEveryMs',
+  reuseMs: 'signIn.reuseMs',
+  startupDelayMs: 'signIn.startupDelayMs',
+};
+
+// "health" (lib/target-health.js DEFAULT_HEALTH_CONFIG)
+/** @type {Table} */
+const HEALTH = {
+  probeTimeoutMs: 'health.probeTimeoutMs',
+  callTimeoutMs: 'health.callTimeoutMs',
+  quarantineAfter: 'health.quarantineAfter',
+  quarantineMs: 'health.quarantineRecheckMs',
+  maxQuarantineMs: 'health.quarantineRecheckMaxMs',
+  allStuckRestartCooldownMs: 'health.allStuckRestartCooldownMs',
+};
+
+// "testCopies" (lib/test-copies.js DEFAULT_TEST_COPY_CONFIG)
+/** @type {Table} */
+const TEST_COPIES = {
+  keep: 'testCopies.keepOnHub',
+  reuseSnapshotSeconds: 'testCopies.reuseSnapshotSeconds',
+  idleCloseMinutes: 'testCopies.idleCloseMinutes',
+  strayCloseMinutes: 'testCopies.strayCloseMinutes',
+  orphanMinAgeMinutes: 'testCopies.strayMinAgeMinutes',
+  unresponsiveCloseMinutes: 'testCopies.unresponsiveCloseMinutes',
+  downloadTimeoutMs: 'testCopies.download.timeoutMs',
+  buildTimeoutMs: { dead: 'declared in lib/test-copies.js defaults but never read by v2' },
+};
+
+// "scriptedPlaytests" (lib/scripted-playtests.js DEFAULT_SCRIPTED_CONFIG)
+/** @type {Table} */
+const SCRIPTED = {
+  maxCopies: 'playtests.scripted.maxCopies',
+  openGapMs: 'playtests.scripted.openGapMs',
+  bootTimeoutMs: 'playtests.scripted.bootTimeoutMs',
+  suiteTimeoutMs: 'playtests.scripted.suiteTimeoutMs',
+  unitTimeoutMs: 'playtests.scripted.unitTimeoutMs',
+  reportDir: 'playtests.scripted.reportDir',
+};
+
+// "rojo" (lib/rojo-projects.js DEFAULT_ROJO_CONFIG)
+/** @type {Table} */
+const ROJO = {
+  managerPort: 'rojo.managerPort',
+  portStart: 'rojo.ports.first',
+  pollMs: 'rojo.pollMs',
+  idlePollMs: 'rojo.idlePollMs',
+  startTimeoutMs: 'rojo.startTimeoutMs',
+  maxLogLines: 'rojo.maxLogLines',
+  maxLogBytes: 'rojo.maxLogBytes',
+};
+
+// "updates" (lib/updates.js DEFAULT_UPDATES_CONFIG; enabled at server.js:2979)
+/** @type {Table} */
+const UPDATES = {
+  enabled: { rules: ['updates.enabled', 'devices.updates.hubFetch'], convert: on },
+  repo: ['updates.repo', 'devices.updates.repo'],
+  checkMinutes: ['updates.checkMinutes', 'devices.updates.hubCheckMinutes'],
+  keepVersions: ['updates.keepVersions', 'devices.updates.keepVersions'],
+};
+
+// "devices" in config.json (lib/devices.js DEFAULT_DEVICES_CONFIG; tailscale at server.js:2947)
+/** @type {Table} */
+const DEVICES_BLOCK = {
+  port: ['devices.port', 'network.devicePort'],
+  heartbeatMs: 'devices.heartbeatMs',
+  requestTimeoutMs: 'devices.requestTimeoutMs',
+  restartMinMs: 'devices.localClient.restartMinMs',
+  restartMaxMs: 'devices.localClient.restartMaxMs',
+  maxLogLines: ['devices.maxLogLines', 'data.logs.deviceLines'],
+  allowLan: { special: true }, // devices.json's allowLan wins over it
+  tailscale: { rules: ['devices.tailscale.publish', 'network.tailscale.publishDevicePort'], convert: on },
+};
+
+// "doorway" (electron/main.cjs:124-133)
+/** @type {Table} */
+const DOORWAY = {
+  enabled: { rules: 'network.doorway.enabled', convert: on },
+  gatewayPort: 'network.gatewayInternalPort',
+  relayPort: 'network.relayInternalPort',
+  holdSeconds: { rules: 'network.doorway.holdMs', convert: (s) => (typeof s === 'number' ? s * 1000 : s), note: 'v2 holdSeconds, in ms' },
+};
+
+// "transfer" (server.js:752-757, 2947)
+/** @type {Table} */
+const TRANSFER = {
+  port: 'transfer.relay.port',
+  token: { secret: 'Transfer relay token' },
+  publicUrl: 'transfer.publicUrl',
+  tailscale: { rules: ['transfer.tailscale.publish', 'devices.tailscale.publish', 'network.tailscale.publishDevicePort'], convert: on, note: 'v2 transfer.tailscale: false also stops publishing the device port' },
+};
+
+// "insertInstance" (server.js:1415-1419)
+/** @type {Table} */
+const INSERT = {
+  roots: 'transfer.insert.allowedFolders',
+  maxBytes: { rules: 'transfer.insert.maxMB', convert: (b) => (typeof b === 'number' ? b / BYTES_PER_MB : b), note: 'v2 maxBytes, in MB (v2 caps it at the built-in limit)' },
+};
+
+// "assets" (lib/assets/service.js DEFAULT_ASSET_CONFIG, review.js DEFAULT_REVIEW)
+/** @type {Table} */
+const ASSETS = {
+  approvalWaitMs: 'uploads.approval.waitMs',
+  requestTtlHours: 'uploads.approval.ttlHours',
+  maxHistory: 'uploads.history.maxItems',
+  uploadsLocked: 'uploads.locked',
+  bleedImages: 'uploads.images.bleedAlpha',
+  notify: { nested: { sound: 'uploads.notify.sound', bringToFront: 'uploads.notify.bringToFront' } },
+  autoDecide: {
+    nested: {
+      approveClear: 'uploads.autoDecide.approveClear',
+      denyViolations: 'uploads.autoDecide.declineViolations',
+      approveWithoutImages: 'uploads.autoDecide.approveWithoutImages',
+      approveUnreviewable: 'uploads.autoDecide.approveUnreviewable',
+    },
+  },
+  review: {
+    nested: {
+      enabled: 'screening.enabled',
+      command: 'screening.command',
+      model: 'screening.model',
+      fallbackModel: 'screening.fallbackModel',
+      effort: 'screening.effort',
+      timeoutMs: 'screening.timeoutMs',
+    },
+  },
+  shadowedBackendTools: { special: true },
+  migratedFrom: { dead: 'record that the one-time import from the old rbx-asset-gateway folder already ran; accounts now come from v2 itself' },
+};
+
+// config.json top level
+/** @type {Table} */
+const TOP = {
+  port: 'network.port',
+  hub: { special: true },
+  playtestMachine: { special: true },
+  backends: { special: true },
+  disabledTools: { special: true },
+  playWarmupSeconds: 'playtests.warmupSeconds',
+  openPlace: { nested: OPEN_PLACE },
+  playtest: { nested: PLAYTEST },
+  signIn: { nested: SIGN_IN },
+  health: { nested: HEALTH },
+  testCopies: { nested: TEST_COPIES },
+  scriptedPlaytests: { nested: SCRIPTED },
+  recording: { nested: { keepDays: ['recordings.keepDays', 'data.recordings.keepDays'] } },
+  rojo: { nested: ROJO },
+  history: { nested: { limit: 'data.history.limit', maxFileBytes: 'data.history.maxFileBytes' } },
+  updates: { nested: UPDATES },
+  devices: { nested: DEVICES_BLOCK },
+  doorway: { nested: DOORWAY },
+  transfer: { nested: TRANSFER },
+  insertInstance: { nested: INSERT },
+  assets: { nested: ASSETS },
+  jev: { dead: 'left over from the removed Jev tools; v2 no longer reads it' },
+};
+
+/** Backend keys handled per machine (server.js addRuntime, backendIsRemote, relayForward...). */
+const BACKEND_KEYS = new Set(['name', 'label', 'command', 'args', 'env', 'enabled', 'autoPick', 'openPlace', 'remote', 'os', 'maxTestCopies', 'relayForward', 'transferUrl']);
+
+/** Files in a v2 data folder this import knowingly leaves alone. */
+const KNOWN_FILES = /** @type {Record<string, string>} */ ({
+  'launches.json': 'launch records (runtime state, kept a day)',
+  'ledger.json': 'upload ledger (data, not settings; moved by the data migration)',
+  'requests.json': 'upload requests and their history (data, not settings)',
+  'rojo-projects.json': 'the Rojo project list (data, not settings)',
+  'rojo-multiplex.imported.json': 'record of a one-time import from rojo-multiplex',
+  'jev-keys.json': 'holds a secret of the removed Jev tools; not carried (delete after cut-over)',
+  'device.json': "a device's pairing with its hub (holds a token); imported on that device, not here",
+  'Local State': 'Electron window state', Preferences: 'Electron window state',
+});
+
+/** Paths for messages: key names only, never values. @param {...(string|number)} parts */
+const at = (...parts) => parts.filter((p) => p !== '').join('.');
+
+/** Copy of v for display with any secret-looking key's value hidden. @param {*} v @param {string} [key] @returns {*} */
+function safe(v, key = '') {
+  if (SECRET_KEY.test(key) && v !== '' && v != null) return '(secret, not shown)';
+  if (Array.isArray(v)) return v.map((x) => safe(x));
+  if (isObject(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, safe(x, k)]));
+  return v;
+}
+
+/** @param {string} file @returns {{data: *, problem?: string} | null} null when the file is absent */
+function readJson(file) {
+  if (!fs.existsSync(file)) return null;
+  try {
+    return { data: JSON.parse(fs.readFileSync(file, 'utf8')) };
+  } catch (e) {
+    return { data: null, problem: `could not be read as JSON (${/** @type {Error} */ (e).message.split('\n')[0]})` };
+  }
+}
+
+/**
+ * Reads a v2 data folder and maps it onto v3 rules. Reads only; writes nothing.
+ * @param {string} dir  the v2 data folder (%APPDATA%/roblox-agent-gateway on the hub)
+ * @param {Registry} registry  a registry with the full catalog; not modified
+ * @returns {ImportResult}
+ */
+export function importV2(dir, registry) {
+  if (!fs.existsSync(path.join(dir, 'config.json'))) throw new Error(`No v2 config.json in ${dir}`);
+
+  /** @type {ImportResult} */
+  const out = { values: { global: {}, machines: {} }, machines: [], secrets: [], report: [], unmapped: [], records: { accounts: [], devices: [], signIn: [] }, notRead: [] };
+  const secret = (/** @type {string} */ what, /** @type {string} */ source) => out.secrets.push({ what, source, to: KEYCHAIN });
+  const unmapped = (/** @type {string} */ key, /** @type {*} */ value, /** @type {string} */ reason) =>
+    out.unmapped.push({ key, ...(value === undefined ? {} : { value: safe(value, key.split('.').pop()) }), reason });
+
+  /**
+   * Carries one value onto a rule. Values the rule can't hold go to unmapped,
+   * so nothing invalid reaches `values` and nothing is dropped silently.
+   * @param {string} rule @param {*} value
+   * @param {{scope?: 'global'|'machine', target?: string, from: string, note?: string}} o
+   */
+  function put(rule, value, { scope = 'global', target, from, note }) {
+    const def = registry.rules.get(rule);
+    if (!def) return unmapped(from, value, `maps to rule ${rule}, which the catalog does not declare`);
+    if (!def.scopes.includes(scope)) return unmapped(from, value, `${def.title} (${rule}) can't be set per ${scope}`);
+    const bad = checkValue(def.type, value);
+    if (bad) return unmapped(from, value, `${def.title} (${rule}) ${bad}; v2 value not carried`);
+    const below = scope === 'machine' && Object.hasOwn(out.values.global, rule) ? out.values.global[rule] : def.default;
+    const changed = !same(value, below);
+    if (changed) {
+      if (scope === 'global') out.values.global[rule] = value;
+      else (out.values.machines[/** @type {string} */ (target)] ??= {})[rule] = value;
+    }
+    out.report.push({ rule, title: def.title, scope, ...(target ? { target } : {}), value, default: def.default, changed, from, ...(note ? { note } : {}) });
+  }
+
+  /** Walks one v2 object with a mapping table. @param {*} obj @param {Table} table @param {string} prefix */
+  function walk(obj, table, prefix) {
+    for (const [key, v] of Object.entries(obj)) {
+      const from = at(prefix, key);
+      const entry = table[key];
+      if (entry === undefined) { unmapped(from, v, 'v2 does not read this key and no v3 rule matches it'); continue; }
+      if (typeof entry === 'string' || Array.isArray(entry)) { for (const r of [entry].flat()) put(r, v, { from }); continue; }
+      if ('special' in entry) continue;
+      if ('dead' in entry) { unmapped(from, v, entry.dead); continue; }
+      if ('secret' in entry) { if (v !== '' && v != null) secret(entry.secret, `config.json ${from}`); continue; }
+      if ('nested' in entry) {
+        if (isObject(v)) walk(v, entry.nested, from);
+        else unmapped(from, v, 'v2 expects an object here; ignored by v2');
+        continue;
+      }
+      const value = entry.convert ? entry.convert(v) : v;
+      for (const r of [entry.rules].flat()) put(r, value, { from, note: entry.note });
+    }
+  }
+
+  // ------------------------------------------------------------ config.json
+  const cfgFile = readJson(path.join(dir, 'config.json'));
+  if (!cfgFile || cfgFile.problem || !isObject(cfgFile.data)) throw new Error(`config.json in ${dir} ${cfgFile?.problem ?? 'is not a JSON object'}`);
+  const cfg = cfgFile.data;
+  walk(cfg, TOP, '');
+
+  // Values whose v2 default follows another setting: carry the derived value
+  // whenever the setting it follows was changed, so v3's fixed default can't differ.
+  const derive = (/** @type {string} */ rule, /** @type {string} */ base, /** @type {number} */ value, /** @type {string} */ note) =>
+    put(rule, value, { from: base, note });
+  const offset = (/** @type {string} */ a, /** @type {string} */ b) => registry.def(a).default - registry.def(b).default;
+  if (typeof cfg.port === 'number' && cfg.transfer?.port == null) {
+    derive('transfer.relay.port', 'port', cfg.port + offset('transfer.relay.port', 'network.port'), 'v2 default relay port: the gateway port + 3');
+  }
+  if (typeof cfg.health?.probeTimeoutMs === 'number') {
+    derive('health.places.firstListWaitMs', 'health.probeTimeoutMs', cfg.health.probeTimeoutMs + offset('health.places.firstListWaitMs', 'health.probeTimeoutMs'), 'v2 waits probeTimeoutMs + 1 s for the first place list');
+  }
+  if (typeof cfg.rojo?.pollMs === 'number' && cfg.rojo.idlePollMs == null) {
+    derive('rojo.idlePollMs', 'rojo.pollMs', cfg.rojo.pollMs * (registry.def('rojo.idlePollMs').default / registry.def('rojo.pollMs').default), 'v2 default idle poll: 5 x pollMs');
+  }
+
+  // ------------------------------------------------------------ machines
+  const backends = Array.isArray(cfg.backends) ? cfg.backends.filter(isObject) : [];
+  if (cfg.backends !== undefined && !Array.isArray(cfg.backends)) unmapped('backends', undefined, 'not a list; v2 starts no machines from it');
+  const names = new Set(backends.map((b) => String(b.name)));
+  const remote = (/** @type {*} */ b) => b.remote === true || isSsh(b.command);
+  for (const b of backends) {
+    const id = String(b.name);
+    const from = (/** @type {string} */ k) => `backends[${id}].${k}`;
+    /** @type {Record<string, string>} */
+    const env = {};
+    for (const [k, v] of Object.entries(isObject(b.env) ? b.env : {})) {
+      if (SECRET_KEY.test(k)) { env[k] = '(secret → OS keychain)'; secret(`Environment variable ${k} for machine '${id}'`, `config.json ${from('env')}.${k}`); }
+      else env[k] = String(v);
+    }
+    out.machines.push({
+      id, label: String(b.label || ''), enabled: b.enabled !== false,
+      transport: { kind: isSsh(b.command) ? 'ssh' : 'local', command: String(b.command || ''), args: Array.isArray(b.args) ? b.args.map(String) : [], env },
+    });
+    const m = { scope: /** @type {const} */ ('machine'), target: id };
+    if (!new RegExp(registry.def('machines.namePattern').default).test(id)) {
+      unmapped(from('name'), id, 'machine name breaks the allowed-name pattern; v3 will refuse it until renamed');
+    }
+    if (b.label) put('machines.label', String(b.label), { ...m, from: from('label') });
+    if ('enabled' in b) put('machines.enabled', b.enabled !== false, { ...m, from: from('enabled') });
+    if ('autoPick' in b) put('playtests.autoPick', b.autoPick !== false, { ...m, from: from('autoPick') });
+    if ('openPlace' in b) put('machines.allowOpenPlace', b.openPlace !== false, { ...m, from: from('openPlace') });
+    if ('remote' in b) {
+      const value = b.remote === true && !isSsh(b.command) ? 'remote' : 'auto';
+      put('machines.remote', value, { ...m, from: from('remote'), note: value === 'auto' ? (isSsh(b.command) ? 'ssh command: auto already means remote' : 'v2 only reads remote: true') : undefined });
+    }
+    if ('os' in b) {
+      const ok = b.os === 'windows' || b.os === 'mac';
+      put('machines.os', ok ? b.os : 'auto', { ...m, from: from('os'), note: ok ? undefined : 'v2 ignores values other than windows/mac' });
+    }
+    if ('maxTestCopies' in b) {
+      const n = Number(b.maxTestCopies); // lib/test-copies.js testCopyLimit: a positive whole number, else no limit
+      const limit = b.maxTestCopies != null && b.maxTestCopies !== '' && Number.isInteger(n) && n > 0 ? n : null;
+      put('testCopies.maxPerMachine', limit, { ...m, from: from('maxTestCopies'), note: limit === null && b.maxTestCopies != null ? 'v2 reads this value as no limit' : undefined });
+    }
+    if ('relayForward' in b) {
+      if (b.relayForward === false) put('transfer.forward.enabled', false, { ...m, from: from('relayForward') });
+      else if (b.relayForward === true) unmapped(from('relayForward'), true, 'v2 treats the relay port as forwarded some other way (no ssh forward, uses 127.0.0.1); v3 has no rule for that yet');
+    }
+    if (b.transferUrl) put('transfer.machineUrl', String(b.transferUrl), { ...m, from: from('transferUrl') });
+    for (const [k, v] of Object.entries(b)) if (!BACKEND_KEYS.has(k)) unmapped(from(k), v, 'v2 does not read this machine key and no v3 rule matches it');
+  }
+  const enabledLocal = backends.filter((b) => b.enabled !== false && !remote(b)).map((b) => String(b.name));
+
+  if (cfg.hub !== undefined && cfg.hub !== null) {
+    const hub = String(cfg.hub);
+    const note = !names.has(hub) ? `names no machine; v2 uses the first local machine (${enabledLocal[0] ?? 'none'})`
+      : !enabledLocal.includes(hub) ? `is remote or turned off; v2 uses the first local machine (${enabledLocal[0] ?? 'none'})` : undefined;
+    put('machines.hub', hub, { from: 'hub', note });
+  }
+  if (cfg.playtestMachine !== undefined && cfg.playtestMachine !== null && cfg.playtestMachine !== '') {
+    const pm = String(cfg.playtestMachine);
+    if (!names.has(pm)) unmapped('playtestMachine', pm, 'names no machine; v2 then playtests on the hub, which is v3\'s default');
+    else {
+      const off = backends.find((b) => String(b.name) === pm)?.enabled === false;
+      put('machines.playtestMachines', [pm], { from: 'playtestMachine', note: off ? 'that machine is turned off, so v2 playtests on the hub until it is turned on' : undefined });
+    }
+  }
+
+  // ------------------------------------------------------- disabled tools
+  // v2 keeps one list: "tool" (off everywhere) and "machine:tool" (off on one
+  // machine). start_stop_play there is agent Play (server.js:2353), and the
+  // shadowed tools (assets.shadowedBackendTools) are their own rule.
+  const disabled = Array.isArray(cfg.disabledTools) ? cfg.disabledTools.map(String) : [];
+  if (cfg.disabledTools !== undefined && !Array.isArray(cfg.disabledTools)) unmapped('disabledTools', cfg.disabledTools, 'not a list; v2 would fail on it');
+  const globalOff = new Set(disabled.filter((e) => !e.includes(':')));
+  /** @type {Map<string, Set<string>>} */
+  const machineOff = new Map();
+  for (const e of disabled.filter((x) => x.includes(':'))) {
+    const i = e.indexOf(':');
+    const machine = e.slice(0, i);
+    const tool = e.slice(i + 1);
+    if (!names.has(machine)) { unmapped(`disabledTools[${e}]`, e, `names machine '${machine}', which is not in backends; v2 ignores it`); continue; }
+    if (!machineOff.has(machine)) machineOff.set(machine, new Set());
+    machineOff.get(machine)?.add(tool);
+  }
+  // Shadowed tools: a missing list means v2 turns them off everywhere on its next start (server.js:791-796).
+  const recorded = Array.isArray(cfg.assets?.shadowedBackendTools);
+  const shadowList = recorded ? cfg.assets.shadowedBackendTools.map(String) : registry.def('tools.shadowed').default;
+  const shadowed = [];
+  for (const tool of shadowList) {
+    const everywhere = !recorded || globalOff.has(tool) || (backends.length > 0 && backends.every((b) => machineOff.get(String(b.name))?.has(tool)));
+    if (!everywhere) continue; // turned back on somewhere: any per-machine "off" stays an ordinary disabled tool
+    shadowed.push(tool);
+    globalOff.delete(tool);
+    for (const set of machineOff.values()) set.delete(tool);
+  }
+  put('tools.shadowed', shadowed, { from: 'assets.shadowedBackendTools + disabledTools', note: !recorded ? 'not recorded yet: v2 turns these off everywhere on its next start' : shadowed.length === shadowList.length ? undefined : 'turned back on on some machine in v2' });
+  const play = 'start_stop_play';
+  if (globalOff.delete(play)) put('playtests.agentPlay', false, { from: `disabledTools[${play}]` });
+  for (const [machine, set] of machineOff) if (set.delete(play)) put('playtests.agentPlay', false, { scope: 'machine', target: machine, from: `disabledTools[${machine}:${play}]` });
+  const globalList = [...globalOff].sort();
+  put('tools.disabled', globalList, { from: 'disabledTools' });
+  for (const [machine, set] of machineOff) {
+    if (!set.size) continue;
+    // A machine value replaces the global one in v3, so it holds both lists.
+    put('tools.disabled', [...new Set([...globalList, ...set])].sort(), { scope: 'machine', target: machine, from: `disabledTools[${machine}:*]`, note: 'includes the tools turned off everywhere' });
+  }
+
+  // ------------------------------------------------------------ devices.json
+  const devFile = readJson(path.join(dir, 'devices.json'));
+  if (devFile?.problem) unmapped('devices.json', undefined, devFile.problem);
+  const dev = isObject(devFile?.data) ? devFile?.data : {};
+  // devices.json's allowLan wins over config.json's devices.allowLan (lib/devices.js:104-105).
+  const lanFrom = 'allowLan' in dev ? 'devices.json allowLan' : cfg.devices && 'allowLan' in cfg.devices ? 'devices.allowLan' : null;
+  if (lanFrom) {
+    const lan = Boolean('allowLan' in dev ? dev.allowLan : cfg.devices.allowLan);
+    for (const r of ['devices.allowLan', 'network.lan.allow']) put(r, lan, { from: lanFrom });
+  }
+  const thisPcName = backends.find((b) => !remote(b))?.name;
+  for (const [k, v] of Object.entries(dev)) if (k !== 'allowLan' && k !== 'devices') unmapped(`devices.json ${k}`, v, 'v2 does not read this key and no v3 rule matches it');
+  for (const [name, rec] of Object.entries(isObject(dev.devices) ? dev.devices : {})) {
+    if (!isObject(rec)) { unmapped(`devices.json devices.${name}`, rec, 'not a device record'); continue; }
+    const tokens = Array.isArray(rec.tokens) ? rec.tokens.length : 0;
+    if (tokens) secret(`Device pairing token hashes for '${name}' (${tokens})`, `devices.json devices.${name}.tokens`);
+    // Devices paired before canApprove existed keep approving (lib/devices.js:116-122).
+    const canApprove = typeof rec.canApprove === 'boolean' ? rec.canApprove : tokens > 0;
+    // The hub's own PC (the first local machine) always approves from its own window, so its flag is moot (lib/devices.js:210, 264).
+    const thisPc = name === thisPcName;
+    if (!thisPc) {
+      const notes = [typeof rec.canApprove === 'boolean' ? '' : 'not saved yet: v2 lets a device paired before the switch existed approve', names.has(name) ? '' : `no machine is named '${name}'`].filter(Boolean);
+      put('devices.canApprove', canApprove, { scope: 'machine', target: name, from: `devices.json devices.${name}.canApprove`, note: notes.join('; ') || undefined });
+    }
+    out.records.devices.push({
+      name, enabled: rec.enabled !== false, canApprove: thisPc ? 'always (the hub PC)' : canApprove, manualRoutes: Array.isArray(rec.manualRoutes) ? rec.manualRoutes.map(String) : [],
+      tokenCount: tokens, pairedAt: rec.pairedAt ?? null, lastSeen: rec.lastSeen ?? null,
+    });
+    for (const [k, v] of Object.entries(rec)) {
+      if (!['enabled', 'manualRoutes', 'tokens', 'canApprove', 'pairedAt', 'lastSeen'].includes(k)) unmapped(`devices.json devices.${name}.${k}`, v, 'v2 does not read this device key');
+    }
+  }
+
+  // ------------------------------------------------------------ accounts.json
+  const accFile = readJson(path.join(dir, 'accounts.json'));
+  if (accFile?.problem) unmapped('accounts.json', undefined, accFile.problem);
+  const acc = isObject(accFile?.data) ? accFile?.data : {};
+  const accounts = Array.isArray(acc.accounts) ? acc.accounts.filter(isObject) : [];
+  for (const [i, a] of accounts.entries()) {
+    const label = String(a.label || a.identity?.displayName || a.identity?.name || `account ${i + 1}`);
+    const where = `accounts.json accounts[${i}]`;
+    const keys = (Array.isArray(a.keys) ? a.keys.filter(isObject) : []).map((k, j) => {
+      const has = Boolean(k.value || k.sealedValue);
+      if (has) secret(`Open Cloud key '${k.label || `key ${j + 1}`}' (${(k.uses || []).join(', ') || 'no uses'}) of account '${label}'`, `${where}.keys[${j}]${k.sealedValue ? '.sealedValue (sealed by Windows for this user)' : '.value'}`);
+      for (const kk of Object.keys(k)) if (!['id', 'label', 'value', 'sealedValue', 'uses'].includes(kk)) unmapped(`${where}.keys[${j}].${kk}`, k[kk], 'v2 does not read this key field');
+      return { id: k.id ?? null, label: String(k.label || ''), uses: Array.isArray(k.uses) ? k.uses.map(String) : [], hasValue: has };
+    });
+    if (a.apiKey) secret(`Open Cloud key (legacy, unscoped) of account '${label}'`, `${where}.apiKey`);
+    const hasCookie = Boolean(a.cookie || a.sealedCookie);
+    if (hasCookie) secret(`.ROBLOSECURITY cookie of account '${label}'`, `${where}${a.sealedCookie ? '.sealedCookie (sealed by Windows for this user)' : '.cookie'}`);
+    const identity = isObject(a.identity) ? { id: a.identity.id ?? null, name: a.identity.name ?? null, displayName: a.identity.displayName ?? null } : null;
+    out.records.accounts.push({
+      id: a.id ?? null, label, userId: String(a.userId || a.identity?.id || ''), identity, active: a.id === acc.activeId,
+      keys, hasLegacyKey: Boolean(a.apiKey), hasCookie, cookieValid: a.cookieValid ?? null, createdAt: a.createdAt ?? null,
+    });
+    const known = ['id', 'label', 'userId', 'identity', 'keys', 'apiKey', 'cookie', 'sealedCookie', 'createdAt', 'cookieValid', 'cookieCheckedAt'];
+    for (const [k, v] of Object.entries(a)) if (!known.includes(k)) unmapped(`${where}.${k}`, v, 'v2 does not read this account field');
+  }
+  for (const [k, v] of Object.entries(acc)) if (k !== 'accounts' && k !== 'activeId') unmapped(`accounts.json ${k}`, v, 'v2 does not read this key');
+
+  // ------------------------------------------------------------ sign-in.json
+  const signFile = readJson(path.join(dir, 'sign-in.json'));
+  if (signFile?.problem) unmapped('sign-in.json', undefined, signFile.problem);
+  const sign = isObject(signFile?.data) ? signFile?.data : {};
+  for (const [machine, s] of Object.entries(isObject(sign.machines) ? sign.machines : {})) {
+    // Loaded as never checked: a signed-out machine stays refused until a check says otherwise (lib/studio-signin.js:101-108).
+    if (isObject(s) && ['signed_in', 'signed_out'].includes(s.state)) out.records.signIn.push({ machine, state: s.state, since: s.since ?? null, at: s.at ?? null });
+    else unmapped(`sign-in.json machines.${machine}`, s, 'not a signed_in/signed_out state; v2 ignores it');
+  }
+  for (const [k, v] of Object.entries(sign)) if (k !== 'machines') unmapped(`sign-in.json ${k}`, v, 'v2 does not read this key');
+
+  // ------------------------------------------------------------ other files
+  const read = new Set(['config.json', 'devices.json', 'accounts.json', 'sign-in.json']);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isFile() || read.has(e.name)) continue;
+    if (KNOWN_FILES[e.name]) out.notRead.push({ file: e.name, reason: KNOWN_FILES[e.name] });
+    else if (/^config\.json\.bak/.test(e.name) || /\.bak(-|$)/.test(e.name)) out.notRead.push({ file: e.name, reason: 'a hand-made backup; not read' });
+    else if (/\.json$/i.test(e.name)) out.notRead.push({ file: e.name, reason: 'not a v2 settings file; not read' });
+  }
+
+  // The plan must load into a registry exactly as rules.json would.
+  new Registry(registry.list()).useValues(out.values);
+  return out;
+}
+
+export const TABLES = { TOP, OPEN_PLACE, PLAYTEST, SIGN_IN, HEALTH, TEST_COPIES, SCRIPTED, ROJO, UPDATES, DEVICES_BLOCK, DOORWAY, TRANSFER, INSERT, ASSETS };
