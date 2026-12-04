@@ -18,7 +18,7 @@ import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, partition, pollLuau, readyLuau, requestLuau, summarize, unitLuau,
 } from '../src/features/scripted/harness.js';
 import {
-  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS, PLAYTESTS_SCRIPTED_MAX_COPIES,
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
 } from '../src/constants/playtests.js';
 
@@ -28,8 +28,8 @@ const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c
 
 /** A game repo with the harness, two units (and a .server script that is skipped), server and client suites. */
 function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], clientSuites = ['Hud'], harness = true, runnerLinked = false } = {}) {
-  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[1]);
-  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[1]);
+  const server = path.join(root, 'src/Server/Services/Core/PlayTest');
+  const client = path.join(root, 'src/Client/Controllers/Core/PlayTest');
   for (const d of [path.join(server, 'Units'), path.join(server, 'Suites'), path.join(client, 'Suites')]) fs.mkdirSync(d, { recursive: true });
   if (harness) {
     fs.writeFileSync(path.join(server, 'Service.lua'), 'return "service"');
@@ -286,7 +286,7 @@ test('run_playtest: no harness, no tests and an unknown project answer as v2', a
   const a = setup({ projects: none.projects });
   const r1 = await a.run({ project: 'Game' });
   assert.equal(r1.value.ok, false);
-  assert.match(r1.value.error, /no Framework PlayTest harness with a Runner/);
+  assert.match(r1.value.error, /no PlayTest harness with a Runner/);
   assert.equal(a.calls.length, 0, 'no copy for a repo without the harness');
 
   const empty = oneProject(tmp(), { units: [], serverSuites: [], clientSuites: [] });

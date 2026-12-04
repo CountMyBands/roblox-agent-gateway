@@ -485,7 +485,7 @@ export const PLAYTESTS_SCRIPTED_REPORT_NAME = '<game>-YYYY-MM-DD-HHMM';
  *
  * Why: The harness modules the gateway injects from disk.
  * v2: lib/scripted-playtests.js:76-82
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.layout.files.
  */
@@ -496,7 +496,7 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_FILES = Object.freeze(['Service.lua', 'Co
  *
  * Why: Unit tests run in Edit, suites run in Play; .server and .client scripts in them are skipped.
  * v2: lib/scripted-playtests.js:86-88,104-153
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.layout.testFolders.
  */
@@ -507,7 +507,7 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS = Object.freeze(['Units', 'S
  *
  * Why: The gateway talks to the harness through attributes (Request, Response) on this folder.
  * v2: lib/scripted-playtests.js:160-191
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.protocol.folder.
  */
@@ -518,7 +518,7 @@ export const PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER = 'ReplicatedStorage.PlayTest';
  *
  * Why: Suites start only once the harness marks the test player ready and its character has spawned.
  * v2: lib/scripted-playtests.js:160-171
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.protocol.readyAttribute.
  */
@@ -529,7 +529,7 @@ export const PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE = 'PlayTestReady';
  *
  * Why: Test files being edited do not count as uncommitted game code in the report.
  * v2: lib/scripted-playtests.js:260
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.uncommittedIgnore.
  */
@@ -538,13 +538,12 @@ export const PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE = 'PlayTest/(Units|Suites)/';
 /**
  * Where agents learn the test layout.
  *
- * Why: run_playtest's description points agents at a skill that explains the harness layout.
- * v2: lib/scripted-playtests.js:516
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Why: run_playtest's description tells agents where a game's harness lives, and points those with a playtesting skill at it for the format.
+ * v2: lib/scripted-playtests.js:516 (v2 named the user's own "playtesting skill" only)
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.descriptionHint.
  */
-export const PLAYTESTS_SCRIPTED_DESCRIPTION_HINT = 'Layout and format: the playtesting skill';
+export const PLAYTESTS_SCRIPTED_DESCRIPTION_HINT = "The harness is a PlayTest folder under the game repo's src; a playtesting skill, if you have one, explains the format";
 
 // ---------------------------------------------------------------- start_stop_play: readiness and hints
 
@@ -937,40 +936,42 @@ export const PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS = 120000;
 export const PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS = 600000;
 
 /**
- * Release-check report folder.
+ * Release-check folder in the gateway's data folder, used while playtests.scripted.reportDir is empty.
  *
- * Why: Where the markdown and JSON report of a release check is written.
- * Same for everyone: release-check reports go to one known folder; nobody moves them.
- * v2: lib/scripted-playtests.js:34
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Why: A release check's report (markdown and JSON) needs a home on every install; the data folder always exists. A person who wants it elsewhere sets playtests.scripted.reportDir.
+ * v2: lib/scripted-playtests.js:34 (v2's default was the user's own T3 attachments folder; the import carries it onto his install)
  * Applies to: run_playtest
- * Was the rule playtests.scripted.reportDir (a setting until 2026-12-04).
  */
-export const PLAYTESTS_SCRIPTED_REPORT_DIR = '~/.t3/userdata/attachments/release-checks';
+export const PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR = 'release-checks';
 
 /**
- * Harness folders (server).
+ * Folder a game's harness lives in: a folder with this name under the repo's src (PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT).
  *
- * Why: Where the game's repo keeps the server half of the test harness.
- * Same for everyone: the harness lives in the documented folders of every game repo it supports.
- * v2: lib/scripted-playtests.js:37
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Why: run_playtest finds the harness by its folder name wherever the repo keeps it, so no one's folder layout is built in. The server half is the PlayTest folder holding Service.lua, the client half the one holding Controller.lua.
+ * v2: lib/scripted-playtests.js:37-38 (SERVER_DIRS, CLIENT_DIRS: the user's Framework paths, src/Common/Server/Services/Core/PlayTest and src/Common/Client/Controllers/Core/PlayTest, which this search finds)
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md); they name no one's own folders.
  * Applies to: run_playtest
- * Was the rule playtests.scripted.layout.serverDirs (a setting until 2026-12-04).
+ * Was the rule playtests.scripted.layout.serverDirs / clientDirs (settings until 2026-12-04).
  */
-export const PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS = Object.freeze(['src/Common/Server/Services/Core/PlayTest', 'src/Server/Services/Core/PlayTest']);
+export const PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER = 'PlayTest';
 
 /**
- * Harness folders (client).
+ * Folder in the game repo the harness search starts from.
  *
- * Why: Where the game's repo keeps the client half of the test harness.
- * Same for everyone: the harness lives in the documented folders of every game repo it supports.
- * v2: lib/scripted-playtests.js:38
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Why: Rojo projects keep game code under src; searching only there keeps the search short and out of build output and packages.
+ * v2: lib/scripted-playtests.js:37-38 (every v2 harness path starts with src/)
  * Applies to: run_playtest
- * Was the rule playtests.scripted.layout.clientDirs (a setting until 2026-12-04).
  */
-export const PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS = Object.freeze(['src/Common/Client/Controllers/Core/PlayTest', 'src/Client/Controllers/Core/PlayTest']);
+export const PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT = 'src';
+
+/**
+ * How many folders deep under src the harness search looks.
+ *
+ * Why: Deep enough for a framework that nests services (src/Common/Server/Services/Core/PlayTest is 5 deep), shallow enough to stay quick on a big repo.
+ * v2: none: v2 tried two fixed paths
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH = 7;
 
 // ------------------------------------------- run_playtest: the run itself (src/features/scripted/)
 

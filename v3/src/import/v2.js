@@ -123,7 +123,7 @@ const SCRIPTED = {
   bootTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS',
   suiteTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS',
   unitTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS',
-  reportDir: 'playtests.PLAYTESTS_SCRIPTED_REPORT_DIR',
+  reportDir: 'playtests.scripted.reportDir',
 };
 
 // "rojo" (lib/rojo-projects.js DEFAULT_ROJO_CONFIG)
@@ -207,7 +207,7 @@ const ASSETS = {
       enabled: 'screening.enabled',
       command: 'screening.SCREENING_COMMAND',
       model: 'screening.model',
-      fallbackModel: 'screening.SCREENING_FALLBACK_MODEL',
+      fallbackModel: 'screening.fallbackModel',
       effort: 'screening.effort',
       timeoutMs: 'screening.SCREENING_TIMEOUT_MS',
     },
@@ -241,6 +241,20 @@ const TOP = {
   insertInstance: { nested: INSERT },
   assets: { nested: ASSETS },
   jev: { dead: 'left over from the removed Jev tools; v2 no longer reads it' },
+};
+
+// v2's own built-in defaults that were the user's setup. v3's defaults for these
+// are neutral (empty: not configured), so a fresh install names no one's
+// folders or models; a v2 config that leaves the key out ran with v2's
+// value, so the import carries it and the gateway behaves the same after the
+// cut-over. Key path in config.json → the rule and v2's value (with ~ for the
+// home folder, as v3 reads paths).
+/** @type {Record<string, {rule: string, value: *, v2: string}>} */
+export const V2_BUILT_IN = {
+  'insertInstance.roots': { rule: 'transfer.insert.allowedFolders', value: ['~/Documents/GitHub', '~/.t3/userdata/attachments'], v2: 'server.js:158 (DEFAULT_INSERT_ROOTS)' },
+  'assets.review.model': { rule: 'screening.model', value: 'gpt-5.6-luna', v2: 'lib/assets/review.js:26 (DEFAULT_REVIEW.model)' },
+  'assets.review.fallbackModel': { rule: 'screening.fallbackModel', value: 'gpt-reserve', v2: 'lib/assets/review.js:30 (DEFAULT_REVIEW.fallbackModel)' },
+  'scriptedPlaytests.reportDir': { rule: 'playtests.scripted.reportDir', value: '~/.t3/userdata/attachments/release-checks', v2: 'lib/scripted-playtests.js:34 (DEFAULT_SCRIPTED_CONFIG.reportDir)' },
 };
 
 /** Backend keys handled per machine (server.js addRuntime, backendIsRemote, relayForward...). */
@@ -366,6 +380,12 @@ export function importV2(dir, registry) {
   }
   if (typeof cfg.rojo?.pollMs === 'number' && cfg.rojo.idlePollMs == null) {
     derive('rojo.ROJO_IDLE_POLL_MS', 'rojo.pollMs', cfg.rojo.pollMs * (defaultOf('rojo.ROJO_IDLE_POLL_MS') / defaultOf('rojo.ROJO_POLL_MS')), 'v2 default idle poll: 5 x pollMs');
+  }
+
+  // Keys left out of config.json: v2 ran with its built-in value (V2_BUILT_IN).
+  for (const [key, b] of Object.entries(V2_BUILT_IN)) {
+    const given = key.split('.').reduce((/** @type {*} */ o, k) => (isObject(o) ? o[k] : undefined), cfg);
+    if (given === undefined) put(b.rule, b.value, { from: `${key} (not set: v2's built-in default)`, note: `v2's built-in value, ${b.v2}; v3's default is neutral` });
   }
 
   // v2 settings merged into one v3 rule or constant. Carried when nothing is

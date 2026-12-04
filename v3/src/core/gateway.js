@@ -32,6 +32,9 @@ import { Router } from './router.js';
 import { startServer } from './server.js';
 import { apiRouter } from './api.js';
 import { createAuth, loadAdminToken } from './auth.js';
+import { createMachineRegistry } from '../machines/registry.js';
+import { createSshAdd } from '../machines/sshAdd.js';
+import { createPairing } from '../machines/pairing.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
 import { undoStep } from '../features/launch/unsaved.js';
@@ -67,6 +70,9 @@ import { SECRETS_STORE } from '../constants/accounts.js';
  * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
  * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
+ * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
+ *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
+ *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
  */
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
@@ -74,7 +80,8 @@ export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(P
 
 /**
  * Reads a machines file: a JSON list of machines (or {machines: [...]}) in
- * the shape the v2 import produces: {id, label?, enabled?, transport: {kind, command, args?, env?}}.
+ * the shape the v2 import produces: {id, label?, enabled?, os?, transport: {kind, command, args?, env?}}.
+ * A machine paired by code has transport.kind 'device' and no command (machines/pairing.js).
  * @param {string} file @returns {Machine[]}
  */
 export function loadMachines(file) {
@@ -82,19 +89,22 @@ export function loadMachines(file) {
   const list = Array.isArray(data) ? data : data?.machines;
   if (!Array.isArray(list)) throw new Error(`${file}: expected a list of machines, or {"machines": [...]}`);
   return list.map((m, i) => {
-    if (!m || typeof m.id !== 'string' || typeof m.transport?.command !== 'string') throw new Error(`${file}: machine ${i + 1} needs an id and transport.command`);
+    const device = m?.transport?.kind === 'device';
+    if (!m || typeof m.id !== 'string' || (!device && typeof m.transport?.command !== 'string')) throw new Error(`${file}: machine ${i + 1} needs an id and transport.command`);
     return {
       id: m.id, label: typeof m.label === 'string' ? m.label : '', enabled: m.enabled !== false,
-      transport: { kind: m.transport.kind === 'ssh' ? 'ssh' : 'local', command: m.transport.command, args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
+      ...(m.os === 'windows' || m.os === 'mac' ? { os: m.os } : {}),
+      transport: { kind: device ? 'device' : m.transport.kind === 'ssh' ? 'ssh' : 'local', command: String(m.transport.command ?? ''), args: Array.isArray(m.transport.args) ? m.transport.args.map(String) : [], env: m.transport.env && typeof m.transport.env === 'object' ? m.transport.env : {} },
     };
   });
 }
 
 /**
- * @param {{machines: Machine[], dataDir: string, port?: number, registry?: Registry, mode?: 'observe'|'full', deps?: GatewayDeps}} o
+ * @param {{machines: Machine[], machinesFile?: string|null, dataDir: string, port?: number, registry?: Registry, mode?: 'observe'|'full', deps?: GatewayDeps}} o
  *   port overrides the port rules (tests pass 0); mode overrides GATEWAY_MODE (tests pass 'full'); deps: see GatewayDeps
+ *   machinesFile: where Add a machine writes new machines (the file `machines` came from); without it they last for this run
  */
-export async function createGateway({ machines, dataDir, port, registry, mode, deps = {} }) {
+export async function createGateway({ machines, machinesFile = null, dataDir, port, registry, mode, deps = {} }) {
   const rules = registry ?? createRegistry();
   const store = new RuleStore(dataDir, rules);
   const activity = new Activity(rules);
@@ -166,6 +176,8 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      // The process runner installs the Rojo plugin on a Mac over its SSH link (only real entry points pass one).
+      ...(deps.run ? { run: deps.run } : {}),
       ...fd.rojo,
     },
   });
@@ -289,10 +301,18 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
   // The dashboard API, and who may call it.
   const adminToken = await loadAdminToken(secrets, activity);
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()] });
+  // Add a machine: over SSH (tested through the runner) or a device paired by code.
+  const am = deps.addMachines ?? {};
+  const machineRegistry = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, ...(am.start ? { start: am.start } : {}) });
+  const adding = {
+    registry: machineRegistry,
+    ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+  };
   /** @type {number|null} */
   let listening = null;
   const api = apiRouter({
-    rules, store, activity, router, auth, leases,
+    rules, store, activity, router, auth, leases, adding,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted },
     info: () => ({ version: VERSION, port: listening }),
     onRulesChanged: () => playtests.playtests.rulesChanged(),
@@ -318,11 +338,12 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
     for (const f of [...features].reverse()) {
       try { await /** @type {*} */ (f).stop?.(); } catch { /* stopping anyway */ }
     }
-    await Promise.all(backends.map((b) => b.stop({ disabled: true })));
+    // Every machine, those added while running (Add a machine) included.
+    await Promise.all([...router.backends.values()].map((b) => b.stop({ disabled: true })));
   }
 
   return {
-    rules, store, activity, router, server, secrets, leases, auth,
+    rules, store, activity, router, server, secrets, leases, auth, adding,
     features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, scripted, status },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,

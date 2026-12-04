@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mockMachine, sleep, startGateway, textOf, tmpDir } from './helpers.mjs';
 import { HEALTH_FORWARD_TIMEOUT_MAX_MS } from '../src/constants/health.js';
-import { PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS, PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS } from '../src/constants/playtests.js';
+import { PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS } from '../src/constants/playtests.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
@@ -26,8 +26,8 @@ const closed = [];
 /** A repo with a Rojo project file and the Framework PlayTest harness, one unit and one suite. */
 function gameRepo() {
   const root = fs.mkdtempSync(path.join(tmpDir(), 'game-'));
-  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[0]);
-  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[0]);
+  const server = path.join(root, 'src/Common/Server/Services/Core/PlayTest');
+  const client = path.join(root, 'src/Common/Client/Controllers/Core/PlayTest');
   for (const dir of [path.join(server, 'Units'), path.join(server, 'Suites'), client]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(server, 'Service.lua'), 'return {}');
   fs.writeFileSync(path.join(client, 'Controller.lua'), 'return {}');

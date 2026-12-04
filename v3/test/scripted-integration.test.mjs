@@ -14,7 +14,6 @@ import { Router } from '../src/core/router.js';
 import { createFeature as createStudios } from '../src/features/studios/index.js';
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
 import { createFeature as createScripted } from '../src/features/scripted/index.js';
-import { PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS } from '../src/constants/playtests.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -22,8 +21,8 @@ const TOOLS = ['list_roblox_studios', 'get_studio_state', 'execute_luau', 'start
 
 function repo() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
-  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[0]);
-  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[0]);
+  const server = path.join(root, 'src/Common/Server/Services/Core/PlayTest');
+  const client = path.join(root, 'src/Common/Client/Controllers/Core/PlayTest');
   fs.mkdirSync(path.join(server, 'Units'), { recursive: true });
   fs.mkdirSync(path.join(server, 'Suites'), { recursive: true });
   fs.mkdirSync(client, { recursive: true });

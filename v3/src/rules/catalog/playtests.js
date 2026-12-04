@@ -27,7 +27,7 @@ export default [
   defineRule({
     id: 'playtests.allowed', title: 'Agents may open test copies here', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "Agents' test copies open only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role (the user, 2026-12-04).",
+    why: "Agents' test copies open only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role.",
     learnedFrom: { date: '2026-12-04', ref: '8185413, 9c90cb1; the user: playtests on several machines' },
     agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one.",
     appliesTo: [...copies, 'instructions'],
@@ -50,5 +50,13 @@ export default [
     learnedFrom: { ref: 'e53bfad' },
     agentText: "Kept out of automatic picks: machine '{machine}' has autoPick off. Do not playtest here unless the user asked you to.",
     appliesTo: queue, v2: 'server.js:2383-2385,2393',
+  }),
+
+  // ---------------------------------------------------------------- run_playtest's release checks
+  defineRule({
+    id: 'playtests.scripted.reportDir', title: 'Release-check reports folder', group,
+    type: t.text(), default: '', level: 'advanced',
+    why: "Where run_playtest writes a release check's report (markdown and JSON); empty puts it in release-checks in the gateway's data folder. ~ is the home folder.",
+    appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js:34 (scriptedPlaytests.reportDir)',
   }),
 ];

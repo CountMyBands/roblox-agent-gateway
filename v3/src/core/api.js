@@ -6,7 +6,8 @@
 // rules, accounts and device tokens need the hub; approving uploads takes the
 // hub or a device with devices.canApprove (the uploads feature decides).
 // Every refusal is a Decision in Activity. GET /api/activity and /api/status
-// stay open to loopback callers, read-only, as before.
+// stay open to loopback callers, read-only, as before. POST /api/pair needs
+// no token: it accepts only a valid pairing code (src/machines/pairing.js).
 // v2: server.js app.get/post('/api/...'), lib/request-guard.js.
 import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
@@ -34,6 +35,8 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
  * @property {ReturnType<typeof import('../features/uploads/index.js').createFeature>} uploads
  * @property {ReturnType<typeof import('../features/rojo/index.js').createFeature>} [rojo]        without it the map lists the leases and /api/rojo is absent
  * @property {ReturnType<typeof import('../features/scripted/index.js').createFeature>} [scripted] run_playtest's recent runs (testRuns)
+ *
+ * @typedef {{registry: import('../machines/registry.js').MachineRegistry, ssh: import('../machines/sshAdd.js').SshAdd, pairing: import('../machines/pairing.js').Pairing}} AddMachines
  */
 
 // HTTP status codes (protocol, not policy).
@@ -61,10 +64,11 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines}} o
+ *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  * @returns {import('express').Router}
  */
-export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged }) {
+export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding }) {
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -201,7 +205,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         signIn: signedIn[b.id]?.state ?? 'unknown',
         signInSince: signedIn[b.id]?.since ?? null,
-        reach: { kind: b.remote ? 'ssh' : 'thisPC', ...(via ? { via } : {}) },
+        reach: { kind: b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC', ...(via ? { via } : {}) },
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         projects: [...groups.values()],
@@ -282,8 +286,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
-    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route((_req, res) => {
-      const out = R.installPlugin();
+    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
+      // body.machine: install on that machine (a Mac over its SSH link); default this PC.
+      const out = await R.installPlugin({ machine: req.body?.machine });
       res.status(out.error ? FAILED : OK).json(out);
     }));
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
@@ -294,9 +299,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   /** @param {import('../rules/registry.js').Effective} e */
   const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed });
-  api.get('/settings', need('any'), route((req) => {
+  /** Every rule with its values, as GET /settings answers. @param {string|null} only one machine's values, or every machine's */
+  const settingsList = (only) => {
     const machineIds = [...router.backends.keys()];
-    const only = typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null;
     const rulesOut = rules.list().map((def) => ({
       id: def.id, title: def.title, group: def.group, level: def.level ?? null, type: def.type, scopes: def.scopes, why: def.why,
       safetyRail: Boolean(def.safetyRail), lockedBy: def.lockedBy ?? null, applies: def.applies ?? null, appliesTo: def.appliesTo ?? [], default: def.default,
@@ -304,7 +309,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
     }));
     return { machines: machineIds, rules: rulesOut };
-  }));
+  };
+  api.get('/settings', need('any'), route((req) => settingsList(typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null)));
   api.post('/settings', need('hub', 'change settings'), route((req) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
     if (typeof rule !== 'string' || !rule) throw new Error('Name the rule to change.');
@@ -315,6 +321,38 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return { change, effective: shown(rules.effective(rule, scope === 'machine' && target ? { machine: String(target) } : {})) };
   }));
   api.get('/settings/history', need('any'), route(() => ({ changes: store.history() })));
+  // Undo one recorded change ({id} from /settings/history), or return a value
+  // to the layer below ({rule, scope?, target?}: a global value to its
+  // default). A locked rule needs unlock: true, as POST /settings. Recorded as
+  // a gateway decision naming the rule.
+  api.post('/settings/revert', need('hub', 'change settings'), route((req) => {
+    const { id, rule, scope = 'global', target, unlock = false } = req.body ?? {};
+    let change;
+    if (id !== undefined && id !== null && id !== '') {
+      const old = store.change(String(id));
+      if (!old) throw Object.assign(new Error(`No settings change ${id}.`), { status: NOT_FOUND });
+      change = store.revert(old, 'dashboard', { unlock: unlock === true });
+    } else if (typeof rule === 'string' && rule) {
+      change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: undefined, by: 'dashboard', unlock: unlock === true });
+    } else {
+      throw new Error('Name the change to undo (id), or the rule to reset (rule).');
+    }
+    const machine = change.scope === 'machine' ? change.target : undefined;
+    const def = rules.def(change.rule);
+    const where = change.target ? ` on ${change.target}` : '';
+    const back = change.to === undefined ? (change.scope === 'global' ? 'its default' : 'the value every machine has') : JSON.stringify(change.to);
+    activity.decide({
+      rule: change.rule, action: 'other', ...(machine ? { machine } : {}),
+      summary: change.reverts ? `Undid a change to ${def.title}${where}: back to ${back}` : `Reset ${def.title}${where} to ${back}`,
+      detail: { by: 'dashboard', ...(change.reverts ? { undid: change.reverts } : {}), ...(change.unlocked ? { unlocked: change.unlocked } : {}) },
+    });
+    onRulesChanged?.();
+    return { change, effective: shown(rules.effective(change.rule, machine ? { machine } : {})), settings: settingsList(null) };
+  }));
+
+  // ------------------------------------------------------------ connected agents (names only: never a session id, header or token)
+
+  api.get('/clients', need('any'), route(() => ({ clients: router.clients.list(), latest: router.clients.latest() })));
 
   // Every tool name, for the Settings Tools grids: each machine's Studio tools
   // (its live or cached list) and the gateway's own listed tools. Read-only.
@@ -340,11 +378,48 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     activity.event({ type: 'device', machine: req.params.machine, message: `New dashboard token for '${req.params.machine}'` });
     return { machine: req.params.machine, token };
   }));
+  // Unpairing (DEVICES_UNPAIR_REVOKES_ALL_TOKENS): every token goes, and a
+  // device paired again starts view-only, as in v2 (devices.canApprove back to its default).
   api.delete('/devices/:machine/tokens', need('hub', 'unpair devices'), route(async (req) => {
-    const revoked = await auth.revokeDeviceTokens(req.params.machine);
-    activity.event({ type: 'device', machine: req.params.machine, message: `Revoked ${revoked} dashboard token(s) of '${req.params.machine}'` });
-    return { machine: req.params.machine, revoked };
+    const machine = req.params.machine;
+    const revoked = await auth.revokeDeviceTokens(machine);
+    const couldApprove = router.backends.has(machine) && rules.effective('devices.canApprove', { machine }).from === 'machine';
+    if (couldApprove) store.set({ rule: 'devices.canApprove', scope: 'machine', target: machine, value: undefined, by: 'unpair' });
+    activity.decide({
+      constant: 'devices.DEVICES_UNPAIR_REVOKES_ALL_TOKENS', action: 'other', ...(router.backends.has(machine) ? { machine } : {}),
+      summary: `Unpaired '${machine}': revoked ${revoked} token(s); its app and dashboard are refused until it is paired again${couldApprove ? ', and it starts view-only' : ''}`,
+      detail: { machine, revoked },
+    });
+    if (couldApprove) onRulesChanged?.();
+    return { machine, revoked };
   }));
+
+  // ------------------------------------------------------------ Add a machine: by code, and over SSH
+
+  if (adding) {
+    /**
+     * A route for Add a machine: its refusals answer one plain line ({error,
+     * reason?, field?, step?}) with their own status, never an agent's text.
+     * @param {(req: import('express').Request, res: import('express').Response) => *} fn @param {number} [ok]
+     */
+    const addRoute = (fn, ok = OK) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res) => {
+      Promise.resolve().then(() => fn(req, res)).then((body) => { if (!res.headersSent) res.status(ok).json(body); }, (e) => {
+        if (res.headersSent) return;
+        if (!e?.plain) { fail(res, e); return; }
+        res.status(statusOf(e)).json({ error: errorText(e), ...(e.reason ? { reason: e.reason } : {}), ...(e.field ? { field: e.field } : {}), ...(e.step ? { step: e.step } : {}) });
+      });
+    };
+    const { pairing, ssh } = adding;
+    // The hub's window makes a code (shown once), watches what became of it, or drops it.
+    api.get('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.status()));
+    api.post('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.issue(), CREATED));
+    api.delete('/devices/pairing', need('hub', 'pair devices'), addRoute(() => pairing.cancel()));
+    // The joining device: no token, only a valid code (DEVICES_PAIR_CODE_*).
+    api.post('/pair', addRoute((req) => pairing.exchange(req.body), CREATED));
+    // SSH: a dry check of the input, and the test-and-add, which reaches the machine.
+    api.post('/machines/ssh/check', need('hub', 'add machines'), addRoute((req) => ssh.check(req.body)));
+    api.post('/machines/ssh', need('hub', 'add machines'), full('reach another machine over SSH'), addRoute((req) => ssh.add(req.body), CREATED));
+  }
 
   return api;
 }

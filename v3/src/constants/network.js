@@ -240,3 +240,41 @@ export const NETWORK_ADMIN_TOKEN_SECRET_NAME = 'gateway.adminToken';
  * Applies to: dashboard
  */
 export const NETWORK_ADMIN_TOKEN_BYTES = 32;
+
+// ------------------------------------------------------------ who is connected (MCP sessions)
+
+/**
+ * Minutes after its last request an MCP client drops out of the connected list.
+ *
+ * Why: The agent endpoint is stateless, so a client that quits without saying so is only noticed by its silence. An agent can think or wait for the user for a long time between calls, so the list keeps a client for a working session; later calls from it still run, they just show as an unnamed agent.
+ * v2: none: v2 kept no list of connected clients
+ * Learned from: v3 gap B (Connect's "Connected" line, Activity's Who column), 2026-12-04
+ * Applies to: mcp, Connect, Activity
+ */
+export const NETWORK_MCP_CLIENT_STALE_MINUTES = 240;
+
+/**
+ * Longest client name or version kept from an MCP client's initialize (characters).
+ *
+ * Why: The name is shown in Connect and Activity; a client may send anything, so it is cut to a readable length.
+ * v2: none: new in v3
+ * Applies to: mcp, Connect, Activity
+ */
+export const NETWORK_MCP_CLIENT_NAME_MAX_CHARS = 60;
+
+/**
+ * Display names for MCP clients that send only a package-style name in initialize (clientInfo.name → shown name).
+ *
+ * Why: Activity's Who column and Connect show the agent as people know it ("Claude Code", not "claude-code"); a client that sends a title, or a name not listed here, is shown as it sent it.
+ * v2: none: new in v3
+ * Platform fact (the names these clients send).
+ * Applies to: mcp, Connect, Activity
+ */
+export const NETWORK_MCP_CLIENT_DISPLAY_NAMES = Object.freeze({
+  'claude-code': 'Claude Code',
+  'claude-ai': 'Claude',
+  'codex-mcp-client': 'Codex',
+  'gemini-cli-mcp-client': 'Gemini CLI',
+  'cursor-vscode': 'Cursor',
+  'Visual Studio Code': 'VS Code',
+});

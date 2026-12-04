@@ -53,7 +53,10 @@ export function testDeps(own = {}) {
     secrets: new MemorySecretStore(),
     fetch: async (url) => { throw new Error(`tests never reach the network (${url})`); },
     features: {
-      rojo: { managerPort: null, processes: new FakeRojoProcesses().adapter(), rojoCommand: 'rojo-fake', pluginFile: null },
+      rojo: {
+        managerPort: null, processes: new FakeRojoProcesses().adapter(), rojoCommand: 'rojo-fake', pluginFile: null,
+        spawn: () => { throw new Error('tests start no ssh'); }, addresses: () => ({ tailscale: null, lan: null }),
+      },
       transfer: {
         relayPort: 0,
         tailscale: async () => ({ stdout: '', stderr: 'no tailscale in tests', error: new Error('no tailscale in tests') }),
@@ -75,10 +78,10 @@ export function testDeps(own = {}) {
  * Starts a gateway on a free port with the given machines and rule values
  * ({rule, value, scope?, target?}) and mode (GATEWAY_MODE unless given),
  * waits for the enabled ones to connect,
- * and opens an MCP client to it. deps: see testDeps.
+ * and opens an MCP client to it. deps: see testDeps. machinesFile: where Add a machine writes.
  */
-export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode, deps } = {}) {
-  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}), deps: testDeps(deps) });
+export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode, deps, machinesFile } = {}) {
+  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}), ...(machinesFile ? { machinesFile } : {}), deps: testDeps(deps) });
   try {
     for (const v of values) gw.store.set({ by: 'test', ...v });
     if (waitConnected) {

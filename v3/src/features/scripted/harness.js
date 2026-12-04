@@ -3,9 +3,10 @@
 // game repo's test harness and tests (found on disk through the files
 // adapter), the Luau that injects them and talks to the harness (luau/*.luau),
 // and the report: case lines, summaries and the release-check markdown.
-// The harness layout (folders, file names, the in-game folder and ready
-// attribute) is the user's Framework PlayTest harness, kept as documented
-// constants (setupSpecific) in src/constants/playtests.js.
+// The harness contract (the PlayTest folder name, file names, the in-game
+// folder and ready attribute) is kept as documented constants in
+// src/constants/playtests.js; the harness folders themselves are found by
+// name under the repo's src, so no one's own folder layout is built in.
 // v2: lib/scripted-playtests.js (discoverTests, injectLuau, unitLuau,
 // READY_LUAU, requestLuau, pollLuau, logLuau, caseLine, summarize,
 // reportMarkdown, codeInfo).
@@ -14,8 +15,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS,
-  PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
+  PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER,
+  PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
 } from '../../constants/playtests.js';
@@ -25,7 +26,7 @@ import {
  * @property {(p: string) => boolean} exists
  * @property {(p: string) => string|null} readFile   text of a file, null when it is not a file
  * @property {(dir: string) => string[]} list        names in a folder, [] when it can't be read
- * @property {(p: string) => string} realpath        follows links (a game's harness files may link to the Framework's)
+ * @property {(p: string) => string} realpath        follows links (a game's harness files may link to a shared framework's)
  * @property {(dir: string) => void} mkdir           with parents
  * @property {(p: string, text: string) => void} writeFile
  *
@@ -75,14 +76,42 @@ function moduleFiles(files, dir) {
 }
 
 /**
+ * The harness's two folders in a repo: folders named
+ * PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER under its src, at most
+ * PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH deep; the server one holds the
+ * server module, the client one the client module. Shallowest first, then by
+ * name, so every run finds the same folders.
+ * @param {string} repoDir @param {Files} [files] @returns {{serverDir: string|null, clientDir: string|null}}
+ */
+export function findHarnessDirs(repoDir, files = nodeFiles) {
+  const [serverFile, clientFile] = PLAYTESTS_SCRIPTED_LAYOUT_FILES;
+  /** @type {string|null} */ let serverDir = null;
+  /** @type {string|null} */ let clientDir = null;
+  let level = [path.join(repoDir, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT)];
+  for (let depth = 0; depth <= PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH && level.length && !(serverDir && clientDir); depth += 1) {
+    /** @type {string[]} */
+    const next = [];
+    for (const dir of level) {
+      if (path.basename(dir) === PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER) {
+        if (!serverDir && files.readFile(path.join(dir, serverFile)) !== null) serverDir = dir;
+        if (!clientDir && files.readFile(path.join(dir, clientFile)) !== null) clientDir = dir;
+      }
+      // Source files and dot folders hold no harness; anything else may be a folder (listing a file gives nothing).
+      for (const name of [...files.list(dir)].sort()) if (!name.startsWith('.') && !LUA_FILE.test(name)) next.push(path.join(dir, name));
+    }
+    level = next;
+  }
+  return { serverDir, clientDir };
+}
+
+/**
  * What a repo holds for scripted tests: the harness files and its own units
- * and suites. The Runner falls back to the Framework file the game's
- * Controller links to, so a game without its own Runner link still runs.
+ * and suites. The Runner falls back to the file the game's Controller links
+ * to (a shared framework's), so a game without its own Runner link still runs.
  * @param {string} repoDir @param {Files} [files] @returns {Tests}
  */
 export function discoverTests(repoDir, files = nodeFiles) {
-  const serverDir = PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS.map((rel) => path.join(repoDir, rel)).find((dir) => files.exists(dir)) ?? null;
-  const clientDir = PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS.map((rel) => path.join(repoDir, rel)).find((dir) => files.exists(dir)) ?? null;
+  const { serverDir, clientDir } = findHarnessDirs(repoDir, files);
   const [serverFile, clientFile, runnerFile] = PLAYTESTS_SCRIPTED_LAYOUT_FILES;
   /** @type {Record<string, string|null>} */
   const harness = {};

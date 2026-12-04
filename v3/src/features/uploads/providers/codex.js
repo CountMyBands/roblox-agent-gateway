@@ -27,10 +27,10 @@ export function childEnv(env) {
   return out;
 }
 
-/** @param {{model: string, effort: string, workDir: string, schemaPath: string, outputPath: string, images: string[]}} o */
+/** model '' (screening.model left empty) leaves -m out, so Codex uses its own default model. @param {{model: string, effort: string, workDir: string, schemaPath: string, outputPath: string, images: string[]}} o */
 export function codexArgs({ model, effort, workDir, schemaPath, outputPath, images }) {
   const [exec, ...sandbox] = SCREENING_CODEX_SANDBOX_ARGS;
-  const args = [exec, ...sandbox, '-C', workDir, ...SCREENING_CODEX_NO_TOOLS_ARGS, '-m', model, '-c', `model_reasoning_effort=${effort}`, '--output-schema', schemaPath, '-o', outputPath];
+  const args = [exec, ...sandbox, '-C', workDir, ...SCREENING_CODEX_NO_TOOLS_ARGS, ...(model ? ['-m', model] : []), '-c', `model_reasoning_effort=${effort}`, '--output-schema', schemaPath, '-o', outputPath];
   for (const image of images) args.push('-i', image);
   args.push('-'); // the prompt arrives on stdin
   return args;
@@ -82,7 +82,7 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
     name: 'codex',
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
     async judge({ prompt, images, model, effort, schema, timeoutMs, workDir }) {
-      if (!isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name.`);
+      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name.`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
       const schemaPath = path.join(workDir, 'schema.json');

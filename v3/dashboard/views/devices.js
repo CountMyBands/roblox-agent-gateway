@@ -19,9 +19,10 @@ const PANEL_W = 390; // the side panel's width (devices.css .dv-panel)
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "This PC", "SSH · Tailscale", "SSH · LAN" or "SSH". @param {{kind: string, via?: string}} reach */
+/** "This PC", "App" (paired by code), "SSH · Tailscale", "SSH · LAN" or "SSH". @param {{kind: string, via?: string}} reach */
 export function linkText(reach) {
   if (reach?.kind === 'thisPC') return 'This PC';
+  if (reach?.kind === 'device') return 'App';
   const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
   return via ? `SSH · ${via}` : 'SSH';
 }

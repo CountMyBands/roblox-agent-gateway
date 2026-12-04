@@ -47,7 +47,7 @@ import {
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
   UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT,
 } from '../../constants/uploads.js';
-import { SCREENING_FALLBACK_MODEL, SCREENING_PROMPT } from '../../constants/screening.js';
+import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER,
@@ -1106,7 +1106,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     queue.update(request, { review: { state: 'running', model, effort, provider: provider.name } });
     const work = runScreening(request, {
       provider, template: SCREENING_PROMPT, standards: standards(), model,
-      fallbackModel: SCREENING_FALLBACK_MODEL, effort, tmpDir: deps.tmpDir, now,
+      fallbackModel: String(rules.get('screening.fallbackModel')), effort, tmpDir: deps.tmpDir, now,
     })
       .then(async (verdict) => {
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.model}, ${verdict.calls} call(s))` });

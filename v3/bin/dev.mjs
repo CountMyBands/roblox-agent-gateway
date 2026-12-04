@@ -7,7 +7,8 @@
 //   node bin/dev.mjs --machines <machines.json> --data <data folder> [--port <n>]
 //
 // machines.json is a list of {id, label?, enabled?, transport: {kind, command, args?, env?}}
-// (the shape `node scripts/import-v2.mjs --json` prints under "machines").
+// (the shape `node scripts/import-v2.mjs --json` prints under "machines"); the
+// dashboard's Add a machine appends to it.
 //
 // This is a real entry point, so it gives the gateway the real process runner
 // (deps.run): the place hosts list Studio processes and read sign-in logs on
@@ -37,6 +38,8 @@ if (fs.existsSync(path.join(data, 'config.json'))) {
 
 const gateway = await createGateway({
   machines: loadMachines(path.resolve(machinesFile)),
+  // Add a machine (dashboard) writes new machines back to this file.
+  machinesFile: path.resolve(machinesFile),
   dataDir: data,
   ...(portArg ? { port: Number(portArg) } : {}),
   deps: { run: createProcessRunner() },

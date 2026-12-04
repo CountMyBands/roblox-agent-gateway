@@ -1,12 +1,12 @@
 # Scripted playtests (`run_playtest`)
 
-One tool call runs a game's whole scripted check: a fresh test copy (through the test-copies feature, named by the run's label `PLAYTESTS_SCRIPTED_RUN_LABEL`), the test harness and tests written in from the repo on disk, units in Edit, then a turn in the playtest queue, Play, the suites through the harness, console errors, Play stopped and the copy closed. Suites can be spread over up to `PLAYTESTS_SCRIPTED_MAX_COPIES` copies at once. `report: true` writes a release-check report (`.md` and `.json`) to `PLAYTESTS_SCRIPTED_REPORT_DIR`. v2: `lib/scripted-playtests.js`.
+One tool call runs a game's whole scripted check: a fresh test copy (through the test-copies feature, named by the run's label `PLAYTESTS_SCRIPTED_RUN_LABEL`), the test harness and tests written in from the repo on disk, units in Edit, then a turn in the playtest queue, Play, the suites through the harness, console errors, Play stopped and the copy closed. Suites can be spread over up to `PLAYTESTS_SCRIPTED_MAX_COPIES` copies at once. `report: true` writes a release-check report (`.md` and `.json`) to the folder the `playtests.scripted.reportDir` setting names (empty: `release-checks` in the gateway's data folder, `PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR`). v2: `lib/scripted-playtests.js`.
 
 - `index.js`: the tool, the copy slots and open gap, one run, the recent-runs list.
 - `harness.js`: finds the harness and tests on disk, builds the Luau, summarises and writes the report.
 - `luau/*.luau`: the Studio code. `--@include <name>` pulls in a fragment, and `__NAME__` placeholders are filled with quoted literals or constants.
 
-The harness layout is the user's Framework PlayTest harness. The folders, file names, in-game folder and ready attribute are `setupSpecific` constants in `src/constants/playtests.js` (`PLAYTESTS_SCRIPTED_LAYOUT_*`, `PLAYTESTS_SCRIPTED_PROTOCOL_*`). Give them neutral values before strangers install.
+The harness contract: a game keeps its harness in folders named `PlayTest` (`PLAYTESTS_SCRIPTED_LAYOUT_HARNESS_FOLDER`) anywhere under its repo's `src`, up to `PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH` deep; the server one holds `Service.lua` (with `Units` and `Suites`), the client one `Controller.lua` and `Runner.lua` (with `Suites`). `findHarnessDirs` takes the shallowest, then by name. In the game, the harness talks through `ReplicatedStorage.PlayTest` and marks the test player ready with `PlayTestReady`. These are documented constants in `src/constants/playtests.js` (`PLAYTESTS_SCRIPTED_LAYOUT_*`, `PLAYTESTS_SCRIPTED_PROTOCOL_*`); none names anyone's own folders (the user's Framework games keep theirs at `src/Common/Server/Services/Core/PlayTest` and `src/Common/Client/Controllers/Core/PlayTest`, which the search finds).
 
 Every hold, skip and close is a Decision naming its constant:
 - waiting for a copy slot: `PLAYTESTS_SCRIPTED_MAX_COPIES`

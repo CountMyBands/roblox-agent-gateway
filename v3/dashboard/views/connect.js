@@ -1,8 +1,14 @@
 // Connect an agent (#/connect[/<client>]): one tab per agent, one line to copy
-// with this gateway's real MCP URL. The gateway's MCP endpoint is stateless
-// and does not record which clients connected, so the footer only says it is
-// waiting; it never pretends a client connected.
-import { h, render, icon } from '../ui.js';
+// with this gateway's real MCP URL. The footer polls GET /api/clients: grey
+// "Waiting for …" until an agent has called in, then "Connected · <its name> ·
+// <ago>" (the client it names, whichever tab is open). Never animated.
+import { h, render, icon, ago, poll, svg } from '../ui.js';
+import { get } from '../api.js';
+
+const POLL_MS = 3000;
+
+/** A plain check mark in the ring's place (currentColor, never animated). */
+const check = () => svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'conn-ic', 'aria-hidden': 'true' }, svg('path', { d: 'M3.5 8.6l3 3 6-7' }));
 
 const NAME = 'agent-gateway';
 
@@ -21,11 +27,30 @@ export function mcpUrl(loc = location) {
   return `${loc.origin.replace(/\/$/, '')}/mcp`;
 }
 
+/**
+ * The client the footer names: the connected one heard from last, else the
+ * latest one ever heard from; null until an agent has called in.
+ * @param {{clients?: {name: string|null, lastCallAt: string|null, connectedAt: string}[], latest?: {name: string, at: string}|null}|null} answer GET /api/clients
+ * @returns {{name: string, at: string}|null}
+ */
+export function connectedClient(answer) {
+  const c = (answer?.clients ?? []).find((x) => x.name);
+  if (c) return { name: /** @type {string} */ (c.name), at: c.lastCallAt ?? c.connectedAt };
+  return answer?.latest?.name ? { name: answer.latest.name, at: answer.latest.at } : null;
+}
+
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void}} ctx */
 export function mount(ctx) {
   const root = ctx.overlay();
   let tab = CLIENTS.find((c) => c.id === ctx.rest?.[0]) ?? CLIENTS[0];
   let copied = false; let timer = 0;
+  /** @type {{name: string, at: string}|null} */
+  let seen = null;
+
+  /** The footer line: grey "Waiting for …", or "Connected · <name> · <ago>" once an agent has called in. */
+  const statusLine = () => (seen
+    ? h('div', { class: 'wait on', role: 'status', title: 'An agent has called this gateway' }, check(), `Connected · ${seen.name} · ${ago(seen.at) === 'now' ? 'just now' : `${ago(seen.at)} ago`}`)
+    : h('div', { class: 'wait', role: 'status' }, h('span', { class: 'ring', 'aria-hidden': 'true' }), `Waiting for ${tab.id === 'other' ? 'your agent' : tab.label}`));
 
   const draw = () => {
     const url = mcpUrl();
@@ -43,7 +68,7 @@ export function mount(ctx) {
             h('button', { type: 'button', class: 'btn', onclick: () => copy(line) }, copied ? 'Copied' : 'Copy')),
           h('div', { class: 'hint' }, tab.hint)),
         h('div', { class: 'wdlg-f' },
-          h('div', { class: 'wait' }, h('span', { class: 'ring', 'aria-hidden': 'true' }), `Waiting for ${tab.id === 'other' ? 'your agent' : tab.label}`),
+          statusLine(),
           h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.closeOverlay() }, 'Done'))))));
   };
 
@@ -60,5 +85,14 @@ export function mount(ctx) {
 
   draw();
   /** @type {HTMLElement|null} */ (root.querySelector('.tabs .on'))?.focus();
-  return () => clearTimeout(timer);
+  let last = '';
+  const stop = poll(async () => {
+    const next = connectedClient(await get('/clients').catch(() => null));
+    const key = JSON.stringify(next) + (next ? ago(next.at) : '');
+    if (key === last) return;
+    last = key; seen = next;
+    // Redraw only the footer line, so focus and the Copy button stay put.
+    root.querySelector('.wdlg-f .wait')?.replaceWith(statusLine());
+  }, POLL_MS);
+  return () => { clearTimeout(timer); stop(); };
 }

@@ -38,7 +38,7 @@ export function parseTarget(raw) {
   const fullId = String(raw ?? '').trim();
   const colon = fullId.indexOf(':');
   if (!fullId) return { problem: 'target_studio_id is missing: pass the machine-prefixed id from list_roblox_studios.' };
-  if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `'${fullId}' is not a target_studio_id: pass the machine-prefixed id from list_roblox_studios, e.g. 'win:<id>'.` };
+  if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `'${fullId}' is not a target_studio_id: pass the machine-prefixed id from list_roblox_studios, '<machine>:<id>'.` };
   return { fullId, machine: fullId.slice(0, colon), studioId: fullId.slice(colon + 1) };
 }
 

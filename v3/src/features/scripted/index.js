@@ -29,7 +29,7 @@ import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
-  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DIR, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
 } from '../../constants/playtests.js';
@@ -56,7 +56,7 @@ import {
  * @property {Forward} [forward]   execute_luau, set_emulated_device, video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {Git} [git]           read-only git for the report (default: execFile git)
- * @property {string} [reportDir]  release-check reports (default: PLAYTESTS_SCRIPTED_REPORT_DIR under the home folder)
+ * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {() => string} [randomId]
@@ -111,7 +111,13 @@ export function createFeature(ctx) {
   const files = deps.files ?? nodeFiles;
   const git = deps.git ?? nodeGit;
   const randomId = deps.randomId ?? (() => crypto.randomBytes(REQUEST_ID_BYTES).toString('hex'));
-  const reportDir = () => deps.reportDir ?? PLAYTESTS_SCRIPTED_REPORT_DIR.replace(/^~(?=[\\/]|$)/, deps.homeDir ?? os.homedir());
+  // Release-check reports: playtests.scripted.reportDir (~ = the home folder), else release-checks in the data folder.
+  const reportDir = () => {
+    if (deps.reportDir) return deps.reportDir;
+    const set = String(ctx.rules.get('playtests.scripted.reportDir') ?? '').trim();
+    if (set) return set.replace(/^~(?=[\\/]|$)/, deps.homeDir ?? os.homedir());
+    return path.join(ctx.dataDir ?? os.tmpdir(), PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR);
+  };
 
   /** @param {keyof Deps} name */
   const need = (name) => {
@@ -355,7 +361,7 @@ export function createFeature(ctx) {
     let suites = allSuites ? available : (Array.isArray(args.suites) ? args.suites : [args.suites]).map(String);
     if (args.unit === true && args.suites == null) suites = [];
     if (!hasHarness(tests)) {
-      return { ...base, ok: false, error: `${project.name} has no Framework PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
+      return { ...base, ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     }
     if (!wantUnits && !suites.length) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: tests.units.map((u) => u.name), suites: available } };

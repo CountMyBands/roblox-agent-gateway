@@ -21,6 +21,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { NotConnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
+import { Clients } from './clients.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
   TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
@@ -90,12 +91,15 @@ const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 
 export class Router {
   /**
-   * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full'}} o
+   * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full', clients?: Clients}} o
    *   mode: what the gateway may do; GATEWAY_MODE (observe until the cut-over) unless a test or dev run passes its own
+   *   clients: the connected MCP clients and their calls in flight (clients.js); a fresh list unless given
    */
-  constructor({ rules, activity, backends, mode = GATEWAY_MODE }) {
+  constructor({ rules, activity, backends, mode = GATEWAY_MODE, clients = new Clients() }) {
     this.rules = rules;
     this.activity = activity;
+    /** @type {Clients} who is connected, and every call in flight (activeCalls) */
+    this.clients = clients;
     /** @type {'observe'|'full'} observe forwards read-only tools only (GATEWAY_MODE) */
     this.mode = mode;
     /** @type {Map<string, Backend>} in machine-file order */
@@ -329,14 +333,35 @@ export class Router {
 
   /**
    * One agent tool call. Never throws for a refusal: the agent gets the
-   * Decision's text, naming the rule.
-   * @param {string} name @param {Record<string, *>} [rawArgs] @returns {Promise<ToolResult>}
+   * Decision's text, naming the rule. While it runs it is one of
+   * activeCalls(); its Activity entry carries the client's name.
+   * @param {string} name @param {Record<string, *>} [rawArgs]
+   * @param {{session?: string}} [o] session: the MCP session it came in (server.js), naming the client
+   * @returns {Promise<ToolResult>}
    */
-  async call(name, rawArgs = {}) {
+  async call(name, rawArgs = {}, { session } = {}) {
     // The intent is for History only; no machine or Studio sees it.
     const { intent, ...args } = rawArgs ?? {};
-    const raw = rawArgs ?? {};
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
+    const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}) });
+    try {
+      return await this.#run(name, rawArgs ?? {}, args, intent, target, session);
+    } finally {
+      this.clients.end(handle);
+    }
+  }
+
+  /** Every tool call in flight, with its client's name. */
+  activeCalls() {
+    return this.clients.activeCalls();
+  }
+
+  /**
+   * One call's work for call(): hooks, the call, saved images, the Activity entry.
+   * @param {string} name @param {Record<string, *>} raw @param {Record<string, *>} args @param {*} intent
+   * @param {string|null} target @param {string|undefined} session @returns {Promise<ToolResult>}
+   */
+  async #run(name, raw, args, intent, target, session) {
     const startedAt = Date.now();
     // Every call naming a test copy resets its idle clock, before and after (TEST_COPIES_TOUCH_ON_EVERY_CALL).
     if (target) this.#hook(() => this.hooks.touch?.(target));
@@ -354,8 +379,9 @@ export class Router {
       result = this.#hook(() => this.hooks.saveImages?.(name, plain, args)) ?? plain;
     }
     const machine = this.#machineOf(target);
+    const client = this.clients.nameOf(session);
     this.activity.event({
-      type: 'call', tool: name, ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
+      type: 'call', tool: name, ...(client ? { client } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
       ms: Date.now() - startedAt, isError: Boolean(result?.isError),
       message: `${name}${target ? ` on ${target}` : ''}${result?.isError ? ' (error)' : ''}`,
     });

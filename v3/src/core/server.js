@@ -4,10 +4,13 @@
 // admin routes need the admin token, never an Origin). Without an API router
 // only the read-only activity feed and status are served.
 // Each POST gets a fresh MCP server, so the instructions always reflect the
-// rules and machine states of the moment.
+// rules and machine states of the moment. An initialize is answered with an
+// Mcp-Session-Id that only names the client (router.clients, clients.js) for
+// Connect and Activity; DELETE /mcp with it ends the session.
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
 import express from 'express';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -24,10 +27,20 @@ import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOO
  */
 
 // HTTP status codes (protocol, not policy).
+const OK = 200; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+/** The Streamable HTTP session header (MCP protocol, not policy). */
+const SESSION_HEADER = 'mcp-session-id';
+/** A session id as clients send it back: printable, bounded (the ids this server hands out are UUIDs). */
+const SESSION_ID = /^[\x21-\x7e]{1,128}$/; // not-a-rule: MCP spec, visible ASCII; bound for a map key
+/** The request's MCP session id, if it sent a usable one. @param {import('express').Request} req @returns {string|undefined} */
+const sessionOf = (req) => {
+  const v = req.headers[SESSION_HEADER];
+  return typeof v === 'string' && SESSION_ID.test(v) ? v : undefined;
+};
 /** The dashboard's static files (v3/dashboard). They hold no secrets: the admin token reaches the page only through the URL fragment the app or dev entry point opens, never from the server. */
 const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard');
 /** Content-Security-Policy for the dashboard: only its own files, no inline scripts, images also from data:/blob: (thumbnails) and Roblox's CDN (avatars, icons). */
@@ -66,16 +79,30 @@ export async function startServer({ rules, router, activity, version, port, api 
   });
   app.use(express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }));
 
-  const makeMcpServer = () => {
+  /** @param {string|undefined} session the request's MCP session, naming its client (clients.js) */
+  const makeMcpServer = (session) => {
     const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {} }, instructions: instructions(rules, router) });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: /** @type {*} */ (router.tools()) }));
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => /** @type {*} */ (router.call(params.name, params.arguments ?? {})));
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => /** @type {*} */ (router.call(params.name, params.arguments ?? {}, { session })));
     return server;
   };
 
   app.post('/mcp', async (req, res) => {
+    // Who is calling: an initialize gets a session id in Mcp-Session-Id, which
+    // the client sends back on every later request. The transport stays
+    // stateless; the id only names the client (router.clients).
+    const messages = Array.isArray(req.body) ? req.body : [req.body];
+    const init = messages.find((m) => m && typeof m === 'object' && m.method === 'initialize');
+    let session = sessionOf(req);
+    if (init) {
+      session = randomUUID();
+      res.setHeader(SESSION_HEADER, session);
+      router.clients.open(session, init.params?.clientInfo);
+    } else {
+      router.clients.seen(session);
+    }
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const server = makeMcpServer();
+    const server = makeMcpServer(session);
     res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
     try {
       await server.connect(transport);
@@ -85,7 +112,11 @@ export async function startServer({ rules, router, activity, version, port, api 
     }
   });
   app.get('/mcp', (_req, res) => { res.status(NOT_ALLOWED).send('Stateless MCP endpoint; use POST.'); });
-  app.delete('/mcp', (_req, res) => { res.status(NOT_ALLOWED).send('Stateless MCP endpoint.'); });
+  // A client ending its session drops out of the connected list; without a known session there is nothing to end.
+  app.delete('/mcp', (req, res) => {
+    if (router.clients.close(sessionOf(req))) { res.status(OK).end(); return; }
+    res.status(NOT_ALLOWED).send('Stateless MCP endpoint.');
+  });
 
   if (api) {
     app.use('/api', api);

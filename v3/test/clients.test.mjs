@@ -1,0 +1,130 @@
+// Who is connected (src/core/clients.js, server.js, router.js; GET /api/clients):
+// initialize records the client's name, a call moves lastCallAt and is in
+// flight while it runs, ending the session drops it, silence past
+// NETWORK_MCP_CLIENT_STALE_MINUTES drops it, /api/clients never carries a
+// session id, header or token, and Activity's call rows carry the client's
+// name (the dashboard's Who column and Connect's "Connected" line read them).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { mockMachine, startGateway } from './helpers.mjs';
+import { Clients, displayName } from '../src/core/clients.js';
+import { Router } from '../src/core/router.js';
+import { Activity } from '../src/core/activity.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { NETWORK_MCP_CLIENT_STALE_MINUTES } from '../src/constants/network.js';
+
+globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:4747' });
+globalThis.sessionStorage ??= /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
+const A = await import('../dashboard/views/activity.js');
+const C = await import('../dashboard/views/connect.js');
+
+const MIN = 60 * 1000;
+
+test('a client is shown by its title, its known display name, or the name it sent', () => {
+  assert.equal(displayName({ name: 'claude-code', version: '2.1.0' }), 'Claude Code');
+  assert.equal(displayName({ name: 'codex-mcp-client' }), 'Codex');
+  assert.equal(displayName({ name: 'my-agent', title: 'My Agent' }), 'My Agent');
+  assert.equal(displayName({ name: 'my-agent' }), 'my-agent');
+  assert.equal(displayName({}), null);
+  assert.equal(displayName({ name: 'x'.repeat(500) }).length < 100, true, 'a long name is cut');
+});
+
+test('Clients: open, calls in flight, close, and silence drops a session', () => {
+  let now = Date.parse('2026-12-04T10:00:00Z');
+  const c = new Clients({ now: () => now });
+  c.open('s1', { name: 'claude-code', version: '2.0' });
+  assert.deepEqual(c.list().map((x) => [x.name, x.version, x.lastCallAt]), [['Claude Code', '2.0', null]]);
+  now += 1000;
+  const h = c.begin('s1', 'execute_luau', { intent: 'Move the lights', target: 'win:1' });
+  const row = c.list()[0];
+  assert.equal(row.lastCallAt, new Date(now).toISOString());
+  assert.deepEqual(row.inFlight.map((x) => [x.tool, x.intent, x.target]), [['execute_luau', 'Move the lights', 'win:1']]);
+  assert.deepEqual(c.activeCalls().map((x) => [x.tool, x.client]), [['execute_luau', 'Claude Code']]);
+  // A busy session is never dropped for silence.
+  now += (NETWORK_MCP_CLIENT_STALE_MINUTES + 1) * MIN;
+  assert.equal(c.list().length, 1);
+  c.end(h);
+  assert.deepEqual(c.list(), [], 'silent past NETWORK_MCP_CLIENT_STALE_MINUTES with nothing in flight: dropped');
+  assert.equal(c.latest()?.name, 'Claude Code', 'the latest client heard from is remembered');
+  // A call with no known session runs and shows as unnamed.
+  const anon = c.begin(undefined, 'list_roblox_studios');
+  assert.deepEqual(c.activeCalls().map((x) => x.client), [null]);
+  c.end(anon);
+  c.open('s2', { name: 'gemini-cli-mcp-client' });
+  assert.equal(c.close('s2'), true);
+  assert.equal(c.close('s2'), false);
+  assert.equal(c.close(undefined), false);
+  assert.deepEqual(c.list(), []);
+});
+
+test('the router lists a call as in flight while it runs and names its client in Activity', async () => {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const router = new Router({ rules, activity, backends: [] });
+  /** @type {() => void} */
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+  router.use({ tools: [{ name: 'slow_read', description: 'waits', inputSchema: { type: 'object' }, readOnly: true, handler: async () => { await gate; return { content: [{ type: 'text', text: 'done' }] }; } }] });
+  router.clients.open('sess', { name: 'claude-code', version: '9' });
+  const running = router.call('slow_read', { intent: 'Wait a bit' }, { session: 'sess' });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(router.activeCalls().map((x) => [x.tool, x.intent, x.client]), [['slow_read', 'Wait a bit', 'Claude Code']]);
+  assert.equal(router.clients.list()[0].inFlight.length, 1);
+  assert.ok(router.clients.list()[0].lastCallAt);
+  release();
+  await running;
+  assert.deepEqual(router.activeCalls(), [], 'done: no longer in flight');
+  const call = activity.list().find((e) => e.type === 'call');
+  assert.equal(call.client, 'Claude Code');
+  // Activity's Who column shows it; a call with no client stays "Agent"; decisions stay "Gateway".
+  const rows = A.feedRows([...activity.list(), { kind: 'event', type: 'call', tool: 'x', at: new Date().toISOString() }, { kind: 'decision', rule: 'tools.disabled', action: 'refuse', summary: 's', at: new Date().toISOString() }], { filter: 'all' });
+  assert.deepEqual(rows.map((r) => r.who), ['Gateway', 'Agent', 'Claude Code']);
+});
+
+test('over MCP: initialize records the name, a call moves lastCallAt, DELETE ends the session, /api/clients leaks no id, header or token', async (t) => {
+  const g = await startGateway([mockMachine('win')]);
+  t.after(() => g.close());
+  // helpers.mjs's client initialized as 'test-agent'.
+  let body = (await g.api('GET', '/clients')).body;
+  assert.deepEqual(body.clients.map((c) => [c.name, c.version, c.lastCallAt]), [['test-agent', '1.0.0', null]]);
+
+  // A second client, named as Claude Code names itself.
+  const transport = new StreamableHTTPClientTransport(new URL(g.gw.url));
+  const claude = new Client({ name: 'claude-code', version: '2.0.0' });
+  await claude.connect(transport);
+  assert.ok(transport.sessionId, 'the gateway handed out a session id');
+  await claude.callTool({ name: 'list_roblox_studios', arguments: { intent: 'See what is open' } });
+  body = (await g.api('GET', '/clients')).body;
+  const row = body.clients.find((c) => c.name === 'Claude Code');
+  assert.ok(row?.lastCallAt, 'the call moved lastCallAt');
+  assert.deepEqual(row.inFlight, []);
+  assert.equal(body.latest.name, 'Claude Code');
+
+  // Activity's call row carries the client's name.
+  const calls = (await g.activity()).filter((e) => e.type === 'call' && e.tool === 'list_roblox_studios');
+  assert.equal(calls.at(-1).client, 'Claude Code');
+
+  // Names only: no session id, header or token anywhere in the answer.
+  const text = JSON.stringify(body);
+  assert.ok(!text.includes(transport.sessionId), 'no session id');
+  assert.ok(!text.includes(g.gw.adminToken()), 'no admin token');
+  assert.ok(!/mcp-session-id|authorization|x-gateway-admin|user-agent|headers/i.test(text), 'no header names');
+  assert.deepEqual(Object.keys(row).sort(), ['connectedAt', 'inFlight', 'lastCallAt', 'n', 'name', 'version']);
+  assert.equal((await g.api('GET', '/clients', undefined, { as: null })).status, 401, 'needs a token');
+
+  // Connect's footer names the client heard from last.
+  assert.deepEqual(C.connectedClient(body), { name: 'Claude Code', at: row.lastCallAt });
+  assert.equal(C.connectedClient({ clients: [], latest: null }), null);
+
+  // Ending the session drops it from the list.
+  await transport.terminateSession();
+  await claude.close();
+  body = (await g.api('GET', '/clients')).body;
+  assert.deepEqual(body.clients.map((c) => c.name), ['test-agent']);
+  assert.equal(body.latest.name, 'Claude Code', 'still the latest client heard from');
+  // DELETE without a known session is still refused, as before.
+  const res = await fetch(g.gw.url, { method: 'DELETE' });
+  assert.equal(res.status, 405);
+});

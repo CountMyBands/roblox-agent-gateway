@@ -1,13 +1,15 @@
 // Settings: an overlay window over the app (#/settings/<page>,
 // #/settings/machine/<id>). Left: search, the Rules pages, every machine, the
 // System pages. Right: grouped cards of rows (name, one line, control). Rows
-// come from GET /api/settings, so only the 32 real rules exist and every value
+// come from GET /api/settings, so only the 34 real rules exist and every value
 // shown is the gateway's own; this file only decides where each rule sits and
-// the short line under its name. Writes go to POST /api/settings; a failed
-// write shows its error under the row. A rule not placed below still shows,
-// under "Other", so a new rule is never hidden.
+// the short line under its name. Writes go to POST /api/settings; Reset and
+// Undo go to POST /api/settings/revert (recorded as a gateway decision); a
+// failed write shows its error under the row. The footer's "N changed" opens
+// Recent changes (#/settings/changes), each with Undo. A rule not placed below
+// still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago } from '../ui.js';
-import { get, post, isHub } from '../api.js';
+import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
 
@@ -16,7 +18,7 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Playtests', rows: ['playtests.agentPlay'] },
+      { title: 'Playtests', rows: ['playtests.agentPlay', 'playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
       { title: 'Tools', rows: ['@tools'] },
     ],
@@ -24,7 +26,7 @@ export const PAGES = {
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
       { title: 'Approval', rows: ['uploads.locked', 'uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval'] },
-      { title: 'Screening', rows: ['screening.enabled', 'screening.model', 'screening.effort'] },
+      { title: 'Screening', rows: ['screening.enabled', 'screening.model', 'screening.fallbackModel', 'screening.effort'] },
     ],
   },
   studio: {
@@ -63,6 +65,8 @@ const LINE = {
   'uploads.animations.requireApproval': 'Off: they upload from Studio straight away.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.model': 'The model that judges the artwork.',
+  'screening.fallbackModel': 'Used when the first one has no usage left.',
+  'playtests.scripted.reportDir': 'Where release-check reports go.',
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
   'playtests.warmupSeconds': 'Play too soon can crash Studio.',
@@ -87,6 +91,12 @@ const LINK_KINDS = [
   { id: 'tailscale', title: 'Tailscale', line: 'To machines on your tailnet.' },
   { id: 'lan', title: 'LAN', line: 'To machines on your local network.' },
 ];
+
+/** What an empty text setting means, shown greyed in its box. */
+const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'None', 'playtests.scripted.reportDir': 'Gateway data folder' };
+
+/** How many changes Recent changes lists. */
+export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
 const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', no: 'No', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
@@ -201,8 +211,40 @@ export function matches(q, ...texts) {
 /** The settings route from the hash rest: {page} or {machine}. @param {string[]} rest */
 export function parseRoute(rest = []) {
   if (rest[0] === 'machine' && rest[1]) return { page: null, machine: decodeURIComponent(rest[1]) };
+  if (rest[0] === 'changes') return { page: 'changes', machine: null };
   if (rest[0] && PAGES[rest[0]]) return { page: rest[0], machine: null };
   return { page: 'general', machine: null };
+}
+
+/** The value a change left in its own layer (undefined = none), as GET /api/settings shows it now. @param {*} rule @param {{scope: string, target?: string}} c */
+function storedNow(rule, c) {
+  if (c.scope === 'machine') { const e = rule.machines?.[c.target]; return e?.from === 'machine' ? e.value : undefined; }
+  if (c.scope === 'global') return rule.global?.from === 'user' ? rule.global.value : undefined;
+  return null; // place values are not shown here
+}
+
+/**
+ * Recent changes, newest first: each history entry with its rule and whether
+ * Undo applies (the value it set is still the one in force there, and it
+ * changed something). @param {*[]} history GET /api/settings/history, newest last
+ * @param {*} settings GET /api/settings @param {number} [n]
+ */
+export function recentChanges(history, settings, n = RECENT_CHANGES) {
+  const R = new Map((settings?.rules ?? []).map((r) => [r.id, r]));
+  return [...(history ?? [])].reverse().slice(0, n).map((c) => {
+    const rule = R.get(c.rule) ?? null;
+    const did = JSON.stringify(c.from) !== JSON.stringify(c.to);
+    const undoable = Boolean(rule) && did && JSON.stringify(storedNow(rule, c)) === JSON.stringify(c.to);
+    return { change: c, rule, undoable, locked: Boolean(rule?.lockedBy) };
+  });
+}
+
+/** A changed value in words: unset is "default" (global) or "same as every machine". @param {*} rule @param {*} v @param {string} scope */
+export function changeWords(rule, v, scope) {
+  if (v === undefined) return scope === 'machine' && rule?.scopes?.includes('global') ? 'same as every machine' : 'default';
+  if (!rule) return JSON.stringify(v);
+  if (rule.type?.kind === 'text') return v === '' ? (EMPTY_MEANS[rule.id] ?? 'empty').toLowerCase() : String(v);
+  return words(rule.type, v);
 }
 
 // ------------------------------------------------------------------ icons this window needs (local, so ui.js stays the shell's)
@@ -228,21 +270,22 @@ export function sicon(name, cls) {
 // ------------------------------------------------------------------ the window
 
 /** Last answers, so moving between pages redraws at once. */
-const cache = { settings: null, status: null, map: null, tools: null };
+const cache = { settings: null, status: null, map: null, tools: null, history: null };
 
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (h: string) => void}} ctx */
 export async function mount(ctx) {
   const root = ctx.overlay();
-  const st = { route: parseRoute(ctx.rest), query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, adding: false, focusAdd: false };
+  const st = { route: parseRoute(ctx.rest), query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, adding: false, focusAdd: false };
   const hub = isHub();
   let alive = true;
 
   async function load() {
     try {
-      const [settings, status, map, tools] = await Promise.all([
+      const [settings, status, map, tools, history] = await Promise.all([
         get('/settings'), get('/status').catch(() => null), get('/devices-map').catch(() => null), get('/tools').catch(() => null),
+        get('/settings/history').then((x) => x?.changes ?? [], () => null),
       ]);
-      Object.assign(cache, { settings, status, map, tools });
+      Object.assign(cache, { settings, status, map, tools, history });
       st.loadError = null;
     } catch (e) { st.loadError = e?.message ?? String(e); }
     if (alive) draw();
@@ -276,16 +319,38 @@ export async function mount(ctx) {
 
   // -------------------------------------------------------------- writes
 
-  /** @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean}} body */
+  /** Settings and history after a change. @param {string} rule */
+  async function reloadAfter(rule) {
+    cache.settings = await get('/settings');
+    cache.history = await get('/settings/history').then((x) => x?.changes ?? [], () => cache.history);
+    if (rule === 'machines.hub' || rule === 'machines.label') cache.status = await get('/status').catch(() => cache.status);
+  }
+
+  /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean}} body */
   async function write(rule, body) {
     const key = `${rule}|${body.target ?? ''}`;
     try {
-      await post('/settings', { rule, scope: body.scope ?? 'global', ...(body.target ? { target: body.target } : {}), ...(body.reset ? { reset: true } : { value: body.value }), ...(body.unlock ? { unlock: true } : {}) });
+      const where = { rule, scope: body.scope ?? 'global', ...(body.target ? { target: body.target } : {}), ...(body.unlock ? { unlock: true } : {}) };
+      if (body.reset) await post('/settings/revert', where);
+      else await post('/settings', { ...where, value: body.value });
       st.errors.delete(key);
-      cache.settings = await get('/settings');
-      if (rule === 'machines.hub' || rule === 'machines.label') cache.status = await get('/status').catch(() => cache.status);
+      await reloadAfter(rule);
     } catch (e) {
       st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
+    }
+    if (alive) draw();
+  }
+
+  /** Undo one recorded change. A locked rule asks first, like editing it. @param {*} c @param {{unlock?: boolean}} [o] */
+  async function undo(c, { unlock = false } = {}) {
+    const key = `undo:${c.id}`;
+    try {
+      await post('/settings/revert', { id: c.id, ...(unlock ? { unlock: true } : {}) });
+      st.errors.delete(key);
+      await reloadAfter(c.rule);
+    } catch (e) {
+      st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
+      if (st.lockDialog) { st.lockDialog.error = st.errors.get(key); st.lockDialog.busy = false; if (alive) draw(); throw e; }
     }
     if (alive) draw();
   }
@@ -317,7 +382,7 @@ export async function mount(ctx) {
       case 'text': case 'machines':
         return h('input', {
           class: `field set-text${rule.id === 'screening.model' ? ' mono' : ''}`, type: 'text', value: Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro,
-          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : '',
+          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : EMPTY_MEANS[rule.id] ?? '',
           onchange: (e) => set(t.kind === 'machines' ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : e.target.value),
           onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         });
@@ -390,6 +455,7 @@ export async function mount(ctx) {
         h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, null, rule)), errLine(fk)),
         h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
           h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
+      !items.length && st.adding !== rule.id ? h('div', { class: 'set-item set-none' }, isFolders ? 'None yet: insert_instance reads nothing.' : 'None.') : null,
       items.map((item, i) => h('div', { class: 'set-item' },
         isFolders ? icon('folder') : null, h('span', { class: 'mono' }, item),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, 'data-tip': 'Remove', disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
@@ -478,6 +544,21 @@ export async function mount(ctx) {
         h('div', { class: 'set-ctl' }, changeHubBtn()));
     }
     const since = m.state === 'connected' && m.connectedAt ? `connected ${ago(m.connectedAt) === 'now' ? 'just now' : `${ago(m.connectedAt)} ago`}` : null;
+    if (m.reach === 'device') {
+      // Paired by code (Add a machine > Code): its app holds a device token; Unpair revokes it.
+      const gone = st.unpaired?.has(m.id);
+      const unpair = async () => {
+        try { await del(`/devices/${encodeURIComponent(m.id)}/tokens`); (st.unpaired ??= new Set()).add(m.id); st.errors.delete(`unpair|${m.id}`); } catch (e) { st.errors.set(`unpair|${m.id}`, e?.message ?? String(e)); }
+        if (alive) draw();
+      };
+      const err = st.errors.get(`unpair|${m.id}`);
+      return h('div', { class: 'set-row' },
+        h('div', { class: 'set-txt' },
+          h('div', { class: 'set-name' }, 'App'),
+          h('div', { class: 'set-desc' }, [gone ? 'Unpaired: pair it again from Add a machine' : 'Paired by code', since].filter(Boolean).join(' · ')),
+          err ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), err) : null),
+        h('div', { class: 'set-ctl' }, gone ? null : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, 'data-tip': ro ? 'Only the hub can change this' : 'Its app is refused until paired again', onclick: unpair }, 'Unpair')));
+    }
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
         h('div', { class: 'set-name' }, m.reach === 'ssh' ? 'SSH' : 'This PC'),
@@ -516,6 +597,28 @@ export async function mount(ctx) {
     });
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
     return out;
+  }
+
+  /** Recent changes (#/settings/changes): newest first, each with Undo while its value is still the one in force. */
+  function changesPage() {
+    if (!cache.history) return [h('div', { class: 'set-empty big' }, 'The list of changes is not available.')];
+    const rows = recentChanges(cache.history, cache.settings).map(({ change: c, rule, undoable }) => {
+      const key = `undo:${c.id}`;
+      const where = c.target ? (c.scope === 'machine' ? nameOf(c.target) : `Place ${c.target}`) : null;
+      const fromTo = `${changeWords(rule, c.from, c.scope)} → ${changeWords(rule, c.to, c.scope)}`;
+      const hubName = (v) => (v === undefined ? 'default' : nameOf(String(v)));
+      const what = c.rule === 'machines.hub' ? `${hubName(c.from)} → ${hubName(c.to)}` : fromTo;
+      return h('div', { class: 'set-row', 'data-change': c.id },
+        h('div', { class: 'set-txt' },
+          h('div', { class: 'set-name', title: rule?.why ?? c.rule }, rule?.title ?? c.rule, where ? [h('span', { class: 'sep' }, '·'), where] : null),
+          h('div', { class: 'set-desc' }, [what, c.reverts ? 'undo' : null, ago(c.at) === 'now' ? 'just now' : `${ago(c.at)} ago`].filter(Boolean).join(' · ')),
+          errLine(key)),
+        h('div', { class: 'set-ctl' }, undoable ? h('button', {
+          type: 'button', class: 'set-reset', 'data-fk': `${key}:btn`, disabled: ro, 'data-tip': ro ? 'Only the hub can change this' : 'Put the value before it back',
+          onclick: () => (rule?.lockedBy ? openLock(c, rule) : undo(c)),
+        }, 'Undo') : null));
+    });
+    return [section('Recent changes', null, rows.length ? rows : [h('div', { class: 'set-empty' }, 'No changes yet.')])];
   }
 
   function searchPage(q) {
@@ -572,6 +675,36 @@ export async function mount(ctx) {
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'hubCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
   }
 
+  // -------------------------------------------------------------- undoing a locked change (the same warning as editing it)
+
+  /** @param {*} c @param {*} rule */
+  function openLock(c, rule) { st.lockDialog = { change: c, rule, error: null, busy: false }; draw(); }
+
+  function lockDialog() {
+    const d = st.lockDialog; if (!d) return null;
+    const close = () => { st.lockDialog = null; draw(); };
+    const confirm = async () => {
+      if (d.busy) return;
+      d.busy = true; d.error = null; draw();
+      try { await undo(d.change, { unlock: true }); st.lockDialog = null; await load(); } catch { /* undo() showed the error in the dialog */ }
+    };
+    const isHubRule = d.rule.id === 'machines.hub';
+    const back = isHubRule ? (d.change.from === undefined ? 'the first machine on this PC' : nameOf(String(d.change.from))) : changeWords(d.rule, d.change.from, d.change.scope);
+    return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
+      h('div', {
+        class: 'window dlg hub-dlg lock-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'lock-dlg-t', 'aria-describedby': 'lock-dlg-d',
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+      },
+      h('h2', { id: 'lock-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), isHubRule ? 'Change the hub back?' : `Undo ${d.rule.title}?`),
+      h('div', { id: 'lock-dlg-d', class: 'dlg-body' },
+        h('p', null, isHubRule ? 'The hub goes back to ' : `${d.rule.title} goes back to `, h('b', { class: 'ink' }, back), isHubRule ? '. Changing it:' : '.'),
+        isHubRule ? h('ul', null, h('li', null, 'moves edits and Rojo to another machine'), h('li', null, 'may break every game\'s agent and Rojo connections')) : null),
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      h('div', { class: 'dlg-actions' },
+        h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Undoing…' : 'Undo'),
+        h('button', { type: 'button', class: 'btn primary', 'data-fk': 'lockCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
+  }
+
   // -------------------------------------------------------------- frame
 
   function nav() {
@@ -590,7 +723,7 @@ export async function mount(ctx) {
 
   function crumbs() {
     const q = st.query.trim(); const m = routeMachine();
-    const parts = q ? ['Search'] : st.route.machine ? ['Machines', m?.name ?? st.route.machine] : [PAGES[st.route.page].title];
+    const parts = q ? ['Search'] : st.route.machine ? ['Machines', m?.name ?? st.route.machine] : st.route.page === 'changes' ? ['Recent changes'] : [PAGES[st.route.page].title];
     return h('div', { class: 'set-crumbs' },
       h('a', { href: '#/settings/general' }, 'Settings'),
       parts.map((p, i) => [h('span', { class: 'slash', 'aria-hidden': 'true' }, '/'), h('span', { class: i === parts.length - 1 ? 'here' : null }, p)]));
@@ -605,12 +738,13 @@ export async function mount(ctx) {
       const m = routeMachine();
       return m ? machinePage(m) : [h('div', { class: 'set-empty big' }, `No machine named "${st.route.machine}".`)];
     }
+    if (st.route.page === 'changes') return changesPage();
     return globalPage(st.route.page);
   }
 
   function headNote() {
     if (ro) return h('span', { class: 'set-note' }, icon('lock'), 'View only on this device');
-    if (st.query.trim() || st.route.machine || !cache.settings) return null;
+    if (st.query.trim() || st.route.machine || !cache.settings || st.route.page === 'changes') return null;
     const R = rules();
     const per = PAGES[st.route.page].sections.some((s) => s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));
     return per ? h('span', { class: 'set-note' }, icon('monitor'), 'A machine can set its own') : null;
@@ -636,12 +770,12 @@ export async function mount(ctx) {
             }),
             h('kbd', null, '/')),
           nav(),
-          cache.settings ? h('div', { class: 'set-foot' }, h('b', null, `${n} changed`), ' from default') : null),
+          cache.settings ? h('a', { class: `set-foot${st.route.page === 'changes' && !st.query.trim() ? ' on' : ''}`, href: '#/settings/changes', 'data-tip': 'Recent changes, with Undo' }, h('b', null, `${n} changed`), ' from default') : null),
         h('section', { class: 'set-main' },
           h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
             h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', 'data-tip': 'Close · Esc', onclick: () => ctx.closeOverlay() }, icon('close')))),
           h('div', { class: 'set-body' }, h('div', { class: 'set-col' }, body()))))),
-    hubDialog());
+    hubDialog(), lockDialog());
 
     root.querySelector('.set-body').scrollTop = scroll;
     const dlg = root.querySelector('.hub-dlg');
@@ -664,7 +798,7 @@ export async function mount(ctx) {
 
   const onKey = (e) => {
     const tag = /** @type {HTMLElement} */ (e.target)?.tagName;
-    if (e.key === '/' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !st.hubDialog) { e.preventDefault(); /** @type {HTMLElement} */ (root.querySelector('.set-search input'))?.focus(); }
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !st.hubDialog && !st.lockDialog) { e.preventDefault(); /** @type {HTMLElement} */ (root.querySelector('.set-search input'))?.focus(); }
   };
   document.addEventListener('keydown', onKey);
 

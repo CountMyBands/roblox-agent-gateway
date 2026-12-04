@@ -174,11 +174,10 @@ export const AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO = 'Drive a playtest onl
  * Learned from: 9b94652
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Only told to agents; the gateway does not enforce it.
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
  * Applies to: MCP instructions
- * Was the fixed rule agentText.instructions.noOsInput.
+ * Was the fixed rule agentText.instructions.noOsInput (v2 said "those machines have people working on them", the user's own setup).
  */
-export const AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT = "Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.";
+export const AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT = "Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: someone may be working on that machine.";
 
 /**
  * Use the gateway's tools over hand-made Luau.
@@ -231,11 +230,10 @@ export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'Every image a tool r
  * v2: server.js:2700-2717 (instructions())
  * Learned from: 81d3625
  * Only told to agents; the gateway does not enforce it.
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.noShellBase64.
  */
-export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).";
+export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus often blocks those commands as malicious).";
 
 /**
  * Restart a machine only when it is down.
@@ -509,10 +507,9 @@ export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsers
 /**
  * What the hub is.
  *
- * Why: Agents treat the hub with care because it is someone's workstation; this describes one particular setup.
+ * Why: Agents treat the hub with care because it is the user's own workstation, where their Studio and repos are; the hub is that PC on every install.
  * Same for everyone: the gateway's own wording about the hub, not a preference.
  * v2: server.js:2704
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.hubIsUsersPc (a setting until 2026-12-04).

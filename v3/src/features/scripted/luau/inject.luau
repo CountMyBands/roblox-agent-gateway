@@ -4,8 +4,8 @@
 -- folders not on disk are removed, so the run is the disk's.
 local entries = __ENTRIES__
 local roots = findFolders()
-if not roots.Server then return "ERROR no " .. __HARNESS_FOLDER__ .. " folder with a " .. __SERVER_MODULE__ .. " module (the Framework PlayTest harness) in this place" end
-if not roots.Client then return "ERROR no " .. __HARNESS_FOLDER__ .. " folder with a " .. __CLIENT_MODULE__ .. " module (the Framework PlayTest harness) in this place" end
+if not roots.Server then return "ERROR no " .. __HARNESS_FOLDER__ .. " folder with a " .. __SERVER_MODULE__ .. " module (the PlayTest harness) in this place" end
+if not roots.Client then return "ERROR no " .. __HARNESS_FOLDER__ .. " folder with a " .. __CLIENT_MODULE__ .. " module (the PlayTest harness) in this place" end
 for _, side in { "Server", "Client" } do
 	for _, folderName in __TEST_FOLDERS__ do
 		local folder = roots[side]:FindFirstChild(folderName)

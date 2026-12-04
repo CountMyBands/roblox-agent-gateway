@@ -28,6 +28,8 @@ export const SCHEMA_VERSION = 1;
  * @property {*} [to]           new value (absent = reset to the layer below)
  * @property {string} by        'dashboard', 'import', 'cli', ...
  * @property {string} [unlocked] the lock the caller passed with unlock: true, as 'area.NAME' (e.g. machines.MACHINES_HUB_LOCKED)
+ * @property {string} [reverts] the id of the change this one undid (revert())
+ * @property {string} [id]      its line number in rules-history.jsonl, as history() and set() return it (not stored)
  * @property {string} at
  */
 
@@ -98,10 +100,11 @@ export class RuleStore {
    * A rule with lockedBy changes only with unlock: true while its lock
    * constant is true (the dashboard passes it after its warning dialog, e.g.
    * Change hub…); the history records it.
-   * @param {{rule: string, scope?: 'global'|'machine'|'place', target?: string, value?: *, by: string, unlock?: boolean}} c
+   * @param {{rule: string, scope?: 'global'|'machine'|'place', target?: string, value?: *, by: string, unlock?: boolean, reverts?: string}} c
+   *   reverts: the id of the change this one undoes (revert() passes it), recorded with it
    * @returns {Change}
    */
-  set({ rule, scope = 'global', target, value, by, unlock = false }) {
+  set({ rule, scope = 'global', target, value, by, unlock = false, reverts }) {
     if (scope !== 'global' && !target) throw new Error(`a ${scope} value needs a ${scope} name`);
     const def = this.registry.def(rule);
     const lock = def.lockedBy && constant(def.lockedBy).value === true ? constant(def.lockedBy) : null;
@@ -116,23 +119,32 @@ export class RuleStore {
     this.data = { ...this.data, values: next };
     this.#write(this.data);
     /** @type {Change} */
-    const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), at: new Date().toISOString() };
+    const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), ...(reverts ? { reverts } : {}), at: new Date().toISOString() };
     fs.appendFileSync(this.historyFile, JSON.stringify(change) + '\n', 'utf8');
-    return change;
-  }
-
-  /** @returns {Change[]} newest last */
-  history() {
-    if (!fs.existsSync(this.historyFile)) return [];
-    return fs.readFileSync(this.historyFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    return { id: String(this.history().length), ...change };
   }
 
   /**
-   * Undo one recorded change by writing its old value back (itself recorded).
-   * Reverting a locked rule needs unlock too.
-   * @param {Change} c @param {string} by @param {{unlock?: boolean}} [o]
+   * Every recorded change, newest last. Each has an id: its line number in
+   * rules-history.jsonl (append-only, so an id never moves).
+   * @returns {(Change & {id: string})[]}
+   */
+  history() {
+    if (!fs.existsSync(this.historyFile)) return [];
+    return fs.readFileSync(this.historyFile, 'utf8').split('\n').filter(Boolean).map((l, i) => ({ id: String(i + 1), ...JSON.parse(l) }));
+  }
+
+  /** One recorded change by its id, or null. @param {string} id */
+  change(id) {
+    return this.history().find((c) => c.id === String(id)) ?? null;
+  }
+
+  /**
+   * Undo one recorded change by writing its old value back (itself recorded,
+   * with reverts: its id). Reverting a locked rule needs unlock too.
+   * @param {Change & {id?: string}} c @param {string} by @param {{unlock?: boolean}} [o]
    */
   revert(c, by, { unlock = false } = {}) {
-    return this.set({ rule: c.rule, scope: c.scope, target: c.target, value: c.from, by, unlock });
+    return this.set({ rule: c.rule, scope: c.scope, target: c.target, value: c.from, by, unlock, ...(c.id ? { reverts: c.id } : {}) });
   }
 }

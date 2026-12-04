@@ -149,7 +149,7 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
   /** @param {Record<string, *>} args @returns {Spec|{error: string}} */
   function parseSpec(args) {
     const machine = String(args.machine ?? '').trim();
-    if (!machine) return { error: "open_place needs machine: the machine name from list_roblox_studios (e.g. 'win')." };
+    if (!machine) return { error: "open_place needs machine: a machine name from list_roblox_studios (its machines list)." };
     const hasPlace = given(args.place_id);
     const hasFile = typeof args.file === 'string' && args.file.trim() !== '';
     if (hasPlace === hasFile) return { error: 'open_place needs exactly one of place_id (a published place) or file (an absolute .rbxl/.rbxlx path on that machine).' };

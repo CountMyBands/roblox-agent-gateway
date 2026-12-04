@@ -25,7 +25,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
-import { PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS } from '../src/constants/playtests.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
 import { MOCK, testDeps, tmpDir, waitFor } from '../test/helpers.mjs';
@@ -99,8 +98,9 @@ const machines = [
 /** A game repo with a Rojo project file (and the PlayTest layout when tests is true). */
 function repo(name, placeId, tests) {
   const root = path.join(files, 'repos', name);
-  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[0]);
-  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[0]);
+  // A framework-style layout; run_playtest finds PlayTest folders anywhere under src.
+  const server = path.join(root, 'src/Common/Server/Services/Core/PlayTest');
+  const client = path.join(root, 'src/Common/Client/Controllers/Core/PlayTest');
   fs.mkdirSync(server, { recursive: true });
   fs.mkdirSync(client, { recursive: true });
   if (tests) {
@@ -165,6 +165,17 @@ const gw = await createGateway({
     fetch: roblox.fetch,
     now,
     placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
+    // Add a machine > SSH answers from a fake ssh: an address with "far" in it is unreachable,
+    // one with "pc" or "win" a Windows PC, anything else a Mac. New machines never connect.
+    addMachines: {
+      start: () => {},
+      run: async (/** @type {string} */ _command, /** @type {string[]} */ a) => {
+        const target = String(a.at(-2) ?? '');
+        if (/far/i.test(target)) return { code: 255, stdout: '', stderr: `ssh: connect to host ${target.split('@').pop()} port 22: Connection timed out` };
+        if (/pc|win/i.test(target)) return String(a.at(-1)).startsWith('uname') ? { code: 1, stdout: '', stderr: "'uname' is not recognized" } : { code: 0, stdout: 'GATEWAY_JSON:{"os":"windows","studio":true}\n', stderr: '' };
+        return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":true}\n', stderr: '' };
+      },
+    },
     features: {
       launch: { studios: windows, sleep: clock.sleep, findUniverse: async (/** @type {*} */ id) => id },
       testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
@@ -195,9 +206,12 @@ async function api(method, route, body) {
   if (!res.ok) console.warn(`demo: ${method} /api${route} -> ${res.status} ${text.slice(0, 200)}`);
   return json;
 }
+/** The demo agent's MCP session: it shows as Claude Code in Activity and Connect. */
+const DEMO_SESSION = 'demo-session';
+gw.router.clients.open(DEMO_SESSION, { name: 'claude-code', version: '2.1.0' });
 /** An agent's tool call through the real MCP endpoint path (the router), as an agent would make it. */
 async function call(/** @type {string} */ name, /** @type {Record<string, *>} */ { expectError = false, ...a }) {
-  const r = await gw.router.call(name, a);
+  const r = await gw.router.call(name, a, { session: DEMO_SESSION });
   if (r?.isError && !expectError) console.warn(`demo: ${name} answered an error: ${String(r.content?.[0]?.text ?? '').slice(0, 300)}`);
   return r;
 }

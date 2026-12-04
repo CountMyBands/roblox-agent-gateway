@@ -39,7 +39,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 32, 'the window is built for the 32 editable settings');
+  assert.equal(defs.length, 34, 'the window is built for the 34 editable settings');
 });
 
 test('durations in ms show as seconds and read back as ms; empty is "no limit" only when nullable', () => {
@@ -117,7 +117,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 32);
+    assert.equal(settings.rules.length, 34);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 

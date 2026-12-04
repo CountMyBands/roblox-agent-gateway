@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Registry } from '../src/rules/registry.js';
-import { importV2, TABLES } from '../src/import/v2.js';
+import { importV2, TABLES, V2_BUILT_IN } from '../src/import/v2.js';
 import { constant, isConstantRef } from '../src/constants/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,8 @@ const MULTI = path.join(here, 'fixtures', 'v2-multi');
 const CLI = path.join(here, '..', 'scripts', 'import-v2.mjs');
 
 const run = (dir) => importV2(dir, createRegistry());
+/** What the import carries for keys a v2 config leaves out (v2's built-in values, the user's setup). */
+const BUILT_IN_VALUES = Object.fromEntries(Object.values(V2_BUILT_IN).map((b) => [b.rule, b.value]));
 /** The report line for a rule id, or a constant ('area.NAME'). */
 const line = (r, rule, target) => r.report.find((x) => (x.rule === rule || x.constant === rule) && (target ? x.target === target : x.scope === 'global'));
 const tmpFolder = (config, extra = {}) => {
@@ -108,7 +110,7 @@ test("v2's playtest machine becomes Allow playtests on that machine, and none al
 test('the committed example config imports cleanly', () => {
   const r = run(EXAMPLE);
   assert.deepEqual(r.machines.map((m) => [m.id, m.transport.kind, m.enabled]), [['win', 'local', true], ['mac', 'ssh', false]]);
-  assert.deepEqual(r.values.global, { 'machines.hub': 'win' });
+  assert.deepEqual(r.values.global, { ...BUILT_IN_VALUES, 'machines.hub': 'win' }, "v2's built-in the user values are carried for keys the config leaves out");
   assert.deepEqual(r.values.machines, {
     win: { 'machines.label': 'Windows PC (local)' },
     mac: { 'machines.label': 'Remote Mac (SSH) - example', 'machines.enabled': false, 'playtests.allowed': true },
@@ -197,7 +199,7 @@ test('values whose v2 default follows another setting are carried with it', () =
     [15000, 'fixed in code (constants/rojo.js ROJO_IDLE_POLL_MS)'],
   ]);
   assert.equal(r.unmapped.find((u) => u.key === 'health.probeTimeoutMs').reason, 'fixed in code (constants/health.js HEALTH_PLACES_FIRST_LIST_WAIT_MS)');
-  assert.deepEqual(Object.keys(r.values.global).sort(), ['health.probeTimeoutMs', 'network.port'], 'nothing carried for the constants');
+  assert.deepEqual(Object.keys(r.values.global).filter((k) => !(k in BUILT_IN_VALUES)).sort(), ['health.probeTimeoutMs', 'network.port'], 'nothing carried for the constants');
 });
 
 test('a shadowed tool turned back on in v2 is reported: v3 always shadows it (fixed in code)', () => {
@@ -258,4 +260,29 @@ test('a device paired before canApprove existed keeps approving', () => {
   assert.equal(r.values.machines.mac['devices.canApprove'], true);
   assert.equal(r.values.machines.pc?.['devices.canApprove'], undefined);
   assert.ok(!JSON.stringify(r).includes('FAKE-HASH-9999'));
+});
+
+test("the user's own values arrive through the import: his config's screening models, and v2's built-in folders and models where his config is silent", () => {
+  const reg = createRegistry();
+  // A fresh install names no one's folders or models.
+  for (const id of ['screening.model', 'screening.fallbackModel', 'playtests.scripted.reportDir']) assert.equal(reg.get(id), '', `${id} is empty by default`);
+  assert.deepEqual(reg.get('transfer.insert.allowedFolders'), []);
+  // His config sets the review models (as v2-multi does) and leaves insertInstance and scriptedPlaytests out.
+  const r = run(MULTI);
+  const g = r.values.global;
+  assert.equal(g['screening.model'], 'gpt-5.6-luna');
+  assert.equal(g['screening.fallbackModel'], 'gpt-reserve');
+  assert.deepEqual(g['transfer.insert.allowedFolders'], ['~/Documents/GitHub', '~/.t3/userdata/attachments']);
+  assert.equal(g['playtests.scripted.reportDir'], '~/.t3/userdata/attachments/release-checks');
+  assert.match(line(r, 'transfer.insert.allowedFolders').from, /not set: v2's built-in default/);
+  assert.equal(line(r, 'screening.model').from, 'assets.review.model', 'a value his config sets is carried from there, not from the built-in');
+  // A config that sets a key wins over v2's built-in value.
+  const own = run(tmpFolder({ ...BASE, insertInstance: { roots: ['D:/Models'] }, scriptedPlaytests: { reportDir: 'D:/Reports' }, assets: { review: { model: 'm1', fallbackModel: '' } } }));
+  assert.deepEqual(own.values.global['transfer.insert.allowedFolders'], ['D:/Models']);
+  assert.equal(own.values.global['playtests.scripted.reportDir'], 'D:/Reports');
+  assert.equal(own.values.global['screening.model'], 'm1');
+  assert.equal(own.values.global['screening.fallbackModel'], undefined, 'an empty fallback is the default: nothing to carry');
+  // The plan loads as rules.json would, and gives his gateway his values.
+  reg.useValues(r.values);
+  assert.equal(reg.get('screening.fallbackModel'), 'gpt-reserve');
 });

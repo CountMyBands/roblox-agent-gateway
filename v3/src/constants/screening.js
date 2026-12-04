@@ -328,17 +328,6 @@ export const SCREENING_IMAGE_KINDS = Object.freeze(['Images', 'Gamepasses', 'Gam
 // isn't a setting." Each of these was an editable rule until then.
 
 /**
- * Fallback screening model.
- *
- * Why: Used when the first model cannot answer (its usage is spent), because a screening that silently stops is worse than a second-choice one. Empty = no fallback.
- * Same for everyone: a screening that silently stops is worse than a second-choice one; the fallback belongs to the screening command.
- * v2: lib/assets/review.js:30,477-492 (assets.review.fallbackModel)
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
- * Was the rule screening.fallbackModel (a setting until 2026-12-04).
- */
-export const SCREENING_FALLBACK_MODEL = 'gpt-reserve';
-
-/**
  * When screening fails.
  *
  * Why: A failed screening never declines anything or makes a request harder to approve; a person decides.
@@ -352,13 +341,12 @@ export const SCREENING_ON_ERROR = 'human';
 /**
  * Screening instructions.
  *
- * Why: What the model is told before judging; the default describes one creator's account history ("terminated once") to make it strict.
+ * Why: What the model is told before judging; it says what a lost account costs (Roblox deletes accounts for artwork that looked innocuous) to make it strict, without naming any one creator's history.
  * Same for everyone: the screening instructions are the gateway's own wording, not a preference.
- * v2: reference/screening-prompt.md; lib/assets/review.js:113,137,157-168
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * v2: reference/screening-prompt.md; lib/assets/review.js:113,137,157-168 (v2 also said the account "has already been terminated once", the user's own history)
  * Was the rule screening.prompt (a setting until 2026-12-04).
  */
-export const SCREENING_PROMPT = `You are the last line of defence before artwork is uploaded to Roblox under a real creator's account. That account has already been terminated once for an asset that looked innocuous to a casual reader. Your job is to catch what a Roblox moderator would catch.
+export const SCREENING_PROMPT = `You are the last line of defence before artwork is uploaded to Roblox under a real creator's account. Roblox has terminated accounts for assets that looked innocuous to a casual reader. Your job is to catch what a Roblox moderator would catch.
 
 Roblox moderates on how content READS TO A STRANGER, not on what the uploader meant. Intent is no defence and there is no warning: the penalty is content removal and account deletion. So judge the worst reasonable reading, not the charitable one.
 
