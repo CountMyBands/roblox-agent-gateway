@@ -1,9 +1,11 @@
 // @ts-check
 // Reads a v2 data folder (read-only) and maps every setting in it onto v3
-// rules, so the cut-over changes nothing. Nothing is written here: the result
-// is a plan (values for rules.json, the machines, the secrets that go to the
-// OS keychain, a line per carried setting, and every key that maps to no
-// rule), which the caller shows or applies.
+// rules, so the cut-over changes nothing. A v2 setting whose v3 value is fixed
+// in code (src/constants/) is reported when it equals the constant and listed
+// in unmapped when it differs: v3 has no setting to carry it. Nothing is
+// written here: the result is a plan (values for rules.json, the machines,
+// the secrets that go to the OS keychain, a line per carried setting, and
+// every key that maps to no rule), which the caller shows or applies.
 //
 // Secret values are never copied into the result. A secret is reported only
 // as "this exists, here, and goes to the OS keychain".
@@ -11,20 +13,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkValue } from '../rules/define.js';
 import { Registry } from '../rules/registry.js';
+import { constant, isConstantRef } from '../constants/index.js';
+import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 
 /**
  * @typedef {import('../rules/registry.js').Values} Values
  * @typedef {{kind: 'local'|'ssh', command: string, args: string[], env: Record<string, string>}} Transport
  * @typedef {{id: string, label: string, enabled: boolean, transport: Transport}} Machine
  * @typedef {{what: string, source: string, to: 'osKeychain'}} Secret
- * @typedef {{rule: string, title: string, scope: 'global'|'machine', target?: string, value: *, default: *, changed: boolean, from: string, note?: string}} ReportLine
+ * @typedef {{rule?: string, constant?: string, title: string, scope: 'global'|'machine', target?: string, value: *, default: *, changed: boolean, from: string, note?: string}} ReportLine
+ *   rule: the rule it was carried onto; constant: the 'area.NAME' it equals, when v3 fixes the value in code
  * @typedef {{key: string, value?: *, reason: string}} Unmapped
  * @typedef {object} ImportResult
  * @property {{global: Record<string, *>, machines: Record<string, Record<string, *>>}} values  only values that differ from the default
  * @property {Machine[]} machines
  * @property {Secret[]} secrets
- * @property {ReportLine[]} report     every v2 setting that maps to a rule, changed or not
- * @property {Unmapped[]} unmapped     every v2 key that maps to no rule
+ * @property {ReportLine[]} report     every v2 setting that maps to a rule (changed or not) or equals its constant
+ * @property {Unmapped[]} unmapped     every v2 key that maps to no rule, or to a constant it differs from
  * @property {{accounts: object[], devices: object[], signIn: object[]}} records  data carried as records, not rules
  * @property {{file: string, reason: string}[]} notRead  other files in the folder this import leaves alone
  */
@@ -39,7 +44,8 @@ const on = (/** @type {*} */ v) => v !== false; // v2 reads these switches as "o
 const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
 
 /**
- * A mapping entry for one v2 key:
+ * A mapping entry for one v2 key. A target is a rule id, or 'area.NAME' for a
+ * value fixed in code (src/constants/<area>.js):
  *   'rule.id' or ['rule.a', 'rule.b']        carried as-is
  *   {rules, convert?, note?}                 carried after convert(v2Value)
  *   {nested: Table}                          an object whose keys are mapped by Table
@@ -53,36 +59,36 @@ const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
 // config.json "openPlace" (lib/place-launcher.js DEFAULT_OPEN_PLACE_CONFIG)
 /** @type {Table} */
 const OPEN_PLACE = {
-  waitMs: 'studio.launch.waitMs',
-  maxWaitMs: 'studio.launch.maxWaitMs',
-  pollMs: 'studio.launch.pollMs',
-  connectTimeoutMs: 'studio.launch.connectTimeoutMs',
-  identifyTimeoutMs: 'studio.launch.identifyTimeoutMs',
-  identifyPollMs: 'studio.launch.identifyPollMs',
+  waitMs: 'launches.STUDIO_LAUNCH_WAIT_MS',
+  maxWaitMs: 'launches.STUDIO_LAUNCH_MAX_WAIT_MS',
+  pollMs: 'launches.STUDIO_LAUNCH_POLL_MS',
+  connectTimeoutMs: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS',
+  identifyTimeoutMs: 'launches.STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS',
+  identifyPollMs: 'launches.STUDIO_LAUNCH_IDENTIFY_POLL_MS',
   relaunchCooldownMs: 'studio.launch.relaunchCooldownMs',
-  signInCheckAfterMs: 'signIn.afterLaunchCheckMs',
-  signInCheckEveryMs: 'signIn.afterLaunchCheckEveryMs',
+  signInCheckAfterMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS',
+  signInCheckEveryMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS',
   launchGapMs: 'studio.launch.gapMs',
 };
 
 // "playtest" (lib/playtest-queue.js DEFAULT_PLAYTEST_CONFIG)
 /** @type {Table} */
 const PLAYTEST = {
-  waitMs: 'playtests.queue.waitMs',
-  maxWaitMs: 'playtests.queue.maxWaitMs',
-  pollMs: 'playtests.queue.pollMs',
-  waitingTtlMs: 'playtests.queue.waitingTtlMs',
-  grantTtlMs: 'playtests.queue.grantTtlMs',
+  waitMs: 'playtests.PLAYTESTS_QUEUE_WAIT_MS',
+  maxWaitMs: 'playtests.PLAYTESTS_QUEUE_MAX_WAIT_MS',
+  pollMs: 'playtests.PLAYTESTS_QUEUE_POLL_MS',
+  waitingTtlMs: 'playtests.PLAYTESTS_QUEUE_WAITING_TTL_MS',
+  grantTtlMs: 'playtests.PLAYTESTS_QUEUE_GRANT_TTL_MS',
 };
 
 // "signIn" (lib/studio-signin.js DEFAULT_SIGNIN_CONFIG; enabled at server.js:2941)
 /** @type {Table} */
 const SIGN_IN = {
   enabled: { rules: 'signIn.enabled', convert: on },
-  checkEveryMs: 'signIn.checkEveryMs',
-  signedOutCheckEveryMs: 'signIn.signedOutCheckEveryMs',
-  reuseMs: 'signIn.reuseMs',
-  startupDelayMs: 'signIn.startupDelayMs',
+  checkEveryMs: 'signIn.SIGN_IN_CHECK_EVERY_MS',
+  signedOutCheckEveryMs: 'signIn.SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS',
+  reuseMs: 'signIn.SIGN_IN_REUSE_MS',
+  startupDelayMs: 'signIn.SIGN_IN_STARTUP_DELAY_MS',
 };
 
 // "health" (lib/target-health.js DEFAULT_HEALTH_CONFIG)
@@ -90,22 +96,22 @@ const SIGN_IN = {
 const HEALTH = {
   probeTimeoutMs: 'health.probeTimeoutMs',
   callTimeoutMs: 'health.callTimeoutMs',
-  quarantineAfter: 'health.quarantineAfter',
-  quarantineMs: 'health.quarantineRecheckMs',
-  maxQuarantineMs: 'health.quarantineRecheckMaxMs',
-  allStuckRestartCooldownMs: 'health.allStuckRestartCooldownMs',
+  quarantineAfter: 'health.HEALTH_QUARANTINE_AFTER',
+  quarantineMs: 'health.HEALTH_QUARANTINE_RECHECK_MS',
+  maxQuarantineMs: 'health.HEALTH_QUARANTINE_RECHECK_MAX_MS',
+  allStuckRestartCooldownMs: 'health.HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS',
 };
 
 // "testCopies" (lib/test-copies.js DEFAULT_TEST_COPY_CONFIG)
 /** @type {Table} */
 const TEST_COPIES = {
-  keep: 'testCopies.keepOnHub',
-  reuseSnapshotSeconds: 'testCopies.reuseSnapshotSeconds',
+  keep: 'testCopies.TEST_COPIES_KEEP_ON_HUB',
+  reuseSnapshotSeconds: 'testCopies.TEST_COPIES_REUSE_SNAPSHOT_SECONDS',
   idleCloseMinutes: 'testCopies.idleCloseMinutes',
-  strayCloseMinutes: 'testCopies.strayCloseMinutes',
-  orphanMinAgeMinutes: 'testCopies.strayMinAgeMinutes',
-  unresponsiveCloseMinutes: 'testCopies.unresponsiveCloseMinutes',
-  downloadTimeoutMs: 'testCopies.download.timeoutMs',
+  strayCloseMinutes: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES',
+  orphanMinAgeMinutes: 'testCopies.TEST_COPIES_STRAY_MIN_AGE_MINUTES',
+  unresponsiveCloseMinutes: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES',
+  downloadTimeoutMs: 'testCopies.TEST_COPIES_DOWNLOAD_TIMEOUT_MS',
   buildTimeoutMs: { dead: 'declared in lib/test-copies.js defaults but never read by v2' },
 };
 
@@ -113,23 +119,23 @@ const TEST_COPIES = {
 /** @type {Table} */
 const SCRIPTED = {
   maxCopies: 'playtests.scripted.maxCopies',
-  openGapMs: 'playtests.scripted.openGapMs',
+  openGapMs: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS',
   bootTimeoutMs: 'playtests.scripted.bootTimeoutMs',
   suiteTimeoutMs: 'playtests.scripted.suiteTimeoutMs',
-  unitTimeoutMs: 'playtests.scripted.unitTimeoutMs',
+  unitTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS',
   reportDir: 'playtests.scripted.reportDir',
 };
 
 // "rojo" (lib/rojo-projects.js DEFAULT_ROJO_CONFIG)
 /** @type {Table} */
 const ROJO = {
-  managerPort: 'rojo.managerPort',
+  managerPort: 'rojo.ROJO_MANAGER_PORT',
   portStart: 'rojo.ports.first',
-  pollMs: 'rojo.pollMs',
-  idlePollMs: 'rojo.idlePollMs',
-  startTimeoutMs: 'rojo.startTimeoutMs',
-  maxLogLines: 'rojo.maxLogLines',
-  maxLogBytes: 'rojo.maxLogBytes',
+  pollMs: 'rojo.ROJO_POLL_MS',
+  idlePollMs: 'rojo.ROJO_IDLE_POLL_MS',
+  startTimeoutMs: 'rojo.ROJO_START_TIMEOUT_MS',
+  maxLogLines: 'rojo.ROJO_MAX_LOG_LINES',
+  maxLogBytes: 'rojo.ROJO_MAX_LOG_BYTES',
 };
 
 // "updates" (lib/updates.js DEFAULT_UPDATES_CONFIG; enabled at server.js:2979)
@@ -137,19 +143,19 @@ const ROJO = {
 const UPDATES = {
   enabled: { rules: 'updates.enabled', convert: on },
   repo: 'updates.repo',
-  checkMinutes: 'updates.checkMinutes',
-  keepVersions: 'updates.keepVersions',
+  checkMinutes: 'app.UPDATES_CHECK_MINUTES',
+  keepVersions: 'app.UPDATES_KEEP_VERSIONS',
 };
 
 // "devices" in config.json (lib/devices.js DEFAULT_DEVICES_CONFIG; tailscale at server.js:2947)
 /** @type {Table} */
 const DEVICES_BLOCK = {
   port: 'devices.port',
-  heartbeatMs: 'devices.heartbeatMs',
-  requestTimeoutMs: 'devices.requestTimeoutMs',
-  restartMinMs: 'devices.localClient.restartMinMs',
-  restartMaxMs: 'devices.localClient.restartMaxMs',
-  maxLogLines: 'devices.maxLogLines',
+  heartbeatMs: 'devices.DEVICES_HEARTBEAT_MS',
+  requestTimeoutMs: 'devices.DEVICES_REQUEST_TIMEOUT_MS',
+  restartMinMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MIN_MS',
+  restartMaxMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MAX_MS',
+  maxLogLines: 'devices.DEVICES_MAX_LOG_LINES',
   allowLan: { special: true }, // devices.json's allowLan wins over it
   tailscale: { special: true }, // with transfer.tailscale: one rule, devices.tailscale.publish
 };
@@ -157,10 +163,10 @@ const DEVICES_BLOCK = {
 // "doorway" (electron/main.cjs:124-133)
 /** @type {Table} */
 const DOORWAY = {
-  enabled: { rules: 'network.doorway.enabled', convert: on },
-  gatewayPort: 'network.gatewayInternalPort',
-  relayPort: 'network.relayInternalPort',
-  holdSeconds: { rules: 'network.doorway.holdMs', convert: (s) => (typeof s === 'number' ? s * 1000 : s), note: 'v2 holdSeconds, in ms' },
+  enabled: { rules: 'network.NETWORK_DOORWAY_ENABLED', convert: on },
+  gatewayPort: 'network.NETWORK_GATEWAY_INTERNAL_PORT',
+  relayPort: 'network.NETWORK_RELAY_INTERNAL_PORT',
+  holdSeconds: { rules: 'network.NETWORK_DOORWAY_HOLD_MS', convert: (s) => (typeof s === 'number' ? s * 1000 : s), note: 'v2 holdSeconds, in ms' },
 };
 
 // "transfer" (server.js:752-757, 2947)
@@ -176,15 +182,15 @@ const TRANSFER = {
 /** @type {Table} */
 const INSERT = {
   roots: 'transfer.insert.allowedFolders',
-  maxBytes: { rules: 'transfer.insert.maxMB', convert: (b) => (typeof b === 'number' ? b / BYTES_PER_MB : b), note: 'v2 maxBytes, in MB (v2 caps it at the built-in limit)' },
+  maxBytes: { rules: 'transfer.TRANSFER_INSERT_MAX_MB', convert: (b) => (typeof b === 'number' ? b / BYTES_PER_MB : b), note: 'v2 maxBytes, in MB (v2 caps it at the built-in limit)' },
 };
 
 // "assets" (lib/assets/service.js DEFAULT_ASSET_CONFIG, review.js DEFAULT_REVIEW)
 /** @type {Table} */
 const ASSETS = {
-  approvalWaitMs: 'uploads.approval.waitMs',
+  approvalWaitMs: 'uploads.UPLOADS_APPROVAL_WAIT_MS',
   requestTtlHours: 'uploads.approval.ttlHours',
-  maxHistory: 'uploads.history.maxItems',
+  maxHistory: 'uploads.UPLOADS_HISTORY_MAX_ITEMS',
   uploadsLocked: 'uploads.locked',
   bleedImages: 'uploads.images.bleedAlpha',
   notify: { nested: { sound: 'uploads.notify.sound', bringToFront: 'uploads.notify.bringToFront' } },
@@ -199,11 +205,11 @@ const ASSETS = {
   review: {
     nested: {
       enabled: 'screening.enabled',
-      command: 'screening.command',
+      command: 'screening.SCREENING_COMMAND',
       model: 'screening.model',
       fallbackModel: 'screening.fallbackModel',
       effort: 'screening.effort',
-      timeoutMs: 'screening.timeoutMs',
+      timeoutMs: 'screening.SCREENING_TIMEOUT_MS',
     },
   },
   shadowedBackendTools: { special: true },
@@ -227,7 +233,7 @@ const TOP = {
   scriptedPlaytests: { nested: SCRIPTED },
   recording: { nested: { keepDays: 'data.recordings.keepDays' } },
   rojo: { nested: ROJO },
-  history: { nested: { limit: 'data.history.limit', maxFileBytes: 'data.history.maxFileBytes' } },
+  history: { nested: { limit: 'data.history.limit', maxFileBytes: 'data.DATA_HISTORY_MAX_FILE_BYTES' } },
   updates: { nested: UPDATES },
   devices: { nested: DEVICES_BLOCK },
   doorway: { nested: DOORWAY },
@@ -290,19 +296,22 @@ export function importV2(dir, registry) {
 
   /**
    * Carries one value onto a rule. Values the rule can't hold go to unmapped,
-   * so nothing invalid reaches `values` and nothing is dropped silently.
+   * so nothing invalid reaches `values` and nothing is dropped silently. A
+   * constant ('area.NAME') carries nothing: a v2 value equal to it is
+   * reported, any other goes to unmapped.
    * @param {string} rule @param {*} value
    * @param {{scope?: 'global'|'machine', target?: string, from: string, note?: string}} o
    */
   function put(rule, value, { scope = 'global', target, from, note }) {
-    const def = registry.rules.get(rule);
-    if (!def) return unmapped(from, value, `maps to rule ${rule}, which the catalog does not declare`);
-    if (def.fixed) {
-      // A fixed rule keeps its default: a v2 value equal to it is reported, any other is not carried.
-      if (!same(value, def.default)) return unmapped(from, value, `fixed value: ${def.title} (${rule}) is always ${JSON.stringify(def.default)} in v3; v2 value not carried`);
-      out.report.push({ rule, title: def.title, scope: 'global', value, default: def.default, changed: false, from, note: note ? `${note}; fixed value` : 'fixed value' });
+    if (isConstantRef(rule)) {
+      const c = constant(rule);
+      const fixedIn = `fixed in code (${c.file} ${c.name})`;
+      if (!same(value, c.value)) return unmapped(from, value, fixedIn);
+      out.report.push({ constant: c.ref, title: c.name, scope: 'global', value, default: c.value, changed: false, from, note: note ? `${note}; ${fixedIn}` : fixedIn });
       return;
     }
+    const def = registry.rules.get(rule);
+    if (!def) return unmapped(from, value, `maps to rule ${rule}, which the catalog does not declare`);
     if (!def.scopes.includes(scope)) return unmapped(from, value, `${def.title} (${rule}) can't be set per ${scope}`);
     const bad = checkValue(def.type, value);
     if (bad) return unmapped(from, value, `${def.title} (${rule}) ${bad}; v2 value not carried`);
@@ -342,18 +351,21 @@ export function importV2(dir, registry) {
   walk(cfg, TOP, '');
 
   // Values whose v2 default follows another setting: carry the derived value
-  // whenever the setting it follows was changed, so v3's fixed default can't differ.
+  // whenever the setting it follows was changed, so v3's default can't differ
+  // (or, for a constant, so the import says it now differs).
   const derive = (/** @type {string} */ rule, /** @type {string} */ base, /** @type {number} */ value, /** @type {string} */ note) =>
     put(rule, value, { from: base, note });
-  const offset = (/** @type {string} */ a, /** @type {string} */ b) => registry.def(a).default - registry.def(b).default;
+  /** A rule's default, or a constant's value. @param {string} ref @returns {*} */
+  const defaultOf = (ref) => (isConstantRef(ref) ? constant(ref).value : registry.def(ref).default);
+  const offset = (/** @type {string} */ a, /** @type {string} */ b) => defaultOf(a) - defaultOf(b);
   if (typeof cfg.port === 'number' && cfg.transfer?.port == null) {
     derive('transfer.relay.port', 'port', cfg.port + offset('transfer.relay.port', 'network.port'), 'v2 default relay port: the gateway port + 3');
   }
   if (typeof cfg.health?.probeTimeoutMs === 'number') {
-    derive('health.places.firstListWaitMs', 'health.probeTimeoutMs', cfg.health.probeTimeoutMs + offset('health.places.firstListWaitMs', 'health.probeTimeoutMs'), 'v2 waits probeTimeoutMs + 1 s for the first place list');
+    derive('health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'health.probeTimeoutMs', cfg.health.probeTimeoutMs + offset('health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'health.probeTimeoutMs'), 'v2 waits probeTimeoutMs + 1 s for the first place list');
   }
   if (typeof cfg.rojo?.pollMs === 'number' && cfg.rojo.idlePollMs == null) {
-    derive('rojo.idlePollMs', 'rojo.pollMs', cfg.rojo.pollMs * (registry.def('rojo.idlePollMs').default / registry.def('rojo.pollMs').default), 'v2 default idle poll: 5 x pollMs');
+    derive('rojo.ROJO_IDLE_POLL_MS', 'rojo.pollMs', cfg.rojo.pollMs * (defaultOf('rojo.ROJO_IDLE_POLL_MS') / defaultOf('rojo.ROJO_POLL_MS')), 'v2 default idle poll: 5 x pollMs');
   }
 
   // v2 settings merged into one v3 rule. Carried when nothing is lost; a
@@ -402,7 +414,7 @@ export function importV2(dir, registry) {
       transport: { kind: isSsh(b.command) ? 'ssh' : 'local', command: String(b.command || ''), args: Array.isArray(b.args) ? b.args.map(String) : [], env },
     });
     const m = { scope: /** @type {const} */ ('machine'), target: id };
-    if (!new RegExp(registry.def('machines.namePattern').default).test(id)) {
+    if (!new RegExp(MACHINES_NAME_PATTERN).test(id)) {
       unmapped(from('name'), id, 'machine name breaks the allowed-name pattern; v3 will refuse it until renamed');
     }
     if (b.label) put('machines.label', String(b.label), { ...m, from: from('label') });

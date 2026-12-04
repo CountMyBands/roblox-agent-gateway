@@ -11,6 +11,7 @@ import { Activity } from './activity.js';
 import { Backend } from '../machines/backend.js';
 import { Router } from './router.js';
 import { startServer } from './server.js';
+import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 
 /**
  * @typedef {import('../machines/backend.js').Machine} Machine
@@ -48,7 +49,7 @@ export async function createGateway({ machines, dataDir, port, registry }) {
   const activity = new Activity(rules);
   const cacheDir = path.join(dataDir, 'cache');
 
-  const pattern = new RegExp(rules.get('machines.namePattern'));
+  const pattern = new RegExp(MACHINES_NAME_PATTERN);
   const seen = new Set();
   /** @type {Backend[]} */
   const backends = [];
@@ -56,7 +57,7 @@ export async function createGateway({ machines, dataDir, port, registry }) {
     if (seen.has(m.id)) throw new Error(`machine '${m.id}' is listed twice`);
     seen.add(m.id);
     if (!pattern.test(m.id)) {
-      activity.decide({ rule: 'machines.namePattern', action: 'skip', summary: `Left out machine '${m.id}': its name breaks the allowed-name pattern`, detail: { machine: m.id } });
+      activity.decide({ constant: 'machines.MACHINES_NAME_PATTERN', action: 'skip', summary: `Left out machine '${m.id}': its name breaks the allowed-name pattern`, detail: { machine: m.id } });
       continue;
     }
     backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION }));

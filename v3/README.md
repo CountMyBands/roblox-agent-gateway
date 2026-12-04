@@ -6,15 +6,19 @@ This is the ground-up rebuild of the Roblox Agent Gateway. The plan is in [`../d
 
 ## Rules
 
-Every behaviour is a declared rule, with a default (today's v2 behaviour), a one-line reason, a type and scopes (global, per machine, per place). See `src/rules/`:
+Every setting a person can change is a declared rule, with a default (today's v2 behaviour), a one-line reason, a type and scopes (global, per machine, per place). See `src/rules/`:
 
 - `define.js`: `defineRule` and the rule types.
 - `registry.js`: layered values (default → preset → user → machine → place), with where each value came from.
 - `store.js`: `rules.json` (versioned, migrated with a backup) and `rules-history.jsonl` (every change, revertible).
-- `decision.js`: every automatic action names its rule; refusals are `RuleRefusal`s.
-- `catalog/`: every rule, one file per group (conventions in `catalog/README.md`). Rules marked `fixed: true` are constants nobody tunes: listed read-only, never settable.
+- `decision.js`: every automatic action names its rule, or the constant behind it when no setting governs it; refusals are `RuleRefusal`s.
+- `catalog/`: every rule, one file per group (conventions in `catalog/README.md`). 116 today, all editable.
 
-`npm run check:rules` fails if code outside `src/rules/` holds a behaviour number of its own.
+## Constants
+
+Values nobody changes (poll intervals, backoffs, caches, platform facts such as paths and log patterns, Roblox limits, the fixed wording agents are told) are not rules and the app does not show them: "If you can't change the settings, we shouldn't show them" (the user, 2026-12-04). They live in `src/constants/<area>.js`, one file per rule group, as `export const UPPER_SNAKE` values. Each has a comment saying what it is, why it has this value and where it lived in v2. 511 values today (545 exports with the 33 agent texts that go with them and the instruction-sentence map); conventions in `src/constants/README.md`.
+
+`npm run check:rules` fails if code outside `src/rules/` and `src/constants/` holds a behaviour number of its own, or if a constant has no `/** */` comment.
 
 ## Run
 

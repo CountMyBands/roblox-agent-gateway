@@ -1,0 +1,747 @@
+// @ts-check
+// Fixed values for uploads: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/uploads.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ------------------------------------------------------------ the gate
+
+/**
+ * Launch flag that forces the lock.
+ *
+ * Why: A hard stop for tests and demos that the dashboard and the API cannot undo (also STUDIO_GATEWAY_LOCK_UPLOADS=1).
+ * v2: lib/assets/service.js:139-140,149
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Agents are told: UPLOADS_LOCKED_BY_LAUNCH_FLAG_TEXT.
+ * Was the fixed rule uploads.lockedByLaunchFlag.
+ */
+export const UPLOADS_LOCKED_BY_LAUNCH_FLAG = '--lock-uploads';
+
+/**
+ * What agents are told when UPLOADS_LOCKED_BY_LAUNCH_FLAG acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule uploads.lockedByLaunchFlag.
+ */
+export const UPLOADS_LOCKED_BY_LAUNCH_FLAG_TEXT = 'UPLOADS ARE LOCKED by the {flag} launch flag, so nothing was sent to Roblox. Restart the gateway without the flag.';
+
+/**
+ * How long an upload call waits for a decision (ms).
+ *
+ * Why: Kept under typical MCP client timeouts (about 120 s); after it the agent gets STILL PENDING and polls.
+ * v2: lib/assets/service.js:37,1546 (assets.approvalWaitMs)
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges, asset_request_status
+ * Was the fixed rule uploads.approval.waitMs.
+ */
+export const UPLOADS_APPROVAL_WAIT_MS = 110_000;
+
+/**
+ * How often expired requests are checked (ms).
+ *
+ * Why: Expiry is noticed within this long of the deadline.
+ * v2: lib/assets/requests.js:30
+ * Was the fixed rule uploads.approval.sweepMs.
+ */
+export const UPLOADS_APPROVAL_SWEEP_MS = 60_000;
+
+/**
+ * Answer at once when no human is needed.
+ *
+ * Why: An agent whose request is auto-approved gets its asset ids from the same call instead of polling.
+ * v2: lib/assets/service.js:1449-1452
+ * Was the fixed rule uploads.approval.answerInline.
+ */
+export const UPLOADS_APPROVAL_ANSWER_INLINE = true;
+
+/**
+ * Only declared fields can change at approval.
+ *
+ * Why: Approving cannot be used to slip in changes the card never showed.
+ * v2: lib/assets/requests.js:170-174
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.approval.editableFieldsOnly.
+ */
+export const UPLOADS_APPROVAL_EDITABLE_FIELDS_ONLY = true;
+
+/**
+ * Blocked requests cannot be approved.
+ *
+ * Why: A request that breaks a limit Roblox enforces would only burn the upload attempt.
+ * v2: lib/assets/requests.js:163-168
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.blocked.neverApprove.
+ */
+export const UPLOADS_BLOCKED_NEVER_APPROVE = true;
+
+/**
+ * Uploads cut off by a restart count as failed.
+ *
+ * Why: An upload that may already have reached Roblox is never run a second time.
+ * v2: lib/assets/requests.js:42-49
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Agents are told: UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT.
+ * Was the fixed rule uploads.restart.failInFlight.
+ */
+export const UPLOADS_RESTART_FAIL_IN_FLIGHT = true;
+
+/**
+ * What agents are told when UPLOADS_RESTART_FAIL_IN_FLIGHT acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule uploads.restart.failInFlight.
+ */
+export const UPLOADS_RESTART_FAIL_IN_FLIGHT_TEXT = 'The gateway restarted while this was uploading - check Roblox before retrying.';
+
+/**
+ * Upload exactly the bytes that were reviewed.
+ *
+ * Why: Files are snapshotted and hash-checked, so a file changed after review cannot be uploaded in its place.
+ * v2: lib/assets/snapshots.js:12-41
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.snapshots.verifyHash.
+ */
+export const UPLOADS_SNAPSHOTS_VERIFY_HASH = true;
+
+/**
+ * Keep reviewed file snapshots for (days). null = none / off.
+ *
+ * Why: Snapshots back the approval history and previews; v2 never deletes them (null = forever).
+ * v2: lib/assets/snapshots.js (no cleanup)
+ * Was the fixed rule uploads.snapshots.keepDays.
+ */
+export const UPLOADS_SNAPSHOTS_KEEP_DAYS = null;
+
+/**
+ * Requests kept in history.
+ *
+ * Why: Keeps the request file small; older decided requests drop off.
+ * v2: lib/assets/service.js:39; lib/assets/requests.js:55 (assets.maxHistory)
+ * Was the fixed rule uploads.history.maxItems.
+ */
+export const UPLOADS_HISTORY_MAX_ITEMS = 200;
+
+/**
+ * History rows sent to the dashboard.
+ *
+ * Why: Bounds the size of each dashboard poll.
+ * v2: lib/assets/service.js:1489
+ * Applies to: Approvals
+ * Was the fixed rule uploads.history.dashboardRows.
+ */
+export const UPLOADS_HISTORY_DASHBOARD_ROWS = 80;
+
+// ------------------------------------------------- automatic decisions
+
+/**
+ * Auto-approve only when every file was screened.
+ *
+ * Why: The screening can only vouch for what it saw: one unscreened file sends the request to a human.
+ * v2: lib/assets/service.js:1308; lib/assets/review.js:232-242
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.autoDecide.requireFullCoverage.
+ */
+export const UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE = true;
+
+// ------------------------------------------------------------- cancel
+
+/**
+ * Who may cancel a pending request.
+ *
+ * Why: MCP calls are stateless and record no caller, so any agent may withdraw a pending request (each cancel is logged with its reason).
+ * v2: lib/assets/service.js:1394-1398; lib/assets/requests.js:220-227
+ * Applies to: cancel_asset_request
+ * Was the fixed rule uploads.cancel.who.
+ */
+export const UPLOADS_CANCEL_WHO = 'anyAgent';
+
+/**
+ * Cancel only before approval.
+ *
+ * Why: Once approved or uploading, part of it may already be on Roblox.
+ * v2: lib/assets/requests.js:227,258-270
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: cancel_asset_request
+ * Was the fixed rule uploads.cancel.pendingOnly.
+ */
+export const UPLOADS_CANCEL_PENDING_ONLY = true;
+
+/**
+ * A cancel needs a reason.
+ *
+ * Why: The user reads the reason in History.
+ * v2: lib/assets/service.js:1401-1402
+ * Applies to: cancel_asset_request
+ * Agents are told: UPLOADS_CANCEL_REQUIRE_REASON_TEXT.
+ * Was the fixed rule uploads.cancel.requireReason.
+ */
+export const UPLOADS_CANCEL_REQUIRE_REASON = true;
+
+/**
+ * What agents are told when UPLOADS_CANCEL_REQUIRE_REASON acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule uploads.cancel.requireReason.
+ */
+export const UPLOADS_CANCEL_REQUIRE_REASON_TEXT = 'cancel_asset_request needs a reason; the user reads it in History.';
+
+// ---------------------------------------------- batches and requests
+
+/**
+ * Entries per request.
+ *
+ * Why: One approval card has to stay reviewable.
+ * v2: lib/assets/service.js:46,367
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges
+ * Was the fixed rule uploads.batch.maxItems.
+ */
+export const UPLOADS_BATCH_MAX_ITEMS = 50;
+
+/**
+ * Refuse the same file twice in a batch.
+ *
+ * Why: Uploads are permanent, so a doubled entry would create two assets.
+ * v2: lib/assets/service.js:405-407
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.batch.refuseDuplicateFiles.
+ */
+export const UPLOADS_BATCH_REFUSE_DUPLICATE_FILES = true;
+
+/**
+ * Refuse two entries with the same name.
+ *
+ * Why: Roblox rejects duplicate pass, product and badge names, so the batch is refused before it reaches the queue.
+ * v2: lib/assets/service.js:551,645,833
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.batch.refuseDuplicateNames.
+ */
+export const UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES = true;
+
+/**
+ * One over-limit file blocks the whole request.
+ *
+ * Why: A card is one decision; the agent fixes or drops the file and sends a new request.
+ * v2: lib/assets/service.js:432-434
+ * Was the fixed rule uploads.batch.oneBlockerBlocksAll.
+ */
+export const UPLOADS_BATCH_ONE_BLOCKER_BLOCKS_ALL = true;
+
+/**
+ * Name assets after their file.
+ *
+ * Why: 'rusty_shovel.png' becomes 'Rusty Shovel' when the agent gives no name.
+ * v2: lib/assets/service.js:93-98
+ * Was the fixed rule uploads.naming.fromFile.
+ */
+export const UPLOADS_NAMING_FROM_FILE = true;
+
+/**
+ * Uploaded-file fingerprints kept. null = none / off.
+ *
+ * Why: The duplicate warning needs the history of uploaded files; v2 never prunes it (null = no limit).
+ * v2: lib/assets/requests.js:281-299
+ * Was the fixed rule uploads.ledger.maxEntries.
+ */
+export const UPLOADS_LEDGER_MAX_ENTRIES = null;
+
+/**
+ * Refuse uploads from an unpublished place.
+ *
+ * Why: The owner (user or group) comes from the published place; without it the asset would land somewhere unknown.
+ * v2: server.js:556-567; lib/assets/service.js:232-237
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges
+ * Was the fixed rule uploads.place.requirePublished.
+ */
+export const UPLOADS_PLACE_REQUIRE_PUBLISHED = true;
+
+/**
+ * Check keys only when approving.
+ *
+ * Why: A request without working keys is still worth seeing and screening; the problem shows as a banner.
+ * v2: lib/assets/service.js:209-221
+ * Was the fixed rule uploads.credentials.checkAtApproval.
+ */
+export const UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL = true;
+
+// --------------------------------------------------------------- images
+
+/**
+ * Image file types.
+ *
+ * Why: The image formats Open Cloud accepts.
+ * v2: lib/assets/media.js:12
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.image.extensions.
+ */
+export const UPLOADS_LIMITS_IMAGE_EXTENSIONS = Object.freeze(['.png', '.jpg', '.jpeg', '.bmp', '.tga']);
+
+/**
+ * Largest image side (px).
+ *
+ * Why: Roblox refuses larger images, so the request is blocked before it is approved.
+ * v2: lib/assets/media.js:12,387-389
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.image.maxPixels.
+ */
+export const UPLOADS_LIMITS_IMAGE_MAX_PIXELS = 8000;
+
+/**
+ * Largest file (MB).
+ *
+ * Why: Roblox's documented upload size for every asset type.
+ * v2: lib/assets/media.js:12-16,375-381
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.maxMB.
+ */
+export const UPLOADS_LIMITS_MAX_MB = 20;
+
+/**
+ * A file over the size limit.
+ *
+ * Why: Only a warning: larger files have gone through in practice (a 20.87 MB audio did).
+ * v2: lib/assets/media.js:375-381
+ * Was the fixed rule uploads.limits.overSize.
+ */
+export const UPLOADS_LIMITS_OVER_SIZE = 'warn';
+
+/**
+ * A file whose header can't be read.
+ *
+ * Why: Let Roblox be the judge rather than refuse a file the probe did not understand.
+ * v2: lib/assets/media.js:365-367
+ * Was the fixed rule uploads.limits.unreadableHeader.
+ */
+export const UPLOADS_LIMITS_UNREADABLE_HEADER = 'warn';
+
+/**
+ * Audio file types.
+ *
+ * Why: The audio formats Open Cloud accepts.
+ * v2: lib/assets/media.js:13
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.audio.extensions.
+ */
+export const UPLOADS_LIMITS_AUDIO_EXTENSIONS = Object.freeze(['.mp3', '.ogg', '.wav', '.flac']);
+
+/**
+ * Longest audio (s).
+ *
+ * Why: Roblox refuses audio longer than 7 minutes.
+ * v2: lib/assets/media.js:13,390-392
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.audio.maxSeconds.
+ */
+export const UPLOADS_LIMITS_AUDIO_MAX_SECONDS = 420;
+
+/**
+ * Video file types.
+ *
+ * Why: The video formats Open Cloud accepts.
+ * v2: lib/assets/media.js:14
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.video.extensions.
+ */
+export const UPLOADS_LIMITS_VIDEO_EXTENSIONS = Object.freeze(['.mp4', '.mov']);
+
+/**
+ * Longest video (s).
+ *
+ * Why: Roblox refuses video longer than 5 minutes.
+ * v2: lib/assets/media.js:14,393-395
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.video.maxSeconds.
+ */
+export const UPLOADS_LIMITS_VIDEO_MAX_SECONDS = 300;
+
+/**
+ * Widest video (px).
+ *
+ * Why: Roblox refuses video wider than 4096 px.
+ * v2: lib/assets/media.js:14,393-395
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.video.maxWidth.
+ */
+export const UPLOADS_LIMITS_VIDEO_MAX_WIDTH = 4096;
+
+/**
+ * Tallest video (px).
+ *
+ * Why: Roblox refuses video taller than 2160 px.
+ * v2: lib/assets/media.js:14,393-395
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.video.maxHeight.
+ */
+export const UPLOADS_LIMITS_VIDEO_MAX_HEIGHT = 2160;
+
+/**
+ * Model file types.
+ *
+ * Why: The model formats Open Cloud accepts.
+ * v2: lib/assets/media.js:15
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.model.extensions.
+ */
+export const UPLOADS_LIMITS_MODEL_EXTENSIONS = Object.freeze(['.fbx', '.gltf', '.glb', '.rbxm', '.rbxmx']);
+
+/**
+ * Mesh file types.
+ *
+ * Why: Mesh files go up as Models (the Mesh type only takes re-uploads) and are then inserted.
+ * v2: lib/assets/service.js:112-118
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.mesh.extensions.
+ */
+export const UPLOADS_LIMITS_MESH_EXTENSIONS = Object.freeze(['.fbx', '.gltf', '.glb']);
+
+/**
+ * Animation file types.
+ *
+ * Why: Only these formats round-trip an animation correctly.
+ * v2: lib/assets/media.js:16
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.limits.animation.extensions.
+ */
+export const UPLOADS_LIMITS_ANIMATION_EXTENSIONS = Object.freeze(['.rbxm', '.rbxmx']);
+
+/**
+ * Check the insert parent before uploading.
+ *
+ * Why: Uploads are permanent, so a bad parent is refused before anything goes to Roblox.
+ * v2: lib/assets/service.js:385-395
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_meshes
+ * Was the fixed rule uploads.meshes.checkParentFirst.
+ */
+export const UPLOADS_MESHES_CHECK_PARENT_FIRST = true;
+
+/**
+ * Tries to insert a new asset.
+ *
+ * Why: A just-uploaded asset takes a while before LoadAsset can fetch it.
+ * v2: server.js:934-940
+ * Was the fixed rule uploads.insert.retryAttempts.
+ */
+export const UPLOADS_INSERT_RETRY_ATTEMPTS = 6;
+
+/**
+ * Wait between insert tries (ms).
+ *
+ * Why: Gives Roblox time to make the new asset loadable.
+ * v2: server.js:934-940
+ * Was the fixed rule uploads.insert.retryDelayMs.
+ */
+export const UPLOADS_INSERT_RETRY_DELAY_MS = 5000;
+
+// -------------------------------------------- passes, products, badges
+
+/**
+ * New passes and products go on sale at once.
+ *
+ * Why: Matches how a creator expects a new pass or product to behave.
+ * v2: lib/assets/roblox.js:129,148
+ * Applies to: upload_game_passes, upload_products
+ * Was the fixed rule uploads.monetization.createOnSale.
+ */
+export const UPLOADS_MONETIZATION_CREATE_ON_SALE = true;
+
+/**
+ * Roblox's share of a sale.
+ *
+ * Why: Used to show the net Robux on edit cards.
+ * v2: lib/assets/roblox.js:26; lib/assets/service.js:890
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.monetization.marketplaceCut.
+ */
+export const UPLOADS_MONETIZATION_MARKETPLACE_CUT = 0.3;
+
+/**
+ * Existing items read for duplicate names.
+ *
+ * Why: One page of existing passes or products is read to warn about name clashes (no paging in v2).
+ * v2: lib/assets/roblox.js:191,195; lib/assets/service.js:560-569
+ * Was the fixed rule uploads.monetization.existingNameLookup.
+ */
+export const UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP = 100;
+
+/**
+ * Paid badges need the agent to name who pays.
+ *
+ * Why: Badges past the free daily quota cost real Robux, so the request is blocked unless paid=user or paid=group is set.
+ * v2: lib/assets/service.js:651-693,713,1123
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_badges
+ * Agents are told: UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT.
+ * Was the fixed rule uploads.badges.paidNeedsExplicitSource.
+ */
+export const UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE = true;
+
+/**
+ * What agents are told when UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule uploads.badges.paidNeedsExplicitSource.
+ */
+export const UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT = 'Funds that pay the fee for badges past the free quota. Spends real Robux: ask the user first.';
+
+/**
+ * New badges are active.
+ *
+ * Why: Players can earn a badge as soon as it exists.
+ * v2: lib/assets/roblox.js:212
+ * Applies to: upload_badges
+ * Was the fixed rule uploads.badges.createActive.
+ */
+export const UPLOADS_BADGES_CREATE_ACTIVE = true;
+
+/**
+ * A badge without a description uses its name.
+ *
+ * Why: Roblox needs a description.
+ * v2: lib/assets/service.js:648
+ * Applies to: upload_badges
+ * Was the fixed rule uploads.badges.descriptionFromName.
+ */
+export const UPLOADS_BADGES_DESCRIPTION_FROM_NAME = true;
+
+/**
+ * Don't create a badge whose icon was flagged.
+ *
+ * Why: Badges can never be deleted, and one with the default icon is not what was asked for.
+ * v2: lib/assets/service.js:706-708
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_badges
+ * Was the fixed rule uploads.badges.skipFlaggedIcon.
+ */
+export const UPLOADS_BADGES_SKIP_FLAGGED_ICON = true;
+
+/**
+ * Badge icons are set with the account cookie.
+ *
+ * Why: Open Cloud has no badge-icon API, so the icon goes through publish.roblox.com with the .ROBLOSECURITY cookie.
+ * v2: lib/assets/service.js:654; lib/assets/roblox.js:246-293
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: upload_badges
+ * Was the fixed rule uploads.badges.iconNeedsCookie.
+ */
+export const UPLOADS_BADGES_ICON_NEEDS_COOKIE = true;
+
+// ---------------------------------------------------------- animations
+
+/**
+ * Description on uploaded animations.
+ *
+ * Why: Every animation asset needs a description when the agent gives none.
+ * v2: server.js:989,2679
+ * Applies to: upload_animations
+ * Was the fixed rule uploads.animations.defaultDescription.
+ */
+export const UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION = 'Uploaded via Roblox Agent Gateway';
+
+// ---------------------------------------------------------- attribution
+
+/**
+ * Attribution line.
+ *
+ * Why: The line appended to every uploaded description.
+ * v2: lib/assets/attribution.js:9,27
+ * Was the fixed rule uploads.attribution.template.
+ */
+export const UPLOADS_ATTRIBUTION_TEMPLATE = 'Uploaded in an automation by {model}';
+
+// ------------------------------------------------------ Roblox API client
+
+/**
+ * Roblox API call timeout (ms).
+ *
+ * Why: Bounds every Roblox call that has no timeout of its own.
+ * v2: lib/assets/roblox.js:57
+ * Was the fixed rule uploads.roblox.callTimeoutMs.
+ */
+export const UPLOADS_ROBLOX_CALL_TIMEOUT_MS = 60_000;
+
+/**
+ * Upload send timeout (ms).
+ *
+ * Why: Large files take a while to send.
+ * v2: lib/assets/roblox.js:116
+ * Was the fixed rule uploads.roblox.uploadTimeoutMs.
+ */
+export const UPLOADS_ROBLOX_UPLOAD_TIMEOUT_MS = 300_000;
+
+/**
+ * How often a processing upload is checked (ms).
+ *
+ * Why: Roblox processes uploads asynchronously; the asset id arrives when it is done.
+ * v2: lib/assets/roblox.js:78-95
+ * Was the fixed rule uploads.roblox.pollMs.
+ */
+export const UPLOADS_ROBLOX_POLL_MS = 2000;
+
+/**
+ * Give up waiting for an asset id after (ms).
+ *
+ * Why: An upload still processing after this is reported as failed with its operation id.
+ * v2: lib/assets/roblox.js:78-95
+ * Was the fixed rule uploads.roblox.pollTimeoutMs.
+ */
+export const UPLOADS_ROBLOX_POLL_TIMEOUT_MS = 300_000;
+
+/**
+ * Card lookup timeout (ms).
+ *
+ * Why: Game names, icons and quotas on a card; a failed lookup never stops the card from showing.
+ * v2: lib/assets/roblox.js:179,191,195,202,232,298-347
+ * Was the fixed rule uploads.roblox.lookupTimeoutMs.
+ */
+export const UPLOADS_ROBLOX_LOOKUP_TIMEOUT_MS = 15_000;
+
+/**
+ * Badge icon upload timeout (ms).
+ *
+ * Why: The cookie-authenticated icon call is slow.
+ * v2: lib/assets/roblox.js:279
+ * Was the fixed rule uploads.roblox.badgeIconTimeoutMs.
+ */
+export const UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS = 120_000;
+
+/**
+ * Retries of a failed upload.
+ *
+ * Why: A failed upload may still have created the asset, so it is never retried automatically.
+ * v2: lib/assets/roblox.js:57-71
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule uploads.roblox.uploadRetries.
+ */
+export const UPLOADS_ROBLOX_UPLOAD_RETRIES = 0;
+
+/**
+ * Retries after a rotated CSRF token.
+ *
+ * Why: Roblox rotates the token on cookie calls; one retry with the new one is enough.
+ * v2: lib/assets/roblox.js:282-286
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.roblox.csrfRetries.
+ */
+export const UPLOADS_ROBLOX_CSRF_RETRIES = 1;
+
+// -------------------------------------------------- what agents are told
+
+/**
+ * Approval contract in every upload tool.
+ *
+ * Why: Stops agents from sending a second request while the first still waits.
+ * v2: lib/assets/service.js:951
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges
+ * Was the fixed rule uploads.text.approvalContract.
+ */
+export const UPLOADS_TEXT_APPROVAL_CONTRACT = 'Opens ONE approval request (max {maxBatch} entries) and blocks until decided; on STILL PENDING poll asset_request_status, never resend. To withdraw it while pending, call cancel_asset_request.';
+
+/**
+ * Still-pending answer.
+ *
+ * Why: Tells the agent to keep waiting on the same request.
+ * v2: lib/assets/service.js:1289
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges, asset_request_status
+ * Was the fixed rule uploads.text.stillPending.
+ */
+export const UPLOADS_TEXT_STILL_PENDING = 'STILL PENDING: nothing has been sent to Roblox. Call asset_request_status with request_id {id} to keep waiting (it long-polls). Do NOT create a second request or use another upload path. If you no longer want it, withdraw it with cancel_asset_request.';
+
+/**
+ * Flagged images in an image upload.
+ *
+ * Why: A completed request that skipped some images is easy to misread as complete.
+ * v2: lib/assets/service.js:955
+ * Applies to: upload_images
+ * Was the fixed rule uploads.text.partialScreening.
+ */
+export const UPLOADS_TEXT_PARTIAL_SCREENING = "Images the screening flags are left out (error 'screening: <reason>'; edit each one to fix that reason and upload it again yourself in a new request, never unchanged) and the rest upload, so read each item's ok/error.";
+
+/**
+ * Flagged icons in a pass, product or badge batch.
+ *
+ * Why: Entries skipped for their icon must be noticed and resent fixed.
+ * v2: lib/assets/service.js:956
+ * Applies to: upload_game_passes, upload_products, update_game_passes, update_products, upload_badges
+ * Was the fixed rule uploads.text.partialIcons.
+ */
+export const UPLOADS_TEXT_PARTIAL_ICONS = "Entries whose icon the screening flags are skipped (error 'screening: <reason>'; fix each icon and resend those entries yourself in a new request, never unchanged) and the rest go through, so read each item's ok/error.";
+
+/**
+ * Partly uploaded result.
+ *
+ * Why: Names how many were left out and what to do about them.
+ * v2: lib/assets/service.js:1226
+ * Was the fixed rule uploads.text.partlyUploaded.
+ */
+export const UPLOADS_TEXT_PARTLY_UPLOADED = "PARTLY UPLOADED: {screened} left out because the screening flagged them (items[].error starts 'screening:'). Edit each one to fix its reason and upload it again yourself in a new request - never unchanged, and without asking the user first.";
+
+/**
+ * Unflagged items in a declined batch.
+ *
+ * Why: Items declined only along with the rest should be resent unchanged.
+ * v2: lib/assets/service.js:1253
+ * Was the fixed rule uploads.text.unflaggedInDeclined.
+ */
+export const UPLOADS_TEXT_UNFLAGGED_IN_DECLINED = 'The {count} with flagged: false were not objected to themselves; include them as they are.';
+
+/**
+ * Failed upload answer.
+ *
+ * Why: A failed upload may still have created assets; blind retries make duplicates.
+ * v2: lib/assets/service.js:1263
+ * Was the fixed rule uploads.text.failedAfterApproval.
+ */
+export const UPLOADS_TEXT_FAILED_AFTER_APPROVAL = 'Approved, but the upload failed. Part of it may have gone through - check Roblox before retrying.';
+
+/**
+ * Badge cost guidance.
+ *
+ * Why: Steers agents away from permanent badges and unplanned Robux spending.
+ * v2: lib/assets/service.js:1105
+ * Applies to: upload_badges
+ * Was the fixed rule uploads.text.badgeQuota.
+ */
+export const UPLOADS_TEXT_BADGE_QUOTA = 'Badges can never be deleted, so prefer recycling retired ones with update_badges. 5 per universe per UTC day are free; past that the request is blocked unless paid is set. Icons need a .ROBLOSECURITY cookie on the active account.';
+
+/**
+ * Where to fix missing keys.
+ *
+ * Why: Points the user at the screen that fixes the credential problem.
+ * v2: lib/assets/service.js:213
+ * Was the fixed rule uploads.text.credentialFix.
+ */
+export const UPLOADS_TEXT_CREDENTIAL_FIX = 'Cannot upload: {problems}. Fix it on the Settings > Accounts tab and approve again.';
+
+/**
+ * Card note: images.
+ *
+ * Why: Tells the approver the upload cannot be undone.
+ * v2: lib/assets/service.js:101
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.text.cardNote.image.
+ */
+export const UPLOADS_TEXT_CARD_NOTE_IMAGE = 'Images are permanent - Open Cloud cannot update or replace one after upload.';
+
+/**
+ * Card note: audio quota.
+ *
+ * Why: Roblox's monthly audio quota, shown so the approver knows what an upload uses up.
+ * v2: lib/assets/service.js:102
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.text.cardNote.audio.
+ */
+export const UPLOADS_TEXT_CARD_NOTE_AUDIO = "Audio cannot be updated after upload, counts against the account's monthly audio quota (100/month ID-verified, 10/month otherwise), and moderation can lag a few minutes behind the id.";
+
+/**
+ * Card note: video quota.
+ *
+ * Why: Roblox's daily video cap.
+ * v2: lib/assets/service.js:103
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.text.cardNote.video.
+ */
+export const UPLOADS_TEXT_CARD_NOTE_VIDEO = 'Video cannot be updated after upload and is capped at 20 uploads per day for ID-verified 13+ accounts.';
+
+/**
+ * Card note: animations.
+ *
+ * Why: Animation assets are permanent and format-sensitive.
+ * v2: lib/assets/service.js:105
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule uploads.text.cardNote.animation.
+ */
+export const UPLOADS_TEXT_CARD_NOTE_ANIMATION = 'Animations must have been authored in Studio; only .rbxm/.rbxmx round-trip correctly. Animation assets cannot be deleted afterwards, only archived.';

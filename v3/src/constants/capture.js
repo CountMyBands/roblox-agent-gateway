@@ -1,0 +1,328 @@
+// @ts-check
+// Fixed values for capture: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/capture.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ---------------------------------------------------------------- recordings
+
+/**
+ * Copy recordings to the hub.
+ *
+ * Why: When a recording stops, its files are copied from the Studio's machine to the hub and the answer gives hub paths.
+ * v2: lib/video-capture.js:70-100
+ * Learned from: 4d204a8
+ * Applies to: video_capture
+ * Was the fixed rule recordings.copyToHub.
+ */
+export const RECORDINGS_COPY_TO_HUB = true;
+
+/**
+ * Studio's capture folder on Windows.
+ *
+ * Why: Where Studio writes screenshots and video captures on Windows.
+ * v2: lib/place-hosts.js:43
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: video_capture
+ * Was the fixed rule recordings.captureFolder.windows.
+ */
+export const RECORDINGS_CAPTURE_FOLDER_WINDOWS = '%LOCALAPPDATA%\\Roblox\\tmp-capture-storage';
+
+/**
+ * Studio's capture folder on Macs.
+ *
+ * Why: Where Studio writes screenshots and video captures on a Mac.
+ * v2: lib/place-hosts.js:44
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: video_capture
+ * Was the fixed rule recordings.captureFolder.mac.
+ */
+export const RECORDINGS_CAPTURE_FOLDER_MAC = '~/Library/Roblox/tmp-capture-storage';
+
+/**
+ * Only read files from Studio's capture folder.
+ *
+ * Why: Only plain file names below tmp-capture-storage are copied, so a crafted path cannot read other files.
+ * v2: lib/place-hosts.js:47,309-315; lib/video-capture.js:27-28
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: video_capture
+ * Was the fixed rule recordings.onlyFromCaptureFolder.
+ */
+export const RECORDINGS_ONLY_FROM_CAPTURE_FOLDER = true;
+
+// ---------------------------------------------------------------- screenshots
+
+/**
+ * Screenshots only through the companion app.
+ *
+ * Why: macOS grants screen recording to one app; capturing over SSH would need sshd to hold that permission.
+ * v2: lib/machine-control.js:1-6,21,46-51
+ * Learned from: 242c870
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: machine_screenshot
+ * Agents are told: SCREENSHOTS_VIA_APP_ONLY_TEXT.
+ * Was the fixed rule screenshots.viaAppOnly.
+ */
+export const SCREENSHOTS_VIA_APP_ONLY = true;
+
+/**
+ * What agents are told when SCREENSHOTS_VIA_APP_ONLY acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule screenshots.viaAppOnly.
+ */
+export const SCREENSHOTS_VIA_APP_ONLY_TEXT = "macOS has not allowed screen recording for the app on '{machine}'. The user (not an agent) must switch it on in System Settings > Privacy & Security > Screen & System Audio Recording. Tell the user; never fall back to ssh, screencapture or another machine.";
+
+/**
+ * Screenshot time limit (ms).
+ *
+ * Why: A screenshot travels through the companion app; a stuck one must end.
+ * v2: lib/machine-control.js:56
+ * Applies to: machine_screenshot
+ * Was the fixed rule screenshots.timeoutMs.
+ */
+export const SCREENSHOTS_TIMEOUT_MS = 45_000;
+
+/**
+ * Switch to JPEG above (MB).
+ *
+ * Why: Larger screenshots go back as JPEG so they fit one device message.
+ * v2: electron/mac-access.cjs:28,189-193
+ * Applies to: machine_screenshot
+ * Was the fixed rule screenshots.pngMaxMB.
+ */
+export const SCREENSHOTS_PNG_MAX_MB = 4;
+
+/**
+ * Largest JPEG side (px).
+ *
+ * Why: Very large screens are scaled down when sent as JPEG.
+ * v2: electron/mac-access.cjs:191
+ * Applies to: machine_screenshot
+ * Was the fixed rule screenshots.jpegMaxSidePx.
+ */
+export const SCREENSHOTS_JPEG_MAX_SIDE_PX = 2560;
+
+/**
+ * Smallest window that counts.
+ *
+ * Why: Tiny helper windows are skipped when picking a Studio's window to capture; then on-screen, titled and largest win.
+ * v2: lib/recorder/mac-control.swift:60-64
+ * Applies to: machine_screenshot
+ * Was the fixed rule screenshots.minWindowSize.
+ */
+export const SCREENSHOTS_MIN_WINDOW_SIZE = '200x150';
+
+// ---------------------------------------------------------------- saved images
+
+/**
+ * Recent images save_image can find by tool.
+ *
+ * Why: save_image's from_tool picks among this many of the newest saved images.
+ * v2: lib/saved-images.js:15
+ * Learned from: 81d3625
+ * Applies to: save_image
+ * Was the fixed rule images.recentLimit.
+ */
+export const IMAGES_RECENT_LIMIT = 200;
+
+/**
+ * save_image copies only saved images.
+ *
+ * Why: The source must be inside the hub's saved-images folder, so save_image can't copy arbitrary files.
+ * v2: lib/saved-images.js:100-101
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: save_image
+ * Was the fixed rule images.saveImage.sourceMustBeSaved.
+ */
+export const IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED = true;
+
+/**
+ * Image types save_image writes.
+ *
+ * Why: Only image files, and the extension must match the image format.
+ * v2: lib/saved-images.js:16,116-119
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_image
+ * Was the fixed rule images.saveImage.extensions.
+ */
+export const IMAGES_SAVE_IMAGE_EXTENSIONS = Object.freeze(['.png', '.jpg', '.jpeg']);
+
+/**
+ * Overwriting needs overwrite: true.
+ *
+ * Why: An existing file is replaced only when the agent says so.
+ * v2: lib/saved-images.js:121
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: save_image
+ * Was the fixed rule images.saveImage.overwriteNeedsFlag.
+ */
+export const IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG = true;
+
+// ---------------------------------------------------------------- set_emulated_device
+
+/**
+ * Words that turn emulation off.
+ *
+ * Why: Any of these as the device returns Studio to plain PC view.
+ * v2: lib/device-simulator.js:11,37
+ * Applies to: set_emulated_device
+ * Was the fixed rule emulatedDevice.stopWords.
+ */
+export const EMULATED_DEVICE_STOP_WORDS = Object.freeze(['off', 'none', 'stop', 'pc']);
+
+/**
+ * "landscape" means.
+ *
+ * Why: Studio needs a specific landscape side.
+ * v2: lib/device-simulator.js:65
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: set_emulated_device
+ * Was the fixed rule emulatedDevice.landscape.
+ */
+export const EMULATED_DEVICE_LANDSCAPE = 'LandscapeLeft';
+
+/**
+ * Try Edit, then the Play client.
+ *
+ * Why: Emulation works in Edit and during Play; the Client datamodel is tried when Edit is not available.
+ * v2: lib/device-simulator.js:99-102
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: set_emulated_device
+ * Was the fixed rule emulatedDevice.datamodelFallback.
+ */
+export const EMULATED_DEVICE_DATAMODEL_FALLBACK = true;
+
+/**
+ * Change devices only in the agent's own copy.
+ *
+ * Why: Switching the device changes the view of whoever is using that Studio.
+ * v2: lib/device-simulator.js:114
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: set_emulated_device
+ * Agents are told: EMULATED_DEVICE_OWN_COPY_ONLY_TEXT.
+ * Was the fixed rule emulatedDevice.ownCopyOnly.
+ */
+export const EMULATED_DEVICE_OWN_COPY_ONLY = true;
+
+/**
+ * What agents are told when EMULATED_DEVICE_OWN_COPY_ONLY acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule emulatedDevice.ownCopyOnly.
+ */
+export const EMULATED_DEVICE_OWN_COPY_ONLY_TEXT = "Use it in your own test copy, not the user's Studio.";
+
+// ---------------------------------------------------------------- Mac focus guard
+
+/**
+ * A click or key this recent means the user chose it (ms).
+ *
+ * Why: A Studio the person just clicked, typed into or Cmd-Tabbed to keeps the front; only a self-raised window is sent back.
+ * v2: lib/recorder/mac-control.swift:128-138 (Cmd held, or flagsChanged < 0.4 s + keyDown < 1.5 s, or a click < 1.5 s on its window or the Dock)
+ * Learned from: 9b94652
+ * Applies to: open_test_copy
+ * Was the fixed rule focusGuard.userPickMs.
+ */
+export const FOCUS_GUARD_USER_PICK_MS = 1500;
+
+/**
+ * Modifier key counts as a choice within (ms).
+ *
+ * Why: A modifier pressed this recently, followed by a key, is the person switching apps.
+ * v2: lib/recorder/mac-control.swift:132-133
+ * Applies to: open_test_copy
+ * Was the fixed rule focusGuard.modifierMs.
+ */
+export const FOCUS_GUARD_MODIFIER_MS = 400;
+
+/**
+ * Hand the front back again after (ms).
+ *
+ * Why: Studio grabs the front a second time as it finishes opening, so the guard hands it back again.
+ * v2: lib/recorder/mac-control.swift:165-167
+ * Applies to: open_test_copy
+ * Was the fixed rule focusGuard.secondHandBackMs.
+ */
+export const FOCUS_GUARD_SECOND_HAND_BACK_MS = 500;
+
+/**
+ * Restart a stopped focus guard after (ms).
+ *
+ * Why: If the helper exits it is restarted, with doubling gaps.
+ * v2: electron/mac-access.cjs:237-238
+ * Applies to: open_test_copy
+ * Was the fixed rule focusGuard.restartMinMs.
+ */
+export const FOCUS_GUARD_RESTART_MIN_MS = 2000;
+
+/**
+ * Longest gap between focus guard restarts (ms).
+ *
+ * Why: A helper that keeps failing is retried at most every 5 minutes, so it never spins; a minute of running resets the gap.
+ * v2: electron/mac-access.cjs:237-238 (2 s x 2^n, reset after 60 s up)
+ * Applies to: open_test_copy
+ * Was the fixed rule focusGuard.restartMaxMs.
+ */
+export const FOCUS_GUARD_RESTART_MAX_MS = 300_000;
+
+// ---------------------------------------------------------------- Mac permissions helper
+
+/**
+ * Permissions window re-checks every (ms).
+ *
+ * Why: The window notices a permission the moment it is switched on.
+ * v2: electron/permissions.html:96
+ * Applies to: machine_screenshot
+ * Was the fixed rule macPermissions.refreshMs.
+ */
+export const MAC_PERMISSIONS_REFRESH_MS = 2000;
+
+/**
+ * Permission check time limit (ms).
+ *
+ * Why: Reading the current permissions is quick; a stuck helper must not hold the app.
+ * v2: electron/mac-access.cjs:63
+ * Applies to: machine_screenshot
+ * Was the fixed rule macPermissions.checkTimeoutMs.
+ */
+export const MAC_PERMISSIONS_CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * Permission request time limit (ms).
+ *
+ * Why: Asking macOS for a permission waits for the person to answer the system prompt.
+ * v2: electron/mac-access.cjs:91-94
+ * Applies to: machine_screenshot
+ * Was the fixed rule macPermissions.requestTimeoutMs.
+ */
+export const MAC_PERMISSIONS_REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * Mac helper time limit (ms).
+ *
+ * Why: Bounds every other call to the app's Mac helper, such as a screenshot.
+ * v2: electron/mac-access.cjs:30-32
+ * Applies to: machine_screenshot
+ * Was the fixed rule macPermissions.helperTimeoutMs.
+ */
+export const MAC_PERMISSIONS_HELPER_TIMEOUT_MS = 30_000;
+
+/**
+ * Screen Recording settings link.
+ *
+ * Why: Opens System Settings straight at the Screen Recording list.
+ * v2: electron/mac-access.cjs:24
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: machine_screenshot
+ * Was the fixed rule macPermissions.screenRecordingPane.
+ */
+export const MAC_PERMISSIONS_SCREEN_RECORDING_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
+
+/**
+ * Accessibility settings link.
+ *
+ * Why: Opens System Settings straight at the Accessibility list.
+ * v2: electron/mac-access.cjs:25
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy
+ * Was the fixed rule macPermissions.accessibilityPane.
+ */
+export const MAC_PERMISSIONS_ACCESSIBILITY_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';

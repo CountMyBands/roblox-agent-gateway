@@ -3,7 +3,7 @@
 // value here, and why". Values come in layers; the last layer that sets a
 // value wins, and the answer always says which layer that was:
 //   default (the rule's definition) → preset → user (global) → machine → place
-// A fixed rule (RuleDef.fixed) has only its default: no layer may set it.
+// Values nobody changes are not rules; they are constants in src/constants/.
 import { checkValue } from './define.js';
 
 /** @typedef {import('./define.js').RuleDef} RuleDef */
@@ -23,16 +23,6 @@ import { checkValue } from './define.js';
  * @property {*} default
  * @property {boolean} changed  differs from the default
  */
-
-/** A value given for a fixed rule (RuleDef.fixed). Names the rule and its one value. */
-export class RuleFixed extends Error {
-  /** @param {Readonly<RuleDef>} def */
-  constructor(def) {
-    super(`${def.title} (${def.id}) is a fixed value (${JSON.stringify(def.default)}): it is the same everywhere and can't be changed.`);
-    this.name = 'RuleFixed';
-    this.rule = def.id;
-  }
-}
 
 export class Registry {
   /** @param {Iterable<Readonly<RuleDef>>} [rules] */
@@ -83,7 +73,6 @@ export class Registry {
   effective(id, ctx = {}) {
     const r = this.def(id);
     this.reads.add(id);
-    if (r.fixed) return { value: r.default, from: 'default', default: r.default, changed: false };
     /** @type {Effective['from']} */
     let from = 'default';
     let value = r.default;
@@ -113,7 +102,6 @@ export class Registry {
   /** @param {string} id @param {*} v @param {'global'|'machine'|'place'} scope */
   #check(id, v, scope) {
     const r = this.def(id);
-    if (r.fixed) throw new RuleFixed(r);
     if (!r.scopes.includes(scope)) throw new Error(`rule ${id} can't be set per ${scope}`);
     const bad = checkValue(r.type, v);
     if (bad) throw new Error(`rule ${id}: ${JSON.stringify(v)} ${bad}`);

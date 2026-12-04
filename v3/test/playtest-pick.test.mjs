@@ -6,7 +6,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision } from '../src/rules/decision.js';
 import { pickPlaytestMachines } from '../src/core/playtestPick.js';
 import { purposeFrom } from '../src/core/testCopy.js';
-import { unfixedRegistry } from './helpers.mjs';
+import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../src/constants/testCopies.js';
 
 const up = (id, extra = {}) => ({ id, label: `${id} label`, enabled: true, state: 'connected', ...extra });
 const MACHINES = [up('win'), up('agent'), up('igloo'), up('mac2')];
@@ -109,17 +109,15 @@ test('a named machine that does not exist or is off is refused naming machines.e
   assert.match(said(r, pick(r, { asked: 'ghost' }).refusal), /Machine 'ghost' is not enabled/);
 });
 
-test("a test copy's purpose: explicit purpose or label, else the intent, one line, cut to the rule's length", () => {
-  const r = rules();
-  assert.equal(purposeFrom({ purpose: '  Edge cleanup verify ', intent: 'Check edges' }, r), 'Edge cleanup verify');
-  assert.equal(purposeFrom({ label: 'Lobby suite', intent: 'Run the lobby suite' }, r), 'Lobby suite');
-  assert.equal(purposeFrom({ purpose: '   ', intent: 'Verify the\n  door opens' }, r), 'Verify the door opens');
-  assert.equal(purposeFrom({ project: 'x' }, r), null);
-  assert.equal(purposeFrom(undefined, r), null);
-  const max = r.get('testCopies.purposeMaxChars');
-  const long = purposeFrom({ intent: 'word '.repeat(60) }, r);
+test("a test copy's purpose: explicit purpose or label, else the intent, one line, cut to the fixed length", () => {
+  assert.equal(purposeFrom({ purpose: '  Edge cleanup verify ', intent: 'Check edges' }), 'Edge cleanup verify');
+  assert.equal(purposeFrom({ label: 'Lobby suite', intent: 'Run the lobby suite' }), 'Lobby suite');
+  assert.equal(purposeFrom({ purpose: '   ', intent: 'Verify the\n  door opens' }), 'Verify the door opens');
+  assert.equal(purposeFrom({ project: 'x' }), null);
+  assert.equal(purposeFrom(undefined), null);
+  const max = TEST_COPIES_PURPOSE_MAX_CHARS;
+  const long = purposeFrom({ intent: 'word '.repeat(60) });
   assert.ok(long.length <= max && long.endsWith('…'), long);
-  const short = unfixedRegistry(['testCopies.purposeMaxChars']);
-  short.useValues({ global: { 'testCopies.purposeMaxChars': 10 } });
-  assert.equal(purposeFrom({ intent: 'Check the door opens' }, short), 'Check the…');
+  assert.equal(purposeFrom({ intent: 'x'.repeat(max) }), 'x'.repeat(max), 'exactly the limit is kept whole');
+  assert.equal(purposeFrom({ intent: 'Check the door opens' }, 10), 'Check the…');
 });

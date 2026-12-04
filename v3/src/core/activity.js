@@ -1,8 +1,10 @@
 // @ts-check
 // The in-memory activity feed: every Decision the gateway makes (each naming
-// its rule), plus plain events such as a machine connecting. Newest last,
-// trimmed to the rule's size. Read-only from outside: GET /api/activity.
+// its rule or constant), plus plain events such as a machine connecting.
+// Newest last, trimmed to DATA_LOGS_ACTIVITY_ENTRIES. Read-only from outside:
+// GET /api/activity.
 import { Decision } from '../rules/decision.js';
+import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -20,7 +22,7 @@ export class Activity {
   }
 
   /**
-   * Makes a Decision (which checks its rule exists) and records it.
+   * Makes a Decision (which checks its rule or constant exists) and records it.
    * @param {DecisionInit} init @returns {Decision}
    */
   decide(init) {
@@ -42,7 +44,7 @@ export class Activity {
   /** @param {EventEntry|DecisionEntry} entry */
   #push(entry) {
     this.entries.push(entry);
-    const keep = this.rules.get('data.logs.activityEntries');
+    const keep = DATA_LOGS_ACTIVITY_ENTRIES;
     if (this.entries.length > keep) this.entries.splice(0, this.entries.length - keep);
   }
 }

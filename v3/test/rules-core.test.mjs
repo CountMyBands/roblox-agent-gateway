@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defineRule, t } from '../src/rules/define.js';
-import { Registry, RuleFixed } from '../src/rules/registry.js';
+import { Registry } from '../src/rules/registry.js';
 import { RuleLocked, RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision, RuleRefusal } from '../src/rules/decision.js';
@@ -113,38 +113,29 @@ test('lockedBy must name another rule', () => {
   assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons', lockedBy: 'Bad' }), /lockedBy/);
 });
 
-const poll = defineRule({
-  id: 'studio.launch.pollMs', title: 'Check a starting window every', group: 'launches',
-  type: t.duration('ms', { min: 1 }), default: 3000, fixed: true,
-  why: 'How often a launching Studio is looked for.',
-});
-
-test('a fixed rule keeps its default: the registry and the store refuse any value, with a clear error', () => {
-  const r = new Registry([gap, poll]);
-  assert.equal(poll.fixed, true);
-  assert.equal(gap.fixed, false, 'rules are not fixed unless they say so');
-  assert.deepEqual(r.effective('studio.launch.pollMs'), { value: 3000, from: 'default', default: 3000, changed: false });
-  assert.equal(r.get('studio.launch.pollMs', { machine: 'mac' }), 3000);
-  const fixedError = (e) => e instanceof RuleFixed && e.rule === 'studio.launch.pollMs' && /Check a starting window every \(studio\.launch\.pollMs\) is a fixed value \(3000\)/.test(e.message);
-  assert.throws(() => r.useValues({ global: { 'studio.launch.pollMs': 5000 } }), fixedError);
-  assert.throws(() => r.useValues({ global: { 'studio.launch.pollMs': 3000 } }), fixedError, 'even its own default: there is nothing to set');
-  assert.throws(() => r.usePreset({ 'studio.launch.pollMs': 5000 }), fixedError);
-
-  const dir = tmp();
-  const s = new RuleStore(dir, new Registry([gap, poll]));
-  assert.throws(() => s.set({ rule: 'studio.launch.pollMs', value: 5000, by: 'dashboard' }), fixedError);
-  assert.throws(() => s.set({ rule: 'studio.launch.pollMs', value: undefined, by: 'dashboard' }), fixedError, 'clearing is refused too');
-  assert.equal(fs.existsSync(path.join(dir, 'rules.json')), false, 'a refused change never reaches disk');
-  assert.equal(s.history().length, 0);
-  // a rules.json that holds a fixed rule's value is refused on load
-  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: SCHEMA_VERSION, values: { global: { 'studio.launch.pollMs': 1 } }, migrations: [] }));
-  assert.throws(() => new RuleStore(dir, new Registry([gap, poll])), RuleFixed);
-});
-
-test('a fixed rule takes no machine or place scope and no lock', () => {
+test('a value nobody can change is not a rule: defineRule refuses a fixed field, and nothing in the registry is fixed', () => {
   const base = { id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons' };
-  assert.throws(() => defineRule({ ...base, fixed: true, scopes: ['machine'] }), /fixed value is the same everywhere/);
-  assert.throws(() => defineRule({ ...base, fixed: true, lockedBy: 'c.d' }), /fixed value can't also be locked/);
-  assert.throws(() => defineRule({ ...base, fixed: 'yes' }), /fixed must be true or false/);
-  assert.deepEqual(defineRule({ ...base, fixed: true }).scopes, ['global']);
+  for (const fixed of [true, false, 'yes']) assert.throws(() => defineRule({ ...base, fixed }), /not a rule; make it a documented constant in src\/constants/);
+  assert.equal('fixed' in defineRule(base), false);
+  assert.equal('fixed' in gap, false);
+});
+
+test('a stored value for an id that is not a rule (e.g. one turned into a constant) is refused on load', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: SCHEMA_VERSION, values: { global: { 'studio.launch.pollMs': 1 } }, migrations: [] }));
+  assert.throws(() => new RuleStore(dir, new Registry([gap])), /unknown rule studio\.launch\.pollMs/);
+  assert.throws(() => new RuleStore(tmp(), new Registry([gap])).set({ rule: 'studio.launch.pollMs', value: 5000, by: 'dashboard' }), /unknown rule/);
+});
+
+test('a decision with no editable rule behind it names its constant, and is never anonymous', () => {
+  const r = new Registry([gap]);
+  const d = new Decision(r, { constant: 'health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS', action: 'skip', summary: 'Not resent', detail: { tool: 'echo', target: 'pc:a', seconds: 5 } });
+  assert.deepEqual([d.rule, d.ruleTitle, d.constant, d.value, d.valueFrom], [undefined, undefined, 'health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS', true, 'constant']);
+  assert.equal(d.forAgent(), "Tool 'echo' got no answer from pc:a within 5s; the request was cancelled and not repeated (it may still have run in Studio). (fixed in code: health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS)", 'the constant\'s NAME_TEXT is the default agent text');
+  const plain = new Decision(r, { constant: 'machines.MACHINES_NAME_PATTERN', action: 'skip', summary: "Left out machine 'a b'" });
+  assert.equal(plain.forAgent(), "Left out machine 'a b' (fixed in code: machines.MACHINES_NAME_PATTERN)", 'no NAME_TEXT: the summary');
+  assert.throws(() => new Decision(r, { constant: 'health.NOT_A_CONSTANT', action: 'skip', summary: 'x' }), /unknown constant health\.NOT_A_CONSTANT/);
+  assert.throws(() => new Decision(r, { constant: 'health.healthListTimeoutMs', action: 'skip', summary: 'x' }), /unknown constant/);
+  assert.throws(() => new Decision(r, { action: 'skip', summary: 'x' }), /names no rule or constant/);
+  assert.throws(() => new Decision(r, { rule: 'studio.launch.gapMs', constant: 'health.HEALTH_LIST_TIMEOUT_MS', action: 'skip', summary: 'x' }), /one reason/);
 });

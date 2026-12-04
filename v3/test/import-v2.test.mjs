@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Registry } from '../src/rules/registry.js';
 import { importV2, TABLES } from '../src/import/v2.js';
+import { constant, isConstantRef } from '../src/constants/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const EXAMPLE = path.join(here, 'fixtures', 'v2-example');
@@ -31,7 +32,7 @@ function fakeSecrets(dir) {
   return [...found];
 }
 
-test('every rule the mapping tables name is declared in the catalog', () => {
+test('every target the mapping tables name is a declared rule or an existing constant', () => {
   const registry = createRegistry();
   const ids = [];
   const collect = (table) => {
@@ -42,8 +43,11 @@ test('every rule the mapping tables name is declared in the catalog', () => {
     }
   };
   for (const t of Object.values(TABLES)) collect(t);
-  assert.ok(ids.length > 60, `only ${ids.length} mapped rules`);
-  assert.deepEqual(ids.filter((id) => !registry.rules.has(id)), []);
+  assert.ok(ids.length > 60, `only ${ids.length} mapped targets`);
+  const constants = ids.filter(isConstantRef);
+  assert.ok(constants.length > 0, 'values now fixed in code are mapped to their constants');
+  for (const ref of constants) constant(ref); // throws on an unknown one
+  assert.deepEqual(ids.filter((id) => !isConstantRef(id) && !registry.rules.has(id)), []);
 });
 
 test('each v2 setting carries onto one rule, not a duplicate pair', () => {
@@ -61,14 +65,15 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
   // The specially handled keys (hub, playtestMachine, backends, disabledTools...) too:
   // every report line names its v2 key, and no key lands on two rules, except
   // the values whose v2 default follows another setting (carried with it).
-  const derived = { port: 'transfer.relay.port', 'health.probeTimeoutMs': 'health.places.firstListWaitMs', 'rojo.pollMs': 'rojo.idlePollMs' };
+  const derived = { port: 'transfer.relay.port', 'health.probeTimeoutMs': 'health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'rojo.pollMs': 'rojo.ROJO_IDLE_POLL_MS' };
   for (const dir of [EXAMPLE, MULTI]) {
     /** @type {Map<string, Set<string>>} */
     const rulesByKey = new Map();
     for (const l of run(dir).report) {
-      if (derived[l.from] === l.rule) continue;
+      const target = l.rule ?? l.constant;
+      if (derived[l.from] === target) continue;
       if (!rulesByKey.has(l.from)) rulesByKey.set(l.from, new Set());
-      rulesByKey.get(l.from).add(l.rule);
+      rulesByKey.get(l.from).add(target);
     }
     const two = [...rulesByKey].filter(([, set]) => set.size > 1).map(([k, set]) => `${k} -> ${[...set].join(', ')}`);
     assert.deepEqual(two, [], path.basename(dir));
@@ -129,8 +134,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(g['uploads.autoDecide.approveClear'], undefined, 'same as the default, so not stored');
   assert.equal(g['playtests.warmupSeconds'], 45);
   assert.equal(g['studio.launch.gapMs'], 20000);
-  assert.equal(g['network.doorway.holdMs'], undefined, 'a fixed value is never carried');
-  assert.match(r.unmapped.find((u) => u.key === 'doorway.holdSeconds').reason, /^fixed value: .*network\.doorway\.holdMs.*120000/);
+  assert.equal(r.unmapped.find((u) => u.key === 'doorway.holdSeconds').reason, 'fixed in code (constants/network.js NETWORK_DOORWAY_HOLD_MS)', 'a value fixed in code is never carried');
   assert.equal(g['devices.allowLan'], false);
   assert.equal(g['tools.shadowed'], undefined, 'upload_image is off on every machine: still shadowed');
 
@@ -185,11 +189,13 @@ test('values whose v2 default follows another setting are carried with it', () =
   const r = run(tmpFolder({ ...BASE, port: 5000, health: { probeTimeoutMs: 10000 }, rojo: { pollMs: 3000 } }));
   assert.equal(r.values.global['network.port'], 5000);
   assert.equal(r.values.global['transfer.relay.port'], 5003);
-  // ...unless the follower is a fixed value: then it stays at its default and the import says so.
-  assert.equal(r.values.global['rojo.idlePollMs'], undefined);
-  assert.ok(r.unmapped.some((u) => /^fixed value/.test(u.reason) && /rojo\.idlePollMs/.test(u.reason)), 'rojo poll follower is reported as a fixed value');
-  assert.equal(r.values.global['health.places.firstListWaitMs'], undefined);
-  assert.match(r.unmapped.find((u) => u.key === 'health.probeTimeoutMs').reason, /^fixed value: .*health\.places\.firstListWaitMs/);
+  // ...unless the follower is fixed in code: then it keeps its constant and the import says so.
+  assert.deepEqual(r.unmapped.filter((u) => u.key === 'rojo.pollMs').map((u) => [u.value, u.reason]), [
+    [3000, 'fixed in code (constants/rojo.js ROJO_POLL_MS)'],
+    [15000, 'fixed in code (constants/rojo.js ROJO_IDLE_POLL_MS)'],
+  ]);
+  assert.equal(r.unmapped.find((u) => u.key === 'health.probeTimeoutMs').reason, 'fixed in code (constants/health.js HEALTH_PLACES_FIRST_LIST_WAIT_MS)');
+  assert.deepEqual(Object.keys(r.values.global).sort(), ['health.probeTimeoutMs', 'network.port', 'tools.shadowed', 'transfer.relay.port'], 'nothing carried for the constants');
 });
 
 test('a shadowed tool turned back on in v2 stays on', () => {
@@ -205,19 +211,18 @@ test('values a rule cannot hold, and Play off everywhere, are handled', () => {
   assert.ok(r.unmapped.some((u) => u.key === 'disabledTools[ghost:upload_audios]'));
   assert.equal(r.values.global['playtests.agentPlay'], false);
   assert.equal(r.values.global['tools.disabled'], undefined);
-  assert.equal(r.values.global['transfer.insert.maxMB'], undefined, 'fixed value');
-  assert.match(r.unmapped.find((u) => u.key === 'insertInstance.maxBytes').reason, /^fixed value/);
+  assert.equal(r.unmapped.find((u) => u.key === 'insertInstance.maxBytes').reason, 'fixed in code (constants/transfer.js TRANSFER_INSERT_MAX_MB)');
 });
 
-test('a fixed rule: a v2 value equal to its default is reported, any other goes to unmapped', () => {
+test('a value fixed in code: a v2 value equal to the constant is reported, any other goes to unmapped', () => {
   const r = run(tmpFolder({ ...BASE, openPlace: { pollMs: 3000, identifyPollMs: 999 } }));
-  const same = line(r, 'studio.launch.pollMs');
-  assert.deepEqual([same.changed, same.note], [false, 'fixed value']);
-  assert.equal(line(r, 'studio.launch.identifyPollMs'), undefined);
+  const same = r.report.find((x) => x.constant === 'launches.STUDIO_LAUNCH_POLL_MS');
+  assert.deepEqual([same.rule, same.title, same.changed, same.default, same.note], [undefined, 'STUDIO_LAUNCH_POLL_MS', false, 3000, 'fixed in code (constants/launches.js STUDIO_LAUNCH_POLL_MS)']);
+  assert.equal(r.report.find((x) => x.constant === 'launches.STUDIO_LAUNCH_IDENTIFY_POLL_MS'), undefined);
   const u = r.unmapped.find((x) => x.key === 'openPlace.identifyPollMs');
   assert.equal(u.value, 999);
-  assert.match(u.reason, /^fixed value: Look for the new process every \(studio\.launch\.identifyPollMs\) is always 1500/);
-  assert.deepEqual(Object.keys(r.values.global).filter((k) => k.startsWith('studio.')), []);
+  assert.equal(u.reason, 'fixed in code (constants/launches.js STUDIO_LAUNCH_IDENTIFY_POLL_MS)');
+  assert.deepEqual(Object.keys(r.values.global).filter((k) => k.startsWith('studio.')), [], 'nothing carried for the constants');
 });
 
 test('devices.tailscale and transfer.tailscale merge into one tailnet switch', () => {

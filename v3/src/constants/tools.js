@@ -1,0 +1,240 @@
+// @ts-check
+// Fixed values for tools: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/tools.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ------------------------------------------------------------ disabling
+
+/**
+ * Hide a tool only when every machine has it off.
+ *
+ * Why: A tool turned off on one machine stays listed for the machines that still allow it; calls to the others are refused.
+ * v2: server.js:2610-2613
+ * Was the fixed rule tools.hideOnlyWhenOffEverywhere.
+ */
+export const TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE = true;
+
+/**
+ * Forget turned-off tools nobody offers.
+ *
+ * Why: Saving the Tools page keeps only names some connected machine or the gateway provides.
+ * v2: server.js:3166-3173
+ * Was the fixed rule tools.disabled.dropUnknown.
+ */
+export const TOOLS_DISABLED_DROP_UNKNOWN = true;
+
+// -------------------------------------------------------- the catalog
+
+/**
+ * List tools of machines that are down.
+ *
+ * Why: Each machine's last tool list is cached on disk, so agents keep seeing its tools while it reconnects.
+ * v2: server.js:1494-1497 (cache/<machine>.tools.json)
+ * Was the fixed rule tools.listOfflineMachines.
+ */
+export const TOOLS_LIST_OFFLINE_MACHINES = true;
+
+/**
+ * Whose version of a shared tool agents see.
+ *
+ * Why: Machines on different Studio versions can describe one tool differently; the first enabled machine in the list wins.
+ * v2: server.js:2547-2549
+ * Was the fixed rule tools.schemaSource.
+ */
+export const TOOLS_SCHEMA_SOURCE = 'firstEnabledMachine';
+
+/**
+ * Legacy Studio tools never listed.
+ *
+ * Why: An old Studio pointer tool cannot be routed per call; the machine logs a warning to update Studio.
+ * v2: server.js:1556-1560,2553
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule tools.legacyHidden.
+ */
+export const TOOLS_LEGACY_HIDDEN = Object.freeze(['set_active_studio']);
+
+/**
+ * Every Studio tool takes target_studio_id.
+ *
+ * Why: Routing is stateless: the gateway adds a required target_studio_id to every forwarded tool and fills in Studio's own studio_id from it.
+ * v2: server.js:2589-2604
+ * Platform fact (Studio, Roblox or the OS).
+ * Agents are told: TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT.
+ * Was the fixed rule tools.requireTargetStudioId.
+ */
+export const TOOLS_REQUIRE_TARGET_STUDIO_ID = true;
+
+/**
+ * What agents are told when TOOLS_REQUIRE_TARGET_STUDIO_ID acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule tools.requireTargetStudioId.
+ */
+export const TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT = "Machine-prefixed Studio id from list_roblox_studios, e.g. '{hubName}:<id>'.";
+
+/**
+ * Simplify list_roblox_studios.
+ *
+ * Why: Studio's own parameters are dropped for one compact switch, and the description names the machines.
+ * v2: server.js:2554-2558
+ * Learned from: 1a76bfc
+ * Applies to: list_roblox_studios
+ * Agents are told: TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT.
+ * Was the fixed rule tools.listStudios.replaceSchema.
+ */
+export const TOOLS_LIST_STUDIOS_REPLACE_SCHEMA = true;
+
+/**
+ * What agents are told when TOOLS_LIST_STUDIOS_REPLACE_SCHEMA acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule tools.listStudios.replaceSchema.
+ */
+export const TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT = 'Open Studios on every machine ({machines}) with the target_studio_id each Studio call takes; notes explains the flags.';
+
+/**
+ * Load Roblox skill tools on demand.
+ *
+ * Why: Studio marks its skill tools always-loaded; stripping that and shortening their text cut each agent's always-loaded tool text from about 4,700 to 500 characters.
+ * v2: server.js:2559-2572
+ * Learned from: 1a76bfc
+ * Applies to: list_roblox_skills, get_roblox_skill
+ * Was the fixed rule tools.skills.loadOnDemand.
+ */
+export const TOOLS_SKILLS_LOAD_ON_DEMAND = true;
+
+/**
+ * list_roblox_skills description.
+ *
+ * Why: The short description used once the tool is no longer always-loaded.
+ * v2: server.js:2563
+ * Applies to: list_roblox_skills
+ * Was the fixed rule tools.skills.listDescription.
+ */
+export const TOOLS_SKILLS_LIST_DESCRIPTION = 'List the Roblox skills (current guides to Roblox APIs and workflows) in a Studio. Load one with get_roblox_skill before Roblox work it covers.';
+
+/**
+ * get_roblox_skill description.
+ *
+ * Why: The short description used once the tool is no longer always-loaded.
+ * v2: server.js:2564
+ * Applies to: get_roblox_skill
+ * Was the fixed rule tools.skills.getDescription.
+ */
+export const TOOLS_SKILLS_GET_DESCRIPTION = 'Load one Roblox skill by name (from list_roblox_skills) and follow it.';
+
+/**
+ * Add filters to get_console_output.
+ *
+ * Why: errors_only, warnings, since and tail are filtered by the gateway, so agents read only the lines they need.
+ * v2: server.js:2573-2583
+ * Learned from: 1a76bfc
+ * Applies to: get_console_output
+ * Was the fixed rule tools.console.filters.
+ */
+export const TOOLS_CONSOLE_FILTERS = true;
+
+/**
+ * Added to start_stop_play.
+ *
+ * Why: Tells agents to queue first and that a Play-off refusal is final.
+ * v2: server.js:2585
+ * Applies to: start_stop_play
+ * Was the fixed rule tools.startStopPlay.descriptionSuffix.
+ */
+export const TOOLS_START_STOP_PLAY_DESCRIPTION_SUFFIX = "Queue with wait_for_playtest before starting. Refused at once ('refused', reason 'play_disabled', final) where agentPlay: false.";
+
+/**
+ * Added to video_capture.
+ *
+ * Why: Recordings are copied to the hub, and stopping play stops them first.
+ * v2: server.js:2587
+ * Applies to: video_capture
+ * Was the fixed rule tools.videoCapture.descriptionSuffix.
+ */
+export const TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX = "Through the gateway: the stop's artifact paths are on the hub PC (the gateway copies the files there from the Studio's machine; machine_artifacts has the originals), and stopping play with start_stop_play stops a running recording first and keeps its result for your stop call.";
+
+/**
+ * Machine-name example in gateway_restart.
+ *
+ * Why: v2 used one particular machine name as the example; a placeholder shows the real hub.
+ * v2: server.js:2623
+ * Applies to: gateway_restart
+ * Was the fixed rule tools.gatewayRestart.example.
+ */
+export const TOOLS_GATEWAY_RESTART_EXAMPLE = "Machine name, e.g. '{hubName}'.";
+
+/**
+ * gateway_status hides how machines are reached.
+ *
+ * Why: Agents never see machine commands, ssh arguments, environment or process ids.
+ * v2: server.js:3052
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: gateway_status
+ * Was the fixed rule tools.gatewayStatus.hideCommands.
+ */
+export const TOOLS_GATEWAY_STATUS_HIDE_COMMANDS = true;
+
+// ------------------------------------------------------- observe or act
+
+/**
+ * Tools that only read.
+ *
+ * Why: The only tools observe mode forwards: Studio marks these read-only, and the gateway ones only report; anything not listed counts as a change.
+ * v2: Studio tool catalog (cache/<machine>.tools.json readOnlyHint: true) plus server.js:105-111 gateway reads
+ * Applies to: tools
+ * Was the fixed rule gateway.readOnlyTools.
+ */
+export const GATEWAY_READ_ONLY_TOOLS = Object.freeze([
+  'list_roblox_studios',
+  'get_studio_state',
+  'get_console_output',
+  'inspect_instance',
+  'search_game_tree',
+  'script_read',
+  'script_search',
+  'script_grep',
+  'screen_capture',
+  'list_plugin_actions',
+  'list_roblox_skills',
+  'get_roblox_skill',
+  'http_get',
+  'search_asset',
+  'wait_job_finished',
+  'gateway_status',
+  'asset_context',
+  'asset_request_status',
+  'rojo_projects',
+  'list_devices',
+]);
+
+// --------------------------------------------------------------- intent
+
+/**
+ * Read-only tools that need no intent.
+ *
+ * Why: Reads change nothing, so an intent is optional; History also counts these as reads.
+ * v2: server.js:102-108,849
+ * Applies to: History
+ * Was the fixed rule tools.intent.optionalFor.
+ */
+export const TOOLS_INTENT_OPTIONAL_FOR = Object.freeze([
+  'list_roblox_studios',
+  'get_studio_state',
+  'get_console_output',
+  'inspect_instance',
+  'search_game_tree',
+  'script_read',
+  'script_search',
+  'script_grep',
+  'screen_capture',
+  'list_plugin_guis',
+  'capture_plugin_gui',
+  'http_get',
+  'search_asset',
+  'skill',
+  'gateway_status',
+  'asset_context',
+  'asset_request_status',
+  'wait_job_finished',
+  'rojo_projects',
+  'list_devices',
+]);

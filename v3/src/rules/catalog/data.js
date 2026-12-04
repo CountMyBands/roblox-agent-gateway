@@ -25,61 +25,6 @@ export default [
     appliesTo: ['history'],
     v2: 'lib/call-history.js:15 (history.limit)',
   }),
-  defineRule({
-    id: 'data.history.maxFileBytes', title: 'Rotate the history file past', group,
-    fixed: true,
-    type: t.number({ unit: 'bytes', min: 1024 }), default: 5242880,
-    why: 'At startup a history file bigger than this is moved to one .old copy, so it never grows without bound.',
-    learnedFrom: { ref: '72de798' },
-    applies: 'app-restart', level: 'advanced',
-    v2: 'lib/call-history.js:17, 68 (history.maxFileBytes)',
-  }),
-  defineRule({
-    id: 'data.history.maxTextChars', title: 'Longest text kept per argument', group,
-    fixed: true,
-    type: t.number({ min: 10 }), default: 400,
-    why: 'History keeps enough of each call to see what it did, never a whole script or payload (also arrays 20 items, depth 3, preview 300, error 1500, intent 500 characters).',
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['history'],
-    v2: 'lib/call-history.js:22-27',
-  }),
-  defineRule({
-    id: 'data.history.agentCallsOnly', title: 'History shows agent calls only', group,
-    fixed: true,
-    type: t.switch(), default: true,
-    why: 'The gateway\'s own probes, transfer chunks and polling go to the activity log, not History.',
-    learnedFrom: { ref: '72de798' },
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['history'],
-    v2: 'lib/call-history.js:3-6',
-  }),
-
-  // ------------------------------------------------------------ logs
-  defineRule({
-    id: 'data.logs.gatewayRotateBytes', title: 'Rotate the gateway log past', group,
-    fixed: true,
-    type: t.number({ unit: 'bytes', min: 1024 }), default: 2097152,
-    why: 'At startup a gateway.log bigger than this is moved to one .old copy.',
-    applies: 'app-restart', level: 'advanced',
-    v2: 'server.js:171-174',
-  }),
-  defineRule({
-    id: 'data.logs.activityEntries', title: 'Activity entries kept in memory', group,
-    fixed: true,
-    type: t.number({ min: 10 }), default: 500,
-    why: 'The live activity feed keeps the newest entries only.',
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['activity'],
-    v2: 'server.js:80 (RING_SIZE), 1490',
-  }),
-  defineRule({
-    id: 'data.logs.backendStderr', title: 'Log Studio MCP servers\' error output', group,
-    fixed: true,
-    type: t.switch(), default: true,
-    why: 'Every line a machine\'s MCP server writes to stderr goes to the log, for diagnosing connection problems.',
-    applies: 'machine-reconnect', level: 'advanced',
-    v2: 'server.js:1539-1546',
-  }),
 
   // ------------------------------------------------------------ recordings and images
   defineRule({
@@ -92,15 +37,6 @@ export default [
     v2: 'server.js:827-836 (recording.keepDays); lib/video-capture.js:22-24, 129-130',
   }),
   defineRule({
-    id: 'data.recordings.sweepMs', title: 'Look for old recordings every', group,
-    fixed: true,
-    type: t.duration('ms', { min: 60000 }), default: 3600000,
-    why: 'How often the recordings folder on the hub is swept for old videos.',
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['video_capture'],
-    v2: 'lib/video-capture.js:29',
-  }),
-  defineRule({
     id: 'data.images.keepDays', title: 'Keep saved images for', group,
     type: t.duration('days', { min: 1 }), default: 7,
     why: 'Screenshots and other images tools return are saved on the hub and deleted after this many days.',
@@ -109,32 +45,5 @@ export default [
     agentText: 'Saved images are kept for {keepDays} days.',
     appliesTo: ['save_image', 'machine_screenshot', 'screen_capture'],
     v2: 'lib/saved-images.js:14, 24-33, 110 (<data>/screenshots; "7 days" also hard-coded in its error text)',
-  }),
-  defineRule({
-    id: 'data.images.pruneEveryMs', title: 'Look for old images at most every', group,
-    fixed: true,
-    type: t.duration('ms', { min: 60000 }), default: 3600000,
-    why: 'Old images are pruned when a new one is saved, but no more often than this.',
-    applies: 'immediately', level: 'advanced',
-    v2: 'lib/saved-images.js:24',
-  }),
-
-  // ------------------------------------------------------------ launch records
-  defineRule({
-    id: 'data.launchRecords.keepHours', title: 'Keep launch records for', group,
-    fixed: true,
-    type: t.duration('h', { min: 1 }), default: 24,
-    why: 'open_place remembers each launch (process, outcome, undo baseline) for de-dupe and cooldowns; finished records older than this are dropped.',
-    learnedFrom: { ref: '72de798' },
-    applies: 'immediately', level: 'advanced',
-    v2: 'lib/place-launcher.js:48-49, 104-106 (<data>/launches.json)',
-  }),
-  defineRule({
-    id: 'data.launchRecords.max', title: 'Most launch records kept', group,
-    fixed: true,
-    type: t.number({ min: 10 }), default: 300,
-    why: 'Caps launches.json; records of launches still in progress are always kept.',
-    applies: 'immediately', level: 'advanced',
-    v2: 'lib/place-launcher.js:50',
   }),
 ];

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { resolvePort } from '../src/core/server.js';
-import { mockMachine, startGateway, textOf, unfixedRegistry } from './helpers.mjs';
+import { mockMachine, startGateway, textOf } from './helpers.mjs';
+import { TOOLS_SKILLS_LIST_DESCRIPTION } from '../src/constants/tools.js';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
 let g;
@@ -14,7 +15,7 @@ before(async () => {
     mockMachine('main-pc', { MOCK_DESC: 'FIRST', MOCK_JUNK_SCHEMA: '1' }),
     mockMachine('test-mac', { MOCK_DESC: 'SECOND', MOCK_LEGACY: '1', MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"},{"id":"delta"}]' }),
     mockMachine('spare', {}, { enabled: false }),
-  ], { unfix: ['gateway.readOnlyTools', 'agentText.instructions.noShellBase64'] });
+  ]);
 });
 after(async () => { await g?.close(); });
 
@@ -24,7 +25,8 @@ async function withRules(t, values) {
   t.after(() => { for (const v of values) g.gw.store.set({ by: 'test', ...v, value: undefined }); });
 }
 
-const decisions = async (rule) => (await g.activity()).filter((e) => e.kind === 'decision' && e.rule === rule);
+/** Decisions naming a rule id, or a constant ('area.NAME'). */
+const decisions = async (reason) => (await g.activity()).filter((e) => e.kind === 'decision' && (e.rule === reason || e.constant === reason));
 
 test('each call goes to the machine its target_studio_id names, with studio_id filled in and intent kept back', async () => {
   const a = await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha', intent: 'Check the mode' });
@@ -63,7 +65,7 @@ test('tool catalog: the first machine\'s schema wins, target_studio_id replaces 
   assert.match(by.list_roblox_studios.description, /\(main-pc, test-mac\)/);
   assert.ok(!by.list_roblox_studios.inputSchema.required?.includes('intent'), 'reads need no intent');
   assert.equal(by.list_roblox_skills._meta, undefined, 'always-loaded flag stripped');
-  assert.equal(by.list_roblox_skills.description, g.gw.rules.get('tools.skills.listDescription'));
+  assert.equal(by.list_roblox_skills.description, TOOLS_SKILLS_LIST_DESCRIPTION);
 });
 
 test('turned-off tools: hidden when off everywhere, refused per machine with the rule named', async (t) => {
@@ -93,11 +95,11 @@ test('an unknown or turned-off machine is refused by a Decision naming machines.
   assert.deepEqual(d.slice(-3).map((x) => [x.action, x.detail.machine, x.detail.known]), [['refuse', 'nowhere', false], ['refuse', 'spare', true], ['refuse', 'test-mac', true]]);
 });
 
-test('a missing or unprefixed target_studio_id is refused naming tools.requireTargetStudioId', async () => {
+test('a missing or unprefixed target_studio_id is refused naming TOOLS_REQUIRE_TARGET_STUDIO_ID', async () => {
   const r = await g.call('get_studio_state', { target_studio_id: 'alpha' });
   assert.equal(r.isError, true);
-  assert.match(textOf(r), /Invalid target_studio_id 'alpha'.*for example 'main-pc:<id>'.*\(rule: Every Studio tool takes target_studio_id\)/s);
-  assert.equal((await decisions('tools.requireTargetStudioId')).at(-1).detail.given, 'alpha');
+  assert.match(textOf(r), /Invalid target_studio_id 'alpha'.*for example 'main-pc:<id>'.*\(fixed in code: tools\.TOOLS_REQUIRE_TARGET_STUDIO_ID\)/s);
+  assert.equal((await decisions('tools.TOOLS_REQUIRE_TARGET_STUDIO_ID')).at(-1).detail.given, 'alpha');
 });
 
 test('a tool the target machine does not offer is refused', async () => {
@@ -126,12 +128,6 @@ test('observe mode refuses a mutating tool naming gateway.mode, and sends nothin
   assert.deepEqual(JSON.parse(textOf(ok)), { machine: 'test-mac', studio: 'gamma', ran: 'return 2' });
 });
 
-test('the read-only list is itself a rule', async (t) => {
-  await withRules(t, [{ rule: 'gateway.readOnlyTools', value: ['list_roblox_studios'] }]);
-  const r = await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha' });
-  assert.match(textOf(r), /observe mode/);
-});
-
 test('instructions are assembled from agentText rules with machine names filled in', async (t) => {
   const text = g.client.getInstructions();
   assert.match(text, /^Roblox Agent Gateway \(RAG\) bridges .* Machines: 'main-pc' = main-pc label \[connected, hub\], 'test-mac' = test-mac label \[connected\]\./);
@@ -144,7 +140,7 @@ test('instructions are assembled from agentText rules with machine names filled 
   await withRules(t, [
     { rule: 'playtests.allowed', scope: 'machine', target: 'test-mac', value: true },
     { rule: 'playtests.allowed', scope: 'machine', target: 'spare', value: true },
-    { rule: 'agentText.instructions.noShellBase64', value: 'Use save_image for images.' },
+    { rule: 'agentText.instructions.playtestInCopy', value: 'Playtest only in a copy of your own.' },
   ]);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -153,7 +149,8 @@ test('instructions are assembled from agentText rules with machine names filled 
   const changed = fresh.getInstructions();
   await fresh.close();
   assert.match(changed, /- Playtests go to 'test-mac', never 'main-pc' or any other machine: leave out machine/, 'turned-off machines are left out');
-  assert.match(changed, /- Use save_image for images\./);
+  assert.match(changed, /- Playtest only in a copy of your own\.\n/);
+  assert.match(changed, /- Copy it where you need it with save_image/, 'fixed sentences keep their place in the order');
 
   // Several machines, the hub among them: every one is listed and the hub is not refused.
   await withRules(t, [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: true }]);
@@ -172,7 +169,7 @@ test('the activity feed is read-only and answers only to a loopback Host', async
   const base = g.gw.url.replace(/\/mcp$/, '');
   const entries = await g.activity();
   assert.ok(entries.some((e) => e.kind === 'event' && /connected \(\d+ tools\)/.test(e.message)));
-  assert.ok(entries.every((e) => e.kind !== 'decision' || (e.rule && e.ruleTitle)), 'every Decision names its rule');
+  assert.ok(entries.every((e) => e.kind !== 'decision' || (e.rule && e.ruleTitle) || e.constant), 'every Decision names its rule or constant');
   assert.notEqual((await fetch(`${base}/api/activity`, { method: 'POST' })).status, 200);
   const status = await new Promise((resolve, reject) => {
     const req = http.request(`${base}/api/activity`, { headers: { host: 'evil.example:80' } }, (res) => { res.resume(); resolve(res.statusCode); });
@@ -180,12 +177,13 @@ test('the activity feed is read-only and answers only to a loopback Host', async
     req.end();
   });
   assert.equal(status, 403);
-  assert.equal((await decisions('network.guard.loopbackHost')).at(-1).detail.host, 'evil.example');
+  assert.equal((await decisions('network.NETWORK_GUARD_LOOPBACK_HOST')).at(-1).detail.host, 'evil.example');
 });
 
-test('the default port comes from the rules: the dev port, else the gateway port', () => {
-  assert.equal(resolvePort(createRegistry()), 5747);
-  const r = unfixedRegistry(['network.v3DevPort']); // fixed; cut-over empties its default
-  r.useValues({ global: { 'network.v3DevPort': null } });
-  assert.equal(resolvePort(r), r.get('network.port'));
+test('the default port: the dev port while it is set, else the gateway port rule', () => {
+  const r = createRegistry();
+  assert.equal(resolvePort(r), 5747);
+  assert.equal(resolvePort(r, null), r.get('network.port'), 'the cut-over sets NETWORK_V3_DEV_PORT to null');
+  r.useValues({ global: { 'network.port': 4800 } });
+  assert.equal(resolvePort(r, null), 4800);
 });

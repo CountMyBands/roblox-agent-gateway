@@ -1,0 +1,526 @@
+// @ts-check
+// Fixed values for agentText: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/agentText.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ---------------------------------------------------- the instructions
+
+/**
+ * Opening line.
+ *
+ * Why: Tells the agent what the gateway is and which machines it can reach.
+ * v2: server.js:2704
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.intro.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_INTRO = 'Roblox Agent Gateway (RAG) bridges Roblox Studio on several machines into one tool set. Machines: {machines}.';
+
+/**
+ * How each machine is listed.
+ *
+ * Why: One entry per enabled machine, joined with ", "; {hubFlag} is ", hub" on the hub. The state is a snapshot from when the session started.
+ * v2: server.js:1481-1484
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.machineEntry.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_MACHINE_ENTRY = "'{name}' = {label} [{state}{hubFlag}]";
+
+/**
+ * When no machine is configured.
+ *
+ * Why: Stands in for {machines} on a gateway with no enabled machine.
+ * v2: server.js:2704
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.noMachines.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_NO_MACHINES = 'none configured';
+
+/**
+ * Hub name in the opening when there is none.
+ *
+ * Why: Stands in for {hub} in the hub sentence when no hub is configured.
+ * v2: server.js:2704
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.hubUnnamedInIntro.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO = "the gateway's own PC";
+
+/**
+ * Hub name in the rules when there is none.
+ *
+ * Why: Stands in for {hub} in the rule lines when no hub is configured.
+ * v2: server.js:2701
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.hubUnnamed.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED = 'the hub';
+
+/**
+ * Every call names its Studio.
+ *
+ * Why: Routing is stateless, so each call must say which Studio it is for; v2 hard-coded the example as one machine name.
+ * v2: server.js:2700-2717 (instructions())
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.routing.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_ROUTING = "Every Studio-bound call takes a target_studio_id from list_roblox_studios (machine-prefixed, e.g. '{hubName}:<id>'); nothing is remembered between calls.";
+
+/**
+ * Every call says why.
+ *
+ * Why: The user follows what agents do on the History page.
+ * v2: server.js:2700-2717 (instructions())
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.intent.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_INTENT = 'Every call also takes an intent: one specific sentence on why, which the user reads in History.';
+
+/**
+ * Heading before the rule lines.
+ *
+ * Why: Separates the overview from the rule lines, each of which follows as "- <sentence>".
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.rulesHeading.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_RULES_HEADING = 'Rules:';
+
+/**
+ * Open and close Studio only through the gateway.
+ *
+ * Why: Launches are spaced and watched to protect the account; windows agents leave open pile up, and the user's own windows are theirs.
+ * v2: server.js:2700-2717 (instructions())
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.openClose.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE = "Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.";
+
+/**
+ * Playtests go only to machines that allow them.
+ *
+ * Why: Sent when some machine allows playtests and the hub does not; open_test_copy enforces it.
+ * v2: server.js:2700-2717 (instructions())
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.playtestsWhere.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to {playtestMachines}, never {hub} or any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+
+/**
+ * Playtests go only to machines that allow them, the hub among them.
+ *
+ * Why: Sent instead of the sentence above when the hub itself allows playtests.
+ * v2: server.js:2700-2717 (instructions()) (v2 had one playtest machine; the hub among several is new in v3)
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.playtestsWhereWithHub.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB = 'Playtests go to {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+
+/**
+ * Leave autoPick: false Studios alone.
+ *
+ * Why: Machines with autoPick off hold Studios people are using.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.autoPickOff.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF = 'Never playtest on an autoPick: false Studio unless the user asked.';
+
+/**
+ * Run independent tests in parallel.
+ *
+ * Why: Parallel copies finish testing sooner.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.parallelTests.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS = "Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.";
+
+/**
+ * Queue before starting play.
+ *
+ * Why: Two agents starting play on one Studio collide; the queue gives each a turn.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.queuePlay.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY = 'Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.';
+
+/**
+ * Drive playtests from inside Studio.
+ *
+ * Why: Studio's own input tools reach the game without touching the machine's real mouse and keyboard.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.driveInsideStudio.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO = 'Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau.';
+
+/**
+ * Never use the real mouse, keyboard or window focus.
+ *
+ * Why: People work on the machines where Studios run; taking their input or focus disrupts them.
+ * v2: server.js:2700-2717 (instructions())
+ * Learned from: 9b94652
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Only told to agents; the gateway does not enforce it.
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.noOsInput.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT = "Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.";
+
+/**
+ * Use the gateway's tools over hand-made Luau.
+ *
+ * Why: The gateway versions handle relays, size limits and routing that hand-made scripts get wrong.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.useGatewayTools.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS = "Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).";
+
+/**
+ * Uploads go through the approval queue.
+ *
+ * Why: Uploads are permanent and spend the account; the queue is where the user (or a screening rule) decides.
+ * v2: server.js:2700-2717 (instructions())
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.uploadsWaitForApproval.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL = "Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending.";
+
+/**
+ * Cancel your own requests.
+ *
+ * Why: Withdrawing is the agent's job, not the user's.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.cancelNotDecline.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE = 'To withdraw a pending request you no longer want, cancel it with cancel_asset_request instead of asking the user to decline it.';
+
+/**
+ * Returned images are saved on the hub.
+ *
+ * Why: Agents can reuse an image by its path instead of handling its data.
+ * v2: server.js:2700-2717 (instructions())
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.imagesSavedOnHub.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'Every image a tool returns is also saved on the hub and the result says where.';
+
+/**
+ * Copy images with save_image, never a shell.
+ *
+ * Why: Antivirus flags base64 decoding in a shell as an attack and blocks it.
+ * v2: server.js:2700-2717 (instructions())
+ * Learned from: 81d3625
+ * Only told to agents; the gateway does not enforce it.
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.noShellBase64.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).";
+
+/**
+ * Restart a machine only when it is down.
+ *
+ * Why: A restart drops every Studio and playtest on that machine.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the fixed rule agentText.instructions.restartOnlyWhenDown.
+ */
+export const AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN = 'Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.';
+
+/**
+ * The fixed instruction sentences above, by the name agentText.instructions.order
+ * uses for them. A name in that list that is neither here nor an editable
+ * agentText.instructions.<name> rule is skipped.
+ *
+ * Why: the order is a setting, the wording is not; the instructions builder
+ * (src/core/instructions.js) looks each name up here or in the rules.
+ * v2: server.js:2700-2717 (instructions())
+ */
+export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
+  intro: AGENT_TEXT_INSTRUCTIONS_INTRO,
+  machineEntry: AGENT_TEXT_INSTRUCTIONS_MACHINE_ENTRY,
+  noMachines: AGENT_TEXT_INSTRUCTIONS_NO_MACHINES,
+  hubUnnamedInIntro: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO,
+  hubUnnamed: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED,
+  routing: AGENT_TEXT_INSTRUCTIONS_ROUTING,
+  intent: AGENT_TEXT_INSTRUCTIONS_INTENT,
+  rulesHeading: AGENT_TEXT_INSTRUCTIONS_RULES_HEADING,
+  openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,
+  playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
+  playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
+  autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
+  parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,
+  queuePlay: AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY,
+  driveInsideStudio: AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO,
+  noOsInput: AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT,
+  useGatewayTools: AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS,
+  uploadsWaitForApproval: AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL,
+  cancelNotDecline: AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE,
+  imagesSavedOnHub: AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB,
+  noShellBase64: AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64,
+  restartOnlyWhenDown: AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN,
+});
+
+// ------------------------------------------------------ datamodel hints
+
+/**
+ * Hint: Studio is between modes.
+ *
+ * Why: Re-sending commands during a mode change makes it take longer.
+ * v2: server.js:2252
+ * Applies to: execute_luau, start_stop_play, get_studio_state
+ * Was the fixed rule agentText.hints.transient.
+ */
+export const AGENT_TEXT_HINTS_TRANSIENT = 'TRANSIENT: Studio is mid play-mode transition. WAIT and poll get_studio_state on this target until the datamodel you need (Edit/Server/Client) is listed, instead of re-sending commands. Never re-send start_stop_play while a transition is in progress - it makes the window longer.';
+
+/**
+ * Hint: a playtest is running.
+ *
+ * Why: Stops agents waiting forever, or stopping the user's own playtest.
+ * v2: server.js:2269
+ * Was the fixed rule agentText.hints.playRunning.
+ */
+export const AGENT_TEXT_HINTS_PLAY_RUNNING = 'PLAYTEST RUNNING: Studio is in Play mode (datamodels: {available}){missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Server or Client if that fits the task. Otherwise stop the playtest with start_stop_play only if you started it; if the user is playtesting, tell them this needs Edit mode. If you need a playtest of your own, queue for the next one with wait_for_playtest.';
+
+/**
+ * Hint: no playtest is running.
+ *
+ * Why: Stops agents waiting for a Play datamodel that will never appear.
+ * v2: server.js:2271
+ * Was the fixed rule agentText.hints.editMode.
+ */
+export const AGENT_TEXT_HINTS_EDIT_MODE = 'EDIT MODE: no playtest is running (datamodels: {available}){missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Edit, or if the task needs a playtest, queue for one with wait_for_playtest, then start it with start_stop_play once it is your turn.';
+
+/**
+ * Hint: the datamodel is there now.
+ *
+ * Why: The call failed during a transition that has since finished.
+ * v2: server.js:2265
+ * Was the fixed rule agentText.hints.settledRetry.
+ */
+export const AGENT_TEXT_HINTS_SETTLED_RETRY = 'Studio has settled in {mode} mode and the {datamodel} datamodel is available now (datamodels: {available}). Retry the call.';
+
+/**
+ * Hint: play is still settling.
+ *
+ * Why: Play started but Studio was not ready within the gateway's wait.
+ * v2: server.js:2245
+ * Applies to: start_stop_play
+ * Was the fixed rule agentText.hints.stillSettling.
+ */
+export const AGENT_TEXT_HINTS_STILL_SETTLING = 'Note: the transition is still settling after ~100s{latest}. Poll get_studio_state until the datamodel you need is available before running other tools; do NOT re-send start_stop_play.';
+
+// ------------------------------------------------------------ refusals
+
+/**
+ * Refusal: agent Play is off.
+ *
+ * Why: A final refusal, so agents do not queue for a turn that can never come.
+ * v2: server.js:2362-2379
+ * Learned from: 28bec85
+ * Applies to: start_stop_play, wait_for_playtest
+ * Was the fixed rule agentText.refusals.playDisabled.
+ */
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED = "Play is turned off for agents on '{target}': start_stop_play is disabled {where} in Roblox Agent Gateway, so no agent playtest can start there. This is final - do not queue, wait or retry. {fix}";
+
+/**
+ * Fix when Play is off everywhere.
+ *
+ * Why: Fills {fix} when Play is off on every machine.
+ * v2: server.js:2378
+ * Was the fixed rule agentText.refusals.playDisabledFixEverywhere.
+ */
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn start_stop_play back on in the gateway dashboard's Tools page.";
+
+/**
+ * Fix when Play is off on one machine.
+ *
+ * Why: Fills {fix} when Play is off on one machine.
+ * v2: server.js:2378
+ * Was the fixed rule agentText.refusals.playDisabledFixMachine.
+ */
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' in the gateway dashboard's Tools page.";
+
+/**
+ * Refusal: tool turned off.
+ *
+ * Why: Answer to a call of a tool the user turned off everywhere.
+ * v2: server.js:2444,3042-3044
+ * Was the fixed rule agentText.refusals.toolDisabled.
+ */
+export const AGENT_TEXT_REFUSALS_TOOL_DISABLED = "Tool '{tool}' is disabled in Roblox Agent Gateway.";
+
+/**
+ * Refusal: tool turned off on that machine.
+ *
+ * Why: Answer to a call of a tool the user turned off on one machine.
+ * v2: server.js:2477-2479
+ * Was the fixed rule agentText.refusals.toolDisabledOnMachine.
+ */
+export const AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE = "Tool '{tool}' is disabled on machine '{machine}' ({label}) in Roblox Agent Gateway. Choose a target on another machine or enable the tool in the gateway dashboard.";
+
+/**
+ * Refusal: machine lacks the tool.
+ *
+ * Why: Machines on different Studio versions offer different tools.
+ * v2: server.js:2476
+ * Was the fixed rule agentText.refusals.toolNotOnMachine.
+ */
+export const AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE = "Tool '{tool}' is not provided by machine '{machine}' ({label}). Choose a target_studio_id on a machine that provides it.";
+
+/**
+ * Refusal: no usable target_studio_id.
+ *
+ * Why: Routing is stateless, so a call without a machine-prefixed Studio id cannot go anywhere.
+ * v2: server.js:2104, 2477
+ * Was the fixed rule agentText.refusals.invalidTarget.
+ */
+export const AGENT_TEXT_REFUSALS_INVALID_TARGET = "Tool '{tool}' needs a target_studio_id. Invalid target_studio_id '{given}'. Call list_roblox_studios and use the full machine-prefixed id, for example '{hubName}:<id>'.";
+
+/**
+ * Refusal: no machine that allows playtests can take a copy.
+ *
+ * Why: With several playtest machines, says why each one was passed over, so the agent knows whether waiting helps.
+ * v2: lib/test-copies.js:246-272 (one playtest machine: its own refusal; several are new in v3)
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule agentText.refusals.noPlaytestMachineFree.
+ */
+export const AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE = 'No machine that allows playtests can take a test copy right now: {reasons}. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on {hub} or any other machine.';
+
+/**
+ * A call could not run.
+ *
+ * Why: Says which Studio and machine failed and why, so the agent can pick another target or report it.
+ * v2: server.js:2539
+ * Was the fixed rule agentText.refusals.callFailed.
+ */
+export const AGENT_TEXT_REFUSALS_CALL_FAILED = "Target '{target}' on machine '{machine}' ({label}) could not run '{tool}': {error}";
+
+/**
+ * A call got no answer.
+ *
+ * Why: Timed-out calls may have run, so agents must check rather than blindly resend.
+ * v2: server.js:2163-2165
+ * Was the fixed rule agentText.refusals.callTimedOut.
+ */
+export const AGENT_TEXT_REFUSALS_CALL_TIMED_OUT = "Tool '{tool}' got no answer from {target} within {seconds}s; the request was cancelled and not repeated (it may still have run in Studio).{marked} The machine's backend was not restarted, and other Studios on it are unaffected.";
+
+/**
+ * Play start or stop got no answer.
+ *
+ * Why: Mode changes can take minutes; re-sending makes them longer.
+ * v2: server.js:2159-2161
+ * Applies to: start_stop_play
+ * Was the fixed rule agentText.refusals.transitionTimedOut.
+ */
+export const AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT = "'{tool}' did not respond within {minutes} minutes, but the transition may still be completing in Studio. The backend was left running. Poll get_studio_state on '{target}' until the datamodel you need appears; do NOT re-send '{tool}'.";
+
+// --------------------------------------------------------------- notes
+
+/**
+ * State of a Studio that is not answering.
+ *
+ * Why: get_studio_state answers at once from what the gateway knows instead of timing out.
+ * v2: server.js:2172-2184
+ * Applies to: get_studio_state
+ * Was the fixed rule agentText.notes.unresponsiveState.
+ */
+export const AGENT_TEXT_NOTES_UNRESPONSIVE_STATE = `- Current Studio Mode: Unknown (not responding)
+- Available DataModels: none
+Studio {target} is {connection} but not responding{since}: likely loading, a modal dialog, or a busy main thread. Last error: {lastError}.{until} Pick another Studio or ask the user to check that window.`;
+
+/**
+ * List note: Studio not answering.
+ *
+ * Why: Explains why calls to that Studio fail fast.
+ * v2: server.js:2031
+ * Applies to: list_roblox_studios
+ * Was the fixed rule agentText.notes.unresponsiveStudio.
+ */
+export const AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO = 'Connected but not answering (loading, a modal dialog, or a busy main thread). Calls to it fail fast until it answers again; it rejoins by itself. Pick another Studio or ask the user to check this window.';
+
+/**
+ * List note: Play off for agents.
+ *
+ * Why: Said once per list so agents pick a Studio where Play is allowed.
+ * v2: server.js:2021
+ * Applies to: list_roblox_studios
+ * Was the fixed rule agentText.notes.agentPlayOff.
+ */
+export const AGENT_TEXT_NOTES_AGENT_PLAY_OFF = 'Play is turned off for agents here ({setting}): wait_for_playtest and start_stop_play are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.';
+
+/**
+ * List note: kept out of automatic picks.
+ *
+ * Why: Said once per list so agents leave those Studios alone.
+ * v2: server.js:2024,2392
+ * Learned from: e53bfad
+ * Applies to: list_roblox_studios, wait_for_playtest
+ * Was the fixed rule agentText.notes.autoPickOff.
+ */
+export const AGENT_TEXT_NOTES_AUTO_PICK_OFF = 'Kept out of automatic picks (its machine has "autoPick": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to.';
+
+/**
+ * List note: this is a test copy.
+ *
+ * Why: Gives agents permission to playtest in their own copy without asking, and reminds them to close it afterwards.
+ * v2: server.js:2023
+ * Learned from: 8185413
+ * Applies to: list_roblox_studios
+ * Was the fixed rule agentText.notes.testCopy.
+ */
+export const AGENT_TEXT_NOTES_TEST_COPY = 'A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done.';
+
+/**
+ * Reminder to close a test copy.
+ *
+ * Why: Agents forget copies, so stopping Play in one reminds them to close it and finished copies do not linger.
+ * v2: server.js:2520-2523
+ * Learned from: 8185413
+ * Applies to: start_stop_play
+ * Was the fixed rule agentText.notes.closeYourCopy.
+ */
+export const AGENT_TEXT_NOTES_CLOSE_YOUR_COPY = "This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '{target}' }.";
+
+/**
+ * Note: play start was held.
+ *
+ * Why: Explains the delay so agents do not add a wait of their own.
+ * v2: server.js:2517-2519
+ * Learned from: 9c90cb1
+ * Applies to: start_stop_play
+ * Was the fixed rule agentText.notes.warmup.
+ */
+export const AGENT_TEXT_NOTES_WARMUP = 'The gateway held this start for {seconds}s: the window had just connected, and Studio crashes when play starts while a place is still loading. No need to wait yourself.';
+
+/**
+ * Note: where a returned image was saved.
+ *
+ * Why: {savedAt} is "Image saved at <path>." (or "Images saved at <paths>."); agents copy images with save_image instead of decoding them in a shell.
+ * v2: lib/saved-images.js:69-72
+ * Learned from: 81d3625
+ * Applies to: save_image
+ * Was the fixed rule agentText.notes.imageSaved.
+ */
+export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show it, use save_image to copy it where you need it (or attach it by path); never decode or re-save the image through a shell.';

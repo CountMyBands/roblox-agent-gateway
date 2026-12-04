@@ -5,6 +5,7 @@
 // Note: the router strips intent from the arguments it forwards, so
 // open_test_copy must take the purpose from the raw call (router.call's
 // rawArgs) before that.
+import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../constants/testCopies.js';
 
 /**
  * @typedef {object} TestCopy
@@ -16,19 +17,18 @@
  * @property {string} [project]    the Rojo project merged into it, if any
  * @property {string|null} purpose what it is for: the agent's purpose/label, else the call's intent; null if neither was given
  * @property {string} openedAt     ISO time
- * @property {string} lastUsedAt   ISO time of the last call on it (testCopies.touchOnEveryCall)
+ * @property {string} lastUsedAt   ISO time of the last call on it (TEST_COPIES_TOUCH_ON_EVERY_CALL)
  */
 
 /**
  * A copy's purpose: an explicit `purpose` (or run_playtest's `label`)
  * argument, else the call's `intent`, on one line and cut to
- * testCopies.purposeMaxChars. Null when the call gave none of them.
+ * TEST_COPIES_PURPOSE_MAX_CHARS. Null when the call gave none of them.
  * @param {Record<string, *>|null|undefined} args the tool call's arguments, intent included
- * @param {import('../rules/registry.js').Registry} rules
+ * @param {number} [max] longest purpose kept, in characters
  * @returns {string|null}
  */
-export function purposeFrom(args, rules) {
-  const max = /** @type {number} */ (rules.get('testCopies.purposeMaxChars'));
+export function purposeFrom(args, max = TEST_COPIES_PURPOSE_MAX_CHARS) {
   for (const key of ['purpose', 'label', 'intent']) {
     const v = args?.[key];
     if (typeof v !== 'string') continue;

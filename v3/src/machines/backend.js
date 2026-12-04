@@ -12,6 +12,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
+import {
+  HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
+} from '../constants/health.js';
+import { MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
+import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -157,7 +163,7 @@ export class Backend {
           stderr: 'pipe',
         });
         const stderr = link.stderr;
-        if (stderr && this.rules.get('data.logs.backendStderr')) {
+        if (stderr && DATA_LOGS_BACKEND_STDERR) {
           stderr.setEncoding('utf8');
           stderr.on('data', (chunk) => {
             for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) this.activity.event({ type: 'stderr', machine: this.id, message: line });
@@ -165,7 +171,7 @@ export class Backend {
         } else stderr?.resume();
         link.onerror = (e) => { if (!this.#retired.has(link)) this.markDown(e, generation); };
         link.onclose = () => { if (!this.#retired.has(link)) this.markDown(new Error('Studio MCP server process or pipe closed'), generation); };
-        await client.connect(link, { timeout: this.rules.get('health.connectTimeoutMs', this.ctx) });
+        await client.connect(link, { timeout: HEALTH_CONNECT_TIMEOUT_MS });
         if (generation !== this.generation || !this.enabled) { await discard(); return false; }
         const tools = await this.#listTools(client);
         if (generation !== this.generation || !this.enabled) { await discard(); return false; }
@@ -174,7 +180,7 @@ export class Backend {
         this.pid = link.pid ?? null;
         this.tools = tools;
         this.toolsFrom = 'live';
-        const legacy = this.tools.filter((tool) => this.rules.get('tools.legacyHidden').includes(tool.name)).map((tool) => tool.name);
+        const legacy = this.tools.filter((tool) => TOOLS_LEGACY_HIDDEN.includes(tool.name)).map((tool) => tool.name);
         if (legacy.length) this.activity.event({ type: 'machine', machine: this.id, message: `this Studio MCP build still offers ${legacy.join(', ')}, which the gateway never forwards; update Roblox Studio on this machine` });
         this.#writeCache();
         // "connected" only once the tool list is in, so nothing races it.
@@ -199,12 +205,12 @@ export class Backend {
 
   /** @param {Client} client @returns {Promise<Tool[]>} */
   async #listTools(client) {
-    const timeout = this.rules.get('health.toolsListTimeoutMs', this.ctx);
-    if (!this.rules.get('machines.lenientToolSchemas')) {
+    const timeout = HEALTH_TOOLS_LIST_TIMEOUT_MS;
+    if (!MACHINES_LENIENT_TOOL_SCHEMAS) {
       return /** @type {Tool[]} */ ((await client.listTools({}, { timeout })).tools);
     }
     const result = await client.request({ method: 'tools/list', params: {} }, LENIENT_TOOLS, { timeout });
-    const junk = new Set(/** @type {string[]} */ (this.rules.get('machines.lenientToolSchemas.stripKeys')));
+    const junk = new Set(MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS);
     return /** @type {Tool[]} */ (result.tools
       .filter((tool) => tool && typeof tool === 'object' && typeof (/** @type {*} */ (tool)).name === 'string')
       .map((tool) => stripKeys(tool, junk)));
@@ -233,14 +239,14 @@ export class Backend {
     this.state = 'down';
     this.lastError = errorText(error);
     if (this.reconnectTimer) return;
-    const first = this.rules.get('health.reconnect.initialMs', this.ctx);
-    const max = this.rules.get('health.reconnect.maxMs', this.ctx);
+    const first = HEALTH_RECONNECT_INITIAL_MS;
+    const max = HEALTH_RECONNECT_MAX_MS;
     const delay = Math.min(this.backoff ?? first, max);
     this.backoff = Math.min(delay * 2, max);
     if (!this.announcedDown) {
       this.announcedDown = true;
       this.activity.decide({
-        rule: 'health.reconnect.initialMs', action: 'retry', machine: this.id,
+        constant: 'health.HEALTH_RECONNECT_INITIAL_MS', action: 'retry', machine: this.id,
         summary: `Machine '${this.id}' is down (${this.lastError}); reconnecting in ${delay / 1000} s, then backing off up to ${max / 1000} s`,
         detail: { error: this.lastError, delayMs: delay, maxMs: max },
       });
@@ -279,7 +285,7 @@ export class Backend {
    */
   async answersPing() {
     if (this.state !== 'connected' || !this.client) return false;
-    try { await this.client.ping({ timeout: this.rules.get('health.pingTimeoutMs') }); return true; }
+    try { await this.client.ping({ timeout: HEALTH_PING_TIMEOUT_MS }); return true; }
     catch (e) { return isServerError(e); }
   }
 

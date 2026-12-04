@@ -1,0 +1,219 @@
+// @ts-check
+// Fixed values for signIn: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/signIn.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+/**
+ * Check sign-in before a launch.
+ *
+ * Why: A machine not checked since the gateway started, or last seen signed out, is checked again before a launch goes through.
+ * v2: lib/studio-signin.js:181-192 (problemNow)
+ * Learned from: d372909
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_place, open_test_copy
+ * Was the fixed rule signIn.checkBeforeLaunch.
+ */
+export const SIGN_IN_CHECK_BEFORE_LAUNCH = true;
+
+/**
+ * Every login dialog is a sign-out.
+ *
+ * Why: A login dialog after a session race really did sign the account out for every Studio on that machine, so no dialog is excused.
+ * v2: lib/studio-signin.js:61-85 (newest event wins; dialog = signed_out)
+ * Learned from: 2026-12-04, d372909, 0149abe
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule signIn.dialogMeansSignedOut.
+ */
+export const SIGN_IN_DIALOG_MEANS_SIGNED_OUT = true;
+
+/**
+ * Sign-in beats a dialog logged at the same moment.
+ *
+ * Why: When a login success and a dialog share a timestamp, the machine counts as signed in.
+ * v2: lib/studio-signin.js:79-80
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule signIn.successWinsTie.
+ */
+export const SIGN_IN_SUCCESS_WINS_TIE = true;
+
+/**
+ * An unreadable check keeps the last state.
+ *
+ * Why: A check that finds no sign-in events never clears a known sign-out.
+ * v2: lib/studio-signin.js:131-132
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule signIn.unknownKeepsState.
+ */
+export const SIGN_IN_UNKNOWN_KEEPS_STATE = true;
+
+/**
+ * Remember sign-outs across restarts.
+ *
+ * Why: A machine signed out before a restart stays refused until it is checked again.
+ * v2: lib/studio-signin.js:102-119; server.js:811 (<data>/sign-in.json, loaded as never checked)
+ * Learned from: d372909
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule signIn.persistState.
+ */
+export const SIGN_IN_PERSIST_STATE = true;
+
+/**
+ * Only the user can sign back in.
+ *
+ * Why: The gateway never signs in for the user; it tells them which machine needs it and clears the alert once Studio has signed in.
+ * v2: lib/studio-signin.js:88, 218 (signedOutMessage; fix text)
+ * Learned from: 63ff388
+ * Applies to: gateway_status, dashboard
+ * Agents are told: SIGN_IN_ONLY_USER_CLEARS_TEXT.
+ * Was the fixed rule signIn.onlyUserClears.
+ */
+export const SIGN_IN_ONLY_USER_CLEARS = true;
+
+/**
+ * What agents are told when SIGN_IN_ONLY_USER_CLEARS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule signIn.onlyUserClears.
+ */
+export const SIGN_IN_ONLY_USER_CLEARS_TEXT = 'Studio on {machine} is signed out: sign in';
+
+/**
+ * Check only connected machines.
+ *
+ * Why: Machines that are down or turned off are skipped, since their logs can't be read anyway.
+ * v2: server.js:806 (enabled and connected)
+ * Learned from: 63ff388
+ * Was the fixed rule signIn.connectedMachinesOnly.
+ */
+export const SIGN_IN_CONNECTED_MACHINES_ONLY = true;
+
+// ------------------------------------------------------------ cadence
+
+/**
+ * Check each machine every (ms).
+ *
+ * Why: Routine check of every connected machine, to notice a sign-out that happened outside a launch.
+ * v2: lib/studio-signin.js:26 (signIn.checkEveryMs)
+ * Learned from: 63ff388
+ * Was the fixed rule signIn.checkEveryMs.
+ */
+export const SIGN_IN_CHECK_EVERY_MS = 600_000;
+
+/**
+ * Check a signed-out machine every (ms).
+ *
+ * Why: Clears the alert soon after the user signs back in.
+ * v2: lib/studio-signin.js:28 (signIn.signedOutCheckEveryMs)
+ * Learned from: 63ff388
+ * Was the fixed rule signIn.signedOutCheckEveryMs.
+ */
+export const SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS = 30_000;
+
+/**
+ * Reuse a check younger than (ms).
+ *
+ * Why: Launches close together share one log read instead of each asking the machine.
+ * v2: lib/studio-signin.js:30 (signIn.reuseMs)
+ * Was the fixed rule signIn.reuseMs.
+ */
+export const SIGN_IN_REUSE_MS = 10_000;
+
+/**
+ * First check after start (ms).
+ *
+ * Why: Gives machines time to connect before the first round of checks.
+ * v2: lib/studio-signin.js:32 (signIn.startupDelayMs)
+ * Was the fixed rule signIn.startupDelayMs.
+ */
+export const SIGN_IN_STARTUP_DELAY_MS = 20_000;
+
+/**
+ * Check a new window for the login dialog after (ms).
+ *
+ * Why: A launch that has not connected after a few seconds is checked for the login dialog, so it fails fast instead of waiting minutes.
+ * v2: lib/place-launcher.js:39, 284-291 (openPlace.signInCheckAfterMs)
+ * Learned from: 63ff388
+ * Applies to: open_place, open_test_copy
+ * Agents are told: SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT.
+ * Was the fixed rule signIn.afterLaunchCheckMs.
+ */
+export const SIGN_IN_AFTER_LAUNCH_CHECK_MS = 8000;
+
+/**
+ * What agents are told when SIGN_IN_AFTER_LAUNCH_CHECK_MS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule signIn.afterLaunchCheckMs.
+ */
+export const SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT = 'Studio on {label} opened {place} on its login dialog, so it could never connect to Studio MCP. Tell the user to open Roblox Studio on {label} and sign in.';
+
+/**
+ * Then check it again every (ms).
+ *
+ * Why: Keeps watching a starting window for the login dialog until it connects.
+ * v2: lib/place-launcher.js:40 (openPlace.signInCheckEveryMs)
+ * Was the fixed rule signIn.afterLaunchCheckEveryMs.
+ */
+export const SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS = 15_000;
+
+/**
+ * Count dialogs from just before the launch (ms).
+ *
+ * Why: Only login dialogs from this launch (allowing for clock slack) fail it; older ones were already judged.
+ * v2: lib/place-launcher.js:249 (launchedAt - 5 s)
+ * Was the fixed rule signIn.launchSlackMs.
+ */
+export const SIGN_IN_LAUNCH_SLACK_MS = 5000;
+
+// ------------------------------------------------------------ Studio's log format (platform)
+
+/**
+ * Log line for the login dialog.
+ *
+ * Why: Studio writes this when it shows its login dialog; if Roblox rewords it, the state turns "unknown" and the protection is off.
+ * v2: lib/studio-signin.js:36-39; lib/place-hosts.js:276
+ * Learned from: 63ff388
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule signIn.patterns.dialog.
+ */
+export const SIGN_IN_PATTERNS_DIALOG = 'StudioKeyEvents\\] show login dialog \\[start\\]';
+
+/**
+ * Log line for a successful sign-in.
+ *
+ * Why: Studio writes this when a sign-in succeeds, which clears the alert.
+ * v2: lib/studio-signin.js:38; lib/place-hosts.js:276
+ * Learned from: 63ff388
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule signIn.patterns.success.
+ */
+export const SIGN_IN_PATTERNS_SUCCESS = 'StudioKeyEvents\\] login \\[end\\]\\[success\\]';
+
+/**
+ * Log line timestamp.
+ *
+ * Why: Studio log lines start with an ISO-8601 UTC time, which orders the events.
+ * v2: lib/studio-signin.js:40
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule signIn.patterns.lineTime.
+ */
+export const SIGN_IN_PATTERNS_LINE_TIME = '^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z)';
+
+/**
+ * Newest Studio logs read.
+ *
+ * Why: Only the newest Studio logs matter for the current session (with the last 6 matching lines of each, 200 characters per line).
+ * v2: lib/place-hosts.js:271-283 (SIGNIN_LOGS 8, SIGNIN_LINES 6, 200 chars; crash-handler and player logs left out)
+ * Learned from: 63ff388
+ * Was the fixed rule signIn.logsToScan.
+ */
+export const SIGN_IN_LOGS_TO_SCAN = 8;
+
+/**
+ * Studio log folders.
+ *
+ * Why: Where Studio writes its logs on Windows and on a Mac (Mac files named *_Studio_*_last.log).
+ * v2: lib/place-hosts.js:277, 280-281
+ * Learned from: 63ff388
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule signIn.logFolders.
+ */
+export const SIGN_IN_LOG_FOLDERS = Object.freeze(['%LOCALAPPDATA%\\Roblox\\logs', '~/Library/Logs/Roblox']);

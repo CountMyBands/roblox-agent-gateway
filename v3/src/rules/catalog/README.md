@@ -1,6 +1,6 @@
 # Rule catalog
 
-Every behaviour of the gateway is declared here, one `defineRule` per rule (see `../define.js` for the fields). The gateway reads rules only through the registry, and code outside `src/rules/` may not hold behaviour numbers or policy strings of its own (`npm run check:rules`).
+Every setting a person can change is declared here, one `defineRule` per rule (see `../define.js` for the fields). The app shows these and nothing else. A value nobody changes is not a rule: it is a documented constant in `../../constants/<group>.js` (see `../../constants/README.md`; the user, 2026-12-04: "If you can't change the settings, we shouldn't show them"). The gateway reads rules only through the registry, and code outside `src/rules/` and `src/constants/` may not hold behaviour numbers of its own (`npm run check:rules`).
 
 ## Conventions
 
@@ -11,8 +11,8 @@ Every behaviour of the gateway is declared here, one `defineRule` per rule (see 
 - **`scopes`**: add `'machine'` for anything that can sensibly differ per machine (launch gap, Play warm-up, test copies at once, agent Play, autoPick, Studio paths, idle close…). Add `'place'` only where a game could reasonably differ.
 - **`safetyRail: true`** for rules that protect the Roblox account, the user's machines or work, or the approval gate.
 - **`level`**: `essential` (shown in Key rules; about 30 overall), `advanced` (tuning), or `platform` (facts about Studio, Roblox or the OS, such as paths and log patterns).
-- **`fixed: true`** for an internal constant, platform fact or protocol detail nobody would change (poll intervals, backoffs, caches, log patterns, Roblox limits, wording that describes how the gateway works). It keeps its default everywhere, takes no machine or place scope, and the registry and store refuse any value for it. Settings lists it read-only under "Fixed values", so nothing is hidden. Prefer fewer settings over hidden ones: a rule stays editable only if a stranger might plausibly change it (the catalog test caps how many are editable).
+- **Only what a person may change.** An internal constant, platform fact or protocol detail nobody would change (poll intervals, backoffs, caches, log patterns, Roblox limits, wording that describes how the gateway works) goes in `src/constants/<group>.js` as a documented `export const`, not here. There is no `fixed` field: `defineRule` refuses it. Prefer fewer settings: a rule belongs here only if a stranger might plausibly change it (the catalog test caps the catalog at 120 rules; 116 today).
 - **`enforcement: 'advised'`** when v2 only tells agents and doesn't enforce (e.g. "edit only on the hub").
-- **`agentText`** is the sentence an agent receives when the rule acts, with `{placeholders}`.
+- **`agentText`** is the sentence an agent receives when the rule acts, with `{placeholders}`. Fixed wording is a `NAME_TEXT` constant instead.
 - **`v2`** is where it lived: `server.js:2406`, `lib/place-launcher.js:36`, or a config key.
 - **`appliesTo`** lists the tool names or views it affects.

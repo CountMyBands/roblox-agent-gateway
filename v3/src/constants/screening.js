@@ -1,0 +1,282 @@
+// @ts-check
+// Fixed values for screening: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/screening.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+/**
+ * Screening program.
+ *
+ * Why: v2 screens only through the OpenAI Codex CLI (`codex exec`) under the user's own Codex login; a stranger may not have it.
+ * v2: lib/assets/review.js:25,272-289 (assets.review.command)
+ * Platform fact (Studio, Roblox or the OS).
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Was the fixed rule screening.command.
+ */
+export const SCREENING_COMMAND = 'codex';
+
+/**
+ * Where to look for Codex off PATH.
+ *
+ * Why: Windows will not spawn the .cmd shim on PATH, so the real executable is found in its install folder.
+ * v2: lib/assets/review.js:173-175,195-207
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.codexPaths.
+ */
+export const SCREENING_CODEX_PATHS = Object.freeze(['%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\codex.exe']);
+
+/**
+ * When to use the fallback model.
+ *
+ * Why: Every failure except local ones (program not found, timeout, no prompt) falls back, since quota errors cannot be listed.
+ * v2: lib/assets/review.js:48-57
+ * Was the fixed rule screening.fallbackOn.
+ */
+export const SCREENING_FALLBACK_ON = 'nonLocalFailures';
+
+/**
+ * Allowed model names.
+ *
+ * Why: The model name reaches a command line that can pass through cmd.exe, so only plain identifier characters are let in.
+ * v2: lib/assets/review.js:35-41
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.modelNamePattern.
+ */
+export const SCREENING_MODEL_NAME_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._:\\/-]{0,79}$';
+
+/**
+ * Screening call timeout (ms).
+ *
+ * Why: A hung screening program is killed after this; the request then waits for a human.
+ * v2: lib/assets/review.js:32,46,358-362; lib/assets/service.js:1538-1543 (assets.review.timeoutMs)
+ * Was the fixed rule screening.timeoutMs.
+ */
+export const SCREENING_TIMEOUT_MS = 600_000;
+
+/**
+ * Refuse to screen without instructions.
+ *
+ * Why: Screening with no instructions or no standards would produce a confident verdict from nothing.
+ * v2: lib/assets/review.js:157-165
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Agents are told: SCREENING_REQUIRE_PROMPT_TEXT.
+ * Was the fixed rule screening.requirePrompt.
+ */
+export const SCREENING_REQUIRE_PROMPT = true;
+
+/**
+ * What agents are told when SCREENING_REQUIRE_PROMPT acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule screening.requirePrompt.
+ */
+export const SCREENING_REQUIRE_PROMPT_TEXT = 'No screening instructions at {path}. Restore screening-prompt.md, or turn the pre-review off in the Assets settings.';
+
+/**
+ * Send titles and descriptions too.
+ *
+ * Why: Only images are judged: the agent wrote the text, the approver can read it, and judging it produced noise.
+ * v2: lib/assets/review.js:1-4; reference/screening-prompt.md:8-10
+ * Was the fixed rule screening.includeText.
+ */
+export const SCREENING_INCLUDE_TEXT = false;
+
+/**
+ * Images per screening call.
+ *
+ * Why: Larger batches are split into several calls so that every image is still seen.
+ * v2: lib/assets/review.js:218,452-460
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.maxImagesPerCall.
+ */
+export const SCREENING_MAX_IMAGES_PER_CALL = 12;
+
+/**
+ * Screening calls at once.
+ *
+ * Why: Calls for one request run one after another to spare the usage limit.
+ * v2: lib/assets/review.js:460
+ * Was the fixed rule screening.parallelCalls.
+ */
+export const SCREENING_PARALLEL_CALLS = 1;
+
+/**
+ * Image types the model can be shown.
+ *
+ * Why: Other images (BMP, TGA) are never screened, so a request carrying one always goes to a human.
+ * v2: lib/assets/review.js:217
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.viewableExtensions.
+ */
+export const SCREENING_VIEWABLE_EXTENSIONS = Object.freeze(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+
+/**
+ * The worst verdict decides.
+ *
+ * Why: Across calls and images, clear < caution < violation, and the worst one is the request's verdict.
+ * v2: lib/assets/review.js:392-393,427
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule screening.worstVerdictWins.
+ */
+export const SCREENING_WORST_VERDICT_WINS = true;
+
+/**
+ * Ignore per-image verdicts that do not add up.
+ *
+ * Why: If image numbers are missing or doubled, the request is judged as one batch, which never loosens anything.
+ * v2: lib/assets/review.js:395-411
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule screening.distrustInconsistentVerdicts.
+ */
+export const SCREENING_DISTRUST_INCONSISTENT_VERDICTS = true;
+
+/**
+ * Backdrop grey behind light art.
+ *
+ * Why: Transparent PNGs are shown to the model over a contrasting grey so white art does not look empty (the upload uses the original).
+ * v2: lib/assets/review.js:291-304
+ * Learned from: 2026-12-04
+ * Was the fixed rule screening.backdrop.behindLight.
+ */
+export const SCREENING_BACKDROP_BEHIND_LIGHT = 80;
+
+/**
+ * Backdrop grey behind dark art.
+ *
+ * Why: The lighter grey keeps dark art on a transparent background visible to the model.
+ * v2: lib/assets/review.js:298
+ * Was the fixed rule screening.backdrop.behindDark.
+ */
+export const SCREENING_BACKDROP_BEHIND_DARK = 176;
+
+/**
+ * Look-only instruction.
+ *
+ * Why: Added after the editable prompt so editing it can never drop it; the model once tried to decode images with a shell.
+ * v2: lib/assets/review.js:152-155,167
+ * Learned from: 2026-12-04, ab8e633
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the fixed rule screening.prompt.lookOnly.
+ */
+export const SCREENING_PROMPT_LOOK_ONLY = 'HOW TO LOOK. Judge only by looking at the attached images. You have no tools for this and need none: do not run commands, open or read files, or try to decode an image yourself. Where an image has transparent areas, it is shown over a plain grey backdrop chosen to contrast with the artwork, so white or light artwork stays visible. The backdrop is not part of the artwork.';
+
+/**
+ * Note when nothing is attached.
+ *
+ * Why: Keeps the answer well-formed for a call that carries no image.
+ * v2: lib/assets/review.js:146
+ * Was the fixed rule screening.prompt.noImages.
+ */
+export const SCREENING_PROMPT_NO_IMAGES = "No images were attached. There is nothing to judge; answer 'clear' with an empty concerns list.";
+
+/**
+ * Saved Community Standards.
+ *
+ * Why: The model judges against a saved copy of the standards, fed in verbatim; it goes stale when Roblox changes them.
+ * v2: lib/assets/review.js:112,136; reference/community-standards.md
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.standards.file.
+ */
+export const SCREENING_STANDARDS_FILE = 'reference/community-standards.md';
+
+/**
+ * Where the standards come from.
+ *
+ * Why: The page the saved copy was taken from, for refreshing it.
+ * v2: reference/community-standards.md:1
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.standards.sourceUrl.
+ */
+export const SCREENING_STANDARDS_SOURCE_URL = 'https://about.roblox.com/community-standards';
+
+/**
+ * Answer format.
+ *
+ * Why: A fixed JSON shape (verdict, summary, worst case, concerns, one verdict per image) so verdicts are parseable whatever the prompt says.
+ * v2: lib/assets/review.js:59-106
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.outputSchema.
+ */
+export const SCREENING_OUTPUT_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    verdict: {
+      type: 'string',
+      enum: ['clear', 'caution', 'violation'],
+      description: 'clear = nothing of concern in any image; caution = plausibly risky or needs a human judgement call; violation = at least one image would breach the standards.',
+    },
+    summary: { type: 'string', description: 'One or two sentences a human can act on.' },
+    worstCase: {
+      type: 'string',
+      description: "The most damaging way a Roblox moderator, or a bad actor, could read any of these images - including what every letter group, number or shape in them could be taken to mean. Say 'none found' only after genuinely looking.",
+    },
+    concerns: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          image: { type: 'string', description: 'Which attached image this is about, as it was labelled in the prompt (number and file name).' },
+          area: { type: 'string', description: 'The standard this falls under, named as it is named in the standards supplied with the prompt.' },
+          detail: { type: 'string', description: 'What specifically in that image raises it.' },
+          severity: { type: 'string', enum: ['low', 'medium', 'high'] },
+        },
+        required: ['image', 'area', 'detail', 'severity'],
+        additionalProperties: false,
+      },
+    },
+    images: {
+      type: 'array',
+      description: "Exactly one entry for EVERY attached image, judged on that image alone. An image flagged 'violation' here is left out of the upload while the others go ahead, so flag only the images that are themselves the problem.",
+      items: {
+        type: 'object',
+        properties: {
+          image: { type: 'integer', description: "The image's number as labelled in the prompt (Image 1 is 1)." },
+          verdict: { type: 'string', enum: ['clear', 'caution', 'violation'], description: "This image's own verdict, graded exactly like the overall one." },
+          reason: { type: 'string', description: "For caution or violation: a short clause saying what in this image decided it, e.g. 'depicts a Molotov cocktail'. Empty when clear." },
+        },
+        required: ['image', 'verdict', 'reason'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['verdict', 'summary', 'worstCase', 'concerns', 'images'],
+  additionalProperties: false,
+}, null, 2);
+
+/**
+ * Codex sandbox flags.
+ *
+ * Why: No session is kept and nothing can be written; it runs in an empty scratch folder.
+ * v2: lib/assets/review.js:272-289
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.codex.sandboxArgs.
+ */
+export const SCREENING_CODEX_SANDBOX_ARGS = Object.freeze(['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--color', 'never']);
+
+/**
+ * Codex features switched off.
+ *
+ * Why: A screening only looks at pictures, so it gets no shell, no MCP servers and no plugins; a shell once decoded images and the antivirus killed it.
+ * v2: lib/assets/review.js:255-270
+ * Learned from: 2026-12-04, ab8e633
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.codex.noToolsArgs.
+ */
+export const SCREENING_CODEX_NO_TOOLS_ARGS = Object.freeze([
+  '--ignore-user-config', '--ignore-rules',
+  ...['shell_tool', 'unified_exec', 'shell_snapshot', 'code_mode_host', 'hooks', 'multi_agent',
+    'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'goals'].flatMap((f) => ['--disable', f]),
+  '-c', 'web_search=disabled',
+]);
+
+/**
+ * Environment removed for Codex.
+ *
+ * Why: Electron's variables would turn a Node-based CLI into a bare Node process.
+ * v2: lib/assets/review.js:244-253
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the fixed rule screening.codex.strippedEnv.
+ */
+export const SCREENING_CODEX_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CODEX_CLI_PATH']);

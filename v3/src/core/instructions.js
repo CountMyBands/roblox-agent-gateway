@@ -1,10 +1,13 @@
 // @ts-check
-// The MCP server instructions, assembled from the agentText.instructions.*
-// rules in the order agentText.instructions.order gives, with machine names
-// filled in. Sentences before the rules heading form the opening paragraph;
-// each one after it is a "- <sentence>" line.
+// The MCP server instructions, assembled in the order
+// agentText.instructions.order gives from the editable
+// agentText.instructions.* rules and the fixed sentences
+// (AGENT_TEXT_INSTRUCTION_SENTENCES), with machine names filled in. Sentences
+// before the rules heading form the opening paragraph; each one after it is a
+// "- <sentence>" line.
 // v2: server.js instructions(), machinesSummary().
 import { fill, quoted } from './text.js';
+import { AGENT_TEXT_INSTRUCTION_SENTENCES as FIXED } from '../constants/agentText.js';
 
 /**
  * @param {import('../rules/registry.js').Registry} rules
@@ -13,7 +16,9 @@ import { fill, quoted } from './text.js';
  */
 export function instructions(rules, router) {
   const id = (/** @type {string} */ name) => `agentText.instructions.${name}`;
-  const say = (/** @type {string} */ name) => /** @type {string} */ (rules.get(id(name)));
+  /** An editable sentence's value, else the fixed one, else undefined. @param {string} name @returns {string|undefined} */
+  const lookup = (name) => (rules.rules.has(id(name)) ? /** @type {string} */ (rules.get(id(name))) : Object.hasOwn(FIXED, name) ? /** @type {Record<string, string>} */ (FIXED)[name] : undefined);
+  const say = (/** @type {string} */ name) => lookup(name) ?? '';
   const hub = router.hub();
   const testers = router.playtestMachines();
   const hubPlays = hub !== null && testers.includes(hub);
@@ -28,7 +33,7 @@ export function instructions(rules, router) {
   const lines = [];
   let heading = null;
   for (const name of /** @type {string[]} */ (rules.get(id('order')))) {
-    if (!rules.rules.has(id(name))) continue; // an id the user typed that names no sentence
+    if (lookup(name) === undefined) continue; // a name the user typed that names no sentence
     if (name === 'rulesHeading') { heading = say(name); continue; }
     // Said only when some machine allows playtests; the "never the hub"
     // wording only when the hub is not one of them.

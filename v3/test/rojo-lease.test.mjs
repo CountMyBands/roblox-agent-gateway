@@ -6,6 +6,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
 import { mayHost, maySync, syncRefusal } from '../src/core/rojoAccess.js';
+import { HEALTH_CONNECT_TIMEOUT_MS, HEALTH_RECONNECT_MAX_MS } from '../src/constants/health.js';
 
 /** A registry with rule values: {global: {...}, machines: {m: {...}}}. */
 function rules(values = {}) {
@@ -101,7 +102,7 @@ test('a window that is gone keeps its project for releaseAfterGoneMs, then the p
 test('an expired holder never blocks a new window, and the default delay outlasts a machine reconnect', () => {
   const r = rules();
   const after = r.get('rojo.connect.releaseAfterGoneMs');
-  assert.ok(after > r.get('health.reconnect.maxMs') + r.get('health.connectTimeoutMs'));
+  assert.ok(after > HEALTH_RECONNECT_MAX_MS + HEALTH_CONNECT_TIMEOUT_MS);
   const leases = new RojoLeases({ rules: r });
   leases.acquire('hollow-game', WIN, { now: T0 });
   leases.onStudioGone('win:a1', T0);

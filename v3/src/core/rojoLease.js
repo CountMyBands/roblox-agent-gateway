@@ -11,6 +11,7 @@
 // Decisions (activity.decide), and throws a RuleRefusal for a refused one.
 // list() is what the Devices map draws: each project to its one holder.
 import { Decision } from '../rules/decision.js';
+import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_TAKEOVER_NOTICE } from '../constants/rojo.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -55,7 +56,7 @@ export class RojoLeases {
    * A Studio window asks to sync a project. Returns the Decision; its
    * detail.outcome says what happened, and action 'refuse' means the window
    * may not sync (throw new RuleRefusal(decision)). Granting a window a
-   * project drops its other projects when rojo.connect.onePerStudio is on.
+   * project drops its other projects when ROJO_CONNECT_ONE_PER_STUDIO is on.
    * @param {string} project
    * @param {StudioRef} studio
    * @param {{takeover?: boolean, by?: string, now?: number}} [o]
@@ -91,7 +92,7 @@ export class RojoLeases {
       return this.#decide({
         rule: 'rojo.connect.takeover', action: 'other', machine: studio.machine, studio: studio.id,
         summary: `Rojo project '${project}' moved from ${held.holder} on '${holder.machine}' to ${here.studio} on '${studio.machine}' (takeover asked for)`,
-        agentText: /** @type {string} */ (this.rules.get('rojo.connect.takeover.notice')),
+        agentText: ROJO_CONNECT_TAKEOVER_NOTICE,
         detail: { ...here, outcome: 'takenOver', released, previous: held.holder, previousId: holder.studioId, previousMachine: holder.machine, previousBy: holder.by },
       });
     }
@@ -182,7 +183,7 @@ export class RojoLeases {
   #grant(project, studio, by, now) {
     /** @type {string[]} */
     const released = [];
-    if (this.rules.get('rojo.connect.onePerStudio') === true) {
+    if (ROJO_CONNECT_ONE_PER_STUDIO) {
       for (const l of this.#leasesOf(studio.id)) if (l.project !== project && this.release(l.project, studio.id)) released.push(l.project);
     }
     const leases = this.leases.get(project) ?? [];

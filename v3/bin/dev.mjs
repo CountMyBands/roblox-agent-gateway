@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Starts Agent Gateway v3 against a machines file and a data folder, for
-// manual development runs. It listens on the port the rules give (5747 while
-// network.v3DevPort is set) and starts in observe mode (gateway.mode), so it
+// manual development runs. It listens on the dev port (NETWORK_V3_DEV_PORT,
+// 5747, in src/constants/network.js) until the cut-over, and starts in observe mode (gateway.mode), so it
 // lists Studios and reads but never launches, closes, plays, edits or uploads.
 //
 //   node bin/dev.mjs --machines <machines.json> --data <data folder> [--port <n>]

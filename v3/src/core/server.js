@@ -10,6 +10,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { instructions } from './instructions.js';
 import { errorText } from '../machines/backend.js';
+import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT } from '../constants/network.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -24,9 +25,13 @@ const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
-/** The port v3 listens on: the dev port while it is set, else the gateway port. @param {Registry} rules @returns {number} */
-export function resolvePort(rules) {
-  return rules.get('network.v3DevPort') ?? rules.get('network.port');
+/**
+ * The port v3 listens on: the dev port while it is set, else the gateway port.
+ * @param {Registry} rules @param {number|null} [devPort] NETWORK_V3_DEV_PORT; the cut-over sets it to null
+ * @returns {number}
+ */
+export function resolvePort(rules, devPort = NETWORK_V3_DEV_PORT) {
+  return devPort ?? rules.get('network.port');
 }
 
 /** @param {string|undefined} hostHeader */
@@ -47,11 +52,11 @@ export async function startServer({ rules, router, activity, version, port }) {
 
   // A page that rebinds its own name to this PC still sends its own Host.
   app.use((req, res, next) => {
-    if (!rules.get('network.guard.loopbackHost') || LOOPBACK_NAMES.has(hostName(req.headers.host))) return next();
-    const d = activity.decide({ rule: 'network.guard.loopbackHost', action: 'refuse', summary: `Refused ${req.method} ${req.path} for host ${hostName(req.headers.host) || '(none)'}`, detail: { host: hostName(req.headers.host), path: req.path } });
+    if (!NETWORK_GUARD_LOOPBACK_HOST || LOOPBACK_NAMES.has(hostName(req.headers.host))) return next();
+    const d = activity.decide({ constant: 'network.NETWORK_GUARD_LOOPBACK_HOST', action: 'refuse', summary: `Refused ${req.method} ${req.path} for host ${hostName(req.headers.host) || '(none)'}`, detail: { host: hostName(req.headers.host), path: req.path } });
     res.status(FORBIDDEN).json({ error: d.forAgent() });
   });
-  app.use(express.json({ limit: rules.get('network.jsonBodyLimitBytes') }));
+  app.use(express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }));
 
   const makeMcpServer = () => {
     const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {} }, instructions: instructions(rules, router) });
@@ -77,7 +82,7 @@ export async function startServer({ rules, router, activity, version, port }) {
   app.get('/api/activity', (_req, res) => { res.json({ entries: activity.list() }); });
   app.get('/api/status', (_req, res) => { res.json(router.status()); });
 
-  const host = rules.get('network.loopbackOnly') ? '127.0.0.1' : '0.0.0.0';
+  const host = NETWORK_LOOPBACK_ONLY ? '127.0.0.1' : '0.0.0.0';
   const listenPort = port ?? resolvePort(rules);
   /** @type {import('node:http').Server} */
   const http = await new Promise((resolve, reject) => {

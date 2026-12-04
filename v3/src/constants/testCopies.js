@@ -1,0 +1,412 @@
+// @ts-check
+// Fixed values for testCopies: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/testCopies.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ---------------------------------------------------------------- making the copy
+
+/**
+ * Hub save time limit (ms).
+ *
+ * Why: A big Team Create save can take minutes; cutting it off marks the Studio as unresponsive mid-save.
+ * v2: server.js:74
+ * Learned from: server.js HUB_SAVE_TIMEOUT (uncommitted)
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.hubSaveTimeoutMs.
+ */
+export const TEST_COPIES_HUB_SAVE_TIMEOUT_MS = 300_000;
+
+/**
+ * Download again after a fresh save.
+ *
+ * Why: A new save makes any earlier download stale, so the reuse window is skipped.
+ * v2: lib/test-copies.js:296
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.freshDownloadAfterSave.
+ */
+export const TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE = true;
+
+/**
+ * Download route.
+ *
+ * Why: The Open Cloud key is tried first; the .ROBLOSECURITY cookie is the fallback when the key cannot download places.
+ * v2: lib/test-copies.js:147-162
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_DOWNLOAD_VIA_TEXT.
+ * Was the fixed rule testCopies.download.via.
+ */
+export const TEST_COPIES_DOWNLOAD_VIA = 'keyThenCookie';
+
+/**
+ * What agents are told when TEST_COPIES_DOWNLOAD_VIA acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule testCopies.download.via.
+ */
+export const TEST_COPIES_DOWNLOAD_VIA_TEXT = 'The place could not be downloaded: the Open Cloud key needs legacy-asset:manage ("Place downloads") for this place.';
+
+/**
+ * Place download time limit (ms).
+ *
+ * Why: A large place over a slow link takes a while, but a hung download must end.
+ * v2: lib/test-copies.js:49,131
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.download.timeoutMs.
+ */
+export const TEST_COPIES_DOWNLOAD_TIMEOUT_MS = 300_000;
+
+/**
+ * Smallest believable download (bytes).
+ *
+ * Why: A near-empty answer from Roblox is an error page, not a place.
+ * v2: lib/test-copies.js:155
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.download.minBytes.
+ */
+export const TEST_COPIES_DOWNLOAD_MIN_BYTES = 16;
+
+/**
+ * One download per place at a time.
+ *
+ * Why: Copies started together share one download instead of fetching the same place several times.
+ * v2: lib/test-copies.js:123,171-183
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.download.shareConcurrent.
+ */
+export const TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT = true;
+
+/**
+ * Reuse a recent download for (s).
+ *
+ * Why: Copies opened within a minute of each other use the same download instead of fetching again.
+ * v2: lib/test-copies.js:36,287 (testCopies.reuseSnapshotSeconds; per-call reuse_snapshot_seconds)
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.reuseSnapshotSeconds.
+ */
+export const TEST_COPIES_REUSE_SNAPSHOT_SECONDS = 60;
+
+/**
+ * Take the place from the project.
+ *
+ * Why: When a Rojo project names exactly one servePlaceIds entry, that is the place to copy; otherwise the agent must say which.
+ * v2: lib/test-copies.js:228-235,282-285
+ * Applies to: open_test_copy
+ * Agents are told: TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT.
+ * Was the fixed rule testCopies.placeIdFromProject.
+ */
+export const TEST_COPIES_PLACE_ID_FROM_PROJECT = true;
+
+/**
+ * What agents are told when TEST_COPIES_PLACE_ID_FROM_PROJECT acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule testCopies.placeIdFromProject.
+ */
+export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the hub PC).';
+
+/**
+ * place_file must be a place file on the hub.
+ *
+ * Why: A copy from disk is read from the hub only, and only from a .rbxl or .rbxlx file.
+ * v2: lib/test-copies.js:277-280
+ * Applies to: open_test_copy
+ * Was the fixed rule testCopies.placeFile.hubOnly.
+ */
+export const TEST_COPIES_PLACE_FILE_HUB_ONLY = true;
+
+/**
+ * Merge the repo into the copy.
+ *
+ * Why: Merging repo code into a copy needed Lune, which used about 15 GB and exhausted the hub; a copy is the saved place as is.
+ * v2: lib/test-copies.js:16-18,288
+ * Learned from: 2026-11-28, Lune removal (uncommitted)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy
+ * Agents are told: TEST_COPIES_MERGE_REPO_ALLOWED_TEXT.
+ * Was the fixed rule testCopies.mergeRepo.allowed.
+ */
+export const TEST_COPIES_MERGE_REPO_ALLOWED = false;
+
+/**
+ * What agents are told when TEST_COPIES_MERGE_REPO_ALLOWED acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule testCopies.mergeRepo.allowed.
+ */
+export const TEST_COPIES_MERGE_REPO_ALLOWED_TEXT = 'merge_repo is turned off: the gateway no longer runs Lune. A test copy is the saved place, holding the code Rojo has synced into the hub Studio. Put the code in the main repo checkout Rojo serves, let it sync, then open a copy.';
+
+/**
+ * Built copies kept on the hub.
+ *
+ * Why: Older copy files on the hub are deleted so they do not pile up.
+ * v2: lib/test-copies.js:35,196-203 (testCopies.keep)
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.keepOnHub.
+ */
+export const TEST_COPIES_KEEP_ON_HUB = 10;
+
+/**
+ * Repo state check time limit (ms).
+ *
+ * Why: Each copy reports the repo commit it was made next to; a slow git must not hold the copy up.
+ * v2: lib/test-copies.js:186-194
+ * Applies to: open_test_copy
+ * Was the fixed rule testCopies.gitStateTimeoutMs.
+ */
+export const TEST_COPIES_GIT_STATE_TIMEOUT_MS = 15_000;
+
+// ---------------------------------------------------------------- delivering it
+
+/**
+ * Copy delivery time limit (ms).
+ *
+ * Why: A copy (~15 MB) must reach its machine well inside an agent client's usual 300 s call limit, which also covers the download and launch.
+ * v2: lib/place-hosts.js:57-59
+ * Learned from: 4ee1ceb
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.deliver.timeoutMs.
+ */
+export const TEST_COPIES_DELIVER_TIMEOUT_MS = 150_000;
+
+/**
+ * Give up on a stalled delivery after (ms).
+ *
+ * Why: A delivery that makes no progress fails fast instead of hanging the call.
+ * v2: lib/place-hosts.js:213,227-229
+ * Learned from: 4ee1ceb
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.deliver.stallMs.
+ */
+export const TEST_COPIES_DELIVER_STALL_MS = 30_000;
+
+/**
+ * Copy folder on Windows machines.
+ *
+ * Why: Where delivered copies land on a Windows machine.
+ * v2: lib/place-hosts.js:49
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.machineFolder.windows.
+ */
+export const TEST_COPIES_MACHINE_FOLDER_WINDOWS = '%LOCALAPPDATA%\\RAG\\places';
+
+/**
+ * Copy folder on Macs.
+ *
+ * Why: Where delivered copies land on a Mac; the Mac focus guard watches only Studios opened on a file in this folder, so the user's own Studios are left alone.
+ * v2: lib/place-hosts.js:50; recorder/mac-control.swift:74,103-112 (was also focusGuard.testCopyMatch)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.machineFolder.mac.
+ */
+export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
+
+/**
+ * Clear the copy folder of files older than (days).
+ *
+ * Why: Copies left behind by crashes are deleted on each delivery so they don't fill the machine's disk.
+ * v2: lib/place-hosts.js:51,331,458
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.machineFolder.purgeDays.
+ */
+export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
+
+// ---------------------------------------------------------------- what a copy is
+
+/**
+ * Copy file name.
+ *
+ * Why: Copies get distinct, dated names the sweeps can recognise; two made in the same second get a counter.
+ * v2: lib/test-copies.js:87-88,213-218
+ * Learned from: 8185413
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.fileName.
+ */
+export const TEST_COPIES_FILE_NAME = '<project slug, 40>-[n-]<yyyymmdd>-<hhmmss>.rbxl';
+
+/**
+ * What counts as a test copy.
+ *
+ * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened.
+ * v2: lib/place-hosts.js:55 (isTestCopyFile)
+ * Learned from: 8b1bb59
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest, close_studio
+ * Was the fixed rule testCopies.recognisePattern.
+ */
+export const TEST_COPIES_RECOGNISE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}\\.rbxl$';
+
+/**
+ * Treat .rbxlx copies as test copies.
+ *
+ * Why: Copies of XML places keep the .rbxlx extension; today they are not recognised, so sweeps skip them (known gap).
+ * v2: lib/test-copies.js:221 vs lib/place-hosts.js:55
+ * Applies to: open_test_copy, run_playtest, close_studio
+ * Was the fixed rule testCopies.recogniseRbxlx.
+ */
+export const TEST_COPIES_RECOGNISE_RBXLX = false;
+
+/**
+ * Next step given with a new copy.
+ *
+ * Why: Tells the agent how to use the copy and what does not work in a local file.
+ * v2: lib/test-copies.js:333-337
+ * Applies to: open_test_copy
+ * Was the fixed rule testCopies.nextStepText.
+ */
+export const TEST_COPIES_NEXT_STEP_TEXT = 'This Studio is yours: playtest in {target} (wait_for_playtest with that target_studio_id, then start_stop_play), and call close_studio with it as soon as you are done. It is a local file (PlaceId 0), so DataStores, teleports and uploads do not work there.';
+
+/**
+ * Test copy name length.
+ *
+ * Why: A copy is named after its purpose (the agent's label, else the call's intent) on the Devices map and in Activity, so the name stays one short line.
+ * v2: none: new in v3 (v2 copies had no purpose; queue labels are cut at 120, lib/playtest-queue.js:299)
+ * Learned from: 2026-12-04, the user: test copies named by purpose
+ * Applies to: open_test_copy, run_playtest, Devices, Activity
+ * Was the fixed rule testCopies.purposeMaxChars.
+ */
+export const TEST_COPIES_PURPOSE_MAX_CHARS = 80;
+
+// ---------------------------------------------------------------- closing copies
+
+/**
+ * Every call counts as use.
+ *
+ * Why: Any tool call on a copy, before and after it runs, restarts its idle clock.
+ * v2: server.js:3028,3038
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.touchOnEveryCall.
+ */
+export const TEST_COPIES_TOUCH_ON_EVERY_CALL = true;
+
+/**
+ * Close a copy Studio lost for (min).
+ *
+ * Why: A copy window that never connected, or lost its connection, is closed once it has been unlisted this long.
+ * v2: lib/test-copies.js:43,452-479
+ * Learned from: 63ff388
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.strayCloseMinutes.
+ */
+export const TEST_COPIES_STRAY_CLOSE_MINUTES = 2;
+
+/**
+ * Never take a window younger than (min).
+ *
+ * Why: A window still starting up is never mistaken for a lost one.
+ * v2: lib/test-copies.js:44,468 (orphanMinAgeMinutes)
+ * Learned from: 63ff388
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.strayMinAgeMinutes.
+ */
+export const TEST_COPIES_STRAY_MIN_AGE_MINUTES = 4;
+
+/**
+ * Close a copy unresponsive for (min).
+ *
+ * Why: A copy that stopped answering, with no playtest or call in it, is closed so it stops holding a slot (0 never).
+ * v2: lib/test-copies.js:47,430-439
+ * Learned from: 63ff388
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.unresponsiveCloseMinutes.
+ */
+export const TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES = 5;
+
+/**
+ * Check copies every (ms).
+ *
+ * Why: How often idle, lost and unresponsive copies are looked for.
+ * v2: server.js:2928
+ * Learned from: e95f30d
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.sweepMs.
+ */
+export const TEST_COPIES_SWEEP_MS = 60_000;
+
+/**
+ * Look for lost copies every Nth check.
+ *
+ * Why: Listing every Studio process on each machine is heavier, so it runs on every second check.
+ * v2: server.js:2912
+ * Learned from: 63ff388
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.straySweepEvery.
+ */
+export const TEST_COPIES_STRAY_SWEEP_EVERY = 2;
+
+/**
+ * First check after start (ms).
+ *
+ * Why: Copies left by a gateway that restarted are found soon after start.
+ * v2: server.js:2930
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.firstSweepMs.
+ */
+export const TEST_COPIES_FIRST_SWEEP_MS = 30_000;
+
+/**
+ * Never close a copy in use.
+ *
+ * Why: A copy with a playtest held or a call running is never closed, whatever its timers say.
+ * v2: server.js:2920 (isActive); lib/test-copies.js:434,445
+ * Learned from: 63ff388
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.neverCloseActive.
+ */
+export const TEST_COPIES_NEVER_CLOSE_ACTIVE = true;
+
+/**
+ * Only judge machines that answered.
+ *
+ * Why: A machine whose Studio list failed would make every copy there look lost, so it is skipped.
+ * v2: server.js:2913-2918 (listedMachines); lib/test-copies.js:454-455
+ * Learned from: 63ff388
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.sweepOnlyListedMachines.
+ */
+export const TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES = true;
+
+/**
+ * Leave windows still opening alone.
+ *
+ * Why: A copy the launcher is still watching is never taken as lost.
+ * v2: lib/test-copies.js:463
+ * Learned from: 63ff388
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Was the fixed rule testCopies.spareStartingWindows.
+ */
+export const TEST_COPIES_SPARE_STARTING_WINDOWS = true;
+
+/**
+ * Close only the exact copy process.
+ *
+ * Why: The recorded process must still hold the same file, so a reused process id is never killed.
+ * v2: lib/test-copies.js:382
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest, close_studio
+ * Was the fixed rule testCopies.closeMatchesPidAndFile.
+ */
+export const TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE = true;
+
+/**
+ * Delete the copy file when it closes.
+ *
+ * Why: A closed copy's file and its .lock are removed so nothing is left behind.
+ * v2: lib/place-hosts.js:400-402,467; lib/test-copies.js:387
+ * Learned from: e95f30d
+ * Applies to: open_test_copy, run_playtest, close_studio
+ * Was the fixed rule testCopies.deleteOnClose.
+ */
+export const TEST_COPIES_DELETE_ON_CLOSE = true;
+
+/**
+ * Close copies whose launch never connected.
+ *
+ * Why: A copy window that never connected is killed and its file deleted so it does not sit on a login or error dialog.
+ * v2: lib/place-launcher.js:220-236,255-256
+ * Learned from: 63ff388
+ * Applies to: open_test_copy, open_place
+ * Was the fixed rule testCopies.closeAbandoned.
+ */
+export const TEST_COPIES_CLOSE_ABANDONED = true;

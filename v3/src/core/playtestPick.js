@@ -17,6 +17,7 @@
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { quoted } from './text.js';
+import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -56,7 +57,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   const byId = new Map(machines.map((m) => [m.id, m]));
   const allowed = machines.filter((m) => m.enabled && rules.get('playtests.allowed', { machine: m.id }) === true);
   const name = String(asked ?? '').trim();
-  const hubText = hub ? quoted(hub) : rules.get('agentText.instructions.hubUnnamed');
+  const hubText = hub ? quoted(hub) : AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED;
   /** @type {Skipped[]} */
   const skipped = [];
   /** @type {Pick['mode']} */
@@ -136,6 +137,6 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   const reasons = skipped.map((x) => x.reason).join('; ');
   return refuse({
     rule: 'playtests.allowed', summary: `Refused a test copy: no machine that allows playtests can take one (${reasons})`,
-    agentText: rules.get('agentText.refusals.noPlaytestMachineFree'), detail: { reasons, hub: hubText },
+    agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons, hub: hubText },
   });
 }

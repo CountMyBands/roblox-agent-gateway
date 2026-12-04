@@ -4,14 +4,11 @@
 // and reverted. Migrations are ordered, run once, back the file up first and
 // are recorded in the file itself. Nothing is migrated silently.
 //
-// Fixed rules (RuleDef.fixed) take no value: set() refuses them, and a
-// rules.json holding one fails to load with RuleFixed. A release that makes a
-// rule fixed must add a migration below that removes its stored values.
+// Only rules take values. A rules.json naming an id the catalog does not
+// declare fails to load, so a release that turns a rule into a constant
+// (src/constants/) must add a migration below that removes its stored values.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RuleFixed } from './registry.js';
-
-export { RuleFixed };
 
 export const SCHEMA_VERSION = 1;
 
@@ -95,15 +92,13 @@ export class RuleStore {
    * The registry validates it first, so a bad value never reaches disk.
    * A rule with lockedBy changes only with unlock: true while its lock is on
    * (the dashboard passes it after its warning dialog); the history records it.
-   * A fixed rule never changes: setting or clearing it throws RuleFixed.
    * @param {{rule: string, scope?: 'global'|'machine'|'place', target?: string, value?: *, by: string, unlock?: boolean}} c
    * @returns {Change}
    */
   set({ rule, scope = 'global', target, value, by, unlock = false }) {
     if (scope !== 'global' && !target) throw new Error(`a ${scope} value needs a ${scope} name`);
     const def = this.registry.def(rule);
-    if (def.fixed) throw new RuleFixed(def);
-    const lock =def.lockedBy && this.registry.get(def.lockedBy) === true ? this.registry.def(def.lockedBy) : null;
+    const lock = def.lockedBy && this.registry.get(def.lockedBy) === true ? this.registry.def(def.lockedBy) : null;
     if (lock && !unlock) throw new RuleLocked(def, lock);
     const next = structuredClone(this.data.values);
     const bucket = scope === 'global'

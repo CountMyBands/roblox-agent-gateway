@@ -1,0 +1,398 @@
+// @ts-check
+// Fixed values for transfer: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/transfer.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ---------------------------------------------------------------- the relay
+
+/**
+ * Relay needs its secret token.
+ *
+ * Why: Only Luau the gateway itself runs knows the token, sent in a header (never a URL) and compared in constant time.
+ * v2: server.js:754 (24 random bytes), 3085-3091 (X-Transfer-Token)
+ * Learned from: e95f30d
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.relay.requireToken.
+ */
+export const TRANSFER_RELAY_REQUIRE_TOKEN = true;
+
+/**
+ * Largest copy (MB).
+ *
+ * Why: Bounds what one copy may park on the hub.
+ * v2: server.js:150 (TRANSFER_LIMIT)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.relay.maxMB.
+ */
+export const TRANSFER_RELAY_MAX_MB = 256;
+
+/**
+ * Parked copies expire after (h).
+ *
+ * Why: Copies nobody pasted are deleted so the hub does not fill up with old models.
+ * v2: server.js:149 (TRANSFER_TTL_MS); text at server.js:2627 is a literal "6 hours"
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Agents are told: TRANSFER_RELAY_TTL_HOURS_TEXT.
+ * Was the fixed rule transfer.relay.ttlHours.
+ */
+export const TRANSFER_RELAY_TTL_HOURS = 6;
+
+/**
+ * What agents are told when TRANSFER_RELAY_TTL_HOURS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule transfer.relay.ttlHours.
+ */
+export const TRANSFER_RELAY_TTL_HOURS_TEXT = 'Copies expire after {ttlHours} hours.';
+
+/**
+ * Delete expired copies every (ms).
+ *
+ * Why: How often expired parked copies are removed.
+ * v2: server.js:223
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.relay.sweepMs.
+ */
+export const TRANSFER_RELAY_SWEEP_MS = 600_000;
+
+/**
+ * Copy name and source length.
+ *
+ * Why: Names stored with a parked copy are cut so listings stay small.
+ * v2: server.js:237-238
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.relay.metadataMaxChars.
+ */
+export const TRANSFER_RELAY_METADATA_MAX_CHARS = 200;
+
+/**
+ * Copy key format.
+ *
+ * Why: Keys are random 16-character hex ids; anything else is refused before touching the disk.
+ * v2: server.js:151 (TRANSFER_KEY)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.relay.keyPattern.
+ */
+export const TRANSFER_RELAY_KEY_PATTERN = '^[a-f0-9]{16}$';
+
+/**
+ * Allow fetch-and-delete.
+ *
+ * Why: A Studio may fetch a copy with ?consume=1 so it is deleted as soon as it is served.
+ * v2: server.js:3107
+ * Applies to: paste_instance
+ * Was the fixed rule transfer.relay.consumeOnGet.
+ */
+export const TRANSFER_RELAY_CONSUME_ON_GET = true;
+
+// ---------------------------------------------------------------- reaching it from other machines
+
+/**
+ * SSH forward options.
+ *
+ * Why: The machine's own SSH login is reused with a reverse forward; -v lets the gateway read whether the forward is up.
+ * v2: lib/relay-forward.js:21-24,53-57
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.forward.sshArgs.
+ */
+export const TRANSFER_FORWARD_SSH_ARGS = '-v -N -o ExitOnForwardFailure=yes -R 127.0.0.1:{port}:127.0.0.1:{port}';
+
+/**
+ * First retry of a dropped forward after (ms).
+ *
+ * Why: A dropped SSH forward is retried quickly, then with growing gaps.
+ * v2: lib/relay-forward.js:16
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.forward.retryMinMs.
+ */
+export const TRANSFER_FORWARD_RETRY_MIN_MS = 2000;
+
+/**
+ * Longest gap between forward retries (ms).
+ *
+ * Why: A machine that stays down is retried at most once a minute, forever.
+ * v2: lib/relay-forward.js:17,79
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.forward.retryMaxMs.
+ */
+export const TRANSFER_FORWARD_RETRY_MAX_MS = 60_000;
+
+/**
+ * Forward counts as healthy after (ms).
+ *
+ * Why: A forward that stayed up this long resets the retry gap to the shortest.
+ * v2: lib/relay-forward.js:19
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.forward.steadyMs.
+ */
+export const TRANSFER_FORWARD_STEADY_MS = 60_000;
+
+/**
+ * Which relay address to try first.
+ *
+ * Why: The forwarded 127.0.0.1 address needs no extra Studio permission, so it is tried before the tailnet address.
+ * v2: server.js:1062-1067,1148-1167
+ * Learned from: 42c7542
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.urlOrder.
+ */
+export const TRANSFER_URL_ORDER = 'forwardFirst';
+
+/**
+ * Tailscale command. null = none / off.
+ *
+ * Why: Empty looks in Program Files, /Applications and /usr(/local)/bin, then PATH.
+ * v2: server.js:732-737
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.tailscale.binary.
+ */
+export const TRANSFER_TAILSCALE_BINARY = null;
+
+/**
+ * Tailscale command time limit (ms).
+ *
+ * Why: A hung Tailscale CLI must not hold the gateway start (unpublishing gets 10 s).
+ * v2: server.js:738,1099
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.tailscale.timeoutMs.
+ */
+export const TRANSFER_TAILSCALE_TIMEOUT_MS = 20_000;
+
+// ---------------------------------------------------------------- checking a Studio can use it
+
+/**
+ * Re-check relay reach every (ms).
+ *
+ * Why: Studios that fell back to the slow inline path are re-checked now and then to notice a fix.
+ * v2: server.js:164 (RELAY_FRESH_MS)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.recheckMs.
+ */
+export const TRANSFER_CHECK_RECHECK_MS = 600_000;
+
+/**
+ * Retry a check that could not run after (ms).
+ *
+ * Why: A check that failed to run at all is retried sooner than a normal re-check.
+ * v2: server.js:165 (RELAY_RETRY_MS)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.retryMs.
+ */
+export const TRANSFER_CHECK_RETRY_MS = 60_000;
+
+/**
+ * Never re-check a Studio that works.
+ *
+ * Why: Each check leaves an undo step in the user's place, so a working Studio is left alone until its place changes.
+ * v2: server.js:1198-1205
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.keepWorking.
+ */
+export const TRANSFER_CHECK_KEEP_WORKING = true;
+
+/**
+ * Wait for a forward that is still starting.
+ *
+ * Why: Checking while the SSH forward comes up would settle every Studio there on the slower address.
+ * v2: server.js:1231-1233
+ * Learned from: 42c7542
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.waitForForward.
+ */
+export const TRANSFER_CHECK_WAIT_FOR_FORWARD = true;
+
+/**
+ * Background checks skip test copies.
+ *
+ * Why: Copies come and go too fast to be worth checking ahead of time; busy or stuck Studios are skipped too.
+ * v2: server.js:1224
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.skipTestCopies.
+ */
+export const TRANSFER_CHECK_SKIP_TEST_COPIES = true;
+
+/**
+ * Forget checks of closed Studios.
+ *
+ * Why: A closed Studio's answer is dropped, except on machines whose list just failed, so answers survive outages.
+ * v2: server.js:1889-1895
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.check.forgetGoneStudios.
+ */
+export const TRANSFER_CHECK_FORGET_GONE_STUDIOS = true;
+
+/**
+ * Where the user allows Studio internet access.
+ *
+ * Why: Named in errors when Studio's MCP sandbox blocks the relay, so the user knows where to fix it.
+ * v2: server.js:1275-1310
+ * Learned from: 42c7542
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.fixText.
+ */
+export const TRANSFER_FIX_TEXT = 'Assistant Settings > MCP Permissions > Connect to the internet';
+
+// ---------------------------------------------------------------- the inline fallback
+
+/**
+ * Fall back to inline transfer.
+ *
+ * Why: When a Studio can't use HTTP, the copy goes through execute_luau in chunks; only a failed serialization stops a copy.
+ * v2: server.js:579-640,1275-1282
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.inline.allowed.
+ */
+export const TRANSFER_INLINE_ALLOWED = true;
+
+/**
+ * Inline stash folder.
+ *
+ * Why: Chunks wait between calls in a non-archivable folder that is never saved with the place.
+ * v2: server.js:629
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.inline.stashFolder.
+ */
+export const TRANSFER_INLINE_STASH_FOLDER = 'ServerStorage.__StudioGatewayTransfer_<key>';
+
+/**
+ * Inline copy chunk (chars).
+ *
+ * Why: execute_luau answers are cut around 100k characters, so each chunk stays under that.
+ * v2: server.js:728
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.inline.copyChunkChars.
+ */
+export const TRANSFER_INLINE_COPY_CHUNK_CHARS = 90_000;
+
+/**
+ * Inline paste chunk (chars).
+ *
+ * Why: Keeps each paste request comfortably inside one MCP hop.
+ * v2: server.js:729
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.inline.pasteChunkChars.
+ */
+export const TRANSFER_INLINE_PASTE_CHUNK_CHARS = 200_000;
+
+// ---------------------------------------------------------------- copy and paste
+
+/**
+ * Copy and paste in Edit only.
+ *
+ * Why: Serializing and pasting run against the Edit datamodel.
+ * v2: server.js:1125,1132
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the fixed rule transfer.editModeOnly.
+ */
+export const TRANSFER_EDIT_MODE_ONLY = true;
+
+/**
+ * Services cannot be copied.
+ *
+ * Why: Roblox can only serialize creatable instances, not the DataModel or its services.
+ * v2: server.js:300-308
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance
+ * Was the fixed rule transfer.servicesCannotBeCopied.
+ */
+export const TRANSFER_SERVICES_CANNOT_BE_COPIED = true;
+
+/**
+ * New instances land in.
+ *
+ * Why: Where pasted, inserted and uploaded-mesh instances land when the agent names no parent.
+ * v2: server.js:1392,1469; lib/assets/service.js:123,389 (was also uploads.meshes.defaultParent)
+ * Applies to: paste_instance, insert_instance, upload_meshes
+ * Was the fixed rule transfer.paste.defaultParent.
+ */
+export const TRANSFER_PASTE_DEFAULT_PARENT = 'game.Workspace';
+
+/**
+ * Delete a copy once pasted.
+ *
+ * Why: Copies are one-shot unless the agent passes keep: true.
+ * v2: server.js:1393,1402-1407
+ * Applies to: paste_instance
+ * Was the fixed rule transfer.paste.deleteAfter.
+ */
+export const TRANSFER_PASTE_DELETE_AFTER = true;
+
+/**
+ * Keep the copy parked when a paste fails.
+ *
+ * Why: The agent can fix the destination and paste again, or discard the copy.
+ * v2: server.js:1395
+ * Applies to: paste_instance
+ * Agents are told: TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT.
+ * Was the fixed rule transfer.paste.keepOnFailure.
+ */
+export const TRANSFER_PASTE_KEEP_ON_FAILURE = true;
+
+/**
+ * What agents are told when TRANSFER_PASTE_KEEP_ON_FAILURE acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule transfer.paste.keepOnFailure.
+ */
+export const TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT = "The copy is still parked under key '{key}'; fix the destination problem and paste again, or discard it.";
+
+// ---------------------------------------------------------------- insert_instance
+
+/**
+ * Largest model file (MB).
+ *
+ * Why: Well under the relay limit, so one file cannot clog it (config may only lower it).
+ * v2: server.js:156 (INSERT_MAX_BYTES; insertInstance.maxBytes)
+ * Applies to: insert_instance
+ * Was the fixed rule transfer.insert.maxMB.
+ */
+export const TRANSFER_INSERT_MAX_MB = 64;
+
+/**
+ * Only plain absolute paths inside the folders.
+ *
+ * Why: Absolute paths, no .. segments, resolved through links and checked to stay inside an allowed folder.
+ * v2: server.js:1422-1440
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: insert_instance
+ * Was the fixed rule transfer.insert.strictPaths.
+ */
+export const TRANSFER_INSERT_STRICT_PATHS = true;
+
+/**
+ * Only Roblox model files.
+ *
+ * Why: Only .rbxm or .rbxmx files that really start with <roblox are loaded.
+ * v2: server.js:1427-1428,1449-1450
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: insert_instance
+ * Was the fixed rule transfer.insert.modelFilesOnly.
+ */
+export const TRANSFER_INSERT_MODEL_FILES_ONLY = true;
+
+/**
+ * Never leave an inserted file on the relay.
+ *
+ * Why: The file is parked only for the paste and deleted afterwards, whether it worked or not.
+ * v2: server.js:1470-1474
+ * Applies to: insert_instance
+ * Was the fixed rule transfer.insert.alwaysDelete.
+ */
+export const TRANSFER_INSERT_ALWAYS_DELETE = true;
+
+/**
+ * Example path shown to agents.
+ *
+ * Why: Shows agents the shape of a valid path; it should follow the allowed folders.
+ * v2: server.js:1425,2663
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: insert_instance
+ * Was the fixed rule transfer.insert.examplePath.
+ */
+export const TRANSFER_INSERT_EXAMPLE_PATH = 'C:/Users/you/Documents/GitHub/Project/out/model.rbxmx';

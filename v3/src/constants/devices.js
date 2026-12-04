@@ -1,0 +1,570 @@
+// @ts-check
+// Fixed values for devices: constants nobody tunes, so the app does not show
+// them (the user, 2026-12-04: "If you can't change the settings, we shouldn't show
+// them"). The settings a person can change are in src/rules/catalog/devices.js.
+// Each constant says what it is, why it has this value and where it lived in
+// v2. Conventions: README.md.
+
+// ---------------------------------------------------------------- the device port
+
+/**
+ * Stay published on the tailnet across restarts.
+ *
+ * Why: A gateway restart keeps devices connected and the copy relay reachable; both are unpublished only when the app quits.
+ * v2: lib/devices.js:749; server.js:1098-1101,3342-3360 (was also transfer.tailscale.unpublishOnQuitOnly)
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.tailscale.unpublishOnQuitOnly.
+ */
+export const DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY = true;
+
+/**
+ * Addresses that count as LAN.
+ *
+ * Why: The hub's LAN address must be a private IPv4, never a public or Tailscale one.
+ * v2: lib/devices.js:49
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.lan.privateRanges.
+ */
+export const DEVICES_LAN_PRIVATE_RANGES = Object.freeze(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']);
+
+/**
+ * Network adapters never used for LAN.
+ *
+ * Why: Virtual and VPN adapters have private addresses other machines cannot reach.
+ * v2: lib/devices.js:52
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.lan.skipAdapters.
+ */
+export const DEVICES_LAN_SKIP_ADAPTERS = Object.freeze([
+  'vEthernet',
+  'VirtualBox',
+  'VMware',
+  'WSL',
+  'Hyper-V',
+  'Tailscale',
+  'Loopback',
+  'docker',
+  'utun',
+  'bridge',
+]);
+
+/**
+ * Network adapters preferred for LAN.
+ *
+ * Why: Wired and Wi-Fi adapters are picked first when the hub has several private addresses.
+ * v2: lib/devices.js:59
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.lan.preferAdapters.
+ */
+export const DEVICES_LAN_PREFER_ADAPTERS = Object.freeze(['Ethernet', 'Wi-Fi', 'en<n>']);
+
+/**
+ * Order devices try routes in.
+ *
+ * Why: The LAN is shortest at home; Tailscale works anywhere; manual addresses come last.
+ * v2: lib/devices.js:214-219
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.routeOrder.
+ */
+export const DEVICES_ROUTE_ORDER = Object.freeze(['lan', 'tailscale', 'manual']);
+
+/**
+ * Hub address given to new devices.
+ *
+ * Why: The Tailscale address works from anywhere, so it is the fallback a device remembers.
+ * v2: lib/devices.js:224-228
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.hubUrlPrefer.
+ */
+export const DEVICES_HUB_URL_PREFER = Object.freeze(['tailscale', 'lan']);
+
+/**
+ * Retry a busy device port every (ms).
+ *
+ * Why: If something else holds the port, the hub keeps trying until it is free.
+ * v2: lib/devices.js:595
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.listenRetryMs.
+ */
+export const DEVICES_LISTEN_RETRY_MS = 5000;
+
+// ---------------------------------------------------------------- pairing and tokens
+
+/**
+ * Refuse pairing with no way in.
+ *
+ * Why: Pairing is refused while Tailscale is not publishing and LAN is off, since the device could never connect.
+ * v2: lib/devices.js:608
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.pairNeedsRoute.
+ */
+export const DEVICES_PAIR_NEEDS_ROUTE = true;
+
+/**
+ * How users are told to install the app.
+ *
+ * Why: Errors about unpaired devices tell the user how to install and pair the companion app.
+ * v2: lib/devices.js:789 (also the hello and pairing errors)
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.installHint.
+ */
+export const DEVICES_INSTALL_HINT = 'npm run install:device';
+
+/**
+ * Keep only hashes of device tokens.
+ *
+ * Why: Tokens are random 24-byte secrets; the hub stores SHA-256 hashes and compares them in constant time.
+ * v2: lib/devices.js:38-40
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.tokens.hashedOnly.
+ */
+export const DEVICES_TOKENS_HASHED_ONLY = true;
+
+/**
+ * Tokens kept per device.
+ *
+ * Why: Re-pairing adds a token; the oldest are dropped beyond this (one per label).
+ * v2: lib/devices.js:38-39,162-172
+ * Learned from: 3c6e053
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.maxTokensPerDevice.
+ */
+export const DEVICES_MAX_TOKENS_PER_DEVICE = 8;
+
+/**
+ * Trust this PC's own client without pairing.
+ *
+ * Why: The hub starts its own client itself, so it is given a token directly.
+ * v2: lib/devices.js:427-429
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.localClient.autoTrusted.
+ */
+export const DEVICES_LOCAL_CLIENT_AUTO_TRUSTED = true;
+
+/**
+ * Unpairing never cuts this PC's own client.
+ *
+ * Why: Unpairing revokes network tokens only; the hub keeps its local client.
+ * v2: lib/devices.js:613-621
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.unpairKeepsLocal.
+ */
+export const DEVICES_UNPAIR_KEEPS_LOCAL = true;
+
+// ---------------------------------------------------------------- what a device may change
+
+/**
+ * Only the hub PC may.
+ *
+ * Why: A paired device can run agents and view the dashboard, but the hub's secrets and the commands it runs stay with the hub; devices are refused these whatever their token.
+ * v2: lib/request-guard.js:27-42, 88-90 (HUB_ONLY)
+ * Learned from: e95f30d, 3c6e053
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, list_devices, dashboard
+ * Agents are told: DEVICES_HUB_ONLY_ACTIONS_TEXT.
+ * Was the fixed rule devices.hubOnlyActions.
+ */
+export const DEVICES_HUB_ONLY_ACTIONS = Object.freeze([
+  'revealSecrets',
+  'changeAccounts',
+  'changeUploadSettings',
+  'addEditRemoveMachines',
+  'deviceSettings',
+  'pairUnpairDevices',
+  'deviceRoutes',
+  'deviceApprovals',
+  'addRojoProjects',
+  'installRojoPlugin',
+  'quit',
+]);
+
+/**
+ * What agents are told when DEVICES_HUB_ONLY_ACTIONS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the fixed rule devices.hubOnlyActions.
+ */
+export const DEVICES_HUB_ONLY_ACTIONS_TEXT = 'Only the hub PC itself can do this.';
+
+/**
+ * Changes need the token header.
+ *
+ * Why: A cookie rides along on any web page's form post, so a device changes things only with its Authorization header.
+ * v2: lib/request-guard.js:91, 97; lib/devices.js:519-523
+ * Learned from: 3c6e053
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.changesNeedBearer.
+ */
+export const DEVICES_CHANGES_NEED_BEARER = true;
+
+/**
+ * Devices cannot call the hub.
+ *
+ * Why: Only the hub sends requests over the device link; a request from a device is refused.
+ * v2: lib/devices.js:349-352
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.hubDrivenOnly.
+ */
+export const DEVICES_HUB_DRIVEN_ONLY = true;
+
+// ---------------------------------------------------------------- the link
+
+/**
+ * Device protocol version.
+ *
+ * Why: An app speaking another protocol is refused and told to update.
+ * v2: lib/devices.js:24,375
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.protocolVersion.
+ */
+export const DEVICES_PROTOCOL_VERSION = 1;
+
+/**
+ * A new connection must say hello within (ms).
+ *
+ * Why: Sockets that never identify themselves are closed.
+ * v2: lib/devices.js:487
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.helloTimeoutMs.
+ */
+export const DEVICES_HELLO_TIMEOUT_MS = 10_000;
+
+/**
+ * One connection per device.
+ *
+ * Why: When a device reconnects, the newest connection wins and the old one is closed.
+ * v2: lib/devices.js:306-312
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.oneConnectionPerDevice.
+ */
+export const DEVICES_ONE_CONNECTION_PER_DEVICE = true;
+
+/**
+ * Heartbeat every (ms).
+ *
+ * Why: Regular pings show a device is still there; the app uses the same interval.
+ * v2: lib/devices.js:27 (devices.heartbeatMs)
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.heartbeatMs.
+ */
+export const DEVICES_HEARTBEAT_MS = 15_000;
+
+/**
+ * Missed heartbeats before a device is down.
+ *
+ * Why: A device silent this many heartbeats is disconnected as "stopped answering".
+ * v2: lib/devices.js:725; client/rag-client.mjs:205-207
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.missedHeartbeats.
+ */
+export const DEVICES_MISSED_HEARTBEATS = 3;
+
+/**
+ * Hub-to-device call time limit (ms).
+ *
+ * Why: A call to a device that never answers must end.
+ * v2: lib/devices.js:28 (devices.requestTimeoutMs)
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.requestTimeoutMs.
+ */
+export const DEVICES_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Device info time limit (ms).
+ *
+ * Why: System info is fetched when a device connects; a slow answer is simply skipped.
+ * v2: lib/devices.js:315
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.infoTimeoutMs.
+ */
+export const DEVICES_INFO_TIMEOUT_MS = 10_000;
+
+/**
+ * Dashboard device action time limit (ms).
+ *
+ * Why: Update, ping and info from the dashboard must answer or fail promptly.
+ * v2: lib/devices.js:770-773
+ * Applies to: Devices
+ * Was the fixed rule devices.actionTimeoutMs.
+ */
+export const DEVICES_ACTION_TIMEOUT_MS = 15_000;
+
+/**
+ * Largest device message (MB).
+ *
+ * Why: Larger messages are dropped (a runaway local client is stopped), so one device cannot flood the hub.
+ * v2: lib/devices.js:410,482
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.maxMessageMB.
+ */
+export const DEVICES_MAX_MESSAGE_MB = 8;
+
+// ---------------------------------------------------------------- this PC's own client
+
+/**
+ * Restart this PC's client after (ms).
+ *
+ * Why: The hub's own client is restarted when it exits, with doubling gaps.
+ * v2: lib/devices.js:29 (devices.restartMinMs)
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.localClient.restartMinMs.
+ */
+export const DEVICES_LOCAL_CLIENT_RESTART_MIN_MS = 2000;
+
+/**
+ * Longest gap between client restarts (ms).
+ *
+ * Why: A client that keeps failing is retried at most once a minute.
+ * v2: lib/devices.js:30,475 (devices.restartMaxMs)
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.localClient.restartMaxMs.
+ */
+export const DEVICES_LOCAL_CLIENT_RESTART_MAX_MS = 60_000;
+
+/**
+ * Client counts as healthy after (ms).
+ *
+ * Why: A client that ran this long resets the restart gap to the shortest.
+ * v2: lib/devices.js:444
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.localClient.steadyMs.
+ */
+export const DEVICES_LOCAL_CLIENT_STEADY_MS = 60_000;
+
+/**
+ * Let the client stop for (ms).
+ *
+ * Why: The client gets a moment to exit cleanly before it is killed.
+ * v2: lib/devices.js:462
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.localClient.stopGraceMs.
+ */
+export const DEVICES_LOCAL_CLIENT_STOP_GRACE_MS = 1500;
+
+/**
+ * Device log lines kept.
+ *
+ * Why: Each device's newest log lines are kept in memory for the Devices page, and its log file is cut back to them past the size limit.
+ * v2: lib/devices.js:31-32, 150, 155 (devices.maxLogLines; logs/devices/<name>.log)
+ * Learned from: 3c6e053
+ * Applies to: Devices
+ * Was the fixed rule devices.maxLogLines.
+ */
+export const DEVICES_MAX_LOG_LINES = 300;
+
+/**
+ * Device log file size (KB).
+ *
+ * Why: A bigger log file is rewritten to its newest lines.
+ * v2: lib/devices.js:155
+ * Applies to: Devices
+ * Was the fixed rule devices.maxLogKB.
+ */
+export const DEVICES_MAX_LOG_KB = 512;
+
+// ---------------------------------------------------------------- the companion app's connection
+
+/**
+ * Give up on a route after (ms).
+ *
+ * Why: A device away from home fails over from the LAN to Tailscale quickly.
+ * v2: client/rag-client.mjs:197
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.client.connectTimeoutMs.
+ */
+export const DEVICES_CLIENT_CONNECT_TIMEOUT_MS = 5000;
+
+/**
+ * Look for a better route every (ms).
+ *
+ * Why: A device on Tailscale moves back to the LAN when it gets home (each probe allows 3 s).
+ * v2: client/rag-client.mjs:173-180,208-218; electron/main.cjs:740-761
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.client.betterRouteCheckMs.
+ */
+export const DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS = 120_000;
+
+/**
+ * Reconnect after (ms).
+ *
+ * Why: A dropped connection is retried quickly, then with doubling gaps.
+ * v2: client/rag-client.mjs:262,289
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.client.reconnectMinMs.
+ */
+export const DEVICES_CLIENT_RECONNECT_MIN_MS = 1000;
+
+/**
+ * Longest gap between reconnects (ms).
+ *
+ * Why: A hub that stays away is retried at most every 30 s; 30 s connected resets the gap.
+ * v2: client/rag-client.mjs:289,299
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.client.reconnectMaxMs.
+ */
+export const DEVICES_CLIENT_RECONNECT_MAX_MS = 30_000;
+
+/**
+ * Pause after the hub refuses the device (ms).
+ *
+ * Why: An unpaired or rejected device waits before trying again instead of hammering the hub.
+ * v2: client/rag-client.mjs:252-256
+ * Applies to: Devices, list_devices
+ * Was the fixed rule devices.client.refusedPauseMs.
+ */
+export const DEVICES_CLIENT_REFUSED_PAUSE_MS = 30_000;
+
+/**
+ * Device window's hub check time limit (ms).
+ *
+ * Why: The device app's window tries each hub address briefly to pick one that answers.
+ * v2: electron/main.cjs:681-701,712
+ * Applies to: Devices
+ * Was the fixed rule devices.app.hubProbeTimeoutMs.
+ */
+export const DEVICES_APP_HUB_PROBE_TIMEOUT_MS = 2500;
+
+/**
+ * Switch the window's hub address only when not in use.
+ *
+ * Why: Moving the dashboard to a better address reloads it, so that waits until the window is not focused.
+ * v2: electron/main.cjs:740-745
+ * Applies to: Devices
+ * Was the fixed rule devices.app.repickOnlyWhenUnfocused.
+ */
+export const DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED = true;
+
+// ---------------------------------------------------------------- app updates on devices
+
+/**
+ * First update check after start (ms).
+ *
+ * Why: Devices check soon after starting, once the hub is reachable and the app has settled (it may quit to update).
+ * v2: electron/updater.cjs:172-177
+ * Applies to: Devices, Updates
+ * Was the fixed rule devices.updates.firstCheckMs.
+ */
+export const DEVICES_UPDATES_FIRST_CHECK_MS = 60_000;
+
+/**
+ * Devices check for updates every (min).
+ *
+ * Why: Keeps devices on the same version as the hub without constant polling; the hub's Update now button makes them check at once.
+ * v2: electron/updater.cjs:172-177; electron/main.cjs:776
+ * Applies to: Devices, Updates
+ * Was the fixed rule devices.updates.checkMinutes.
+ */
+export const DEVICES_UPDATES_CHECK_MINUTES = 15;
+
+/**
+ * Where devices get updates.
+ *
+ * Why: Devices fetch updates from the hub, which holds the release; they never need GitHub access.
+ * v2: electron/updater.cjs:121-139
+ * Applies to: Devices, Updates
+ * Was the fixed rule devices.updates.source.
+ */
+export const DEVICES_UPDATES_SOURCE = 'hub';
+
+/**
+ * Check after the hub says "update now" within (ms).
+ *
+ * Why: The dashboard's Update button on the hub makes the device check almost at once.
+ * v2: electron/main.cjs:685
+ * Applies to: Devices
+ * Was the fixed rule devices.updates.checkWhenHubAsksMs.
+ */
+export const DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS = 500;
+
+/**
+ * Verify downloads against the release checksum.
+ *
+ * Why: A corrupted or swapped download is never installed (this checks integrity, not who built it).
+ * v2: electron/updater.cjs:137-143; lib/updates.js:116-119
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.verifySha256.
+ */
+export const DEVICES_UPDATES_VERIFY_SHA256 = true;
+
+/**
+ * Update check time limit (ms).
+ *
+ * Why: Asking the hub for the latest version must answer quickly.
+ * v2: electron/updater.cjs:125
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.metaTimeoutMs.
+ */
+export const DEVICES_UPDATES_META_TIMEOUT_MS = 15_000;
+
+/**
+ * Update download time limit (ms).
+ *
+ * Why: A large app download over a slow link may take a while, but not forever.
+ * v2: electron/updater.cjs:138
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.downloadTimeoutMs.
+ */
+export const DEVICES_UPDATES_DOWNLOAD_TIMEOUT_MS = 1_800_000;
+
+/**
+ * Only installed apps update themselves.
+ *
+ * Why: A development copy run from source is never overwritten by an update.
+ * v2: electron/updater.cjs:122
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.packagedOnly.
+ */
+export const DEVICES_UPDATES_PACKAGED_ONLY = true;
+
+/**
+ * Roll back a failed Mac update.
+ *
+ * Why: The old app bundle is kept aside and put back if the new one fails to install.
+ * v2: electron/updater.cjs:68-88
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.macRollback.
+ */
+export const DEVICES_UPDATES_MAC_ROLLBACK = true;
+
+/**
+ * Roll back a failed Windows update.
+ *
+ * Why: Windows updates replace the folder in place with no rollback today (known gap).
+ * v2: electron/updater.cjs:89-97
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.windowsRollback.
+ */
+export const DEVICES_UPDATES_WINDOWS_ROLLBACK = false;
+
+// ---------------------------------------------------------------- releases the hub relays to devices
+
+/**
+ * GitHub CLI program. null = none / off.
+ *
+ * Why: Empty looks in Program Files, /opt/homebrew/bin, /usr/local/bin and /usr/bin, then PATH.
+ * v2: lib/updates.js:42-47
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.ghPath.
+ */
+export const DEVICES_UPDATES_GH_PATH = null;
+
+/**
+ * Allowed release file names.
+ *
+ * Why: Release file names are checked before they touch the disk, so a crafted name cannot escape the folder.
+ * v2: lib/updates.js:115
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Updates
+ * Was the fixed rule devices.updates.assetNamePattern.
+ */
+export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
