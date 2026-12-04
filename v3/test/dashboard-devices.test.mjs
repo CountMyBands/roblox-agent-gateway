@@ -118,8 +118,11 @@ test('the model: hub first; groups by project; the Rojo project sits with its pl
   const [harborGroup, orchardGroup] = mac.groups;
   assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), Boolean(r.solo)]),
     [['studio', 'Hollow Game', 'Yours', false, false], ['copy', 'Alley combat loop', 'Agent working', true, false]]);
-  assert.equal(orchardGroup.name, 'Prairie Fort', 'a copy-only group is named from its place elsewhere');
-  assert.deepEqual(orchardGroup.rows.map((r) => [r.name, r.status.word, r.solo]), [['Wave 3 check', 'Closes in 6 min', true]]);
+  // A copy whose place has no window on this machine is a standalone copy: no
+  // tree connector, and a line saying where its place is open (option A).
+  assert.equal(orchardGroup.name, 'Standalone copies');
+  assert.deepEqual(orchardGroup.rows.map((r) => [r.name, r.status.word, Boolean(r.nested), r.from]),
+    [['Wave 3 check', 'Closes in 6 min', false, "from Prairie Fort · Second PC"]]);
   assert.ok(!JSON.stringify(m).includes('"Test copy"'), 'a copy is named by its purpose, never "Test copy"');
 
   assert.equal(m.columns[2].state.error.word, 'Signed out');

@@ -146,6 +146,21 @@ export function buildModel(map, now = Date.now()) {
       for (const c of copies) g.rows.push({ ...c, nested: true, solo: !under });
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
     }
+    // Copies whose place has no window on this machine (orphans) gather in one
+    // "Standalone copies" group with no tree connector, each saying where its
+    // place lives (option A, recommended to the user on 2026-12-04).
+    const orphans = groups.filter((g) => g.rows.length && g.rows.every((x) => x.kind === 'copy'));
+    if (orphans.length) {
+      const standalone = { key: '__standalone', name: 'Standalone copies', source: { studios: [], testCopies: [] }, rows: [], active: false };
+      for (const g of orphans) {
+        const elsewhere = [...studios.values()].find((s) => s.project === g.key && !String(s.id).startsWith(`${m.id}:`) && !s.testCopy);
+        const where = elsewhere ? ` · ${labelOf(String(elsewhere.id).slice(0, String(elsewhere.id).indexOf(':')))}` : '';
+        for (const r of g.rows) standalone.rows.push({ ...r, nested: false, solo: false, from: `from ${g.name}${where}` });
+        standalone.active ||= g.active;
+        g.rows = [];
+      }
+      groups.push(standalone);
+    }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
     const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
@@ -320,9 +335,10 @@ export async function mount(ctx) {
       }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, r.port ? h('span', { class: 'mono' }, `:${r.port}`) : null, word ? h('span', { class: 'sep' }, '·') : null, word));
     }
     const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
-    const el = h('div', { class: `dv-row ${cls}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}`, 'data-row': `studio:${r.id}` },
+    const el = h('div', { class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}${r.from ? ' from' : ''}`, 'data-row': `studio:${r.id}` },
       r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
-      h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, word));
+      r.from ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, r.from)) : h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'r' }, word));
     return el;
   }
 

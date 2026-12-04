@@ -217,3 +217,12 @@ button.dv-row:hover { background: var(--surface-3); }
 .dv-choice .csub[data-tip]::after { white-space: normal; width: 260px; left: 0; transform: none; }
 .dv-err { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--critical); border-radius: var(--radius-sm); font-size: 12px; color: var(--ink); }
 .dv-err .dot { margin-top: 4px; }
+
+/* Playtest copies: the yellow lives only on the flask stroke and a 2px inset bar (council rule). */
+.dv-row.copy { position: relative; }
+.dv-row.copy .ic svg { color: var(--playtest); }
+.dv-row.copy::after { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2px; border-radius: 2px; background: var(--playtest); }
+/* Standalone copies: no tree connector; a quiet line says where the place lives. */
+.dv-row.from { height: auto; padding-top: 6px; padding-bottom: 6px; }
+.dv-row .nm2 { display: flex; flex-direction: column; min-width: 0; }
+.dv-row .from { font-size: 12px; color: var(--muted); font-weight: 400; }

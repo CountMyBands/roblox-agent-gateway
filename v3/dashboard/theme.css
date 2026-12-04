@@ -40,6 +40,7 @@
   --warning: #f5b83d;   /* needs you */
   --critical: #ff6a3d;  /* broken: card/row border + dot + word */
   --rojo: #e13835;      /* Rojo only: sync wire, pill border, R mark */
+  --playtest: #f4e84a;  /* playtest copies only: flask icon stroke + a 2px inset left bar; never a dot, pill, tag, text, wash or border (council, 2026-12-04) */
   /* Shape and type */
   --radius: 8px;
   --radius-sm: 6px;
