@@ -389,3 +389,14 @@ export const HEALTH_LONG_CALL_TIMEOUT_MS = 600000;
  * Was the rule health.restartWhenAllStuck (a setting until 2026-12-04).
  */
 export const HEALTH_RESTART_WHEN_ALL_STUCK = true;
+
+// ------------------------------------------- added with the v3 wiring pass
+
+/**
+ * Longest per-call time limit a gateway tool may give a Studio call (ms).
+ *
+ * Why: Gateway tools that send Studio calls themselves pass their own limit (run_playtest's 120 s unit run, rojo_connect's timeout_seconds + 20 s), as v2's callDirect(..., {timeoutMs}) did; this caps any such limit so no call can hold a Studio longer than the long-running tools may.
+ * v2: lib/scripted-playtests.js, lib/rojo-tools.js:152 (per-call timeoutMs, uncapped)
+ * Applies to: run_playtest, rojo_connect
+ */
+export const HEALTH_FORWARD_TIMEOUT_MAX_MS = HEALTH_LONG_CALL_TIMEOUT_MS;

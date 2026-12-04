@@ -1,0 +1,64 @@
+# Scripted playtests (`run_playtest`)
+
+One tool call runs a game's whole scripted check: a fresh test copy (through the test-copies feature, named by the run's label `PLAYTESTS_SCRIPTED_RUN_LABEL`), the test harness and tests written in from the repo on disk, units in Edit, then a turn in the playtest queue, Play, the suites through the harness, console errors, Play stopped and the copy closed. Suites can be spread over up to `PLAYTESTS_SCRIPTED_MAX_COPIES` copies at once. `report: true` writes a release-check report (`.md` and `.json`) to `PLAYTESTS_SCRIPTED_REPORT_DIR`. v2: `lib/scripted-playtests.js`.
+
+- `index.js`: the tool, the copy slots and open gap, one run, the recent-runs list.
+- `harness.js`: finds the harness and tests on disk, builds the Luau, summarises and writes the report.
+- `luau/*.luau`: the Studio code. `--@include <name>` pulls in a fragment, and `__NAME__` placeholders are filled with quoted literals or constants.
+
+The harness layout is the user's Framework PlayTest harness. The folders, file names, in-game folder and ready attribute are `setupSpecific` constants in `src/constants/playtests.js` (`PLAYTESTS_SCRIPTED_LAYOUT_*`, `PLAYTESTS_SCRIPTED_PROTOCOL_*`). Give them neutral values before strangers install.
+
+Every hold, skip and close is a Decision naming its constant:
+- waiting for a copy slot: `PLAYTESTS_SCRIPTED_MAX_COPIES`
+- the gap between copy launches: `PLAYTESTS_SCRIPTED_OPEN_GAP_MS`
+- a harness that never got ready: `PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS`
+- suites that never answered: `PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS`
+- each copy closed: `PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN`
+
+## Wiring (for `src/core/gateway.js`)
+
+Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-wiring.test.mjs`.
+
+Create it after test copies, launch and playtests:
+
+```js
+import { createFeature as createScripted } from '../features/scripted/index.js';
+
+const scripted = createScripted({
+  ...ctx,
+  deps: {
+    testCopies,                                   // the feature: copies.open(args, callCtx) is called with {project, purpose: <run label>, wait_seconds}
+    playtests,                                    // the feature: its wait_for_playtest and start_stop_play tool handlers are called
+    closeStudio: (args) => L.closer.close(args),  // close_studio's work for each copy
+    projects: deps.projects ?? NO_PROJECTS,       // find(q) -> {project} | {error}; list() -> [{id}] is needed for project 'all'
+    forward: (name, args, o) => router.forward(name, args, o),  // execute_luau, set_emulated_device, video_capture
+    ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    ...fd.scripted,
+  },
+});
+```
+
+- Add `scripted` to the `features` list (tools, `stop()`) and to `features: {...}` in the returned gateway. Add `'scripted'` and `'status'` to `GatewayDeps.features`.
+- `stop()` closes any copy a run still has open, waiting at most `PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS`. It has no `start()`.
+- **Per-call time limits:** each execute_luau call passes its own limit as `forward(name, args, {timeoutMs})`. Examples: the unit run's `PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS` is 120 s, and the inject's `PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS` is 60 s. v2 sent these with `callDirect(..., {timeoutMs})`. `router.forward` honours it (capped at `HEALTH_FORWARD_TIMEOUT_MAX_MS`), so the unit run gets its 120 s, not `health.callTimeoutMs`.
+- `gateway_status` shows `scripted.summary()` as `runPlaytest`: `{running, maxCopies, runs}` (see `features/status/README.md`).
+
+## Recent runs: `GET /api/playtests` → `testRuns`
+
+In `src/core/api.js`, replace `testRuns: []` with `testRuns: scripted.runs.list()`. The list is newest first, holds at most `PLAYTESTS_SCRIPTED_RECENT_RUNS` runs, and includes running ones:
+
+```js
+{
+  id: 'run_1a2b3c4d',
+  label: 'run_playtest Game',            // also the copies' purpose and the queue label
+  project: 'Game',                       // or 'all'
+  state: 'running' | 'passed' | 'failed' | 'untested',
+  startedAt: ISO, finishedAt: ISO | null, seconds: number | null,
+  intent: string | null,                 // the call's intent
+  copies: ['agent:1a2b', ...],           // target_studio_ids it opened
+  games: [{ project, ok, untested?, units: {passed, failed} | null, suites: {passed, failed} | null, failures: ['FAIL Hud > shows timer [Client] (0.5s): ...'], error? }],
+  report: { markdown, json } | null,     // paths on the hub when report: true
+}
+```
+
+Every run also writes two Activity events (`type: 'run-playtest'`): one when it starts and one when it ends.

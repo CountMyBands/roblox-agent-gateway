@@ -1,0 +1,451 @@
+// run_playtest (src/features/scripted) against fakes: a game repo in a temp
+// dir, a fake test-copies feature, a fake playtests feature and a fake
+// forward that answers the harness protocol. Covers v2's run order (open,
+// inject, units in Edit, queue, Play, ready, suites, console errors, stop,
+// close), units only, spreading suites over copies, the open gap and copy
+// cap, failures, a harness that never boots, a copy that won't open, no
+// harness / no tests, 'all' (one per repo), reports, recent runs and the
+// harness helpers. Nothing touches a real machine or file outside a temp dir.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { Activity } from '../src/core/activity.js';
+import { createFeature } from '../src/features/scripted/index.js';
+import {
+  caseLine, discoverTests, injectLuau, logLuau, luauLongString, partition, pollLuau, readyLuau, requestLuau, summarize, unitLuau,
+} from '../src/features/scripted/harness.js';
+import {
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS, PLAYTESTS_SCRIPTED_MAX_COPIES,
+  PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+} from '../src/constants/playtests.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
+const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
+const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+
+/** A game repo with the harness, two units (and a .server script that is skipped), server and client suites. */
+function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], clientSuites = ['Hud'], harness = true, runnerLinked = false } = {}) {
+  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[1]);
+  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[1]);
+  for (const d of [path.join(server, 'Units'), path.join(server, 'Suites'), path.join(client, 'Suites')]) fs.mkdirSync(d, { recursive: true });
+  if (harness) {
+    fs.writeFileSync(path.join(server, 'Service.lua'), 'return "service"');
+    fs.writeFileSync(path.join(client, 'Controller.lua'), 'return "controller"');
+    if (!runnerLinked) fs.writeFileSync(path.join(client, 'Runner.lua'), 'return "runner ]]"');
+  }
+  for (const u of units) fs.writeFileSync(path.join(server, 'Units', `${u}.lua`), `return "${u}"`);
+  fs.writeFileSync(path.join(server, 'Units', 'Boot.server.lua'), 'print("skipped")');
+  for (const s of serverSuites) fs.writeFileSync(path.join(server, 'Suites', `${s}.lua`), `return "${s}"`);
+  for (const s of clientSuites) fs.writeFileSync(path.join(client, 'Suites', `${s}.luau`), `return "${s}"`);
+  fs.writeFileSync(path.join(root, 'default.project.json'), '{}');
+  return { server, client, projectPath: path.join(root, 'default.project.json') };
+}
+
+/**
+ * Fakes for every dep. studio(target, code, datamodel) may override an
+ * execute_luau answer (return undefined for the default).
+ */
+function setup({ projects, open, studio, now, turn } = {}) {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const calls = [];
+  let copyN = 0;
+  const sent = new Map(); // target -> {id, names}
+  const testCopies = {
+    copies: {
+      async open(args, callCtx) {
+        calls.push({ tool: 'open_test_copy', args, callCtx });
+        if (open) { const r = await open(args, copyN); if (r) return r; }
+        const target = `agent:copy${++copyN}`;
+        return { ok: true, purpose: args.purpose, opened: { ok: true, status: 'connected', target_studio_id: target } };
+      },
+    },
+  };
+  const playtests = {
+    tools: [
+      { name: 'wait_for_playtest', async handler(args) { calls.push({ tool: 'wait_for_playtest', args }); return turn ? turn(args) : text({ ok: true, status: 'granted', ticket: 'pt_1' }); } },
+      { name: 'start_stop_play', async handler(args, callCtx) { calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' }); return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.'); } },
+    ],
+  };
+  const forward = async (name, args, o) => {
+    const { target_studio_id: target, code = '', datamodel_type: dm } = args;
+    const kind = name !== 'execute_luau' ? name
+      : code.includes('Instance.new("ModuleScript")') ? 'inject'
+      : code.includes('RunUnits') ? 'units'
+      : code.includes('"READY"') ? 'ready'
+      : code.includes('SetAttribute("Request"') ? 'request'
+      : code.includes('"PENDING"') ? 'poll'
+      : code.includes('LogService') ? 'log' : 'luau';
+    calls.push({ tool: kind, target, datamodel: dm, timeoutMs: o?.timeoutMs, args });
+    const own = studio?.(kind, target, code, dm);
+    if (own !== undefined) return typeof own === 'string' ? text(own) : own;
+    switch (kind) {
+      case 'inject': return text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
+      case 'units': return text(JSON.stringify({ Ok: true, Seconds: 0.4, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', Seconds: 0.01, Side: 'Edit' }, { Suite: 'Beta', Case: 'subtracts', Status: 'pass', Seconds: 0.02, Side: 'Edit' }] }));
+      case 'ready': return text('READY');
+      case 'request': {
+        const id = /Id = "([^"]+)"/.exec(code)?.[1];
+        const names = JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(code)?.[2] ?? 'null');
+        sent.set(target, { id, names });
+        return text('SENT');
+      }
+      case 'poll': {
+        const { id, names } = sent.get(target);
+        return text(JSON.stringify({ Id: id, Ok: true, Result: { Ok: true, Seconds: 3.2, Cases: names.map((n) => ({ Suite: n, Case: 'works', Status: 'pass', Seconds: 1, Side: n === 'Hud' ? 'Client' : 'Server' })) } }));
+      }
+      case 'log': return text(JSON.stringify(dm === 'Server' ? [{ t: 1, k: 'E', m: 'boom' }] : []));
+      case 'set_emulated_device': return text('ok');
+      case 'video_capture': return text(args.is_start ? 'recording' : 'stopped {"artifacts":{"video":"C:/clips/a.mp4"}}');
+      default: return text(`unexpected ${kind}`, true);
+    }
+  };
+  const closed = [];
+  const closeStudio = async (args) => { calls.push({ tool: 'close_studio', args }); closed.push(args.target_studio_id); return { ok: true, closed: true }; };
+  const sleeps = [];
+  const reportDir = tmp();
+  const feature = createFeature({
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); } }, ...(now ? { now } : {}),
+    deps: {
+      testCopies, playtests, forward, closeStudio, projects, reportDir,
+      sleep: async (ms) => { sleeps.push(ms); },
+      git: async (_cwd, args) => (args[0] === 'rev-parse' ? 'abcdef1234567\n' : ' M src/Server/Game.lua\n?? src/Server/Services/Core/PlayTest/Units/New.lua\n'),
+      randomId: (() => { let n = 0; return () => `id${++n}`; })(),
+    },
+  });
+  const run = async (args, callCtx = { intent: 'Check the round flow' }) => {
+    const r = await feature.tools[0].handler(args, callCtx);
+    return { result: r, value: JSON.parse(textOf(r)) };
+  };
+  return { feature, activity, calls, closed, sleeps, reportDir, run, sent };
+}
+
+function oneProject(root, opts) {
+  const repo = makeRepo(root, opts);
+  const project = { id: 'p1', name: 'Game', projectPath: repo.projectPath };
+  return { repo, project, projects: { find: (q) => (q === 'Game' || q === 'p1' ? { project } : { error: `No Rojo project '${q}'.` }), list: () => [{ id: 'p1' }] } };
+}
+
+test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is closed after', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const { result, value } = await s.run({ project: 'Game' });
+  assert.equal(result.isError, false, textOf(result));
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.project, { id: 'p1', name: 'Game' });
+  assert.equal(value.units.passed, 2);
+  assert.equal(value.units.failed, 0);
+  assert.equal(value.units.lines, undefined, 'lines only with verbose');
+  assert.equal(value.suites.passed, 2);
+  assert.deepEqual(value.errors, ['Server: boom']);
+  assert.deepEqual(value.code, { commit: 'abcdef1', uncommitted_files: 1, note: "Game code is the copy's (the saved place); the harness and tests were written in from disk." });
+  assert.equal(value.copies.length, 1);
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy1');
+  for (const k of ['open', 'inject', 'units', 'boot', 'suites', 'stop']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
+
+  const order = s.calls.map((c) => c.tool);
+  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
+  const open = s.calls[0];
+  assert.deepEqual(open.args, { project: 'p1', purpose: 'run_playtest Game', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
+  assert.equal(open.callCtx.intent, 'Check the round flow');
+  assert.equal(s.calls.find((c) => c.tool === 'inject').datamodel, 'Edit');
+  assert.equal(s.calls.find((c) => c.tool === 'units').datamodel, 'Edit');
+  assert.equal(s.calls.find((c) => c.tool === 'ready').datamodel, 'Server');
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'log').map((c) => c.datamodel), ['Server', 'Client']);
+  assert.deepEqual(s.calls.find((c) => c.tool === 'wait_for_playtest').args, { target_studio_id: 'agent:copy1', label: 'run_playtest Game', wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
+  assert.ok(s.calls.filter((c) => c.tool === 'start_stop_play').every((c) => c.hasForward), 'start_stop_play gets a forward');
+  assert.deepEqual(s.sent.get('agent:copy1').names, ['Hud', 'Round']);
+  assert.deepEqual(s.closed, ['agent:copy1']);
+  assert.ok(s.calls.find((c) => c.tool === 'inject').timeoutMs > 0, 'each luau call carries its own limit');
+
+  // The close is a Decision naming its constant.
+  const close = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close');
+  assert.equal(close.constant, 'playtests.PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN');
+  assert.equal(close.studio, 'agent:copy1');
+});
+
+test('run_playtest: suites [] runs units only; unit: false with suites skips units', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true);
+  assert.equal(value.units.passed, 2);
+  assert.equal(value.suites, undefined);
+  assert.ok(!s.calls.some((c) => c.tool === 'wait_for_playtest' || c.tool === 'start_stop_play'), 'no Play for units only');
+
+  const t = setup({ projects });
+  const r = await t.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(r.value.units, undefined);
+  assert.equal(r.value.suites.passed, 1);
+  assert.ok(!t.calls.some((c) => c.tool === 'units'));
+  assert.deepEqual(t.sent.get('agent:copy1').names, ['Round']);
+
+  // Naming suites without unit: true leaves the units out (v2).
+  const u = setup({ projects });
+  await u.run({ project: 'Game', suites: 'Hud' });
+  assert.ok(!u.calls.some((c) => c.tool === 'units'));
+  assert.deepEqual(u.sent.get('agent:copy1').names, ['Hud']);
+});
+
+test('run_playtest: copies spreads suites, units on the first copy only, launches spaced by the open gap', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: ['D'] });
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', copies: 9 });
+  assert.equal(value.ok, true);
+  assert.equal(value.copies.length, PLAYTESTS_SCRIPTED_MAX_COPIES, 'capped at the most copies at once');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(s.calls.filter((c) => c.tool === 'units').length, 1);
+  assert.equal(s.calls.find((c) => c.tool === 'units').target, 'agent:copy1');
+  assert.deepEqual([...s.sent.values()].map((x) => x.names).flat().sort(), ['A', 'B', 'C', 'D']);
+  assert.equal(value.suites.passed, 4);
+  assert.equal(s.closed.length, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  // Every launch after the first waited out the gap, as a hold Decision.
+  assert.equal(s.sleeps.length, PLAYTESTS_SCRIPTED_MAX_COPIES - 1);
+  assert.ok(s.sleeps.every((ms) => ms > 0 && ms <= PLAYTESTS_SCRIPTED_OPEN_GAP_MS));
+  const holds = s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS');
+  assert.equal(holds.length, PLAYTESTS_SCRIPTED_MAX_COPIES - 1);
+  assert.equal(s.feature.summary().running, 0, 'every slot given back');
+});
+
+test('run_playtest: failing cases make ok false and keep their lines; console errors and timings come back', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({
+    projects,
+    studio: (kind, target) => {
+      if (kind !== 'poll') return undefined;
+      const { id } = s.sent.get(target);
+      return JSON.stringify({ Id: id, Ok: true, Result: { Ok: false, Seconds: 2, Cases: [
+        { Suite: 'Round', Case: 'starts', Status: 'pass', Seconds: 1 },
+        { Suite: 'Hud', Case: 'shows timer', Status: 'fail', Seconds: 0.5, Side: 'Client', Message: 'expected 10\nstack line', Metrics: { Phase: 'Intermission' } },
+      ] } });
+    },
+  });
+  const { result, value } = await s.run({ project: 'Game' });
+  assert.equal(result.isError, true);
+  assert.equal(value.ok, false);
+  assert.equal(value.suites.failed, 1);
+  assert.equal(value.suites.failures[0].line, 'FAIL Hud > shows timer [Client] (0.5s) Phase=Intermission: expected 10');
+  assert.equal(value.suites.failures[0].trace, 'expected 10\nstack line');
+  assert.equal(value.suites.lines.length, 2, 'a failing part keeps every line');
+  assert.deepEqual(s.closed, ['agent:copy1']);
+});
+
+test('run_playtest: a harness that never gets ready fails the suites, still stops Play and closes the copy', async () => {
+  const { projects } = oneProject(tmp());
+  let t = Date.parse('2026-12-04T10:00:00Z');
+  const s = setup({ projects, now: () => (t += 30_000), studio: (kind) => (kind === 'ready' ? 'WAITING folder=true player=false ready=nil character=false' : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(value.ok, false);
+  assert.equal(value.suites.failed, 1);
+  assert.match(value.suites.failures[0].line, /\(harness\) > \(boot\).*not ready.*WAITING folder=true/);
+  const order = s.calls.map((c) => c.tool);
+  assert.ok(!order.includes('request'), 'no suite request without a ready harness');
+  assert.equal(order.at(-2), 'start_stop_play');
+  assert.equal(s.calls.at(-2).args.is_start, false);
+  assert.equal(order.at(-1), 'close_studio');
+  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS'));
+});
+
+test('run_playtest: a turn not granted, a Play start that fails and a bad inject end the run with an error', async () => {
+  const { projects } = oneProject(tmp());
+  const waiting = setup({ projects, turn: () => text({ ok: true, status: 'waiting', ticket: 'pt_9', position: 2 }) });
+  const w = await waiting.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(w.value.ok, false);
+  assert.match(w.value.error, /playtest turn was not granted/);
+  assert.equal(waiting.calls.filter((c) => c.tool === 'wait_for_playtest').length, 4, 'the first ask and three more');
+  assert.equal(waiting.calls[2].args.ticket, undefined);
+  assert.equal(waiting.calls[3].args.ticket, 'pt_9');
+  assert.deepEqual(waiting.closed, ['agent:copy1']);
+
+  const badInject = setup({ projects, studio: (kind) => (kind === 'inject' ? 'ERROR no PlayTest folder with a Service module' : undefined) });
+  const b = await badInject.run({ project: 'Game' });
+  assert.equal(b.value.ok, false);
+  assert.match(b.value.error, /writing the tests into the copy failed: ERROR no PlayTest folder/);
+  assert.ok(!badInject.calls.some((c) => c.tool === 'units'));
+  assert.deepEqual(badInject.closed, ['agent:copy1']);
+});
+
+test('run_playtest: a copy that does not open is reported and nothing is closed', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, open: async () => ({ ok: false, error: "Playtests are not allowed on 'win'." }) });
+  const { value } = await s.run({ project: 'Game' });
+  assert.equal(value.ok, false);
+  assert.match(value.error, /could not open a test copy: Playtests are not allowed/);
+  assert.deepEqual(s.closed, []);
+  assert.equal(s.feature.summary().running, 0);
+
+  const starting = setup({ projects, open: async () => ({ ok: false, opened: { ok: false, status: 'starting', target_studio_id: 'agent:slow', message: 'still loading' } }) });
+  const r = await starting.run({ project: 'Game' });
+  assert.match(r.value.error, /still loading/);
+});
+
+test('run_playtest: no harness, no tests and an unknown project answer as v2', async () => {
+  const none = oneProject(tmp(), { harness: false });
+  const a = setup({ projects: none.projects });
+  const r1 = await a.run({ project: 'Game' });
+  assert.equal(r1.value.ok, false);
+  assert.match(r1.value.error, /no Framework PlayTest harness with a Runner/);
+  assert.equal(a.calls.length, 0, 'no copy for a repo without the harness');
+
+  const empty = oneProject(tmp(), { units: [], serverSuites: [], clientSuites: [] });
+  const b = setup({ projects: empty.projects });
+  const r2 = await b.run({ project: 'Game' });
+  assert.equal(r2.value.ok, true);
+  assert.match(r2.value.untested, /no PlayTest\/Units or PlayTest\/Suites modules/);
+  assert.deepEqual(r2.value.available, { units: [], suites: [] });
+
+  const c = setup({ projects: empty.projects });
+  const r3 = await c.run({ project: 'Nope' });
+  assert.equal(r3.result.isError, true);
+  assert.equal(r3.value.error, "No Rojo project 'Nope'.");
+  const r4 = await c.run({});
+  assert.equal(r4.value.error, "Name the project (see rojo_projects), or 'all'.");
+});
+
+test("run_playtest: 'all' runs one project per repo and summarises; report writes .md and .json", async () => {
+  const rootA = tmp();
+  const rootB = tmp();
+  const a = makeRepo(rootA);
+  const b = makeRepo(rootB, { units: [], serverSuites: [], clientSuites: [] });
+  const list = {
+    p1: { id: 'p1', name: 'Alpha', projectPath: a.projectPath },
+    p2: { id: 'p2', name: 'Alpha Lobby', projectPath: path.join(rootA, 'lobby.project.json') }, // same repo
+    p3: { id: 'p3', name: 'Beta', projectPath: b.projectPath },
+  };
+  const projects = { find: (q) => (list[q] ? { project: list[q] } : { error: 'no' }), list: () => Object.keys(list).map((id) => ({ id })) };
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'all', report: true });
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.no_tests, ['Beta']);
+  assert.equal(value.passing.length, 1);
+  assert.equal(value.passing[0].project, 'Alpha');
+  assert.equal(value.passing[0].units, '2/2');
+  assert.equal(value.passing[0].suites, '2/2');
+  assert.ok(value.report.markdown.startsWith(s.reportDir));
+  assert.match(path.basename(value.report.markdown), /^all-\d{4}-\d{2}-\d{2}-\d{4}\.md$/);
+  const md = fs.readFileSync(value.report.markdown, 'utf8');
+  assert.match(md, /\*\*All 2 game\(s\) passed\.\*\*/);
+  assert.match(md, /## PASS: Alpha/);
+  assert.match(md, /No tests yet: no PlayTest/);
+  assert.equal(JSON.parse(fs.readFileSync(value.report.json, 'utf8')).length, 2);
+  // 'all' spreads over the most copies by default: 2 suites -> 2 copies.
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 2);
+});
+
+test('run_playtest: recent runs for /api/playtests, newest first, capped', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  await s.run({ project: 'Game', suites: [] });
+  await s.run({ project: 'Nope' });
+  const failing = setup({ projects, studio: (kind) => (kind === 'units' ? 'not json' : undefined) });
+  await failing.run({ project: 'Game', suites: [] }, {});
+
+  const [first] = s.feature.runs.list();
+  assert.equal(first.state, 'passed');
+  assert.equal(first.project, 'Game');
+  assert.equal(first.label, 'run_playtest Game');
+  assert.equal(first.intent, 'Check the round flow');
+  assert.deepEqual(first.copies, ['agent:copy1']);
+  assert.deepEqual(first.games, [{ project: 'Game', ok: true, units: { passed: 2, failed: 0 }, suites: null, failures: [] }]);
+  assert.ok(Date.parse(first.startedAt) <= Date.parse(first.finishedAt));
+  assert.equal(typeof first.seconds, 'number');
+  assert.equal(first.report, null);
+  assert.equal(s.feature.runs.list().length, 1, 'an unknown project is answered before a run starts');
+
+  const [bad] = failing.feature.runs.list();
+  assert.equal(bad.state, 'failed');
+  assert.equal(bad.intent, null);
+  assert.deepEqual(bad.games[0].failures, ['FAIL (units) > (run) (?s): not json']);
+
+  // Running runs show as running; the list is capped.
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const slow = setup({ projects, open: async () => { await gate; } });
+  const pending = slow.run({ project: 'Game', suites: [] });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(slow.feature.runs.list()[0].state, 'running');
+  assert.equal(slow.feature.summary().runs, 1);
+  release();
+  await pending;
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_RECENT_RUNS + 2; i++) await slow.run({ project: 'Game', suites: [] });
+  assert.equal(slow.feature.runs.list().length, PLAYTESTS_SCRIPTED_RECENT_RUNS);
+});
+
+test('run_playtest: clip and device go through forward; the clip path comes back', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], clip: true, device: 'iPhone 14', orientation: 'portrait' });
+  assert.equal(value.ok, true);
+  assert.equal(value.clip, 'C:/clips/a.mp4');
+  const device = s.calls.find((c) => c.tool === 'set_emulated_device');
+  assert.deepEqual(device.args, { target_studio_id: 'agent:copy1', device: 'iPhone 14', orientation: 'portrait' });
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'video_capture').map((c) => c.args.is_start), [true, false]);
+});
+
+test('run_playtest: not wired is an error, never a crash; the tool is not read-only', async () => {
+  const rules = createRegistry();
+  const f = createFeature({ rules, activity: new Activity(rules), router: {}, deps: {} });
+  const r = await f.tools[0].handler({ project: 'Game' }, {});
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /not wired: the gateway gave it no projects/);
+  assert.equal(f.tools[0].readOnly, false);
+  assert.equal(f.tools[0].inputSchema.properties.copies.maximum, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.match(f.tools[0].description, /PlayTest\/Units in Edit mode, then PlayTest\/Suites in Play/);
+  await f.stop();
+});
+
+// ------------------------------------------------------------ harness helpers
+
+test('harness: discovers the layout from disk, skips .server/.client scripts, falls back to a linked Runner', () => {
+  const root = tmp();
+  const repo = makeRepo(root, { runnerLinked: true });
+  // A Controller linked from the Framework, whose folder holds the Runner.
+  const framework = tmp();
+  fs.writeFileSync(path.join(framework, 'Controller.lua'), 'return "fw controller"');
+  fs.writeFileSync(path.join(framework, 'Runner.lua'), 'return "fw runner"');
+  fs.rmSync(path.join(repo.client, 'Controller.lua'));
+  const files = {
+    exists: (p) => fs.existsSync(p),
+    readFile: (p) => (p === path.join(repo.client, 'Controller.lua') ? 'return "fw controller"' : (fs.existsSync(p) && fs.statSync(p).isFile() ? fs.readFileSync(p, 'utf8') : null)),
+    list: (d) => { try { return fs.readdirSync(d); } catch { return []; } },
+    realpath: (p) => (p === path.join(repo.client, 'Controller.lua') ? path.join(framework, 'Controller.lua') : p),
+  };
+  const tests = discoverTests(root, files);
+  assert.equal(tests.harness.Runner, 'return "fw runner"');
+  assert.deepEqual(tests.units.map((u) => u.name), ['Alpha', 'Beta']);
+  assert.deepEqual(tests.serverSuites.map((u) => u.name), ['Round']);
+  assert.deepEqual(tests.clientSuites.map((u) => u.name), ['Hud']);
+});
+
+test('harness: Luau is filled from the constants with nothing left open', () => {
+  const tests = discoverTests(makeRepo(tmp()).projectPath.replace(/[\\/]default\.project\.json$/, ''));
+  for (const code of [injectLuau(tests), unitLuau('Al'), unitLuau(null), readyLuau(), requestLuau('rp_1', ['A']), requestLuau('rp_1', null), pollLuau('rp_1'), logLuau(12.5)]) {
+    assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
+    assert.doesNotMatch(code, /--@include/);
+  }
+  assert.match(injectLuau(tests), /local function findFolders\(\)/);
+  assert.match(unitLuau('Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
+  assert.match(unitLuau(null), /, nil\)\)/);
+  assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
+  assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
+  assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);
+  // A module source ending in "]]" stays inside its long string.
+  assert.match(injectLuau(tests), /return "runner \]\]"\]=\]/);
+});
+
+test('harness: long strings, partition, case lines and summaries', () => {
+  assert.equal(luauLongString('a'), '[[\na]]');
+  assert.equal(luauLongString('x]]y'), '[=[\nx]]y]=]');
+  assert.equal(luauLongString('ends]'), '[=[\nends]]=]');
+  assert.deepEqual(partition(['a', 'b', 'c', 'd', 'e'], 2), [['a', 'c', 'e'], ['b', 'd']]);
+  assert.deepEqual(partition([], 3), [[]]);
+  assert.deepEqual(partition(['a'], 3), [['a']]);
+  assert.equal(caseLine({ Suite: 'Round', Case: 'reports a known phase', Status: 'pass', Seconds: 0.01, Metrics: { Phase: 'Intermission' } }), 'PASS Round > reports a known phase (0.01s) Phase=Intermission');
+  const s = summarize([{ Seconds: 1.234, Cases: [{ Suite: 'A', Case: 'x', Status: 'pass' }] }, { Seconds: 2.06, Cases: [{ Suite: 'B', Case: 'y', Status: 'error', Message: 'bad' }] }, null]);
+  assert.equal(s.passed, 1);
+  assert.equal(s.failed, 1);
+  assert.equal(s.seconds, 2.1);
+  assert.equal(s.failures[0].line, 'ERROR B > y (?s): bad');
+});

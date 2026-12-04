@@ -2,18 +2,23 @@
 // How the gateway reaches a machine's operating system, for what Studio MCP
 // cannot do: list the Studio processes, check a place file exists, launch
 // Studio on a place, end a Studio process, write a place file there and read
-// Studio's sign-in log lines. One adapter per kind of machine (Windows or Mac,
-// local or over SSH), all with the same PlaceHost interface, so open_place,
-// test copies, close_studio and the sign-in watch never care which.
+// Studio's sign-in log lines and capture files. One adapter per kind of
+// machine (Windows or Mac, local or over SSH), all with the same PlaceHost
+// interface, so open_place, test copies, close_studio and the sign-in watch
+// never care which.
 //
-// The real adapters are not ported yet: each method throws NotYetPorted with
-// the v2 file:line it must port from. Tests use the in-memory fake in
-// placeHostFake.js. Nothing an agent typed may ever reach a shell as code:
-// ids are integers and paths travel as base64 (PowerShell) or single-quoted
-// literals (sh), as in v2.
+// The real adapters live in hosts/ (windows.js, mac.js). They start
+// processes only through an injected runner, `run` (hosts/run.js is the real
+// one): without one, every method throws NotYetPorted, so nothing that forgot
+// to wire a runner (tests above all) can reach a real machine. Tests use the
+// in-memory fake in placeHostFake.js or a fake runner. Nothing an agent typed
+// may ever reach a shell as code: ids are integers and paths travel as base64
+// (PowerShell) or single-quoted literals (sh), as in v2.
 // v2: lib/place-hosts.js (createPlaceHost, backendOs, isTestCopyFile).
 import { STUDIO_LAUNCH_PLACE_FILE_RULES } from '../constants/launches.js';
 import { TEST_COPIES_RECOGNISE_PATTERN, TEST_COPIES_RECOGNISE_RBXLX } from '../constants/testCopies.js';
+import { createWindowsHost } from './hosts/windows.js';
+import { createMacHost } from './hosts/mac.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -45,16 +50,26 @@ import { TEST_COPIES_RECOGNISE_PATTERN, TEST_COPIES_RECOGNISE_RBXLX } from '../c
  *   writes a place file into the machine's test-copy folder and answers its path there
  * @property {() => Promise<string>} scanSignIn
  *   Studio's newest logs' sign-in lines, as `LOG <name>` / `PLACE <path>` / matching lines (features/signIn/scan.js)
+ * @property {(relative: string|string[]) => Promise<Buffer>} [readCapture]
+ *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
+ *
+ * @typedef {import('./hosts/common.js').Run} Run
+ * @typedef {{run?: Run, env?: Record<string, string|undefined>, home?: string, files?: typeof import('node:fs').promises}} HostDeps
+ *   run: the process runner (hosts/run.js createProcessRunner(); tests: a fake). env, home, files: this PC's, for local machines
  *
  * @typedef {{host: PlaceHost, label: string}} Reach
  * @typedef {{problem: DecisionInit}} NoReach   why the machine can't be reached; record it with activity.decide
  */
 
-/** A real adapter method that has not been ported from v2 yet. */
+/**
+ * A real adapter method called with no process runner wired in, so it does
+ * not reach the machine. (The name dates from before the port; kept so
+ * callers and tests that check for it keep working.)
+ */
 export class NotYetPorted extends Error {
-  /** @param {string} what @param {string} from v2 file:line to port from */
+  /** @param {string} what @param {string} from the v2 file:line it ports */
   constructor(what, from) {
-    super(`${what} is not yet ported to v3 (port from v2 ${from})`);
+    super(`${what}: no process runner was passed in, so it does not reach the machine (v2 ${from})`);
     this.name = 'NotYetPorted';
     this.from = from;
   }
@@ -106,9 +121,9 @@ export function osOf(machine, rules, remote) {
   return null;
 }
 
-// ------------------------------------------------------------ the real adapters (stubs)
+// ------------------------------------------------------------ the real adapters
 
-/** Where each method lives in v2, per OS. */
+/** Where each method lives in v2, per OS (named when no runner was wired). */
 const V2 = {
   windows: {
     listStudioProcesses: 'lib/place-hosts.js:411 (PS_LIST :126-130, parseWindowsProcesses :136-147, placeFromCommandLine :82-97)',
@@ -117,6 +132,7 @@ const V2 = {
     stopStudio: 'lib/place-hosts.js:399-410 (Stop-Process -Force, then delete a test copy and its .lock)',
     writePlace: 'lib/place-hosts.js:392-396 (local writeLocalPlace :299-305; remote psPlaceWrite :327-336 fed base64Lines :264-269 through execWithInput :216-255)',
     scanSignIn: 'lib/place-hosts.js:412 (psSignInScan :279-284)',
+    readCapture: 'lib/place-hosts.js:388-391 (psCaptureRead :318-323)',
   },
   mac: {
     listStudioProcesses: 'lib/place-hosts.js:472 (ps -axww -o pid=,etime=,command=; parseMacProcesses :342-352, parseElapsed :71-76)',
@@ -125,16 +141,24 @@ const V2 = {
     stopStudio: 'lib/place-hosts.js:465-471 (SIGTERM, 12 x 0.25 s, then SIGKILL; delete a test copy and its .lock)',
     writePlace: 'lib/place-hosts.js:455-461 (local writeLocalPlace :299-305; remote cat > .part over ssh stdin, purge files older than 3 days)',
     scanSignIn: 'lib/place-hosts.js:473 (macSignInScan :277-278)',
+    readCapture: 'lib/place-hosts.js:451-454 (cat over ssh)',
   },
 };
 
 /**
- * The real adapter for a machine. Not ported yet: every method throws
- * NotYetPorted naming the v2 code to port.
- * @param {{machine: Machine, os: 'windows'|'mac', remote: boolean}} o
+ * The real adapter for a machine (hosts/windows.js or hosts/mac.js). Without
+ * deps.run every method throws NotYetPorted: nothing starts a process unless
+ * a runner was passed in on purpose.
+ * @param {{machine: Machine, os: 'windows'|'mac', remote: boolean} & HostDeps} o
  * @returns {PlaceHost}
  */
-export function createPlaceHost({ machine, os, remote }) {
+export function createPlaceHost({ machine, os, remote, run, env, home, files }) {
+  if (run) {
+    const local = { ...(home ? { home } : {}), ...(files ? { files } : {}) };
+    return os === 'windows'
+      ? createWindowsHost({ machine, remote, run, ...(env ? { env } : {}), ...local })
+      : createMacHost({ machine, remote, run, ...local });
+  }
   const where = `${os} ${remote ? 'over SSH' : 'local'} place host for '${machine.id}'`;
   const stub = (/** @type {keyof typeof V2.windows} */ name) => async () => { throw new NotYetPorted(`${where}: ${name}`, V2[os][name]); };
   return {
@@ -145,6 +169,37 @@ export function createPlaceHost({ machine, os, remote }) {
     stopStudio: stub('stopStudio'),
     writePlace: stub('writePlace'),
     scanSignIn: stub('scanSignIn'),
+    readCapture: stub('readCapture'),
+  };
+}
+
+/**
+ * The real hosts as a maker for placeHostResolver (and the features'
+ * deps.placeHost): each machine's adapter by its OS, or null when the OS
+ * can't be told (the resolver then answers the machines.os problem).
+ * @param {{rules: Registry} & HostDeps} o  run is required: hosts/run.js createProcessRunner()
+ * @returns {(machine: string, backend: {machine: Machine, remote?: boolean}) => PlaceHost|null}
+ */
+export function realPlaceHosts({ rules, run, ...rest }) {
+  if (typeof run !== 'function') throw new Error('realPlaceHosts needs a process runner (hosts/run.js createProcessRunner())');
+  return (_machine, backend) => {
+    const remote = Boolean(backend.remote);
+    const os = osOf(backend.machine, rules, remote);
+    return os ? createPlaceHost({ machine: backend.machine, os, remote, run, ...rest }) : null;
+  };
+}
+
+/**
+ * A machine's Studio processes through a hostFor (the launch feature's), for
+ * the studios feature's deps.listStudioProcesses: null when the machine
+ * can't be reached, so the studios feature names windows without it.
+ * @param {() => ((machine: string, o?: {launch?: boolean}) => Reach|NoReach)|null|undefined} hostFor  read at call time
+ * @returns {(machine: string) => Promise<PlaceProcess[]>|null}
+ */
+export function studioProcessLister(hostFor) {
+  return (machine) => {
+    const reach = hostFor()?.(machine);
+    return reach && 'host' in reach ? reach.host.listStudioProcesses() : null;
   };
 }
 
@@ -154,11 +209,12 @@ export function createPlaceHost({ machine, os, remote }) {
  * Builds hostFor(machine, {launch}): the machine's PlaceHost and label, or
  * the Decision that says why it can't be reached. launch: true for
  * open_place, which also needs machines.allowOpenPlace on.
- * @param {{router: {backends: Map<string, *>, enabled: () => *[]}, rules: Registry, make?: (machine: string, backend: *) => PlaceHost|null}} o
- *   make: tests' and the integrator's way to supply hosts (the fake); null or absent = the real adapter
+ * @param {{router: {backends: Map<string, *>, enabled: () => *[]}, rules: Registry, make?: (machine: string, backend: *) => PlaceHost|null} & HostDeps} o
+ *   make: tests' and the integrator's way to supply hosts (the fake, or realPlaceHosts); null or absent = the real adapter with o.run
+ *   (no run: the NotYetPorted stubs)
  * @returns {(machine: string, o?: {launch?: boolean}) => Reach|NoReach}
  */
-export function placeHostResolver({ router, rules, make }) {
+export function placeHostResolver({ router, rules, make, ...hostDeps }) {
   /** @type {Map<string, PlaceHost>} */
   const made = new Map();
   return (machine, { launch = false } = {}) => {
@@ -178,7 +234,7 @@ export function placeHostResolver({ router, rules, make }) {
       if (!os) {
         return { problem: { rule: 'machines.os', machine, summary: `Can't tell which OS '${machine}' runs`, agentText: `the gateway cannot tell which OS machine '${machine}' runs; set its operating system in Settings.`, detail: { machine } } };
       }
-      host = createPlaceHost({ machine: backend.machine, os, remote });
+      host = createPlaceHost({ machine: backend.machine, os, remote, ...hostDeps });
     }
     made.set(machine, host);
     return { host, label };

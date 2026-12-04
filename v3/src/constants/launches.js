@@ -496,3 +496,288 @@ export const STUDIO_CLOSE_UNSAVED_CHECK = true;
  * Was the agentText of the rule studio.close.unsavedCheck.
  */
 export const STUDIO_CLOSE_UNSAVED_CHECK_TEXT = 'Not closed: {why}. Closing ends the Studio process without saving. Ask the user to save or publish it (or to close it themselves). Pass discard_unsaved: true only if the user said to throw the changes away.';
+
+// ------------------------------------------------------------ reaching a machine's OS (place hosts)
+// What src/machines/hosts/ runs on a machine for what Studio MCP cannot do:
+// list Studio processes, check a file, launch, end a process, write a test
+// copy, read Studio's logs and captures. Each is a fact about PowerShell,
+// sh, macOS or Windows, kept exactly as v2 ran it.
+
+/**
+ * The marker a host script prints before its one-line JSON result.
+ *
+ * Why: Shell and PowerShell output carries noise (profiles, warnings); the last line starting with this marker is the answer.
+ * v2: lib/place-hosts.js:41, 118-122 (MARK, extractJson)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_RESULT_MARK = 'GATEWAY_JSON:';
+
+/**
+ * How long one host command may run (ms).
+ *
+ * Why: Process lists, file checks, launches and closes finish in seconds; a command still running after a minute is stuck (an ssh that never connects).
+ * v2: lib/place-hosts.js:39 (RUN_TIMEOUT)
+ */
+export const STUDIO_HOST_RUN_TIMEOUT_MS = 60_000;
+
+/**
+ * How long reading one capture file from a machine may take (ms).
+ *
+ * Why: A video Studio's video_capture wrote can be large and comes over ssh as raw bytes.
+ * v2: lib/place-hosts.js:40 (READ_TIMEOUT)
+ */
+export const STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Most text output kept from one host command (bytes).
+ *
+ * Why: A process list with long command lines fits easily; anything bigger is a runaway command.
+ * v2: lib/place-hosts.js:183 (execFile maxBuffer)
+ */
+export const STUDIO_HOST_OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Lines of a failed command's stderr quoted in its error.
+ *
+ * Why: The last few lines say what went wrong (ssh refused, PowerShell error) without a wall of text.
+ * v2: lib/place-hosts.js:185, 205, 250
+ */
+export const STUDIO_HOST_ERROR_LINES = 3;
+
+/**
+ * Characters of stderr kept while a command runs.
+ *
+ * Why: Only the tail is ever quoted, so a chatty command cannot grow memory.
+ * v2: lib/place-hosts.js:200, 243
+ */
+export const STUDIO_HOST_STDERR_KEEP_CHARS = 4000;
+
+/**
+ * Characters of output quoted when a command printed no result.
+ *
+ * Why: Enough to see what came back instead of the marker (an error page, a login banner).
+ * v2: lib/place-hosts.js:120 (extractJson)
+ */
+export const STUDIO_HOST_NO_RESULT_OUTPUT_CHARS = 300;
+
+/**
+ * PowerShell's serialized-error noise left out of quoted stderr.
+ *
+ * Why: PowerShell over ssh writes progress and errors as CLIXML, which says nothing readable.
+ * v2: lib/place-hosts.js:205, 250
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_STDERR_NOISE_PATTERN = 'CLIXML|<Objs ';
+
+/**
+ * Bytes written to a command's stdin at a time (bytes).
+ *
+ * Why: Feeding a test copy in chunks lets the stall watchdog see progress.
+ * v2: lib/place-hosts.js:214 (INPUT_CHUNK)
+ * Learned from: 4ee1ceb
+ */
+export const STUDIO_HOST_INPUT_CHUNK_BYTES = 256 * 1024;
+
+/**
+ * Bytes per base64 line sent to Windows PowerShell over ssh (bytes).
+ *
+ * Why: PowerShell over SSH reads stdin only through $input, which hands over text lines, so bytes travel as base64, one line per chunk; a multiple of 3 means no padding mid-stream.
+ * v2: lib/place-hosts.js:257-269 (BASE64_LINE_BYTES, base64Lines)
+ * Learned from: 4ee1ceb
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ */
+export const STUDIO_HOST_BASE64_LINE_BYTES = 48 * 1024;
+
+/**
+ * PowerShell on this PC.
+ *
+ * Why: Local Windows reads and launches run through Windows PowerShell.
+ * v2: lib/place-hosts.js:379
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_POWERSHELL_LOCAL = 'powershell.exe';
+
+/**
+ * PowerShell as the remote command over ssh.
+ *
+ * Why: The ssh server runs it in the remote user's shell, where powershell is on the PATH.
+ * v2: lib/place-hosts.js:379, 390, 395
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_POWERSHELL_REMOTE = 'powershell';
+
+/**
+ * PowerShell's arguments in front of the encoded script.
+ *
+ * Why: No profile (fast, no surprises), no prompts, no execution policy refusal; the script travels UTF-16LE base64, so nothing in it reaches a shell as code.
+ * v2: lib/place-hosts.js:67, 376
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_POWERSHELL_ARGS = Object.freeze(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
+
+/**
+ * The shell that runs a local Mac host script.
+ *
+ * Why: Mac reads and launches are sh one-liners, run locally exactly as they run over ssh.
+ * v2: lib/place-hosts.js:446
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_SH = Object.freeze(['/bin/sh', '-c']);
+
+/**
+ * How a Mac lists its processes.
+ *
+ * Why: pid, elapsed time and the full command line (-ww: never cut), with no header; Studio windows are picked out by their binary.
+ * v2: lib/place-hosts.js:472
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_MAC_PROCESS_LIST = 'ps -axww -o pid=,etime=,command=';
+
+/**
+ * Check whether an ended Studio is gone every (ms).
+ *
+ * Why: A close answers as soon as the process is gone; on a Mac SIGKILL follows after STUDIO_CLOSE_MAC_KILL_GRACE_MS of these checks.
+ * v2: lib/place-hosts.js:405 (Windows Start-Sleep 250 ms), 468 (Mac sleep 0.25)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: close_studio, open_test_copy
+ */
+export const STUDIO_HOST_STOP_POLL_MS = 250;
+
+/**
+ * Wait for a Windows Studio to end after Stop-Process -Force (ms).
+ *
+ * Why: A forced stop ends Studio within moments; one still listed after this is reported as not closed.
+ * v2: lib/place-hosts.js:405 (20 x 250 ms)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: close_studio, open_test_copy
+ */
+export const STUDIO_HOST_WINDOWS_STOP_WAIT_MS = 5000;
+
+/**
+ * Pause after a Studio ends before its files are touched (ms).
+ *
+ * Why: Windows releases the place file's handles a moment after the process is gone; a Mac gets the same pause after SIGKILL.
+ * v2: lib/place-hosts.js:407 (Windows), 469 (Mac sleep 0.5)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_STOP_SETTLE_MS = 500;
+
+/**
+ * Name prefix of the one-shot scheduled task that opens Studio on Windows over ssh.
+ *
+ * Why: A recognisable name (plus a fresh GUID) for the task that runs Studio in the logged-on user's desktop session; it is removed straight after.
+ * v2: lib/place-hosts.js:162 (StudioMCPGateway-Open-<guid>)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_HOST_REMOTE_TASK_PREFIX = 'StudioMCPGateway-Open-';
+
+/**
+ * How long the scheduled task is kept after starting it (seconds).
+ *
+ * Why: Task Scheduler needs a moment to start Studio; removing the task does not stop the process it started.
+ * v2: lib/place-hosts.js:167
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS = 5;
+
+/**
+ * Matching lines read from each Studio log for sign-in.
+ *
+ * Why: Only the newest login events of a log matter; SIGN_IN_LOGS_TO_SCAN says how many logs.
+ * v2: lib/place-hosts.js:275 (SIGNIN_LINES)
+ * Learned from: 63ff388
+ */
+export const STUDIO_HOST_SIGN_IN_LINES = 6;
+
+/**
+ * Characters kept of each sign-in log line.
+ *
+ * Why: The timestamp and the event are at the start; the rest is noise.
+ * v2: lib/place-hosts.js:278, 283
+ * Learned from: 63ff388
+ */
+export const STUDIO_HOST_SIGN_IN_LINE_CHARS = 200;
+
+/**
+ * Which log files are Studio's own (a regular expression on the file name).
+ *
+ * Why: Studio's logs end _Studio_<id>_last.log; crash handler and player logs are left out.
+ * v2: lib/place-hosts.js:277, 281
+ * Learned from: 63ff388
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_SIGN_IN_LOG_NAME = '_Studio_[A-Za-z0-9]+_last\\.log$';
+
+/**
+ * The place file a Mac Studio log names (grep -E), printed as PLACE <path>.
+ *
+ * Why: Ties a login dialog to the test copy it opened on.
+ * v2: lib/place-hosts.js:278
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_SIGN_IN_PLACE_GREP = '-localPlaceFile .*\\.rbxlx?';
+
+/**
+ * What a test copy written to a machine may be called (a regular expression).
+ *
+ * Why: Only a plain file name with a place extension reaches the machine's places folder, never a path.
+ * v2: lib/place-hosts.js:52 (PLACE_FILE_NAME), 286-289
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const STUDIO_HOST_PLACE_FILE_NAME = '^[A-Za-z0-9._-]+\\.rbxlx?$';
+
+/**
+ * A Mac StudioMCP path whose folder also holds the Studio binary (a regular expression; group 1 is the folder).
+ *
+ * Why: Studio is started from the same app bundle as the StudioMCP the machine runs; anything else uses STUDIO_PATHS_MAC_STUDIO.
+ * v2: lib/place-hosts.js:99-104 (macStudioBinary)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_MAC_STUDIO_MCP = '^(\\/\\S*\\/Contents\\/MacOS)\\/StudioMCP$';
+
+/**
+ * Where %LOCALAPPDATA% is when the environment does not say, below the home folder.
+ *
+ * Why: Windows' default location for per-user app data.
+ * v2: lib/place-hosts.js:381, 394
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_WINDOWS_LOCAL_APP_DATA = Object.freeze(['AppData', 'Local']);
+
+/**
+ * Error when a Windows machine has no Studio to start.
+ *
+ * Why: The installed Studio is found through the roblox-studio: link handler; without one there is nothing to launch.
+ * v2: lib/place-hosts.js:173, 431
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not installed for this user (no roblox-studio: protocol handler).';
+
+/**
+ * Error when nobody is logged in to a remote Windows PC's desktop.
+ *
+ * Why: The scheduled task runs Studio in the logged-on user's session (explorer.exe in a session above 0); without one the window has nowhere to appear.
+ * v2: lib/place-hosts.js:169, 174
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE = "Nobody is logged in to this PC's desktop, so a Studio window would have nowhere to appear.";
+
+/**
+ * Error when a Mac has no Studio binary where it should be; {studio} is the path.
+ *
+ * Why: Place files open through the binary itself (STUDIO_LAUNCH_MAC_FILE_VIA_BINARY), so it must exist.
+ * v2: lib/place-hosts.js:477
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not installed at {studio}.';
+
+/**
+ * Error when a remote machine's ssh arguments can't be reused; {machine} is its id.
+ *
+ * Why: Host commands reuse the machine's own ssh arguments with the remote command swapped, so no extra credentials exist.
+ * v2: lib/place-hosts.js:371
+ */
+export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh arguments to reuse.";

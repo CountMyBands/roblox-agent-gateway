@@ -1,0 +1,223 @@
+// @ts-check
+// What the Windows and Mac place hosts share: quoting, the result marker,
+// reading Studio command lines, turning a runner's answer into text or bytes,
+// and the checks that keep agent input from ever reaching a shell as code
+// (ids are integers, file paths travel as base64 for PowerShell and as
+// single-quoted literals for sh).
+// v2: lib/place-hosts.js:61-122, 181-269, 286-315.
+import { fill } from '../../core/text.js';
+import {
+  STUDIO_HOST_BASE64_LINE_BYTES, STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS, STUDIO_HOST_NO_SSH_ARGS_MESSAGE,
+  STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
+} from '../../constants/launches.js';
+import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
+
+/**
+ * @typedef {object} RunOptions
+ * @property {Buffer} [input]       bytes fed on stdin, in chunks, with a stall watchdog
+ * @property {number} [timeoutMs]   kill it after this; the answer's problem says so
+ * @property {number} [stallMs]     with input: kill it when nothing more is taken off stdin for this long
+ * @property {boolean} [binary]     stdout as raw bytes
+ * @property {boolean} [detached]   start it outside the gateway and don't wait: answers {pid}
+ *
+ * @typedef {{code: number|null, stdout: string|Buffer, stderr: string, problem?: string|null}} RunResult
+ *   problem: why the runner killed it (timeout, stall), else absent
+ * @typedef {(command: string, args: string[], o?: RunOptions) => Promise<RunResult & {pid?: number}>} Run
+ *   the one way a place host starts a process (hosts/run.js; tests pass a fake)
+ */
+
+export const MARK = STUDIO_HOST_RESULT_MARK;
+
+/** @param {*} text */
+export const b64 = (text) => Buffer.from(String(text), 'utf8').toString('base64');
+/** A PowerShell expression that decodes to text, so the text is never parsed as code. @param {*} text */
+export const psDecode = (text) => `[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64(text)}'))`;
+/** A script as -EncodedCommand wants it: UTF-16LE base64. @param {string} script */
+export const encodePowerShell = (script) => Buffer.from(script, 'utf16le').toString('base64');
+/** The script inside an -EncodedCommand argument (tests and diagnostics). @param {string} encoded */
+export const decodePowerShell = (encoded) => Buffer.from(encoded, 'base64').toString('utf16le');
+/** A single-quoted sh literal. @param {*} text */
+export const shQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+
+/** The last line starting with the marker, as JSON. @param {*} stdout */
+export function extractResult(stdout) {
+  const text = String(stdout ?? '');
+  const line = text.split(/\r?\n/).reverse().find((l) => l.startsWith(MARK));
+  if (!line) throw new Error(`no result in output: ${text.trim().slice(0, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS) || '(empty)'}`);
+  return JSON.parse(line.slice(MARK.length));
+}
+
+/** Whether the output says `<MARK>true`. @param {*} stdout */
+export const saidTrue = (stdout) => String(stdout ?? '').includes(`${MARK}true`);
+
+// ------------------------------------------------------------ Studio command lines
+
+/**
+ * [[dd-]hh:]mm:ss, as `ps -o etime` prints it, in seconds.
+ * @param {*} text @returns {number|null}
+ */
+export function parseElapsed(text) {
+  const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text ?? '').trim());
+  if (!match) return null;
+  const [, days = 0, hours = 0, minutes, secs] = match;
+  return ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(secs);
+}
+
+/**
+ * The place a Studio command line names, if any: `-placeId N` (opened from
+ * the start page or by the gateway), `placeId:N` (a roblox-studio: protocol
+ * launch) or a .rbxl/.rbxlx path - quoted, bare (`-localPlaceFile /a b.rbxl`)
+ * or a file:// URL (the Mac protocol handler's form).
+ * @param {*} commandLine @returns {{placeId: number|null, universeId: number|null, file: string|null}}
+ */
+export function placeFromCommandLine(commandLine) {
+  const line = String(commandLine ?? '');
+  const id = /(?:-placeId\s+|[+:]placeId:)(\d+)/i.exec(line);
+  const universe = /(?:-universeId\s+|[+:]universeId:)(\d+)/i.exec(line);
+  const quoted = /"([^"]+\.rbxlx?)"/i.exec(line);
+  const url = /file:\/\/(\/\S+?\.rbxlx?)(?=\s|$)/i.exec(line);
+  const bare = /(?:^|\s)((?:[A-Za-z]:\\|\/)\S[^"]*?\.rbxlx?)(?=\s+-|\s*$)/i.exec(line);
+  let file = quoted ? quoted[1] : null;
+  if (!file && url) { try { file = decodeURIComponent(url[1]); } catch { file = url[1]; } }
+  if (!file && bare) file = bare[1];
+  return { placeId: id ? Number(id[1]) : null, universeId: universe ? Number(universe[1]) : null, file };
+}
+
+/**
+ * The roblox-studio: link that opens a published place (no +universeId part
+ * without a universe id, as in v2).
+ * @param {{placeId?: number, universeId?: number|null}} spec
+ */
+export function protocolLaunch({ placeId, universeId }) {
+  const id = Number(placeId);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`not a place id: ${placeId}`);
+  const universe = universeId ? Number(universeId) : null;
+  if (universe !== null && (!Number.isSafeInteger(universe) || universe < 0)) throw new Error(`not a universe id: ${universeId}`);
+  const template = universe ? STUDIO_LAUNCH_PROTOCOL_TEMPLATE : STUDIO_LAUNCH_PROTOCOL_TEMPLATE.replace(/\+universeId:\{universeId\}/, '');
+  return fill(template, { placeId: id, universeId: universe ?? '' });
+}
+
+/**
+ * A place file path a launch may pass on: no quotes or control characters,
+ * so it can never close the quotes around it (open_place checks the same first).
+ * @param {*} file
+ */
+export function checkLaunchFile(file) {
+  const f = String(file ?? '');
+  // eslint-disable-next-line no-control-regex
+  if (!f || /["\u0000-\u001f]/.test(f)) throw new Error(`not a place file path: ${JSON.stringify(f)}`);
+  return f;
+}
+
+/** A pid as an integer, never text. @param {*} pid */
+export function checkPid(pid) {
+  const p = Number(pid);
+  if (!Number.isSafeInteger(p) || p <= 0) throw new Error(`not a process id: ${pid}`);
+  return p;
+}
+
+const PLACE_NAME = new RegExp(STUDIO_HOST_PLACE_FILE_NAME);
+/** A test copy's file name, never a path. @param {*} name */
+export function checkPlaceName(name) {
+  if (!PLACE_NAME.test(String(name))) throw new Error(`not a place file name: ${name}`);
+  return String(name);
+}
+
+const SEGMENT = new RegExp(RECORDINGS_SEGMENT_PATTERN);
+/**
+ * A file's path below Studio's capture folder, as checked segments: a string
+ * ("mcp/<uuid>/wob-1.mp4", either slash) or an array of segments.
+ * @param {string|string[]} relative @returns {string[]}
+ */
+export function captureSegments(relative) {
+  const parts = Array.isArray(relative) ? relative.map(String) : String(relative ?? '').split(/[\\/]/);
+  if (!parts.length || parts.some((part) => !SEGMENT.test(part) || part === '.' || part === '..')) {
+    throw new Error(`not a capture file path: ${Array.isArray(relative) ? relative.join('/') : relative}`);
+  }
+  return parts;
+}
+
+/**
+ * Bytes as base64 lines, each decodable by itself: what PowerShell over ssh
+ * can read, since it reads stdin only through $input, line by line.
+ * @param {Buffer} bytes
+ */
+export function base64Lines(bytes) {
+  /** @type {string[]} */
+  const lines = [];
+  for (let i = 0; i < bytes.length; i += STUDIO_HOST_BASE64_LINE_BYTES) lines.push(bytes.subarray(i, i + STUDIO_HOST_BASE64_LINE_BYTES).toString('base64'));
+  return Buffer.from(lines.join('\n') + '\n', 'ascii');
+}
+
+/**
+ * What writePlace answers: the file's path there, checked against its size.
+ * @param {string} stdout @param {Buffer} bytes @returns {{path: string}}
+ */
+export function writtenPlace(stdout, bytes) {
+  const result = extractResult(stdout);
+  if (result.error) throw new Error(result.error);
+  if (Number(result.size) !== bytes.length) throw new Error(`the copy at ${result.path} has ${result.size} bytes, not ${bytes.length}.`);
+  return { path: String(result.path) };
+}
+
+// ------------------------------------------------------------ running commands
+
+const NOISE = new RegExp(STUDIO_HOST_STDERR_NOISE_PATTERN);
+/** The last few readable stderr lines. @param {*} stderr */
+const lastLines = (stderr) => String(stderr ?? '').trim().split(/\r?\n/).filter((l) => l && !NOISE.test(l)).slice(-STUDIO_HOST_ERROR_LINES).join(' ');
+
+/** Why a command failed, from what the runner answered. @param {RunResult} r */
+export const failure = (r) => new Error([r.problem, lastLines(r.stderr)].filter(Boolean).join('; ') || `exited with code ${r.code}`);
+
+/**
+ * Text and byte commands over a runner. A text command fails only when it
+ * failed and printed no result (a script may exit non-zero after answering).
+ * @param {Run} run
+ */
+export function commands(run) {
+  return {
+    /** @param {string} command @param {string[]} args @param {import('./common.js').RunOptions} [o] @returns {Promise<string>} */
+    async text(command, args, o = {}) {
+      const r = await run(command, args, o);
+      const stdout = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
+      if ((r.code !== 0 || r.problem) && !stdout.includes(MARK)) throw failure(r);
+      return stdout;
+    },
+    /** @param {string} command @param {string[]} args @param {import('./common.js').RunOptions} [o] @returns {Promise<Buffer>} */
+    async bytes(command, args, o = {}) {
+      const r = await run(command, args, { ...o, binary: true });
+      if (r.code !== 0 || r.problem) throw failure(r);
+      return Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(String(r.stdout ?? ''), 'binary');
+    },
+    /** @param {string} command @param {string[]} args @returns {Promise<number>} the pid */
+    async detached(command, args) {
+      const r = await run(command, args, { detached: true });
+      return checkPid(r.pid);
+    },
+  };
+}
+
+/**
+ * How a remote machine's commands go over ssh: its own ssh command and
+ * arguments with the remote command (the last argument) swapped, so no extra
+ * credentials exist.
+ * @param {import('../backend.js').Machine} machine
+ * @returns {(remoteCommand: string) => [string, string[]]}
+ */
+export function sshVia(machine) {
+  const args = machine.transport?.args ?? [];
+  if (!machine.transport?.command || args.length < 2) {
+    const message = fill(STUDIO_HOST_NO_SSH_ARGS_MESSAGE, { machine: machine.id });
+    return () => { throw new Error(message); };
+  }
+  return (remoteCommand) => [machine.transport.command, [...args.slice(0, -1), remoteCommand]];
+}
+
+/**
+ * A folder constant written as %LOCALAPPDATA%\x or ~/x, as the part below it.
+ * @param {string} folder @param {'%LOCALAPPDATA%\\'|'~/'} root
+ */
+export function below(folder, root) {
+  if (!folder.startsWith(root)) throw new Error(`${folder} is not below ${root}`);
+  return folder.slice(root.length);
+}

@@ -1,0 +1,554 @@
+// @ts-check
+// run_playtest: a game's whole scripted check in one tool call, with no agent
+// turns in between. For one game (or "all") it
+//   1. opens a fresh test copy through the test-copies feature (never a
+//      reused one: the copy is a save of the user's place, which changes in
+//      Studio without the repo knowing), named by the run's label;
+//   2. writes the game's test harness and its unit modules and suites from
+//      the repo on disk into it (harness.js), so the tests are always the
+//      files on disk, synced or not;
+//   3. runs the unit modules in Edit (one execute_luau call);
+//   4. queues for Play (wait_for_playtest), starts Play (start_stop_play),
+//      both through the playtests feature, waits for the harness, runs the
+//      suites through its Request/Response attributes, reads console errors,
+//      records one clip if asked, and stops Play;
+//   5. closes the copy and answers JSON.
+// Suites can be spread over up to PLAYTESTS_SCRIPTED_MAX_COPIES copies at
+// once (one agent's calls in one message run one after another, so this is
+// how a batch runs in parallel). Results can be written as a release-check
+// report. Recent runs are kept for the dashboard (runs.list(), README.md).
+// The game code under test is the copy's (the saved place); only the
+// harness and the tests come from disk.
+// v2: lib/scripted-playtests.js; server.js:2888-2897, 3345-3346.
+import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { fill, textOf } from '../../core/text.js';
+import {
+  PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS,
+  PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
+  PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
+  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DIR, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
+} from '../../constants/playtests.js';
+import {
+  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
+  summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+} from './harness.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ * @typedef {import('./harness.js').Files} Files
+ * @typedef {import('./harness.js').Git} Git
+ * @typedef {import('./harness.js').Tests} Tests
+ * @typedef {{id: string, name: string, projectPath: string}} Project
+ * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
+ *
+ * @typedef {object} Deps  everything Studio- or disk-bound (tests pass fakes); read at call time, so setHooks may fill them later
+ * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>}}} [testCopies]  the test-copies feature (required to run)
+ * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[]}} [playtests]  the playtests feature: its wait_for_playtest and start_stop_play (required to run)
+ * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
+ * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
+ * @property {Forward} [forward]   execute_luau, set_emulated_device, video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
+ * @property {Files} [files]       the hub's disk (default: node fs)
+ * @property {Git} [git]           read-only git for the report (default: execFile git)
+ * @property {string} [reportDir]  release-check reports (default: PLAYTESTS_SCRIPTED_REPORT_DIR under the home folder)
+ * @property {string} [homeDir]
+ * @property {(ms: number) => Promise<void>} [sleep]
+ * @property {() => string} [randomId]
+ *
+ * @typedef {object} RunGame  one game of a run, as the dashboard lists it
+ * @property {string} project
+ * @property {boolean} ok
+ * @property {string} [untested]
+ * @property {{passed: number, failed: number}|null} units
+ * @property {{passed: number, failed: number}|null} suites
+ * @property {string[]} failures   failing case lines
+ * @property {string} [error]
+ *
+ * @typedef {object} TestRun  GET /api/playtests testRuns[]
+ * @property {string} id
+ * @property {string} label            the run's label (its copies' purpose)
+ * @property {string} project          the project asked for, or 'all'
+ * @property {'running'|'passed'|'failed'|'untested'} state
+ * @property {string} startedAt        ISO
+ * @property {string|null} finishedAt  ISO
+ * @property {number|null} seconds
+ * @property {string|null} intent      the call's intent
+ * @property {string[]} copies         target_studio_ids of the copies it opened
+ * @property {RunGame[]} games
+ * @property {{markdown: string, json: string}|null} report
+ */
+
+const realSleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const SECOND = 1000;
+const REQUEST_ID_BYTES = 4; // not-a-rule: request id length, protocol only
+const pad = (/** @type {number} */ n) => String(n).padStart(2, '0'); // not-a-rule: two-digit date parts
+
+/** A tool's answer as a value: v2's {ok, ...} objects pass through; a tool result is parsed. @param {*} r */
+function valueOf(r) {
+  if (!r || !Array.isArray(r.content)) return r ?? null;
+  if (r.structuredContent) return r.structuredContent;
+  try { return JSON.parse(textOf(r)); } catch { return null; }
+}
+
+/** @param {*} r */
+const errorOf = (r) => (r?.content ? Boolean(r.isError) : r?.ok === false);
+
+/**
+ * @param {{rules: Registry, activity: Activity, router: *, machines?: *, dataDir?: string, now?: () => number, deps?: Deps}} ctx
+ */
+export function createFeature(ctx) {
+  const { activity, router } = ctx;
+  /** @type {Deps} */
+  const deps = { ...(ctx.deps ?? {}) };
+  const now = ctx.now ?? Date.now;
+  const sleep = deps.sleep ?? realSleep;
+  const files = deps.files ?? nodeFiles;
+  const git = deps.git ?? nodeGit;
+  const randomId = deps.randomId ?? (() => crypto.randomBytes(REQUEST_ID_BYTES).toString('hex'));
+  const reportDir = () => deps.reportDir ?? PLAYTESTS_SCRIPTED_REPORT_DIR.replace(/^~(?=[\\/]|$)/, deps.homeDir ?? os.homedir());
+
+  /** @param {keyof Deps} name */
+  const need = (name) => {
+    const d = deps[name];
+    if (!d) throw new Error(`run_playtest is not wired: the gateway gave it no ${name}`);
+    return /** @type {*} */ (d);
+  };
+  /** @type {Forward} */
+  const forward = (name, args, o) => (deps.forward ? deps.forward(name, args, o) : router.forward(name, args, o));
+  /** A playtests-feature tool, run as the router runs it. @param {string} name @param {Record<string, *>} args */
+  const playtestTool = async (name, args) => {
+    const tool = need('playtests').tools.find((/** @type {{name: string}} */ t) => t.name === name);
+    if (!tool) throw new Error(`run_playtest is not wired: the playtests feature has no ${name}`);
+    return /** @type {ToolResult} */ (await tool.handler(args, { forward: (/** @type {string} */ n, /** @type {Record<string, *>} */ a) => forward(n, a) }));
+  };
+  /** @param {ToolResult} result */
+  const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError) });
+  /** @param {string} name @param {Record<string, *>} args */
+  const callPlay = async (name, args) => answer(await playtestTool(name, args));
+  /** @param {string} name @param {Record<string, *>} args */
+  const call = async (name, args) => answer(await forward(name, args));
+  /** @param {string} target @param {string} code @param {'Edit'|'Server'|'Client'} datamodel @param {number} timeoutMs */
+  const luau = async (target, code, datamodel, timeoutMs) => answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs }));
+  /** @param {string} target */
+  const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
+
+  // ------------------------------------------------------------ copies at once
+
+  let running = 0; // copies in use or opening, across every run
+  /** @type {(() => void)[]} */
+  const slotWaiters = [];
+  let lastOpenAt = 0;
+  /** @type {Promise<unknown>} */
+  let openChain = Promise.resolve();
+  /** @type {Set<string>} copies open right now, for stop() */
+  const openCopies = new Set();
+
+  /** @param {string} label */
+  async function takeSlot(label) {
+    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
+        summary: `${label} waits for a copy slot: ${running} scripted copies are open, the most at once`, detail: { running, label },
+      });
+    }
+    while (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) await new Promise((resolve) => slotWaiters.push(() => resolve(undefined)));
+    running++;
+  }
+  function giveSlot() {
+    running--;
+    slotWaiters.shift()?.();
+  }
+
+  /**
+   * Opens a fresh copy. Launches are spaced out: several within a few
+   * seconds can leave one without its MCP connection.
+   * @param {Project} project @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @returns {Promise<{target: string, copy: Record<string, *>}>}
+   */
+  function openCopy(project, label, callCtx) {
+    const run = openChain.then(async () => {
+      const wait = lastOpenAt + PLAYTESTS_SCRIPTED_OPEN_GAP_MS - now();
+      if (lastOpenAt && wait > 0) {
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS', action: 'hold',
+          summary: `Held a scripted copy of ${project.name} ${Math.round(wait / SECOND)} s: copies launched seconds apart lose their connection`, detail: { waitMs: wait, label },
+        });
+        await sleep(wait);
+      }
+      lastOpenAt = now();
+      const reply = await need('testCopies').copies.open(
+        { project: project.id, purpose: label, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS },
+        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose: label } },
+      );
+      const value = valueOf(reply);
+      const target = value?.opened?.target_studio_id;
+      if (!value?.ok || !target || value.opened?.status !== 'connected') {
+        const why = value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
+        throw new Error(`could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+      }
+      return { target: String(target), copy: value };
+    });
+    openChain = run.catch(() => {});
+    return run;
+  }
+
+  /** @param {string} target @param {string} label */
+  async function closeCopy(target, label) {
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN', action: 'close', machine: machineOf(target), studio: target,
+      summary: `Closing ${target}: ${label} is done with it (every run uses a fresh copy)`, detail: { label },
+    });
+    let reply;
+    try { reply = await need('closeStudio')({ target_studio_id: target }); } catch (e) { reply = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    openCopies.delete(target);
+    if (errorOf(reply)) {
+      const why = reply?.content ? textOf(reply) : String(reply?.error ?? '');
+      activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `closing the copy failed: ${why.slice(0, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS)}` });
+    }
+  }
+
+  // ------------------------------------------------------------ one copy's share
+
+  /**
+   * Open, inject, units (when asked), suites (when any), clip, close.
+   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
+   */
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, device, orientation, clip, onOpened }) {
+    /** @type {Record<string, number>} */
+    const timing = {};
+    /** @type {Record<string, *>} */
+    const out = {};
+    let mark = now();
+    const lap = (/** @type {string} */ key) => { timing[key] = round((now() - mark) / SECOND); mark = now(); };
+    await takeSlot(label);
+    /** @type {string|null} */
+    let target = null;
+    try {
+      const opened = await openCopy(project, label, callCtx);
+      target = opened.target;
+      openCopies.add(target);
+      onOpened(target);
+      if (opened.copy.warning) out.warning = opened.copy.warning;
+      out.target_studio_id = target;
+      lap('open');
+
+      const injected = await luau(target, injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
+      lap('inject');
+
+      if (unit) {
+        const ran = await luau(target, unitLuau(filter), 'Edit', PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS);
+        let report = null;
+        try { report = JSON.parse(ran.text); } catch { /* not a report */ }
+        out.unitReport = report || { Ok: false, Cases: [{ Suite: `(${UNITS_FOLDER.toLowerCase()})`, Case: '(run)', Status: 'fail', Message: ran.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS) }] };
+        lap('units');
+      }
+
+      if (suites.length) {
+        let turn = await callPlay('wait_for_playtest', { target_studio_id: target, label, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
+        const ticket = valueOf(turn.result)?.ticket;
+        let granted = valueOf(turn.result)?.status === 'granted';
+        for (let i = 0; !granted && i < PLAYTESTS_SCRIPTED_TURN_RETRIES && !turn.isError && ticket; i++) {
+          turn = await callPlay('wait_for_playtest', { target_studio_id: target, ticket, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
+          granted = valueOf(turn.result)?.status === 'granted';
+        }
+        if (!granted) throw new Error(`the copy's playtest turn was not granted: ${turn.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+        if (device) {
+          const set = await call('set_emulated_device', { target_studio_id: target, device, ...(orientation ? { orientation } : {}) });
+          if (set.isError) out.deviceError = set.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+        }
+        const playStart = now() / SECOND;
+        const started = await callPlay('start_stop_play', { target_studio_id: target, is_start: true });
+        if (started.isError && !/READY/.test(started.text)) throw new Error(`Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+        try {
+          let ready = '';
+          const bootDeadline = now() + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS;
+          while (now() < bootDeadline) {
+            ready = (await luau(target, readyLuau(), 'Server', PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS)).text;
+            if (ready === 'READY') break;
+          }
+          lap('boot');
+          if (ready !== 'READY') {
+            const d = activity.decide({
+              constant: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
+              summary: `${label}: the test harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)} s after Play started; suites not run`, detail: { last: ready },
+            });
+            out.suiteReport = { Ok: false, Cases: [{ Suite: '(harness)', Case: '(boot)', Side: 'Server', Status: 'fail', Message: `the PlayTest harness was not ready ${round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND)}s after Play started: ${ready} (${d.constant})` }] };
+          } else {
+            if (clip) {
+              const recording = await call('video_capture', { target_studio_id: target, is_start: true, datamodel_type: 'Client' });
+              if (recording.isError) out.clipError = recording.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+            }
+            const id = `rp_${randomId()}`;
+            const sent = await luau(target, requestLuau(id, suites), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+            if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+            let raw = 'PENDING';
+            const deadline = now() + PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS;
+            while (raw === 'PENDING' && now() < deadline) raw = (await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+            let response = null;
+            try { response = JSON.parse(raw); } catch { /* not JSON */ }
+            if (raw === 'PENDING') {
+              activity.decide({
+                constant: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
+                summary: `${label}: the suites gave no answer within ${round(PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / SECOND)} s`, detail: { suites },
+              });
+            }
+            out.suiteReport = response?.Ok ? response.Result
+              : { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] };
+            if (clip && !out.clipError) {
+              const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
+              let video = null;
+              try { video = JSON.parse(stopped.text.slice(stopped.text.indexOf('{'))).artifacts?.video || null; } catch { /* no artifact */ }
+              out.clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
+            }
+            lap('suites');
+          }
+          // Errors either side logged since Play started.
+          /** @type {string[]} */
+          const errors = [];
+          for (const side of /** @type {const} */ (['Server', 'Client'])) {
+            const read = await luau(target, logLuau(playStart - PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS), side, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS);
+            try { for (const e of JSON.parse(read.text)) errors.push(`${side}: ${e.m}`); } catch { /* unreadable log */ }
+          }
+          if (errors.length) out.errors = errors.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
+        } finally {
+          await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
+          lap('stop');
+        }
+      }
+      out.timing = timing;
+      return out;
+    } catch (e) {
+      out.error = e instanceof Error ? e.message : String(e);
+      out.timing = timing;
+      return out;
+    } finally {
+      // stop() may have closed it already.
+      if (target && openCopies.has(target)) await closeCopy(target, label).catch(() => {});
+      giveSlot();
+    }
+  }
+
+  // ------------------------------------------------------------ one game
+
+  /**
+   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @param {(target: string) => void} onOpened
+   */
+  async function runProject(project, args, callCtx, onOpened) {
+    const started = now();
+    const label = fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: project.name });
+    const repoDir = path.dirname(project.projectPath);
+    const tests = discoverTests(repoDir, files);
+    const available = suiteNames(tests);
+    const base = { project: { id: project.id, name: project.name } };
+    const allSuites = args.suites == null || args.suites === 'all';
+    const wantUnits = args.unit !== false && (args.unit === true || (allSuites && PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES)) && tests.units.length > 0;
+    /** @type {string[]} */
+    let suites = allSuites ? available : (Array.isArray(args.suites) ? args.suites : [args.suites]).map(String);
+    if (args.unit === true && args.suites == null) suites = [];
+    if (!hasHarness(tests)) {
+      return { ...base, ok: false, error: `${project.name} has no Framework PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
+    }
+    if (!wantUnits && !suites.length) {
+      return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: tests.units.map((u) => u.name), suites: available } };
+    }
+    const code = await codeInfo(repoDir, git);
+    const copies = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, suites.length)));
+    const groups = suites.length ? partition(suites, copies) : [[]];
+    const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
+    const runs = await Promise.all(groups.map((group, i) => runInCopy(project, tests, label, callCtx, {
+      unit: wantUnits && first(i), filter: args.filter, suites: group,
+      device: args.device, orientation: args.orientation, clip: args.clip === true && first(i), onOpened,
+    })));
+    const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
+    const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
+    /** @type {Record<string, *>} */
+    const out = {
+      ...base,
+      code: { commit: code.commit, uncommitted_files: code.uncommitted, note: "Game code is the copy's (the saved place); the harness and tests were written in from disk." },
+      ...(unitReports.length ? { units: summarize(unitReports) } : {}),
+      ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
+      ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
+      ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
+      ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}) })),
+      ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
+      seconds: round((now() - started) / SECOND),
+    };
+    out.ok = !out.error && !(out.units?.failed) && !(out.suites?.failed);
+    if (!args.verbose) {
+      if (out.units) delete out.units.lines;
+      if (out.suites && out.suites.failed === 0) delete out.suites.lines;
+    }
+    return out;
+  }
+
+  /** @param {Record<string, *>[]} results */
+  function writeReport(results) {
+    const when = new Date(now());
+    const stamp = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}`;
+    const name = results.length === 1 ? String(results[0].project?.name || 'game').replace(/[^A-Za-z0-9-]+/g, '-') : 'all'; // not-a-rule: file-name pattern
+    const dir = reportDir();
+    files.mkdir(dir);
+    const base = path.join(dir, `${name}-${stamp}`);
+    files.writeFile(`${base}.md`, reportMarkdown(results, { when }));
+    files.writeFile(`${base}.json`, `${JSON.stringify(results, null, 2)}\n`);
+    return { markdown: `${base}.md`, json: `${base}.json` };
+  }
+
+  /** Every Rojo project whose repo holds tests, one per repo (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO). @returns {Project[]} */
+  function allProjects() {
+    const projects = need('projects');
+    const seen = new Set();
+    /** @type {Project[]} */
+    const out = [];
+    for (const listed of projects.list?.() ?? []) {
+      const found = projects.find(listed.id);
+      const project = 'project' in found ? found.project : null;
+      if (!project?.projectPath) continue;
+      const repo = path.dirname(project.projectPath).toLowerCase();
+      if (PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO && seen.has(repo)) continue;
+      seen.add(repo);
+      out.push(project);
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ recent runs
+
+  /** @type {TestRun[]} newest first */
+  const recent = [];
+  /** @param {Record<string, *>} r @returns {RunGame} */
+  const gameOf = (r) => ({
+    project: String(r.project?.name ?? r.project ?? ''), ok: Boolean(r.ok), ...(r.untested ? { untested: String(r.untested) } : {}),
+    units: r.units ? { passed: r.units.passed, failed: r.units.failed } : null,
+    suites: r.suites ? { passed: r.suites.passed, failed: r.suites.failed } : null,
+    failures: [...(r.units?.failures ?? []), ...(r.suites?.failures ?? [])].map((f) => f.line),
+    ...(r.error ? { error: String(r.error) } : {}),
+  });
+
+  /**
+   * @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
+   */
+  async function toolRun(args, callCtx) {
+    const query = String(args.project ?? '').trim();
+    if (!query) return { value: { ok: false, error: "Name the project (see rojo_projects), or 'all'." }, isError: true };
+    /** @type {Project[]} */
+    let projects;
+    if (query.toLowerCase() === 'all') projects = allProjects();
+    else {
+      const found = need('projects').find(query);
+      if ('error' in found) return { value: { ok: false, error: found.error }, isError: true };
+      projects = [found.project];
+    }
+    const startedAt = now();
+    /** @type {TestRun} */
+    const record = {
+      id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
+      project: projects.length === 1 ? projects[0].name : 'all', state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
+      intent: callCtx.intent ?? null, copies: [], games: [], report: null,
+    };
+    recent.unshift(record);
+    recent.splice(PLAYTESTS_SCRIPTED_RECENT_RUNS);
+    activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
+    const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
+    /** @type {Record<string, *>[]} */
+    let results = [];
+    /** @type {Record<string, *>} */
+    let value;
+    try {
+      if (projects.length === 1) {
+        const result = await runProject(projects[0], args, callCtx, onOpened);
+        results = [result];
+        if (args.report === true) result.report = writeReport([result]);
+        value = result;
+      } else {
+        results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || PLAYTESTS_SCRIPTED_MAX_COPIES }, callCtx, onOpened)
+          .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: e instanceof Error ? e.message : String(e) }))));
+        const tested = results.filter((r) => !r.untested);
+        value = {
+          ok: tested.every((r) => r.ok),
+          seconds: round((now() - startedAt) / SECOND),
+          failing: tested.filter((r) => !r.ok),
+          passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds })),
+          no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
+        };
+        if (args.report === true) value.report = writeReport(results);
+      }
+    } catch (e) {
+      value = { ok: false, error: e instanceof Error ? e.message : String(e) };
+      results = [{ project: { name: record.project }, ...value }];
+    }
+    record.games = results.map(gameOf);
+    record.finishedAt = new Date(now()).toISOString();
+    record.seconds = round((now() - startedAt) / SECOND);
+    record.report = value.report ?? null;
+    record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
+    activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
+    return { value, isError: !value.ok };
+  }
+
+  const tool = {
+    name: 'run_playtest',
+    description: `Run a game's scripted tests in your own test copy in one call: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then stop, close the copy and answer pass/fail JSON. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: { type: 'string', description: "Rojo project (rojo_projects), or 'all'." },
+        suites: { description: "Suite names, or 'all' (default). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
+        unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
+        filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
+        copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
+        device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
+        orientation: { type: 'string', enum: ['portrait', 'landscape'] },
+        clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
+        report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
+        verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
+      },
+      required: ['project'],
+      additionalProperties: false,
+    },
+    readOnly: false,
+    /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] @returns {Promise<ToolResult>} */
+    async handler(args, callCtx) {
+      const normalized = { ...(args ?? {}) };
+      if (Array.isArray(normalized.suites) && normalized.suites.length === 0) normalized.unit = normalized.unit !== false;
+      /** @type {{value: Record<string, *>, isError: boolean}} */
+      let out;
+      try { out = await toolRun(normalized, callCtx ?? {}); } catch (e) { out = { value: { ok: false, error: e instanceof Error ? e.message : String(e) }, isError: true }; }
+      const { value, isError } = out;
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError };
+    },
+  };
+
+  return {
+    name: 'scripted',
+    tools: [tool],
+    runs: {
+      /** GET /api/playtests testRuns: running and finished runs, newest first (TestRun, README.md). @returns {TestRun[]} */
+      list: () => structuredClone(recent),
+    },
+    /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
+    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length }),
+    /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
+    setHooks(more) { Object.assign(deps, more); },
+    /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
+    async stop() {
+      if (!openCopies.size || !deps.closeStudio) return;
+      const closing = Promise.all([...openCopies].map((target) => closeCopy(target, 'run_playtest (gateway stopping)').catch(() => {})));
+      /** @type {NodeJS.Timeout|undefined} */
+      let timer;
+      await Promise.race([closing, new Promise((resolve) => { timer = setTimeout(resolve, PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS); timer.unref?.(); })]);
+      clearTimeout(timer);
+    },
+  };
+}

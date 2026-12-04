@@ -20,6 +20,16 @@
 export const ROJO_MANAGER_PORT = 34_871;
 
 /**
+ * Plugin API port while v3 is built beside the live gateway. null = ROJO_MANAGER_PORT.
+ *
+ * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; the cut-over sets it to null.
+ * v2: none: new in v3
+ * Learned from: docs/REBUILD-PLAN.md §6.1
+ * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
+ */
+export const ROJO_MANAGER_V3_DEV_PORT = 5871;
+
+/**
  * Retry a busy plugin port every (ms).
  *
  * Why: If another program holds the plugin port, the gateway keeps trying until it is free.
@@ -402,3 +412,156 @@ export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS = 120000;
  * Was the agentText of the rule rojo.connect.releaseAfterGoneMs.
  */
 export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS_TEXT = "Rojo project '{project}' was freed from Studio {holder} on '{holderMachine}': the window was gone for {goneSeconds} s.";
+
+// ------------------------------------------- the v3 Rojo feature (src/features/rojo/)
+
+/**
+ * Projects file, in the data folder.
+ *
+ * Why: Same name and shape as v2, so the cut-over can carry v2's file (with its pids, so running servers are adopted).
+ * v2: lib/rojo-projects.js:184 (rojo-projects.json)
+ * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
+ */
+export const ROJO_PROJECTS_FILE = 'rojo-projects.json';
+
+/**
+ * Server logs folder, under the data folder.
+ *
+ * Why: One log per project, as v2 keeps them.
+ * v2: lib/rojo-projects.js:185 (logs/rojo)
+ * Applies to: rojo_project, Projects
+ */
+export const ROJO_LOGS_FOLDER = Object.freeze(['logs', 'rojo']);
+
+/**
+ * Runnable Rojo copies folder, under the data folder.
+ *
+ * Why: Servers outlive the app and Windows locks a running exe, so they run a copy named by its contents; running the bundled file would stop the next build replacing it.
+ * v2: server.js:2796-2819 (runnableRojo, rojo-bin)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_BIN_FOLDER = 'rojo-bin';
+
+/**
+ * Bundled plugin file name.
+ *
+ * Why: The Rojo Multiplex plugin the app ships, installed under this name in Studio's plugins folder.
+ * v2: lib/rojo-projects.js:477; server.js:2825
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_FILE_NAME = 'RojoMultiplex.rbxm';
+
+/**
+ * Wait between checks while waiting for a server (ms).
+ *
+ * Why: rojo_project start and restart wait for the server to answer, checking twice a second.
+ * v2: lib/rojo-projects.js:469
+ * Applies to: rojo_project
+ */
+export const ROJO_WAIT_RUNNING_POLL_MS = 500;
+
+/**
+ * Most bytes read from a server's info answer.
+ *
+ * Why: The info answer is small; a cap keeps a stray program on a project port from filling memory.
+ * v2: lib/rojo-projects.js:132
+ * Applies to: rojo_projects, rojo_project, rojo_connect
+ */
+export const ROJO_PROBE_MAX_BYTES = 65_536;
+
+/**
+ * Log lines searched for a server's last output.
+ *
+ * Why: A failing server's last line explains it (shown as the project's detail).
+ * v2: lib/rojo-projects.js:259
+ * Applies to: rojo_projects, rojo_project
+ */
+export const ROJO_LAST_OUTPUT_LINES = 40;
+
+/**
+ * Log lines quoted when a server does not start.
+ *
+ * Why: Enough of the log for an agent to see why, without a wall of text.
+ * v2: lib/rojo-tools.js:126
+ * Applies to: rojo_project
+ */
+export const ROJO_ERROR_LOG_LINES = 8;
+
+/**
+ * Longest wait for a server to start (s).
+ *
+ * Why: rojo_project's wait_seconds is clamped to 0..this.
+ * v2: lib/rojo-tools.js:72,107,124
+ * Applies to: rojo_project
+ */
+export const ROJO_START_WAIT_MAX_SECONDS = 60;
+
+/**
+ * Shortest connect time limit (s).
+ *
+ * Why: rojo_connect's timeout_seconds is clamped to this..ROJO_CONNECT_TIMEOUT_MAX_SECONDS.
+ * v2: lib/rojo-tools.js:87,146
+ * Applies to: rojo_connect
+ */
+export const ROJO_CONNECT_TIMEOUT_MIN_SECONDS = 5;
+
+/**
+ * Longest connect time limit (s).
+ *
+ * Why: A stuck first sync must end; the Studio call itself is also bounded by health.callTimeoutMs.
+ * v2: lib/rojo-tools.js:87,146
+ * Applies to: rojo_connect
+ */
+export const ROJO_CONNECT_TIMEOUT_MAX_SECONDS = 90;
+
+/**
+ * What agents are told when the plugin is missing in a Studio.
+ *
+ * Why: rojo_connect drives the plugin's automation folder; without the plugin there is nothing to drive.
+ * v2: lib/rojo-tools.js:16
+ * Applies to: rojo_connect
+ */
+export const ROJO_PLUGIN_MISSING_TEXT = "The Rojo Multiplex plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio.";
+
+/**
+ * Agents never take a project from the user's own Studio.
+ *
+ * Why: Takeover moves the sync away from the window that holds it; agents may do that only from windows the gateway opened (test copies, open_place), never from a Studio the user opened. The user moves it in the project picker.
+ * v2: new in v3 (v2 had no leases)
+ * Learned from: 2026-12-04 the user: agents never take the sync from the user's own Studio
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_CONNECT_KEEP_USER_STUDIO_TEXT.
+ */
+export const ROJO_CONNECT_KEEP_USER_STUDIO = true;
+
+/**
+ * What agents are told when ROJO_CONNECT_KEEP_USER_STUDIO acts; {placeholders} are filled in at runtime.
+ */
+export const ROJO_CONNECT_KEEP_USER_STUDIO_TEXT = "Rojo project '{project}' is syncing to the user's own Studio {holder} on '{holderMachine}' (since {since}). Agents never take a project from the user's Studio, even with takeover: true. Ask the user to move it (the project picker on the Devices page), or sync another project.";
+
+/**
+ * Rojo across machines is built.
+ *
+ * Why: Serving a project to a Studio on another machine (SSH tunnel, Tailscale, LAN; docs/REBUILD-PLAN.md §5.5), or hosting projects on a machine other than this PC, is not built in v3 yet; with a link allowed in rojo.links.allowed the gateway says so instead of failing in Studio.
+ * v2: new in v3 (v2 served on the hub only)
+ * Applies to: rojo_project, rojo_connect, Projects, Map
+ * Agents are told: ROJO_LINKS_CROSS_MACHINE_BUILT_TEXT.
+ */
+export const ROJO_LINKS_CROSS_MACHINE_BUILT = false;
+
+/**
+ * What agents are told when ROJO_LINKS_CROSS_MACHINE_BUILT acts; {placeholders} are filled in at runtime.
+ */
+export const ROJO_LINKS_CROSS_MACHINE_BUILT_TEXT = "Rojo project '{project}' is hosted on '{host}', and reaching a Studio on '{machine}' needs a link between machines ({links}), which this gateway version cannot make yet. Use a Studio on '{host}'.";
+
+/**
+ * Extra time the rojo_connect Studio call gets beyond timeout_seconds (s).
+ *
+ * Why: The plugin script waits up to timeout_seconds inside Studio, and the call around it needs a little longer to answer, or the gateway would give up just before the script reports; v2 gave it 20 s.
+ * v2: lib/rojo-tools.js:152 ({ timeoutMs: (timeout + 20) * 1000 })
+ * Applies to: rojo_connect
+ */
+export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;

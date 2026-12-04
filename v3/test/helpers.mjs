@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createGateway } from '../src/core/gateway.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import { FakeRojoProcesses } from '../src/features/rojo/fakes.js';
 
 export const MOCK = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mock-studio-backend.mjs');
 
@@ -39,15 +40,20 @@ export async function waitFor(check, ms = 15000, what = 'condition') {
 /**
  * Gateway deps that keep a test off the network, the OS keychain, real
  * machines and real programs: a fake keychain, a fetch that refuses, the
- * relay on a free port with no Tailscale or ssh, no screening program and no
- * capture folders. A test's own deps win (features are merged one level deep).
+ * relay on a free port with no Tailscale or ssh, no screening program, no
+ * capture folders, and Rojo with fake processes, no plugin API (it would bind
+ * ROJO_MANAGER_PORT, 34871) and no plugin file. No process runner (deps.run)
+ * is ever given, so the real place hosts never start anything. A test's own
+ * deps win (features are merged one level deep); a test may not pass run.
  * @param {object} [own]
  */
 export function testDeps(own = {}) {
+  if ('run' in own) throw new Error('tests never get a process runner (deps.run): pass placeHost fakes instead');
   const base = {
     secrets: new MemorySecretStore(),
     fetch: async (url) => { throw new Error(`tests never reach the network (${url})`); },
     features: {
+      rojo: { managerPort: null, processes: new FakeRojoProcesses().adapter(), rojoCommand: 'rojo-fake', pluginFile: null },
       transfer: {
         relayPort: 0,
         tailscale: async () => ({ stdout: '', stderr: 'no tailscale in tests', error: new Error('no tailscale in tests') }),

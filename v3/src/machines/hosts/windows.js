@@ -1,0 +1,277 @@
+// @ts-check
+// A Windows machine's OS side, on this PC or over ssh. Every read is a
+// PowerShell script sent as -EncodedCommand, answering one JSON line after
+// the result marker.
+//
+//   - Local launches go through WMI (Win32_Process Create), so Studio is not
+//     the gateway's child: a gateway restart does not take it down, and Task
+//     Manager does not count it under the app. Without WMI it is started
+//     detached instead.
+//   - Over ssh everything lands in session 0, which has no desktop, so a
+//     launch registers a one-shot Interactive scheduled task that Windows
+//     runs in the logged-on user's desktop session, then removes it.
+//   - A test copy goes over ssh's stdin as base64 lines: PowerShell over SSH
+//     reads stdin only through $input. Its console host keeps its own reader
+//     on a redirected stdin, and [Console]::OpenStandardInput() or
+//     [Console]::In compete with it and stall past the first few KB.
+// v2: lib/place-hosts.js:124-176, 279-284, 318-336, 375-443.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { RECORDINGS_CAPTURE_FOLDER_WINDOWS } from '../../constants/capture.js';
+import {
+  STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
+  STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE, STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS, STUDIO_HOST_REMOTE_TASK_PREFIX, STUDIO_HOST_SIGN_IN_LINE_CHARS,
+  STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_HOST_WINDOWS_LOCAL_APP_DATA,
+  STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
+  STUDIO_PROCESS_NAMES,
+} from '../../constants/launches.js';
+import { SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
+import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
+import {
+  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
+  placeFromCommandLine, protocolLaunch, psDecode, sshVia, writtenPlace,
+} from './common.js';
+import { isTestCopyFile } from '../placeHost.js';
+
+/**
+ * @typedef {import('./common.js').Run} Run
+ * @typedef {import('../placeHost.js').PlaceHost} PlaceHost
+ * @typedef {import('../placeHost.js').PlaceProcess} PlaceProcess
+ * @typedef {import('../placeHost.js').PlaceSpec} PlaceSpec
+ */
+
+const [STUDIO_PROCESS] = STUDIO_PROCESS_NAMES;
+const LOCAL_APP_DATA = '%LOCALAPPDATA%\\';
+const [LOG_FOLDER_WINDOWS] = SIGN_IN_LOG_FOLDERS;
+const PLACES_BELOW = below(TEST_COPIES_MACHINE_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const LOGS_BELOW = below(LOG_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const POLLS = Math.round(STUDIO_HOST_WINDOWS_STOP_WAIT_MS / STUDIO_HOST_STOP_POLL_MS);
+/** Text for a PowerShell single-quoted literal. @param {string} text */
+const psLiteral = (text) => text.replace(/'/g, "''");
+/** A JSON error line the scripts print. @param {string} message */
+const psError = (message) => `'${MARK}${psLiteral(JSON.stringify({ error: message }))}'`;
+
+/**
+ * The common start of two login-event patterns, then (a|b): one pattern for
+ * Select-String and grep -E that finds either.
+ * @param {string} a @param {string} b
+ */
+export function eitherPattern(a, b) {
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n++;
+  return `${a.slice(0, n)}(${a.slice(n)}|${b.slice(n)})`;
+}
+export const SIGN_IN_EVENTS = eitherPattern(SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS);
+
+// ------------------------------------------------------------ scripts
+
+/** Studio processes with their session, age, command line and window title. */
+export const psList = () => `$ErrorActionPreference='SilentlyContinue'
+$t=@{};foreach($p in (Get-Process ${STUDIO_PROCESS})){$t[$p.Id]=$p.MainWindowTitle}
+$n=Get-Date
+$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|%{@{pid=[int]$_.ProcessId;session=[int]$_.SessionId;age=[int]($n-$_.CreationDate).TotalSeconds;commandLine=$_.CommandLine;title=$t[[int]$_.ProcessId]}})
+'${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
+
+/** @param {string} file */
+export const psFileExists = (file) => `$p=${psDecode(file)}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{exists=[bool](Test-Path -LiteralPath $p -PathType Leaf)})`;
+
+/** The Studio executable the roblox-studio: protocol is registered to: the installed, current version. */
+const PS_STUDIO_EXE = `$c=(Get-ItemProperty '${STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY.replace(/^HKCU\\/, 'HKCU:\\')}' -ErrorAction SilentlyContinue).'(default)'
+$e=if($c -match '^"([^"]+)"'){$Matches[1]}else{''}`;
+
+/**
+ * Local launch: Studio started by WMI, so its parent is WmiPrvSE and not the
+ * gateway. It runs as this user, in this desktop session, with the user's environment.
+ * @param {string} argument
+ */
+export const psWmiLaunch = (argument) => `${PS_STUDIO_EXE}
+if(-not $e){'${MARK}'+(ConvertTo-Json -Compress -InputObject @{exe=''});exit}
+$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=('"'+$e+'" '+${psDecode(argument)})} -ErrorAction SilentlyContinue
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{exe=$e;code=$(if($r){[int]$r.ReturnValue}else{-1});pid=$(if($r){[int]$r.ProcessId}else{0})})`;
+
+/** Local launch without WMI (STUDIO_LAUNCH_WINDOWS_VIA_WMI off): only find the executable. */
+export const psStudioExe = () => `${PS_STUDIO_EXE}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{exe=$e})`;
+
+/**
+ * Register, start and remove a scheduled task that runs $e with the argument
+ * as the logged-on user in their desktop session. Removing a task does not
+ * stop the process it started. The principal is the token's own account:
+ * over SSH $env:USERDOMAIN can read WORKGROUP, which maps to no account.
+ * @param {string} argument
+ */
+export const psInteractiveLaunch = (argument) => `$ErrorActionPreference='Stop'
+${PS_STUDIO_EXE}
+if(-not $e -or -not (Test-Path -LiteralPath $e)){${psError(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE)};exit}
+if(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){${psError(STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE)};exit}
+$n='${STUDIO_HOST_REMOTE_TASK_PREFIX}'+[guid]::NewGuid().ToString('N')
+$a=New-ScheduledTaskAction -Execute $e -Argument (${psDecode(argument)})
+$u=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
+$s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName $n -Action $a -Principal $u -Settings $s -Force|Out-Null
+try{Start-ScheduledTask -TaskName $n;Start-Sleep -Seconds ${STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS}}finally{Unregister-ScheduledTask -TaskName $n -Confirm:$false}
+'${MARK}{"ok":true}'`;
+
+/**
+ * Stop-Process -Force, then wait until it is gone; with a test copy, delete
+ * the file and Studio's lock beside it too.
+ * @param {number} pid @param {string|null} [file]
+ */
+export function psStop(pid, file = null) {
+  const p = checkPid(pid);
+  const remove = file && isTestCopyFile(file)
+    ? `\n$p=${psDecode(file)}\nRemove-Item -LiteralPath $p,($p+'.lock') -Force -ErrorAction SilentlyContinue`
+    : '';
+  return `$ErrorActionPreference='SilentlyContinue'
+Stop-Process -Id ${p} -Force
+for($i=0;$i -lt ${POLLS} -and (Get-Process -Id ${p});$i++){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_POLL_MS}}
+$gone=-not (Get-Process -Id ${p})
+if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}${remove}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
+}
+
+/** Studio's newest logs' login lines, as `LOG <name>` then the matching lines, newest log first. */
+export const psSignInScan = () => `$ErrorActionPreference='SilentlyContinue'
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
+Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}'}|Sort-Object LastWriteTime -Descending|Select-Object -First ${SIGN_IN_LOGS_TO_SCAN}|%{
+'LOG '+$_.Name
+Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(SIGN_IN_EVENTS)}'|Select-Object -Last ${STUDIO_HOST_SIGN_IN_LINES}|%{$l=$_.Line;$l.Substring(0,[Math]::Min(${STUDIO_HOST_SIGN_IN_LINE_CHARS},$l.Length))}}
+'${MARK}true'`;
+
+/**
+ * A test copy's bytes come in on stdin as base64 lines (base64Lines).
+ * Copies older than a few days go first.
+ * @param {string} name
+ */
+export const psPlaceWrite = (name) => `$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(PLACES_BELOW)}'
+New-Item -ItemType Directory -Force -Path $d|Out-Null
+Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue|?{$_.LastWriteTime -lt (Get-Date).AddDays(-${TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS})}|Remove-Item -Force -ErrorAction SilentlyContinue
+$p=Join-Path $d (${psDecode(checkPlaceName(name))})
+$f=[IO.File]::Create($p+'.part')
+try{foreach($l in $input){if($l){$b=[Convert]::FromBase64String($l);$f.Write($b,0,$b.Length)}}}finally{$f.Close()}
+Move-Item -Force -LiteralPath ($p+'.part') -Destination $p
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{path=$p;size=(Get-Item -LiteralPath $p).Length})`;
+
+/**
+ * A capture file's bytes, straight to stdout, untouched by PowerShell's text encoding.
+ * @param {string[]} segments
+ */
+export const psCaptureRead = (segments) => `$ErrorActionPreference='Stop'
+$p=Join-Path (Join-Path $env:LOCALAPPDATA '${psLiteral(CAPTURE_BELOW)}') (${psDecode(segments.join('\\'))})
+$b=[IO.File]::ReadAllBytes($p)
+$s=[Console]::OpenStandardOutput()
+$s.Write($b,0,$b.Length)
+$s.Flush()`;
+
+// ------------------------------------------------------------ parsing
+
+/**
+ * A Windows command line without the executable in front: an unquoted exe
+ * path followed by an unquoted place file otherwise reads as one long file name.
+ * @param {*} commandLine
+ */
+export const windowsArguments = (commandLine) => String(commandLine ?? '').replace(/^\s*(?:"[^"]*"|.*?\.exe(?=\s|$))\s*/i, '');
+
+/**
+ * psList's answer. Windows PowerShell collapses a one-element array to an object.
+ * @param {string} stdout @returns {PlaceProcess[]}
+ */
+export function parseWindowsProcesses(stdout) {
+  const raw = extractResult(stdout);
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.map((/** @type {*} */ p) => ({
+    pid: Number(p.pid),
+    age: Number.isFinite(Number(p.age)) ? Number(p.age) : null,
+    session: Number.isFinite(Number(p.session)) ? Number(p.session) : null,
+    title: p.title || null,
+    commandLine: p.commandLine || '',
+    ...placeFromCommandLine(windowsArguments(p.commandLine)),
+  })).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
+}
+
+/** What Studio is started with: the quoted file, or the roblox-studio: link. @param {PlaceSpec} spec */
+const windowsArgument = (spec) => (spec.file ? `"${checkLaunchFile(spec.file)}"` : protocolLaunch(spec));
+
+// ------------------------------------------------------------ the host
+
+/**
+ * @param {{machine: import('../backend.js').Machine, remote: boolean, run: Run, env?: Record<string, string|undefined>, home?: string, files?: typeof fs.promises}} o
+ *   env, home, files: this PC's environment, home folder and file system (local machines; tests pass temp ones)
+ * @returns {PlaceHost & {readCapture: (relative: string|string[]) => Promise<Buffer>}}
+ */
+export function createWindowsHost({ machine, remote, run, env = process.env, home = os.homedir(), files = fs.promises }) {
+  const cmd = commands(run);
+  const ssh = remote ? sshVia(machine) : null;
+  /** @param {string} script */
+  const encoded = (script) => [...STUDIO_HOST_POWERSHELL_ARGS, encodePowerShell(script)];
+  /** @param {string} script @param {import('./common.js').RunOptions} [o] @returns {[string, string[], import('./common.js').RunOptions]} */
+  const powershellCall = (script, o = {}) => {
+    if (!ssh) return [STUDIO_HOST_POWERSHELL_LOCAL, encoded(script), o];
+    const [command, args] = ssh(`${STUDIO_HOST_POWERSHELL_REMOTE} ${encoded(script).join(' ')}`);
+    return [command, args, o];
+  };
+  /** @param {string} script */
+  const powershell = (script) => cmd.text(...powershellCall(script));
+  const localAppData = () => env.LOCALAPPDATA || path.join(home, ...STUDIO_HOST_WINDOWS_LOCAL_APP_DATA);
+
+  return {
+    os: 'windows',
+    remote,
+
+    async listStudioProcesses() { return parseWindowsProcesses(await powershell(psList())); },
+
+    async fileExists(file) { return extractResult(await powershell(psFileExists(file))).exists === true; },
+
+    async launch(spec) {
+      const argument = windowsArgument(spec);
+      if (remote) {
+        const result = extractResult(await powershell(psInteractiveLaunch(argument)));
+        if (result.error) throw new Error(result.error);
+        return { pid: null };
+      }
+      if (STUDIO_LAUNCH_WINDOWS_VIA_WMI) {
+        const started = extractResult(await powershell(psWmiLaunch(argument)));
+        if (!started.exe) throw new Error(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE);
+        if (started.code === 0 && started.pid > 0) return { pid: Number(started.pid) };
+        // WMI unavailable: start it from here, detached.
+        return { pid: await cmd.detached(String(started.exe), [spec.file ? String(spec.file) : argument]) };
+      }
+      const exe = extractResult(await powershell(psStudioExe())).exe;
+      if (!exe) throw new Error(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE);
+      return { pid: await cmd.detached(String(exe), [spec.file ? String(spec.file) : argument]) };
+    },
+
+    async stopStudio(pid, { file = null } = {}) {
+      const result = extractResult(await powershell(psStop(pid, file)));
+      if (!result.ok) throw new Error(`process ${pid} is still running after Stop-Process`);
+    },
+
+    async writePlace(name, bytes) {
+      checkPlaceName(name);
+      if (!remote) {
+        const dir = path.join(localAppData(), PLACES_BELOW);
+        await files.mkdir(dir, { recursive: true });
+        const file = path.join(dir, name);
+        await files.writeFile(`${file}.part`, bytes);
+        await files.rename(`${file}.part`, file);
+        return { path: file };
+      }
+      const [command, args] = powershellCall(psPlaceWrite(name));
+      const out = await cmd.text(command, args, { input: base64Lines(bytes), timeoutMs: TEST_COPIES_DELIVER_TIMEOUT_MS, stallMs: TEST_COPIES_DELIVER_STALL_MS });
+      return writtenPlace(out, bytes);
+    },
+
+    async scanSignIn() { return powershell(psSignInScan()); },
+
+    async readCapture(relative) {
+      const segments = captureSegments(relative);
+      if (!remote) return files.readFile(path.join(localAppData(), CAPTURE_BELOW, ...segments));
+      return cmd.bytes(...powershellCall(psCaptureRead(segments), { timeoutMs: STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS }));
+    },
+  };
+}

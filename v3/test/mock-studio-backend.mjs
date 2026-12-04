@@ -14,6 +14,11 @@
 //   MOCK_LEGACY=1      also offer the legacy set_active_studio pointer tool
 //   MOCK_PLACES        JSON {studioId: {placeId, universeId, creatorId, creatorType, name}}: the
 //                      gateway's place-info script answers with that Studio's place
+//   MOCK_HARNESS=1     execute_luau answers run_playtest's harness protocol (inject, units in
+//                      Edit, ready/request/poll on the Server only in Play, console logs), as a
+//                      Studio with the Framework PlayTest harness would; one unit and one suite pass
+//   MOCK_ROJO=1        execute_luau answers rojo_connect's plugin script as the Rojo Multiplex
+//                      plugin (automation version 2) would, keeping each Studio's connected project
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -28,6 +33,34 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const counts = {};
 const states = new Map();
 const stateOf = (id) => states.get(id) || { mode: 'Edit', available: ['Edit'] };
+const requests = new Map();
+const rojo = new Map();
+
+/** rojo_connect's plugin script (MOCK_ROJO=1), or null for any other script. */
+function rojoPlugin(args) {
+  const code = String(args.code);
+  if (!code.includes('Connect:Invoke')) return null;
+  const action = /local action = "(\w+)"/.exec(code)?.[1];
+  const project = /Connect:Invoke\(("(?:\\.|[^"\\])*")/.exec(code)?.[1];
+  const was = rojo.get(args.studio_id) ?? null;
+  if (action === 'connect') { rojo.set(args.studio_id, project ? JSON.parse(project) : null); return text({ connected: true, projectId: rojo.get(args.studio_id), pluginVersion: 2 }); }
+  if (action === 'disconnect') { rojo.delete(args.studio_id); return text({ disconnected: Boolean(was), was: { connected: Boolean(was), projectId: was }, status: { connected: false }, pluginVersion: 2 }); }
+  return text({ connected: Boolean(was), projectId: was, pluginVersion: 2 });
+}
+
+/** run_playtest's harness protocol (MOCK_HARNESS=1), or null for any other script. */
+function harness(args) {
+  const code = String(args.code);
+  const play = stateOf(args.studio_id).mode === 'Play';
+  if (args.datamodel_type === 'Server' && !play) return text('Target is not reachable (the Server datamodel is not available)', true);
+  if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest');
+  if (code.includes('RunUnits')) return text(JSON.stringify({ Ok: true, Seconds: 0.1, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Seconds: 0.01 }] }));
+  if (code.includes('"READY"')) return text('READY');
+  if (code.includes('SetAttribute("Request"')) { requests.set(args.studio_id, /Id = "([^"]+)"/.exec(code)?.[1]); return text('SENT'); }
+  if (code.includes('"PENDING"')) return text(JSON.stringify({ Id: requests.get(args.studio_id), Ok: true, Result: { Ok: true, Seconds: 2, Cases: [{ Suite: 'Round', Case: 'runs', Status: 'pass', Seconds: 2 }] } }));
+  if (code.includes('LogService')) return text('[]');
+  return null;
+}
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const studio = { studio_id: { type: 'string' } };
@@ -74,6 +107,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     }
     case 'execute_luau':
       if (String(args.code).includes('gateway:place-info') && PLACES[args.studio_id]) return text(PLACES[args.studio_id]);
+      if (process.env.MOCK_HARNESS === '1') { const answer = harness(args); if (answer) return answer; }
+      if (process.env.MOCK_ROJO === '1') { const answer = rojoPlugin(args); if (answer) return answer; }
       return text({ machine: NAME, studio: args.studio_id, ran: String(args.code) });
     case 'start_stop_play':
       states.set(args.studio_id, args.is_start ? { mode: 'Play', available: ['Client', 'Server'] } : { mode: 'Edit', available: ['Edit'] });

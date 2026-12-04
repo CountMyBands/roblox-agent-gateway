@@ -8,9 +8,15 @@
 //
 // machines.json is a list of {id, label?, enabled?, transport: {kind, command, args?, env?}}
 // (the shape `node scripts/import-v2.mjs --json` prints under "machines").
+//
+// This is a real entry point, so it gives the gateway the real process runner
+// (deps.run): the place hosts list Studio processes and read sign-in logs on
+// each machine. Tests never do. Its Rojo plugin API listens on
+// ROJO_MANAGER_V3_DEV_PORT, never v2's 34871.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway, loadMachines } from '../src/core/gateway.js';
+import { createProcessRunner } from '../src/machines/hosts/run.js';
 
 const args = process.argv.slice(2);
 const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -33,10 +39,14 @@ const gateway = await createGateway({
   machines: loadMachines(path.resolve(machinesFile)),
   dataDir: data,
   ...(portArg ? { port: Number(portArg) } : {}),
+  deps: { run: createProcessRunner() },
 });
 console.log(`Agent Gateway v3 listening on ${gateway.url} (mode: ${gateway.router.mode})`);
 console.log(`Machines: ${[...gateway.backends.keys()].join(', ') || 'none'}. Activity: ${gateway.url.replace(/\/mcp$/, '/api/activity')}`);
 
+// Stopping a dev run is a restart, not an app quit: close() leaves any Rojo
+// servers running for the next run to adopt. Only the app shell's real quit
+// path calls gateway.features.rojo.shutdown({quit: true}) (ROJO_STOP_ON_QUIT).
 const stop = async () => { await gateway.close(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

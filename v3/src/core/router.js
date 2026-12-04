@@ -4,7 +4,9 @@
 // between calls. The router merges every machine's tool catalog into one,
 // merges every machine's Studio list, refuses what the rules refuse (each
 // refusal a Decision naming its rule or constant), and gives each call the
-// time limit its rule sets. A call that timed out is never sent again.
+// time limit its rule sets (a gateway tool sending a Studio call through
+// forward() may give it its own limit, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS).
+// A call that timed out is never sent again.
 //
 // The gateway's own tools come from the feature modules (src/features/*),
 // registered with use(): a gateway-own tool runs its handler; one with
@@ -25,7 +27,7 @@ import {
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND,
 } from '../constants/tools.js';
 import {
-  HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
+  HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
 import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
@@ -60,7 +62,13 @@ import {
  * @typedef {object} CallCtx
  * @property {string} [intent]                  the call's intent (stripped from args)
  * @property {Record<string, *>} rawArgs        the call as the agent sent it
- * @property {(name: string, args: Record<string, *>) => Promise<ToolResult>} forward  sends a Studio call as the router forwards Studio tools
+ * @property {(name: string, args: Record<string, *>, o?: ForwardOptions) => Promise<ToolResult>} forward  sends a Studio call as the router forwards Studio tools
+ *
+ * @typedef {object} ForwardOptions  how a gateway tool sends one Studio call (Router.forward)
+ * @property {boolean} [capture]     false skips the recording hooks (the stop before Play stops)
+ * @property {number} [timeoutMs]    this call's own time limit instead of the tool's usual one, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS
+ *   (run_playtest's unit run, rojo_connect's timeout_seconds + ROJO_CONNECT_CALL_MARGIN_SECONDS)
+ * @property {string} [timeoutRule]  what sets that limit, for the Decision if it runs out (a rule id or 'area.NAME'); default: the calling tool's own limit
  *
  * @typedef {{fullId: string, machine: string}} StudioRef
  * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
@@ -192,10 +200,17 @@ export class Router {
 
   /**
    * How long a call may take, and what says so: a rule id, or for a limit
-   * fixed in code the constant's 'area.NAME'.
-   * @param {string} tool @param {string} machine @returns {{ms: number, rule: string}}
+   * fixed in code the constant's 'area.NAME'. A gateway tool's own per-call
+   * limit (forward's timeoutMs) wins, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS.
+   * @param {string} tool @param {string} machine @param {{timeoutMs?: number, timeoutRule?: string}} [own]
+   * @returns {{ms: number, rule: string}}
    */
-  timeoutFor(tool, machine) {
+  timeoutFor(tool, machine, own = {}) {
+    const asked = Number(own.timeoutMs);
+    if (own.timeoutMs !== undefined && Number.isFinite(asked) && asked > 0) {
+      if (asked > HEALTH_FORWARD_TIMEOUT_MAX_MS) return { ms: HEALTH_FORWARD_TIMEOUT_MAX_MS, rule: 'health.HEALTH_FORWARD_TIMEOUT_MAX_MS' };
+      return { ms: asked, rule: own.timeoutRule || `the per-call limit '${tool}' was sent with` };
+    }
     const ctx = { machine };
     const pick = (/** @type {string} */ rule) => ({ ms: /** @type {number} */ (this.rules.get(rule, ctx)), rule });
     if (tool === LIST_TOOL) return { ms: HEALTH_LIST_TIMEOUT_MS, rule: 'health.HEALTH_LIST_TIMEOUT_MS' };
@@ -358,12 +373,12 @@ export class Router {
    * feature tools that extend a Studio tool. Never re-enters a feature tool.
    * A refusal comes back as an error result.
    * @param {string} name @param {Record<string, *>} args with target_studio_id
-   * @param {{capture?: boolean}} [o] capture: false skips the recording hooks (the stop before Play stops)
+   * @param {ForwardOptions} [o] capture: false skips the recording hooks; timeoutMs: this call's own limit (capped)
    * @returns {Promise<ToolResult>}
    */
-  async forward(name, args, { capture = true } = {}) {
+  async forward(name, args, { capture = true, timeoutMs, timeoutRule } = {}) {
     try {
-      return await this.#forward(name, args, { capture });
+      return await this.#forward(name, args, { capture, ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(timeoutRule ? { timeoutRule } : {}) });
     } catch (e) {
       if (e instanceof RuleRefusal) return textResult(e.message, true);
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
@@ -392,7 +407,7 @@ export class Router {
         const label = this.backends.get(machine)?.label ?? machine;
         this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off on '${machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine, label } });
       }
-      return feature.handler(args, { ...callCtx, forward: (n, a) => this.forward(n, a) });
+      return feature.handler(args, { ...callCtx, forward: (n, a, o) => this.forward(n, a, o) });
     }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
     return this.#forward(name, args, { capture: true });
@@ -400,9 +415,9 @@ export class Router {
 
   /**
    * A Studio tool on the Studio its target_studio_id names.
-   * @param {string} name @param {Record<string, *>} args @param {{capture: boolean}} o @returns {Promise<ToolResult>}
+   * @param {string} name @param {Record<string, *>} args @param {{capture: boolean, timeoutMs?: number, timeoutRule?: string}} o @returns {Promise<ToolResult>}
    */
-  async #forward(name, args, { capture }) {
+  async #forward(name, args, { capture, timeoutMs, timeoutRule }) {
     const tool = name;
     const target = this.target(args.target_studio_id, name);
     const { backend } = target;
@@ -423,7 +438,7 @@ export class Router {
       const kept = rec.takeStoppedByPlay(target.fullId);
       if (kept) return kept;
     }
-    let result = await this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId));
+    let result = await this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId), { own: { timeoutMs, timeoutRule } });
     if (rec) {
       if (isCaptureStop) result = await rec.collect(ref, result);
       else if (!result.isError) rec.started(ref);
@@ -463,11 +478,12 @@ export class Router {
 
   /**
    * @param {Target} target @param {string} name @param {Record<string, *>} args
-   * @param {{resent?: boolean}} [o] @returns {Promise<ToolResult>}
+   * @param {{resent?: boolean, own?: {timeoutMs?: number, timeoutRule?: string}}} [o] own: the sending gateway tool's per-call limit
+   * @returns {Promise<ToolResult>}
    */
-  async #callOnTarget(target, name, args, { resent = false } = {}) {
+  async #callOnTarget(target, name, args, { resent = false, own = {} } = {}) {
     const { backend, fullId, machine } = target;
-    const limit = this.timeoutFor(name, machine);
+    const limit = this.timeoutFor(name, machine, own);
     const send = () => this.#send(backend, name, args, limit.ms, fullId);
     try {
       // The studios feature's breaker: a quarantined Studio is answered without a send.
@@ -488,7 +504,7 @@ export class Router {
           constant: 'health.HEALTH_NEVER_RETRY_TIMED_OUT_CALLS', action: 'retry', machine, studio: fullId,
           summary: `Resent '${name}' to ${fullId} after it timed out (the rail is off)`, detail: { tool: name, timeoutMs: limit.ms, timeoutRule: limit.rule },
         });
-        return this.#callOnTarget(target, name, args, { resent: true });
+        return this.#callOnTarget(target, name, args, { resent: true, own });
       }
       const transition = PLAYTESTS_TRANSITION_TOOLS.includes(name) && PLAYTESTS_TRANSITION_SPARES_BACKEND;
       const d = this.activity.decide({

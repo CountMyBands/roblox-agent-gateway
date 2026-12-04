@@ -1,0 +1,251 @@
+// @ts-check
+// What run_playtest writes into a copy and how it reads the answers: the
+// game repo's test harness and tests (found on disk through the files
+// adapter), the Luau that injects them and talks to the harness (luau/*.luau),
+// and the report: case lines, summaries and the release-check markdown.
+// The harness layout (folders, file names, the in-game folder and ready
+// attribute) is the user's Framework PlayTest harness, kept as documented
+// constants (setupSpecific) in src/constants/playtests.js.
+// v2: lib/scripted-playtests.js (discoverTests, injectLuau, unitLuau,
+// READY_LUAU, requestLuau, pollLuau, logLuau, caseLine, summarize,
+// reportMarkdown, codeInfo).
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES, PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS,
+  PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
+  PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
+} from '../../constants/playtests.js';
+
+/**
+ * @typedef {object} Files  the hub's disk, as run_playtest reads it (tests pass a temp dir or a fake)
+ * @property {(p: string) => boolean} exists
+ * @property {(p: string) => string|null} readFile   text of a file, null when it is not a file
+ * @property {(dir: string) => string[]} list        names in a folder, [] when it can't be read
+ * @property {(p: string) => string} realpath        follows links (a game's harness files may link to the Framework's)
+ * @property {(dir: string) => void} mkdir           with parents
+ * @property {(p: string, text: string) => void} writeFile
+ *
+ * @typedef {(cwd: string, args: string[]) => Promise<string|null>} Git  read-only git; null on failure
+ * @typedef {{name: string, source: string}} Module
+ * @typedef {{serverDir: string|null, clientDir: string|null, harness: Record<string, string|null>, units: Module[], serverSuites: Module[], clientSuites: Module[]}} Tests
+ */
+
+/** @type {Files} */
+export const nodeFiles = {
+  exists: (p) => fs.existsSync(p),
+  readFile: (p) => { try { return fs.statSync(p).isFile() ? fs.readFileSync(p, 'utf8') : null; } catch { return null; } },
+  list: (dir) => { try { return fs.readdirSync(dir); } catch { return []; } },
+  realpath: (p) => fs.realpathSync(p),
+  mkdir: (dir) => { fs.mkdirSync(dir, { recursive: true }); },
+  writeFile: (p, text) => { fs.writeFileSync(p, text, 'utf8'); },
+};
+
+/** @type {Git} */
+export const nodeGit = (cwd, args) => new Promise((resolve) => {
+  execFile('git', ['-C', cwd, ...args], { timeout: PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS, windowsHide: true, maxBuffer: PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES }, (error, stdout) => resolve(error ? null : String(stdout)));
+});
+
+// ------------------------------------------------------------ the layout
+
+const LUA_FILE = /^([A-Za-z0-9_ .-]+)\.luau?$/; // not-a-rule: file-name pattern
+const baseName = (/** @type {string} */ file) => file.replace(/\.luau?$/, '');
+/** The harness module names: Service (server), Controller and Runner (client). */
+export const [SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE] = PLAYTESTS_SCRIPTED_LAYOUT_FILES.map(baseName);
+export const [UNITS_FOLDER, SUITES_FOLDER] = PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS;
+const PROTOCOL_DOT = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.indexOf('.');
+/** 'ReplicatedStorage.PlayTest': the service and the folder in it the harness talks through. */
+export const PROTOCOL_SERVICE = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(0, PROTOCOL_DOT);
+export const PROTOCOL_FOLDER = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(PROTOCOL_DOT + 1);
+/** Test-folder changes the report does not count as uncommitted game code. */
+const UNCOMMITTED_IGNORE = new RegExp(PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE.replace(/\//g, '[\\\\/]'));
+
+/** @param {Files} files @param {string} dir @returns {Module[]} */
+function moduleFiles(files, dir) {
+  return files.list(dir)
+    .map((file) => ({ file, match: LUA_FILE.exec(file) }))
+    .filter(({ match }) => match && !/\.(server|client)$/.test(match[1]))
+    .map(({ file, match }) => ({ name: /** @type {RegExpExecArray} */ (match)[1], source: files.readFile(path.join(dir, file)) }))
+    .filter((/** @type {{name: string, source: string|null}} */ m) => m.source != null)
+    .map((m) => ({ name: m.name, source: /** @type {string} */ (m.source) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * What a repo holds for scripted tests: the harness files and its own units
+ * and suites. The Runner falls back to the Framework file the game's
+ * Controller links to, so a game without its own Runner link still runs.
+ * @param {string} repoDir @param {Files} [files] @returns {Tests}
+ */
+export function discoverTests(repoDir, files = nodeFiles) {
+  const serverDir = PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS.map((rel) => path.join(repoDir, rel)).find((dir) => files.exists(dir)) ?? null;
+  const clientDir = PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS.map((rel) => path.join(repoDir, rel)).find((dir) => files.exists(dir)) ?? null;
+  const [serverFile, clientFile, runnerFile] = PLAYTESTS_SCRIPTED_LAYOUT_FILES;
+  /** @type {Record<string, string|null>} */
+  const harness = {};
+  if (serverDir) harness[SERVER_MODULE] = files.readFile(path.join(serverDir, serverFile));
+  if (clientDir) {
+    harness[CLIENT_MODULE] = files.readFile(path.join(clientDir, clientFile));
+    harness[RUNNER_MODULE] = files.readFile(path.join(clientDir, runnerFile));
+    if (!harness[RUNNER_MODULE] && harness[CLIENT_MODULE]) {
+      try { harness[RUNNER_MODULE] = files.readFile(path.join(path.dirname(files.realpath(path.join(clientDir, clientFile))), runnerFile)); } catch { /* no linked Runner */ }
+    }
+  }
+  return {
+    serverDir, clientDir, harness,
+    units: serverDir ? moduleFiles(files, path.join(serverDir, UNITS_FOLDER)) : [],
+    serverSuites: serverDir ? moduleFiles(files, path.join(serverDir, SUITES_FOLDER)) : [],
+    clientSuites: clientDir ? moduleFiles(files, path.join(clientDir, SUITES_FOLDER)) : [],
+  };
+}
+
+/** Whether the repo has the whole harness (server, client and runner modules). @param {Tests} tests */
+export const hasHarness = (tests) => Boolean(tests.harness[SERVER_MODULE] && tests.harness[CLIENT_MODULE] && tests.harness[RUNNER_MODULE]);
+
+/** Every suite name, server and client together. @param {Tests} tests */
+export const suiteNames = (tests) => [...new Set([...tests.serverSuites, ...tests.clientSuites].map((s) => s.name))].sort();
+
+/**
+ * Spreads suites over n copies, each copy's share about even.
+ * @param {string[]} names @param {number} n @returns {string[][]}
+ */
+export function partition(names, n) {
+  /** @type {string[][]} */
+  const groups = Array.from({ length: Math.max(1, Math.min(n, names.length || 1)) }, () => []);
+  names.forEach((name, i) => groups[i % groups.length].push(name));
+  return groups;
+}
+
+// ------------------------------------------------------------ the Luau
+
+const LUAU_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'luau');
+const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
+/** @param {string} name @returns {string} */
+const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
+  .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
+const SCRIPTS = Object.freeze({ inject: load('inject'), units: load('units'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log') });
+
+/** A JS value as a Luau string literal (JSON escapes are Luau escapes). @param {*} v */
+const str = (v) => JSON.stringify(String(v ?? ''));
+/** Fills __NAME__ placeholders with already-quoted literals or trusted numbers. @param {string} template @param {Record<string, string|number>} values */
+const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g, (m, name) => (Object.hasOwn(values, name) ? String(values[name]) : m));
+const LAYOUT = { HARNESS_FOLDER: str(PROTOCOL_FOLDER), SERVER_MODULE: str(SERVER_MODULE), CLIENT_MODULE: str(CLIENT_MODULE), RUNNER_MODULE: str(RUNNER_MODULE) };
+const PROTOCOL = { PROTOCOL_SERVICE: str(PROTOCOL_SERVICE), PROTOCOL_FOLDER: str(PROTOCOL_FOLDER) };
+
+/**
+ * A Luau long string that the text inside cannot close early.
+ * @param {string} text
+ */
+export function luauLongString(text) {
+  // The first closing bracket in text + close must be the one we add (a
+  // trailing "]" in text would otherwise close "]]" one character early).
+  let level = 0;
+  while (`${text}]${'='.repeat(level)}]`.indexOf(`]${'='.repeat(level)}]`) !== text.length) level++;
+  const eq = '='.repeat(level);
+  // A long string drops one newline right after its opening bracket.
+  return `[${eq}[\n${text}]${eq}]`;
+}
+
+/** Edit-mode Luau that writes the harness and test modules into the copy. @param {Tests} tests */
+export function injectLuau(tests) {
+  /** @type {string[]} */
+  const entries = [];
+  const add = (/** @type {string} */ side, /** @type {string} */ folder, /** @type {string} */ name, /** @type {string} */ source) => entries.push(`{${str(side)},${str(folder)},${str(name)},${luauLongString(source)}}`);
+  const { harness } = tests;
+  if (harness[SERVER_MODULE]) add('Server', '', SERVER_MODULE, /** @type {string} */ (harness[SERVER_MODULE]));
+  if (harness[CLIENT_MODULE]) add('Client', '', CLIENT_MODULE, /** @type {string} */ (harness[CLIENT_MODULE]));
+  if (harness[RUNNER_MODULE]) add('Client', '', RUNNER_MODULE, /** @type {string} */ (harness[RUNNER_MODULE]));
+  for (const unit of tests.units) add('Server', UNITS_FOLDER, unit.name, unit.source);
+  for (const suite of tests.serverSuites) add('Server', SUITES_FOLDER, suite.name, suite.source);
+  for (const suite of tests.clientSuites) add('Client', SUITES_FOLDER, suite.name, suite.source);
+  return fillLuau(SCRIPTS.inject, { ...LAYOUT, ENTRIES: `{${entries.join(',\n')}}`, TEST_FOLDERS: `{${PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS.map(str).join(', ')}}` });
+}
+
+/** Edit-mode Luau that runs the unit modules (optionally only names containing filter). @param {string|null|undefined} filter */
+export const unitLuau = (filter) => fillLuau(SCRIPTS.units, { ...LAYOUT, UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil' });
+
+/** Server Luau answering READY once the harness and its test player are ready. */
+export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });
+
+/** Server Luau asking the harness to run these suites (all when names is null). @param {string} id @param {string[]|null} names */
+export const requestLuau = (id, names) => fillLuau(SCRIPTS.request, { ...PROTOCOL, ID: str(id), NAMES: names ? `HttpService:JSONDecode(${luauLongString(JSON.stringify(names))})` : 'nil' });
+
+/** Server Luau answering the harness's Response for this id, or PENDING. @param {string} id */
+export const pollLuau = (id) => fillLuau(SCRIPTS.poll, { ...PROTOCOL, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+
+/** One datamodel's LogService errors since a Unix time (s). @param {number} since */
+export const logLuau = (since) => fillLuau(SCRIPTS.log, { SINCE: Number(since) || 0, MAX_CHARS: PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, LIMIT: PLAYTESTS_SCRIPTED_MAX_ERRORS });
+
+// ------------------------------------------------------------ the report
+
+/** Seconds to one decimal place. @param {number} seconds */
+export const round = (seconds) => Math.round(seconds * 10) / 10; // not-a-rule: one decimal place
+
+/**
+ * "PASS Round > reports a known phase (0.01s) Phase=Intermission"
+ * @param {Record<string, *>} result one case from the harness's report
+ */
+export function caseLine(result) {
+  const status = String(result.Status || '?').toUpperCase();
+  const metrics = result.Metrics ? ` ${Object.entries(result.Metrics).map(([k, v]) => `${k}=${v}`).join(' ')}` : '';
+  const side = result.Side && result.Side !== 'Server' && result.Side !== 'Edit' ? ` [${result.Side}]` : '';
+  const message = result.Message ? `: ${String(result.Message).split('\n')[0]}` : '';
+  return `${status} ${result.Suite} > ${result.Case}${side} (${result.Seconds ?? '?'}s)${metrics}${message}`;
+}
+
+/**
+ * Pass and fail counts over several copies' reports.
+ * @param {Array<Record<string, *>|null|undefined>} reports
+ */
+export function summarize(reports) {
+  const cases = reports.flatMap((r) => r?.Cases || []);
+  const failed = cases.filter((c) => c.Status !== 'pass');
+  return {
+    passed: cases.length - failed.length,
+    failed: failed.length,
+    seconds: round(Math.max(0, ...reports.map((r) => Number(r?.Seconds) || 0))),
+    ...(failed.length ? { failures: failed.map((c) => ({ line: caseLine(c), ...(c.Message && String(c.Message).includes('\n') ? { trace: c.Message } : {}) })) } : {}),
+    /** @type {string[]|undefined} */
+    lines: cases.map(caseLine),
+  };
+}
+
+/**
+ * The release-check report as markdown: failing games first.
+ * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date}} [o]
+ */
+export function reportMarkdown(results, { when = new Date() } = {}) {
+  const lines = [`# Release check, ${when.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '']; // not-a-rule: ISO date and minutes
+  const games = Array.isArray(results) ? results : [results];
+  const failing = games.filter((g) => !g.ok);
+  lines.push(failing.length ? `**${failing.length} of ${games.length} game(s) failing.**` : `**All ${games.length} game(s) passed.**`, '');
+  for (const game of [...failing, ...games.filter((g) => g.ok)]) {
+    lines.push(`## ${game.ok ? 'PASS' : 'FAIL'}: ${game.project?.name || game.project}`);
+    if (game.error) lines.push('', `Error: ${game.error}`);
+    if (game.untested) lines.push('', `No tests yet: ${game.untested}`);
+    for (const [label, part] of /** @type {const} */ ([['Unit tests', game.units], ['Suites', game.suites]])) {
+      if (!part) continue;
+      lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.seconds}s`);
+      for (const failure of part.failures || []) lines.push(`- ${failure.line}`);
+    }
+    if (game.errors?.length) { lines.push('', 'Console errors during Play:'); for (const e of game.errors) lines.push(`- ${e}`); }
+    if (game.seconds != null) lines.push('', `Total ${game.seconds}s${game.timing ? ` (${Object.entries(game.timing).map(([k, v]) => `${k} ${v}s`).join(', ')})` : ''}.`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+/**
+ * The repo's state for the report: HEAD and how many files are uncommitted
+ * outside the test folders (those are written in fresh every run).
+ * @param {string} repoDir @param {Git} [git]
+ */
+export async function codeInfo(repoDir, git = nodeGit) {
+  const head = (await git(repoDir, ['rev-parse', 'HEAD']))?.trim() || 'no-git';
+  const status = (await git(repoDir, ['status', '--porcelain=v1', '-uall'])) || '';
+  const changed = status.split(/\r?\n/).filter((line) => line && !UNCOMMITTED_IGNORE.test(line));
+  return { commit: head.slice(0, 7), uncommitted: changed.length }; // not-a-rule: git's short hash length
+}

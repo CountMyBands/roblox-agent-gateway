@@ -13,6 +13,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { errorText } from '../machines/backend.js';
 import { mayHost } from './rojoAccess.js';
+import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -29,6 +30,8 @@ import { mayHost } from './rojoAccess.js';
  * @property {ReturnType<typeof import('../features/signIn/index.js').createFeature>} signIn
  * @property {ReturnType<typeof import('../features/testCopies/index.js').createFeature>} testCopies
  * @property {ReturnType<typeof import('../features/uploads/index.js').createFeature>} uploads
+ * @property {ReturnType<typeof import('../features/rojo/index.js').createFeature>} [rojo]        without it the map lists the leases and /api/rojo is absent
+ * @property {ReturnType<typeof import('../features/scripted/index.js').createFeature>} [scripted] run_playtest's recent runs (testRuns)
  */
 
 // HTTP status codes (protocol, not policy).
@@ -36,11 +39,14 @@ const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 const CONFLICT = 409; // not-a-rule: HTTP status
+const OK = 200; // not-a-rule: HTTP status
+const CREATED = 201; // not-a-rule: HTTP status
+const FAILED = 500; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 
 // What the Playtests view's timeline gathers from Activity.
 const PLAYTEST_TOOLS = new Set(['open_test_copy', 'wait_for_playtest', 'start_stop_play', 'close_studio', 'close_test_copy', 'get_console_output', 'video_capture', 'run_playtest']);
-const PLAYTEST_EVENTS = new Set(['test-copy', 'playtest', 'recording']);
+const PLAYTEST_EVENTS = new Set(['test-copy', 'playtest', 'recording', 'run-playtest']);
 const PLAYTEST_REASONS = /^(playtests|testCopies|signIn)\./;
 
 /** Error status for a thrown error. @param {unknown} e */
@@ -57,7 +63,7 @@ function statusOf(e) {
  */
 export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged }) {
   const api = express.Router();
-  const { studios, playtests, signIn, testCopies, uploads } = features;
+  const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
   /** Sends an error: refusals are Forbidden, locks Conflict. @param {import('express').Response} res @param {unknown} e */
   const fail = (res, e) => {
@@ -158,7 +164,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
       hub, machines, links, studios: rows,
       testCopies: copies,
-      rojo: leases.list(),
+      rojo: rojo ? rojo.api.map() : leases.list(),
     };
   }
   api.get('/devices-map', need('any'), route(() => devicesMap()));
@@ -189,8 +195,43 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   api.get('/playtests', need('any'), route(() => {
     const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
       || (e.kind === 'decision' && PLAYTEST_REASONS.test(String(e.rule ?? e.constant ?? ''))));
-    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: [] };
+    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [] };
   }));
+
+  // ------------------------------------------------------------ Rojo projects and the picker (features/rojo/README.md)
+
+  if (rojo) {
+    const R = rojo.api;
+    /**
+     * Sends a Rojo answer with its status: {error, notFound} Not Found, {error, refused, reason}
+     * Forbidden, another {error} Bad Request (manager.js statusOf); the markers are not sent.
+     * @param {import('express').Response} res @param {*} out @param {number} [ok]
+     */
+    const send = (res, out, ok) => {
+      const code = rojoStatusOf(out, ok);
+      const { status: _s, notFound: _n, refused: _r, ...body } = out ?? {};
+      res.status(code).json(body);
+    };
+    /** A Rojo route whose answer carries its own status. @param {(req: import('express').Request) => *} fn */
+    const rojoRoute = (fn) => route(async (req, res) => { send(res, await fn(req)); });
+    api.get('/rojo/projects', need('any'), route(() => ({ projects: R.list(), summary: R.summary() })));
+    api.post('/rojo/projects', need('hub', 'add Rojo projects'), route((req, res) => {
+      const out = R.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
+      send(res, out, out?.existing ? undefined : CREATED);
+    }));
+    for (const action of /** @type {const} */ (['start', 'stop', 'restart'])) {
+      api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), rojoRoute((req) => R.act(req.params.id, action)));
+    }
+    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), rojoRoute((req) => R.remove(req.params.id)));
+    api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
+    api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
+    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), route((_req, res) => {
+      const out = R.installPlugin();
+      res.status(out.error ? FAILED : OK).json(out);
+    }));
+    api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
+    api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
+  }
 
   // ------------------------------------------------------------ settings
 

@@ -971,3 +971,122 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS = Object.freeze(['src/Common/
  * Was the rule playtests.scripted.layout.clientDirs (a setting until 2026-12-04).
  */
 export const PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS = Object.freeze(['src/Common/Client/Controllers/Core/PlayTest', 'src/Client/Controllers/Core/PlayTest']);
+
+// ------------------------------------------- run_playtest: the run itself (src/features/scripted/)
+
+/**
+ * How long one harness-ready check waits inside Studio (s).
+ *
+ * Why: Each ready check is one execute_luau call that loops in the game this long before answering WAITING, so the gateway polls a few times a minute instead of hammering Studio.
+ * v2: lib/scripted-playtests.js:162 (READY_LUAU deadline os.clock() + 20)
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS = 20;
+
+/**
+ * Gap between looks at the harness-ready flag inside one ready check (s).
+ *
+ * Why: A quarter second notices the ready player quickly without busy-waiting the server.
+ * v2: lib/scripted-playtests.js:168 (task.wait(0.25))
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_READY_POLL_SECONDS = 0.25;
+
+/**
+ * How long one result poll waits inside Studio for the harness's Response (s).
+ *
+ * Why: Each poll is one execute_luau call that loops in the game this long before answering PENDING; the whole run is bounded by PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS.
+ * v2: lib/scripted-playtests.js:182 (pollLuau deadline os.clock() + 20)
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS = 20;
+
+/**
+ * Gap between looks at the harness's Response inside one poll (s).
+ *
+ * Why: Picks the answer up within a fifth of a second of the harness writing it.
+ * v2: lib/scripted-playtests.js:189 (task.wait(0.2))
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS = 0.2;
+
+/**
+ * Longest Studio reply quoted in a run_playtest error (characters).
+ *
+ * Why: A failed open, queue, Play start, device change, clip or suite request quotes Studio's reply, cut so the answer stays readable.
+ * v2: lib/scripted-playtests.js:300,348,351,355,369,373
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_QUOTE_CHARS = 300;
+
+/**
+ * Longest reply kept as a failed case's message or a clip answer (characters).
+ *
+ * Why: When the harness answers something that is not a report, that text becomes the failing case's message; long enough for a Luau stack trace.
+ * v2: lib/scripted-playtests.js:337,380,385
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS = 600;
+
+/**
+ * Longest reply quoted when writing the tests into a copy failed (characters).
+ *
+ * Why: The inject script's own error says which PlayTest folder is missing; this keeps it whole.
+ * v2: lib/scripted-playtests.js:330
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS = 400;
+
+/**
+ * Longest reply recorded when closing a run's copy failed (characters).
+ *
+ * Why: Goes to Activity only; the sweeps close a copy that stayed open.
+ * v2: lib/scripted-playtests.js:310
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS = 200;
+
+/**
+ * Harness boot problems shown in a run's answer.
+ *
+ * Why: The unit runner reports modules that failed to load; the first ten say what is wrong without flooding the answer.
+ * v2: lib/scripted-playtests.js:441
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN = 10;
+
+/**
+ * Reading the repo's commit and uncommitted files, time limit (ms).
+ *
+ * Why: The report says which commit the tests came from; a hung git must not hold the run.
+ * v2: lib/scripted-playtests.js:252 (execFile git timeout 15_000)
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 15_000;
+
+/**
+ * Largest git output read for the report (bytes).
+ *
+ * Why: git status of a big repo with many untracked files can be large; 16 MiB is far beyond any real one.
+ * v2: lib/scripted-playtests.js:252 (maxBuffer 16 * 1024 * 1024)
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Finished scripted runs the dashboard lists.
+ *
+ * Why: /api/playtests shows the latest runs (testRuns), newest first; older ones are in the reports folder when a report was asked for.
+ * v2: none: new in v3 (v2 kept no run history)
+ * Applies to: run_playtest, dashboard
+ */
+export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 20;
+
+/**
+ * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
+ *
+ * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.
+ * v2: lib/scripted-playtests.js:342 (label: `run_playtest ${project.name}`)
+ * Applies to: run_playtest, wait_for_playtest, Devices
+ */
+export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';

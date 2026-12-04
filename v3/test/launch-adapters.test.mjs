@@ -1,6 +1,7 @@
 // The adapters under open_place and close_studio: the default StudioAccess
 // over real router backends (against the mock Studio MCP server), the place
-// host resolver, and the real place hosts, which are not ported yet.
+// host resolver, the real place hosts without a process runner, and how a
+// machine's OS is told.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mockMachine, startGateway } from './helpers.mjs';
@@ -30,7 +31,7 @@ test('the default StudioAccess lists, reads modes and passes studio_id through t
   }
 });
 
-test('the real place hosts are stubs that name the v2 code to port', async () => {
+test("without a process runner the real place hosts refuse (NotYetPorted, naming the v2 code); osOf tells each machine's OS", async () => {
   const machine = { id: 'agent', transport: { kind: /** @type {const} */ ('ssh'), command: 'ssh', args: ['agent', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
   const host = createPlaceHost({ machine, os: 'mac', remote: true });
   await assert.rejects(host.listStudioProcesses(), (e) => e instanceof NotYetPorted && /lib\/place-hosts\.js:472/.test(e.message));

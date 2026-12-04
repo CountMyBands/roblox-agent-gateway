@@ -1,0 +1,339 @@
+// @ts-check
+// The Rojo feature: rojo_projects, rojo_project and rojo_connect, the Rojo
+// plugin API on ROJO_MANAGER_PORT, the project picker the dashboard needs, and
+// the Devices map's Rojo data. See README.md for the wiring.
+//
+//   projects.js  one `rojo serve` per project: ports, adopt, restart, logs
+//   sync.js      who syncs what (exclusive leases), the Studio side, the picker, the map
+//   manager.js   the plugin API (HTTP, loopback only)
+//   adapters.js  processes, probes, the Rojo program and plugin files (fakes.js in tests)
+// v2: lib/rojo-projects.js, lib/rojo-tools.js; server.js:2789-2829, 3024, 3296-3324.
+import fs from 'node:fs';
+import path from 'node:path';
+import { RuleRefusal } from '../../rules/decision.js';
+import { maySync } from '../../core/rojoAccess.js';
+import { RojoLeases } from '../../core/rojoLease.js';
+import { quoted } from '../../core/text.js';
+import { createProjects } from './projects.js';
+import { createSync } from './sync.js';
+import { createManager } from './manager.js';
+import { bundledPlugin, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
+import {
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
+  ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
+  ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT, ROJO_PLUGIN_FILE_NAME, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT, ROJO_START_WAIT_MAX_SECONDS,
+} from '../../constants/rojo.js';
+
+/**
+ * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ *
+ * @typedef {object} RojoDeps  all optional; tests pass fakes for processes, rojoCommand, managerPort, pluginFile and pluginsDir
+ * @property {RojoProcesses} [processes]        default: the real ones (adapters.js)
+ * @property {string} [rojoCommand]             default: resolveRojoCommand (RAG_ROJO, the bundled Rojo, rojo on PATH)
+ * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_V3_DEV_PORT while v3 runs beside v2, else ROJO_MANAGER_PORT; 0 = any free port; null = no plugin API
+ * @property {string|null} [pluginFile]         the plugin to install; default the bundled one
+ * @property {string} [pluginsDir]              Studio's plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER
+ * @property {NodeJS.ProcessEnv} [env]
+ * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
+ * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
+ * @property {(fullId: string) => boolean} [isGatewayWindow]       the gateway opened this window (test copy or open_place launch)
+ * @property {(ms: number) => Promise<void>} [sleep]
+ */
+
+/** v2's reply: the value as JSON text and structuredContent; an error when it has one. @param {Record<string, *>} value @param {boolean} [isError] @returns {ToolResult} */
+const reply = (value, isError = Boolean(value.error)) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError });
+
+/** @param {*} value @param {number} fallback @param {number} min @param {number} max */
+const clamp = (value, fallback, min, max) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+};
+
+/**
+ * @param {{rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, router: *, machines?: *, dataDir: string, now?: () => number, deps?: RojoDeps}} ctx
+ */
+export function createFeature(ctx) {
+  const { rules, activity, router, dataDir, deps = {} } = ctx;
+  const now = ctx.now ?? Date.now;
+  // While v3 is built beside the live gateway, its plugin API stays off v2's port (ROJO_MANAGER_V3_DEV_PORT).
+  const managerPort = deps.managerPort === undefined ? (ROJO_MANAGER_V3_DEV_PORT ?? ROJO_MANAGER_PORT) : deps.managerPort;
+  const leases = deps.leases ?? new RojoLeases({ rules });
+  const projects = createProjects({
+    rules, activity, router, dataDir, now, processes: deps.processes ?? realProcesses,
+    rojoCommand: deps.rojoCommand ?? (() => resolveRojoCommand({ dataDir, env: deps.env })),
+    ...(deps.sleep ? { sleep: deps.sleep } : {}), managerPort: managerPort ?? ROJO_MANAGER_PORT,
+  });
+  const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow } });
+
+  // ------------------------------------------------------------ the project functions (plugin API, dashboard)
+
+  /** @param {string} id */
+  const byId = (id) => {
+    const found = projects.find(id);
+    return found.project && found.project.id === id ? found.project : null;
+  };
+  const unknown = () => ({ error: 'Unknown project.', notFound: true });
+  /** @param {import('../../rules/decision.js').Decision} d */
+  const refused = (d) => ({ error: d.forAgent(), refused: true, reason: d.rule ?? d.constant });
+
+  function installPlugin() {
+    const file = deps.pluginFile === undefined ? bundledPlugin() : deps.pluginFile;
+    if (!file || !fs.existsSync(file)) return { error: 'The gateway has no bundled Rojo Multiplex plugin to install.' };
+    const dir = deps.pluginsDir ?? pluginsFolder(deps.env);
+    fs.mkdirSync(dir, { recursive: true });
+    const destination = path.join(dir, ROJO_PLUGIN_FILE_NAME);
+    fs.copyFileSync(file, destination);
+    activity.event({ type: 'rojo', message: `installed the Rojo Multiplex plugin at ${destination}` });
+    return { installed: destination };
+  }
+
+  const api = {
+    list: () => projects.list(),
+    summary: () => ({ ...projects.summary(), machines: sync.syncMachines() }),
+    /** @param {{projectPath?: *, start?: boolean}} o */
+    add({ projectPath, start = false }) {
+      const out = projects.add(projectPath, { start });
+      if (out.refusal) return refused(out.refusal);
+      return out;
+    },
+    /** @param {string} id @param {'start'|'stop'|'restart'} action */
+    async act(id, action) {
+      const project = byId(id);
+      if (!project) return unknown();
+      if (action === 'stop') await projects.stop(project);
+      else {
+        const d = action === 'start' ? projects.setRunning(project, true) : await projects.restart(project);
+        if (d) return refused(d);
+      }
+      return { project: projects.publicProject(project) };
+    },
+    /** @param {string} id */
+    async remove(id) {
+      const project = byId(id);
+      if (!project) return unknown();
+      await projects.remove(project);
+      return { removed: project.id };
+    },
+    /** @param {string} id */
+    logs(id) {
+      const project = byId(id);
+      if (!project) return unknown();
+      return { project: projects.publicProject(project), lines: projects.logLines(project), logPath: project.logPath };
+    },
+    /** @param {string} id */
+    clearLogs(id) {
+      const project = byId(id);
+      if (!project) return unknown();
+      projects.clearLog(project);
+      return { ok: true, lines: [] };
+    },
+    installPlugin,
+    /** The picker: the windows a project could sync into. @param {string} id */
+    windows(id) {
+      if (!byId(id)) return unknown();
+      return sync.candidates(id);
+    },
+    /** The picker's choice. @param {string} id @param {{action?: *, target_studio_id?: *}} body */
+    async pick(id, body = {}) {
+      if (!byId(id)) return unknown();
+      const out = await sync.pick(id, { action: body.action, target_studio_id: body.target_studio_id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+      return out.ok ? out : { ...out, ...(out.reason ? { refused: true } : {}) };
+    },
+    /** The Devices map's rojo list. */
+    map: () => sync.map(),
+  };
+
+  const manager = managerPort === null ? null : createManager({ api, activity, port: managerPort });
+
+  // ------------------------------------------------------------ the tools
+
+  const PROJECT_ARG = { type: 'string', description: 'Id, name, folder/name label or .project.json path, as rojo_projects lists it.' };
+  /** Machines whose Studios may sync, quoted for descriptions. */
+  const machineList = () => sync.syncMachines().map(quoted).join(' or ') || 'the hub PC';
+  /** v2's "(remote machines have no Rojo)", when it is still true. */
+  const othersNote = () => {
+    const hub = router.hub();
+    const others = router.enabled().filter((/** @type {*} */ b) => !maySync(rules, b.id, hub));
+    if (!others.length) return '';
+    return others.every((/** @type {*} */ b) => b.remote) ? ' (remote machines have no Rojo)' : ' (other machines have no Rojo)';
+  };
+  const exampleMachine = () => sync.syncMachines()[0] || router.hub() || 'win';
+
+  /** @param {*} raw */
+  const target = (raw) => {
+    const t = router.target(raw, 'rojo_connect'); // refuses a bad id or a machine that is off
+    return { fullId: t.fullId, machine: t.machine };
+  };
+
+  /** @param {Record<string, *>} args */
+  async function toolProject(args) {
+    const action = String(args.action || '');
+    const wait = () => clamp(args.wait_seconds, ROJO_CONNECT_START_WAIT_SECONDS, 0, ROJO_START_WAIT_MAX_SECONDS) * 1000;
+    if (action === 'add') {
+      if (!args.project_path) return reply({ error: 'add needs project_path: the absolute path of a .project.json on the hub PC.' });
+      const out = projects.add(args.project_path, { start: args.start === true });
+      if (out.refusal) throw new RuleRefusal(out.refusal);
+      if (out.error) return reply({ error: out.error });
+      const project = /** @type {import('./projects.js').Project} */ (projects.find(out.project.id).project);
+      if (args.start === true) await projects.waitRunning(project, wait());
+      return reply({ ok: true, action, existing: Boolean(out.existing), project: projects.publicProject(project) });
+    }
+    const found = projects.find(args.project);
+    if (found.error) return reply({ error: found.error });
+    const project = found.project;
+    if (action === 'remove') {
+      await projects.remove(project);
+      return reply({ ok: true, action, removed: project.id, name: project.name });
+    }
+    if (action === 'stop') {
+      await projects.stop(project);
+      return reply({ ok: true, action, project: projects.publicProject(project) });
+    }
+    if (action === 'start' || action === 'restart') {
+      const d = action === 'start' ? projects.setRunning(project, true) : await projects.restart(project);
+      if (d) throw new RuleRefusal(d);
+      const running = await projects.waitRunning(project, wait());
+      /** @type {Record<string, *>} */
+      const value = { ok: running, action, project: projects.publicProject(project) };
+      if (!running) value.error = `${project.name} is ${project.state}${project.detail ? `: ${project.detail}` : ''}. Recent log: ${projects.errorLog(project).join(' | ')}`;
+      return reply(value, !running);
+    }
+    return reply({ error: `Unknown action '${action}'. Use add, remove, start, stop or restart.` });
+  }
+
+  /** @param {Record<string, *>} args @param {{forward?: import('./sync.js').Forward}} [callCtx] */
+  async function toolConnect(args, callCtx = {}) {
+    const action = args.action || 'connect';
+    if (!['connect', 'disconnect', 'status'].includes(action)) return reply({ error: `Unknown action '${action}'. Use connect, disconnect or status.` });
+    const t = target(args.target_studio_id);
+    const timeoutSeconds = clamp(args.timeout_seconds, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_MAX_SECONDS);
+    const forward = callCtx.forward;
+    if (action === 'connect') {
+      const found = projects.find(args.project);
+      if (found.error) return reply({ error: found.error });
+      const project = found.project;
+      const out = await sync.connect({ target: t, project, takeover: args.takeover === true, by: 'agent', timeoutSeconds, forward });
+      const pub = projects.publicProject(project);
+      if (out.error) return reply({ error: out.error, target_studio_id: t.fullId, project: pub, ...(out.previous ? { previous: out.previous } : {}) });
+      const takenOver = out.lease.detail?.outcome === 'takenOver';
+      return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, project: pub, ...(takenOver ? { notice: out.lease.forAgent(), previous: out.previous } : {}) });
+    }
+    // disconnect and status: the window's machine must be one that syncs.
+    const hub = router.hub();
+    if (!maySync(rules, t.machine, hub)) {
+      throw new RuleRefusal(activity.decide({
+        rule: 'rojo.maySync', action: 'refuse', machine: t.machine, studio: t.fullId,
+        summary: `Refused rojo_connect ${action} on ${t.fullId}: Studios on '${t.machine}' may not sync`,
+        detail: { machine: t.machine, syncMachines: sync.syncMachines().map(quoted).join(' or ') || 'none' },
+      }));
+    }
+    if (action === 'disconnect') {
+      const out = await sync.disconnect({ target: t, timeoutSeconds, forward });
+      if (out.error) return reply({ error: out.error, target_studio_id: t.fullId });
+      return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, released: out.released });
+    }
+    const out = await sync.status({ target: t, timeoutSeconds, forward });
+    if (out.error) return reply({ error: out.error, target_studio_id: t.fullId });
+    return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, syncing: sync.projectsOf(t.fullId) });
+  }
+
+  const connectRules = () => [
+    ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC ? "Starts the server if needed and accepts the initial sync itself, replacing the project's managed folders." : 'Starts the server if needed; the initial sync waits for a click in Studio.',
+    "'disconnect' ends the session, 'status' reports it.",
+    ROJO_CONNECT_ONE_PER_STUDIO ? 'One project per Studio: disconnect before connecting another.' : '',
+    ROJO_CONNECT_EXCLUSIVE ? 'A project syncs to one Studio at a time: connecting another window is refused, naming the one that has it.' : '',
+    ROJO_CONNECT_EXCLUSIVE && ROJO_CONNECT_TAKEOVER === 'onRequest' ? `takeover: true moves it here from a window the gateway opened${ROJO_CONNECT_KEEP_USER_STUDIO ? ", never from the user's own Studio" : ''}.` : '',
+    ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT,
+  ].filter(Boolean).join(' ');
+
+  const tools = [
+    {
+      name: 'rojo_projects',
+      get description() { return `List the Rojo projects served for Studios on machine ${machineList()}${othersNote()}: id, name, label, path, port, state and any error. Sync one with rojo_connect.`; },
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      readOnly: true,
+      async handler() { return reply({ ...projects.summary(), machines: sync.syncMachines(), projects: projects.list() }); },
+    },
+    {
+      name: 'rojo_project',
+      get description() { return `Add, remove, start, stop or restart a Rojo project served on the hub PC; started projects stay running until stopped. remove leaves its files untouched. ${ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT}`; },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['add', 'remove', 'start', 'stop', 'restart'] },
+          project: PROJECT_ARG,
+          project_path: { type: 'string', description: 'For add: absolute .project.json(c) path on the hub PC.' },
+          start: { type: 'boolean', description: 'For add: start it too.' },
+          wait_seconds: { type: 'number', description: `For start, restart or add with start: seconds to wait for the server to answer, 0-${ROJO_START_WAIT_MAX_SECONDS}. Default ${ROJO_CONNECT_START_WAIT_SECONDS}.` },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args */
+      async handler(args) { return toolProject(args ?? {}); },
+    },
+    {
+      name: 'rojo_connect',
+      get description() { return `Live-sync a Rojo project into an open Studio on machine ${machineList()}${othersNote()}. ${connectRules()}`; },
+      get inputSchema() {
+        return {
+          type: 'object',
+          properties: {
+            target_studio_id: { type: 'string', description: `A Studio on ${machineList()} (e.g. '${exampleMachine()}:<id>').` },
+            project: PROJECT_ARG,
+            action: { type: 'string', enum: ['connect', 'disconnect', 'status'], description: 'Default connect.' },
+            timeout_seconds: { type: 'number', description: `For connect: seconds to wait, ${ROJO_CONNECT_TIMEOUT_MIN_SECONDS}-${ROJO_CONNECT_TIMEOUT_MAX_SECONDS}. Default ${ROJO_CONNECT_TIMEOUT_SECONDS}.` },
+            takeover: { type: 'boolean', description: `For connect: move the project here from the window syncing it${ROJO_CONNECT_KEEP_USER_STUDIO ? " (only a window the gateway opened, never the user's own Studio)" : ''}. Default false.` },
+          },
+          required: ['target_studio_id'],
+          additionalProperties: false,
+        };
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args @param {*} [callCtx] */
+      async handler(args, callCtx) { return toolConnect(args ?? {}, callCtx); },
+    },
+  ];
+
+  /** @param {{quit?: boolean}} [o] */
+  async function shutdown({ quit = false } = {}) {
+    await projects.shutdown({ quit });
+    await manager?.close();
+  }
+
+  return {
+    name: 'rojo',
+    tools,
+    /** For open_test_copy and run_playtest (deps.projects): find a project by id, name, label or path; list() for run_playtest's 'all'. */
+    projects: {
+      /** @returns {{id: string, name: string}[]} */
+      list: () => projects.list().map((/** @type {*} */ p) => ({ id: p.id, name: p.name })),
+      /** @param {*} query */
+      find(query) {
+        const found = projects.find(query);
+        if (found.error) return { error: found.error };
+        const p = found.project;
+        return { project: { id: p.id, name: p.name, projectPath: p.projectPath } };
+      },
+    },
+    servers: projects,
+    leases,
+    sync,
+    api,
+    manager,
+    /** A Studio left its machine's list (studios.onGone): its projects are freed after the grace period, each a Decision. */
+    onStudioGone: (/** @type {string} */ fullId) => sync.onStudioGone(fullId),
+    /** The Studios feature's rojoProjectsOf hook. */
+    rojoProjectsOf: (/** @type {string} */ fullId) => sync.projectsOf(fullId),
+    async start() {
+      await projects.start();
+      await manager?.listen();
+    },
+    /** A gateway restart: servers keep running for the next gateway to adopt. */
+    async stop() { await shutdown({ quit: false }); },
+    /** The app quitting: quit: true also stops every server (ROJO_STOP_ON_QUIT). */
+    shutdown,
+  };
+}

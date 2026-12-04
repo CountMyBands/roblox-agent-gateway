@@ -5,10 +5,22 @@
 // endpoint.
 //
 // Features are created in dependency order: secrets → studios → playtests →
-// signIn → launch → testCopies → uploads → transfer → images. Each gets
-// {rules, activity, router, machines, dataDir, now?, deps}; what one feature
-// needs from another is passed in deps or filled in afterwards with
-// setHooks (hooks are read at call time, so the order of wiring is free).
+// signIn → launch → rojo → testCopies → uploads → transfer → images →
+// scripted → status. Each gets {rules, activity, router, machines, dataDir,
+// now?, deps}; what one feature needs from another is passed in deps or
+// filled in afterwards with setHooks (hooks are read at call time, so the
+// order of wiring is free).
+//
+// Each machine's OS side (list Studio processes, launch, end, write places,
+// read sign-in logs and captures) goes through a place host. The real ones
+// (src/machines/hosts/) start processes only through deps.run, which only a
+// real entry point passes (bin/dev.mjs: createProcessRunner()); tests pass
+// fakes (deps.placeHost) or nothing, and nothing then reaches a machine.
+//
+// Quitting: close() stops the features but leaves the Rojo servers running,
+// so the next gateway (an update or restart) adopts them. When the app
+// really quits, its quit path calls features.rojo.shutdown({quit: true})
+// first, which stops every server (ROJO_STOP_ON_QUIT), and then close().
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +43,10 @@ import { createFeature as createTestCopies } from '../features/testCopies/index.
 import { createFeature as createUploads } from '../features/uploads/index.js';
 import { createFeature as createTransfer } from '../features/transfer/index.js';
 import { createFeature as createImages } from '../features/images/index.js';
+import { createFeature as createRojo } from '../features/rojo/index.js';
+import { createFeature as createScripted } from '../features/scripted/index.js';
+import { createFeature as createStatus } from '../features/status/index.js';
+import { realPlaceHosts, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 
@@ -42,16 +58,16 @@ import { SECRETS_STORE } from '../constants/accounts.js';
  * @typedef {object} GatewayDeps  injectable OS, network and Roblox adapters (tests pass fakes; all optional)
  * @property {SecretStore} [secrets]          default: SECRETS_STORE (the OS keychain, through deps.safeStorage)
  * @property {*} [safeStorage]                Electron's safeStorage, for the OS keychain
- * @property {(machine: string, backend: *) => import('../machines/placeHost.js').PlaceHost|null} [placeHost]  each machine's OS side (tests: FakePlaceHost)
+ * @property {(machine: string, backend: *) => import('../machines/placeHost.js').PlaceHost|null} [placeHost]  each machine's OS side (tests: FakePlaceHost); default: the real hosts when run is given
+ * @property {import('../machines/hosts/common.js').Run} [run]  the process runner the real place hosts use (hosts/run.js createProcessRunner()).
+ *   Only real entry points (bin/dev.mjs) pass it, never tests. Without it (and without placeHost) every place host method refuses (NotYetPorted) and nothing starts a process.
  * @property {typeof fetch} [fetch]           Roblox (universe lookups, place downloads, uploads)
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {() => number} [now]
- * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}}} [projects]  Rojo projects (open_test_copy)
- * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'testCopies'|'uploads'|'transfer'|'images', Record<string, *>>>} [features]  per-feature deps, merged last
+ * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
+ *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
+ * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
  */
-
-/** Until the Rojo feature is built, open_test_copy has no projects to find. */
-const NO_PROJECTS = { find: (/** @type {string} */ p) => ({ error: `No Rojo project '${p}': the gateway's Rojo projects are not wired into v3 yet.` }) };
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
 export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(PKG, 'utf8')).version); } catch { return 'dev'; } })();
@@ -103,6 +119,8 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
   /** @param {string} fullId */
   const machineOf = (fullId) => fullId.slice(0, Math.max(0, fullId.indexOf(':')));
   const shared = { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) };
+  // Each machine's OS side: the test's fakes, else the real hosts when a runner was passed in, else none (the resolver's NotYetPorted stubs).
+  const placeHost = deps.placeHost ?? (deps.run ? realPlaceHosts({ rules, run: deps.run }) : undefined);
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });
@@ -115,10 +133,7 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
     ...ctx,
     deps: {
       // Names untitled windows from the machine's Studio processes.
-      listStudioProcesses: (/** @type {string} */ machine) => {
-        const reach = launch?.hostFor(machine);
-        return reach && 'host' in reach ? reach.host.listStudioProcesses() : null;
-      },
+      listStudioProcesses: studioProcessLister(() => launch?.hostFor),
       ...fd.studios,
     },
   });
@@ -128,11 +143,11 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
   const playtests = createPlaytests({ ...ctx, deps: { studios: S, forward: (n, a) => router.forward(n, a), ...fd.playtests } });
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
-  const signIn = createSignIn({ ...ctx, deps: { placeHost: deps.placeHost, ...fd.signIn } });
+  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...fd.signIn } });
   launch = createLaunch({
     ...ctx,
     deps: {
-      ...shared, placeHost: deps.placeHost, signIn: signIn.watch,
+      ...shared, placeHost, signIn: signIn.watch,
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
       ...fd.launch,
@@ -140,13 +155,29 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
   });
   const L = launch;
 
-  // 6. Test copies (open_test_copy, the sweeps, the list with purposes).
+  // 6. Rojo: the project servers, rojo_connect's exclusive leases (the same
+  // RojoLeases the studios feature and the API read), the plugin API and the picker.
+  /** @type {ReturnType<typeof createTestCopies>|null} */
+  let copiesFeature = null;
+  const rojo = createRojo({
+    ...ctx,
+    deps: {
+      leases, studios: S,
+      // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
+      isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      ...fd.rojo,
+    },
+  });
+  const projects = deps.projects ?? rojo.projects;
+
+  // 7. Test copies (open_test_copy, the sweeps, the list with purposes).
   /** @type {ReturnType<typeof createUploads>|null} */
   let uploads = null;
   const testCopies = createTestCopies({
     ...ctx,
     deps: {
-      ...shared, launch: L, signIn: signIn.watch, projects: deps.projects ?? NO_PROJECTS,
+      ...shared, launch: L, signIn: signIn.watch, projects,
       // The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT).
       credentials: async () => {
         const accounts = uploads?.service.accounts;
@@ -161,12 +192,13 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
       ...fd.testCopies,
     },
   });
+  copiesFeature = testCopies;
 
-  // 7. Uploads, screening and accounts.
+  // 8. Uploads, screening and accounts.
   uploads = createUploads({ ...ctx, deps: { ...shared, secrets, safeStorage: deps.safeStorage, requirePlace: (/** @type {string} */ fullId) => S.requirePlace(fullId), ...fd.uploads } });
   const U = uploads;
 
-  // 8. copy_instance / paste_instance / insert_instance and their relay.
+  // 9. copy_instance / paste_instance / insert_instance and their relay.
   const transfer = createTransfer({
     ...ctx,
     deps: {
@@ -184,15 +216,54 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
     },
   });
 
-  // 9. Saved images and recordings.
-  const images = createImages({ ...ctx, deps: { ...fd.images } });
+  // 10. Saved images and recordings. With the real place hosts, a recording is
+  // read from its machine's capture folder through that machine's host.
+  /** @type {import('../features/images/recordings.js').HostFor|undefined} */
+  const captureHost = deps.run && !deps.placeHost ? (machine) => {
+    const reach = L.hostFor(machine);
+    if ('problem' in reach) return { problem: reach.problem.summary };
+    const read = reach.host.readCapture;
+    return read ? { host: { readCapture: (relative) => read(relative) } } : { problem: `the place host for '${machine}' cannot read capture files` };
+  } : undefined;
+  const images = createImages({ ...ctx, deps: { ...(captureHost ? { captureHost } : {}), ...fd.images } });
+
+  // 11. run_playtest: a game's scripted tests in fresh test copies.
+  const scripted = createScripted({
+    ...ctx,
+    deps: {
+      testCopies,
+      playtests,
+      closeStudio: (args) => L.closer.close(args),
+      projects,
+      forward: (name, args, o) => router.forward(name, args, o),
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
+      ...fd.scripted,
+    },
+  });
+
+  // 12. gateway_status and gateway_restart, last: they read every other feature.
+  const status = createStatus({
+    ...ctx,
+    deps: {
+      signIn: signIn.watch,
+      launcher: L.launcher,
+      playtests: playtests.playtests,
+      studios: S,
+      testCopies: testCopies.copies,
+      uploads: U.api,
+      uploadAccount: () => U.service.accounts.active()?.label ?? null,
+      transfer,
+      scripted,
+      ...fd.status,
+    },
+  });
 
   // Hooks other features fill in.
   const testCopyOf = (/** @type {string} */ fullId) => testCopies.copies.testCopyOf(fullId);
   S.setHooks({
     testCopyOf,
     openedAs: (fullId) => L.launcher.openedAs(fullId),
-    rojoProjectsOf: (fullId) => leases.list().filter((e) => e.holder?.studioId === fullId).map((e) => e.project),
+    rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });
   playtests.playtests.setHooks({
     testCopyOf,
@@ -200,9 +271,10 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
     beforePlayStop: (fullId) => images.recordings.beforePlayStop({ fullId, machine: machineOf(fullId) },
       () => router.forward('video_capture', { target_studio_id: fullId, is_start: false, datamodel_type: 'Client' }, { capture: false })),
   });
-  const unsubscribe = S.onGone((fullId) => { leases.onStudioGone(fullId, deps.now?.() ?? Date.now()); });
+  // A window gone from its machine's list frees its Rojo projects after the grace period (each a Decision).
+  const unsubscribe = S.onGone((fullId) => { rojo.onStudioGone(fullId); });
 
-  const features = [studios, playtests, signIn, L, testCopies, U, transfer, images];
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, scripted, status];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -221,7 +293,7 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
   let listening = null;
   const api = apiRouter({
     rules, store, activity, router, auth, leases,
-    features: { studios, playtests, signIn, testCopies, uploads: U },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted },
     info: () => ({ version: VERSION, port: listening }),
     onRulesChanged: () => playtests.playtests.rulesChanged(),
   });
@@ -251,12 +323,13 @@ export async function createGateway({ machines, dataDir, port, registry, mode, d
 
   return {
     rules, store, activity, router, server, secrets, leases, auth,
-    features: { studios, playtests, signIn, launch: L, testCopies, uploads: U, transfer, images },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, scripted, status },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */
     backends: router.backends,
     url: server.url,
+    /** A gateway restart or update: the features stop, the Rojo servers keep running for the next gateway to adopt. On a real app quit call features.rojo.shutdown({quit: true}) first. */
     async close() {
       await server.close();
       await stopAll();

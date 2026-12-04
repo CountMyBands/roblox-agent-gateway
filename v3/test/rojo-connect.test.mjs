@@ -1,0 +1,210 @@
+// rojo_connect and the project picker (src/features/rojo/sync.js through the
+// feature and a real Router): the plugin script runs through execute_luau,
+// a project syncs to one window at a time (refused naming the holder), agents
+// take it over only with takeover: true and only from windows the gateway
+// opened, the user moves it anywhere from the picker, and the Devices map
+// gets each project's host, port and holder. Machines, Studios and the plugin
+// are fakes (src/features/rojo/fakes.js).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRojoWorld } from '../src/features/rojo/fakes.js';
+import { RojoLeases } from '../src/core/rojoLease.js';
+import { ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
+
+/** A world with the Hollow Game project and windows: the user's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
+async function harbor(o = {}) {
+  const w = await createRojoWorld({ gatewayWindows: ['win:opened'], ...o });
+  w.studios.add('win:alex', { name: 'Hollow Game', placeId: 555 })
+    .add('win:opened', { name: 'Hollow Game', placeId: 555 })
+    .add('win:copy', { name: 'Hollow Game copy', placeId: 555, testCopy: true })
+    .add('win:other', { name: 'Sim', placeId: 777 })
+    .add('agent:mac', { name: 'Hollow Game', placeId: 555 });
+  const { project } = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) });
+  w.feature.api.add({ projectPath: w.project('sim', { name: 'Sim', servePlaceIds: [777] }) });
+  return { ...w, id: project.id, port: project.port };
+}
+
+test('connect runs the plugin script (accepting the initial sync) and the window holds the project', async () => {
+  const w = await harbor();
+  const r = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.deepEqual({ ok: r.value.ok, action: r.value.action, target: r.value.target_studio_id, connected: r.value.connected, projectId: r.value.projectId, pluginVersion: r.value.pluginVersion, name: r.value.project.name },
+    { ok: true, action: 'connect', target: 'win:copy', connected: true, projectId: w.id, pluginVersion: 2, name: 'Hollow Game' });
+  assert.equal(r.value.notice, undefined);
+  const [script] = w.studios.scripts;
+  assert.deepEqual({ fullId: script.fullId, action: script.action, project: script.project, accept: script.accept }, { fullId: 'win:copy', action: 'connect', project: w.id, accept: 'true' });
+  assert.match(script.code, new RegExp(`timeout = ${ROJO_CONNECT_TIMEOUT_SECONDS} `));
+  assert.deepEqual(w.feature.rojoProjectsOf('win:copy'), [w.id]);
+  const granted = w.decisions().find((d) => d.constant === 'rojo.ROJO_CONNECT_EXCLUSIVE');
+  assert.equal(granted.detail.outcome, 'granted');
+  assert.equal(granted.studio, 'win:copy');
+
+  // Asking again from the same window is fine.
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:copy', project: w.id })).isError, false);
+
+  const status = await w.call('rojo_connect', { target_studio_id: 'win:copy', action: 'status' });
+  assert.deepEqual({ connected: status.value.connected, syncing: status.value.syncing }, { connected: true, syncing: [w.id] });
+});
+
+test('a second window is refused, naming the holder and how to take over; nothing runs there', async () => {
+  const w = await harbor();
+  await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  const r = await w.call('rojo_connect', { target_studio_id: 'win:opened', project: 'Hollow Game' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, new RegExp(`^Rojo project '${w.id}' is already syncing to Studio Hollow Game copy \\(win:copy\\) on 'win' \\(since 2026-12-04T10:00:00\\.000Z\\).*call rojo_connect again with takeover: true.*\\(fixed in code: rojo\\.ROJO_CONNECT_EXCLUSIVE\\)$`));
+  assert.equal(w.studios.scripts.filter((s) => s.fullId === 'win:opened').length, 0);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:copy'), [w.id]);
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_CONNECT_EXCLUSIVE' && d.action === 'refuse' && d.studio === 'win:opened'));
+});
+
+test('takeover: true moves it from a window the gateway opened, disconnecting that window first', async () => {
+  const w = await harbor();
+  await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  const r = await w.call('rojo_connect', { target_studio_id: 'win:opened', project: 'Hollow Game', takeover: true });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.value.notice, /^Took Rojo project '.*' over from Studio Hollow Game copy \(win:copy\) on 'win'; that window no longer syncs it\./);
+  assert.deepEqual(r.value.previous, { target_studio_id: 'win:copy', disconnected: true });
+  assert.deepEqual(w.studios.scripts.slice(1).map((s) => [s.fullId, s.action]), [['win:copy', 'disconnect'], ['win:opened', 'connect']]);
+  assert.equal(w.studios.windows.get('win:copy').connected, null);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:opened'), [w.id]);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:copy'), []);
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_CONNECT_TAKEOVER' && d.detail.previousId === 'win:copy'));
+});
+
+test("agents never take a project from the user's own Studio, with or without takeover", async () => {
+  const w = await harbor();
+  // the user synced his own Studio from the picker.
+  const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' });
+  assert.equal(moved.ok, true, moved.error);
+  for (const takeover of [false, true]) {
+    const r = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game', takeover });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /syncing to the user's own Studio Hollow Game \(win:alex\) on 'win'.*Agents never take a project from the user's Studio, even with takeover: true\. Ask the user to move it .*\(fixed in code: rojo\.ROJO_CONNECT_KEEP_USER_STUDIO\)$/);
+  }
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex'), [w.id]);
+  assert.equal(w.studios.scripts.filter((s) => s.fullId === 'win:copy').length, 0);
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO').length, 2);
+  // An agent may still sync the user's Studio itself when nobody holds the project (only told to avoid it).
+  const sim = await w.call('rojo_connect', { target_studio_id: 'win:other', project: 'Sim' });
+  assert.equal(sim.isError, false);
+});
+
+test('the picker lists candidate windows, moves the sync anywhere (the user may), and disconnects or picks none', async () => {
+  const w = await harbor();
+  await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  const c = w.feature.api.windows(w.id);
+  assert.equal(c.project.id, w.id);
+  assert.deepEqual({ id: c.holder.target_studio_id, userStudio: c.holder.userStudio, by: c.holder.by }, { id: 'win:copy', userStudio: false, by: 'agent' });
+  assert.deepEqual(c.windows.map((x) => [x.target_studio_id, x.kind, x.holds, x.placeMatches, x.allowed]), [
+    ['win:copy', 'testCopy', true, true, true],
+    ['win:alex', 'user', false, true, true],
+    ['win:opened', 'opened', false, true, true],
+    ['win:other', 'user', false, false, true],
+    ['agent:mac', 'user', false, true, false],
+  ]);
+  assert.equal(c.windows.at(-1).reason, 'rojo.maySync');
+
+  const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' });
+  assert.equal(moved.ok, true);
+  assert.equal(moved.holder.target_studio_id, 'win:alex');
+  assert.equal(moved.holder.by, 'user');
+  assert.equal(moved.holder.userStudio, true);
+  assert.deepEqual(moved.previous, { target_studio_id: 'win:copy', disconnected: true });
+
+  const refusedMove = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'agent:mac' });
+  assert.equal(refusedMove.ok, false);
+  assert.equal(refusedMove.refused, true);
+  assert.equal(refusedMove.reason, 'rojo.maySync');
+  assert.match((await w.feature.api.pick(w.id, { action: 'move' })).error, /move needs target_studio_id/);
+
+  const off = await w.feature.api.pick(w.id, { action: 'disconnect' });
+  assert.deepEqual(off, { ok: true, action: 'disconnect', released: 'win:alex', holder: null });
+  assert.equal(w.studios.windows.get('win:alex').connected, null);
+  assert.match((await w.feature.api.pick(w.id, { action: 'disconnect' })).error, /No window syncs Hollow Game/);
+  assert.deepEqual(await w.feature.api.pick(w.id, { action: 'none' }), { ok: true, action: 'none', holder: null });
+  assert.equal((await w.feature.api.pick('nope', { action: 'none' })).notFound, true);
+  assert.match((await w.feature.api.pick(w.id, { action: 'dance' })).error, /Use move, disconnect or none/);
+});
+
+test('the Devices map has each project with its host, port, state and holder (or none)', async () => {
+  const leases = new RojoLeases({ rules: (await createRojoWorld()).rules });
+  const w = await harbor({ deps: { leases } });
+  await w.call('rojo_project', { action: 'start', project: 'Sim' });
+  await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  const map = w.feature.api.map();
+  const byName = Object.fromEntries(map.map((e) => [e.name, e]));
+  assert.deepEqual({ host: byName['Hollow Game'].host, port: byName['Hollow Game'].port, link: byName['Hollow Game'].link, holder: byName['Hollow Game'].holder.studioId, also: byName['Hollow Game'].also },
+    { host: 'win', port: w.port, link: 'thisPC', holder: 'win:copy', also: [] });
+  assert.equal(byName['Hollow Game'].syncing.name, 'Hollow Game copy');
+  assert.deepEqual({ state: byName.Sim.state, holder: byName.Sim.holder }, { state: 'running', holder: null });
+  assert.equal(leases.holderOf(w.id).studioId, 'win:copy', 'the shared leases (studios feature, api.js) see the same holder');
+});
+
+test('Studios on machines that may not sync are refused by rule; across machines only once links are built', async () => {
+  const w = await harbor();
+  const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /Studios on 'agent' may not sync Rojo projects\. Pick a Studio on 'win' from list_roblox_studios\. \(rule: Studios on this machine may sync Rojo projects\)/);
+  const d = await w.call('rojo_connect', { target_studio_id: 'agent:mac', action: 'disconnect' });
+  assert.match(d.text, /Studios on 'agent' may not sync/);
+  assert.equal(w.studios.scripts.length, 0);
+  assert.match((await w.call('rojo_connect', { target_studio_id: 'nonsense', project: 'Hollow Game' })).text, /target_studio_id/);
+
+  const linked = await harbor({ values: { global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.maySync': 'yes' } } } });
+  const x = await linked.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(x.isError, true);
+  assert.match(x.text, /is hosted on 'win', and reaching a Studio on 'agent' needs a link between machines \(sshTunnel\), which this gateway version cannot make yet\. .*\(fixed in code: rojo\.ROJO_LINKS_CROSS_MACHINE_BUILT\)$/);
+  const noLink = await harbor({ values: { machines: { agent: { 'rojo.maySync': 'yes' } } } });
+  assert.match((await noLink.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).text, /rule: Ways a project may reach another machine/);
+});
+
+test('a Studio without the plugin, or with an old one, says how to fix it and holds nothing', async () => {
+  const w = await harbor();
+  w.studios.add('win:bare', { name: 'Bare', plugin: 'missing' }).add('win:old', { name: 'Old', plugin: 'old' });
+  const bare = await w.call('rojo_connect', { target_studio_id: 'win:bare', project: 'Hollow Game' });
+  assert.equal(bare.isError, true);
+  assert.match(bare.value.error, /^win:bare: The Rojo Multiplex plugin is not running in this Studio\. Install it from the gateway's Projects page/);
+  const old = await w.call('rojo_connect', { target_studio_id: 'win:old', project: 'Hollow Game' });
+  assert.match(old.value.error, /^win:old: This Studio has an old Rojo Multiplex plugin that cannot accept the sync by itself/);
+  assert.equal(w.feature.leases.holderOf(w.id), null, 'a failed connect frees the lease');
+  w.studios.windows.get('win:copy').fail = 'Studio is busy';
+  const failed = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  assert.match(failed.value.error, /^execute_luau on 'win:copy' failed: Studio is busy/);
+  assert.match((await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'nope' })).value.error, /No Rojo project matches 'nope'/);
+  assert.match((await w.call('rojo_connect', { target_studio_id: 'win:copy', action: 'jump' })).value.error, /Use connect, disconnect or status/);
+});
+
+test('disconnect frees the window\'s project; a closed window frees it after the grace period, as a Decision', async () => {
+  const w = await harbor();
+  await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  const d = await w.call('rojo_connect', { target_studio_id: 'win:copy', action: 'disconnect' });
+  assert.equal(d.isError, false);
+  assert.deepEqual(d.value.released, [w.id]);
+  assert.equal(d.value.disconnected, true);
+  assert.equal(w.feature.leases.holderOf(w.id), null);
+
+  await w.call('rojo_connect', { target_studio_id: 'win:opened', project: 'Hollow Game' });
+  w.feature.onStudioGone('win:opened');
+  w.clock.advance(ROJO_CONNECT_RELEASE_AFTER_GONE_MS);
+  w.feature.onStudioGone('win:opened');
+  assert.equal(w.feature.leases.holderOf(w.id), null);
+  const freed = w.decisions().find((x) => x.constant === 'rojo.ROJO_CONNECT_RELEASE_AFTER_GONE_MS');
+  assert.equal(freed.studio, 'win:opened');
+});
+
+test('observe mode lists projects but runs no rojo_project or rojo_connect; descriptions state the rules', async () => {
+  const w = await harbor({ mode: 'observe' });
+  assert.equal((await w.call('rojo_projects')).isError, false);
+  const r = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  assert.match(r.text, /GATEWAY_MODE/);
+  assert.match((await w.call('rojo_project', { action: 'start', project: 'Sim' })).text, /GATEWAY_MODE/);
+  const tools = Object.fromEntries(w.router.tools().map((t) => [t.name, t]));
+  assert.match(tools.rojo_connect.description, /^Live-sync a Rojo project into an open Studio on machine 'win' \(remote machines have no Rojo\)\. Starts the server if needed and accepts the initial sync itself/);
+  assert.match(tools.rojo_connect.description, /takeover: true moves it here from a window the gateway opened, never from the user's own Studio\./);
+  assert.match(tools.rojo_connect.description, /Not the user's Studio \(autoPick: false\) unless they asked\.$/);
+  assert.equal(tools.rojo_connect.inputSchema.properties.takeover.type, 'boolean');
+  assert.match(tools.rojo_connect.inputSchema.properties.target_studio_id.description, /'win:<id>'/);
+  assert.match(tools.rojo_project.description, /ask the user before stopping one you did not start\.$/);
+  assert.match(tools.rojo_projects.description, /on machine 'win' \(remote machines have no Rojo\)/);
+  assert.deepEqual(tools.rojo_projects.inputSchema.required, [], 'rojo_projects only reads: intent optional');
+});
