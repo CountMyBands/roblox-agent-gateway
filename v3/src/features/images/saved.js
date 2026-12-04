@@ -14,7 +14,7 @@ import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { fill } from '../../core/text.js';
-import { expandHome, isInside } from '../transfer/insert.js';
+import { isInside } from '../transfer/insert.js';
 import { AGENT_TEXT_NOTES_IMAGE_SAVED } from '../../constants/agentText.js';
 import { DATA_IMAGES_PRUNE_EVERY_MS } from '../../constants/data.js';
 import {
@@ -75,12 +75,12 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
   /**
    * Adds a "saved at" line for the images in a tool result that the tool has
    * not already saved itself (one whose structured result names a path).
-   * Call it on every tool result (images.saveAll can turn it off).
+   * Call it on every tool result (IMAGES_SAVE_ALL: always).
    * @param {string} tool @param {ToolResult} result @param {Record<string, *>} [args] @returns {ToolResult}
    */
   function save(tool, result, args = {}) {
     const content = result?.content;
-    if (!Array.isArray(content) || !rules.get('images.saveAll')) return result;
+    if (!Array.isArray(content)) return result;
     const ownPath = result.structuredContent?.path;
     if (ownPath) {
       if (typeof ownPath === 'string' && content.some((item) => item?.type === 'image')) remember(tool, args, ownPath);
@@ -121,19 +121,6 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     return null;
   }
 
-  /** The real path of a destination, through links on its nearest existing folder. @param {string} file */
-  function realDestination(file) {
-    let dirPart = path.dirname(file);
-    const rest = [path.basename(file)];
-    for (;;) {
-      try { return path.join(fs.realpathSync.native(dirPart), ...rest); } catch { /* not there yet */ }
-      const up = path.dirname(dirPart);
-      if (up === dirPart) return file;
-      rest.unshift(path.basename(dirPart));
-      dirPart = up;
-    }
-  }
-
   /** @param {import('../../rules/decision.js').DecisionInit} init @returns {never} */
   const refuse = (init) => { throw new RuleRefusal(activity.decide(init)); };
 
@@ -172,18 +159,7 @@ export function createSavedImages({ rules, activity, dataDir, now = Date.now }) 
     if (format && format !== wanted) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_EXTENSIONS', action: 'refuse', summary: `Refused save_image: ${destination} does not match the image's format`, agentText: `the image is a ${format === 'png' ? 'PNG' : 'JPEG'}; name the destination ${format === 'png' ? '.png' : '.jpg'}.`, detail: { destination, format } });
     }
-    const folders = /** @type {string[]|null} */ (rules.get('images.saveImage.allowedFolders'));
-    if (folders) {
-      const real = realDestination(destination);
-      const allowed = folders.map((f) => expandHome(f)).some((folder) => {
-        let base;
-        try { base = fs.realpathSync.native(folder); } catch { return false; }
-        return isInside(base, real);
-      });
-      if (!allowed) {
-        refuse({ rule: 'images.saveImage.allowedFolders', action: 'refuse', summary: `Refused save_image: ${destination} is outside the allowed folders`, agentText: `save_image may write only under: ${folders.join(', ') || '(no folder)'}; '${destination}' is not inside one.`, detail: { destination } });
-      }
-    }
+    // Any absolute path on the hub (IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS: null).
     if (destination === source) return json({ ok: true, path: destination, source, bytes: stat.size });
     if (IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG && fs.existsSync(destination) && args.overwrite !== true) {
       refuse({ constant: 'capture.IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG', action: 'refuse', summary: `Refused save_image: ${destination} already exists`, detail: { destination } });

@@ -108,27 +108,28 @@ test('a tool the target machine does not offer is refused', async () => {
   assert.match(textOf(r), /not provided by machine 'main-pc'/);
 });
 
-test('observe mode refuses a mutating tool naming gateway.mode, and sends nothing; full mode forwards it', async (t) => {
-  assert.equal(g.gw.rules.get('gateway.mode'), 'observe', 'v3 starts in observe mode');
+test('observe mode refuses a mutating tool naming GATEWAY_MODE, and sends nothing; full mode forwards it', async (t) => {
+  assert.equal(g.gw.router.mode, 'observe', 'v3 starts in observe mode (GATEWAY_MODE) until the cut-over');
   const before = JSON.parse(textOf(await g.gw.backends.get('main-pc').call('mock_call_counts', {}, 5000)));
   for (const [tool, args] of [['execute_luau', { code: 'return 1', datamodel_type: 'Edit' }], ['start_stop_play', { is_start: true }]]) {
     const r = await g.call(tool, { target_studio_id: 'main-pc:alpha', intent: 'try', ...args });
     assert.equal(r.isError, true);
-    assert.match(textOf(r), new RegExp(`observe mode.*'${tool}'.*\\(rule: What the gateway may do\\)`, 's'));
+    assert.match(textOf(r), new RegExp(`observe mode.*'${tool}'.*\\(fixed in code: tools\\.GATEWAY_MODE\\)`, 's'));
   }
   const afterCounts = JSON.parse(textOf(await g.gw.backends.get('main-pc').call('mock_call_counts', {}, 5000)));
   assert.equal(afterCounts.execute_luau, before.execute_luau, 'nothing reached the machine');
   assert.equal(afterCounts.start_stop_play, before.start_stop_play);
-  const refused = await decisions('gateway.mode');
+  const refused = await decisions('tools.GATEWAY_MODE');
   assert.deepEqual(refused.slice(-2).map((d) => [d.action, d.detail.tool, d.machine, d.value]), [['refuse', 'execute_luau', 'main-pc', 'observe'], ['refuse', 'start_stop_play', 'main-pc', 'observe']]);
 
-  await withRules(t, [{ rule: 'gateway.mode', value: 'full' }]);
+  g.gw.router.mode = 'full';
+  t.after(() => { g.gw.router.mode = 'observe'; });
   const ok = await g.call('execute_luau', { target_studio_id: 'test-mac:gamma', code: 'return 2', datamodel_type: 'Edit', intent: 'try' });
   assert.equal(ok.isError, false, textOf(ok));
   assert.deepEqual(JSON.parse(textOf(ok)), { machine: 'test-mac', studio: 'gamma', ran: 'return 2' });
 });
 
-test('instructions are assembled from agentText rules with machine names filled in', async (t) => {
+test('instructions are assembled from the fixed sentences with machine names filled in', async (t) => {
   const text = g.client.getInstructions();
   assert.match(text, /^Roblox Agent Gateway \(RAG\) bridges .* Machines: 'main-pc' = main-pc label \[connected, hub\], 'test-mac' = test-mac label \[connected\]\./);
   assert.match(text, /The hub, 'main-pc', is the user's own PC/);
@@ -140,7 +141,6 @@ test('instructions are assembled from agentText rules with machine names filled 
   await withRules(t, [
     { rule: 'playtests.allowed', scope: 'machine', target: 'test-mac', value: true },
     { rule: 'playtests.allowed', scope: 'machine', target: 'spare', value: true },
-    { rule: 'agentText.instructions.playtestInCopy', value: 'Playtest only in a copy of your own.' },
   ]);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
@@ -149,7 +149,7 @@ test('instructions are assembled from agentText rules with machine names filled 
   const changed = fresh.getInstructions();
   await fresh.close();
   assert.match(changed, /- Playtests go to 'test-mac', never 'main-pc' or any other machine: leave out machine/, 'turned-off machines are left out');
-  assert.match(changed, /- Playtest only in a copy of your own\.\n/);
+  assert.match(changed, /- Playtest in your own test copy \(open_test_copy\), not in the user's Studio/);
   assert.match(changed, /- Copy it where you need it with save_image/, 'fixed sentences keep their place in the order');
 
   // Several machines, the hub among them: every one is listed and the hub is not refused.

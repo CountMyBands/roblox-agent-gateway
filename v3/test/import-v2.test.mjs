@@ -16,14 +16,16 @@ const MULTI = path.join(here, 'fixtures', 'v2-multi');
 const CLI = path.join(here, '..', 'scripts', 'import-v2.mjs');
 
 const run = (dir) => importV2(dir, createRegistry());
-const line = (r, rule, target) => r.report.find((x) => x.rule === rule && (target ? x.target === target : x.scope === 'global'));
+/** The report line for a rule id, or a constant ('area.NAME'). */
+const line = (r, rule, target) => r.report.find((x) => (x.rule === rule || x.constant === rule) && (target ? x.target === target : x.scope === 'global'));
 const tmpFolder = (config, extra = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v2-import-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
   for (const [f, v] of Object.entries(extra)) fs.writeFileSync(path.join(dir, f), JSON.stringify(v));
   return dir;
 };
-const BASE = { port: 4747, backends: [{ name: 'win', command: 'StudioMCP.exe', args: [], enabled: true }], disabledTools: [], assets: { shadowedBackendTools: ['upload_image'] } };
+// v2 as it runs: upload_image shadowed and still off (TOOLS_SHADOWED).
+const BASE = { port: 4747, backends: [{ name: 'win', command: 'StudioMCP.exe', args: [], enabled: true }], disabledTools: ['upload_image'], assets: { shadowedBackendTools: ['upload_image'] } };
 
 /** Every "FAKE-..." placeholder secret written in the fixture folder. */
 function fakeSecrets(dir) {
@@ -65,7 +67,7 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
   // The specially handled keys (hub, playtestMachine, backends, disabledTools...) too:
   // every report line names its v2 key, and no key lands on two rules, except
   // the values whose v2 default follows another setting (carried with it).
-  const derived = { port: 'transfer.relay.port', 'health.probeTimeoutMs': 'health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'rojo.pollMs': 'rojo.ROJO_IDLE_POLL_MS' };
+  const derived = { port: 'transfer.TRANSFER_RELAY_PORT', 'health.probeTimeoutMs': 'health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'rojo.pollMs': 'rojo.ROJO_IDLE_POLL_MS' };
   for (const dir of [EXAMPLE, MULTI]) {
     /** @type {Map<string, Set<string>>} */
     const rulesByKey = new Map();
@@ -90,7 +92,7 @@ test("v2's playtest machine becomes Allow playtests on that machine, and none al
   assert.equal(line(unset, 'playtests.allowed', 'mac'), undefined);
   const registry = createRegistry();
   assert.equal(registry.get('playtests.allowed', { machine: 'win' }), false);
-  assert.equal(registry.get('playtests.hubWhenNoneAllowed'), true);
+  assert.equal(registry.rules.has('playtests.hubWhenNoneAllowed'), false, 'the hub plays when none is allowed: fixed in code');
   // a remote machine: allowed there only
   assert.deepEqual(allowed(run(tmpFolder({ ...BASE, backends: machines, playtestMachine: 'mac' }))), ['mac']);
   // the hub: same as unset (v2 plays on the hub and refuses no named machine)
@@ -113,7 +115,7 @@ test('the committed example config imports cleanly', () => {
   });
   assert.match(line(r, 'playtests.allowed', 'mac').note, /turned off/);
   // assets: {} has no shadowed list yet, so v2 turns upload_image off on its next start: the default
-  assert.equal(line(r, 'tools.shadowed').changed, false);
+  assert.equal(line(r, 'tools.TOOLS_SHADOWED').changed, false);
   assert.deepEqual(r.unmapped, []);
   assert.deepEqual(r.secrets, []);
   new Registry(createRegistry().list()).useValues(r.values);
@@ -125,7 +127,6 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   const g = r.values.global;
   assert.equal(g['machines.hub'], 'win');
   assert.equal(g['playtests.allowed'], undefined, 'allowed per machine, not everywhere');
-  assert.equal(g['playtests.hubWhenNoneAllowed'], undefined);
   assert.deepEqual(g['tools.disabled'], ['upload_models', 'upload_videos']);
   assert.equal(g['playtests.agentPlay'], undefined, 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
@@ -136,7 +137,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(g['studio.launch.gapMs'], 20000);
   assert.equal(r.unmapped.find((u) => u.key === 'doorway.holdSeconds').reason, 'fixed in code (constants/network.js NETWORK_DOORWAY_HOLD_MS)', 'a value fixed in code is never carried');
   assert.equal(g['devices.allowLan'], false);
-  assert.equal(g['tools.shadowed'], undefined, 'upload_image is off on every machine: still shadowed');
+  assert.equal(line(r, 'tools.TOOLS_SHADOWED').value[0], 'upload_image', 'upload_image is off on every machine: still shadowed, as fixed in code');
 
   const m = r.values.machines;
   assert.equal(m.win['playtests.autoPick'], false);
@@ -149,12 +150,13 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(m.agent['devices.canApprove'], undefined, 'saved as false: the default');
   assert.equal(m.spare['machines.enabled'], false);
   assert.equal(m.spare['machines.allowOpenPlace'], false);
-  assert.equal(m.spare['machines.remote'], 'remote');
   assert.equal(m.spare['machines.os'], 'windows');
-  assert.equal(m.spare['transfer.forward.enabled'], false);
+  // remote: true on a local command and relayForward: false have no setting in v3 (fixed in code)
+  assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].remote').reason, 'fixed in code (constants/machines.js MACHINES_REMOTE)');
+  assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].relayForward').reason, 'fixed in code (constants/transfer.js TRANSFER_FORWARD_ENABLED)');
   for (const machine of ['win', 'agent', 'igloo', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: only Play and shadowed tools were off per machine`);
 
-  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), ['assets.migratedFrom', 'backends[spare].colour', 'doorway.holdSeconds', 'jev', 'mystery']);
+  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), ['assets.migratedFrom', 'backends[spare].colour', 'backends[spare].relayForward', 'backends[spare].remote', 'doorway.holdSeconds', 'jev', 'mystery']);
   assert.equal(r.unmapped.find((u) => u.key === 'mystery').value.apiToken, '(secret, not shown)');
   assert.equal(r.secrets.length, 8);
   assert.ok(r.secrets.every((s) => s.to === 'osKeychain'));
@@ -188,19 +190,19 @@ test('the import reads only: the folder is unchanged afterwards', () => {
 test('values whose v2 default follows another setting are carried with it', () => {
   const r = run(tmpFolder({ ...BASE, port: 5000, health: { probeTimeoutMs: 10000 }, rojo: { pollMs: 3000 } }));
   assert.equal(r.values.global['network.port'], 5000);
-  assert.equal(r.values.global['transfer.relay.port'], 5003);
   // ...unless the follower is fixed in code: then it keeps its constant and the import says so.
+  assert.deepEqual(r.unmapped.filter((u) => u.key === 'port').map((u) => [u.value, u.reason]), [[5003, 'fixed in code (constants/transfer.js TRANSFER_RELAY_PORT)']]);
   assert.deepEqual(r.unmapped.filter((u) => u.key === 'rojo.pollMs').map((u) => [u.value, u.reason]), [
     [3000, 'fixed in code (constants/rojo.js ROJO_POLL_MS)'],
     [15000, 'fixed in code (constants/rojo.js ROJO_IDLE_POLL_MS)'],
   ]);
   assert.equal(r.unmapped.find((u) => u.key === 'health.probeTimeoutMs').reason, 'fixed in code (constants/health.js HEALTH_PLACES_FIRST_LIST_WAIT_MS)');
-  assert.deepEqual(Object.keys(r.values.global).sort(), ['health.probeTimeoutMs', 'network.port', 'tools.shadowed', 'transfer.relay.port'], 'nothing carried for the constants');
+  assert.deepEqual(Object.keys(r.values.global).sort(), ['health.probeTimeoutMs', 'network.port'], 'nothing carried for the constants');
 });
 
-test('a shadowed tool turned back on in v2 stays on', () => {
+test('a shadowed tool turned back on in v2 is reported: v3 always shadows it (fixed in code)', () => {
   const r = run(tmpFolder({ ...BASE, disabledTools: ['win:upload_image', 'upload_models'], backends: [...BASE.backends, { name: 'mac', command: 'ssh', args: [] }] }));
-  assert.deepEqual(r.values.global['tools.shadowed'], []);
+  assert.equal(r.unmapped.find((u) => u.key === 'assets.shadowedBackendTools + disabledTools').reason, 'fixed in code (constants/tools.js TOOLS_SHADOWED)');
   assert.deepEqual(r.values.machines.win['tools.disabled'], ['upload_image', 'upload_models'], 'a machine list includes the global one');
 });
 
@@ -225,23 +227,18 @@ test('a value fixed in code: a v2 value equal to the constant is reported, any o
   assert.deepEqual(Object.keys(r.values.global).filter((k) => k.startsWith('studio.')), [], 'nothing carried for the constants');
 });
 
-test('devices.tailscale and transfer.tailscale merge into one tailnet switch', () => {
+test('devices.tailscale and transfer.tailscale: v3 always publishes on the tailnet, so any off goes to unmapped', () => {
   const publish = (devices, transfer) => {
     const r = run(tmpFolder({ ...BASE, ...(devices === undefined ? {} : { devices: { tailscale: devices } }), ...(transfer === undefined ? {} : { transfer: { tailscale: transfer } }) }));
-    return { value: r.values.global['devices.tailscale.publish'], line: line(r, 'devices.tailscale.publish'), unmapped: r.unmapped.map((u) => u.key) };
+    return { line: line(r, 'devices.DEVICES_TAILSCALE_PUBLISH'), unmapped: r.unmapped.filter((u) => /tailscale/.test(u.key)).map((u) => [u.key, u.reason]) };
   };
-  assert.equal(publish().line, undefined, 'unset: the default');
+  assert.deepEqual(publish(), { line: undefined, unmapped: [] }, 'unset: the constant');
   assert.deepEqual(publish(true, true).unmapped, []);
   assert.equal(publish(true, true).line.changed, false);
-  // transfer.tailscale: false stopped both in v2
-  const off = publish(undefined, false);
-  assert.deepEqual([off.value, off.unmapped], [false, []]);
-  assert.match(off.line.note, /also stopped publishing the device port/);
-  assert.equal(publish(false, false).value, false);
-  // relay on, device port off: v3 can't hold that, so neither is published and the import says so
-  const split = publish(false, undefined);
-  assert.deepEqual([split.value, split.unmapped], [false, ['transfer.tailscale']]);
-  assert.equal(split.line.from, 'devices.tailscale');
+  const fixed = 'fixed in code (constants/devices.js DEVICES_TAILSCALE_PUBLISH)';
+  assert.deepEqual(publish(undefined, false).unmapped, [['transfer.tailscale', fixed]]);
+  assert.deepEqual(publish(false, false).unmapped, [['devices.tailscale + transfer.tailscale', fixed]]);
+  assert.deepEqual(publish(false, undefined).unmapped, [['devices.tailscale', fixed]]);
 });
 
 test('approveUnreviewable merges into approveWithoutImages; only the combination v3 cannot hold is unmapped', () => {

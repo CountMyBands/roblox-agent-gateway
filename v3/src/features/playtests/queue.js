@@ -6,8 +6,8 @@
 // front AND the Studio is settled in Edit mode; it is then that agent's turn,
 // and the turn lasts until the Studio is back in Edit mode.
 //
-// The queue only coordinates agents that use it (playtests.queue.enforced is
-// off by default): it watches the Studio instead - Play coming up is the turn
+// The queue only coordinates agents that use it (PLAYTESTS_QUEUE_ENFORCED is
+// false): it watches the Studio instead - Play coming up is the turn
 // in use, Edit coming back is its end, however either happened. Nothing here
 // trusts an agent to come back: a waiting ticket that stops polling is
 // dropped (PLAYTESTS_QUEUE_WAITING_TTL_MS), and a turn that is never started

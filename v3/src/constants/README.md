@@ -2,7 +2,7 @@
 
 Values the gateway needs that nobody changes: internal constants (poll intervals, backoffs, caches, size caps), platform facts (paths, log patterns, Roblox limits, ports of other programs) and the fixed wording of what agents are told. They live here, in code and docs only. The app does not show them, because the user decided (2026-12-04): "If you can't change the settings, we shouldn't show them." Everything a person can change is a rule in `../rules/catalog/`.
 
-Until 2026-12-04 each of these was a catalog rule marked `fixed: true`. Rules can no longer be fixed: `defineRule` refuses the field.
+Until 2026-12-04 most of these were catalog rules marked `fixed: true`. Rules can no longer be fixed: `defineRule` refuses the field. The same day 83 more settings became constants, because everyone would set them the same way (the user: "If everyone would have it on, or everyone would have it off, it isn't a setting"); their comments say `Same for everyone:` and `Was the rule <id>`. A lock on a setting (`lockedBy`, e.g. the hub behind Change hub…) is a constant too: `MACHINES_HUB_LOCKED`.
 
 ## Conventions
 
@@ -11,7 +11,7 @@ Until 2026-12-04 each of these was a catalog rule marked `fixed: true`. Rules ca
 - **The name is the old rule id in UPPER_SNAKE**: `studio.launch.pollMs` became `STUDIO_LAUNCH_POLL_MS`, `gateway.readOnlyTools` became `GATEWAY_READ_ONLY_TOOLS`. Units stay in the name (`_MS`, `_MB`, `_SECONDS`). A search for the old id finds the constant's comment ("Was the fixed rule …").
 - **Every export has a `/** */` comment right above it** saying what it is (the first line, with its unit), why it has this value (`Why:`), and where it lived in v2 (`v2:` file:line or config key). Where it came from goes in `Learned from:` (date, commit). The comment also says whether it is a safety rail, a platform fact, Setup-specific, only told to agents, and which tools it applies to. `npm run check:rules` fails on an export without one.
 - **Lists and objects are frozen** (`Object.freeze`), so no code can change a constant at runtime.
-- **Agent-facing text** is a constant too. A value that agents are told about when it acts has a companion `NAME_TEXT` with the sentence (`{placeholders}` are filled in at runtime), e.g. `HEALTH_NEVER_RETRY_TIMED_OUT_CALLS` and `HEALTH_NEVER_RETRY_TIMED_OUT_CALLS_TEXT`. The fixed MCP instruction sentences are also collected by name in `AGENT_TEXT_INSTRUCTION_SENTENCES`, for the editable `agentText.instructions.order` rule.
+- **Agent-facing text** is a constant too. A value that agents are told about when it acts has a companion `NAME_TEXT` with the sentence (`{placeholders}` are filled in at runtime), e.g. `HEALTH_NEVER_RETRY_TIMED_OUT_CALLS` and `HEALTH_NEVER_RETRY_TIMED_OUT_CALLS_TEXT`. The MCP instruction sentences are also collected by name in `AGENT_TEXT_INSTRUCTION_SENTENCES`, sent in the order `AGENT_TEXT_INSTRUCTIONS_ORDER` gives.
 - **Numbers are allowed here and in `../rules/` only.** Anywhere else, `npm run check:rules` fails on a behaviour number: import the constant (or read the rule) instead.
 
 ## Naming a constant as a reason

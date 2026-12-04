@@ -36,11 +36,12 @@ export async function waitFor(check, ms = 15000, what = 'condition') {
 
 /**
  * Starts a gateway on a free port with the given machines and rule values
- * ({rule, value, scope?, target?}), waits for the enabled ones to connect,
+ * ({rule, value, scope?, target?}) and mode (GATEWAY_MODE unless given),
+ * waits for the enabled ones to connect,
  * and opens an MCP client to it.
  */
-export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir() } = {}) {
-  const gw = await createGateway({ machines, dataDir, port: 0 });
+export async function startGateway(machines, { values = [], waitConnected = true, dataDir = tmpDir(), mode } = {}) {
+  const gw = await createGateway({ machines, dataDir, port: 0, ...(mode ? { mode } : {}) });
   for (const v of values) gw.store.set({ by: 'test', ...v });
   if (waitConnected) {
     const expected = machines.filter((m) => m.enabled !== false && !String(m.transport.command).includes('missing'));

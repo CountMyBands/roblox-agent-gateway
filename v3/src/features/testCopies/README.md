@@ -1,6 +1,6 @@
 # Test copies
 
-`open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`testCopies.saveHubStudiosFirst`), downloads the place with the active account (`testCopies.download.account`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
+`open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`TEST_COPIES_SAVE_HUB_STUDIOS_FIRST`), downloads the place with the active account (`TEST_COPIES_DOWNLOAD_ACCOUNT`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
 
 Every copy records its **purpose**: the agent's `purpose` argument, else the call's `intent` (`src/core/testCopy.js` `purposeFrom`). The router strips `intent` before a tool runs, so the integrator must pass the raw call to the handler: `handler(args, { intent, rawArgs })`.
 
@@ -28,7 +28,7 @@ testCopies.copies.testCopyOf('agent:1a2b'); // {machine, file, pid, purpose} for
 | `lastUsedAt` | ISO time of the last tool call on it (the idle clock) |
 | `state` | `built` (made with `open: false`), `starting` (launched, not listed yet), `open` (listed and connected) |
 
-Copies whose window closed, or never connected, drop out of the list. The list persists in `<data>/test-copies.json`, so purposes survive a restart. There is no push event of its own: every copy made or closed writes an Activity entry (`type: 'test-copy'`, or a Decision naming `testCopies.idleCloseMinutes` or a `testCopies.*` constant), which the dashboard's event stream can use as its cue to read the list again.
+Copies whose window closed, or never connected, drop out of the list. The list persists in `<data>/test-copies.json`, so purposes survive a restart. There is no push event of its own: every copy made or closed writes an Activity entry (`type: 'test-copy'`, or a Decision naming `TEST_COPIES_IDLE_CLOSE_MINUTES` or a `testCopies.*` constant), which the dashboard's event stream can use as its cue to read the list again.
 
 ## Wiring
 

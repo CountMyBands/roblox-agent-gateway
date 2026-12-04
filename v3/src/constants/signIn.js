@@ -217,3 +217,40 @@ export const SIGN_IN_LOGS_TO_SCAN = 8;
  * Was the fixed rule signIn.logFolders.
  */
 export const SIGN_IN_LOG_FOLDERS = Object.freeze(['%LOCALAPPDATA%\\Roblox\\logs', '~/Library/Logs/Roblox']);
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Watch Studio sign-in.
+ *
+ * Why: A signed-out Studio opens every window on its login dialog, where no agent can reach it; the watch notices and raises an alert.
+ * Same for everyone: a signed-out machine strands every launch on the login dialog; everyone wants to know.
+ * v2: server.js:2938-2939 (on unless signIn.enabled: false; off in test gateways)
+ * Learned from: 63ff388
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_place, open_test_copy, run_playtest, gateway_status, dashboard
+ * Was the rule signIn.enabled (a setting until 2026-12-04).
+ */
+export const SIGN_IN_ENABLED = true;
+
+/**
+ * Refuse launches while signed out.
+ *
+ * Why: Launching into a signed-out machine only piles up windows stuck on the login dialog, so nothing is launched or built until the user signs in.
+ * Same for everyone: launching into a signed-out machine only piles up windows stuck on the login dialog.
+ * v2: lib/place-launcher.js:355-359; lib/test-copies.js:268-273 (checked before a copy is built)
+ * Learned from: 63ff388
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_place, open_test_copy, run_playtest
+ * Agents are told: SIGN_IN_REFUSE_LAUNCHES_TEXT.
+ * Was the rule signIn.refuseLaunches (a setting until 2026-12-04).
+ */
+export const SIGN_IN_REFUSE_LAUNCHES = true;
+
+/**
+ * What agents are told when SIGN_IN_REFUSE_LAUNCHES acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule signIn.refuseLaunches.
+ */
+export const SIGN_IN_REFUSE_LAUNCHES_TEXT = '{signedOut}. Nothing was launched: Studio there would open on its login dialog and never connect. Tell the user to open Roblox Studio on {label} and sign in, then try again.';

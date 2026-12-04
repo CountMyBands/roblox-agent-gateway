@@ -963,22 +963,6 @@ export const UPLOADS_TEXT_NOTHING_SENT = 'Nothing was sent to Roblox.';
 export const UPLOADS_TEXT_DECLINED_REASONS = "items[].error says why each one was declined - the screening's reasons ('{screened}' = it declined them, '{declined}' = the user did).";
 
 /**
- * What agents do with declined items when uploads.onDecline.agentAction is askUser.
- *
- * Why: The setting's other choice to the default (fix it yourself).
- * v2: none (v2 only had the self-fix wording, lib/assets/service.js:1253)
- */
-export const UPLOADS_TEXT_ON_DECLINE_ASK_USER = 'Ask the user how to proceed before uploading any of these again. Never resend an item unchanged.';
-
-/**
- * What agents do with declined items when uploads.onDecline.agentAction is stop.
- *
- * Why: The setting's strictest choice.
- * v2: none (v2 only had the self-fix wording, lib/assets/service.js:1253)
- */
-export const UPLOADS_TEXT_ON_DECLINE_STOP = 'Do not upload these items again.';
-
-/**
  * Answer for a request withdrawn with cancel_asset_request.
  *
  * Why: Anyone waiting on it learns it is gone and that nothing was sent.
@@ -1060,3 +1044,129 @@ export const UPLOADS_APPROVE_NEEDS_CALLER_TEXT = 'Only the hub dashboard, or a d
  * v2: lib/request-guard.js:98
  */
 export const UPLOADS_DEVICE_CANNOT_APPROVE_TEXT = "'{device}' may not {action} uploads: turn on \"Can approve uploads\" for it on the hub.";
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Undecided requests expire after (h).
+ *
+ * Why: A request nobody decided must not upload days later, when it may no longer be wanted.
+ * Same for everyone: an undecided request must not upload days later; a day suits everyone.
+ * v2: lib/assets/service.js:38,1547,1267; lib/assets/requests.js:241-253 (assets.requestTtlHours)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Agents are told: UPLOADS_APPROVAL_TTL_HOURS_TEXT.
+ * Was the rule uploads.approval.ttlHours (a setting until 2026-12-04).
+ */
+export const UPLOADS_APPROVAL_TTL_HOURS = 24;
+
+/**
+ * What agents are told when UPLOADS_APPROVAL_TTL_HOURS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule uploads.approval.ttlHours.
+ */
+export const UPLOADS_APPROVAL_TTL_HOURS_TEXT = 'Request {id} expired undecided after {ttlHours}h.';
+
+/**
+ * Approval notification plays a sound.
+ *
+ * Why: A waiting upload holds up an agent, so the notification asks for attention.
+ * Same for everyone: Windows and macOS already let a person silence the app's notifications.
+ * v2: lib/assets/service.js:40; electron/main.cjs:331 (assets.notify.sound)
+ * Was the rule uploads.notify.sound (a setting until 2026-12-04).
+ */
+export const UPLOADS_NOTIFY_SOUND = true;
+
+/**
+ * Open the window for a new approval.
+ *
+ * Why: Interrupting is opt-in; by default the taskbar button flashes instead.
+ * Same for everyone: the window never jumps in front of a person's work; the taskbar flashes instead.
+ * v2: lib/assets/service.js:40; electron/main.cjs:338 (assets.notify.bringToFront)
+ * Was the rule uploads.notify.bringToFront (a setting until 2026-12-04).
+ */
+export const UPLOADS_NOTIFY_BRING_TO_FRONT = false;
+
+/**
+ * Decline images the screening calls a violation.
+ *
+ * Why: Protects the account: art that would breach the Community Standards never reaches Roblox.
+ * Same for everyone: art the screening calls a violation never reaches Roblox; turning that off risks the account.
+ * v2: lib/assets/service.js:33,1314-1339 (assets.autoDecide.denyViolations)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_images, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges
+ * Was the rule uploads.autoDecide.declineViolations (a setting until 2026-12-04).
+ */
+export const UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS = true;
+
+/**
+ * Leave out only the flagged images.
+ *
+ * Why: One bad image should not block the other 49; the whole request is declined only when nothing would be left.
+ * Same for everyone: one bad image never blocks the other 49.
+ * v2: lib/assets/service.js:1315-1338
+ * Was the rule uploads.autoDecide.splitViolations (a setting until 2026-12-04).
+ */
+export const UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS = true;
+
+/**
+ * What happens on a caution verdict.
+ *
+ * Why: Caution exists for judgement calls, so it always goes to a person.
+ * Same for everyone: a caution verdict is a judgement call, so a person always decides.
+ * v2: lib/assets/service.js:1293-1294 (hard-coded)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the rule uploads.autoDecide.caution (a setting until 2026-12-04).
+ */
+export const UPLOADS_AUTO_DECIDE_CAUTION = 'human';
+
+/**
+ * A file that was uploaded before.
+ *
+ * Why: The card warns "already uploaded as …" so an accidental second copy is noticed; it does not block.
+ * Same for everyone: a re-upload is worth a warning, never a block.
+ * v2: lib/assets/service.js:278-282; lib/assets/requests.js:279-300
+ * Was the rule uploads.ledger.duplicateContent (a setting until 2026-12-04).
+ */
+export const UPLOADS_LEDGER_DUPLICATE_CONTENT = 'warn';
+
+/**
+ * Fix dark edges on transparent PNGs.
+ *
+ * Why: Bleeding colour into transparent pixels stops dark fringes when Roblox scales UI art; the preview shows exactly what uploads.
+ * Same for everyone: dark fringes on scaled UI art are never wanted.
+ * v2: lib/assets/service.js:43,309-349 (assets.bleedImages)
+ * Applies to: upload_images, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges
+ * Was the rule uploads.images.bleedAlpha (a setting until 2026-12-04).
+ */
+export const UPLOADS_IMAGES_BLEED_ALPHA = true;
+
+/**
+ * Stamp the model name on every description.
+ *
+ * Why: Discloses that an automation made the asset; agents cannot forge, double or remove it.
+ * Same for everyone: the disclosure that automation made an asset is always on, and agents can't remove it.
+ * v2: lib/assets/attribution.js:24-28
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges
+ * Was the rule uploads.attribution.enabled (a setting until 2026-12-04).
+ */
+export const UPLOADS_ATTRIBUTION_ENABLED = true;
+
+/**
+ * What agents do with declined items.
+ *
+ * Why: Agents fix each declined or flagged item for its stated reason and upload it again themselves, never unchanged.
+ * Same for everyone: every re-upload waits for approval again, so agents fixing declined items themselves is always safe.
+ * v2: lib/assets/service.js:955-956,1226,1252
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges, asset_request_status
+ * Agents are told: UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT.
+ * Was the rule uploads.onDecline.agentAction (a setting until 2026-12-04).
+ */
+export const UPLOADS_ON_DECLINE_AGENT_ACTION = 'selfFix';
+
+/**
+ * What agents are told when UPLOADS_ON_DECLINE_AGENT_ACTION acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule uploads.onDecline.agentAction.
+ */
+export const UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT = 'Fix it yourself: edit each declined item to address its reason, then upload again in a new request without asking the user first. Never resend an item unchanged.';

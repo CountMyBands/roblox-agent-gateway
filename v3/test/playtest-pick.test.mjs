@@ -35,11 +35,11 @@ test('with no machine allowed, the hub plays and a named machine is not refused 
   assert.match(said(busy, full.refusal), /'win' already has 1 test copies open, its limit/);
 });
 
-test('with the hub fallback off and nothing allowed, every copy is refused naming the rule', () => {
-  const r = rules({ global: { 'playtests.hubWhenNoneAllowed': false } });
-  const p = pick(r);
-  assert.equal(p.refusal.rule, 'playtests.hubWhenNoneAllowed');
-  assert.match(said(r, p.refusal), /No machine allows playtests/);
+test('with nothing allowed and no hub, every copy is refused naming the constant', () => {
+  const r = rules();
+  const p = pick(r, { hub: null });
+  assert.equal(p.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
+  assert.match(said(r, p.refusal), /No machine allows playtests.*\(fixed in code: playtests\.PLAYTESTS_HUB_WHEN_NONE_ALLOWED\)/);
 });
 
 test("the user's import (agent allowed) sends every copy to agent and refuses the hub and other PCs", () => {
@@ -53,7 +53,7 @@ test("the user's import (agent allowed) sends every copy to agent and refuses th
   // agent down: no fallback to the hub, and v2's wording
   const down = pick(r, { machines: [up('win'), up('agent', { state: 'down' })] });
   assert.deepEqual(down.candidates, []);
-  assert.equal(down.refusal.rule, 'playtests.hubWhenAllowedDown');
+  assert.equal(down.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN');
   assert.match(said(r, down.refusal), /^'agent' allows playtests but is not connected right now\. .*Do not playtest on 'win' or any other machine\./);
   // allowed but turned off: none allowed, so the hub plays, as v2 does with a disabled playtest machine
   assert.deepEqual(pick(r, { machines: [up('win'), up('agent', { enabled: false, state: 'disabled' })] }).candidates, ['win']);
@@ -78,28 +78,24 @@ test('each machine passed over gets a Decision naming its rule; none left refuse
   const machines = [up('win'), up('agent', { signIn: 'signed_out' }), up('mac2', { copies: 1 })];
   const p = pick(r, { machines });
   assert.deepEqual(p.candidates, []);
-  assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule]), [['agent', 'signIn.refuseLaunches'], ['mac2', 'testCopies.maxPerMachine']]);
+  assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule ?? s.decision.constant]), [['agent', 'signIn.SIGN_IN_REFUSE_LAUNCHES'], ['mac2', 'testCopies.maxPerMachine']]);
   for (const s of p.skipped) assert.doesNotThrow(() => new Decision(r, s.decision));
   assert.equal(p.refusal.rule, 'playtests.allowed');
   assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on 'win' or any other machine. (rule: Agents may open test copies here)");
   assert.match(said(r, p.skipped[0].decision), /Studio on 'agent' is signed out\. Nothing was launched/);
 });
 
-test('the hub steps in for unavailable allowed machines only when playtests.hubWhenAllowedDown is on', () => {
+test('the hub never steps in for unavailable allowed machines (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN)', () => {
   const machines = [up('win'), up('agent', { state: 'down' }), up('mac2', { state: 'connecting' })];
-  const r = rules({ global: { 'playtests.hubWhenAllowedDown': true }, machines: allow('agent', 'mac2') });
+  const r = rules({ machines: allow('agent', 'mac2') });
   const p = pick(r, { machines });
-  assert.equal(p.mode, 'hubFallback');
-  assert.deepEqual(p.candidates, ['win']);
-  assert.equal(p.fallback.rule, 'playtests.hubWhenAllowedDown');
+  assert.equal(p.mode, 'allowed');
+  assert.deepEqual(p.candidates, []);
   assert.equal(p.skipped.length, 2);
+  assert.equal(p.refusal.rule, 'playtests.allowed');
+  assert.match(said(r, p.refusal), /Do not playtest on 'win' or any other machine/);
   // a named machine that is not allowed is still refused
   assert.equal(pick(r, { machines, asked: 'win' }).refusal.rule, 'playtests.allowed');
-  // a full hub can't step in either
-  const full = rules({ global: { 'playtests.hubWhenAllowedDown': true }, machines: { ...allow('agent'), win: { 'testCopies.maxPerMachine': 1 } } });
-  const q = pick(full, { machines: [up('win', { copies: 1 }), up('agent', { state: 'down' })] });
-  assert.deepEqual(q.candidates, []);
-  assert.equal(q.refusal.rule, 'playtests.hubWhenAllowedDown', "the allowed machine's own reason");
 });
 
 test('a named machine that does not exist or is off is refused naming machines.enabled', () => {

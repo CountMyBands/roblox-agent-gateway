@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Starts Agent Gateway v3 against a machines file and a data folder, for
 // manual development runs. It listens on the dev port (NETWORK_V3_DEV_PORT,
-// 5747, in src/constants/network.js) until the cut-over, and starts in observe mode (gateway.mode), so it
+// 5747, in src/constants/network.js) until the cut-over, and starts in observe mode (GATEWAY_MODE), so it
 // lists Studios and reads but never launches, closes, plays, edits or uploads.
 //
 //   node bin/dev.mjs --machines <machines.json> --data <data folder> [--port <n>]
@@ -34,7 +34,7 @@ const gateway = await createGateway({
   dataDir: data,
   ...(portArg ? { port: Number(portArg) } : {}),
 });
-console.log(`Agent Gateway v3 listening on ${gateway.url} (mode: ${gateway.rules.get('gateway.mode')})`);
+console.log(`Agent Gateway v3 listening on ${gateway.url} (mode: ${gateway.router.mode})`);
 console.log(`Machines: ${[...gateway.backends.keys()].join(', ') || 'none'}. Activity: ${gateway.url.replace(/\/mcp$/, '/api/activity')}`);
 
 const stop = async () => { await gateway.close(); process.exit(0); };

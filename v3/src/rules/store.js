@@ -9,6 +9,7 @@
 // (src/constants/) must add a migration below that removes its stored values.
 import fs from 'node:fs';
 import path from 'node:path';
+import { constant } from '../constants/index.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -26,18 +27,22 @@ export const SCHEMA_VERSION = 1;
  * @property {*} [from]         previous value (absent = was unset)
  * @property {*} [to]           new value (absent = reset to the layer below)
  * @property {string} by        'dashboard', 'import', 'cli', ...
- * @property {string} [unlocked] the lock rule the caller overrode with unlock: true (e.g. machines.hub.locked)
+ * @property {string} [unlocked] the lock the caller passed with unlock: true, as 'area.NAME' (e.g. machines.MACHINES_HUB_LOCKED)
  * @property {string} at
  */
 
-/** A change to a locked rule without unlock. Names the lock, so the caller can explain it. */
+/**
+ * A change to a locked rule without unlock. Names the lock (a constant, so it
+ * can't be turned off) and says what it guards (the lock's NAME_TEXT), so the
+ * caller can explain it.
+ */
 export class RuleLocked extends Error {
-  /** @param {import('./define.js').RuleDef} def @param {import('./define.js').RuleDef} lock */
+  /** @param {import('./define.js').RuleDef} def @param {{ref: string, text?: string}} lock */
   constructor(def, lock) {
-    super(`${def.title} (${def.id}) is locked by "${lock.title}" (${lock.id}). Change it with unlock: true after the user confirms, or turn ${lock.id} off first.`);
+    super(`${def.title} (${def.id}) is locked (fixed in code: ${lock.ref}). ${lock.text ? `${lock.text} ` : ''}Change it with unlock: true once the user confirms the warning.`);
     this.name = 'RuleLocked';
     this.rule = def.id;
-    this.lock = lock.id;
+    this.lock = lock.ref;
   }
 }
 
@@ -90,15 +95,16 @@ export class RuleStore {
   /**
    * Sets (or, with value undefined, clears) one value and records the change.
    * The registry validates it first, so a bad value never reaches disk.
-   * A rule with lockedBy changes only with unlock: true while its lock is on
-   * (the dashboard passes it after its warning dialog); the history records it.
+   * A rule with lockedBy changes only with unlock: true while its lock
+   * constant is true (the dashboard passes it after its warning dialog, e.g.
+   * Change hub…); the history records it.
    * @param {{rule: string, scope?: 'global'|'machine'|'place', target?: string, value?: *, by: string, unlock?: boolean}} c
    * @returns {Change}
    */
   set({ rule, scope = 'global', target, value, by, unlock = false }) {
     if (scope !== 'global' && !target) throw new Error(`a ${scope} value needs a ${scope} name`);
     const def = this.registry.def(rule);
-    const lock = def.lockedBy && this.registry.get(def.lockedBy) === true ? this.registry.def(def.lockedBy) : null;
+    const lock = def.lockedBy && constant(def.lockedBy).value === true ? constant(def.lockedBy) : null;
     if (lock && !unlock) throw new RuleLocked(def, lock);
     const next = structuredClone(this.data.values);
     const bucket = scope === 'global'
@@ -110,7 +116,7 @@ export class RuleStore {
     this.data = { ...this.data, values: next };
     this.#write(this.data);
     /** @type {Change} */
-    const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.id } : {}), at: new Date().toISOString() };
+    const change = { rule, scope, ...(target ? { target } : {}), ...(from !== undefined ? { from } : {}), ...(value !== undefined ? { to: value } : {}), by, ...(lock ? { unlocked: lock.ref } : {}), at: new Date().toISOString() };
     fs.appendFileSync(this.historyFile, JSON.stringify(change) + '\n', 'utf8');
     return change;
   }

@@ -102,31 +102,17 @@ test('copies made in the same second get distinct files; a fresh download is reu
   assert.match(c.next, /Open it with open_place/);
 });
 
-test('saving first follows testCopies.saveHubStudiosFirst (per place), and a failed save warns', async () => {
-  const off = await setup({ values: { ...AGENT_ALLOWED, places: { [PLACE]: { 'testCopies.saveHubStudiosFirst': false } } } });
-  off.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
-  const r = await off.open({ project: 'harbor', open: false });
-  assert.deepEqual(off.studios.saved, []);
-  assert.equal(r.saved, undefined);
+test('the hub Studio is always saved first (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), and a failed save warns', async () => {
   const s = await setup();
   s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE, saveStatus: 'Failed' });
   const w = await s.open({ project: 'harbor', open: false });
-  assert.match(w.warning, /could not be saved first.*rule: Save the hub's Studios before a copy/);
+  assert.match(w.warning, /could not be saved first.*fixed in code: testCopies\.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST/);
 });
 
-test('the download falls back to the cookie, refuses the cookie when accounts.cookie.allowed is off, and explains a failure', async () => {
+test('the download falls back to the cookie when the key is refused (ACCOUNTS_COOKIE_ALLOWED)', async () => {
   const s = await setup({ roblox: { keyWorks: false } });
   const r = await s.open({ project: 'harbor', open: false });
   assert.equal(r.snapshot.via, 'cookie');
-  const noCookie = await setup({ roblox: { keyWorks: false }, values: { ...AGENT_ALLOWED, global: { 'accounts.cookie.allowed': false } } });
-  const f = await noCookie.open({ project: 'harbor', open: false });
-  assert.equal(f.ok, false);
-  assert.equal(f.stage, 'build');
-  assert.match(f.error, /Could not download place 555 \(Open Cloud key: HTTP 403: Forbidden\)/);
-  assert.equal(noCookie.roblox.calls.some((c) => c.url.includes('assetdelivery.roblox.com')), false);
-  const none = await setup({ values: { ...AGENT_ALLOWED, global: { 'testCopies.download.account': 'none' } } });
-  const n = await none.open({ project: 'harbor', open: false });
-  assert.match(n.error, /neither an Open Cloud key nor a cookie.*Or pass place_file/);
 });
 
 test('a place file on the hub is copied without downloading; the place comes from the project or place_id', async () => {

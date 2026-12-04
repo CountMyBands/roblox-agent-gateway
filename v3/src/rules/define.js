@@ -26,7 +26,9 @@
  * @property {string} group         Rules page group id
  * @property {RuleType} type
  * @property {*} default            today's behaviour (decision 2026-12-04: defaults never change behaviour)
- * @property {Scope[]} scopes       where the value may be overridden; 'global' is always allowed
+ * @property {Scope[]} scopes       where the value may be set, as given ('global' when none are): ['machine'] for a
+ *                                  setting that only exists on each machine's page (a machine's name), ['global', 'machine'] for one
+ *                                  with a value everywhere that a machine may override (the launch gap)
  * @property {string} why           one line: why the rule exists
  * @property {boolean} [safetyRail] protects the account, machines or games
  * @property {{date?: string, ref?: string}} [learnedFrom] incident or commit it came from
@@ -37,7 +39,7 @@
  * @property {string[]} [appliesTo] tools or views it affects, for the inspector's "Applies to"
  * @property {string} [v2]          where it lived in v2 (file:line or config key), for the import and the audit
  * @property {boolean} [setupSpecific] the default is the user's own setup; must get a neutral default before strangers install
- * @property {string} [lockedBy]    id of a switch rule; while it is on, the store refuses changes to this rule unless the caller passes unlock (the dashboard's warning dialog does)
+ * @property {string} [lockedBy]    'area.NAME' of a true constant (src/constants/): the store refuses changes to this rule unless the caller passes unlock (the dashboard's warning dialog does, e.g. Change hub…)
  *
  * Only settings a person can change are rules. A value nobody tunes (an
  * internal constant, platform fact or protocol detail) is not a rule: it is a
@@ -48,6 +50,7 @@
  */
 
 const ID = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
+const CONSTANT_REF = /^[a-z][a-zA-Z0-9]*\.[A-Z][A-Z0-9_]*$/;
 const SCOPES = new Set(['global', 'machine', 'place']);
 const KINDS = new Set(['number', 'duration', 'switch', 'choice', 'machines', 'text', 'list']);
 
@@ -111,7 +114,7 @@ export function defineRule(def) {
   if (!def.type || !KINDS.has(def.type.kind)) throw new Error(`${where}: unknown type`);
   const scopes = def.scopes?.length ? def.scopes : ['global'];
   for (const s of scopes) if (!SCOPES.has(s)) throw new Error(`${where}: unknown scope ${s}`);
-  if (def.lockedBy !== undefined && (typeof def.lockedBy !== 'string' || !ID.test(def.lockedBy) || def.lockedBy === def.id)) throw new Error(`${where}: lockedBy must name another rule`);
+  if (def.lockedBy !== undefined && (typeof def.lockedBy !== 'string' || !CONSTANT_REF.test(def.lockedBy))) throw new Error(`${where}: lockedBy must name a constant as 'area.NAME' (a lock is fixed in code, not a setting)`);
   if ('fixed' in def) throw new Error(`${where}: a value nobody can change is not a rule; make it a documented constant in src/constants/<area>.js`);
   const bad = checkValue(def.type, def.default);
   if (bad) throw new Error(`${where}: default ${JSON.stringify(def.default)} ${bad}`);
@@ -121,6 +124,6 @@ export function defineRule(def) {
     enforcement: 'enforced',
     safetyRail: false,
     ...def,
-    scopes: Object.freeze(scopes.includes('global') ? [...scopes] : ['global', ...scopes]),
+    scopes: Object.freeze([...new Set(scopes)]),
   });
 }

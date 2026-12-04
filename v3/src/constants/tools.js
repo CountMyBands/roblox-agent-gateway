@@ -238,3 +238,60 @@ export const TOOLS_INTENT_OPTIONAL_FOR = Object.freeze([
   'rojo_projects',
   'list_devices',
 ]);
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Studio tools replaced by the gateway's.
+ *
+ * Why: Roblox's own upload_image uploads from a URL as the Studio's user with no approval, so it is turned off once in favour of upload_images; the user can turn it back on.
+ * Same for everyone: Roblox's upload_image skips the approval gate, so it is always replaced by upload_images.
+ * v2: server.js:167-170,791-794 (assets.shadowedBackendTools)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_image, upload_images
+ * Was the rule tools.shadowed (a setting until 2026-12-04).
+ */
+export const TOOLS_SHADOWED = Object.freeze(['upload_image']);
+
+/**
+ * What the gateway may do.
+ *
+ * Why: While v3 is built beside the live gateway it only lists Studios and forwards read-only tools, because two gateways launching on one machine bring back the sign-out race; cut-over sets it to full.
+ * Same for everyone: a build phase, not a preference: observe while v3 runs beside v2, full from the cut-over.
+ * v2: none: new in v3 (v2 always acts in full)
+ * Learned from: docs/REBUILD-PLAN.md §6.3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: tools
+ * Agents are told: GATEWAY_MODE_TEXT.
+ * The cut-over commit sets this to 'full'. Until then a gateway built for a
+ * test or a dev run may pass its own mode (createGateway({mode}), new
+ * Router({mode})); the router holds it as router.mode and everything reads it there.
+ * Was the rule gateway.mode (a setting until 2026-12-04).
+ */
+export const GATEWAY_MODE = 'observe';
+
+/**
+ * What agents are told when GATEWAY_MODE acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule gateway.mode.
+ */
+export const GATEWAY_MODE_TEXT = "Refused: this gateway is in observe mode and only forwards read-only tools. '{tool}' can launch, close, play, edit or upload, so it was not sent.";
+
+/**
+ * Calls that change things need an intent.
+ *
+ * Why: Each call carries one sentence on why, which the user reads in History.
+ * Same for everyone: every call carries the reason the user reads in History.
+ * v2: server.js:99-126
+ * Applies to: History
+ * Agents are told: TOOLS_INTENT_REQUIRED_TEXT.
+ * Was the rule tools.intent.required (a setting until 2026-12-04).
+ */
+export const TOOLS_INTENT_REQUIRED = true;
+
+/**
+ * What agents are told when TOOLS_INTENT_REQUIRED acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule tools.intent.required.
+ */
+export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in History, e.g. 'Check the door opens'.";

@@ -105,10 +105,8 @@ test('the routine round checks connected machines on their own schedule', async 
   assert.deepEqual(scans, { win: 2, agent: 3, igloo: 0 });
 });
 
-test('with signIn.enabled off there is no watch', async () => {
-  const s = await setup({ values: { global: { 'signIn.enabled': false } } });
-  assert.equal(s.watch, null);
+test('there is always a watch (SIGN_IN_ENABLED), and the feature adds no agent tools', async () => {
+  const s = await setup();
+  assert.ok(s.watch);
   assert.deepEqual(s.feature.tools, []);
-  s.feature.start();
-  s.feature.stop();
 });

@@ -8,10 +8,10 @@
 // Implementations:
 //   memory.js  in-memory, for tests (the fake keychain)
 //   os.js      the OS credential store (Electron safeStorage / macOS
-//              Keychain / Windows DPAPI); the target for rule
-//              secrets.store = 'osKeychain'
-//   file.js    a plaintext JSON file (mode 0600), v2's way, for rule
-//              secrets.store = 'plaintextFile'
+//              Keychain / Windows DPAPI); what the gateway
+//              uses (SECRETS_STORE = 'osKeychain')
+//   file.js    a plaintext JSON file (mode 0600), v2's way, kind
+//              'plaintextFile'
 //
 // v2: lib/assets/accounts.js (secrets inside accounts.json, sealed by
 // lib/secret-protector.js when the desktop app ran it).
@@ -36,7 +36,7 @@ import { SecretsUnavailable } from './errors.js';
  */
 
 /**
- * The store the secrets.store rule asks for. The OS store needs the desktop
+ * The store of the kind asked for (the gateway passes SECRETS_STORE). The OS store needs the desktop
  * app's adapter (deps.safeStorage); without one it throws SecretsUnavailable
  * on first use rather than falling back to plaintext.
  * @param {{kind: string, dataDir: string, deps?: {safeStorage?: import('./os.js').SafeStorageLike, now?: () => number}}} o

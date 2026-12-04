@@ -11,7 +11,7 @@ import { fill, textOf, textResult } from '../../core/text.js';
 import { parseStudioState } from '../studios/index.js';
 import { playRefusal } from './agentPlay.js';
 import {
-  PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, PLAYTESTS_ASYNC_START_PATTERN, PLAYTESTS_QUEUE_ENFORCED_TEXT, PLAYTESTS_READY_EDIT_TEXT,
+  PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, PLAYTESTS_ASYNC_START_PATTERN, PLAYTESTS_READY_EDIT_TEXT,
   PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS,
   PLAYTESTS_READY_REPORT_MAX_CHARS, PLAYTESTS_READY_STATE_TIMEOUT_MS, PLAYTESTS_SETTLED_DATAMODELS, PLAYTESTS_STILL_SETTLING_LATEST_TEXT,
   PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST, PLAYTESTS_TRANSIENT_ERROR_HINTS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
@@ -153,7 +153,7 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
   async function startStopPlay(args, forward) {
     const t = studios.parse(args.target_studio_id);
     if ('problem' in t) return textResult(`Tool 'start_stop_play' needs a target_studio_id. ${t.problem}`, true);
-    const { fullId, machine } = t;
+    const { fullId } = t;
     const isStart = args.is_start !== false;
     if (isStart) {
       const refused = playRefusal({ rules, fullId, label: t.backend.label });
@@ -161,11 +161,8 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
         const value = { ...refused.refusal, error: activity.decide(refused.decision).forAgent() };
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: true };
       }
-      const holder = queue.holderOf(fullId);
-      if (rules.get('playtests.queue.enforced') === true && !(holder && (holder.state === 'granted' || holder.state === 'playing'))) {
-        const d = activity.decide({ rule: 'playtests.queue.enforced', action: 'refuse', machine, studio: fullId, summary: `Refused Play on ${fullId}: nobody holds its playtest turn`, agentText: fill(PLAYTESTS_QUEUE_ENFORCED_TEXT, { target: fullId }), detail: { target: fullId } });
-        return textResult(d.forAgent(), true);
-      }
+      // The queue orders agents that cooperate; Play is never refused for
+      // skipping it (PLAYTESTS_QUEUE_ENFORCED).
     }
     const held = isStart ? await warmup(fullId) : null;
     queue.beforePlay(fullId, isStart);

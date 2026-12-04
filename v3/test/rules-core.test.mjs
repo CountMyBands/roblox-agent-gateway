@@ -11,7 +11,7 @@ import { Decision, RuleRefusal } from '../src/rules/decision.js';
 
 const gap = defineRule({
   id: 'studio.launch.gapMs', title: 'Gap between Studio launches', group: 'launches',
-  type: t.duration('ms', { min: 0 }), default: 15000, scopes: ['machine'], safetyRail: true,
+  type: t.duration('ms', { min: 0 }), default: 15000, scopes: ['global', 'machine'], safetyRail: true,
   why: 'Two Studios starting together sign your Roblox account out.',
   agentText: 'Waiting {remaining} s before this launch.',
 });
@@ -84,33 +84,45 @@ test('decisions name their rule and fill the agent text', () => {
   assert.ok(new RuleRefusal(d) instanceof Error);
 });
 
-test('the hub is locked: a change needs unlock, names the lock, and is recorded as unlocked', () => {
+test('the hub is always locked: a change needs unlock (Change hub…), names the lock constant, and is recorded as unlocked', () => {
   const dir = tmp();
   const s = new RuleStore(dir, createRegistry());
-  assert.equal(s.registry.get('machines.hub.locked'), true);
-  assert.throws(() => s.set({ rule: 'machines.hub', value: 'mac', by: 'dashboard' }), (e) => e instanceof RuleLocked && e.lock === 'machines.hub.locked' && /machines\.hub\.locked/.test(e.message) && /unlock/.test(e.message));
+  assert.equal(s.registry.rules.has('machines.hub.locked'), false, 'the lock is fixed in code, not a setting');
+  assert.throws(() => s.set({ rule: 'machines.hub', value: 'mac', by: 'dashboard' }), (e) => e instanceof RuleLocked && e.lock === 'machines.MACHINES_HUB_LOCKED' && /MACHINES_HUB_LOCKED/.test(e.message) && /Change hub…/.test(e.message) && /unlock: true/.test(e.message));
   assert.throws(() => s.set({ rule: 'machines.hub', value: undefined, by: 'dashboard' }), RuleLocked, 'clearing it is a change too');
   assert.equal(fs.existsSync(path.join(dir, 'rules.json')), false, 'a refused change never reaches disk');
   assert.equal(s.history().length, 0);
 
   const c = s.set({ rule: 'machines.hub', value: 'mac', by: 'dashboard', unlock: true });
   assert.equal(s.registry.get('machines.hub'), 'mac');
-  assert.equal(c.unlocked, 'machines.hub.locked');
-  assert.equal(s.history().at(-1).unlocked, 'machines.hub.locked');
+  assert.equal(c.unlocked, 'machines.MACHINES_HUB_LOCKED');
+  assert.equal(s.history().at(-1).unlocked, 'machines.MACHINES_HUB_LOCKED');
   assert.throws(() => s.revert(c, 'dashboard'), RuleLocked, 'undoing it needs unlock too');
   s.revert(c, 'dashboard', { unlock: true });
   assert.equal(s.registry.get('machines.hub'), null);
 
   // Other rules need no unlock, and their history has no unlocked mark.
   assert.equal(s.set({ rule: 'studio.launch.gapMs', value: 20000, by: 'dashboard' }).unlocked, undefined);
-  // Turning the lock off is the other explicit unlock.
-  s.set({ rule: 'machines.hub.locked', value: false, by: 'dashboard' });
-  assert.equal(s.set({ rule: 'machines.hub', value: 'win', by: 'dashboard' }).unlocked, undefined);
+  // There is no switch to turn the lock off.
+  assert.throws(() => s.set({ rule: 'machines.hub.locked', value: false, by: 'dashboard' }), /unknown rule/);
 });
 
-test('lockedBy must name another rule', () => {
-  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons', lockedBy: 'a.b' }), /lockedBy/);
-  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons', lockedBy: 'Bad' }), /lockedBy/);
+test('lockedBy must name a constant, never a rule', () => {
+  const base = { id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons' };
+  assert.throws(() => defineRule({ ...base, lockedBy: 'a.b' }), /lockedBy must name a constant/);
+  assert.throws(() => defineRule({ ...base, lockedBy: 'machines.hub.locked' }), /lockedBy must name a constant/);
+  assert.throws(() => defineRule({ ...base, lockedBy: 'Bad' }), /lockedBy/);
+  assert.equal(defineRule({ ...base, lockedBy: 'machines.MACHINES_HUB_LOCKED' }).lockedBy, 'machines.MACHINES_HUB_LOCKED');
+});
+
+test('scopes are as declared: a machine-only setting has no global value', () => {
+  const only = defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.text(), default: '', scopes: ['machine'], why: 'because reasons' });
+  assert.deepEqual(only.scopes, ['machine']);
+  assert.deepEqual(defineRule({ id: 'a.c', title: 'x', group: 'g', type: t.text(), default: '', why: 'because reasons' }).scopes, ['global']);
+  const r = new Registry([only]);
+  r.useValues({ machines: { pc: { 'a.b': 'PC' } } });
+  assert.equal(r.get('a.b', { machine: 'pc' }), 'PC');
+  assert.throws(() => r.useValues({ global: { 'a.b': 'all' } }), /per global/);
 });
 
 test('a value nobody can change is not a rule: defineRule refuses a fixed field, and nothing in the registry is fixed', () => {

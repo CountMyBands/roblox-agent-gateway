@@ -243,3 +243,116 @@ export const MAC_SIGNING_RETRY_MINUTES = 30;
  * Was the fixed rule mac.signing.reopenHidden.
  */
 export const MAC_SIGNING_REOPEN_HIDDEN = true;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Start hidden at login.
+ *
+ * Why: A login start goes straight to the tray (--hidden) instead of opening a window.
+ * Same for everyone: a login start always goes to the tray.
+ * v2: electron/main.cjs:13,450-453,782-783
+ * Was the rule app.launchAtLogin.hidden (a setting until 2026-12-04).
+ */
+export const APP_LAUNCH_AT_LOGIN_HIDDEN = true;
+
+/**
+ * Use the graphics card.
+ *
+ * Why: The dashboard is tables and text; software drawing saves about 200 MB.
+ * Same for everyone: the dashboard is tables and text, so software drawing always saves memory.
+ * v2: electron/main.cjs:14-16
+ * Learned from: 2026-11-18
+ * Was the rule app.gpu (a setting until 2026-12-04).
+ */
+export const APP_GPU = false;
+
+/**
+ * Quit when the window closes.
+ *
+ * Why: Agents need the gateway while nobody looks at it, so the app keeps running in the tray; Quit is in the tray menu.
+ * Same for everyone: agents need the gateway while nobody looks at it; Quit is in the tray.
+ * v2: electron/main.cjs:807
+ * Was the rule app.window.quitWhenClosed (a setting until 2026-12-04).
+ */
+export const APP_WINDOW_QUIT_WHEN_CLOSED = false;
+
+/**
+ * Show a badge on the app icon.
+ *
+ * Why: A taskbar overlay (Windows) or dock count (Mac) when something needs the user.
+ * Same for everyone: the badge is the one calm signal that something needs the person.
+ * v2: electron/main.cjs:442-448
+ * Was the rule app.badge.enabled (a setting until 2026-12-04).
+ */
+export const APP_BADGE_ENABLED = true;
+
+/**
+ * Notify when an upload needs approval.
+ *
+ * Why: A waiting upload holds up an agent; this is the one thing worth interrupting for (the taskbar button also flashes). Paired devices notify too, unless turned off on that machine.
+ * Same for everyone: a waiting upload holds up an agent; machines that can approve are always told.
+ * v2: electron/main.cjs:338-356; devices: electron/main.cjs:612-615 (was app.notify.approvalOnDevices)
+ * Applies to: Approvals
+ * Was the rule app.notify.approval (a setting until 2026-12-04).
+ */
+export const APP_NOTIFY_APPROVAL = true;
+
+/**
+ * Notify when a machine signs out.
+ *
+ * Why: A signed-out machine refuses every launch until someone signs in by hand, so the app shows a "Sign in needed" notification, tray item and badge.
+ * Same for everyone: a signed-out machine refuses every launch until someone signs in, so it is always worth a notification.
+ * v2: electron/main.cjs:404, 420-439 (signed-out badge beats pending approvals)
+ * Applies to: tray, notifications
+ * Was the rule app.notify.signIn (a setting until 2026-12-04).
+ */
+export const APP_NOTIFY_SIGN_IN = true;
+
+/**
+ * Notify when a device updates itself.
+ *
+ * Why: The app quits and restarts to install; the notification says why it vanished.
+ * Same for everyone: the notification says why the app vanished.
+ * v2: electron/main.cjs:772-774
+ * Was the rule app.notify.updating (a setting until 2026-12-04).
+ */
+export const APP_NOTIFY_UPDATING = true;
+
+/**
+ * Fetch app updates.
+ *
+ * Why: The hub fetches new releases so every paired device can update from it.
+ * Same for everyone: the hub always fetches releases so every device can update from it.
+ * v2: server.js:2965-2977 (updates.enabled)
+ * Learned from: 3c6e053
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: Updates
+ * Was the rule updates.enabled (a setting until 2026-12-04).
+ */
+export const UPDATES_ENABLED = true;
+
+/**
+ * Release repository.
+ *
+ * Why: Where the hub looks for new app releases, through its own GitHub CLI login; it is a private GitHub repository.
+ * Same for everyone: where releases come from is the app's own, not a preference.
+ * v2: lib/updates.js:17 (updates.repo)
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: Updates
+ * Was the rule updates.repo (a setting until 2026-12-04).
+ */
+export const UPDATES_REPO = 'CountMyBands/roblox-agent-gateway';
+
+/**
+ * The hub updates itself.
+ *
+ * Why: The hub runs from a development checkout and is updated by hand (npm run update), never automatically.
+ * Same for everyone: the hub runs from a checkout that is updated by hand.
+ * v2: docs/DEVICES.md:118-122; scripts/update.mjs
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Was the rule updates.hub.selfUpdate (a setting until 2026-12-04).
+ */
+export const UPDATES_HUB_SELF_UPDATE = false;

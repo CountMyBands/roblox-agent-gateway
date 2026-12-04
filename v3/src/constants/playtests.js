@@ -669,15 +669,6 @@ export const PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT = "the setting '{title
  */
 export const PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT = "the setting '{title}', off for machine '{machine}'";
 
-/**
- * Refusal when playtests.queue.enforced is on and nobody holds the Studio's turn; {placeholders} are filled in at runtime.
- *
- * Why: With the queue enforced, Play starts only for a turn the queue granted.
- * v2: none (v2 never enforces the queue: lib/playtest-queue.js:8-11)
- * Applies to: start_stop_play
- */
-export const PLAYTESTS_QUEUE_ENFORCED_TEXT = "No agent holds a playtest turn on '{target}', and the gateway requires one. Queue with wait_for_playtest { target_studio_id: '{target}' } and start play once it says 'granted'.";
-
 // ---------------------------------------------------------------- wait_for_playtest wording
 
 /**
@@ -845,3 +836,138 @@ export const PLAYTESTS_CONSOLE_MESSAGE_MAX_CHARS = 400;
  * Applies to: get_console_output
  */
 export const PLAYTESTS_CONSOLE_READ_ERROR_MAX_CHARS = 200;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Start/stop Play time limit (ms).
+ *
+ * Why: Mode changes can take minutes; timing out early would be worse than waiting.
+ * Same for everyone: Play mode changes take as long as they take; timing out early helps nobody.
+ * v2: server.js:94-95
+ * Applies to: start_stop_play
+ * Was the rule playtests.transitionTimeoutMs (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
+
+/**
+ * Hub plays when no machine allows playtests.
+ *
+ * Why: Until a machine allows playtests, test copies go to the hub, or to a machine the agent names, so a one-PC setup works out of the box.
+ * Same for everyone: with no playtest machine chosen, the hub is the only place a test can run, so one-PC setups just work.
+ * v2: server.js:1023-1027 (no playtestMachine: the hub); lib/test-copies.js:256-258 (with the hub as tester, a named machine is not refused)
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT.
+ * Was the rule playtests.hubWhenNoneAllowed (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = true;
+
+/**
+ * What agents are told when PLAYTESTS_HUB_WHEN_NONE_ALLOWED acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule playtests.hubWhenNoneAllowed.
+ */
+export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED_TEXT = 'No machine allows playtests, so no test copy was opened. Tell the user to turn on Allow playtests for a machine, or report the test as untested.';
+
+/**
+ * Use the hub while no allowed machine can play.
+ *
+ * Why: When every machine that allows playtests is down, full or signed out, copies never go to the hub; agents wait or report the test as untested.
+ * Same for everyone: copies never fall back to the hub while the chosen machines are down; that is the point of choosing them.
+ * v2: lib/test-copies.js:263; server.js:1020-1026
+ * Learned from: 8185413
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT.
+ * Was the rule playtests.hubWhenAllowedDown (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN = false;
+
+/**
+ * What agents are told when PLAYTESTS_HUB_WHEN_ALLOWED_DOWN acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule playtests.hubWhenAllowedDown.
+ */
+export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT = "'{machine}' allows playtests but is not connected right now. Wait a minute and try again; if it stays down, tell the user. Do not playtest on {hub} or any other machine.";
+
+/**
+ * Block Play for agents who did not queue.
+ *
+ * Why: The queue only orders agents that cooperate; start_stop_play itself is never refused for skipping it.
+ * Same for everyone: the queue orders agents that cooperate; Play is never refused for skipping it (nobody turned it on).
+ * v2: lib/playtest-queue.js:8-11,439-458
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: wait_for_playtest, start_stop_play
+ * Was the rule playtests.queue.enforced (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_QUEUE_ENFORCED = false;
+
+/**
+ * Scripted test copies at once.
+ *
+ * Why: Suites spread over parallel copies finish sooner, but each copy is a full Studio on the playtest machine.
+ * Same for everyone: the scripted runner's own spread; how many copies a machine takes is Test copies at once.
+ * v2: lib/scripted-playtests.js:29,524 (scriptedPlaytests.maxCopies; schema maximum 3)
+ * Learned from: 1a76bfc
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.maxCopies (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_MAX_COPIES = 3;
+
+/**
+ * Test harness start time limit (ms).
+ *
+ * Why: From Play start to the harness reporting ready; a game that never boots must fail, not hang.
+ * Same for everyone: a game that never boots must fail, and 2 min suits every game.
+ * v2: lib/scripted-playtests.js:31,358-363
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.bootTimeoutMs (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS = 120000;
+
+/**
+ * Suite run time limit (ms).
+ *
+ * Why: One copy's whole suite run must end even if a test hangs.
+ * Same for everyone: a hung suite must end, and 10 min suits every suite.
+ * v2: lib/scripted-playtests.js:32,375
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.suiteTimeoutMs (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS = 600000;
+
+/**
+ * Release-check report folder.
+ *
+ * Why: Where the markdown and JSON report of a release check is written.
+ * Same for everyone: release-check reports go to one known folder; nobody moves them.
+ * v2: lib/scripted-playtests.js:34
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.reportDir (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_REPORT_DIR = '~/.t3/userdata/attachments/release-checks';
+
+/**
+ * Harness folders (server).
+ *
+ * Why: Where the game's repo keeps the server half of the test harness.
+ * Same for everyone: the harness lives in the documented folders of every game repo it supports.
+ * v2: lib/scripted-playtests.js:37
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.layout.serverDirs (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS = Object.freeze(['src/Common/Server/Services/Core/PlayTest', 'src/Server/Services/Core/PlayTest']);
+
+/**
+ * Harness folders (client).
+ *
+ * Why: Where the game's repo keeps the client half of the test harness.
+ * Same for everyone: the harness lives in the documented folders of every game repo it supports.
+ * v2: lib/scripted-playtests.js:38
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: run_playtest
+ * Was the rule playtests.scripted.layout.clientDirs (a setting until 2026-12-04).
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS = Object.freeze(['src/Common/Client/Controllers/Core/PlayTest', 'src/Client/Controllers/Core/PlayTest']);

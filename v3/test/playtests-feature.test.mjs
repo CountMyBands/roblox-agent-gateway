@@ -57,11 +57,12 @@ function fakeBackend(id, studios, { remote = false } = {}) {
   return b;
 }
 
-function setup(backends, { values = {}, now, hooks = {} } = {}) {
+function setup(backends, { values = {}, now, hooks = {}, mode = 'full' } = {}) {
   const rules = createRegistry();
-  rules.useValues({ global: { 'gateway.mode': 'full', ...(values.global ?? {}) }, machines: values.machines ?? {} });
+  rules.useValues({ global: values.global ?? {}, machines: values.machines ?? {} });
   const activity = new Activity(rules);
-  const router = new Router({ rules, activity, backends });
+  // The gateway acts (mode full), as v2 always did; GATEWAY_MODE is observe until the cut-over.
+  const router = new Router({ rules, activity, backends, mode });
   const clock = now ? { ...realClock, now } : realClock;
   const slept = [];
   const sleep = async (ms) => { slept.push(ms); };
@@ -125,7 +126,7 @@ test('agent Play off: wait_for_playtest and start_stop_play refuse at once with 
   t.after(open.stop);
   const waiting = await open.json('wait_for_playtest', { target_studio_id: 'pc:b', wait_seconds: 0 });
   assert.equal(waiting.status, 'waiting');
-  open.rules.useValues({ global: { 'gateway.mode': 'full', 'playtests.agentPlay': false } });
+  open.rules.useValues({ global: { 'playtests.agentPlay': false } });
   open.feature.playtests.rulesChanged();
   const told = JSON.parse(textOf(await open.call('wait_for_playtest', { target_studio_id: 'pc:b', ticket: waiting.ticket, wait_seconds: 0 })));
   assert.equal(told.reason, 'play_disabled');
@@ -206,9 +207,8 @@ test('start_stop_play: an async start is answered as accepted once Play is READY
   // Replace sleep with one that moves the clock, so the poll loop ends.
   const s3 = (() => {
     const rules = createRegistry();
-    rules.useValues({ global: { 'gateway.mode': 'full' } });
     const activity = new Activity(rules);
-    const router = new Router({ rules, activity, backends: [slow] });
+    const router = new Router({ rules, activity, backends: [slow], mode: 'full' });
     const clock = { ...realClock, now: () => now };
     const st = createStudios({ rules, activity, router, deps: { clock } });
     const pt = createPlaytests({ rules, activity, router, deps: { studios: st.studios, clock, sleep: async (ms) => { now += ms; } } });
@@ -221,7 +221,7 @@ test('start_stop_play: an async start is answered as accepted once Play is READY
   assert.ok(PLAYTESTS_READY_MAX_MS >= 4000);
 });
 
-test('stopping Play in a test copy reminds the agent to close it; the enforced queue refuses a start without a turn', async (t) => {
+test('stopping Play in a test copy reminds the agent to close it; a start without a turn is not refused (PLAYTESTS_QUEUE_ENFORCED)', async (t) => {
   const mac = fakeBackend('mac', [{ id: 'a', name: 'A', mode: 'Play' }, { id: 'b', name: 'B' }]);
   const s = setup([mac], { hooks: { testCopyOf: (id) => (id === 'mac:a' ? {} : null) } });
   t.after(s.stop);
@@ -229,13 +229,8 @@ test('stopping Play in a test copy reminds the agent to close it; the enforced q
   assert.match(textOf(stopped), /This is your test copy\. If you are done testing, close it now with close_studio \{ target_studio_id: 'mac:a' \}\./);
   assert.match(textOf(stopped), /Edit mode is READY/);
 
-  s.rules.useValues({ global: { 'gateway.mode': 'full', 'playtests.queue.enforced': true } });
-  const refused = await s.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
-  assert.equal(refused.isError, true);
-  assert.match(textOf(refused), /No agent holds a playtest turn on 'mac:b'.*\(rule: Block Play for agents who did not queue\)/s);
-  await s.json('wait_for_playtest', { target_studio_id: 'mac:b', wait_seconds: 0 });
-  const allowed = await s.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
-  assert.equal(allowed.isError, false);
+  const unqueued = await s.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
+  assert.equal(unqueued.isError, false, textOf(unqueued));
 });
 
 test('a call that fails mid transition gets a hint saying which mode Studio settled in', async (t) => {
@@ -280,10 +275,10 @@ test('get_console_output: tail trims, errors_only reads typed logs and picks err
   assert.equal(s.tool('start_stop_play').readOnly, false);
 
   // Observe mode never sends the execute_luau the typed read needs.
-  const o = setup([fakeBackend('pc', [{ id: 'b', name: 'B' }])], { values: { global: { 'gateway.mode': 'observe' } } });
+  const o = setup([fakeBackend('pc', [{ id: 'b', name: 'B' }])], { mode: 'observe' });
   t.after(o.stop);
   const refused = await o.call('get_console_output', { target_studio_id: 'pc:b', errors_only: true });
-  assert.match(textOf(refused), /\(rule: What the gateway may do\)$/);
+  assert.match(textOf(refused), /\(fixed in code: tools\.GATEWAY_MODE\)$/);
 });
 
 test('a Studio that leaves the list ends its playtest turn', async (t) => {

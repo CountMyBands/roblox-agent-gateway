@@ -189,11 +189,11 @@ export function fakeStudio({ id = 'win', place = { placeId: 123, universeId: 456
  */
 export async function makeUploads({ values = {}, deps = {}, provider = fakeProvider(), roblox = fakeRoblox(), place, now, dataDir = tmpDir() } = {}) {
   const rules = createRegistry();
-  // The router forwards execute_luau only in full mode (v3 runs observe-only until cut-over).
-  rules.useValues({ ...values, global: { 'gateway.mode': 'full', ...(values.global || {}) } });
+  rules.useValues(values);
   const activity = new Activity(rules);
   const { backend, studio } = fakeStudio({ place });
-  const router = new Router({ rules, activity, backends: [backend] });
+  // The router forwards execute_luau only in full mode (GATEWAY_MODE is observe until the cut-over).
+  const router = new Router({ rules, activity, backends: [backend], mode: 'full' });
   const secrets = deps.secrets ?? new MemorySecretStore({ now });
   const feature = createFeature({
     rules, activity, router, dataDir, now,

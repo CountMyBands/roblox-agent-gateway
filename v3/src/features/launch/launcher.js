@@ -6,7 +6,7 @@
 // invisible in list_roblox_studios, so an agent that only looks there opens
 // it again, still can't see it, and opens it again. Here a launch happens
 // only when the place is neither listed nor running as a Studio process on
-// that machine (studio.launch.neverOpenTwice), and every launch is recorded
+// that machine (STUDIO_LAUNCH_NEVER_OPEN_TWICE), and every launch is recorded
 // (pid included, persisted to launches.json) so a window the gateway opened
 // is recognised even when its command line does not name the place. A window
 // open without MCP gets one terminal answer, open_without_mcp.
@@ -15,8 +15,8 @@
 // (STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE), launches on one machine spaced by
 // studio.launch.gapMs (two Studios starting together sign the account out), a
 // cooldown after a launch that never connected
-// (studio.launch.relaunchCooldownMs), and no launch into a signed-out machine
-// (signIn.refuseLaunches).
+// (STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS), and no launch into a signed-out machine
+// (SIGN_IN_REFUSE_LAUNCHES).
 // v2: lib/place-launcher.js (createPlaceLauncher).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +30,7 @@ import {
   STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
+  STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -103,7 +104,7 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {Activity} o.activity
  * @param {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} o.hostFor
  * @param {StudioAccess} o.studios
- * @param {SignInWatch|null} [o.signIn]   null: no sign-in watch (signIn.enabled off)
+ * @param {SignInWatch|null} [o.signIn]   null: no sign-in watch (tests)
  * @param {string} o.dataDir
  * @param {() => number} [o.now]
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [o.sleep]
@@ -270,7 +271,7 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
     return answer('starting', spec, {
       pid: record.pid,
       elapsed_seconds: seconds(now() - (record.startedAt || record.launchedAt)),
-      message: fill(/** @type {string} */ (rules.def('studio.launch.neverOpenTwice').agentText), { place: describePlace(spec), machine: spec.machine }),
+      message: fill(STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, { place: describePlace(spec), machine: spec.machine }),
     });
   }
 
@@ -392,9 +393,9 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
       return { result: connected(spec, listed) };
     }
 
-    // 2. Already running, MCP or not: never launch it again.
+    // 2. Already running, MCP or not: never launch it again (STUDIO_LAUNCH_NEVER_OPEN_TWICE).
     const procs = await host.listStudioProcesses();
-    if (rules.get('studio.launch.neverOpenTwice')) {
+    {
       // A recorded pid only counts while that process is as old as the launch;
       // a younger one is the OS reusing the number for another window.
       const rec = record;
@@ -405,7 +406,7 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
         const startedAt = ours && record ? (record.startedAt || record.launchedAt) : running.age !== null ? now() - running.age * SECOND : 0;
         if (!ours || !record) {
           record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: false, pid: running.pid, launchedAt: now(), startedAt });
-          activity.decide({ rule: 'studio.launch.neverOpenTwice', action: 'skip', machine: spec.machine, summary: `${key}: not launched - Studio process ${running.pid} already shows it; watching that window instead`, detail: { place: describePlace(spec), machine: spec.machine, pid: running.pid } });
+          activity.decide({ constant: 'launches.STUDIO_LAUNCH_NEVER_OPEN_TWICE', action: 'skip', machine: spec.machine, summary: `${key}: not launched - Studio process ${running.pid} already shows it; watching that window instead`, detail: { place: describePlace(spec), machine: spec.machine, pid: running.pid } });
         }
         if (now() - startedAt < STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
           // Watched again (e.g. connected, then MCP was turned off): the old
@@ -425,16 +426,16 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
     // window is gone never connected.
     if (record && !TERMINAL.has(record.outcome)) settle(record, 'failed', `The Studio window launched for ${describePlace(spec)} on '${spec.machine}'${record.pid ? ` (pid ${record.pid})` : ''} closed before its MCP connection came up.`);
 
-    // 3. Guards. A signed-out Studio would open on its login dialog.
-    if (signIn && rules.get('signIn.refuseLaunches', { machine: spec.machine })) {
+    // 3. Guards. A signed-out Studio would open on its login dialog (SIGN_IN_REFUSE_LAUNCHES).
+    if (signIn) {
       const signedOut = await signIn.problemNow(spec.machine).catch(() => null);
-      if (signedOut) return { result: refuse(spec, { rule: 'signIn.refuseLaunches', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': Studio there is signed out`, detail: { signedOut, label } }, { signed_out: true }) };
+      if (signedOut) return { result: refuse(spec, { constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': Studio there is signed out`, detail: { signedOut, label } }, { signed_out: true }) };
     }
     const t = now();
-    const cooldown = /** @type {number} */ (rules.get('studio.launch.relaunchCooldownMs', { machine: spec.machine }));
+    const cooldown = STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS;
     if (record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
       const wait = seconds(cooldown - (t - record.outcomeAt));
-      return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMs', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome } }) };
+      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
       return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };

@@ -41,12 +41,15 @@ import {
   UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS, UPLOADS_TEXT_ANIMATIONS_FAILED, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_TEXT_ANIMATIONS_OK,
   UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, UPLOADS_TEXT_APPROVAL_CONTRACT, UPLOADS_TEXT_APPROVED_UPLOADING, UPLOADS_TEXT_BADGE_QUOTA,
   UPLOADS_TEXT_CANCEL_DONE, UPLOADS_TEXT_CANCELLED_NOTE, UPLOADS_TEXT_CREDENTIAL_FIX, UPLOADS_TEXT_DECLINED_REASONS, UPLOADS_TEXT_FAILED_AFTER_APPROVAL,
-  UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_ON_DECLINE_ASK_USER, UPLOADS_TEXT_ON_DECLINE_STOP, UPLOADS_TEXT_PARTIAL,
+  UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_PARTIAL,
   UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
+  UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
+  UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT,
 } from '../../constants/uploads.js';
+import { SCREENING_FALLBACK_MODEL, SCREENING_PROMPT } from '../../constants/screening.js';
 import {
-  ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_REFUSED_TEXT, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
+  ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
   ACCOUNTS_USE_FOR_TYPE, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER,
 } from '../../constants/accounts.js';
 
@@ -143,10 +146,10 @@ const extensionsFor = (/** @type {*} */ spec) => [...(spec.extensions || /** @ty
  */
 export function createUploadService({ rules, activity, router, dataDir, now = Date.now, deps = {} }) {
   const dir = path.join(dataDir, 'uploads');
-  const queue = new RequestQueue({ dir, now, ttlHours: () => /** @type {number} */ (rules.get('uploads.approval.ttlHours')) });
+  const queue = new RequestQueue({ dir, now, ttlHours: () => UPLOADS_APPROVAL_TTL_HOURS });
   const ledger = new Ledger(dir, { now });
   /** @type {SecretStore} */
-  const secrets = deps.secrets ?? createSecretStore({ kind: String(rules.get('secrets.store')), dataDir, deps: { safeStorage: deps.safeStorage, now } });
+  const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage, now } });
   const accounts = new AccountStore(dir, { secrets, now });
   const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
@@ -188,8 +191,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return rules.get('uploads.autoDecide.approveWithoutImages') ? 'no-images' : null;
   };
   const willAutoApprove = (/** @type {*} */ request) => autoApproveReason(request) !== null;
-  const notify = () => ({ sound: rules.get('uploads.notify.sound'), bringToFront: rules.get('uploads.notify.bringToFront') });
-  /** Tells the app a request now waits on a person (it notifies per uploads.notify.*). @param {UploadRequest} request */
+  const notify = () => ({ sound: UPLOADS_NOTIFY_SOUND, bringToFront: UPLOADS_NOTIFY_BRING_TO_FRONT });
+  /** Tells the app a request now waits on a person (it notifies per UPLOADS_NOTIFY_*). @param {UploadRequest} request */
   const announceIfWaiting = (request) => { if (request.state === 'pending') events.emit('request', { request, notify: notify() }); };
 
   queue.on('created', (request) => {
@@ -208,7 +211,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const account = accounts.active();
     const described = await accounts.describe(account);
     const use = kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null;
-    const cookieAllowed = rules.get('accounts.cookie.allowed') === true;
+    const cookieAllowed = ACCOUNTS_COOKIE_ALLOWED;
     return {
       accountId: account?.id || null,
       label: described?.label || 'no account selected',
@@ -284,21 +287,20 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     target: context.target.fullId, project: context.project, editable: {},
   });
 
-  /** The duplicate-content warning (rule uploads.ledger.duplicateContent). @param {string} hash @param {string} name */
+  /** The duplicate-content warning: a warning, never a block (UPLOADS_LEDGER_DUPLICATE_CONTENT). @param {string} hash @param {string} name */
   function ledgerCheck(hash, name) {
-    const mode = rules.get('uploads.ledger.duplicateContent');
-    const previous = mode === 'off' ? null : ledger.lookup(hash);
+    const previous = ledger.lookup(hash);
     if (!previous) return { banner: null, blocker: null };
     const text = `${name}: this exact file was already uploaded on ${new Date(previous.at).toLocaleString()} as ${previous.assetType} ${previous.assetId}. Approving creates a second copy.`;
-    return mode === 'block' ? { banner: { level: 'danger', text }, blocker: text } : { banner: { level: 'warn', text }, blocker: null };
+    return { banner: { level: UPLOADS_LEDGER_DUPLICATE_CONTENT, text }, blocker: null };
   }
 
-  /** The description as it goes to Roblox, stamped per uploads.attribution.enabled. @param {*} description @param {*} model */
-  const attributed = (description, model) => withAttribution(description, model, { enabled: rules.get('uploads.attribution.enabled') === true });
+  /** The description as it goes to Roblox, always stamped (UPLOADS_ATTRIBUTION_ENABLED). @param {*} description @param {*} model */
+  const attributed = (description, model) => withAttribution(description, model, { enabled: UPLOADS_ATTRIBUTION_ENABLED });
 
   // ------------------------------------------------------- alpha bleeding
 
-  // With uploads.images.bleedAlpha on, every PNG headed for Roblox is bled
+  // Every PNG (UPLOADS_IMAGES_BLEED_ALPHA) headed for Roblox is bled
   // into a staged copy first, and that copy is what is probed, snapshotted,
   // screened and uploaded. Copies live only until the queue snapshotted them.
   const stagingRoot = path.join(dir, 'staging');
@@ -322,7 +324,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       /** @param {string} file */
       prepare(file) {
         const resolved = path.resolve(file);
-        if (!rules.get('uploads.images.bleedAlpha') || path.extname(resolved).toLowerCase() !== '.png' || !fs.existsSync(resolved)) return resolved;
+        if (path.extname(resolved).toLowerCase() !== '.png' || !fs.existsSync(resolved)) return resolved; // UPLOADS_IMAGES_BLEED_ALPHA
         seen += 1;
         let output;
         try {
@@ -966,13 +968,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const result = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError });
   const failure = (/** @type {string} */ message) => result({ ok: false, error: message }, true);
 
-  /** What agents are told about declined items (rule uploads.onDecline.agentAction). */
-  function onDeclineText() {
-    const action = rules.get('uploads.onDecline.agentAction');
-    if (action === 'askUser') return UPLOADS_TEXT_ON_DECLINE_ASK_USER;
-    if (action === 'stop') return UPLOADS_TEXT_ON_DECLINE_STOP;
-    return /** @type {string} */ (rules.def('uploads.onDecline.agentAction').agentText);
-  }
+  /** What agents are told about declined items: fix them and upload again (UPLOADS_ON_DECLINE_AGENT_ACTION). */
+  const onDeclineText = () => UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT;
 
   /**
    * How a request reads back to the agent: only what it did not already send
@@ -1022,8 +1019,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     }
     if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items } : {}), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
     if (request.state === 'expired') {
-      const ttl = rules.get('uploads.approval.ttlHours');
-      return result({ ok: false, ...base, error: request.error || fill(/** @type {string} */ (rules.def('uploads.approval.ttlHours').agentText), { id: request.id, ttlHours: ttl }), note: UPLOADS_TEXT_NOTHING_SENT }, true);
+      return result({ ok: false, ...base, error: request.error || fill(UPLOADS_APPROVAL_TTL_HOURS_TEXT, { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS }), note: UPLOADS_TEXT_NOTHING_SENT }, true);
     }
     if (request.state === 'cancelled') {
       return result({
@@ -1048,9 +1044,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     await queue.approve(request.id, {}, { decidedBy });
   }
 
-  /** @param {UploadRequest} request @param {string} rule @param {string} reason */
-  function autoDecline(request, rule, reason) {
-    activity.decide({ rule, action: 'decline', machine: request.project?.machine, summary: `Declined upload request #${request.id}: ${reason}`, detail: { id: request.id, tool: request.tool } });
+  /** @param {UploadRequest} request @param {string} constant 'area.NAME' @param {string} reason */
+  function autoDecline(request, constant, reason) {
+    activity.decide({ constant, action: 'decline', machine: request.project?.machine, summary: `Declined upload request #${request.id}: ${reason}`, detail: { id: request.id, tool: request.tool } });
     queue.deny(request.id, reason, { decidedBy: 'screening' });
   }
 
@@ -1065,13 +1061,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   async function applyVerdict(request, verdict, note = '') {
     if (verdict === 'clear' && rules.get('uploads.autoDecide.approveClear') && coverageOk(request)) {
       await autoApprove(request, 'uploads.autoDecide.approveClear', 'screening', `the screening called every image clear${note}`);
-      return;
     }
-    if (verdict === 'caution') {
-      const choice = rules.get('uploads.autoDecide.caution');
-      if (choice === 'approve' && coverageOk(request)) await autoApprove(request, 'uploads.autoDecide.caution', 'screening', `the screening said caution${note}`);
-      else if (choice === 'decline') autoDecline(request, 'uploads.autoDecide.caution', request.review?.summary || 'the screening said caution');
-    }
+    // A caution verdict always goes to a person (UPLOADS_AUTO_DECIDE_CAUTION).
   }
 
   /** What the screening may decide on its own. @param {UploadRequest} request */
@@ -1079,15 +1070,16 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (request.state !== 'pending' || request.blocked || request.noAutoDecide) return;
     const verdict = request.review?.verdict;
     if (verdict !== 'violation') return applyVerdict(request, verdict);
-    if (!rules.get('uploads.autoDecide.declineViolations')) return;
+    // A violation is always declined (UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS).
     // Images flagged on their own are left out and the rest go on as their
     // own verdict allows; the whole request is refused only when nothing
-    // would be left, or when the violation can't be pinned on single images.
-    const split = rules.get('uploads.autoDecide.splitViolations') ? screeningSplit(request.review) : null;
+    // would be left, or when the violation can't be pinned on single images
+    // (UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS).
+    const split = screeningSplit(request.review);
     const rows = request.batch || [];
     const left = split ? rows.filter((/** @type {*} */ row) => !split.flagged.some((/** @type {*} */ entry) => entry.index === rowFile(row))).length : 0;
     if (!split || !left) {
-      autoDecline(request, 'uploads.autoDecide.declineViolations', request.review.summary);
+      autoDecline(request, 'uploads.UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS', request.review.summary);
       return;
     }
     const skipped = rows.length - left;
@@ -1096,7 +1088,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       text: `The screening flagged ${skipped} of ${rows.length}, so ${skipped === 1 ? 'it is' : 'they are'} left out and the other ${left} go${left === 1 ? 'es' : ''} ahead: ${split.flagged.map((/** @type {*} */ entry) => `${entry.label} (${entry.reason})`).join('; ')}.`,
     };
     queue.update(request, { screenedOut: split.flagged, banners: [banner, ...(request.banners || [])] });
-    activity.decide({ rule: 'uploads.autoDecide.splitViolations', action: 'skip', machine: request.project?.machine, summary: `Left ${skipped} of ${rows.length} out of upload request #${request.id}: the screening flagged them`, detail: { id: request.id, flagged: split.flagged.map((/** @type {*} */ e) => e.label) } });
+    activity.decide({ constant: 'uploads.UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS', action: 'skip', machine: request.project?.machine, summary: `Left ${skipped} of ${rows.length} out of upload request #${request.id}: the screening flagged them`, detail: { id: request.id, flagged: split.flagged.map((/** @type {*} */ e) => e.label) } });
     await applyVerdict(request, split.restVerdict, ` (without the ${skipped} it flagged)`);
   }
 
@@ -1111,8 +1103,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const effort = String(rules.get('screening.effort'));
     queue.update(request, { review: { state: 'running', model, effort, provider: provider.name } });
     const work = runScreening(request, {
-      provider, template: String(rules.get('screening.prompt')), standards: standards(), model,
-      fallbackModel: String(rules.get('screening.fallbackModel') || ''), effort, tmpDir: deps.tmpDir, now,
+      provider, template: SCREENING_PROMPT, standards: standards(), model,
+      fallbackModel: SCREENING_FALLBACK_MODEL, effort, tmpDir: deps.tmpDir, now,
     })
       .then(async (verdict) => {
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.model}, ${verdict.calls} call(s))` });
@@ -1121,14 +1113,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         announceIfWaiting(request);
       })
       .catch((error) => {
-        // A failed screening never makes a request harder to approve, unless
-        // screening.onError says to decline.
+        // A failed screening never makes a request harder to approve: a
+        // person decides (SCREENING_ON_ERROR).
         queue.update(request, { review: { state: 'error', error: errorText(error) } });
-        if (request.state === 'pending' && rules.get('screening.onError') === 'decline') {
-          activity.decide({ rule: 'screening.onError', action: 'decline', machine: request.project?.machine, summary: `Declined upload request #${request.id}: the screening failed (${errorText(error)})`, detail: { id: request.id } });
-          queue.deny(request.id, `the screening failed: ${errorText(error)}`, { decidedBy: 'screening' });
-          return;
-        }
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening failed for request #${request.id}: ${errorText(error)}; a person decides` });
         announceIfWaiting(request);
       });
@@ -1163,7 +1150,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const keys = {};
     for (const use of ACCOUNTS_KEYS_USES) keys[use] = Boolean(await accounts.keyFor(account, use));
     const warnings = credentialProblems({ ...(await credentialsNow(place, null)), apiKey: 'x' }, {});
-    const cookieAllowed = rules.get('accounts.cookie.allowed') === true;
+    const cookieAllowed = ACCOUNTS_COOKIE_ALLOWED;
     return result({
       ok: true,
       place: { placeId: place.placeId, universeId: place.universeId, game: game?.name || null },
@@ -1334,9 +1321,6 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
        */
       async save(input, { caller }) {
         requireHub(caller, 'change an account');
-        if (input?.cookie && rules.get('accounts.cookie.allowed') !== true) {
-          throw new RuleRefusal(activity.decide({ rule: 'accounts.cookie.allowed', action: 'refuse', summary: 'Refused to store a .ROBLOSECURITY cookie: cookies are not allowed', agentText: ACCOUNTS_COOKIE_REFUSED_TEXT }));
-        }
         const account = await accounts.upsert(input || {});
         if (input?.cookie && ACCOUNTS_COOKIE_VERIFY_ON_SAVE) {
           const identity = await roblox.whoAmI(await accounts.cookieFor(account));
@@ -1588,10 +1572,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     sweep,
   };
 
-  /** Expires undecided requests (rule uploads.approval.ttlHours), each a Decision. */
+  /** Expires undecided requests (UPLOADS_APPROVAL_TTL_HOURS), each a Decision. */
   function sweep() {
     for (const request of queue.sweep()) {
-      activity.decide({ rule: 'uploads.approval.ttlHours', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: rules.get('uploads.approval.ttlHours') } });
+      activity.decide({ constant: 'uploads.UPLOADS_APPROVAL_TTL_HOURS', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS } });
     }
   }
 }

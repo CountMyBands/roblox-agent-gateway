@@ -12,8 +12,8 @@ test('real backends: a stuck Studio is quarantined and answered for, and a playt
   const g = await startGateway([
     mockMachine('mac', { MOCK_STUDIOS: '[{"id":"alpha","name":"Alpha"},{"id":"stuck","name":"Stuck","stuck":true}]' }),
   ], {
+    mode: 'full',
     values: [
-      { rule: 'gateway.mode', value: 'full' },
       { rule: 'health.probeTimeoutMs', scope: 'machine', target: 'mac', value: 500 },
     ],
   });

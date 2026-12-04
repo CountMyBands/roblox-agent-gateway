@@ -48,16 +48,9 @@ test('a copy no tool touched for testCopies.idleCloseMinutes is closed and its f
   assert.equal(closed[0].target_studio_id, id);
   assert.equal(s.hosts.get('agent').files.has(r.file), false);
   assert.deepEqual(s.tc.copies.list(), []);
-  const d = s.decisions().find((x) => x.rule === 'testCopies.idleCloseMinutes');
+  const d = s.decisions().find((x) => x.constant === 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES');
   assert.equal(d.action, 'close');
   assert.match(d.summary, /"sweep test".*unused for 11 min/);
-});
-
-test('idle close 0 on a machine never closes there', async () => {
-  const s = await setup({ agent: { 'testCopies.idleCloseMinutes': 0 } });
-  await s.openCopy();
-  s.clock.advance(60 * MIN);
-  assert.deepEqual(await s.sweep(), []);
 });
 
 test('an active copy is never closed, and the reason is recorded once', async () => {

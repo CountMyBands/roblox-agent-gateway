@@ -1,7 +1,7 @@
 // @ts-check
-// The sign-in feature: watches whether Studio is signed in on each machine
-// (signIn.enabled), so open_place and open_test_copy can refuse launches into
-// a signed-out machine (signIn.refuseLaunches, applied by those features) and
+// The sign-in feature: always watches whether Studio is signed in on each
+// machine (SIGN_IN_ENABLED), so open_place and open_test_copy can refuse launches into
+// a signed-out machine (SIGN_IN_REFUSE_LAUNCHES, applied by those features) and
 // the app can raise its "Sign in needed" alert. It adds no agent tools: the
 // state shows in gateway_status and the dashboard through watch.summary().
 // v2: lib/studio-signin.js; server.js:803-815, 2938-2942.
@@ -23,17 +23,14 @@ import { placeHostResolver } from '../../machines/placeHost.js';
  */
 export function createFeature(ctx) {
   const { rules, activity, router, dataDir, deps = {} } = ctx;
-  const enabled = rules.get('signIn.enabled') === true;
   const hostFor = deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost });
-  /** null while signIn.enabled is off (it applies at app restart): nothing is watched and no launch is refused for sign-in. */
-  const watch = enabled
-    ? new SignInWatch({ hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'sign-in.json'), now: ctx.now, onChange: deps.onSignInChange, seed: deps.signInSeed })
-    : null;
+  // Always watched (SIGN_IN_ENABLED).
+  const watch = new SignInWatch({ hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'sign-in.json'), now: ctx.now, onChange: deps.onSignInChange, seed: deps.signInSeed });
   return {
     name: 'signIn',
     tools: [],
     watch,
-    start() { watch?.start(); },
-    stop() { watch?.stop(); },
+    start() { watch.start(); },
+    stop() { watch.stop(); },
   };
 }

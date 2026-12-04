@@ -364,3 +364,28 @@ export const HEALTH_IDENTITY_MAX_CANDIDATES = 6;
  * Applies to: list_roblox_studios
  */
 export const HEALTH_PLACES_PROBLEM_MAX_CHARS = 500;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Long-running tool timeout (ms).
+ *
+ * Why: Generation and job tools legitimately run for minutes, so they get a longer limit.
+ * Same for everyone: generation and job tools run for minutes, and 10 min suits them all.
+ * v2: server.js:68, 2127 (CALL_TIMEOUT 10 min; also callOnBackend's default)
+ * Was the rule health.longCallTimeoutMs (a setting until 2026-12-04).
+ */
+export const HEALTH_LONG_CALL_TIMEOUT_MS = 600000;
+
+/**
+ * Restart a machine when all its Studios are stuck.
+ *
+ * Why: When every Studio on a machine stops answering, its MCP server is likely what is wedged; a restart ends its playtests.
+ * Same for everyone: when every Studio on a machine hangs, its MCP server is wedged and a restart is the fix.
+ * v2: server.js:1645-1660 (restartIfAllStuck), 777
+ * Learned from: 72de798
+ * Was the rule health.restartWhenAllStuck (a setting until 2026-12-04).
+ */
+export const HEALTH_RESTART_WHEN_ALL_STUCK = true;

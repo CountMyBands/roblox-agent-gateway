@@ -92,14 +92,6 @@ test('testing a cookie never returns it; a dead cookie is marked invalid', async
   await assert.rejects(u.feature.api.accounts.verify('nope', u.hub), /No such account/);
 });
 
-test('with cookies not allowed, saving one is refused (naming the rule) and badge icons say why they cannot work', async () => {
-  const u = await makeUploads({ values: { global: { 'accounts.cookie.allowed': false } } });
-  await assert.rejects(u.feature.api.accounts.save({ label: 'A', cookie: 'GOOD' }, u.hub), (e) => e instanceof RuleRefusal && e.decision.rule === 'accounts.cookie.allowed');
-  await addAccount(u);
-  const ctx = await u.call('asset_context', { target_studio_id: TARGET });
-  assert.match(ctx.data.robloSecurityCookie, /not allowed in Settings/);
-});
-
 test('accounts change only from the hub\'s own dashboard; a device is refused naming the constant', async () => {
   const u = await makeUploads({ values: { machines: { igloo: { 'devices.canApprove': true } } } });
   const device = { caller: { device: 'igloo' } };

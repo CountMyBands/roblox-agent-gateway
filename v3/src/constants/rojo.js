@@ -284,3 +284,121 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove dis
  * Was the fixed rule rojo.links.forwardManagerPort.
  */
 export const ROJO_LINKS_FORWARD_MANAGER_PORT = true;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * First project port.
+ *
+ * Why: Each project gets its own port counting up from here, skipping the plugin port.
+ * Same for everyone: project ports count up from one fixed start; nobody changed it.
+ * v2: lib/rojo-projects.js:23,237-241 (rojo.portStart)
+ * Applies to: rojo_projects, rojo_project, rojo_connect
+ * Was the rule rojo.ports.first (a setting until 2026-12-04).
+ */
+export const ROJO_PORTS_FIRST = 34900;
+
+/**
+ * Rojo servers listen on.
+ *
+ * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project.
+ * Same for everyone: a Rojo server hands out your source tree, so it only ever listens on loopback.
+ * v2: lib/rojo-projects.js:270
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_projects, rojo_project, rojo_connect
+ * Was the rule rojo.serveAddress (a setting until 2026-12-04).
+ */
+export const ROJO_SERVE_ADDRESS = '127.0.0.1';
+
+/**
+ * Stop servers when the app quits.
+ *
+ * Why: Quitting the app leaves no Rojo servers behind.
+ * Same for everyone: nobody wants Rojo servers left running after the app quits.
+ * v2: lib/rojo-projects.js:538-544
+ * Applies to: rojo_projects, rojo_project, rojo_connect
+ * Was the rule rojo.stopOnQuit (a setting until 2026-12-04).
+ */
+export const ROJO_STOP_ON_QUIT = true;
+
+/**
+ * Gateway's own Rojo plugin in every Studio.
+ *
+ * Why: The gateway installs and controls its own Rojo client plugin in each Studio it manages, so it knows and decides which window syncs which project; off until that plugin ships.
+ * Same for everyone: a release switch: off until the gateway's own Rojo plugin ships, on from that release.
+ * v2: new in v3 (v2 installs Rojo Multiplex on the hub from the Projects page)
+ * Learned from: 2026-12-04 the user: the gateway manages its own Rojo plugin
+ * Applies to: rojo_connect, Projects, Map
+ * Was the rule rojo.plugin.managed (a setting until 2026-12-04).
+ */
+export const ROJO_PLUGIN_MANAGED = false;
+
+/**
+ * Accept the initial sync automatically.
+ *
+ * Why: Agents can't click Studio's confirm prompt; accepting replaces the project's managed folders in that Studio.
+ * Same for everyone: agents can't click Studio's confirm prompt, so the initial sync is always accepted.
+ * v2: lib/rojo-tools.js:25 (accept = true, always on); per machine new in v3
+ * Applies to: rojo_connect
+ * Was the rule rojo.connect.autoAcceptInitialSync (a setting until 2026-12-04).
+ */
+export const ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC = true;
+
+/**
+ * A project syncs to one Studio window at a time.
+ *
+ * Why: Two windows syncing one project both get their folders replaced and it is no longer clear which holds the code, so a second window is refused.
+ * Same for everyone: two windows syncing one project lose track of which holds the code; always one window.
+ * v2: new in v3 (v2 let any number of Studios sync one project)
+ * Learned from: 2026-12-04 the user: Rojo connections are exclusive
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_CONNECT_EXCLUSIVE_TEXT.
+ * Was the rule rojo.connect.exclusive (a setting until 2026-12-04).
+ */
+export const ROJO_CONNECT_EXCLUSIVE = true;
+
+/**
+ * What agents are told when ROJO_CONNECT_EXCLUSIVE acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule rojo.connect.exclusive.
+ */
+export const ROJO_CONNECT_EXCLUSIVE_TEXT = "Rojo project '{project}' is already syncing to Studio {holder} on '{holderMachine}' (since {since}), and a project syncs to one Studio window at a time. To move it to this window, call rojo_connect again with takeover: true; {holder} then stops syncing it.";
+
+/**
+ * Taking over a syncing project.
+ *
+ * Why: A window takes a project from the one syncing it only when the request explicitly asks; refuse means the holder must disconnect first.
+ * Same for everyone: a window takes a project only when the request explicitly asks, which suits everyone.
+ * v2: new in v3
+ * Learned from: 2026-12-04 the user: takes over only on explicit request
+ * Applies to: rojo_connect
+ * Agents are told: ROJO_CONNECT_TAKEOVER_TEXT.
+ * Was the rule rojo.connect.takeover (a setting until 2026-12-04).
+ */
+export const ROJO_CONNECT_TAKEOVER = 'onRequest';
+
+/**
+ * What agents are told when ROJO_CONNECT_TAKEOVER acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule rojo.connect.takeover.
+ */
+export const ROJO_CONNECT_TAKEOVER_TEXT = "Rojo project '{project}' is syncing to Studio {holder} on '{holderMachine}' (since {since}), and taking a project over is turned off. Disconnect it there first (rojo_connect action disconnect on {holderId}), or ask the user.";
+
+/**
+ * Free a project after its window is gone for (ms).
+ *
+ * Why: A window that drops out of the Studio list keeps its project for two minutes, longer than a machine reconnect (at most 60 s apart plus a 30 s connect), so a blip never loses the sync, but a closed window frees it soon.
+ * Same for everyone: outlasts a reconnect blip but frees a closed window soon; nobody tunes it.
+ * v2: new in v3 (see HEALTH_RECONNECT_MAX_MS, HEALTH_CONNECT_TIMEOUT_MS in src/constants/health.js)
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_CONNECT_RELEASE_AFTER_GONE_MS_TEXT.
+ * Was the rule rojo.connect.releaseAfterGoneMs (a setting until 2026-12-04).
+ */
+export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS = 120000;
+
+/**
+ * What agents are told when ROJO_CONNECT_RELEASE_AFTER_GONE_MS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule rojo.connect.releaseAfterGoneMs.
+ */
+export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS_TEXT = "Rojo project '{project}' was freed from Studio {holder} on '{holderMachine}': the window was gone for {goneSeconds} s.";

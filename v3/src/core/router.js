@@ -12,15 +12,15 @@ import { NotConnected, errorText, isServerError, isTimeout } from '../machines/b
 import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import {
-  GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
+  GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
   TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND,
 } from '../constants/tools.js';
 import {
-  HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
+  HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
-import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
+import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
   AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET,
   AGENT_TEXT_REFUSALS_TOOL_DISABLED, AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE,
@@ -46,10 +46,15 @@ const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_L
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 
 export class Router {
-  /** @param {{rules: Registry, activity: Activity, backends: Backend[]}} o */
-  constructor({ rules, activity, backends }) {
+  /**
+   * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full'}} o
+   *   mode: what the gateway may do; GATEWAY_MODE (observe until the cut-over) unless a test or dev run passes its own
+   */
+  constructor({ rules, activity, backends, mode = GATEWAY_MODE }) {
     this.rules = rules;
     this.activity = activity;
+    /** @type {'observe'|'full'} observe forwards read-only tools only (GATEWAY_MODE) */
+    this.mode = mode;
     /** @type {Map<string, Backend>} in machine-file order */
     this.backends = new Map(backends.map((b) => [b.id, b]));
     /** @type {Set<string>} machines whose MCP server is being pinged after a timeout */
@@ -134,16 +139,16 @@ export class Router {
   // ------------------------------------------------------------------ time limits
 
   /**
-   * How long a call may take, and what says so: a rule id, or for the Studio
-   * list the constant's 'area.NAME'.
+   * How long a call may take, and what says so: a rule id, or for a limit
+   * fixed in code the constant's 'area.NAME'.
    * @param {string} tool @param {string} machine @returns {{ms: number, rule: string}}
    */
   timeoutFor(tool, machine) {
     const ctx = { machine };
     const pick = (/** @type {string} */ rule) => ({ ms: /** @type {number} */ (this.rules.get(rule, ctx)), rule });
     if (tool === LIST_TOOL) return { ms: HEALTH_LIST_TIMEOUT_MS, rule: 'health.HEALTH_LIST_TIMEOUT_MS' };
-    if (HEALTH_LONG_RUNNING_TOOLS.includes(tool)) return pick('health.longCallTimeoutMs');
-    if (PLAYTESTS_TRANSITION_TOOLS.includes(tool)) return pick('playtests.transitionTimeoutMs');
+    if (HEALTH_LONG_RUNNING_TOOLS.includes(tool)) return { ms: HEALTH_LONG_CALL_TIMEOUT_MS, rule: 'health.HEALTH_LONG_CALL_TIMEOUT_MS' };
+    if (PLAYTESTS_TRANSITION_TOOLS.includes(tool)) return { ms: PLAYTESTS_TRANSITION_TIMEOUT_MS, rule: 'playtests.PLAYTESTS_TRANSITION_TIMEOUT_MS' };
     if (HEALTH_PROBE_TOOLS.includes(tool)) return pick('health.probeTimeoutMs');
     return pick('health.callTimeoutMs');
   }
@@ -203,7 +208,7 @@ export class Router {
       }
     }
 
-    const globalOff = new Set([...r.get('tools.disabled'), ...r.get('tools.shadowed')]);
+    const globalOff = new Set([...r.get('tools.disabled'), ...TOOLS_SHADOWED]);
     const listed = [...merged.values()].filter((tool) => {
       if (globalOff.has(tool.name)) return false;
       const providers = sources.filter((b) => b.tools.some((x) => x.name === tool.name));
@@ -211,7 +216,7 @@ export class Router {
       if (!providers.length || !off) return true;
       return TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE ? off < providers.length : false;
     });
-    return r.get('tools.intent.required') ? listed.map((tool) => this.#withIntent(tool)) : listed;
+    return listed.map((tool) => this.#withIntent(tool)); // TOOLS_INTENT_REQUIRED
   }
 
   /** Every tool takes an intent, required unless it only reads. @param {Tool} tool @returns {Tool} */
@@ -224,7 +229,7 @@ export class Router {
       inputSchema: {
         ...schema,
         type: schema.type || 'object',
-        properties: { ...(schema.properties || {}), intent: { type: 'string', description: this.rules.def('tools.intent.required').agentText } },
+        properties: { ...(schema.properties || {}), intent: { type: 'string', description: TOOLS_INTENT_REQUIRED_TEXT } },
         required: optional ? required : [...new Set([...required, 'intent'])],
       },
     };
@@ -254,14 +259,14 @@ export class Router {
     const machine = this.#machineOf(args.target_studio_id);
     const studio = machine ? String(args.target_studio_id) : undefined;
     const tool = name;
-    if (r.get('tools.shadowed').includes(name)) {
-      this.#refuse({ rule: 'tools.shadowed', machine, studio, summary: `Refused '${name}': replaced by the gateway's own tool`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
+    if (TOOLS_SHADOWED.includes(name)) {
+      this.#refuse({ constant: 'tools.TOOLS_SHADOWED', machine, studio, summary: `Refused '${name}': replaced by the gateway's own tool`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
-    if (r.get('gateway.mode') !== 'full' && !GATEWAY_READ_ONLY_TOOLS.includes(name)) {
-      this.#refuse({ rule: 'gateway.mode', machine, studio, summary: `Refused '${name}': observe mode forwards read-only tools only`, detail: { tool } });
+    if (this.mode !== 'full' && !GATEWAY_READ_ONLY_TOOLS.includes(name)) {
+      this.#refuse({ constant: 'tools.GATEWAY_MODE', machine, studio, summary: `Refused '${name}': observe mode forwards read-only tools only`, detail: { tool } });
     }
     if (name === LIST_TOOL) return this.listStudiosTool(args);
 
@@ -429,6 +434,6 @@ export class Router {
 
   /** For status views. */
   status() {
-    return { hub: this.hub(), mode: this.rules.get('gateway.mode'), machines: [...this.backends.values()].map((b) => b.summary()) };
+    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()) };
   }
 }

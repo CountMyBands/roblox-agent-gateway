@@ -56,9 +56,9 @@ return HttpService:JSONEncode(out)`;
 export const wantsFilter = (args) => args?.errors_only === true || args?.since != null || args?.tail != null;
 
 /**
- * @param {{rules: Registry, activity: Activity, studios: Studios}} o
+ * @param {{rules: Registry, activity: Activity, studios: Studios, router: {mode: string}}} o
  */
-export function createConsole({ rules, activity, studios }) {
+export function createConsole({ rules, activity, studios, router }) {
   /**
    * @param {Record<string, *>} args @param {Forward} forward @returns {Promise<ToolResult>}
    */
@@ -81,8 +81,8 @@ export function createConsole({ rules, activity, studios }) {
       return textResult(textOf(full).split(/\r?\n/).slice(-tail).join('\n'));
     }
     // Typed lines come from a read-only execute_luau, which observe mode does not send.
-    if (rules.get('gateway.mode') !== 'full') {
-      const d = activity.decide({ rule: 'gateway.mode', action: 'refuse', machine: t.machine, studio: t.fullId, summary: `Refused get_console_output errors_only/since on ${t.fullId}: it needs execute_luau, which observe mode does not send`, detail: { tool: 'execute_luau' } });
+    if (router.mode !== 'full') {
+      const d = activity.decide({ constant: 'tools.GATEWAY_MODE', action: 'refuse', machine: t.machine, studio: t.fullId, summary: `Refused get_console_output errors_only/since on ${t.fullId}: it needs execute_luau, which observe mode does not send`, detail: { tool: 'execute_luau' } });
       return textResult(d.forAgent(), true);
     }
     const state = await studios.studioState(t.fullId);

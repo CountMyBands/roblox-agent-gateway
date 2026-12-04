@@ -6,7 +6,7 @@
 //
 // Who judges is a pluggable ScreeningProvider. The default is the Codex CLI
 // (providers/codex.js); tests use a fake one. This file does what is the same
-// for every provider: the prompt (rule screening.prompt + the standards + the
+// for every provider: the prompt (SCREENING_PROMPT + the standards + the
 // fixed look-only line), the backdrop copies of transparent PNGs, splitting a
 // batch into calls of SCREENING_MAX_IMAGES_PER_CALL, merging the verdicts
 // (the worst wins), per-image verdicts, and the fallback model.
@@ -100,9 +100,9 @@ function mediaNote(images) {
 }
 
 /**
- * The prompt for one call: the editable instructions (rule screening.prompt)
+ * The prompt for one call: the instructions (SCREENING_PROMPT)
  * with {{STANDARDS}}, {{KIND}} and {{MEDIA}} filled in, then the fixed
- * look-only line, which editing the prompt can never drop.
+ * look-only line.
  * @param {{template: string, standards: string, kind: string, images: string[]}} o
  */
 export function buildPrompt({ template, standards, kind, images }) {

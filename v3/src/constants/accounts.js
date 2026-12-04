@@ -142,10 +142,30 @@ export const ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT = 'Accounts can only be changed 
  */
 export const ACCOUNTS_SECRETS_NEVER_SHOWN = true;
 
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
 /**
- * What a caller is told when accounts.cookie.allowed is off and a cookie is saved.
+ * Where keys and cookies are stored.
  *
- * Why: accounts.cookie.allowed has no agent text of its own; this says what to change.
- * v2: none (v2 always accepted a cookie)
+ * Why: Keys and session cookies are full-account credentials, so they live in the OS credential store (Keychain, Windows Credential Manager) rather than a JSON file.
+ * Same for everyone: keys and cookies always live in the OS credential store; plaintext is never wanted.
+ * v2: lib/assets/accounts.js:71-74 (plaintext JSON accounts.json, mode 0600)
+ * Learned from: 2026-12-04 The one deliberate security change approved for v3; v2 kept them in plaintext accounts.json (mode 0600, which Windows ignores).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Was the rule secrets.store (a setting until 2026-12-04).
  */
-export const ACCOUNTS_COOKIE_REFUSED_TEXT = 'A .ROBLOSECURITY cookie is not allowed (Settings > Accounts > Allow a .ROBLOSECURITY cookie), so it was not stored.';
+export const SECRETS_STORE = 'osKeychain';
+
+/**
+ * Allow a .ROBLOSECURITY cookie.
+ *
+ * Why: Badge icons and cookie place downloads need it, but a cookie is the whole account, so it can be refused outright.
+ * Same for everyone: a person who does not want a cookie used simply does not add one.
+ * v2: lib/assets/service.js:202,654; lib/test-copies.js:147
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: upload_badges, open_test_copy, run_playtest, Accounts
+ * Was the rule accounts.cookie.allowed (a setting until 2026-12-04).
+ */
+export const ACCOUNTS_COOKIE_ALLOWED = true;

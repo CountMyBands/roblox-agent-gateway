@@ -1,5 +1,5 @@
 // @ts-check
-// The OS credential store, the default for the secrets.store rule
+// The OS credential store, the one the gateway uses (SECRETS_STORE)
 // ('osKeychain'). STUB until the Electron shell exists.
 //
 // Target (rebuild plan §3.3):

@@ -414,3 +414,88 @@ export const RECORDINGS_SEGMENT_PATTERN = '^[A-Za-z0-9._-]+$';
  * Applies to: video_capture, start_stop_play
  */
 export const RECORDINGS_STOPPED_BY_PLAY_TEXT = 'The gateway stopped this recording when start_stop_play stopped play, so nothing was lost; this is its result.';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Agents never use a machine's real mouse or keyboard.
+ *
+ * Why: People work on these machines; agents click and type inside Studio with its own tools instead.
+ * Same for everyone: agents simply can't use a machine's real mouse or keyboard; people work on those machines.
+ * v2: lib/machine-control.js:8-11 (machine_input removed); lib/recorder/mac-control.swift:19-20; server.js:2711 instructions (S-161)
+ * Learned from: 9b94652 (machine_input removed)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: instructions, machine_screenshot, user_mouse_input, user_keyboard_input, set_emulated_device
+ * Agents are told: OS_INPUT_BLOCKED_TEXT.
+ * Was the rule osInput.blocked (a setting until 2026-12-04).
+ */
+export const OS_INPUT_BLOCKED = true;
+
+/**
+ * What agents are told when OS_INPUT_BLOCKED acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule osInput.blocked.
+ */
+export const OS_INPUT_BLOCKED_TEXT = "Drive a playtest only from inside Studio: user_mouse_input, user_keyboard_input, set_emulated_device and execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front.";
+
+/**
+ * JPEG quality.
+ *
+ * Why: Readable text at a fraction of the size.
+ * Same for everyone: readable at a fraction of the size; nobody tunes it.
+ * v2: electron/mac-access.cjs:191
+ * Applies to: machine_screenshot
+ * Was the rule screenshots.jpegQuality (a setting until 2026-12-04).
+ */
+export const SCREENSHOTS_JPEG_QUALITY = 80;
+
+/**
+ * Save every image a tool returns.
+ *
+ * Why: Agents copy saved images with save_image instead of decoding base64 in a shell, which antivirus blocks.
+ * Same for everyone: agents need saved images so they never decode base64 in a shell, which antivirus blocks.
+ * v2: server.js:3031; lib/saved-images.js:40-74
+ * Learned from: 81d3625
+ * Applies to: save_image, machine_screenshot, screen_capture
+ * Was the rule images.saveAll (a setting until 2026-12-04).
+ */
+export const IMAGES_SAVE_ALL = true;
+
+/**
+ * Where save_image may write.
+ *
+ * Why: Empty means any absolute path on the hub; a list limits where agents may write images.
+ * Same for everyone: save_image writes where the agent asks on the hub; nobody restricted it.
+ * v2: lib/saved-images.js:113-121
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: save_image
+ * Was the rule images.saveImage.allowedFolders (a setting until 2026-12-04).
+ */
+export const IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS = null;
+
+/**
+ * Give the front window back on Macs.
+ *
+ * Why: When a test copy's Studio takes the front by itself, the Mac app hands it back to what the person was using.
+ * Same for everyone: a test copy must never keep the front window from the person on a Mac.
+ * v2: electron/mac-access.cjs:203-249 (rag-mac-control keep-back for the app's lifetime); lib/recorder/mac-control.swift:103-112
+ * Learned from: 9b94652
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: open_test_copy, start_stop_play
+ * Was the rule focusGuard.enabled (a setting until 2026-12-04).
+ */
+export const FOCUS_GUARD_ENABLED = true;
+
+/**
+ * Show the permissions window at start until granted.
+ *
+ * Why: Screenshots need Screen Recording and the focus guard needs Accessibility; the window comes forward until both are on.
+ * Same for everyone: screenshots and the focus guard need both permissions, so the window shows until they are on.
+ * v2: electron/mac-access.cjs:124,143-151
+ * Learned from: 242c870
+ * Applies to: machine_screenshot
+ * Was the rule macPermissions.promptAtStart (a setting until 2026-12-04).
+ */
+export const MAC_PERMISSIONS_PROMPT_AT_START = true;

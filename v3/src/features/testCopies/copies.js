@@ -2,16 +2,16 @@
 // Test copies: one private copy of the game per agent, so several agents can
 // playtest the same game at once. A copy is the place at one moment:
 //   1. save      the hub's open Studios of that place are saved first
-//                (testCopies.saveHubStudiosFirst), so the download has the
+//                (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), so the download has the
 //                code Rojo synced into them;
 //   2. snapshot  the place's latest saved version, downloaded from Roblox
-//                with the active account (testCopies.download.account), or a
+//                with the active account (TEST_COPIES_DOWNLOAD_ACCOUNT), or a
 //                .rbxl on the hub;
 //   3. deliver   the file copied to the machine that tests it (its place
 //                host's writePlace) and opened there through open_place.
 // Where it goes is src/core/playtestPick.js. Each copy records its purpose
 // (src/core/testCopy.js purposeFrom), so the Devices map names it. Copies an
-// agent forgot are closed by the sweep: unused (testCopies.idleCloseMinutes),
+// agent forgot are closed by the sweep: unused (TEST_COPIES_IDLE_CLOSE_MINUTES),
 // unresponsive, or open with no Studio connected (stray). Never a copy with a
 // playtest held or a call running, and never a window the user opened.
 // v2: lib/test-copies.js; server.js:2830-2878 (wiring, saveLatest), 2896-2933 (sweep).
@@ -31,6 +31,7 @@ import {
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
+  TEST_COPIES_IDLE_CLOSE_MINUTES,
 } from '../../constants/testCopies.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
 import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/agentText.js';
@@ -154,11 +155,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return Buffer.from(await response.arrayBuffer());
   }
 
-  /** The credentials testCopies.download.account allows. */
+  /** The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED). */
   function credentials() {
-    if (rules.get('testCopies.download.account') !== 'activeUploadAccount') return {};
     const c = deps.credentials?.() ?? {};
-    return { apiKey: c.apiKey || '', cookie: rules.get('accounts.cookie.allowed') ? c.cookie || '' : '' };
+    return { apiKey: c.apiKey || '', cookie: c.cookie || '' };
   }
 
   // The place's latest saved version. A Team Create place saves itself every
@@ -283,13 +283,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }));
     const pick = router.pickPlaytestMachines({ asked, state });
     for (const s of pick.skipped) activity.decide(s.decision);
-    if (pick.refusal?.rule === 'signIn.refuseLaunches' && pick.refusal.machine) {
+    if (pick.refusal?.constant === 'signIn.SIGN_IN_REFUSE_LAUNCHES' && pick.refusal.machine) {
       // v2's wording, the one sentence the alert and gateway_status show too.
       const machine = pick.refusal.machine;
       return { refusal: refuse({ ...pick.refusal, detail: { ...pick.refusal.detail, signedOut: signedOutMessage(machine) } }, { signed_out: true }) };
     }
     if (pick.refusal) return { refusal: refuse(pick.refusal) };
-    if (pick.fallback) activity.decide(pick.fallback);
     /** @type {string[]} */
     const reasons = [];
     /** @type {DecisionInit|null} */
@@ -367,7 +366,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const started = now();
     /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
     let saved = null;
-    if (placeId && rules.get('testCopies.saveHubStudiosFirst', { place: String(placeId) })) {
+    if (placeId) { // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST
       try { saved = await saveLatest(placeId); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
       if (TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved')) reuseSeconds = 0;
     }
@@ -404,7 +403,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),
-      ...(saveWarning ? { warning: activity.decide({ rule: 'testCopies.saveHubStudiosFirst', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent() } : {}),
+      ...(saveWarning ? { warning: activity.decide({ constant: 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent() } : {}),
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
     };
     if (args.open !== false) {
@@ -489,7 +488,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * Closes copies left behind: listed copies no tool has touched for
-   * testCopies.idleCloseMinutes, listed copies unresponsive for
+   * TEST_COPIES_IDLE_CLOSE_MINUTES, listed copies unresponsive for
    * TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES, and, on the given machines, copy
    * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
    * Only ever test copies, and never one that is active.
@@ -523,9 +522,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       }
     }
 
+    const idleMs = TEST_COPIES_IDLE_CLOSE_MINUTES * MINUTE;
     for (const id of listed) {
       const machine = id.slice(0, id.indexOf(':'));
-      const idleMs = /** @type {number} */ (rules.get('testCopies.idleCloseMinutes', { machine })) * MINUTE;
       if (!(idleMs > 0) || closed.some((c) => c.target_studio_id === id)) continue;
       const last = lastUsed.get(id);
       if (last === undefined) { lastUsed.set(id, t); continue; }
@@ -538,7 +537,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         }
         continue;
       }
-      closed.push(await closeCopy(id, `unused for ${Math.round(idle / MINUTE)} min`, { rule: 'testCopies.idleCloseMinutes', detail: { minutes: Math.round(idle / MINUTE) } }));
+      closed.push(await closeCopy(id, `unused for ${Math.round(idle / MINUTE)} min`, { constant: 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES', detail: { minutes: Math.round(idle / MINUTE) } }));
       lastUsed.delete(id);
     }
     for (const id of [...lastUsed.keys()]) if (!listed.has(id)) lastUsed.delete(id);

@@ -60,21 +60,13 @@ test('a place already running without MCP is watched, not launched, and ends ope
   const r = await s.open({ machine: 'win', place_id: 42, wait_seconds: 0 });
   assert.equal(r.status, 'starting');
   assert.match(r.message, /never opens a second window/);
-  assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.neverOpenTwice' && d.action === 'skip'));
+  assert.ok(s.decisions().some((d) => d.constant === 'launches.STUDIO_LAUNCH_NEVER_OPEN_TWICE' && d.action === 'skip'));
   s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS);
   const later = await s.open({ machine: 'win', place_id: 42 });
   assert.equal(later.status, 'open_without_mcp');
   assert.equal(later.ok, false);
   assert.match(later.message, /not connected to Studio MCP/);
   assert.equal(s.hosts.get('win').launches.length, 0);
-});
-
-test('with studio.launch.neverOpenTwice off, a running process does not stop a launch', async () => {
-  const s = await setup({ values: { global: { 'studio.launch.neverOpenTwice': false } } });
-  s.hosts.get('win').addProcess({ placeId: 42 }, 30);
-  const r = await s.open({ machine: 'win', place_id: 42 });
-  assert.equal(r.status, 'connected');
-  assert.equal(s.hosts.get('win').launches.length, 1);
 });
 
 test('launches on one machine are spaced by studio.launch.gapMs; other machines are not held', async () => {
@@ -108,7 +100,7 @@ test('a launch that never showed a process fails, and is not relaunched until th
   const refused = await s.open({ machine: 'agent', place_id: 5 });
   assert.equal(refused.status, 'refused');
   assert.match(refused.message, /never connected\. It will not launch it again for another \d+s/);
-  assert.match(refused.message, /rule: Cooldown after a launch that never connected/);
+  assert.match(refused.message, /fixed in code: launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS/);
   s.clock.advance(COOLDOWN);
   s.hosts.get('agent').plan.kind = 'process';
   const ok = await s.open({ machine: 'agent', place_id: 5 });
@@ -142,13 +134,6 @@ test('a signed-out machine is refused before anything launches (signIn.refuseLau
   assert.match(r.message, /^Studio on agent is signed out: sign in\. Nothing was launched/);
   assert.match(r.message, /agent label/);
   assert.equal(s.hosts.get('agent').launches.length, 0);
-});
-
-test('with signIn.refuseLaunches off for a machine, a signed-out machine is launched into', async () => {
-  const s = await setup({ values: { machines: { agent: { 'signIn.refuseLaunches': false } } } });
-  s.hosts.get('agent').logSignIn('dialog');
-  const r = await s.open({ machine: 'agent', place_id: 3 });
-  assert.equal(r.status, 'connected');
 });
 
 test('a launch that lands on the login dialog fails within seconds and its test copy is closed', async () => {
@@ -213,8 +198,8 @@ test('launches are persisted: a restarted launcher still knows the windows it op
   assert.ok(second >= t0);
 });
 
-test('the description states the cooldown from the rule', async () => {
-  const s = await setup({ values: { global: { 'studio.launch.relaunchCooldownMs': 300000 } } });
-  assert.match(s.launch.tools[0].description, /not retried for 5 min/);
+test('the description states the cooldown fixed in code', async () => {
+  const s = await setup();
+  assert.match(s.launch.tools[0].description, /not retried for 10 min/);
   assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
 });

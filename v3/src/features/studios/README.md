@@ -92,4 +92,4 @@ Matches v2. The list has: `place` (`placeId`, `universeId`, `creatorType`, `crea
 
 `inUse` and `rojo` go only to `list()`/`snapshot()` (dashboard), not to agents. Where v2 named its config entry (`disabledTools`), v3 names the setting "Agents may start Play". Refusals and holds end with the `(rule: …)` / `(fixed in code: …)` suffix every Decision carries.
 
-In observe mode (`gateway.mode`), the gateway sends no `execute_luau` of its own. Places stay unread, and `get_console_output`'s `errors_only`/`since` are refused.
+In observe mode (`GATEWAY_MODE`), the gateway sends no `execute_luau` of its own. Places stay unread, and `get_console_output`'s `errors_only`/`since` are refused.

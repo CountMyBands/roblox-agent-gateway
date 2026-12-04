@@ -42,7 +42,7 @@ test("the user's own window with undo history can't be judged, so it needs disca
   assert.equal(r.reason, 'unsaved_changes');
   assert.equal(r.unsaved_work, 'unknown');
   assert.match(r.error, /^Not closed: the window has undo history \(last change: 'Move'\)/);
-  assert.match(r.error, /rule: Never close a window with unsaved edits/);
+  assert.match(r.error, /fixed in code: launches.STUDIO_CLOSE_UNSAVED_CHECK/);
   const d = await s.close({ target_studio_id: 'win:mine', user_studio: true, discard_unsaved: true });
   assert.equal(d.closed, true);
   assert.equal(d.unsaved_work, 'discarded');
@@ -66,20 +66,18 @@ test('a window the gateway opened: nothing edited since its baseline closes; an 
   assert.equal(s.launch.launcher.openedAs(opened.target_studio_id).outcome, 'closed');
 });
 
-test('Team Create edits are already saved; with the unsaved check off, edits are discarded with a Decision', async () => {
+test('Team Create edits are already saved; other edits are always refused (STUDIO_CLOSE_UNSAVED_CHECK)', async () => {
   const s = await setup();
   const a = await s.open({ machine: 'win', place_id: 8 });
   Object.assign(s.studios.get(a.target_studio_id), { undo: 'Move', editors: 2 });
   const tc = await s.close({ target_studio_id: a.target_studio_id });
   assert.equal(tc.unsaved_work, 'team_create');
 
-  const off = await setup({ values: { global: { 'studio.close.unsavedCheck': false } } });
-  const b = await off.open({ machine: 'win', place_id: 9 });
-  off.studios.get(b.target_studio_id).undo = 'Move';
-  const r = await off.close({ target_studio_id: b.target_studio_id });
-  assert.equal(r.closed, true);
-  assert.equal(r.unsaved_work, 'discarded');
-  assert.ok(off.decisions().some((x) => x.rule === 'studio.close.unsavedCheck' && x.action === 'close'));
+  const b = await s.open({ machine: 'win', place_id: 9 });
+  s.studios.get(b.target_studio_id).undo = 'Move';
+  const r = await s.close({ target_studio_id: b.target_studio_id });
+  assert.equal(r.closed, false);
+  assert.ok(s.decisions().some((x) => x.constant === 'launches.STUDIO_CLOSE_UNSAVED_CHECK' && x.action === 'refuse'));
 });
 
 test('never during a playtest: Play mode or a held turn', async () => {

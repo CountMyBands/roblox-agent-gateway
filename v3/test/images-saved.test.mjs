@@ -64,9 +64,9 @@ test('every image a tool returns is saved under <data>/screenshots and the resul
   assert.deepEqual(feature.images.recent().map((r) => r.tool), ['screen_capture', 'capture_plugin_gui', 'capture_plugin_gui', 'machine_screenshot']);
 });
 
-test('images.saveAll off leaves results untouched', () => {
-  const { feature, dataDir } = fixture({ values: { global: { 'images.saveAll': false } } });
-  const r = imageResult(PNG);
+test('a result without images is left untouched (every image is saved: IMAGES_SAVE_ALL)', () => {
+  const { feature, dataDir } = fixture();
+  const r = { content: [{ type: 'text', text: 'no picture' }] };
   assert.equal(feature.save('screen_capture', r), r);
   assert.equal(fs.existsSync(path.join(dataDir, 'screenshots')), false);
 });
@@ -117,18 +117,14 @@ test('save_image refusals each name their reason: unsaved sources, wrong extensi
   assert.equal(activity.list().filter((e) => e.kind === 'decision' && e.action === 'refuse').length, 4);
 });
 
-test('images.saveImage.allowedFolders limits where save_image writes; empty (the default) means anywhere absolute', async () => {
-  const allowed = tmpDir();
+test('save_image writes to any absolute path on the hub (IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS: null)', async () => {
+  const one = tmpDir();
   const other = tmpDir();
-  const { feature, saveImage, rules } = fixture({ values: { global: { 'images.saveImage.allowedFolders': [allowed] } } });
+  const { feature, saveImage } = fixture();
   const mine = /Image saved at (.+?)\. /.exec(feature.save('screen_capture', imageResult(PNG)).content.at(-1).text)[1];
-  assert.equal(body(await saveImage({ source: mine, destination: path.join(allowed, 'new', 'ok.png') })).ok, true);
-  const refused = await saveImage({ source: mine, destination: path.join(other, 'no.png') });
-  assert.equal(refused.refusal.decision.rule, 'images.saveImage.allowedFolders');
-  assert.match(refused.content[0].text, /\(rule: Where save_image may write\)/);
-  assert.match(feature.tools[0].inputSchema.properties.destination.description, new RegExp(`under ${allowed.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`));
-  rules.useValues({});
+  assert.equal(body(await saveImage({ source: mine, destination: path.join(one, 'new', 'ok.png') })).ok, true);
   assert.equal(body(await saveImage({ source: mine, destination: path.join(other, 'yes.png') })).ok, true);
+  assert.doesNotMatch(feature.tools[0].inputSchema.properties.destination.description, /under /);
 });
 
 test('saved images older than data.images.keepDays are pruned when new ones arrive, at most hourly, as a Decision', () => {

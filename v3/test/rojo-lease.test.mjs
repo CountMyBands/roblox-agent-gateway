@@ -7,6 +7,7 @@ import { RuleRefusal } from '../src/rules/decision.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
 import { mayHost, maySync, syncRefusal } from '../src/core/rojoAccess.js';
 import { HEALTH_CONNECT_TIMEOUT_MS, HEALTH_RECONNECT_MAX_MS } from '../src/constants/health.js';
+import { ROJO_CONNECT_RELEASE_AFTER_GONE_MS } from '../src/constants/rojo.js';
 
 /** A registry with rule values: {global: {...}, machines: {m: {...}}}. */
 function rules(values = {}) {
@@ -23,7 +24,7 @@ test('the first window is granted a project and the map draws one holder', () =>
   const leases = new RojoLeases({ rules: rules() });
   const d = leases.acquire('hollow-game', WIN, { by: 'agent-1', now: T0 });
   assert.equal(d.action, 'approve');
-  assert.equal(d.rule, 'rojo.connect.exclusive');
+  assert.equal(d.constant, 'rojo.ROJO_CONNECT_EXCLUSIVE');
   assert.equal(d.detail.outcome, 'granted');
   assert.match(d.forAgent(), /^Rojo project 'hollow-game' now syncs to Hollow Game \(win:a1\) on 'win'/);
   assert.deepEqual(leases.list(['hollow-game', 'sim']), [
@@ -41,9 +42,9 @@ test('a second window is refused, naming the holder, its machine and how to take
   leases.acquire('hollow-game', WIN, { now: T0 });
   const d = leases.acquire('hollow-game', MAC, { now: T0 + 1000 });
   assert.equal(d.action, 'refuse');
-  assert.equal(d.rule, 'rojo.connect.exclusive');
+  assert.equal(d.constant, 'rojo.ROJO_CONNECT_EXCLUSIVE');
   assert.equal(d.detail.outcome, 'refused');
-  assert.equal(d.forAgent(), "Rojo project 'hollow-game' is already syncing to Studio Hollow Game (win:a1) on 'win' (since 2026-12-04T10:00:00.000Z), and a project syncs to one Studio window at a time. To move it to this window, call rojo_connect again with takeover: true; Hollow Game (win:a1) then stops syncing it. (rule: A project syncs to one Studio window at a time)");
+  assert.equal(d.forAgent(), "Rojo project 'hollow-game' is already syncing to Studio Hollow Game (win:a1) on 'win' (since 2026-12-04T10:00:00.000Z), and a project syncs to one Studio window at a time. To move it to this window, call rojo_connect again with takeover: true; Hollow Game (win:a1) then stops syncing it. (fixed in code: rojo.ROJO_CONNECT_EXCLUSIVE)");
   assert.throws(() => { throw new RuleRefusal(d); }, /takeover: true/);
   assert.equal(leases.holderOf('hollow-game').studioId, 'win:a1', 'the holder keeps it');
 });
@@ -53,7 +54,7 @@ test('an explicit takeover moves the project and names the previous holder', () 
   leases.acquire('hollow-game', WIN, { by: 'user', now: T0 });
   const d = leases.acquire('hollow-game', MAC, { takeover: true, by: 'agent-2', now: T0 + 1000 });
   assert.equal(d.action, 'other');
-  assert.equal(d.rule, 'rojo.connect.takeover');
+  assert.equal(d.constant, 'rojo.ROJO_CONNECT_TAKEOVER');
   assert.equal(d.detail.outcome, 'takenOver');
   assert.equal(d.detail.previousId, 'win:a1');
   assert.equal(d.detail.previousBy, 'user');
@@ -64,25 +65,9 @@ test('an explicit takeover moves the project and names the previous holder', () 
   assert.deepEqual(entry.also, []);
 });
 
-test('with takeover set to refuse, even an explicit takeover is refused, and the text does not offer one', () => {
-  const r = rules({ global: { 'rojo.connect.takeover': 'refuse' } });
-  const leases = new RojoLeases({ rules: r });
-  leases.acquire('hollow-game', WIN, { now: T0 });
-  const asked = leases.acquire('hollow-game', MAC, { takeover: true, now: T0 + 1 });
-  assert.equal(asked.action, 'refuse');
-  assert.equal(asked.rule, 'rojo.connect.takeover');
-  assert.equal(asked.valueFrom, 'user');
-  assert.match(asked.forAgent(), /syncing to Studio Hollow Game \(win:a1\) on 'win'.*taking a project over is turned off\. Disconnect it there first \(rojo_connect action disconnect on win:a1\)/);
-  assert.doesNotMatch(asked.forAgent(), /takeover: true/);
-  const plain = leases.acquire('hollow-game', MAC, { now: T0 + 2 });
-  assert.equal(plain.rule, 'rojo.connect.exclusive');
-  assert.doesNotMatch(plain.forAgent(), /takeover: true/);
-  assert.equal(leases.holderOf('hollow-game').studioId, 'win:a1');
-});
-
-test('a window that is gone keeps its project for releaseAfterGoneMs, then the project is freed', () => {
-  const r = rules({ machines: { win: { 'rojo.connect.releaseAfterGoneMs': 30000 } } });
-  const leases = new RojoLeases({ rules: r });
+test('a window that is gone keeps its project for ROJO_CONNECT_RELEASE_AFTER_GONE_MS, then the project is freed', () => {
+  const after = ROJO_CONNECT_RELEASE_AFTER_GONE_MS;
+  const leases = new RojoLeases({ rules: rules() });
   leases.acquire('hollow-game', WIN, { now: T0 });
   assert.deepEqual(leases.onStudioGone('win:a1', T0 + 1000), []);
   assert.equal(leases.list()[0].holder.goneAt, T0 + 1000);
@@ -90,18 +75,19 @@ test('a window that is gone keeps its project for releaseAfterGoneMs, then the p
   // back in the list: the clock resets
   leases.onStudioSeen('win:a1');
   assert.deepEqual(leases.onStudioGone('win:a1', T0 + 40000), []);
-  const freed = leases.onStudioGone('win:a1', T0 + 70000);
+  assert.deepEqual(leases.onStudioGone('win:a1', T0 + 40000 + after - 1), []);
+  const freed = leases.onStudioGone('win:a1', T0 + 40000 + after);
   assert.equal(freed.length, 1);
-  assert.equal(freed[0].rule, 'rojo.connect.releaseAfterGoneMs');
-  assert.equal(freed[0].valueFrom, 'machine');
-  assert.match(freed[0].forAgent(), /freed from Studio Hollow Game \(win:a1\) on 'win': the window was gone for 30 s/);
+  assert.equal(freed[0].constant, 'rojo.ROJO_CONNECT_RELEASE_AFTER_GONE_MS');
+  assert.equal(freed[0].valueFrom, 'constant');
+  assert.match(freed[0].forAgent(), new RegExp(`freed from Studio Hollow Game \\(win:a1\\) on 'win': the window was gone for ${after / 1000} s`));
   assert.deepEqual(leases.list(['hollow-game']), [{ project: 'hollow-game', holder: null, also: [] }]);
-  assert.equal(leases.acquire('hollow-game', MAC, { now: T0 + 70001 }).detail.outcome, 'granted');
+  assert.equal(leases.acquire('hollow-game', MAC, { now: T0 + 40000 + after + 1 }).detail.outcome, 'granted');
 });
 
 test('an expired holder never blocks a new window, and the default delay outlasts a machine reconnect', () => {
   const r = rules();
-  const after = r.get('rojo.connect.releaseAfterGoneMs');
+  const after = ROJO_CONNECT_RELEASE_AFTER_GONE_MS;
   assert.ok(after > HEALTH_RECONNECT_MAX_MS + HEALTH_CONNECT_TIMEOUT_MS);
   const leases = new RojoLeases({ rules: r });
   leases.acquire('hollow-game', WIN, { now: T0 });
@@ -111,22 +97,6 @@ test('an expired holder never blocks a new window, and the default delay outlast
   leases.release('hollow-game', 'agent:b2');
   assert.equal(leases.holderOf('hollow-game'), null);
   assert.equal(leases.release('hollow-game', 'agent:b2'), false);
-});
-
-test('with exclusive off, two windows sync one project and the Decision says so', () => {
-  const r = rules({ global: { 'rojo.connect.exclusive': false } });
-  const leases = new RojoLeases({ rules: r });
-  leases.acquire('hollow-game', WIN, { now: T0 });
-  const d = leases.acquire('hollow-game', MAC, { now: T0 + 1 });
-  assert.equal(d.action, 'approve');
-  assert.equal(d.rule, 'rojo.connect.exclusive');
-  assert.equal(d.value, false);
-  assert.equal(d.detail.outcome, 'shared');
-  assert.deepEqual(d.detail.sharedWith, ['win:a1']);
-  assert.match(d.forAgent(), /as well as Hollow Game \(win:a1\) on 'win': one window per project is off/);
-  const [entry] = leases.list();
-  assert.equal(entry.holder.studioId, 'win:a1');
-  assert.deepEqual(entry.also.map((l) => l.studioId), ['agent:b2']);
 });
 
 test('a window granted a second project drops its first (one project per Studio)', () => {

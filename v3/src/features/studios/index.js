@@ -158,7 +158,7 @@ export function createFeature(ctx) {
   const withStudioId = (backend, tool, args, studioId) => (backend.tools.find((x) => x.name === tool)?.inputSchema?.properties?.studio_id ? { ...args, studio_id: studioId } : args);
 
   /** May the gateway run its own read-only Luau (place reads) on this machine? @param {string} machine */
-  const mayProbe = (machine) => rules.get('gateway.mode') === 'full'
+  const mayProbe = (machine) => router.mode === 'full'
     && !/** @type {string[]} */ (rules.get('tools.disabled')).includes(LUAU_TOOL)
     && !/** @type {string[]} */ (rules.get('tools.disabled', { machine })).includes(LUAU_TOOL);
 
@@ -197,7 +197,7 @@ export function createFeature(ctx) {
   /**
    * When every Studio on a machine is quarantined, its MCP server (or its
    * link to Studio) may be what is wedged: restart it, at most once per
-   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, while health.restartWhenAllStuck is on.
+   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS (HEALTH_RESTART_WHEN_ALL_STUCK: always).
    * @param {string} fullId
    */
   async function restartIfAllStuck(fullId) {
@@ -205,12 +205,11 @@ export function createFeature(ctx) {
     if ('problem' in t) return;
     const ids = [...(listed.get(t.machine)?.keys() ?? [])];
     if (!ids.length || !ids.every((id) => health.blocked(id))) return;
-    if (rules.get('health.restartWhenAllStuck', { machine: t.machine }) !== true) return;
     const last = allStuckRestartAt.get(t.machine);
     if (last !== undefined && clock.now() - last < HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS) return;
     allStuckRestartAt.set(t.machine, clock.now());
     activity.decide({
-      rule: 'health.restartWhenAllStuck', action: 'restart', machine: t.machine, studio: fullId,
+      constant: 'health.HEALTH_RESTART_WHEN_ALL_STUCK', action: 'restart', machine: t.machine, studio: fullId,
       summary: `Restarting '${t.machine}': every Studio on it (${ids.length}) stopped responding`,
       detail: { studios: ids, lastTool: health.state(fullId).state === 'ok' ? null : /** @type {*} */ (health.state(fullId)).lastTool },
     });

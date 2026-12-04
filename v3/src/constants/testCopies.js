@@ -459,3 +459,50 @@ export const TEST_COPIES_DOWNLOAD_URL_COOKIE = 'https://assetdelivery.roblox.com
  * Applies to: open_test_copy, run_playtest
  */
 export const TEST_COPIES_DOWNLOAD_ERROR_CHARS = 200;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Save the hub's Studios before a copy.
+ *
+ * Why: A copy is downloaded from Roblox, so the hub's open Studio of that place is saved first to include the code Rojo synced into it.
+ * Same for everyone: a copy without the code Rojo just synced tests the wrong thing.
+ * v2: server.js:2849-2878 (saveLatest); lib/test-copies.js:291-298
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT.
+ * Was the rule testCopies.saveHubStudiosFirst (a setting until 2026-12-04).
+ */
+export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST = true;
+
+/**
+ * What agents are told when TEST_COPIES_SAVE_HUB_STUDIOS_FIRST acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule testCopies.saveHubStudiosFirst.
+ */
+export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT = 'The hub Studio could not be saved first, so this copy is the place as Roblox last saved it (an earlier save or autosave) and may not have the code synced since. Check that your change is in it before trusting a result.';
+
+/**
+ * Account that downloads the place.
+ *
+ * Why: Downloading a place needs a Roblox credential; today the active upload account's place key or cookie is used.
+ * Same for everyone: the active upload account is the only credential there is to download with.
+ * v2: server.js:2835-2839 (credentials)
+ * Learned from: 8b1bb59
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Was the rule testCopies.download.account (a setting until 2026-12-04).
+ */
+export const TEST_COPIES_DOWNLOAD_ACCOUNT = 'activeUploadAccount';
+
+/**
+ * Close a copy left unused for (min).
+ *
+ * Why: Agents forget to close copies; one no tool has touched for this long is closed and its file deleted (0 never).
+ * Same for everyone: a copy nobody touched for 10 min is forgotten, and everyone wants it closed.
+ * v2: lib/test-copies.js:38,441-449
+ * Learned from: e95f30d
+ * Applies to: open_test_copy, run_playtest
+ * Was the rule testCopies.idleCloseMinutes (a setting until 2026-12-04).
+ */
+export const TEST_COPIES_IDLE_CLOSE_MINUTES = 10;

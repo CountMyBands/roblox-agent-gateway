@@ -129,11 +129,11 @@ function backend(id, fake, { remote = false, transport = { kind: 'local', comman
 
 async function fixture({ studio = {}, values, deps = {}, machines = [{ id: 'test' }], now } = {}) {
   const rules = createRegistry();
-  // The gateway acts (gateway.mode full), as v2 always did; observe mode refuses execute_luau.
-  rules.useValues({ ...values, global: { 'gateway.mode': 'full', ...values?.global } });
+  if (values) rules.useValues(values);
   const activity = new Activity(rules);
   const fake = fakeStudios(studio);
-  const router = new Router({ rules, activity, backends: machines.map((m) => backend(m.id, fake, m)) });
+  // The gateway acts (mode full), as v2 always did; observe mode (GATEWAY_MODE until the cut-over) refuses execute_luau.
+  const router = new Router({ rules, activity, backends: machines.map((m) => backend(m.id, fake, m)), mode: 'full' });
   const dataDir = tmpDir();
   const feature = createFeature({ rules, activity, router, dataDir, now, deps: { relayPort: 0, tailscale: noTailscale, ...deps } });
   await feature.start();
@@ -157,8 +157,6 @@ test('the three tools are declared with v2\'s names and schemas, none read-only,
     assert.deepEqual(byName.insert_instance.inputSchema.required, ['target_studio_id', 'file_path']);
     assert.match(byName.insert_instance.inputSchema.properties.file_path.description, /C:\/models, .*art/);
     assert.match(byName.paste_instance.inputSchema.properties.key.description, /Default: the latest pending copy/);
-    f.rules.useValues({ global: { 'transfer.paste.newestWhenNoKey': false } });
-    assert.match(byName.paste_instance.inputSchema.properties.key.description, /Required/);
   } finally { await f.close(); }
 });
 
@@ -201,7 +199,7 @@ test('copy_instance/paste_instance relay opaque payloads over HTTP without expos
     assert.equal(pasted.deletedFromGateway, true);
     assert.equal(JSON.stringify(pasted).includes('RBXM-PAYLOAD'), false);
     assert.equal(feature.summary().pending.length, 0);
-    const newest = f.decisions({ rule: 'transfer.paste.newestWhenNoKey' });
+    const newest = f.decisions({ constant: 'transfer.TRANSFER_PASTE_NEWEST_WHEN_NO_KEY' });
     assert.equal(newest.length, 1, 'picking the newest copy is a Decision');
     assert.equal(newest[0].detail.key, copied.key);
 
@@ -262,20 +260,6 @@ test('a failed paste keeps the copy parked and says so', async () => {
   } finally { await f.close(); }
 });
 
-test('paste without a key is refused, naming the rule, when pasting the newest copy is off', async () => {
-  const f = await fixture({ values: { global: { 'transfer.paste.newestWhenNoKey': false } } });
-  try {
-    const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }));
-    const refused = await f.call('paste_instance', { target_studio_id: 'test:beta' });
-    assert.ok(refused.refusal);
-    assert.equal(refused.refusal.decision.rule, 'transfer.paste.newestWhenNoKey');
-    assert.match(refused.content[0].text, /needs a key/);
-    assert.match(refused.content[0].text, /\(rule: Paste the newest copy when no key is given\)/);
-    assert.ok(f.feature.store.get(copied.key), 'nothing was pasted');
-    assert.equal(jsonText(await f.call('paste_instance', { target_studio_id: 'test:beta', key: copied.key })).ok, true);
-  } finally { await f.close(); }
-});
-
 test('without Network the copy rides base64 chunks through execute_luau, byte for byte, via a ServerStorage stash', async () => {
   // 300 KB of payload forces several copy chunks and two paste chunks.
   const f = await fixture({ studio: { noNetwork: true, payloadBytes: 300 * 1024 } });
@@ -318,17 +302,6 @@ test('without Network the copy rides base64 chunks through execute_luau, byte fo
   } finally { await f.close(); }
 });
 
-test('with HttpEnabled switching off by rule, the scripts never raise it and copies go inline', async () => {
-  const f = await fixture({ values: { global: { 'transfer.allowToggleHttpEnabled': false } } });
-  try {
-    const check = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', check_only: true }));
-    assert.match(f.fake.runs[0].code, /^local ALLOW_TOGGLE = false$/m);
-    assert.equal(check.mode, 'inline');
-    assert.equal(check.check.cause, 'http-off');
-    assert.equal(f.decisions({ rule: 'transfer.allowToggleHttpEnabled', action: 'skip' }).length, 1);
-  } finally { await f.close(); }
-});
-
 test('the HttpEnabled flip moves the window\'s undo baseline, but only when nothing had been edited', async () => {
   const steps = { 'test:alpha': 5, 'test:beta': 9 };
   const baselines = { 'test:alpha': 5, 'test:beta': 7 };
@@ -357,11 +330,10 @@ test('a remote machine tries its forwarded address first and falls back to the t
   const f = await fixture({
     studio: { denied: ['alpha@127.0.0.1', 'beta'] },
     machines: [{ id: 'mac', remote: true, transport: { kind: 'ssh', command: 'ssh', args: ['user@mac', 'StudioMCP'] } }],
-    deps: { spawn },
+    // The tailnet stand-in: the same relay, under a host name the allow list treats differently.
+    deps: { spawn, tailscale: async (args) => ({ error: null, stdout: args[0] === 'status' ? JSON.stringify({ Self: { DNSName: 'localhost.' } }) : '', stderr: '' }) },
   });
   try {
-    // The tailnet stand-in: the same relay, under a host name the allow list treats differently.
-    f.rules.useValues({ global: { 'gateway.mode': 'full', 'transfer.publicUrl': `http://localhost:${f.feature.port}` } });
     runs[0].stderr.emit('data', 'debug1: remote forward success for: listen 127.0.0.1\n');
     assert.deepEqual(f.feature.relayUrlsFor('mac'), [`http://127.0.0.1:${f.feature.port}`, `http://localhost:${f.feature.port}`]);
     const check = jsonText(await f.call('copy_instance', { target_studio_id: 'mac:alpha', check_only: true }));

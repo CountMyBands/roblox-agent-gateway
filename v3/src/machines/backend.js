@@ -117,10 +117,8 @@ export class Backend {
     return this.machine.enabled !== false && this.rules.get('machines.enabled', this.ctx) !== false;
   }
 
-  /** The machines.remote rule; 'auto' means "its command is ssh". */
+  /** Remote exactly when it is reached over SSH (MACHINES_REMOTE: 'auto', fixed in code). */
   get remote() {
-    const how = this.rules.get('machines.remote', this.ctx);
-    if (how !== 'auto') return how === 'remote';
     return this.machine.transport?.kind === 'ssh' || /(^|[\\/])ssh(\.exe)?$/i.test(String(this.machine.transport?.command ?? ''));
   }
 

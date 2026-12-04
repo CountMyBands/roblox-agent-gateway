@@ -314,7 +314,7 @@ export function cancelRefusal(request) {
 /**
  * Remembers which file hashes already became assets, so a repeat upload is
  * flagged on the card with the id that already exists
- * (uploads.ledger.duplicateContent).
+ * (UPLOADS_LEDGER_DUPLICATE_CONTENT).
  */
 export class Ledger {
   /** @param {string} dir @param {{now?: () => number}} [o] */

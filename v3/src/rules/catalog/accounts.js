@@ -1,33 +1,8 @@
 // @ts-check
-// Roblox accounts and the secrets they hold: Open Cloud keys, the
-// .ROBLOSECURITY cookie, which account signs what, and where secrets live
-// (the account test copies download with is in testCopies.js).
+// Roblox accounts and their secrets: nothing here a person changes. Secrets
+// always live in the OS credential store and a cookie is used whenever one
+// was added (src/constants/accounts.js: SECRETS_STORE, ACCOUNTS_COOKIE_ALLOWED).
+// The group stays so the Rules page and the constants keep one area per file.
 // v2: lib/assets/accounts.js and the account routes in lib/assets/service.js.
-// (v2's one-time import from the old rbx-asset-gateway app, lib/assets/migrate.js,
-// is not carried: it already ran, and v3 imports accounts from v2 itself.)
-import { defineRule, t } from '../define.js';
 
-const group = 'accounts';
-
-export default [
-  // ------------------------------------------------------------- storage
-  defineRule({
-    id: 'secrets.store', title: 'Where keys and cookies are stored', group,
-    type: t.choice(['osKeychain', 'plaintextFile']), default: 'osKeychain', safetyRail: true, applies: 'app-restart',
-    why: 'Keys and session cookies are full-account credentials, so they live in the OS credential store (Keychain, Windows Credential Manager) rather than a JSON file.',
-    learnedFrom: { date: '2026-12-04', ref: 'The one deliberate security change approved for v3; v2 kept them in plaintext accounts.json (mode 0600, which Windows ignores).' },
-    v2: 'lib/assets/accounts.js:71-74 (plaintext JSON accounts.json, mode 0600)',
-  }),
-
-  // -------------------------------------------------------------- cookie
-  defineRule({
-    id: 'accounts.cookie.allowed', title: 'Allow a .ROBLOSECURITY cookie', group,
-    type: t.switch(), default: true, safetyRail: true,
-    why: 'Badge icons and cookie place downloads need it, but a cookie is the whole account, so it can be refused outright.',
-    appliesTo: ['upload_badges', 'open_test_copy', 'run_playtest', 'Accounts'],
-    v2: 'lib/assets/service.js:202,654; lib/test-copies.js:147',
-  }),
-  // v2's eye icon (accounts.reveal.allowed) is gone: a secret is never sent
-  // to the dashboard, only "set 2 days ago" (rebuild plan 3.3; constants
-  // ACCOUNTS_SECRETS_NEVER_SHOWN).
-];
+export default [];

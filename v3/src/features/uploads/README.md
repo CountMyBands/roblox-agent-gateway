@@ -40,7 +40,7 @@ Who is calling is a `caller`:
 - `{device: '<machine name>'}`: a paired device. It may approve or decline only while the per-machine rule `devices.canApprove` is on for it, and never changes accounts.
 - Anything else is refused (`UPLOADS_APPROVE_NEEDS_CALLER`).
 
-Every refusal throws a `RuleRefusal` whose `decision` names the rule or constant (`devices.canApprove`, `uploads.UPLOADS_APPROVE_NEEDS_CALLER`, `accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB`, `accounts.cookie.allowed`) and is in the Activity feed. Map it to HTTP 403 with `e.message`.
+Every refusal throws a `RuleRefusal` whose `decision` names the rule or constant (`devices.canApprove`, `uploads.UPLOADS_APPROVE_NEEDS_CALLER`, `accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB`) and is in the Activity feed. Map it to HTTP 403 with `e.message`.
 
 | Call | Returns |
 |---|---|
@@ -62,7 +62,9 @@ There is no reveal: v2's eye icon is gone (rebuild plan §3.3, `ACCOUNTS_SECRETS
 
 ## Rules it reads
 
-`uploads.locked`, `uploads.approval.ttlHours`, `uploads.notify.sound`, `uploads.notify.bringToFront`, `uploads.autoDecide.approveClear`, `uploads.autoDecide.declineViolations`, `uploads.autoDecide.approveWithoutImages`, `uploads.autoDecide.splitViolations`, `uploads.autoDecide.caution`, `uploads.ledger.duplicateContent`, `uploads.images.bleedAlpha`, `uploads.animations.requireApproval`, `uploads.attribution.enabled`, `uploads.onDecline.agentAction`, `screening.enabled`, `screening.model`, `screening.fallbackModel`, `screening.effort`, `screening.onError`, `screening.prompt`, `secrets.store`, `accounts.cookie.allowed`, `devices.canApprove` (read only). Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
+Settings: `uploads.locked`, `uploads.autoDecide.approveClear`, `uploads.autoDecide.approveWithoutImages`, `uploads.animations.requireApproval`, `screening.enabled`, `screening.model`, `screening.effort`, `devices.canApprove` (read only).
+
+Fixed in code (`src/constants/`): `UPLOADS_APPROVAL_TTL_HOURS`, `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_ATTRIBUTION_ENABLED`, `UPLOADS_ON_DECLINE_AGENT_ACTION`, `SCREENING_FALLBACK_MODEL`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
 
 ## Screening providers
 
@@ -70,7 +72,7 @@ A provider is `{name, judge(call), status?()}`. `judge` gets `{prompt, images, m
 
 ## `deps` (all optional)
 
-`fetch` (Roblox), `sleep`, `roblox` (a whole client), `secrets` (a SecretStore; default from `secrets.store` + `safeStorage`), `safeStorage` (Electron's, for the OS keychain), `screeningProvider`, `spawn` and `env` (the Codex provider), `standards` (`() => string`; default reads `reference/community-standards.md`), `requirePlace` (`(fullId) => Promise<PlaceInfo>`, the studios feature's shared place lookup), `argv` (for `--lock-uploads`), `approvalWaitMs` (tests only), `tmpDir`.
+`fetch` (Roblox), `sleep`, `roblox` (a whole client), `secrets` (a SecretStore; default from `SECRETS_STORE` + `safeStorage`), `safeStorage` (Electron's, for the OS keychain), `screeningProvider`, `spawn` and `env` (the Codex provider), `standards` (`() => string`; default reads `reference/community-standards.md`), `requirePlace` (`(fullId) => Promise<PlaceInfo>`, the studios feature's shared place lookup), `argv` (for `--lock-uploads`), `approvalWaitMs` (tests only), `tmpDir`.
 
 ## Data
 

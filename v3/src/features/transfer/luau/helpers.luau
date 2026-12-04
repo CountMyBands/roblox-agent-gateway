@@ -1,6 +1,6 @@
 -- Shared by every transfer script. HttpEnabled is raised only for the request
 -- and restored afterwards (the MCP plugin context may toggle it), and only
--- while the transfer.allowToggleHttpEnabled rule allows it (ALLOW_TOGGLE).
+-- while ALLOW_TOGGLE is true (always: TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED).
 local ALLOW_TOGGLE = __ALLOW_TOGGLE__
 local HttpService = game:GetService("HttpService")
 local SerializationService = game:GetService("SerializationService")

@@ -568,3 +568,74 @@ export const DEVICES_UPDATES_GH_PATH = null;
  * Was the fixed rule devices.updates.assetNamePattern.
  */
 export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Device port.
+ *
+ * Why: Companion apps and remote dashboards reach the hub on this port.
+ * Same for everyone: one fixed port; nobody changed it.
+ * v2: lib/devices.js:26-27 (devices.port); server.js:2935-2943 (env STUDIO_GATEWAY_DEVICE_PORT)
+ * Learned from: 3c6e053
+ * Applies to: Devices, list_devices, machine_screenshot, dashboard
+ * Was the rule devices.port (a setting until 2026-12-04).
+ */
+export const DEVICES_PORT = 4760;
+
+/**
+ * Publish on your tailnet.
+ *
+ * Why: Runs 'tailscale serve' at start so devices can reach the hub away from home and remote Studios can reach the copy relay; it changes this PC's Tailscale settings.
+ * Same for everyone: fundamental to how the app works: devices and remote Studios reach the hub over the tailnet.
+ * v2: lib/devices.js:705-718, 749; server.js:757,1093-1096, 2938, 2944, 2953-2966 (devices.tailscale / transfer.tailscale; was also transfer.tailscale.publish)
+ * Learned from: 3c6e053
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Applies to: Devices, list_devices, dashboard, copy_instance, paste_instance, insert_instance
+ * Was the rule devices.tailscale.publish (a setting until 2026-12-04).
+ */
+export const DEVICES_TAILSCALE_PUBLISH = true;
+
+/**
+ * Pair devices only from the hub PC.
+ *
+ * Why: A paired device cannot mint tokens for other devices.
+ * Same for everyone: a paired device minting tokens for other devices is never wanted.
+ * v2: lib/devices.js:789, 795; lib/request-guard.js:38
+ * Learned from: 3c6e053
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, list_devices
+ * Agents are told: DEVICES_PAIR_ONLY_FROM_HUB_TEXT.
+ * Was the rule devices.pairOnlyFromHub (a setting until 2026-12-04).
+ */
+export const DEVICES_PAIR_ONLY_FROM_HUB = true;
+
+/**
+ * What agents are told when DEVICES_PAIR_ONLY_FROM_HUB acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule devices.pairOnlyFromHub.
+ */
+export const DEVICES_PAIR_ONLY_FROM_HUB_TEXT = 'Pair a device from the hub PC itself.';
+
+/**
+ * Devices report system info.
+ *
+ * Why: Host name, user name, CPU, memory and uptime are sent to the hub for list_devices.
+ * Same for everyone: it only goes to your own hub, for list_devices.
+ * v2: client/rag-client.mjs:48-64
+ * Applies to: Devices, list_devices
+ * Was the rule devices.shareSystemInfo (a setting until 2026-12-04).
+ */
+export const DEVICES_SHARE_SYSTEM_INFO = true;
+
+/**
+ * Install device updates without asking.
+ *
+ * Why: Keeps every device on the same version as the hub: a newer version is downloaded, verified and installed, and the app restarts by itself.
+ * Same for everyone: every device must run the hub's version to talk to it.
+ * v2: electron/updater.cjs:118-162
+ * Applies to: Devices, Updates
+ * Was the rule devices.updates.autoInstall (a setting until 2026-12-04).
+ */
+export const DEVICES_UPDATES_AUTO_INSTALL = true;

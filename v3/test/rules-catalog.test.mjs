@@ -13,7 +13,7 @@ const CONSTANTS = path.join(SRC, 'constants');
 
 test('every rule is valid, unique and filed in its own group', () => {
   const r = createRegistry(); // throws on duplicates
-  assert.ok(r.list().length > 100, `only ${r.list().length} rules declared`);
+  assert.ok(r.list().length > 0, 'no rules declared');
   for (const [group, rules] of Object.entries(GROUPS)) {
     for (const rule of rules) assert.equal(rule.group, group, `${rule.id} is in ${group}.js but says group ${rule.group}`);
   }
@@ -26,22 +26,35 @@ test('every rule says where it came from in v2', () => {
 
 test('key rules stay a short list', () => {
   const essential = createRegistry().list().filter((r) => r.level === 'essential');
-  assert.ok(essential.length <= 120, `${essential.length} essential rules: the Key rules view should stay short`);
+  assert.ok(essential.length <= 30, `${essential.length} essential rules: the Key rules view should stay short`);
 });
 
 test('safety rails explain what they protect', () => {
   for (const r of createRegistry().list().filter((x) => x.safetyRail)) assert.ok(r.why.length >= 15, `${r.id}: why is too thin for a safety rail`);
 });
 
-test('every lock names a declared switch rule that is a safety rail', () => {
+test('every lock names a true constant, never a setting: the hub is always behind Change hub…', () => {
   const r = createRegistry();
   const locked = r.list().filter((x) => x.lockedBy);
-  assert.deepEqual(locked.map((x) => x.id), ['machines.hub']);
+  assert.deepEqual(locked.map((x) => [x.id, x.lockedBy]), [['machines.hub', 'machines.MACHINES_HUB_LOCKED']]);
   for (const x of locked) {
-    const lock = r.def(x.lockedBy);
-    assert.equal(lock.type.kind, 'switch', `${x.lockedBy} must be a switch`);
-    assert.ok(lock.safetyRail, `${x.lockedBy} must be a safety rail`);
+    assert.equal(constant(/** @type {string} */ (x.lockedBy)).value, true, `${x.lockedBy} must be true`);
+    assert.equal(r.rules.has(/** @type {string} */ (x.lockedBy)), false, 'a lock is not a setting');
   }
+  assert.equal(constant('machines.MACHINES_HUB_CHANGE_LABEL').value, 'Change hub…');
+  for (const rule of r.list().filter((x) => x.id !== 'uploads.locked')) { // "Unlock" there is the uploads kill switch, not the hub
+    assert.doesNotMatch(`${rule.title} ${rule.why} ${rule.agentText ?? ''}`, /unlock/i, `${rule.id}: the hub row says Change hub…, never Unlock`);
+  }
+});
+
+test('settings that only exist on a machine have no global value', () => {
+  const r = createRegistry();
+  const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
+  assert.deepEqual(machineOnly, [
+    'app.launchAtLogin', 'devices.canApprove', 'machines.allowOpenPlace', 'machines.enabled', 'machines.label', 'machines.os',
+    'playtests.allowed', 'playtests.autoPick', 'recordings.allowed', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
+  ]);
+  assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
 });
 
 test('counts by level and group; settings a person can change stay few', (t) => {
@@ -52,8 +65,10 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   for (const level of ['essential', 'advanced', 'platform']) t.diagnostic(`  ${level}: ${n((r) => r.level === level)}`);
   for (const [group, rules] of Object.entries(GROUPS)) t.diagnostic(`  ${group}: ${rules.length} rules, ${Object.keys(AREAS[group]).length} constants`);
   assert.equal(n((r) => ['essential', 'advanced', 'platform'].includes(r.level)), list.length, 'every rule has a known level');
-  // Prefer fewer settings: a value nobody would change is a documented constant, not a rule.
-  assert.ok(list.length <= 120, `${list.length} rules: make values nobody changes constants in src/constants/ instead of adding settings`);
+  // the user (2026-12-04): "If everyone would have it on, or everyone would have
+  // it off, it isn't a setting." A value everyone shares is a documented
+  // constant, not a rule; 32 settings after the cut.
+  assert.ok(list.length <= 35, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

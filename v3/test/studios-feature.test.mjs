@@ -72,11 +72,11 @@ function fakeClock(start = 1_700_000_000_000) {
   };
 }
 
-function setup(backends, { values = {}, deps = {} } = {}) {
+function setup(backends, { values = {}, deps = {}, mode = 'full' } = {}) {
   const rules = createRegistry();
-  rules.useValues({ global: { 'gateway.mode': 'full', ...(values.global ?? {}) }, machines: values.machines ?? {} });
+  rules.useValues({ global: values.global ?? {}, machines: values.machines ?? {} });
   const activity = new Activity(rules);
-  const router = new Router({ rules, activity, backends });
+  const router = new Router({ rules, activity, backends, mode });
   const clock = deps.clock ?? fakeClock();
   const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock, ...deps } });
   const list = async (args = {}) => JSON.parse(textOf(await feature.tools[0].handler(args)));
@@ -132,7 +132,7 @@ test('places: an unpublished place is a problem, untitled windows are named by p
   await assert.rejects(s.studios.requirePlace('pc:u'), /not published/);
 
   const quiet = fakeBackend('pc', [{ id: 'a', name: 'A', place: place(1) }]);
-  const o = setup([quiet], { values: { global: { 'gateway.mode': 'observe' } } });
+  const o = setup([quiet], { mode: 'observe' });
   const listed = await o.list();
   assert.equal(listed.studios[0].place, null);
   assert.equal(quiet.calls.some((c) => c.tool === 'execute_luau'), false, 'observe mode sends no execute_luau of its own');
@@ -222,14 +222,7 @@ test('every Studio on a machine stuck: one restart per cooldown, only while heal
   for (let i = 0; i < 5; i++) await Promise.resolve();
   assert.equal(pc.restarts.length, 1);
   assert.match(pc.restarts[0], /every Studio on this machine \(2\) stopped responding/);
-  assert.equal(s.decisions('health.restartWhenAllStuck')[0].action, 'restart');
-
-  const mac = fakeBackend('mac', [{ id: 'z', name: 'Z' }]);
-  const off = setup([mac], { values: { machines: { mac: { 'health.restartWhenAllStuck': false } } } });
-  await off.list();
-  await assert.rejects(off.studios.guardCall(off.studios.parse('mac:z'), 'echo', 90000, fail));
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  assert.equal(mac.restarts.length, 0);
+  assert.equal(s.decisions('health.HEALTH_RESTART_WHEN_ALL_STUCK')[0].action, 'restart');
 });
 
 test('a Studio leaving its machine\'s list is forgotten and announced; lookups report machine, window age and status', async () => {

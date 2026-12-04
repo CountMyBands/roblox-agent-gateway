@@ -3,8 +3,8 @@
 // hand-write it: exactly one line, always the gateway's own. An agent that
 // writes its own (or a different model's) has it stripped before the real one
 // is appended, so the stamp cannot be forged, doubled or edited away.
-// Rule uploads.attribution.enabled turns the stamp off (the model name is
-// still required). v2: lib/assets/attribution.js.
+// The stamp is always on (UPLOADS_ATTRIBUTION_ENABLED); enabled: false is
+// only for callers outside the upload service. v2: lib/assets/attribution.js.
 import { UPLOADS_ATTRIBUTION_TEMPLATE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
 

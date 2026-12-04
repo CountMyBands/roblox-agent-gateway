@@ -40,10 +40,10 @@ export function loadMachines(file) {
 }
 
 /**
- * @param {{machines: Machine[], dataDir: string, port?: number, registry?: Registry}} o
- *   port overrides the port rules (tests pass 0)
+ * @param {{machines: Machine[], dataDir: string, port?: number, registry?: Registry, mode?: 'observe'|'full'}} o
+ *   port overrides the port rules (tests pass 0); mode overrides GATEWAY_MODE (tests pass 'full')
  */
-export async function createGateway({ machines, dataDir, port, registry }) {
+export async function createGateway({ machines, dataDir, port, registry, mode }) {
   const rules = registry ?? createRegistry();
   const store = new RuleStore(dataDir, rules);
   const activity = new Activity(rules);
@@ -62,7 +62,7 @@ export async function createGateway({ machines, dataDir, port, registry }) {
     }
     backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION }));
   }
-  const router = new Router({ rules, activity, backends });
+  const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   for (const b of backends) b.start();
   const server = await startServer({ rules, router, activity, version: VERSION, port });
 

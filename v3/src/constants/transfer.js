@@ -581,3 +581,74 @@ export const TRANSFER_INLINE_ALLOWED_TEXT = '{target} cannot use HTTP for the re
  * Applies to: copy_instance, paste_instance, insert_instance
  */
 export const TRANSFER_RELAY_TOKEN_SECRET_NAME = 'transfer:relayToken';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Transfer relay port.
+ *
+ * Why: Studios send and fetch copied instances through this local port (the gateway port + 3).
+ * Same for everyone: one fixed port beside the gateway port; nobody changed it.
+ * v2: server.js:753 (transfer.port, default port + 3)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the rule transfer.relay.port (a setting until 2026-12-04).
+ */
+export const TRANSFER_RELAY_PORT = 4750;
+
+/**
+ * Forward the relay over SSH.
+ *
+ * Why: A remote machine reached over SSH gets the relay at its own 127.0.0.1, so one Studio HTTP permission works everywhere.
+ * Same for everyone: every remote machine is reached over SSH, and the SSH forward is how its Studios reach the relay.
+ * v2: server.js:1040-1060 (backend relayForward); lib/relay-forward.js
+ * Learned from: 42c7542
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the rule transfer.forward.enabled (a setting until 2026-12-04).
+ */
+export const TRANSFER_FORWARD_ENABLED = true;
+
+/**
+ * Relay address for this machine.
+ *
+ * Why: Overrides how this machine reaches the relay; empty means the SSH forward, then Tailscale.
+ * Same for everyone: the SSH forward, then Tailscale, always find the relay; nobody set an address by hand.
+ * v2: server.js:1064 (backend transferUrl)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the rule transfer.machineUrl (a setting until 2026-12-04).
+ */
+export const TRANSFER_MACHINE_URL = null;
+
+/**
+ * Relay address on the network.
+ *
+ * Why: Empty finds it automatically: this PC's Tailscale name, else its Tailscale IP.
+ * Same for everyone: found from this PC's Tailscale name; nobody set it by hand.
+ * v2: server.js:756,1076-1092 (transfer.publicUrl)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the rule transfer.publicUrl (a setting until 2026-12-04).
+ */
+export const TRANSFER_PUBLIC_URL = null;
+
+/**
+ * Briefly switch on HttpEnabled.
+ *
+ * Why: HTTP must be on for a Studio to use the relay; the gateway raises it for the request and restores it, leaving an undo step.
+ * Same for everyone: without HTTP briefly on, copies fall back to the slow inline way; everyone wants it.
+ * v2: server.js:276-290,389-405
+ * Applies to: copy_instance, paste_instance, insert_instance
+ * Was the rule transfer.allowToggleHttpEnabled (a setting until 2026-12-04).
+ */
+export const TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED = true;
+
+/**
+ * Paste the newest copy when no key is given.
+ *
+ * Why: Saves passing keys around; the newest copy may be another agent's.
+ * Same for everyone: pasting the newest copy when no key is given is what every agent expects.
+ * v2: server.js:1382-1386
+ * Applies to: paste_instance
+ * Was the rule transfer.paste.newestWhenNoKey (a setting until 2026-12-04).
+ */
+export const TRANSFER_PASTE_NEWEST_WHEN_NO_KEY = true;

@@ -50,3 +50,45 @@ export const MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS = Object.freeze(['__hidden
  * Was the fixed rule machines.followStudioUpdates.
  */
 export const MACHINES_FOLLOW_STUDIO_UPDATES = true;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * The hub machine is locked: machines.hub changes only through Change hub….
+ *
+ * Why: Moving the hub moves edits, Rojo and test-copy building to another PC, so the hub changes only through Change hub…, which warns first (the store refuses a change without unlock: true; machines.hub names this as its lockedBy).
+ * Same for everyone: the hub only ever changes through Change hub…, which warns first; nobody wants an unguarded hub switch.
+ * v2: none: new in v3 (v2 changed the hub only by editing config.json by hand)
+ * Learned from: 2026-12-04 the user: the hub machine is locked
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Settings, machines.hub
+ * Was the rule machines.hub.locked (a setting until 2026-12-04).
+ */
+export const MACHINES_HUB_LOCKED = true;
+
+/**
+ * What a refused hub change says; {placeholders} are filled in at runtime.
+ * Why: Points the person at Change hub… and says what moving the hub moves.
+ */
+export const MACHINES_HUB_LOCKED_TEXT = 'The hub changes only through Change hub…, which warns first: moving the hub moves edits, Rojo and test-copy building to another PC.';
+
+/**
+ * The hub row's button on the Settings page, which opens the warning dialog.
+ *
+ * Why: the user (2026-12-04): the hub row says "Change hub…", never "Unlock"; the lock itself is not something a person turns off.
+ * v2: none: new in v3.
+ */
+export const MACHINES_HUB_CHANGE_LABEL = 'Change hub…';
+
+/**
+ * Machine is remote.
+ *
+ * Why: Remote machines get the relay forward, no Rojo and never become the hub; auto means "its command is ssh".
+ * Same for everyone: a machine is remote exactly when it is reached over SSH; a fact of its connection, not a choice.
+ * v2: server.js:1029 (remote: true, or command basename ssh/ssh.exe)
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the rule machines.remote (a setting until 2026-12-04).
+ */
+export const MACHINES_REMOTE = 'auto';

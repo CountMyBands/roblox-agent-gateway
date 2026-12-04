@@ -9,7 +9,8 @@ import { mockMachine, sleep, startGateway, textOf, tmpDir, waitFor } from './hel
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { HEALTH_LIST_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS } from '../src/constants/health.js';
+import { HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS } from '../src/constants/health.js';
+import { PLAYTESTS_TRANSITION_TIMEOUT_MS } from '../src/constants/playtests.js';
 
 const counts = async (gw, machine) => JSON.parse(textOf(await gw.backends.get(machine).call('mock_call_counts', {}, 5000)));
 /** The last Decision naming a rule id, or a constant ('area.NAME'). */
@@ -23,11 +24,10 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
       MOCK_DELAY_TOOLS: '{"start_stop_play":4000}',
     }),
   ], {
+    mode: 'full',
     values: [
-      { rule: 'gateway.mode', value: 'full' },
       { rule: 'health.probeTimeoutMs', scope: 'machine', target: 'pc', value: 500 },
       { rule: 'health.callTimeoutMs', scope: 'machine', target: 'pc', value: 1000 },
-      { rule: 'playtests.transitionTimeoutMs', scope: 'machine', target: 'pc', value: 1000 },
     ],
   });
   t.after(() => g.close());
@@ -51,26 +51,14 @@ test('each kind of call gets the time limit its rule sets, and a timed-out call 
   d = await lastDecision(g, NEVER_RESEND);
   assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule, d.detail.tool], [1000, 'health.callTimeoutMs', 'echo']);
 
-  // A long-running tool: HEALTH_LONG_RUNNING_TOOLS / health.longCallTimeoutMs.
-  g.gw.store.set({ rule: 'health.longCallTimeoutMs', value: 1500, by: 'test' });
-  const job = await g.call('generate_mesh', { target_studio_id: 'pc:alpha', prompt: 'a chair', delay_ms: 3000, intent: 'job' });
-  assert.equal(job.isError, true);
-  d = await lastDecision(g, NEVER_RESEND);
-  assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule], [1500, 'health.longCallTimeoutMs']);
-
-  // A Play transition: PLAYTESTS_TRANSITION_TOOLS / playtests.transitionTimeoutMs, with its own wording.
-  const play = await g.call('start_stop_play', { target_studio_id: 'pc:alpha', is_start: true, intent: 'play' });
-  assert.equal(play.isError, true);
-  assert.match(textOf(play), /'start_stop_play' did not respond within 0 minutes.*do NOT re-send 'start_stop_play'/s);
-  d = await lastDecision(g, NEVER_RESEND);
-  assert.deepEqual([d.detail.timeoutMs, d.detail.timeoutRule], [1000, 'playtests.transitionTimeoutMs']);
+  // A long-running tool and a Play transition: limits fixed in code, whatever the machine's call timeout.
+  assert.deepEqual(g.gw.router.timeoutFor('generate_mesh', 'pc'), { ms: HEALTH_LONG_CALL_TIMEOUT_MS, rule: 'health.HEALTH_LONG_CALL_TIMEOUT_MS' });
+  assert.deepEqual(g.gw.router.timeoutFor('start_stop_play', 'pc'), { ms: PLAYTESTS_TRANSITION_TIMEOUT_MS, rule: 'playtests.PLAYTESTS_TRANSITION_TIMEOUT_MS' });
 
   // Let every delayed call finish in the mock, then count: each was sent exactly once.
   await sleep(3500);
   const c = await counts(g.gw, 'pc');
   assert.equal(c.echo, 1, 'the timed-out echo was not resent');
-  assert.equal(c.generate_mesh, 1);
-  assert.equal(c.start_stop_play, 1);
   assert.equal(c.get_studio_state, 1);
   // The machine's MCP server still answered pings, so it was never restarted.
   assert.equal(await lastDecision(g, 'health.HEALTH_PING_TIMEOUT_MS'), undefined);

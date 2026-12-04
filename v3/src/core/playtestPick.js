@@ -9,11 +9,12 @@
 //     a named machine must be one of them; with none named, every allowed
 //     machine that is connected, has autoPick on, is signed in and has room
 //     under testCopies.maxPerMachine is a candidate, fewest open copies first,
-//     then shortest playtest queue. If none can take it, the hub steps in only
-//     when playtests.hubWhenAllowedDown is on.
+//     then shortest playtest queue. If none can take it, the copy is refused:
+//     it never falls back to the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
 //   No machine allows playtests (a fresh install, as v2 with no
-//   playtestMachine): playtests.hubWhenNoneAllowed sends the copy to the hub,
-//   or to the machine the agent names, after the sign-in and room checks.
+//   playtestMachine): the copy goes to the hub, or to the machine the agent
+//   names, after the sign-in and room checks (PLAYTESTS_HUB_WHEN_NONE_ALLOWED).
+//   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES).
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { quoted } from './text.js';
@@ -38,13 +39,11 @@ import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MA
  * @property {DecisionInit} decision
  *
  * @typedef {object} Pick
- * @property {'allowed'|'hub'|'hubFallback'} mode
+ * @property {'allowed'|'hub'} mode
  *   allowed: machines that allow playtests; hub: none allows them, so the hub
- *   or the named machine; hubFallback: no allowed machine could take the copy
- *   and playtests.hubWhenAllowedDown sent it to the hub
+ *   or the named machine
  * @property {string[]} candidates  best first
  * @property {Skipped[]} skipped
- * @property {DecisionInit} [fallback] set in hubFallback mode
  * @property {DecisionInit} [refusal]  set when candidates is empty
  */
 
@@ -61,7 +60,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   /** @type {Skipped[]} */
   const skipped = [];
   /** @type {Pick['mode']} */
-  let mode = allowed.length ? 'allowed' : 'hub';
+  const mode = allowed.length ? 'allowed' : 'hub';
   const refuse = (/** @type {Omit<DecisionInit, 'action'> & {action?: string}} */ init) => ({ mode, candidates: [], skipped, refusal: /** @type {DecisionInit} */ ({ ...init, action: 'refuse' }) });
 
   if (name && !byId.get(name)?.enabled) {
@@ -80,8 +79,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     pool = name ? allowed.filter((m) => m.id === name) : allowed;
   } else {
     const where = name || hub;
-    if (!rules.get('playtests.hubWhenNoneAllowed') || !where) {
-      return refuse({ rule: 'playtests.hubWhenNoneAllowed', summary: `Refused a test copy: no machine allows playtests${where ? '' : ' and there is no hub'}`, detail: { hub: hubText } });
+    if (!where) {
+      return refuse({ constant: 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED', summary: 'Refused a test copy: no machine allows playtests and there is no hub', detail: { hub: hubText } });
     }
     const m = byId.get(where);
     if (!m?.enabled) return refuse({ rule: 'machines.enabled', machine: where, summary: `Refused a test copy: the hub '${where}' is not enabled`, detail: { machine: where } });
@@ -94,14 +93,15 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
    */
   const unavailable = (m, checks) => {
     const ctx = { machine: m.id };
-    const skip = (/** @type {string} */ rule, /** @type {string} */ reason, /** @type {Record<string, *>} */ detail) =>
-      ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ rule, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
-    if (checks.connected && m.state !== 'connected') return skip('playtests.hubWhenAllowedDown', `'${m.id}' is not connected`, { state: m.state });
-    if (checks.autoPick && rules.get('playtests.autoPick', ctx) === false) return skip('playtests.autoPick', `'${m.id}' has autoPick off`, {});
-    if (m.signIn === 'signed_out' && rules.get('signIn.refuseLaunches', ctx)) return skip('signIn.refuseLaunches', `'${m.id}' is signed out of Studio`, { signedOut: `Studio on '${m.id}' is signed out` });
+    /** @param {{rule: string}|{constant: string}} why @param {string} reason @param {Record<string, *>} detail */
+    const skip = (why, reason, detail) =>
+      ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ ...why, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
+    if (checks.connected && m.state !== 'connected') return skip({ constant: 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN' }, `'${m.id}' is not connected`, { state: m.state });
+    if (checks.autoPick && rules.get('playtests.autoPick', ctx) === false) return skip({ rule: 'playtests.autoPick' }, `'${m.id}' has autoPick off`, {});
+    if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: `Studio on '${m.id}' is signed out` });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;
-    if (limit !== null && open >= limit) return skip('testCopies.maxPerMachine', `'${m.id}' has ${open} of ${limit} test copies open`, { open, limit });
+    if (limit !== null && open >= limit) return skip({ rule: 'testCopies.maxPerMachine' }, `'${m.id}' has ${open} of ${limit} test copies open`, { open, limit });
     return null;
   };
 
@@ -116,21 +116,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
   }
   const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
   if (ok.length) return { mode, candidates: ok.sort(rank).map((m) => m.id), skipped };
-
-  if (mode === 'allowed' && rules.get('playtests.hubWhenAllowedDown') && hub && !pool.some((m) => m.id === hub)) {
-    const h = byId.get(hub);
-    const s = h?.enabled ? unavailable(h, { connected: false, autoPick: false }) : null;
-    if (h?.enabled && !s) {
-      mode = 'hubFallback';
-      const fallback = /** @type {DecisionInit} */ ({
-        rule: 'playtests.hubWhenAllowedDown', action: 'other', machine: hub,
-        summary: `Sent the test copy to the hub '${hub}': no machine that allows playtests could take it (${skipped.map((x) => x.reason).join('; ')})`,
-        detail: { machine: hub, hub: hubText },
-      });
-      return { mode, candidates: [hub], skipped, fallback };
-    }
-    if (s) skipped.push(s);
-  }
+  // No allowed machine can take it: never the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
 
   // One machine in play: its own reason, worded as v2 words it.
   if (pool.length === 1) return refuse({ ...skipped[0].decision, summary: `Refused a test copy: ${skipped[0].reason}` });

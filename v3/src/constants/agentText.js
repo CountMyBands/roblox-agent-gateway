@@ -248,40 +248,6 @@ export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need i
  */
 export const AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN = 'Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.';
 
-/**
- * The fixed instruction sentences above, by the name agentText.instructions.order
- * uses for them. A name in that list that is neither here nor an editable
- * agentText.instructions.<name> rule is skipped.
- *
- * Why: the order is a setting, the wording is not; the instructions builder
- * (src/core/instructions.js) looks each name up here or in the rules.
- * v2: server.js:2700-2717 (instructions())
- */
-export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
-  intro: AGENT_TEXT_INSTRUCTIONS_INTRO,
-  machineEntry: AGENT_TEXT_INSTRUCTIONS_MACHINE_ENTRY,
-  noMachines: AGENT_TEXT_INSTRUCTIONS_NO_MACHINES,
-  hubUnnamedInIntro: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO,
-  hubUnnamed: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED,
-  routing: AGENT_TEXT_INSTRUCTIONS_ROUTING,
-  intent: AGENT_TEXT_INSTRUCTIONS_INTENT,
-  rulesHeading: AGENT_TEXT_INSTRUCTIONS_RULES_HEADING,
-  openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,
-  playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
-  playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
-  autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
-  parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,
-  queuePlay: AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY,
-  driveInsideStudio: AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO,
-  noOsInput: AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT,
-  useGatewayTools: AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS,
-  uploadsWaitForApproval: AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL,
-  cancelNotDecline: AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE,
-  imagesSavedOnHub: AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB,
-  noShellBase64: AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64,
-  restartOnlyWhenDown: AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN,
-});
-
 // ------------------------------------------------------ datamodel hints
 
 /**
@@ -524,3 +490,95 @@ export const AGENT_TEXT_NOTES_WARMUP = 'The gateway held this start for {seconds
  * Was the fixed rule agentText.notes.imageSaved.
  */
 export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show it, use save_image to copy it where you need it (or attach it by path); never decode or re-save the image through a shell.';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Instruction sentences, in order.
+ *
+ * Why: Which instruction sentences agents get and in what order; leave one out to stop sending it.
+ * Same for everyone: the instructions are the gateway's own wording, and every sentence is sent.
+ * v2: server.js:2700-2717 (instructions())
+ * Applies to: MCP instructions
+ * Was the rule agentText.instructions.order (a setting until 2026-12-04).
+ */
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereWithHub', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+
+/**
+ * What the hub is.
+ *
+ * Why: Agents treat the hub with care because it is someone's workstation; this describes one particular setup.
+ * Same for everyone: the gateway's own wording about the hub, not a preference.
+ * v2: server.js:2704
+ * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the rule agentText.instructions.hubIsUsersPc (a setting until 2026-12-04).
+ */
+export const AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC = "The hub, {hub}, is the user's own PC, with their Studio and repos.";
+
+/**
+ * Edit the game only on the hub.
+ *
+ * Why: Edits elsewhere never reach the user's place or repo and get lost; v2 only tells agents this, it does not enforce it.
+ * Same for everyone: the gateway's own wording: edits belong where the user's place and Rojo live.
+ * v2: server.js:2700-2717 (instructions()); server.js:2707
+ * Learned from: 8185413
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the rule agentText.instructions.editOnHub (a setting until 2026-12-04).
+ */
+export const AGENT_TEXT_INSTRUCTIONS_EDIT_ON_HUB = "Make in-Studio edits (building, moving instances, editing the place) on the hub, {hub}, where the user's place and Rojo live; never edit the game in another machine's Studio.";
+
+/**
+ * Playtest in your own test copy.
+ *
+ * Why: Playing in the user's Studio interrupts them and can lose their unsaved work.
+ * Same for everyone: the gateway's own wording: playing in the user's Studio interrupts them.
+ * v2: server.js:2700-2717 (instructions())
+ * Only told to agents; the gateway does not enforce it.
+ * Applies to: MCP instructions
+ * Was the rule agentText.instructions.playtestInCopy (a setting until 2026-12-04).
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY = "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.";
+
+// ------------------------------------------------- every sentence by name
+
+/**
+ * Every instruction sentence, by the name AGENT_TEXT_INSTRUCTIONS_ORDER uses
+ * for it. A name in the order that is not here is skipped.
+ *
+ * Why: the instructions builder (src/core/instructions.js) looks each name up
+ * here; the order and the wording are both fixed (until 2026-12-04 the order
+ * and three sentences were settings).
+ * v2: server.js:2700-2717 (instructions())
+ */
+export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
+  intro: AGENT_TEXT_INSTRUCTIONS_INTRO,
+  machineEntry: AGENT_TEXT_INSTRUCTIONS_MACHINE_ENTRY,
+  noMachines: AGENT_TEXT_INSTRUCTIONS_NO_MACHINES,
+  hubUnnamedInIntro: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED_IN_INTRO,
+  hubUnnamed: AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED,
+  routing: AGENT_TEXT_INSTRUCTIONS_ROUTING,
+  intent: AGENT_TEXT_INSTRUCTIONS_INTENT,
+  rulesHeading: AGENT_TEXT_INSTRUCTIONS_RULES_HEADING,
+  openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,
+  playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
+  playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
+  autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
+  parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,
+  queuePlay: AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY,
+  driveInsideStudio: AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO,
+  noOsInput: AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT,
+  useGatewayTools: AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS,
+  uploadsWaitForApproval: AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL,
+  cancelNotDecline: AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE,
+  imagesSavedOnHub: AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB,
+  noShellBase64: AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64,
+  restartOnlyWhenDown: AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN,
+  hubIsUsersPc: AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC,
+  editOnHub: AGENT_TEXT_INSTRUCTIONS_EDIT_ON_HUB,
+  playtestInCopy: AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY,
+});

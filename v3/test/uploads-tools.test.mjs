@@ -22,7 +22,7 @@ test('the tool list: every v2 upload tool plus upload_animations, read-only flag
   assert.match(u.feature.tools.find((t) => t.name === 'upload_videos').description, /max 5 min, 4096x2160, 20 MB each/);
   const anim = u.feature.tools.find((t) => t.name === 'upload_animations');
   assert.equal(anim.description, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL);
-  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.animations.requireApproval': true } });
+  u.rules.useValues({ global: { 'uploads.animations.requireApproval': true } });
   assert.match(anim.description, /once the user approves.*Opens ONE approval request/);
 });
 
@@ -142,10 +142,10 @@ test('a few flagged images are left out and the rest upload; the result says PAR
   assert.equal(bad.error, `${UPLOADS_SCREENED_OUT_PREFIX}depicts a weapon`);
   assert.match(r.data.note, /^PARTLY UPLOADED: 1 left out because the screening flagged them.*Every other entry went through and is permanent\./);
   assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 2);
-  assert.deepEqual(u.decisions().map((d) => d.rule), ['uploads.autoDecide.splitViolations', 'uploads.autoDecide.approveClear']);
+  assert.deepEqual(u.decisions().map((d) => d.rule ?? d.constant), ['uploads.UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS', 'uploads.autoDecide.approveClear']);
 });
 
-test('every image flagged, or the split turned off: the whole request is declined with each item\'s reason', async () => {
+test('every image flagged: the whole request is declined with each item\'s reason', async () => {
   const all = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation', 'y.png': 'violation' })) });
   await addAccount(all);
   const r = await all.call('upload_images', { target_studio_id: TARGET, images: images(all.dataDir, 'x.png', 'y.png'), model: MODEL });
@@ -154,34 +154,16 @@ test('every image flagged, or the split turned off: the whole request is decline
   assert.deepEqual(r.data.items.map((i) => i.error), ['screening: shows something bad', 'screening: shows something bad']);
   assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Fix it yourself: edit each declined item/);
   assert.equal(all.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
-
-  const nosplit = await makeUploads({ values: { global: { 'uploads.autoDecide.splitViolations': false, 'uploads.onDecline.agentAction': 'askUser' } }, provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation' })) });
-  await addAccount(nosplit);
-  const whole = await nosplit.call('upload_images', { target_studio_id: TARGET, images: images(nosplit.dataDir, 'x.png', 'ok.png'), model: MODEL });
-  assert.equal(whole.data.state, 'denied');
-  assert.equal(whole.data.items[1].flagged, false);
-  assert.match(whole.data.note, /Ask the user how to proceed/);
-  assert.match(whole.data.note, /The 1 with flagged: false were not objected to themselves/);
 });
 
-test('caution goes to a person by default; the caution rule can approve or decline instead', async () => {
-  const caution = () => fakeProvider(verdictsByLabel({ 'c.png': 'caution' }));
-  const u = await makeUploads({ provider: caution() });
+test('caution always goes to a person (UPLOADS_AUTO_DECIDE_CAUTION)', async () => {
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'c.png': 'caution' })) });
   await addAccount(u);
   assert.equal((await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'c.png'), model: MODEL })).data.state, 'pending');
-  const approve = await makeUploads({ provider: caution(), values: { global: { 'uploads.autoDecide.caution': 'approve' } } });
-  await addAccount(approve);
-  assert.equal((await approve.call('upload_images', { target_studio_id: TARGET, images: images(approve.dataDir, 'c.png'), model: MODEL })).data.state, 'completed');
-  const decline = await makeUploads({ provider: caution(), values: { global: { 'uploads.autoDecide.caution': 'decline' } } });
-  await addAccount(decline);
-  const d = await decline.call('upload_images', { target_studio_id: TARGET, images: images(decline.dataDir, 'c.png'), model: MODEL });
-  assert.equal(d.data.state, 'denied');
-  assert.equal(decline.decisions().at(-1).rule, 'uploads.autoDecide.caution');
 });
 
-test('a failed screening never declines by default; screening.onError = decline does', async () => {
-  const broken = () => fakeProvider(() => { throw new Error('model overloaded'); });
-  const u = await makeUploads({ provider: broken(), values: { global: { 'screening.fallbackModel': '' } } });
+test('a failed screening never declines: a person decides (SCREENING_ON_ERROR)', async () => {
+  const u = await makeUploads({ provider: fakeProvider(() => { throw new Error('model overloaded'); }) });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
   await u.feature.service.settled();
@@ -189,11 +171,6 @@ test('a failed screening never declines by default; screening.onError = decline 
   assert.equal(req.state, 'pending');
   assert.equal(req.review.state, 'error');
   assert.match(req.review.error, /model overloaded/);
-  const strict = await makeUploads({ provider: broken(), values: { global: { 'screening.onError': 'decline', 'screening.fallbackModel': '' } } });
-  await addAccount(strict);
-  const r = await strict.call('upload_images', { target_studio_id: TARGET, images: images(strict.dataDir, 'a.png'), model: MODEL });
-  assert.equal(r.data.state, 'denied');
-  assert.equal(strict.decisions().at(-1).rule, 'screening.onError');
 });
 
 test('the lock: an approval is recorded but nothing reaches Roblox; the launch flag cannot be undone', async () => {
@@ -227,18 +204,21 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
   assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
 });
 
-test('undecided requests expire after the TTL rule, as a Decision', async () => {
+test('undecided requests expire after UPLOADS_APPROVAL_TTL_HOURS, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
-  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoDecide.approveClear': false, 'uploads.approval.ttlHours': 2 } } });
+  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoDecide.approveClear': false } } });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
-  now += 3 * 3600_000;
+  now += 23 * 3600_000;
+  u.feature.service.sweep();
+  assert.equal((await u.call('asset_request_status', { request_id: 1, wait: false })).data.state, 'pending', 'still within a day');
+  now += 2 * 3600_000;
   u.feature.service.sweep();
   const r = await u.call('asset_request_status', { request_id: 1, wait: false });
   assert.equal(r.data.state, 'expired');
-  assert.match(r.data.error, /Nobody decided within 2h/);
+  assert.match(r.data.error, /Nobody decided within 24h/);
   const d = u.decisions().at(-1);
-  assert.equal(d.rule, 'uploads.approval.ttlHours');
+  assert.equal(d.constant, 'uploads.UPLOADS_APPROVAL_TTL_HOURS');
   assert.equal(d.action, 'close');
 });
 
@@ -340,7 +320,7 @@ test('a user-owned place refuses to upload as a different user, at approval time
   assert.match(r.data.note, /^Approved, but the upload failed/);
 });
 
-test('PNG edges are bled before the request is made, and the setting turns that off', async () => {
+test('PNG edges are always bled before the request is made (UPLOADS_IMAGES_BLEED_ALPHA)', async () => {
   const transparent = (x) => (x ? [0, 0, 0, 0] : [255, 0, 0, 255]);
   const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
   await addAccount(u);
@@ -349,24 +329,18 @@ test('PNG edges are bled before the request is made, and the setting turns that 
   const req = u.feature.api.get(1);
   assert.ok(req.banners.some((b) => /Transparent edges were bled on 1 of 1 PNG/.test(b.text)));
   assert.notEqual(fs.readFileSync(req.files[0]).toString('hex'), fs.readFileSync(file).toString('hex'), 'the snapshot is the bled copy');
-  const off = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false, 'uploads.images.bleedAlpha': false } } });
-  await addAccount(off);
-  const file2 = writePng(off.dataDir, 'edge.png', 2, 1, transparent);
-  await off.call('upload_images', { target_studio_id: TARGET, images: [{ file: file2 }], model: MODEL });
-  assert.equal(fs.readFileSync(off.feature.api.get(1).files[0]).toString('hex'), fs.readFileSync(file2).toString('hex'));
 });
 
-test('a second upload of the same file warns on the card; the ledger rule can block it', async () => {
+test('a second upload of the same file warns on the card, never blocks (UPLOADS_LEDGER_DUPLICATE_CONTENT)', async () => {
   const u = await makeUploads();
   await addAccount(u);
   const file = writePng(u.dataDir, 'same.png');
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
-  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.autoDecide.approveClear': false } });
+  u.rules.useValues({ global: { 'uploads.autoDecide.approveClear': false } });
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
   assert.match(u.feature.api.get(2).banners[0].text, /this exact file was already uploaded on .* as Image 5000/);
-  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.ledger.duplicateContent': 'block' } });
-  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
-  assert.equal(u.feature.api.get(3).blocked, true);
+  assert.equal(u.feature.api.get(2).banners[0].level, 'warn');
+  assert.notEqual(u.feature.api.get(2).blocked, true);
 });
 
 test('upload_animations runs in the Studio without approval by default; the rule puts it through the queue', async () => {

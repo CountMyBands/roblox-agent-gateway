@@ -65,7 +65,7 @@ const OPEN_PLACE = {
   connectTimeoutMs: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS',
   identifyTimeoutMs: 'launches.STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS',
   identifyPollMs: 'launches.STUDIO_LAUNCH_IDENTIFY_POLL_MS',
-  relaunchCooldownMs: 'studio.launch.relaunchCooldownMs',
+  relaunchCooldownMs: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS',
   signInCheckAfterMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS',
   signInCheckEveryMs: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS',
   launchGapMs: 'studio.launch.gapMs',
@@ -84,7 +84,7 @@ const PLAYTEST = {
 // "signIn" (lib/studio-signin.js DEFAULT_SIGNIN_CONFIG; enabled at server.js:2941)
 /** @type {Table} */
 const SIGN_IN = {
-  enabled: { rules: 'signIn.enabled', convert: on },
+  enabled: { rules: 'signIn.SIGN_IN_ENABLED', convert: on },
   checkEveryMs: 'signIn.SIGN_IN_CHECK_EVERY_MS',
   signedOutCheckEveryMs: 'signIn.SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS',
   reuseMs: 'signIn.SIGN_IN_REUSE_MS',
@@ -107,7 +107,7 @@ const HEALTH = {
 const TEST_COPIES = {
   keep: 'testCopies.TEST_COPIES_KEEP_ON_HUB',
   reuseSnapshotSeconds: 'testCopies.TEST_COPIES_REUSE_SNAPSHOT_SECONDS',
-  idleCloseMinutes: 'testCopies.idleCloseMinutes',
+  idleCloseMinutes: 'testCopies.TEST_COPIES_IDLE_CLOSE_MINUTES',
   strayCloseMinutes: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES',
   orphanMinAgeMinutes: 'testCopies.TEST_COPIES_STRAY_MIN_AGE_MINUTES',
   unresponsiveCloseMinutes: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES',
@@ -118,19 +118,19 @@ const TEST_COPIES = {
 // "scriptedPlaytests" (lib/scripted-playtests.js DEFAULT_SCRIPTED_CONFIG)
 /** @type {Table} */
 const SCRIPTED = {
-  maxCopies: 'playtests.scripted.maxCopies',
+  maxCopies: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES',
   openGapMs: 'playtests.PLAYTESTS_SCRIPTED_OPEN_GAP_MS',
-  bootTimeoutMs: 'playtests.scripted.bootTimeoutMs',
-  suiteTimeoutMs: 'playtests.scripted.suiteTimeoutMs',
+  bootTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS',
+  suiteTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS',
   unitTimeoutMs: 'playtests.PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS',
-  reportDir: 'playtests.scripted.reportDir',
+  reportDir: 'playtests.PLAYTESTS_SCRIPTED_REPORT_DIR',
 };
 
 // "rojo" (lib/rojo-projects.js DEFAULT_ROJO_CONFIG)
 /** @type {Table} */
 const ROJO = {
   managerPort: 'rojo.ROJO_MANAGER_PORT',
-  portStart: 'rojo.ports.first',
+  portStart: 'rojo.ROJO_PORTS_FIRST',
   pollMs: 'rojo.ROJO_POLL_MS',
   idlePollMs: 'rojo.ROJO_IDLE_POLL_MS',
   startTimeoutMs: 'rojo.ROJO_START_TIMEOUT_MS',
@@ -141,8 +141,8 @@ const ROJO = {
 // "updates" (lib/updates.js DEFAULT_UPDATES_CONFIG; enabled at server.js:2979)
 /** @type {Table} */
 const UPDATES = {
-  enabled: { rules: 'updates.enabled', convert: on },
-  repo: 'updates.repo',
+  enabled: { rules: 'app.UPDATES_ENABLED', convert: on },
+  repo: 'app.UPDATES_REPO',
   checkMinutes: 'app.UPDATES_CHECK_MINUTES',
   keepVersions: 'app.UPDATES_KEEP_VERSIONS',
 };
@@ -150,14 +150,14 @@ const UPDATES = {
 // "devices" in config.json (lib/devices.js DEFAULT_DEVICES_CONFIG; tailscale at server.js:2947)
 /** @type {Table} */
 const DEVICES_BLOCK = {
-  port: 'devices.port',
+  port: 'devices.DEVICES_PORT',
   heartbeatMs: 'devices.DEVICES_HEARTBEAT_MS',
   requestTimeoutMs: 'devices.DEVICES_REQUEST_TIMEOUT_MS',
   restartMinMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MIN_MS',
   restartMaxMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MAX_MS',
   maxLogLines: 'devices.DEVICES_MAX_LOG_LINES',
   allowLan: { special: true }, // devices.json's allowLan wins over it
-  tailscale: { special: true }, // with transfer.tailscale: one rule, devices.tailscale.publish
+  tailscale: { special: true }, // with transfer.tailscale: one rule, DEVICES_TAILSCALE_PUBLISH
 };
 
 // "doorway" (electron/main.cjs:124-133)
@@ -172,10 +172,10 @@ const DOORWAY = {
 // "transfer" (server.js:752-757, 2947)
 /** @type {Table} */
 const TRANSFER = {
-  port: 'transfer.relay.port',
+  port: 'transfer.TRANSFER_RELAY_PORT',
   token: { secret: 'Transfer relay token' },
-  publicUrl: 'transfer.publicUrl',
-  tailscale: { special: true }, // with devices.tailscale: one rule, devices.tailscale.publish
+  publicUrl: 'transfer.TRANSFER_PUBLIC_URL',
+  tailscale: { special: true }, // with devices.tailscale: one rule, DEVICES_TAILSCALE_PUBLISH
 };
 
 // "insertInstance" (server.js:1415-1419)
@@ -189,15 +189,15 @@ const INSERT = {
 /** @type {Table} */
 const ASSETS = {
   approvalWaitMs: 'uploads.UPLOADS_APPROVAL_WAIT_MS',
-  requestTtlHours: 'uploads.approval.ttlHours',
+  requestTtlHours: 'uploads.UPLOADS_APPROVAL_TTL_HOURS',
   maxHistory: 'uploads.UPLOADS_HISTORY_MAX_ITEMS',
   uploadsLocked: 'uploads.locked',
-  bleedImages: 'uploads.images.bleedAlpha',
-  notify: { nested: { sound: 'uploads.notify.sound', bringToFront: 'uploads.notify.bringToFront' } },
+  bleedImages: 'uploads.UPLOADS_IMAGES_BLEED_ALPHA',
+  notify: { nested: { sound: 'uploads.UPLOADS_NOTIFY_SOUND', bringToFront: 'uploads.UPLOADS_NOTIFY_BRING_TO_FRONT' } },
   autoDecide: {
     nested: {
       approveClear: 'uploads.autoDecide.approveClear',
-      denyViolations: 'uploads.autoDecide.declineViolations',
+      denyViolations: 'uploads.UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS',
       approveWithoutImages: 'uploads.autoDecide.approveWithoutImages',
       approveUnreviewable: { special: true }, // merged into approveWithoutImages
     },
@@ -207,7 +207,7 @@ const ASSETS = {
       enabled: 'screening.enabled',
       command: 'screening.SCREENING_COMMAND',
       model: 'screening.model',
-      fallbackModel: 'screening.fallbackModel',
+      fallbackModel: 'screening.SCREENING_FALLBACK_MODEL',
       effort: 'screening.effort',
       timeoutMs: 'screening.SCREENING_TIMEOUT_MS',
     },
@@ -233,7 +233,7 @@ const TOP = {
   scriptedPlaytests: { nested: SCRIPTED },
   recording: { nested: { keepDays: 'data.recordings.keepDays' } },
   rojo: { nested: ROJO },
-  history: { nested: { limit: 'data.history.limit', maxFileBytes: 'data.DATA_HISTORY_MAX_FILE_BYTES' } },
+  history: { nested: { limit: 'data.DATA_HISTORY_LIMIT', maxFileBytes: 'data.DATA_HISTORY_MAX_FILE_BYTES' } },
   updates: { nested: UPDATES },
   devices: { nested: DEVICES_BLOCK },
   doorway: { nested: DOORWAY },
@@ -359,7 +359,7 @@ export function importV2(dir, registry) {
   const defaultOf = (ref) => (isConstantRef(ref) ? constant(ref).value : registry.def(ref).default);
   const offset = (/** @type {string} */ a, /** @type {string} */ b) => defaultOf(a) - defaultOf(b);
   if (typeof cfg.port === 'number' && cfg.transfer?.port == null) {
-    derive('transfer.relay.port', 'port', cfg.port + offset('transfer.relay.port', 'network.port'), 'v2 default relay port: the gateway port + 3');
+    derive('transfer.TRANSFER_RELAY_PORT', 'port', cfg.port + offset('transfer.TRANSFER_RELAY_PORT', 'network.port'), 'v2 default relay port: the gateway port + 3');
   }
   if (typeof cfg.health?.probeTimeoutMs === 'number') {
     derive('health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'health.probeTimeoutMs', cfg.health.probeTimeoutMs + offset('health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'health.probeTimeoutMs'), 'v2 waits probeTimeoutMs + 1 s for the first place list');
@@ -368,20 +368,17 @@ export function importV2(dir, registry) {
     derive('rojo.ROJO_IDLE_POLL_MS', 'rojo.pollMs', cfg.rojo.pollMs * (defaultOf('rojo.ROJO_IDLE_POLL_MS') / defaultOf('rojo.ROJO_POLL_MS')), 'v2 default idle poll: 5 x pollMs');
   }
 
-  // v2 settings merged into one v3 rule. Carried when nothing is lost; a
-  // combination v3 can't hold goes to unmapped, saying what changes.
-  // devices.tailscale + transfer.tailscale → "Publish on your tailnet". v2
-  // published the device port unless either was false, the relay unless
-  // transfer.tailscale was false.
-  const PUBLISH = 'devices.tailscale.publish';
+  // v2 settings merged into one v3 rule or constant. Carried when nothing is
+  // lost; a combination v3 can't hold goes to unmapped, saying what changes.
+  // devices.tailscale + transfer.tailscale → DEVICES_TAILSCALE_PUBLISH (always
+  // on in v3). v2 published the device port unless either was false, the
+  // relay unless transfer.tailscale was false; any false goes to unmapped.
+  const PUBLISH = 'devices.DEVICES_TAILSCALE_PUBLISH';
   const devTs = isObject(cfg.devices) && 'tailscale' in cfg.devices ? on(cfg.devices.tailscale) : null;
   const relayTs = isObject(cfg.transfer) && 'tailscale' in cfg.transfer ? on(cfg.transfer.tailscale) : null;
   if (devTs !== null || relayTs !== null) {
     const device = devTs !== false && relayTs !== false;
     const from = [devTs !== null && 'devices.tailscale', relayTs !== null && 'transfer.tailscale'].filter(Boolean).join(' + ');
-    if (!device && relayTs !== false) {
-      unmapped('transfer.tailscale', true, `merged into ${registry.def(PUBLISH).title} (${PUBLISH}): v2 published the copy relay but not the device port; v3 publishes both or neither, so neither until it is turned on`);
-    }
     put(PUBLISH, device, { from, note: relayTs === false && devTs !== false ? 'v2 transfer.tailscale: false also stopped publishing the device port' : undefined });
   }
   // assets.autoDecide.approveUnreviewable (no image, audio or video) only
@@ -423,7 +420,7 @@ export function importV2(dir, registry) {
     if ('openPlace' in b) put('machines.allowOpenPlace', b.openPlace !== false, { ...m, from: from('openPlace') });
     if ('remote' in b) {
       const value = b.remote === true && !isSsh(b.command) ? 'remote' : 'auto';
-      put('machines.remote', value, { ...m, from: from('remote'), note: value === 'auto' ? (isSsh(b.command) ? 'ssh command: auto already means remote' : 'v2 only reads remote: true') : undefined });
+      put('machines.MACHINES_REMOTE', value, { ...m, from: from('remote'), note: value === 'auto' ? (isSsh(b.command) ? 'ssh command: auto already means remote' : 'v2 only reads remote: true') : undefined });
     }
     if ('os' in b) {
       const ok = b.os === 'windows' || b.os === 'mac';
@@ -435,10 +432,10 @@ export function importV2(dir, registry) {
       put('testCopies.maxPerMachine', limit, { ...m, from: from('maxTestCopies'), note: limit === null && b.maxTestCopies != null ? 'v2 reads this value as no limit' : undefined });
     }
     if ('relayForward' in b) {
-      if (b.relayForward === false) put('transfer.forward.enabled', false, { ...m, from: from('relayForward') });
+      if (b.relayForward === false) put('transfer.TRANSFER_FORWARD_ENABLED', false, { ...m, from: from('relayForward') });
       else if (b.relayForward === true) unmapped(from('relayForward'), true, 'v2 treats the relay port as forwarded some other way (no ssh forward, uses 127.0.0.1); v3 has no rule for that yet');
     }
-    if (b.transferUrl) put('transfer.machineUrl', String(b.transferUrl), { ...m, from: from('transferUrl') });
+    if (b.transferUrl) put('transfer.TRANSFER_MACHINE_URL', String(b.transferUrl), { ...m, from: from('transferUrl') });
     for (const [k, v] of Object.entries(b)) if (!BACKEND_KEYS.has(k)) unmapped(from(k), v, 'v2 does not read this machine key and no v3 rule matches it');
   }
   const enabledLocal = backends.filter((b) => b.enabled !== false && !remote(b)).map((b) => String(b.name));
@@ -450,7 +447,7 @@ export function importV2(dir, registry) {
     put('machines.hub', hub, { from: 'hub', note });
   }
   // v2's one playtest machine becomes "Allow playtests" on that machine. With
-  // no machine allowed, v3 plays on the hub (playtests.hubWhenNoneAllowed),
+  // no machine allowed, v3 plays on the hub (PLAYTESTS_HUB_WHEN_NONE_ALLOWED),
   // which is what v2 does with playtestMachine unset, unknown, off or the hub.
   if (cfg.playtestMachine !== undefined && cfg.playtestMachine !== null && cfg.playtestMachine !== '') {
     const pm = String(cfg.playtestMachine);
@@ -483,7 +480,7 @@ export function importV2(dir, registry) {
   }
   // Shadowed tools: a missing list means v2 turns them off everywhere on its next start (server.js:791-796).
   const recorded = Array.isArray(cfg.assets?.shadowedBackendTools);
-  const shadowList = recorded ? cfg.assets.shadowedBackendTools.map(String) : registry.def('tools.shadowed').default;
+  const shadowList = recorded ? cfg.assets.shadowedBackendTools.map(String) : constant('tools.TOOLS_SHADOWED').value;
   const shadowed = [];
   for (const tool of shadowList) {
     const everywhere = !recorded || globalOff.has(tool) || (backends.length > 0 && backends.every((b) => machineOff.get(String(b.name))?.has(tool)));
@@ -492,7 +489,7 @@ export function importV2(dir, registry) {
     globalOff.delete(tool);
     for (const set of machineOff.values()) set.delete(tool);
   }
-  put('tools.shadowed', shadowed, { from: 'assets.shadowedBackendTools + disabledTools', note: !recorded ? 'not recorded yet: v2 turns these off everywhere on its next start' : shadowed.length === shadowList.length ? undefined : 'turned back on on some machine in v2' });
+  put('tools.TOOLS_SHADOWED', shadowed, { from: 'assets.shadowedBackendTools + disabledTools', note: !recorded ? 'not recorded yet: v2 turns these off everywhere on its next start' : shadowed.length === shadowList.length ? undefined : 'turned back on on some machine in v2' });
   const play = 'start_stop_play';
   if (globalOff.delete(play)) put('playtests.agentPlay', false, { from: `disabledTools[${play}]` });
   for (const [machine, set] of machineOff) if (set.delete(play)) put('playtests.agentPlay', false, { scope: 'machine', target: machine, from: `disabledTools[${machine}:${play}]` });

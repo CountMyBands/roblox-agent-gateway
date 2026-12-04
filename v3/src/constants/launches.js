@@ -433,3 +433,66 @@ export const STUDIO_LAUNCH_FAILED_IS_FINAL = true;
  * What agents are told when STUDIO_LAUNCH_FAILED_IS_FINAL acts; {problem} says what happened.
  */
 export const STUDIO_LAUNCH_FAILED_TEXT = '{problem} Tell the user; do not retry open_place for this place.';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Never open a place twice.
+ *
+ * Why: A place already listed or already running as a Studio process is never launched again, which stops launch loops.
+ * Same for everyone: a second window of the same place only brings launch loops and sign-outs.
+ * v2: lib/place-launcher.js:91, 321-349, 443-447 (in-flight map per machine+place; listed or running = no launch)
+ * Learned from: 72de798
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_place, open_test_copy
+ * Agents are told: STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT.
+ * Was the rule studio.launch.neverOpenTwice (a setting until 2026-12-04).
+ */
+export const STUDIO_LAUNCH_NEVER_OPEN_TWICE = true;
+
+/**
+ * What agents are told when STUDIO_LAUNCH_NEVER_OPEN_TWICE acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule studio.launch.neverOpenTwice.
+ */
+export const STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT = "Studio is starting {place} on '{machine}' but it is not connected yet. Call open_place again with the same arguments to keep waiting - it never opens a second window.";
+
+/**
+ * Cooldown after a launch that never connected (ms).
+ *
+ * Why: A place whose launch never connected is not relaunched for a while, so agents tell the user instead of looping.
+ * Same for everyone: nobody wants a launch that never connected retried in a loop; 10 min gives the user time to look.
+ * v2: lib/place-launcher.js:36, 361-364 (openPlace.relaunchCooldownMs); per-place/machine rate caps removed in 841c85e
+ * Learned from: 72de798, 841c85e
+ * Applies to: open_place, open_test_copy
+ * Agents are told: STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT.
+ * Was the rule studio.launch.relaunchCooldownMs (a setting until 2026-12-04).
+ */
+export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS = 600000;
+
+/**
+ * What agents are told when STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule studio.launch.relaunchCooldownMs.
+ */
+export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected. It will not launch it again for another {wait}s. Tell the user rather than retrying.";
+
+/**
+ * Never close a window with unsaved edits.
+ *
+ * Why: Closing ends the Studio process without saving, so a window with edits, or one the gateway can't judge, needs discard_unsaved: true.
+ * Same for everyone: closing a window with unsaved edits loses work; agents pass discard_unsaved only when the user says so.
+ * v2: lib/studio-closer.js:38-82, 148-155 (no baseline = unknown = refused, :80; server.js:2322)
+ * Learned from: 8185413
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: close_studio
+ * Agents are told: STUDIO_CLOSE_UNSAVED_CHECK_TEXT.
+ * Was the rule studio.close.unsavedCheck (a setting until 2026-12-04).
+ */
+export const STUDIO_CLOSE_UNSAVED_CHECK = true;
+
+/**
+ * What agents are told when STUDIO_CLOSE_UNSAVED_CHECK acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule studio.close.unsavedCheck.
+ */
+export const STUDIO_CLOSE_UNSAVED_CHECK_TEXT = 'Not closed: {why}. Closing ends the Studio process without saving. Ask the user to save or publish it (or to close it themselves). Pass discard_unsaved: true only if the user said to throw the changes away.';

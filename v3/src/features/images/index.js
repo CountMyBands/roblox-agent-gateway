@@ -42,14 +42,13 @@ export function createFeature(ctx) {
         return `Copy an image a tool returned (screen_capture, capture_plugin_gui, machine_screenshot, ...) to a file you name on the hub PC, e.g. an attachments folder or a repo's docs. Every image result already says where the gateway saved it (kept ${days} days); pass that path as source, or name the tool in from_tool (with target_studio_id to pick your own Studio's newest). Use this instead of any shell command to save or decode an image.`;
       },
       get inputSchema() {
-        const folders = /** @type {string[]|null} */ (rules.get('images.saveImage.allowedFolders'));
         return {
           type: 'object',
           properties: {
             source: { type: 'string', description: 'The path from a tool result\'s "Image saved at" line (or machine_screenshot\'s path).' },
             from_tool: { type: 'string', description: "Instead of source: copy the newest image this tool returned, e.g. 'screen_capture'." },
             target_studio_id: { type: 'string', description: 'With from_tool: only images taken of this Studio (machine-prefixed). Use it, since other agents take screenshots too.' },
-            destination: { type: 'string', description: `Absolute path on the hub PC to write${folders ? ` (under ${folders.join(', ')})` : ''}, ending in .png or .jpg to match the image. Folders are created.` },
+            destination: { type: 'string', description: 'Absolute path on the hub PC to write, ending in .png or .jpg to match the image. Folders are created.' },
             overwrite: { type: 'boolean', description: 'Replace a file already at destination. Default false.' },
           },
           required: ['destination'],

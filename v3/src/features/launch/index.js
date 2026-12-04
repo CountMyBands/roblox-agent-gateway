@@ -13,7 +13,7 @@ import { createCloser } from './closer.js';
 import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
-import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
+import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -25,7 +25,7 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {(machine: string, o?: {launch?: boolean}) => import('../../machines/placeHost.js').Reach|import('../../machines/placeHost.js').NoReach} [hostFor]
  * @property {import('./studios.js').StudioAccess} [studios]       default: over the router's backends
  * @property {(fullId: string) => Promise<number|null>|number|null} [placeOf]  the studios feature's probed place per window
- * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null when signIn.enabled is off)
+ * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null: none, e.g. in tests)
  * @property {(placeId: number) => Promise<number|null>} [findUniverse]
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
@@ -66,7 +66,7 @@ export function createFeature(ctx) {
     {
       name: 'open_place',
       get description() {
-        const minutes = Math.round(/** @type {number} */ (rules.get('studio.launch.relaunchCooldownMs')) / SECOND / 60);
+        const minutes = Math.round(STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS / SECOND / 60);
         return `Open a place in Studio on a machine and wait until it connects; never open Studio any other way. Never opens a place twice. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message. A launch that never connected is not retried for ${minutes} min.`;
       },
       inputSchema: {

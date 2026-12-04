@@ -109,3 +109,30 @@ export const DATA_LAUNCH_RECORDS_KEEP_HOURS = 24;
  * Was the fixed rule data.launchRecords.max.
  */
 export const DATA_LAUNCH_RECORDS_MAX = 300;
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * Data folder.
+ *
+ * Why: Config, history, logs, recordings, images and upload records all live here; empty uses the app's own folder (%APPDATA%\roblox-agent-gateway when installed).
+ * Same for everyone: the app's own data folder; nobody moved it.
+ * v2: server.js:49-51 (STUDIO_GATEWAY_DATA_DIR, else <repo>/data); electron/main.cjs:111-114 (packaged = userData, dev = the checkout)
+ * Learned from: e95f30d
+ * Was the rule data.folder (a setting until 2026-12-04).
+ */
+export const DATA_FOLDER = null;
+
+/**
+ * Calls kept in History.
+ *
+ * Why: How many finished agent calls the History page keeps and reloads at startup.
+ * Same for everyone: 2000 calls is plenty of History; nobody changed it.
+ * v2: lib/call-history.js:15 (history.limit)
+ * Learned from: 72de798
+ * Applies to: history
+ * Was the rule data.history.limit (a setting until 2026-12-04).
+ */
+export const DATA_HISTORY_LIMIT = 2000;

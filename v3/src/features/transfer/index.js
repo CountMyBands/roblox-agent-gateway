@@ -30,7 +30,7 @@ import { checkProblems, describeCheck, relayCause } from './check.js';
 import { insertFolders, readInsertFile } from './insert.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
 import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
-import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
+import { DEVICES_TAILSCALE_PUBLISH, DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
   TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
@@ -38,6 +38,7 @@ import {
   TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
   TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
   TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
+  TRANSFER_RELAY_PORT, TRANSFER_PUBLIC_URL,
 } from '../../constants/transfer.js';
 
 /**
@@ -120,7 +121,7 @@ export function createFeature(ctx) {
   let relay = null;
   let started = false;
   /** The port Studios are given (the relay's own, or the doorway's in front of it). */
-  let advertisedPort = deps.relayPort ?? TRANSFER_RELAY_V3_DEV_PORT ?? /** @type {number} */ (rules.get('transfer.relay.port'));
+  let advertisedPort = deps.relayPort ?? TRANSFER_RELAY_V3_DEV_PORT ?? TRANSFER_RELAY_PORT;
   /** @type {string|null} the tailnet address found at start */
   let discoveredPublicUrl = null;
   /** @type {string} 'pending' | 'disabled' | 'published' | 'failed: ...' | 'skipped: ...' */
@@ -135,7 +136,8 @@ export function createFeature(ctx) {
   const relaySweeps = new Set();
 
   const localUrl = () => `http://127.0.0.1:${advertisedPort}`;
-  const publicUrl = () => /** @type {string|null} */ (rules.get('transfer.publicUrl')) || discoveredPublicUrl;
+  /** The tailnet address found at start (TRANSFER_PUBLIC_URL: never set by hand). */
+  const publicUrl = () => TRANSFER_PUBLIC_URL || discoveredPublicUrl;
   /** @param {string} machine */
   const backendOf = (machine) => router.backends.get(machine);
   /** @param {string} machine */
@@ -147,9 +149,8 @@ export function createFeature(ctx) {
   function wantedForward(b) {
     const transport = b.machine?.transport;
     const args = transport?.args ?? [];
+    // Every remote ssh machine gets one (TRANSFER_FORWARD_ENABLED).
     const wanted = started && b.enabled && b.remote
-      && rules.get('transfer.forward.enabled', { machine: b.id }) === true
-      && !rules.get('transfer.machineUrl', { machine: b.id })
       && SSH.test(String(transport?.command ?? '')) && args.length >= MIN_SSH_ARGS;
     return wanted ? JSON.stringify([transport?.command, args, advertisedPort]) : null;
   }
@@ -193,14 +194,13 @@ export function createFeature(ctx) {
 
   /**
    * The addresses a Studio on this machine may reach the relay at, best
-   * first: the machine's own address rule; the hub's loopback address for a
-   * local machine; for a remote one its forwarded loopback address (once ssh
-   * says the forward is up), then the tailnet address (TRANSFER_URL_ORDER).
+   * first: the hub's loopback address for a local machine; for a remote one
+   * its forwarded loopback address (once ssh says the forward is up), then
+   * the tailnet address (TRANSFER_URL_ORDER). No machine has an address set
+   * by hand (TRANSFER_MACHINE_URL).
    * @param {string} machine @returns {string[]}
    */
   function relayUrlsFor(machine) {
-    const own = /** @type {string|null} */ (rules.get('transfer.machineUrl', { machine }));
-    if (own) return [own];
     const b = backendOf(machine);
     if (!b || !b.remote) return [localUrl()];
     syncForward(b);
@@ -266,10 +266,10 @@ export function createFeature(ctx) {
     const urls = relayUrlsFor(machine);
     const known = studioRelay.get(fullId)?.url;
     const baseUrl = url || (known && urls.includes(known) ? known : urls[0]);
-    if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at. Set its relay address (or the relay address on the network) in Settings, or make sure Tailscale is running on this PC.` };
+    if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at: its SSH forward is not up yet and no Tailscale address was found. Make sure Tailscale is running on this PC, or wait for the forward.` };
     return runReport(fullId, template, {
       BASE_URL: luauString(baseUrl), TOKEN: luauString(getToken()), REQUIRE_CLASS: luauString(''),
-      ALLOW_TOGGLE: rules.get('transfer.allowToggleHttpEnabled') ? 'true' : 'false', ...values,
+      ALLOW_TOGGLE: 'true', ...values, // TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED
     });
   }
 
@@ -305,12 +305,6 @@ export function createFeature(ctx) {
       || checks[0];
     if (checks.length > 1) check.triedUrls = checks.map((c) => /** @type {string} */ (c.gatewayUrl));
     recordRelayCheck(check, { machine: !sweep });
-    if (!sweep && check.mode === 'inline' && !rules.get('transfer.allowToggleHttpEnabled') && check.networkCapability !== false && !check.httpEnabled) {
-      activity.decide({
-        rule: 'transfer.allowToggleHttpEnabled', action: 'skip', machine, studio: fullId,
-        summary: `Did not switch on HttpEnabled in ${fullId}; copies there go the slower inline way`, detail: { target: fullId },
-      });
-    }
     return check;
   }
 
@@ -575,11 +569,8 @@ export function createFeature(ctx) {
         if (!pending.length) return textResult('Nothing to paste: no pending copies on the gateway. Run copy_instance on the source Studio first.', true);
         const newest = pending[pending.length - 1];
         const machine = machineOf(destination);
-        if (!rules.get('transfer.paste.newestWhenNoKey')) {
-          throw new RuleRefusal(activity.decide({ rule: 'transfer.paste.newestWhenNoKey', action: 'refuse', machine, studio: destination, summary: `Refused paste_instance on ${destination}: no key given`, agentText: 'paste_instance needs a key: pasting the newest copy without one is turned off. paste_instance with check_only: true lists the pending keys.', detail: { pending: pending.length } }));
-        }
         key = newest.key;
-        activity.decide({ rule: 'transfer.paste.newestWhenNoKey', action: 'other', machine, studio: destination, summary: `paste_instance on ${destination} named no key; pasting the newest copy, ${key}${newest.name ? ` (${newest.name})` : ''}`, detail: { key, name: newest.name } });
+        activity.decide({ constant: 'transfer.TRANSFER_PASTE_NEWEST_WHEN_NO_KEY', action: 'other', machine, studio: destination, summary: `paste_instance on ${destination} named no key; pasting the newest copy, ${key}${newest.name ? ` (${newest.name})` : ''}`, detail: { key, name: newest.name } });
       }
       if (!isKey(key) || !store.get(key)) return json({ ok: false, error: `No pending copy with key '${key}' (already pasted, expired, or never copied).`, pending: pending.map(pendingRow) }, true);
     }
@@ -656,12 +647,11 @@ export function createFeature(ctx) {
         return `Paste a copy_instance copy into a destination Studio under destination_parent (default ${parent}), then delete it from the gateway unless keep: true. Only names, count and size come back.`;
       },
       get inputSchema() {
-        const newest = rules.get('transfer.paste.newestWhenNoKey');
         return {
           type: 'object',
           properties: {
             target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
-            key: { type: 'string', description: newest ? 'From copy_instance. Default: the latest pending copy.' : 'From copy_instance. Required.' },
+            key: { type: 'string', description: 'From copy_instance. Default: the latest pending copy.' },
             destination_parent: { type: 'string', description: `DataModel path to paste under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
             keep: { type: 'boolean', description: 'Keep the copy after pasting, e.g. to paste it into several Studios.' },
             check_only: { type: 'boolean', description: 'Only check this Studio and list pending copies; paste nothing.' },
@@ -699,13 +689,13 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------------ the network
 
   /**
-   * Learns this PC's tailnet address (MagicDNS name, else its 100.x IP) and,
-   * when devices.tailscale.publish allows, publishes the relay port to the
-   * tailnet with tailscale serve. Never while v3 is built beside the live
+   * Learns this PC's tailnet address (MagicDNS name, else its 100.x IP) and
+   * publishes the relay port to the tailnet with tailscale serve
+   * (DEVICES_TAILSCALE_PUBLISH). Never while v3 is built beside the live
    * gateway (TRANSFER_RELAY_V3_DEV_PORT), since that changes this PC's Tailscale settings.
    */
   async function initNetwork() {
-    if (!rules.get('transfer.publicUrl')) {
+    if (!TRANSFER_PUBLIC_URL) {
       let host = null;
       const status = await tailscale(['status', '--json']);
       if (!status.error) {
@@ -716,9 +706,9 @@ export function createFeature(ctx) {
         host = ip.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
       }
       if (host) discoveredPublicUrl = `http://${host}:${advertisedPort}`;
-      else activity.event({ type: 'transfer', message: "no Tailscale address found; remote machines need the relay's network address or their own relay address in Settings" });
+      else activity.event({ type: 'transfer', message: 'no Tailscale address found; remote machines reach the relay only through their SSH forward' });
     }
-    if (!rules.get('devices.tailscale.publish')) { tailscaleState = 'disabled'; return; }
+    if (!DEVICES_TAILSCALE_PUBLISH) { tailscaleState = 'disabled'; return; }
     if (TRANSFER_RELAY_V3_DEV_PORT !== null && deps.relayPort === undefined) {
       tailscaleState = 'skipped: built beside the live gateway';
       activity.decide({ constant: 'transfer.TRANSFER_RELAY_V3_DEV_PORT', action: 'skip', summary: 'Did not publish the relay on the tailnet: v3 runs beside the live gateway', detail: { port: advertisedPort } });

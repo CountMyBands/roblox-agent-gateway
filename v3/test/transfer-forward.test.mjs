@@ -102,7 +102,7 @@ test('the gap never grows past the longest retry gap', () => {
   }
 });
 
-test('the feature forwards only remote ssh machines the rule allows, records retries as Decisions, and stops them', async () => {
+test('the feature forwards every remote ssh machine (TRANSFER_FORWARD_ENABLED), records retries as Decisions, and stops them', async () => {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const ssh = { kind: 'ssh', command: 'ssh', args: SSH_ARGS };
@@ -110,17 +110,15 @@ test('the feature forwards only remote ssh machines the rule allows, records ret
     rules, activity, backends: [
       backend('win'),
       backend('mac', { remote: true, transport: ssh }),
-      backend('pc2', { remote: true, transport: ssh }),
       backend('odd', { remote: true, transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } }),
     ],
   });
-  rules.useValues({ machines: { pc2: { 'transfer.forward.enabled': false } } });
   const { spawn, runs } = fakeSpawn();
   const tailscale = async () => ({ error: new Error('no tailscale here'), stdout: '', stderr: '' });
   const feature = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayPort: 0, spawn, tailscale } });
   await feature.start();
   try {
-    assert.equal(runs.length, 1, 'only mac: win is local, pc2 has the rule off, odd is not ssh');
+    assert.equal(runs.length, 1, 'only mac: win is local, odd is not ssh');
     assert.equal(runs[0].command, 'ssh');
     assert.ok(runs[0].args.includes(`127.0.0.1:${feature.port}:127.0.0.1:${feature.port}`));
     assert.equal(runs[0].args.includes('StudioMCP'), false);
@@ -142,20 +140,6 @@ test('the feature forwards only remote ssh machines the rule allows, records ret
   }
   assert.equal(runs.length, 1, 'no ssh is started again after stop');
   assert.equal(feature.summary().machines.find((m) => m.name === 'mac').forward, undefined, 'stopped forwards are dropped');
-});
-
-test('a machine with its own relay address gets no forward and only that address', async () => {
-  const rules = createRegistry();
-  const activity = new Activity(rules);
-  const router = new Router({ rules, activity, backends: [backend('win'), backend('mac', { remote: true, transport: { kind: 'ssh', command: 'ssh', args: SSH_ARGS } })] });
-  rules.useValues({ machines: { mac: { 'transfer.machineUrl': 'http://hub.example:9999' } } });
-  const { spawn, runs } = fakeSpawn();
-  const feature = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayPort: 0, spawn, tailscale: async () => ({ error: new Error('none'), stdout: '', stderr: '' }) } });
-  await feature.start();
-  try {
-    assert.equal(runs.length, 0);
-    assert.deepEqual(feature.relayUrlsFor('mac'), ['http://hub.example:9999']);
-  } finally { await feature.stop(); }
 });
 
 test('Tailscale: the tailnet name becomes the fallback address; publishing is skipped beside the live gateway and undone only on quit', async () => {
@@ -191,14 +175,4 @@ test('Tailscale: the tailnet name becomes the fallback address; publishing is sk
   await own.start();
   await own.stop({ quitting: true });
   assert.ok(calls.includes(`serve --http=${own.port} off`), 'quitting unpublishes');
-
-  rules.useValues({ global: { 'devices.tailscale.publish': false, 'transfer.publicUrl': 'http://set.by.user:1' } });
-  calls.length = 0;
-  const off = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayPort: 0, spawn, tailscale } });
-  await off.start();
-  try {
-    assert.equal(off.summary().tailscale, 'disabled');
-    assert.deepEqual(calls, [], 'a set address needs no lookup, and publishing is off');
-    assert.deepEqual(off.relayUrlsFor('mac'), ['http://set.by.user:1']);
-  } finally { await off.stop(); }
 });

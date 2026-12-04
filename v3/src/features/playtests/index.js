@@ -83,7 +83,7 @@ export function createFeature(ctx) {
   const unsubscribe = studios.onGone((fullId) => queue.studioGone(fullId));
   studios.setHooks({ playtestHolder: (fullId) => queue.holderOf(fullId) });
   const play = createPlay({ rules, activity, studios, queue, clock, sleep, hooks });
-  const consoleTool = createConsole({ rules, activity, studios });
+  const consoleTool = createConsole({ rules, activity, studios, router });
 
   /**
    * The fallback when the router gives no callCtx.forward: the call goes

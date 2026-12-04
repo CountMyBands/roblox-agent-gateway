@@ -13,7 +13,7 @@
 //      on, is never closed (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
 //   3. unsaved work, compared with the window's undo baseline (unsaved.js):
 //      edits outside Team Create, or a window it can't judge, need
-//      discard_unsaved: true (studio.close.unsavedCheck).
+//      discard_unsaved: true (STUDIO_CLOSE_UNSAVED_CHECK).
 // Every answer says which held (unsaved_work), so nobody guesses whether
 // something was lost.
 // v2: lib/studio-closer.js (createStudioCloser).
@@ -141,12 +141,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, test
       ours ? opened?.undoBaseline ?? null : null,
     );
     const risky = assessed.unsaved === 'edited' || assessed.unsaved === 'unknown';
-    const checking = rules.get('studio.close.unsavedCheck', { machine }) === true;
-    if (risky && args.discard_unsaved !== true && checking) {
-      return refuse(id, 'unsaved_changes', { rule: 'studio.close.unsavedCheck', summary: `Refused to close ${id}: ${assessed.unsaved} unsaved work`, detail: { why: assessed.why } }, { unsaved_work: assessed.unsaved, ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}) });
-    }
-    if (risky && args.discard_unsaved !== true && !checking) {
-      activity.decide({ rule: 'studio.close.unsavedCheck', action: 'close', machine, studio: id, summary: `Closing ${id} with ${assessed.unsaved} unsaved work: the unsaved-edits check is off`, detail: { why: assessed.why } });
+    if (risky && args.discard_unsaved !== true) { // STUDIO_CLOSE_UNSAVED_CHECK
+      return refuse(id, 'unsaved_changes', { constant: 'launches.STUDIO_CLOSE_UNSAVED_CHECK', summary: `Refused to close ${id}: ${assessed.unsaved} unsaved work`, detail: { why: assessed.why } }, { unsaved_work: assessed.unsaved, ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}) });
     }
 
     const reach = hostFor(machine);

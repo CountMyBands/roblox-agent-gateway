@@ -178,3 +178,37 @@ export const NETWORK_DOORWAY_NEVER_REPLAY_CHANGES = true;
  * Was the agentText of the fixed rule network.doorway.neverReplayChanges.
  */
 export const NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT = 'The gateway stopped while handling this request ({why}); it may or may not have run. Check the result before retrying.';
+
+// ------------------------------------------- settings cut on 2026-12-04
+// the user: "If everyone would have it on, or everyone would have it off, it
+// isn't a setting." Each of these was an editable rule until then.
+
+/**
+ * LAN address.
+ *
+ * Why: The address other machines reach the hub at; empty picks the first private IPv4 on a real adapter, wired and Wi-Fi first.
+ * Same for everyone: found automatically: the first private IPv4 on a real adapter.
+ * v2: lib/devices.js:48-61 (10/8, 192.168/16, 172.16-31; Ethernet / Wi-Fi / en<n> first)
+ * Platform fact (Studio, Roblox or the OS).
+ * Was the rule network.lan.address (a setting until 2026-12-04).
+ */
+export const NETWORK_LAN_ADDRESS = null;
+
+/**
+ * Admin actions need the dashboard's token.
+ *
+ * Why: Agents run on this PC too, so approving uploads, reading secrets and every other change needs a per-launch token only the dashboard window holds.
+ * Same for everyone: agents run on this PC too, so admin actions always need the dashboard's token.
+ * v2: lib/dashboard-auth.js (working tree, new per launch, header x-rag-dashboard or HttpOnly cookie); lib/request-guard.js:49-55, 81; server.js:44, 3007
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: dashboard
+ * Agents are told: NETWORK_GUARD_DASHBOARD_TOKEN_TEXT.
+ * Was the rule network.guard.dashboardToken (a setting until 2026-12-04).
+ */
+export const NETWORK_GUARD_DASHBOARD_TOKEN = true;
+
+/**
+ * What agents are told when NETWORK_GUARD_DASHBOARD_TOKEN acts; {placeholders} are filled in at runtime.
+ * Was the agentText of the rule network.guard.dashboardToken.
+ */
+export const NETWORK_GUARD_DASHBOARD_TOKEN_TEXT = 'Refused: only the Roblox Agent Gateway window can do this.';

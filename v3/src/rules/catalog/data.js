@@ -1,32 +1,11 @@
 // @ts-check
-// Retention and storage: where the gateway keeps its data, and how long
-// history, logs, recordings, images and launch records are kept.
+// Retention: how long playtest recordings and saved images are kept. The
+// data folder and the History size are fixed in src/constants/data.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'data';
 
 export default [
-  defineRule({
-    id: 'data.folder', title: 'Data folder', group,
-    type: { ...t.text(), nullable: true }, default: null,
-    why: 'Config, history, logs, recordings, images and upload records all live here; empty uses the app\'s own folder (%APPDATA%\\roblox-agent-gateway when installed).',
-    learnedFrom: { ref: 'e95f30d' },
-    applies: 'app-restart', level: 'essential',
-    v2: 'server.js:49-51 (STUDIO_GATEWAY_DATA_DIR, else <repo>/data); electron/main.cjs:111-114 (packaged = userData, dev = the checkout)',
-  }),
-
-  // ------------------------------------------------------------ call history
-  defineRule({
-    id: 'data.history.limit', title: 'Calls kept in History', group,
-    type: t.number({ min: 1 }), default: 2000,
-    why: 'How many finished agent calls the History page keeps and reloads at startup.',
-    learnedFrom: { ref: '72de798' },
-    applies: 'immediately', level: 'essential',
-    appliesTo: ['history'],
-    v2: 'lib/call-history.js:15 (history.limit)',
-  }),
-
-  // ------------------------------------------------------------ recordings and images
   defineRule({
     id: 'data.recordings.keepDays', title: 'Keep recordings for', group,
     type: t.duration('days', { min: 0 }), default: 7,
