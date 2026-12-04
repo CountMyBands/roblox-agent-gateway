@@ -47,7 +47,7 @@ test("the user's import (agent allowed) sends every copy to agent and refuses th
   for (const other of ['win', 'igloo']) {
     const p = pick(r, { asked: other });
     assert.equal(p.refusal.rule, 'playtests.allowed');
-    assert.equal(said(r, p.refusal), `Playtests are not allowed on '${other}'. They go to 'agent': leave out machine and open_test_copy picks one. (rule: Allow playtests)`);
+    assert.equal(said(r, p.refusal), `Playtests are not allowed on '${other}'. They go to 'agent': leave out machine and open_test_copy picks one. (rule: Agents may open test copies here)`);
   }
   // agent down: no fallback to the hub, and v2's wording
   const down = pick(r, { machines: [up('win'), up('agent', { state: 'down' })] });
@@ -80,7 +80,7 @@ test('each machine passed over gets a Decision naming its rule; none left refuse
   assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule]), [['agent', 'signIn.refuseLaunches'], ['mac2', 'testCopies.maxPerMachine']]);
   for (const s of p.skipped) assert.doesNotThrow(() => new Decision(r, s.decision));
   assert.equal(p.refusal.rule, 'playtests.allowed');
-  assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on 'win' or any other machine. (rule: Allow playtests)");
+  assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on 'win' or any other machine. (rule: Agents may open test copies here)");
   assert.match(said(r, p.skipped[0].decision), /Studio on 'agent' is signed out\. Nothing was launched/);
 });
 
