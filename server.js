@@ -2889,6 +2889,13 @@ function trackRequests(req, res, next) {
 const app = express();
 app.use(trackRequests);
 app.use(createRequestGuard({ dashboard: (headers, method) => dashboardAuth.verify(headers, method) }));
+// When the window's token last arrived (the app's tray polls with it too), so
+// /api/status can show the dashboard is signed without ever showing the token.
+let dashboardSignedAt = null;
+app.use((req, _res, next) => {
+  if (req.headers["x-rag-dashboard"] && dashboardAuth.verify(req.headers)) dashboardSignedAt = new Date().toISOString();
+  next();
+});
 app.get(DASHBOARD_LOGIN_PATH, (req, res) => dashboardAuth.login(req, res));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "public")));
@@ -3003,7 +3010,7 @@ const relayServer = relayApp.listen(RELAY_LISTEN_PORT, "127.0.0.1", () => {
 });
 relayServer.on("error", (e) => gateway.log({ type: "transfer", message: `relay listener failed on port ${RELAY_LISTEN_PORT}: ${errorText(e)}` }));
 
-app.get("/api/status", (_req, res) => res.json(gateway.status()));
+app.get("/api/status", (_req, res) => res.json({ ...gateway.status(), dashboard: { signedAt: dashboardSignedAt } }));
 // The dashboard polls these every few seconds. Given what it saw last
 // (epoch + finished / after), it gets only what is new instead of the whole
 // list again (hundreds of KB a poll).

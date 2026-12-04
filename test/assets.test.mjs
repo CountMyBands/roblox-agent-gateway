@@ -263,6 +263,10 @@ test("approving, declining and reading a secret need the dashboard window's toke
   // An agent still reads what the dashboard shows, and MCP is untouched.
   assert.equal((await fetch(`${origin}/api/assets/state`)).status, 200);
   assert.equal((await fetch(`${origin}/api/status`)).status, 200);
+  // The status says when the window's token last arrived, never the token.
+  const marked = (await getJson("/api/status")).dashboard;
+  assert.ok(Date.parse(marked.signedAt) > Date.now() - 60_000, JSON.stringify(marked));
+  assert.equal(JSON.stringify(await getJson("/api/status")).includes(DASHBOARD_HEADERS["x-rag-dashboard"]), false);
 
   // The window's token, with no Origin (the app's own requests) or its own.
   assert.equal((await getJson(keyReveal)).value, "key-eleven");

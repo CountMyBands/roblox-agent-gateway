@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createUpdater } = require("./updater.cjs");
+const { DASHBOARD_HEADER, signDashboardRequests: signWindowRequests } = require("./dashboard-signing.cjs");
 // A Mac: screenshots and the focus guard run here, under this app's own
 // privacy permissions (electron/mac-access.cjs), signed so they last.
 const macAccessModule = process.platform === "darwin" ? require("./mac-access.cjs") : null;
@@ -264,16 +265,11 @@ async function request(pathname, options = {}) {
 // The gateway's per-launch dashboard token (lib/dashboard-auth.js), when this
 // app runs the gateway. Only this process and its window's requests carry it:
 // it is added on the way out, so the page's scripts never see it.
-const DASHBOARD_HEADER = "X-RAG-Dashboard";
 const dashboardToken = () => (ownsGateway && typeof gatewayModule?.dashboardToken === "function" ? gatewayModule.dashboardToken() : null);
 const dashboardHeaders = () => { const token = dashboardToken(); return token ? { [DASHBOARD_HEADER]: token } : {}; };
 
 function signDashboardRequests() {
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
-    const token = dashboardToken();
-    if (token && details.url.startsWith(`${windowOrigin}/`)) details.requestHeaders[DASHBOARD_HEADER] = token;
-    callback({ requestHeaders: details.requestHeaders });
-  });
+  signWindowRequests(session.defaultSession, { origin: () => windowOrigin, token: dashboardToken });
   if (!dashboardToken()) appendDesktopLog("This app did not start the gateway (another one holds the port), so the window can look but not approve or change anything.");
 }
 
