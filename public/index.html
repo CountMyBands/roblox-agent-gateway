@@ -107,19 +107,6 @@
   .brand img { width: 32px; height: 32px; display: block; }
   .brand .name { font-size: 18px; font-weight: 600; line-height: 1.1; }
   .brand .full { font-size: 11.5px; color: var(--muted); font-weight: 500; }
-  .cmd-trigger {
-    display: flex; align-items: center; gap: 8px; width: 100%; height: 32px;
-    padding: 0 8px 0 12px; margin-bottom: 16px;
-    background: var(--page); border: 1px solid var(--line-2); border-radius: 6px;
-    color: var(--muted); font-size: 12.5px; font-weight: 500; cursor: pointer;
-    justify-content: flex-start;
-  }
-  .cmd-trigger:hover { border-color: #464950; color: var(--ink-2); background: var(--page); }
-  .cmd-trigger kbd {
-    margin-left: auto; font-family: var(--mono); font-size: 11px; font-weight: 500;
-    color: var(--muted); background: var(--raised); border: 1px solid var(--line-2);
-    border-radius: 4px; padding: 1px 5px;
-  }
   .nav-sec-label {
     font-size: 12px; font-weight: 500;
     color: var(--muted); padding: 16px 12px 8px; user-select: none;
@@ -311,25 +298,6 @@
   .seg.log-seg, .seg.inline-seg { margin-bottom: 0; flex: none; }
   .seg.log-seg button, .seg.inline-seg button { flex: none; }
   .field-hint { font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4; }
-  /* Quick Jump command palette (Ctrl+K). */
-  #cmd-dialog { padding: 0; width: min(560px, 92vw); overflow: hidden; }
-  .cmd-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  .cmd-head .ic { color: var(--muted); }
-  .cmd-head input, .cmd-head input[type] { flex: 1; border: none; background: transparent; padding: 4px 0; font-size: 14.5px; color: var(--ink); box-shadow: none !important; }
-  .cmd-head kbd { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--raised); border: 1px solid var(--line-2); border-radius: 4px; padding: 2px 6px; }
-  .cmd-list { max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; }
-  .cmd-group { font-size: 12px; font-weight: 500; color: var(--muted); padding: 8px 12px 4px; }
-  .cmd-item {
-    display: flex; align-items: center; gap: 10px; width: 100%;
-    padding: 8px 12px; border: none; border-radius: 6px; background: transparent;
-    color: var(--ink); font-size: 13.5px; font-weight: 500; height: auto;
-    justify-content: flex-start; text-align: left; cursor: pointer;
-  }
-  .cmd-item .ic { color: var(--muted); }
-  .cmd-item .cmd-sub { margin-left: auto; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
-  .cmd-item.on, .cmd-item:hover { background: var(--nav-on); color: #fff; }
-  .cmd-item.on .ic, .cmd-item:hover .ic { color: var(--nav-on-ic); }
-  .cmd-empty { padding: 24px 12px; text-align: center; font-size: 13.5px; color: var(--muted); }
   .dev-strip {
     display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap;
     padding: 8px 20px; font-size: 12.5px; color: var(--muted);
@@ -614,9 +582,6 @@
     <img src="/app-icon.svg" alt="">
     <div><div class="name">RAG</div><div class="full">Roblox Agent Gateway</div></div>
   </div>
-  <button class="cmd-trigger" id="cmd-open" type="button" title="Jump to any page, device, project, or setting (Ctrl+K)">
-    <span class="glyph"></span><span>Jump to…</span><kbd>Ctrl K</kbd>
-  </button>
   <nav aria-label="Main navigation">
     <div class="nav-item" id="nav-studios" role="button" tabindex="0" title="Overview (1)"><span class="glyph"></span><span class="n">Overview</span><span class="count" id="nav-studio-count" hidden></span></div>
     <div class="nav-item" id="nav-assets" role="button" tabindex="0" title="Uploads (2)"><span class="glyph"></span><span class="n">Uploads</span><span class="count" id="nav-assets-count" hidden></span></div>
@@ -824,15 +789,6 @@
       <button id="p-cancel" class="ghost" type="button">Cancel</button>
     </div>
   </form>
-</dialog>
-
-<dialog id="cmd-dialog" aria-label="Quick jump">
-  <div class="cmd-head">
-    <span id="cmd-search-ic"></span>
-    <input type="text" id="cmd-input" placeholder="Search pages, devices, projects and settings" autocomplete="off" spellcheck="false">
-    <kbd>Esc</kbd>
-  </div>
-  <div class="cmd-list" id="cmd-list"></div>
 </dialog>
 
 <dialog id="project-log-dialog" class="wide">
@@ -1190,14 +1146,9 @@ document.addEventListener("keydown", (event) => {
   closeSettings();
 });
 
-/* ---------- keyboard shortcuts + Quick Jump (Ctrl+K) ---------- */
+/* ---------- keyboard shortcuts ---------- */
 const SHORTCUTS = { 1: "studios", 2: "assets", 3: "projects", 4: "history", 5: "tools", 6: "logs", ",": "settings" };
 document.addEventListener("keydown", (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    openCmdPalette();
-    return;
-  }
   if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (document.querySelector("dialog[open], .modal:not([hidden])")) return;
@@ -1214,74 +1165,6 @@ document.addEventListener("keydown", (event) => {
   if (view) { event.preventDefault(); showView(view); }
 });
 
-let cmdItems = [];
-let cmdIndex = 0;
-function buildCmdItems() {
-  const items = [
-    { group: "Views", label: "Overview", sub: "Devices and Studios", ic: "home", run: () => showView("studios") },
-    { group: "Views", label: "Uploads", sub: "Approvals and history", ic: "upload", run: () => showView("assets") },
-    { group: "Views", label: "Projects", sub: "Rojo sync servers", ic: "folder", run: () => showView("projects") },
-    { group: "Views", label: "Activity", sub: "Live and recent agent calls", ic: "history", run: () => { state.activitySub = "calls"; showView("history"); } },
-    { group: "Views", label: "Raw logs", sub: "Gateway and device logs", ic: "logs", run: () => showView("logs") },
-    { group: "Views", label: "Tools", sub: "Enable or disable MCP tools", ic: "wrench", run: () => showView("tools") },
-    { group: "Views", label: "Connect an agent", sub: "MCP setup snippets", ic: "bot", run: () => openMcpDialog() },
-    { group: "Views", label: "Updates", sub: "Hub & device versions", ic: "download", run: () => toggleUpdatesPop(true) },
-    { group: "Settings", label: "Devices and network", sub: "LAN, Tailscale and machines", ic: "server", run: () => window.Settings?.open("devices") },
-    { group: "Settings", label: "Accounts", sub: "Roblox uploaders, keys and cookies", ic: "user", run: () => window.Settings?.open("accounts") },
-    { group: "Settings", label: "Upload rules", sub: "Locks, screening and timeouts", ic: "upload", run: () => window.Settings?.open("uploads") },
-    { group: "Settings", label: "Rojo plugin", sub: "Install in Studio", ic: "folder", run: () => window.Settings?.open("rojo") },
-  ];
-  for (const b of state.status?.backends || []) {
-    const clean = b.label && b.label !== b.name ? b.label.replace(/\s*\((?:local|ssh)\)\s*$/i, "") : "";
-    items.push({ group: "Devices", label: `${b.name}${clean ? ` · ${clean}` : ""}`, sub: "View on Overview", ic: "monitor", run: () => selectBackend(b.name) });
-    items.push({ group: "Devices", label: `${b.name} logs`, sub: "Raw logs for device", ic: "logs", run: () => openMachineLog(b.name, false) });
-    items.push({ group: "Devices", label: `${b.name} settings`, sub: "Configure device", ic: "settings", run: () => window.Settings?.open("device-" + b.name) });
-  }
-  for (const s of state.studios?.studios || []) {
-    const clean = String(s.name).replace(/\s*\(placeId:\s*\d+\)\s*$/i, "");
-    items.push({ group: "Open Studios", label: clean, sub: s.machine, ic: "gamepad", run: () => selectBackend(s.machine) });
-  }
-  for (const p of state.projects || []) {
-    items.push({ group: "Projects", label: p.name, sub: p.state === "running" ? `Running · :${p.port}` : `Stopped · :${p.port}`, ic: "folder", run: () => { showView("projects"); $("projects-filter").value = p.name; setProjectFilter("all"); } });
-  }
-  return items;
-}
-function renderCmdList() {
-  const q = $("cmd-input").value.trim().toLowerCase();
-  const all = buildCmdItems();
-  cmdItems = q ? all.filter((it) => `${it.group} ${it.label} ${it.sub}`.toLowerCase().includes(q)) : all.slice(0, 18);
-  cmdIndex = Math.min(cmdIndex, Math.max(0, cmdItems.length - 1));
-  const list = $("cmd-list");
-  list.innerHTML = "";
-  if (!cmdItems.length) { list.innerHTML = `<div class="cmd-empty">No matches for "${q.replace(/[<>&"]/g, "")}"</div>`; return; }
-  let grp = "";
-  cmdItems.forEach((it, idx) => {
-    if (it.group !== grp) { grp = it.group; list.appendChild(el("div", "cmd-group", grp)); }
-    const btn = el("button", "cmd-item" + (idx === cmdIndex ? " on" : ""));
-    btn.type = "button";
-    btn.innerHTML = `${icon(it.ic || "chevron", 14)}<span></span><span class="cmd-sub"></span>`;
-    btn.children[1].textContent = it.label;
-    btn.children[2].textContent = it.sub || "";
-    btn.onmouseenter = () => { cmdIndex = idx; list.querySelectorAll(".cmd-item").forEach((n, i) => n.classList.toggle("on", i === idx)); };
-    btn.onclick = () => { $("cmd-dialog").close(); it.run(); };
-    list.appendChild(btn);
-  });
-}
-function openCmdPalette() {
-  closeUpdatesPop();
-  $("cmd-input").value = "";
-  cmdIndex = 0;
-  renderCmdList();
-  $("cmd-dialog").showModal();
-  setTimeout(() => $("cmd-input").focus(), 0);
-}
-$("cmd-open").onclick = openCmdPalette;
-$("cmd-input").addEventListener("input", () => { cmdIndex = 0; renderCmdList(); });
-$("cmd-input").addEventListener("keydown", (event) => {
-  if (event.key === "ArrowDown") { event.preventDefault(); cmdIndex = Math.min(cmdItems.length - 1, cmdIndex + 1); renderCmdList(); }
-  else if (event.key === "ArrowUp") { event.preventDefault(); cmdIndex = Math.max(0, cmdIndex - 1); renderCmdList(); }
-  else if (event.key === "Enter" && cmdItems[cmdIndex]) { event.preventDefault(); const fn = cmdItems[cmdIndex].run; $("cmd-dialog").close(); fn(); }
-});
 window.addEventListener("assets-pending", (event) => {
   state.assetsPending = Number(event.detail) || 0;
   const count = $("nav-assets-count");
@@ -2770,8 +2653,6 @@ async function refreshActivity() {
   $("updates-btn").querySelector(".glyph").innerHTML = icon("download", 16);
   $("mcp-btn").querySelector(".glyph").innerHTML = icon("bot", 16);
   $("mcp-bot").innerHTML = icon("bot", 22);
-  $("cmd-open").querySelector(".glyph").innerHTML = icon("search", 14);
-  $("cmd-search-ic").innerHTML = icon("search", 16);
   $("studios-refresh").insertAdjacentHTML("afterbegin", icon("refresh", 14));
   $("device-add").insertAdjacentHTML("afterbegin", icon("plus", 14));
   window.Assets?.init();
