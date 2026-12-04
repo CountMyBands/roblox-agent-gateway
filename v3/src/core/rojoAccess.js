@@ -1,0 +1,54 @@
+// @ts-check
+// Which machines host Rojo projects and which may sync them. Pure: the rules,
+// the machine names and the hub come in; nothing here assumes which machine
+// is the hub. 'auto' is today's behaviour (v2 server.js:1031, rojoMachines =
+// [hub]): the hub hosts, and a machine syncs where it may host.
+import { quoted } from './text.js';
+
+/** @typedef {import('../rules/registry.js').Registry} Registry */
+/** @typedef {import('../rules/decision.js').DecisionInit} DecisionInit */
+
+/** @param {Registry} rules @param {string} machine @param {string|null} hub */
+export function mayHost(rules, machine, hub) {
+  const v = rules.get('rojo.mayHost', { machine });
+  return v === 'auto' ? machine === hub : v === 'yes';
+}
+
+/** @param {Registry} rules @param {string} machine @param {string|null} hub */
+export function maySync(rules, machine, hub) {
+  const v = rules.get('rojo.maySync', { machine });
+  return v === 'auto' ? mayHost(rules, machine, hub) : v === 'yes';
+}
+
+/** Machine names joined for agent texts: 'win' or 'agent'. @param {string[]} ids */
+const names = (ids) => ids.map(quoted).join(' or ') || 'none';
+
+/**
+ * Why a Studio on `machine` may not sync a project hosted on `host`, or null.
+ * Checks rojo.maySync, then that the host still may host (rojo.mayHost), then,
+ * across machines, that a link beyond this PC is allowed (rojo.links.allowed).
+ * @param {{rules: Registry, machines: string[], hub: string|null, machine: string, host: string, project: string}} o
+ * @returns {DecisionInit|null}
+ */
+export function syncRefusal({ rules, machines, hub, machine, host, project }) {
+  if (!maySync(rules, machine, hub)) {
+    return {
+      rule: 'rojo.maySync', action: 'refuse', machine, summary: `Refused Rojo sync of '${project}' on '${machine}': Studios there may not sync`,
+      detail: { machine, project, syncMachines: names(machines.filter((m) => maySync(rules, m, hub))) },
+    };
+  }
+  if (!mayHost(rules, host, hub)) {
+    return {
+      rule: 'rojo.mayHost', action: 'refuse', machine: host, summary: `Refused Rojo sync of '${project}': its host '${host}' may not host projects`,
+      detail: { machine: host, project, hostMachines: names(machines.filter((m) => mayHost(rules, m, hub))) },
+    };
+  }
+  const links = /** @type {string[]} */ (rules.get('rojo.links.allowed'));
+  if (host !== machine && !links.some((l) => l !== 'thisPC')) {
+    return {
+      rule: 'rojo.links.allowed', action: 'refuse', machine, summary: `Refused Rojo sync of '${project}' from '${host}' to '${machine}': no link between machines is allowed`,
+      detail: { machine, host, project, links: links.join(', ') || 'none' },
+    };
+  }
+  return null;
+}

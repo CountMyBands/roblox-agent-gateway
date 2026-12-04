@@ -1,9 +1,14 @@
 // @ts-check
-// Rojo projects: one `rojo serve` per project on the hub, the Rojo Multiplex
-// plugin API, and rojo_connect. Defaults are v2's code defaults
-// (lib/rojo-projects.js, lib/rojo-tools.js, server.js). The cross-machine
-// rules at the end are planned in docs/REBUILD-PLAN.md §5.5; their defaults
-// keep today's behaviour (only this PC syncs).
+// Rojo projects: one `rojo serve` per project on the machine that hosts it,
+// the plugin API, and rojo_connect. Defaults are v2's code defaults
+// (lib/rojo-projects.js, lib/rojo-tools.js, server.js).
+//
+// Which machines host projects and which sync them are per-machine rules
+// (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js); their 'auto'
+// default is today's behaviour: projects are served on the hub and only hub
+// Studios sync. A project syncs to one Studio window at a time
+// (rojo.connect.*, enforced by src/core/rojoLease.js). The cross-machine
+// links at the end are planned in docs/REBUILD-PLAN.md §5.5.
 import { defineRule, t } from '../define.js';
 
 const group = 'rojo';
@@ -32,8 +37,8 @@ export default [
   }),
   defineRule({
     id: 'rojo.serveAddress', title: 'Rojo servers listen on', group,
-    type: t.text(), default: '127.0.0.1', safetyRail: true, level: 'essential',
-    why: 'A Rojo server hands out your source tree; loopback keeps it on this PC.',
+    type: t.text(), default: '127.0.0.1', scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: 'A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:270',
   }),
   defineRule({
@@ -132,6 +137,13 @@ export default [
     appliesTo: ['rojo_connect'], v2: 'lib/rojo-tools.js:10,21-24',
   }),
   defineRule({
+    id: 'rojo.plugin.managed', title: "Gateway's own Rojo plugin in every Studio", group,
+    type: t.switch(), default: false, scopes: ['machine'], applies: 'next-launch', level: 'advanced',
+    why: 'The gateway installs and controls its own Rojo client plugin in each Studio it manages, so it knows and decides which window syncs which project; off until that plugin ships.',
+    learnedFrom: { date: '2026-12-04', ref: 'the user: the gateway manages its own Rojo plugin' },
+    appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3 (v2 installs Rojo Multiplex on the hub from the Projects page)',
+  }),
+  defineRule({
     id: 'rojo.plugin.corsOrigins', title: 'Web pages allowed to read the project list', group,
     type: t.list(), default: ['*'], level: 'advanced',
     why: 'The plugin API answers any origin; that also lets a local web page read project paths (changes stay blocked).',
@@ -140,11 +152,20 @@ export default [
 
   // ---------------------------------------------------------------- rojo_connect
   defineRule({
-    id: 'rojo.connect.hubOnly', title: 'Only hub Studios may sync', group,
-    type: t.switch(), default: true, level: 'essential',
-    why: "Rojo serves the hub's own disk on loopback, so only Studios on the hub can reach it today.",
-    learnedFrom: { ref: 'bb35567' },
-    appliesTo: ['rojo_connect'], v2: 'server.js:1029 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
+    id: 'rojo.mayHost', title: 'Machine may host Rojo projects', group,
+    type: t.choice(['auto', 'yes', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
+    why: "A host runs a Rojo server for each of its projects from its own disk; auto means yes on the hub only, as today.",
+    agentText: "'{machine}' does not host Rojo projects. Projects are hosted on {hostMachines}.",
+    learnedFrom: { date: '2026-12-04', ref: 'the user: the hub is not responsible for Rojo' },
+    appliesTo: [...tools, 'Projects', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-projects.js serves on the hub only',
+  }),
+  defineRule({
+    id: 'rojo.maySync', title: 'Studios on this machine may sync Rojo projects', group,
+    type: t.choice(['auto', 'yes', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
+    why: "Syncing replaces a Studio's project folders; auto means yes where the machine may host projects itself, which today is the hub.",
+    agentText: "Studios on '{machine}' may not sync Rojo projects. Pick a Studio on {syncMachines} from list_roblox_studios.",
+    learnedFrom: { date: '2026-12-04', ref: 'the user: any Studio on any machine may sync' },
+    appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
   defineRule({
     id: 'rojo.connect.autoAcceptInitialSync', title: 'Accept the initial sync automatically', group,
@@ -171,6 +192,36 @@ export default [
     appliesTo: ['rojo_connect'], v2: 'lib/rojo-tools.js:80',
   }),
   defineRule({
+    id: 'rojo.connect.exclusive', title: 'A project syncs to one Studio window at a time', group,
+    type: t.switch(), default: true, safetyRail: true, level: 'essential',
+    why: 'Two windows syncing one project both get their folders replaced and it is no longer clear which holds the code, so a second window is refused.',
+    agentText: "Rojo project '{project}' is already syncing to Studio {holder} on '{holderMachine}' (since {since}), and a project syncs to one Studio window at a time. To move it to this window, call rojo_connect again with takeover: true; {holder} then stops syncing it.",
+    learnedFrom: { date: '2026-12-04', ref: 'the user: Rojo connections are exclusive' },
+    appliesTo: ['rojo_connect', 'Map'], v2: 'new in v3 (v2 let any number of Studios sync one project)',
+  }),
+  defineRule({
+    id: 'rojo.connect.takeover', title: 'Taking over a syncing project', group,
+    type: t.choice(['refuse', 'onRequest']), default: 'onRequest', level: 'essential',
+    why: 'A window takes a project from the one syncing it only when the request explicitly asks; refuse means the holder must disconnect first.',
+    agentText: "Rojo project '{project}' is syncing to Studio {holder} on '{holderMachine}' (since {since}), and taking a project over is turned off. Disconnect it there first (rojo_connect action disconnect on {holderId}), or ask the user.",
+    learnedFrom: { date: '2026-12-04', ref: 'the user: takes over only on explicit request' },
+    appliesTo: ['rojo_connect'], v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'rojo.connect.takeover.notice', title: 'What an agent is told after a takeover', group,
+    type: t.text(), level: 'advanced',
+    default: "Took Rojo project '{project}' over from Studio {previous} on '{previousMachine}'; that window no longer syncs it.",
+    why: 'The agent that took a project over learns which window lost it, so nobody is surprised.',
+    appliesTo: ['rojo_connect'], v2: 'new in v3',
+  }),
+  defineRule({
+    id: 'rojo.connect.releaseAfterGoneMs', title: 'Free a project after its window is gone for', group,
+    type: t.duration('ms', { min: 0 }), default: 120000, scopes: ['machine'], level: 'advanced',
+    why: 'A window that drops out of the Studio list keeps its project for two minutes, longer than a machine reconnect (at most 60 s apart plus a 30 s connect), so a blip never loses the sync, but a closed window frees it soon.',
+    agentText: "Rojo project '{project}' was freed from Studio {holder} on '{holderMachine}': the window was gone for {goneSeconds} s.",
+    appliesTo: ['rojo_connect', 'Map'], v2: 'new in v3 (see health.reconnect.maxMs, health.connectTimeoutMs)',
+  }),
+  defineRule({
     id: 'rojo.connect.avoidUserStudios', title: "Don't sync into the user's own Studio unasked", group,
     type: t.switch(), default: true, level: 'advanced', enforcement: 'advised',
     why: "Syncing replaces folders in that Studio, so agents leave the user's (autoPick off) Studios alone unless asked.",
@@ -190,12 +241,7 @@ export default [
     id: 'rojo.links.allowed', title: 'Ways a project may reach another machine', group,
     type: t.list(), default: ['thisPC'], safetyRail: true, level: 'essential',
     why: "Choose from thisPC, sshTunnel, tailscale and lan; anything beyond this PC exposes your source tree further, so only thisPC is on today.",
-    appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3',
-  }),
-  defineRule({
-    id: 'rojo.projects.targets', title: 'Machines a project may sync into', group,
-    type: t.list(), default: ['hub'], scopes: ['place'], level: 'advanced',
-    why: "'hub' means the machine the project lives on; other machines need an allowed link.",
+    agentText: "Rojo project '{project}' is hosted on '{host}', and a Studio on '{machine}' can reach it only through a link that is turned on (allowed: {links}). Use a Studio on '{host}'.",
     appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3',
   }),
   defineRule({
