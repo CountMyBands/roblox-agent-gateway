@@ -110,6 +110,7 @@ export function buildModel(map, now = Date.now()) {
     }
     let studioCount = 0;
     let copyCount = 0;
+    const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
     for (const g of groups) {
       const placed = new Set();
       const studioRow = (/** @type {string} */ id) => {
@@ -142,27 +143,21 @@ export function buildModel(map, now = Date.now()) {
         return { kind: 'copy', id: c.target, name: c.purpose || s?.name || 'Playtest copy', status: windowStatus(s, { copy: c, now }), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id)) g.rows.push(studioRow(id));
-      // Copies hang under the group's first window, or alone in the group.
-      const under = g.rows.some((x) => x.kind === 'studio');
-      for (const c of copies) g.rows.push({ ...c, nested: true, solo: !under });
+      // Every test copy goes in the machine's one "Test copies" group (the user,
+      // 2026-12-04), saying which place it was copied from and where that
+      // place is open: this machine first, else wherever it is.
+      if (copies.length) {
+        const copyIds = new Set((map.testCopies ?? []).map((/** @type {*} */ x) => x.target));
+        const opens = [...studios.values()].filter((s) => g.key && s.project === g.key && !s.testCopy && !copyIds.has(s.id));
+        const open = opens.find((s) => String(s.id).startsWith(`${m.id}:`)) ?? opens[0];
+        const where = open ? ` · ${labelOf(String(open.id).slice(0, String(open.id).indexOf(':')))}` : '';
+        for (const c of copies) testCopies.rows.push({ ...c, nested: false, solo: false, from: `from ${g.name}${where}` });
+        testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
+      }
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
     }
-    // Copies whose place has no window on this machine (orphans) gather in one
-    // "Standalone copies" group with no tree connector, each saying where its
-    // place lives (option A, recommended to the user on 2026-12-04).
-    const orphans = groups.filter((g) => g.rows.length && g.rows.every((x) => x.kind === 'copy'));
-    if (orphans.length) {
-      const standalone = { key: '__standalone', name: 'Standalone copies', source: { studios: [], testCopies: [] }, rows: [], active: false };
-      for (const g of orphans) {
-        const elsewhere = [...studios.values()].find((s) => s.project === g.key && !String(s.id).startsWith(`${m.id}:`) && !s.testCopy);
-        const where = elsewhere ? ` · ${labelOf(String(elsewhere.id).slice(0, String(elsewhere.id).indexOf(':')))}` : '';
-        for (const r of g.rows) standalone.rows.push({ ...r, nested: false, solo: false, from: `from ${g.name}${where}` });
-        standalone.active ||= g.active;
-        g.rows = [];
-      }
-      groups.push(standalone);
-    }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
+    if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {

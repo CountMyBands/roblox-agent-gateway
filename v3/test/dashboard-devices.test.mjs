@@ -115,14 +115,16 @@ test('the model: hub first; groups by project; the Rojo project sits with its pl
   const mac = m.columns[1];
   assert.equal(mac.laptop, true);
   assert.equal(mac.state.sub, 'Playtest copies · 2 of 3');
-  const [harborGroup, orchardGroup] = mac.groups;
-  assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), Boolean(r.solo)]),
-    [['studio', 'Hollow Game', 'Yours', false, false], ['copy', 'Alley combat loop', 'Agent working', true, false]]);
-  // A copy whose place has no window on this machine is a standalone copy: no
-  // tree connector, and a line saying where its place is open (option A).
-  assert.equal(orchardGroup.name, 'Standalone copies');
-  assert.deepEqual(orchardGroup.rows.map((r) => [r.name, r.status.word, Boolean(r.nested), r.from]),
-    [['Wave 3 check', 'Closes in 6 min', false, "from Prairie Fort · Second PC"]]);
+  // Every copy sits in the machine's one "Test copies" group, last, never
+  // nested under its place, with a line saying where its place is open
+  // (this machine first) (the user, 2026-12-04).
+  assert.deepEqual(mac.groups.map((g) => g.name), ['Hollow Game', 'Test copies']);
+  const [harborGroup, copiesGroup] = mac.groups;
+  assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Yours']]);
+  assert.deepEqual(copiesGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), r.from]), [
+    ['copy', 'Alley combat loop', 'Agent working', false, "from Hollow Game · MacBook"],
+    ['copy', 'Wave 3 check', 'Closes in 6 min', false, "from Prairie Fort · Second PC"],
+  ]);
   assert.ok(!JSON.stringify(m).includes('"Test copy"'), 'a copy is named by its purpose, never "Test copy"');
 
   assert.equal(m.columns[2].state.error.word, 'Signed out');
