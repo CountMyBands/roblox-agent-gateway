@@ -1,0 +1,157 @@
+// @ts-check
+// Add a machine > Code: pairing a machine that runs the gateway app as a
+// client (v2's device/companion mode). The hub's window asks for a code
+// (DEVICES_PAIR_CODE_DIGITS digits, DEVICES_PAIR_CODE_TTL_MS, one at a time);
+// the app on the other machine sends it with what it is (host name, OS) to
+// POST /api/pair, which needs no token and accepts only that code, once.
+// The hub then adds the machine (registry.js, reached through its app) named
+// after its host name, and answers a device token (auth.js, kept only as its
+// hash). Only a keyed hash of the code is kept (DEVICES_PAIR_CODES_HASHED_ONLY);
+// DEVICES_PAIR_CODE_MAX_ATTEMPTS wrong codes void it. Each pairing and each
+// refusal is a Decision in Activity.
+// v2: lib/devices.js:604-613 (pair: a token for the device's app, view-only until the hub allows approvals),
+// scripts/install-device.mjs (the token travelled in device.json over SSH).
+import crypto from 'node:crypto';
+import { fill } from '../core/text.js';
+import { MACHINES_ADD_LABEL_PATTERN, MACHINES_ADD_OS, MACHINES_ADD_OS_TEXT } from '../constants/machines.js';
+import {
+  DEVICES_PAIR_CODE_DIGITS, DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT,
+  DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
+} from '../constants/devices.js';
+import { nameFromHost, plainError } from './registry.js';
+
+/**
+ * @typedef {import('./registry.js').MachineRegistry} MachineRegistry
+ * @typedef {import('../core/auth.js').Auth} Auth
+ * @typedef {import('../core/activity.js').Activity} Activity
+ * @typedef {'none'|'waiting'|'paired'|'expired'|'locked'} PairState
+ */
+
+const BAD_REQUEST = 400; // not-a-rule: HTTP status
+const FORBIDDEN = 403; // not-a-rule: HTTP status
+const TOO_MANY = 429; // not-a-rule: HTTP status
+const KEY_BYTES = 32; // not-a-rule: HMAC key size, as DEVICES_TOKEN_BYTES
+const DECIMAL = 10; // not-a-rule: a code is decimal digits
+
+const LABEL = new RegExp(MACHINES_ADD_LABEL_PATTERN);
+
+/** What a device says it runs, as the place hosts name it, or null. @param {*} os @returns {'windows'|'mac'|null} */
+export function osFromReport(os) {
+  const s = String(os ?? '').trim().toLowerCase();
+  const named = /^(windows|win32|win)$/.test(s) ? 'windows' : /^(mac|macos|darwin|osx)$/.test(s) ? 'mac' : null;
+  return named && MACHINES_ADD_OS.includes(named) ? named : null;
+}
+
+/**
+ * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string}} o
+ *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits
+ */
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode }) {
+  const key = crypto.randomBytes(KEY_BYTES);
+  /** @param {string} code */
+  const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
+  const makeCode = randomCode ?? (() => String(crypto.randomInt(0, DECIMAL ** DEVICES_PAIR_CODE_DIGITS)).padStart(DEVICES_PAIR_CODE_DIGITS, '0'));
+
+  /** @type {{hash: Buffer, issuedAt: number, expiresAt: number, failed: number}|null} the code waiting, as its keyed hash */
+  let pending = null;
+  /** @type {{state: PairState, issuedAt: number|null, expiresAt: number|null, machine: {id: string, label: string, os: string}|null, at: string|null}} what became of the newest code */
+  let last = { state: 'none', issuedAt: null, expiresAt: null, machine: null, at: null };
+
+  /** Moves a code past its time to 'expired'. */
+  function sweep() {
+    if (pending && now() >= pending.expiresAt) {
+      pending = null;
+      last = { ...last, state: 'expired' };
+    }
+  }
+
+  /**
+   * A new code for the hub's window, shown once; it replaces any code waiting
+   * (DEVICES_PAIR_ONE_CODE_AT_A_TIME).
+   * @returns {{code: string, expiresAt: string, ttlMs: number}}
+   */
+  function issue() {
+    const code = makeCode();
+    const issuedAt = now();
+    pending = { hash: hashOf(code), issuedAt, expiresAt: issuedAt + DEVICES_PAIR_CODE_TTL_MS, failed: 0 };
+    last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null };
+    activity.event({ type: 'device', message: `new pairing code (works once, for ${Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000)} min)` }); // not-a-rule: ms per minute
+    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS };
+  }
+
+  /** What became of the newest code, for the hub's window (never the code). */
+  function status() {
+    sweep();
+    return {
+      state: last.state,
+      expiresAt: last.expiresAt ? new Date(last.expiresAt).toISOString() : null,
+      machine: last.machine, pairedAt: last.at,
+    };
+  }
+
+  /** Drops the code waiting. */
+  function cancel() {
+    if (pending) { pending = null; last = { ...last, state: 'none' }; activity.event({ type: 'device', message: 'pairing code cancelled' }); }
+    return status();
+  }
+
+  /**
+   * A refusal for the joining device: a Decision, and a plain line back.
+   * @param {string} constant @param {string} line @param {number} status @param {string} summary @param {Record<string, *>} [detail] @returns {never}
+   */
+  function refuse(constant, line, status, summary, detail = {}) {
+    activity.decide({ constant, action: 'refuse', agentText: line, summary, detail });
+    throw plainError(line, status, constant);
+  }
+
+  /**
+   * POST /api/pair: the device's code and what it is, for a device token.
+   * @param {*} body {code, hostname, os}
+   * @returns {Promise<{machine: string, label: string, os: string, token: string}>}
+   */
+  async function exchange(body) {
+    const b = body ?? {};
+    // What it is, checked first: a bad report costs no attempt and burns no code.
+    const hostname = typeof b.hostname === 'string' ? b.hostname.trim() : '';
+    if (!hostname || !LABEL.test(hostname)) throw plainError('Send the host name of this machine.', BAD_REQUEST, 'machines.MACHINES_ADD_LABEL_PATTERN');
+    const os = osFromReport(b.os);
+    if (!os) refuse('machines.MACHINES_ADD_OS', fill(MACHINES_ADD_OS_TEXT, { host: hostname }), BAD_REQUEST, `Refused to pair '${hostname}': it is not a Mac or a Windows PC`, { hostname, os: String(b.os ?? '') });
+
+    sweep();
+    if (!pending) {
+      if (last.state === 'expired') refuse('devices.DEVICES_PAIR_CODE_TTL_MS', DEVICES_PAIR_CODE_TTL_MS_TEXT, FORBIDDEN, `Refused to pair '${hostname}': the pairing code had expired`, { hostname });
+      if (last.state === 'locked') refuse('devices.DEVICES_PAIR_CODE_MAX_ATTEMPTS', DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, TOO_MANY, `Refused to pair '${hostname}': the pairing code was voided after too many wrong codes`, { hostname });
+      refuse('devices.DEVICES_PAIR_CODE_SINGLE_USE', DEVICES_PAIR_CODE_SINGLE_USE_TEXT, FORBIDDEN, `Refused to pair '${hostname}': no pairing code is waiting`, { hostname });
+    }
+    const code = String(b.code ?? '').replace(/[\s-]/g, '');
+    const given = hashOf(code);
+    const right = given.length === pending.hash.length && crypto.timingSafeEqual(given, pending.hash) && new RegExp(`^\\d{${DEVICES_PAIR_CODE_DIGITS}}$`).test(code);
+    if (!right) {
+      pending.failed += 1;
+      if (pending.failed >= DEVICES_PAIR_CODE_MAX_ATTEMPTS) {
+        pending = null;
+        last = { ...last, state: 'locked' };
+        refuse('devices.DEVICES_PAIR_CODE_MAX_ATTEMPTS', DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, TOO_MANY, `Voided the pairing code after ${DEVICES_PAIR_CODE_MAX_ATTEMPTS} wrong codes (the last from '${hostname}')`, { hostname });
+      }
+      refuse('devices.DEVICES_PAIR_CODE_SINGLE_USE', DEVICES_PAIR_CODE_SINGLE_USE_TEXT, FORBIDDEN, `Refused to pair '${hostname}': wrong pairing code (${pending.failed} of ${DEVICES_PAIR_CODE_MAX_ATTEMPTS})`, { hostname, failed: pending.failed });
+    }
+
+    // The code is used up before anything else can run (DEVICES_PAIR_CODE_SINGLE_USE).
+    pending = null;
+    const id = registry.freeName(nameFromHost(hostname) || (os === 'mac' ? 'mac' : 'pc'));
+    registry.add({ id, label: hostname, enabled: true, os, transport: { kind: 'device', command: '', args: [], env: {} } }, { how: `by code (${os === 'mac' ? 'Mac' : 'Windows'})` });
+    const token = await auth.issueDeviceToken(id);
+    const at = new Date(now()).toISOString();
+    last = { ...last, state: 'paired', machine: { id, label: hostname, os }, at };
+    activity.decide({
+      constant: 'devices.DEVICES_PAIR_CODE_SINGLE_USE', action: 'approve', machine: id,
+      summary: `Paired '${hostname}' as '${id}' by code; the code is used up. Its dashboard is view-only until the hub allows approvals.`,
+      detail: { machine: id, hostname, os },
+    });
+    return { machine: id, label: hostname, os, token };
+  }
+
+  return { issue, status, cancel, exchange };
+}
+
+/** @typedef {ReturnType<typeof createPairing>} Pairing */

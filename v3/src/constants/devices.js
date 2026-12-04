@@ -155,6 +155,98 @@ export const DEVICES_LOCAL_CLIENT_AUTO_TRUSTED = true;
  */
 export const DEVICES_UNPAIR_KEEPS_LOCAL = true;
 
+// ---------------------------------------------------------------- pairing by code (Add a machine > Code)
+
+/**
+ * Digits in a pairing code.
+ *
+ * Why: Six digits are quick to read off the hub and type on the other machine; with DEVICES_PAIR_CODE_MAX_ATTEMPTS wrong tries per code, a guess wins about once in 200,000 codes.
+ * v2: none: new in v3 (v2 paired with a device.json the hub's window saved and npm run install:device copied over SSH)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Add a machine
+ */
+export const DEVICES_PAIR_CODE_DIGITS = 6;
+
+/**
+ * How long a pairing code works (ms).
+ *
+ * Why: Long enough to install and open the app on the other machine; a code left on screen stops working by itself.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Add a machine
+ * Agents are told: DEVICES_PAIR_CODE_TTL_MS_TEXT.
+ */
+export const DEVICES_PAIR_CODE_TTL_MS = 10 * 60_000;
+
+/**
+ * What the joining device is told when DEVICES_PAIR_CODE_TTL_MS acts.
+ * Why: One short line that says what to do.
+ */
+export const DEVICES_PAIR_CODE_TTL_MS_TEXT = 'That code has expired. Make a new one on the hub.';
+
+/**
+ * Wrong codes before the pending code stops working.
+ *
+ * Why: POST /api/pair needs no token, so guessing is cut off: after this many wrong codes the pending code is void and the hub must make a new one.
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Add a machine
+ * Agents are told: DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT.
+ */
+export const DEVICES_PAIR_CODE_MAX_ATTEMPTS = 5;
+
+/**
+ * What the joining device is told when DEVICES_PAIR_CODE_MAX_ATTEMPTS acts.
+ * Why: One short line that says what to do.
+ */
+export const DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT = 'Too many wrong codes. Make a new one on the hub.';
+
+/**
+ * A pairing code works once.
+ *
+ * Why: The first device that sends it gets a token and the code is gone, so a code seen later on a screen or in a log is useless.
+ * v2: none: new in v3 (v2's device.json was deleted once installed: scripts/install-device.mjs:207-208)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Add a machine
+ * Agents are told: DEVICES_PAIR_CODE_SINGLE_USE_TEXT.
+ */
+export const DEVICES_PAIR_CODE_SINGLE_USE = true;
+
+/**
+ * What the joining device is told when a code is wrong, used or none is waiting.
+ * Why: One short line that says what to do, and nothing about which of those it was.
+ */
+export const DEVICES_PAIR_CODE_SINGLE_USE_TEXT = "That code isn't valid. Make a new one on the hub.";
+
+/**
+ * Keep only a keyed hash of the pending code.
+ *
+ * Why: The code is shown once, to the hub's window; the hub keeps an HMAC-SHA-256 under a key made for this run, in memory only, and compares in constant time.
+ * v2: none: new in v3 (the same idea as DEVICES_TOKENS_HASHED_ONLY)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Add a machine
+ */
+export const DEVICES_PAIR_CODES_HASHED_ONLY = true;
+
+/**
+ * One pairing code at a time.
+ *
+ * Why: A new code replaces the one waiting, so only the code on the hub's screen works.
+ * v2: none: new in v3
+ * Applies to: Devices, Add a machine
+ */
+export const DEVICES_PAIR_ONE_CODE_AT_A_TIME = true;
+
+/**
+ * Unpairing revokes every token of the machine.
+ *
+ * Why: Its app and its dashboard are refused until it is paired again; the machine stays listed.
+ * v2: lib/devices.js:615-626 (unpair: tokens = [], canApprove off)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Settings
+ */
+export const DEVICES_UNPAIR_REVOKES_ALL_TOKENS = true;
+
 // ---------------------------------------------------------------- what a device may change
 
 /**

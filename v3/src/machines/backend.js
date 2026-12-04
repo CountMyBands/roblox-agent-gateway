@@ -16,14 +16,17 @@ import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
-import { MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
+import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
+import { fill } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
  * @typedef {import('../core/activity.js').Activity} Activity
- * @typedef {{kind: 'local'|'ssh', command: string, args?: string[], env?: Record<string, string>}} Transport
- * @typedef {{id: string, label?: string, enabled?: boolean, transport: Transport}} Machine
+ * @typedef {{kind: 'local'|'ssh'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
+ *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
+ * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', transport: Transport}} Machine
+ *   os: what the machine said it runs when it was added (pairing); the machines.os rule still wins
  * @typedef {{name: string, description?: string, inputSchema?: *, _meta?: Record<string, *>, [k: string]: *}} Tool
  * @typedef {'disabled'|'down'|'connecting'|'connected'} State
  */
@@ -117,9 +120,9 @@ export class Backend {
     return this.machine.enabled !== false && this.rules.get('machines.enabled', this.ctx) !== false;
   }
 
-  /** Remote exactly when it is reached over SSH (MACHINES_REMOTE: 'auto', fixed in code). */
+  /** Remote exactly when it is reached over SSH or through its app (MACHINES_REMOTE: 'auto', fixed in code). */
   get remote() {
-    return this.machine.transport?.kind === 'ssh' || /(^|[\\/])ssh(\.exe)?$/i.test(String(this.machine.transport?.command ?? ''));
+    return this.machine.transport?.kind === 'ssh' || this.machine.transport?.kind === 'device' || /(^|[\\/])ssh(\.exe)?$/i.test(String(this.machine.transport?.command ?? ''));
   }
 
   get label() {
@@ -151,6 +154,7 @@ export class Backend {
       };
       try {
         const t = this.machine.transport;
+        if (t?.kind === 'device') throw new Error(fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: this.id }));
         if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
         client = new Client({ name: `agent-gateway-${this.id}`, version: this.clientVersion });
         const link = transport = new StdioClientTransport({

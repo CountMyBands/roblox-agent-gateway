@@ -1,47 +1,175 @@
 // Add a machine (#/add-machine[/code|ssh]): one window, Code | SSH tabs.
-// Neither backend exists yet (pairing over the device link and adding an SSH
-// machine, API.md "Not here yet"), so the window shows what each will look
-// like with its actions turned off and a calm "Coming soon"; it never shows a
-// made-up code or a passed check.
-import { h, render, icon } from '../ui.js';
+// Code: the hub makes a pairing code (POST /api/devices/pairing), shows it
+// once and watches GET /api/devices/pairing until the other machine's app
+// pairs with it, or the code expires. SSH: user@host and an optional name; a
+// dry check of the input (POST /api/machines/ssh/check), then the test and
+// add (POST /api/machines/ssh), which reaches the machine and so is refused
+// while the gateway only watches. Every result is one line; a new machine's
+// Open button goes to its Settings page, which loads the new list.
+import { h, render, icon, poll } from '../ui.js';
+import { get, post, isHub } from '../api.js';
 
 export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }];
 const SOON = 'Coming soon';
+const WATCH_MS = 2000;
+const MINUTE = 60_000;
 
 /** A disabled button with a hover tip (the tip sits on a wrapper: disabled buttons get no hover). @param {string} label @param {string} [cls] */
 const soonBtn = (label, cls = 'btn') => h('span', { 'data-tip': SOON }, h('button', { type: 'button', class: cls, disabled: true }, label));
 
-/** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void}} ctx */
+/** "9 min left" for an ISO time, or ''. @param {string|null} at @param {number} [now] */
+export function minutesLeft(at, now = Date.now()) {
+  if (!at) return '';
+  const min = Math.max(1, Math.ceil((Date.parse(at) - now) / MINUTE));
+  return `${min} min left`;
+}
+
+/**
+ * The SSH checks' marks from a result: each 'wait' (not run), 'ok' or 'bad'.
+ * @param {{step?: string|null, added?: *}} s @returns {{reach: string, os: string, studio: string}}
+ */
+export function sshMarks(s) {
+  if (s.added) return { reach: 'ok', os: 'ok', studio: 'ok' };
+  const order = ['reach', 'os', 'studio'];
+  const at = order.indexOf(s.step ?? '');
+  /** @type {*} */
+  const out = {};
+  order.forEach((k, i) => { out[k] = at < 0 ? 'wait' : i < at ? 'ok' : i === at ? 'bad' : 'wait'; });
+  return out;
+}
+
+/** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
 export function mount(ctx) {
   const root = ctx.overlay();
   let tab = TABS.find((t) => t.id === ctx.rest?.[0]) ?? TABS[0];
+  const hub = isHub();
+  let alive = true;
 
-  const codeTab = () => [
-    h('div', { class: 'wdlg-b' },
-      h('div', { class: 'code-box', 'aria-label': 'Pairing code (not available yet)' },
-        [0, 1, 2].map(() => h('span', { class: 'digit', 'aria-hidden': 'true' }, '–')), h('span', { class: 'gap' }),
-        [0, 1, 2].map(() => h('span', { class: 'digit', 'aria-hidden': 'true' }, '–')),
-        soonBtn('Copy')),
-      h('ol', { class: 'steps' },
-        h('li', null, h('span', { class: 'num' }, '1'), 'Install the companion app on the other machine', soonBtn('Get link')),
-        h('li', null, h('span', { class: 'num' }, '2'), 'Open it and enter this code'))),
-    h('div', { class: 'wdlg-f' },
-      h('div', { class: 'soon' }, h('span', { class: 'dot' }), 'Pairing by code is coming soon'),
-      h('div', { class: 'r' }, soonBtn('New code'), h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: () => ctx.closeOverlay() }, 'Cancel'))),
-  ];
+  /** The pairing code: shown only from the answer that made it. */
+  const code = { value: /** @type {string|null} */ (null), state: 'none', expiresAt: /** @type {string|null} */ (null), machine: /** @type {*} */ (null), busy: false, error: /** @type {string|null} */ (null), copied: false };
+  /** The SSH form and its last result. */
+  const ssh = { address: '', name: '', busy: false, error: /** @type {string|null} */ (null), field: /** @type {string|null} */ (null), step: /** @type {string|null} */ (null), added: /** @type {*} */ (null) };
 
-  const sshTab = () => [
-    h('div', { class: 'wdlg-b' },
-      h('div', { class: 'form-row' },
-        h('label', null, 'Address', h('input', { class: 'field mono', type: 'text', placeholder: 'macbook.tailnet.ts.net', disabled: true })),
-        h('label', null, 'Name', h('input', { class: 'field', type: 'text', placeholder: 'MacBook', disabled: true }))),
-      h('div', { class: 'keyline' }, 'SSH key:', h('b', null, 'Automatic')),
-      h('div', { class: 'checks', 'aria-label': 'Checks that will run before adding' },
-        ['Reached address', 'Roblox Studio found · Signed in', 'File transfers ready'].map((t) => h('div', null, h('span', { class: 'ring', 'aria-hidden': 'true' }), t)))),
-    h('div', { class: 'wdlg-f' },
-      h('div', { class: 'soon' }, h('span', { class: 'dot' }), 'Adding over SSH is coming soon'),
-      h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: () => ctx.closeOverlay() }, 'Cancel'), soonBtn('Add machine', 'btn primary'))),
-  ];
+  const open = (/** @type {string} */ id) => ctx.navigate(`#/settings/machine/${encodeURIComponent(id)}`);
+
+  // -------------------------------------------------------------- Code
+
+  async function newCode() {
+    if (!hub || code.busy) return;
+    code.busy = true; code.error = null; code.copied = false; draw();
+    try {
+      const r = await post('/devices/pairing');
+      Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null });
+    } catch (e) { code.error = e?.message ?? String(e); }
+    code.busy = false;
+    if (alive) draw();
+  }
+
+  async function watch() {
+    if (!alive || !hub || tab.id !== 'code' || code.state !== 'waiting') return;
+    const s = await get('/devices/pairing');
+    const was = `${code.state} ${minutesLeft(code.expiresAt)}`;
+    Object.assign(code, { state: s.state, expiresAt: s.expiresAt ?? code.expiresAt, machine: s.machine ?? null });
+    if (code.state !== 'waiting') code.value = null;
+    // Redraw only when something shown changed (the state, or the minutes left).
+    if (alive && tab.id === 'code' && was !== `${code.state} ${minutesLeft(code.expiresAt)}`) draw();
+  }
+
+  async function copy() {
+    if (!code.value) return;
+    try { await navigator.clipboard.writeText(code.value); code.copied = true; } catch { code.copied = false; }
+    draw();
+  }
+
+  /** The one line under the Code tab, and its buttons. */
+  function codeFoot() {
+    const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: () => ctx.closeOverlay() }, label);
+    if (!hub) return [h('div', { class: 'addm-line' }, 'Only the hub can pair machines'), h('div', { class: 'r' }, close('Close'))];
+    if (code.error) return [h('div', { class: 'addm-line', role: 'alert', title: code.error }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
+    if (code.busy) return [h('div', { class: 'addm-line' }, h('span', { class: 'ring' }), 'Making a code…'), h('div', { class: 'r' }, close())];
+    if (code.state === 'paired' && code.machine) {
+      return [h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'dot done' }), 'Paired ', h('b', null, code.machine.label)),
+        h('div', { class: 'r' }, close('Close'), h('button', { type: 'button', class: 'btn primary', onclick: () => open(code.machine.id) }, 'Open'))];
+    }
+    if (code.state === 'waiting') {
+      return [h('div', { class: 'addm-line', role: 'status', 'data-tip': 'The code works once' }, h('span', { class: 'ring' }), `Waiting · ${minutesLeft(code.expiresAt)}`),
+        h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn', onclick: newCode }, 'New code'))];
+    }
+    const line = code.state === 'expired' ? 'Code expired' : code.state === 'locked' ? 'Too many wrong codes' : '';
+    return [h('div', { class: 'addm-line' }, line), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
+  }
+
+  const codeTab = () => {
+    const digits = code.state === 'waiting' && code.value ? code.value.split('') : null;
+    const half = digits ? Math.ceil(digits.length / 2) : 3;
+    const cell = (/** @type {string} */ d) => h('span', { class: `digit${digits ? ' on' : ''}`, 'aria-hidden': 'true' }, d);
+    const shown = digits ?? ['–', '–', '–', '–', '–', '–'];
+    return [
+      h('div', { class: 'wdlg-b' },
+        h('div', { class: 'code-box', 'aria-label': digits ? `Pairing code ${code.value}` : 'No pairing code' },
+          shown.slice(0, half).map(cell), h('span', { class: 'gap' }), shown.slice(half).map(cell),
+          h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy, 'data-tip': code.copied ? 'Copied' : null }, code.copied ? 'Copied' : 'Copy')),
+        h('ol', { class: 'steps' },
+          h('li', null, h('span', { class: 'num' }, '1'), 'Install the app on the other machine', soonBtn('Get link')),
+          h('li', null, h('span', { class: 'num' }, '2'), 'Open it and enter this code'))),
+      h('div', { class: 'wdlg-f' }, codeFoot()),
+    ];
+  };
+
+  // -------------------------------------------------------------- SSH
+
+  async function addSsh() {
+    if (!hub || ssh.busy) return;
+    if (ssh.added) { open(ssh.added.id); return; }
+    Object.assign(ssh, { busy: true, error: null, field: null, step: null });
+    draw();
+    const body = { address: ssh.address, ...(ssh.name.trim() ? { name: ssh.name } : {}) };
+    try {
+      await post('/machines/ssh/check', body);
+      const r = await post('/machines/ssh', body);
+      ssh.added = r.machine;
+    } catch (e) {
+      const b = /** @type {*} */ (e)?.body ?? {};
+      ssh.field = b.field ?? null;
+      ssh.step = b.step ?? null;
+      ssh.error = /** @type {*} */ (e)?.status === 409 && !b.field ? 'Watching only: adding over SSH is off for now' : (b.error ?? /** @type {*} */ (e)?.message ?? String(e));
+    }
+    ssh.busy = false;
+    if (alive) { draw(); /** @type {HTMLElement|null} */ (root.querySelector(ssh.field ? `[data-field="${ssh.field}"]` : '.wdlg-f .primary'))?.focus(); }
+  }
+
+  const sshTab = () => {
+    const marks = sshMarks(ssh);
+    const osWord = ssh.added ? (ssh.added.os === 'mac' ? 'Mac' : 'Windows PC') : 'Mac or Windows PC';
+    const row = (/** @type {string} */ mark, /** @type {string} */ text) => h('div', { class: mark === 'ok' ? 'ok' : mark === 'bad' ? 'bad' : null },
+      mark === 'wait' ? h('span', { class: 'ring', 'aria-hidden': 'true' }) : h('span', { class: `dot ${mark === 'bad' ? 'bad' : 'done'}`, 'aria-hidden': 'true' }), text);
+    const input = (/** @type {'address'|'name'} */ key, /** @type {Record<string, *>} */ attrs) => h('input', {
+      ...attrs, 'data-field': key, value: ssh[key], disabled: !hub || ssh.busy || Boolean(ssh.added),
+      class: `field${key === 'address' ? ' mono' : ''}${ssh.field === key ? ' bad' : ''}`, 'aria-invalid': ssh.field === key ? 'true' : null,
+      oninput: (/** @type {*} */ e) => { ssh[key] = e.target.value; },
+      onkeydown: (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Enter') { e.preventDefault(); addSsh(); } },
+    });
+    const line = !hub ? h('div', { class: 'addm-line' }, 'Only the hub can add machines')
+      : ssh.busy ? h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'ring' }), 'Checking…')
+        : ssh.added ? h('div', { class: 'addm-line', role: 'status' }, h('span', { class: 'dot done' }), 'Added ', h('b', null, ssh.added.label))
+          : ssh.error ? h('div', { class: 'addm-line', role: 'alert', title: ssh.error }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, ssh.error))
+            : h('div', { class: 'addm-line' });
+    return [
+      h('div', { class: 'wdlg-b' },
+        h('div', { class: 'form-row' },
+          h('label', null, 'Address', input('address', { type: 'text', placeholder: 'you@macbook.tailnet.ts.net', autocomplete: 'off', spellcheck: 'false', 'data-autofocus': '' })),
+          h('label', null, 'Name', input('name', { type: 'text', placeholder: 'MacBook', autocomplete: 'off' }))),
+        h('div', { class: 'keyline', 'data-tip': "Uses this PC's SSH setup" }, 'SSH key:', h('b', null, 'Automatic')),
+        h('div', { class: 'checks', 'aria-label': 'Checks before adding' },
+          row(marks.reach, 'Reached address'), row(marks.os, osWord), row(marks.studio, 'Roblox Studio found'))),
+      h('div', { class: 'wdlg-f' }, line,
+        h('div', { class: 'r' },
+          h('button', { type: 'button', class: 'btn', onclick: () => ctx.closeOverlay() }, ssh.added ? 'Close' : 'Cancel'),
+          h('button', { type: 'button', class: 'btn primary', disabled: !hub || ssh.busy, onclick: addSsh }, ssh.added ? 'Open' : ssh.busy ? 'Checking…' : 'Add machine'))),
+    ];
+  };
+
+  // -------------------------------------------------------------- frame
 
   const draw = () => {
     render(root, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
@@ -50,11 +178,15 @@ export function mount(ctx) {
           h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: () => ctx.closeOverlay() }, icon('close'))),
         h('div', { class: 'tabs', role: 'tablist' }, TABS.map((t) => h('button', {
           type: 'button', role: 'tab', 'aria-selected': t === tab ? 'true' : 'false', class: t === tab ? 'on' : null,
-          onclick: () => { tab = t; history.replaceState(null, '', `#/add-machine/${t.id}`); draw(); root.querySelector('.tabs .on')?.focus(); },
+          onclick: () => { tab = t; history.replaceState(null, '', `#/add-machine/${t.id}`); draw(); root.querySelector('.tabs .on')?.focus(); if (t.id === 'code' && code.state !== 'waiting' && !code.value) newCode(); },
         }, t.label))),
         tab.id === 'code' ? codeTab() : sshTab())));
   };
 
   draw();
   /** @type {HTMLElement|null} */ (root.querySelector('[data-autofocus]'))?.focus();
+  // Opening the Code tab makes a code at once: nothing to click first.
+  if (tab.id === 'code') newCode();
+  const stop = poll(watch, WATCH_MS);
+  return () => { alive = false; stop(); };
 }

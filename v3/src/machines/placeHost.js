@@ -106,14 +106,16 @@ export const isPlaceFile = (file) => STUDIO_LAUNCH_PLACE_FILE_RULES.some((ext) =
 // ------------------------------------------------------------ which OS
 
 /**
- * The OS a machine runs: the machines.os rule, else (auto) this PC's for a
- * local machine, else what its remote Studio MCP command gives away.
+ * The OS a machine runs: the machines.os rule, else what it said when it was
+ * added (a machine paired by code), else (auto) this PC's for a local
+ * machine, else what its remote Studio MCP command gives away.
  * @param {Machine} machine @param {Registry} rules @param {boolean} remote
  * @returns {'windows'|'mac'|null}
  */
 export function osOf(machine, rules, remote) {
   const set = rules.get('machines.os', { machine: machine.id });
   if (set === 'windows' || set === 'mac') return set;
+  if (machine.os === 'windows' || machine.os === 'mac') return machine.os; // what it said when it was added (machines/pairing.js)
   if (!remote) return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : null;
   const command = String(machine.transport?.args?.at(-1) ?? '');
   if (/\.app\/|\/Applications\//.test(command)) return 'mac';
