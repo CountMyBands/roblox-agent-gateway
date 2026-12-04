@@ -1,6 +1,7 @@
 // @ts-check
-// Machine roles and routing: which machine is the hub, where playtests go,
-// what agents may do on each machine, and how the tool list is assembled.
+// Machine roles and routing: which machine is the hub (locked against
+// accidental changes), what agents may do on each machine, and how the tool
+// list is assembled. Where playtests go is in playtests.js.
 import { defineRule, t } from '../define.js';
 
 const group = 'machines';
@@ -14,6 +15,16 @@ export default [
     applies: 'app-restart', level: 'essential',
     appliesTo: ['open_test_copy', 'rojo_connect', 'list_roblox_studios', 'instructions'],
     v2: 'server.js:1015-1018 (config.hub; a remote machine named as hub is swapped for the first local one); lib/devices.js:197',
+    lockedBy: 'machines.hub.locked',
+  }),
+  defineRule({
+    id: 'machines.hub.locked', title: 'Hub machine is locked', group,
+    type: t.switch(), default: true, safetyRail: true,
+    why: 'Moving the hub moves edits, Rojo and test-copy building to another PC, so the hub changes only through an explicit unlock with a warning.',
+    learnedFrom: { date: '2026-12-04', ref: 'the user: the hub machine is locked' },
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['Settings', 'machines.hub'],
+    v2: 'none: new in v3 (v2 changed the hub only by editing config.json by hand)',
   }),
   defineRule({
     id: 'machines.remote', title: 'Machine is remote', group,
@@ -53,35 +64,6 @@ export default [
     agentText: "Machine '{machine}' is not enabled in the gateway.",
     appliesTo: ['list_roblox_studios', 'instructions', 'tools'],
     v2: 'server.js:1500, 1510, 2106 (enabled: false)',
-  }),
-  defineRule({
-    id: 'machines.playtestMachines', title: 'Playtests run on', group,
-    type: t.machines(), default: [],
-    why: 'Test copies open on these machines so nobody playtests in the user\'s own Studio; empty means the hub.',
-    learnedFrom: { ref: '8185413' },
-    applies: 'immediately', level: 'essential',
-    appliesTo: ['open_test_copy', 'run_playtest', 'instructions'],
-    v2: 'server.js:1023-1027 (config.playtestMachine; falls back to the hub if unset, unknown or disabled); lib/test-copies.js:256-258',
-  }),
-  defineRule({
-    id: 'machines.playtestOnlyThere', title: 'Refuse playtests elsewhere', group,
-    type: t.switch(), default: true, safetyRail: true,
-    why: 'Once playtest machines are set, the hub and every other machine are refused, because those are people\'s own PCs.',
-    learnedFrom: { ref: '8185413, 9c90cb1' },
-    applies: 'immediately', level: 'advanced',
-    agentText: "Playtests go to '{tester}' only, never '{machine}'. Leave out machine (or pass '{tester}').",
-    appliesTo: ['open_test_copy', 'run_playtest'],
-    v2: 'lib/test-copies.js:259-262; server.js:2708 (instructions)',
-  }),
-  defineRule({
-    id: 'machines.playtestFallbackToHub', title: 'Use the hub while the playtest machine is down', group,
-    type: t.switch(), default: false, safetyRail: true,
-    why: 'A down playtest machine never sends copies to the hub; agents wait or report the test as untested.',
-    learnedFrom: { ref: '8185413' },
-    applies: 'immediately', level: 'essential',
-    agentText: "The playtest machine '{tester}' is not connected right now. Wait a minute and try again; if it stays down, tell the user. Do not playtest on the hub ('{hub}').",
-    appliesTo: ['open_test_copy', 'run_playtest'],
-    v2: 'lib/test-copies.js:263; server.js:1020-1026',
   }),
   defineRule({
     id: 'machines.allowOpenPlace', title: 'Agents may open places', group,

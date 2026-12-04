@@ -404,12 +404,18 @@ export function importV2(dir, registry) {
       : !enabledLocal.includes(hub) ? `is remote or turned off; v2 uses the first local machine (${enabledLocal[0] ?? 'none'})` : undefined;
     put('machines.hub', hub, { from: 'hub', note });
   }
+  // v2's one playtest machine becomes "Allow playtests" on that machine. With
+  // no machine allowed, v3 plays on the hub (playtests.hubWhenNoneAllowed),
+  // which is what v2 does with playtestMachine unset, unknown, off or the hub.
   if (cfg.playtestMachine !== undefined && cfg.playtestMachine !== null && cfg.playtestMachine !== '') {
     const pm = String(cfg.playtestMachine);
-    if (!names.has(pm)) unmapped('playtestMachine', pm, 'names no machine; v2 then playtests on the hub, which is v3\'s default');
+    const v2Hub = enabledLocal.find((n) => n === String(cfg.hub)) ?? enabledLocal[0];
+    const m = { scope: /** @type {const} */ ('machine'), target: pm, from: 'playtestMachine' };
+    if (!names.has(pm)) unmapped('playtestMachine', pm, 'names no machine; v2 then playtests on the hub, as v3 does with no machine allowed');
+    else if (pm === v2Hub) put('playtests.allowed', false, { ...m, note: 'the hub: v2 then plays there and lets agents name any machine, as v3 does with no machine allowed' });
     else {
       const off = backends.find((b) => String(b.name) === pm)?.enabled === false;
-      put('machines.playtestMachines', [pm], { from: 'playtestMachine', note: off ? 'that machine is turned off, so v2 playtests on the hub until it is turned on' : undefined });
+      put('playtests.allowed', true, { ...m, note: off ? 'that machine is turned off, so v2 playtests on the hub until it is turned on; so does v3' : undefined });
     }
   }
 

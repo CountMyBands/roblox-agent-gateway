@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { defineRule, t } from '../src/rules/define.js';
 import { Registry } from '../src/rules/registry.js';
-import { RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
+import { RuleLocked, RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision, RuleRefusal } from '../src/rules/decision.js';
 
 const gap = defineRule({
@@ -81,4 +82,33 @@ test('decisions name their rule and fill the agent text', () => {
   assert.equal(d.forAgent(), 'Waiting 12 s before this launch. (rule: Gap between Studio launches)');
   assert.throws(() => new Decision(r, { rule: 'made.up', action: 'refuse', summary: 'no' }), /unknown rule/);
   assert.ok(new RuleRefusal(d) instanceof Error);
+});
+
+test('the hub is locked: a change needs unlock, names the lock, and is recorded as unlocked', () => {
+  const dir = tmp();
+  const s = new RuleStore(dir, createRegistry());
+  assert.equal(s.registry.get('machines.hub.locked'), true);
+  assert.throws(() => s.set({ rule: 'machines.hub', value: 'mac', by: 'dashboard' }), (e) => e instanceof RuleLocked && e.lock === 'machines.hub.locked' && /machines\.hub\.locked/.test(e.message) && /unlock/.test(e.message));
+  assert.throws(() => s.set({ rule: 'machines.hub', value: undefined, by: 'dashboard' }), RuleLocked, 'clearing it is a change too');
+  assert.equal(fs.existsSync(path.join(dir, 'rules.json')), false, 'a refused change never reaches disk');
+  assert.equal(s.history().length, 0);
+
+  const c = s.set({ rule: 'machines.hub', value: 'mac', by: 'dashboard', unlock: true });
+  assert.equal(s.registry.get('machines.hub'), 'mac');
+  assert.equal(c.unlocked, 'machines.hub.locked');
+  assert.equal(s.history().at(-1).unlocked, 'machines.hub.locked');
+  assert.throws(() => s.revert(c, 'dashboard'), RuleLocked, 'undoing it needs unlock too');
+  s.revert(c, 'dashboard', { unlock: true });
+  assert.equal(s.registry.get('machines.hub'), null);
+
+  // Other rules need no unlock, and their history has no unlocked mark.
+  assert.equal(s.set({ rule: 'studio.launch.gapMs', value: 20000, by: 'dashboard' }).unlocked, undefined);
+  // Turning the lock off is the other explicit unlock.
+  s.set({ rule: 'machines.hub.locked', value: false, by: 'dashboard' });
+  assert.equal(s.set({ rule: 'machines.hub', value: 'win', by: 'dashboard' }).unlocked, undefined);
+});
+
+test('lockedBy must name another rule', () => {
+  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons', lockedBy: 'a.b' }), /lockedBy/);
+  assert.throws(() => defineRule({ id: 'a.b', title: 'x', group: 'g', type: t.switch(), default: true, why: 'because reasons', lockedBy: 'Bad' }), /lockedBy/);
 });

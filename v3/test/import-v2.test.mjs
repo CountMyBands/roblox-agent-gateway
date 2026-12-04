@@ -58,17 +58,56 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
   };
   collect(TABLES.TOP, '');
   assert.deepEqual(multi, ['transfer.tailscale']);
+
+  // The specially handled keys (hub, playtestMachine, backends, disabledTools...) too:
+  // every report line names its v2 key, and no key lands on two rules, except
+  // the values whose v2 default follows another setting (carried with it).
+  const derived = { port: 'transfer.relay.port', 'health.probeTimeoutMs': 'health.places.firstListWaitMs', 'rojo.pollMs': 'rojo.idlePollMs' };
+  for (const dir of [EXAMPLE, MULTI]) {
+    /** @type {Map<string, Set<string>>} */
+    const rulesByKey = new Map();
+    for (const l of run(dir).report) {
+      if (derived[l.from] === l.rule) continue;
+      if (!rulesByKey.has(l.from)) rulesByKey.set(l.from, new Set());
+      rulesByKey.get(l.from).add(l.rule);
+    }
+    const two = [...rulesByKey].filter(([, set]) => set.size > 1).map(([k, set]) => `${k} -> ${[...set].join(', ')}`);
+    assert.deepEqual(two, [], path.basename(dir));
+    assert.deepEqual([...(rulesByKey.get('playtestMachine') ?? [])], ['playtests.allowed']);
+  }
+});
+
+test("v2's playtest machine becomes Allow playtests on that machine, and none allowed plays on the hub as v2 did", () => {
+  const machines = [...BASE.backends, { name: 'mac', command: 'ssh', args: [] }, { name: 'pc2', command: 'ssh', args: [] }];
+  const allowed = (r) => Object.entries(r.values.machines ?? {}).filter(([, v]) => v['playtests.allowed']).map(([k]) => k);
+  // unset: nothing carried; the defaults (none allowed, hub plays) are v2's behaviour
+  const unset = run(tmpFolder({ ...BASE, backends: machines }));
+  assert.deepEqual(allowed(unset), []);
+  assert.equal(line(unset, 'playtests.allowed', 'mac'), undefined);
+  const registry = createRegistry();
+  assert.equal(registry.get('playtests.allowed', { machine: 'win' }), false);
+  assert.equal(registry.get('playtests.hubWhenNoneAllowed'), true);
+  // a remote machine: allowed there only
+  assert.deepEqual(allowed(run(tmpFolder({ ...BASE, backends: machines, playtestMachine: 'mac' }))), ['mac']);
+  // the hub: same as unset (v2 plays on the hub and refuses no named machine)
+  const hub = run(tmpFolder({ ...BASE, backends: machines, hub: 'win', playtestMachine: 'win' }));
+  assert.deepEqual(allowed(hub), []);
+  assert.match(line(hub, 'playtests.allowed', 'win').note, /the hub/);
+  // unknown: unmapped, v2 plays on the hub
+  const ghost = run(tmpFolder({ ...BASE, backends: machines, playtestMachine: 'ghost' }));
+  assert.deepEqual(allowed(ghost), []);
+  assert.ok(ghost.unmapped.some((u) => u.key === 'playtestMachine'));
 });
 
 test('the committed example config imports cleanly', () => {
   const r = run(EXAMPLE);
   assert.deepEqual(r.machines.map((m) => [m.id, m.transport.kind, m.enabled]), [['win', 'local', true], ['mac', 'ssh', false]]);
-  assert.deepEqual(r.values.global, { 'machines.hub': 'win', 'machines.playtestMachines': ['mac'] });
+  assert.deepEqual(r.values.global, { 'machines.hub': 'win' });
   assert.deepEqual(r.values.machines, {
     win: { 'machines.label': 'Windows PC (local)' },
-    mac: { 'machines.label': 'Remote Mac (SSH) - example', 'machines.enabled': false },
+    mac: { 'machines.label': 'Remote Mac (SSH) - example', 'machines.enabled': false, 'playtests.allowed': true },
   });
-  assert.match(line(r, 'machines.playtestMachines').note, /turned off/);
+  assert.match(line(r, 'playtests.allowed', 'mac').note, /turned off/);
   // assets: {} has no shadowed list yet, so v2 turns upload_image off on its next start: the default
   assert.equal(line(r, 'tools.shadowed').changed, false);
   assert.deepEqual(r.unmapped, []);
@@ -81,7 +120,8 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.deepEqual(r.machines.map((m) => `${m.id}:${m.transport.kind}:${m.enabled}`), ['win:local:true', 'agent:ssh:true', 'igloo:ssh:true', 'spare:local:false']);
   const g = r.values.global;
   assert.equal(g['machines.hub'], 'win');
-  assert.deepEqual(g['machines.playtestMachines'], ['agent']);
+  assert.equal(g['playtests.allowed'], undefined, 'allowed per machine, not everywhere');
+  assert.equal(g['playtests.hubWhenNoneAllowed'], undefined);
   assert.deepEqual(g['tools.disabled'], ['upload_models', 'upload_videos']);
   assert.equal(g['playtests.agentPlay'], undefined, 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
@@ -100,6 +140,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(m.igloo['playtests.agentPlay'], false);
   assert.equal(m.agent['playtests.agentPlay'], undefined);
   assert.equal(m.agent['testCopies.maxPerMachine'], 3);
+  assert.deepEqual(Object.keys(m).filter((x) => m[x]['playtests.allowed']), ['agent'], 'playtests allowed on agent only');
   assert.equal(m.win['devices.canApprove'], undefined, 'the hub PC always approves; nothing to carry');
   assert.equal(m.agent['devices.canApprove'], undefined, 'saved as false: the default');
   assert.equal(m.spare['machines.enabled'], false);

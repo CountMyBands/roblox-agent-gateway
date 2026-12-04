@@ -197,6 +197,7 @@ Home is a live map of **this PC (gateway) → links → machines → Studios**, 
 - **One style table feeds both the lines and the legend.** In use: solid accent. Standby: thin grey. Offline: grey dashed. Broken: red, and only that line is red. The legend shows every state the map draws.
 - **Motion:** only 150 ms fades on hover and selection, switched off under reduced motion. Nothing blinks or pulses, and a status change re-colours the map without moving anything.
 - **Focus:** hovering or selecting a machine, Studio or project lights its route one hop each way and dims the rest. The selection opens the inspector (hosting, test copies, the rules that apply here, actions).
+- **Device cards group by project** (the user, 2026-12-04). Each project group holds the Rojo project if this device hosts it, then the place's Studio, then its test copies nested under the place. Test copies are named by their recorded `purpose` ("Edge cleanup verify"), never "Test copy". A project key is the place id when known, otherwise the Rojo project's name; a Rojo project syncing to another device keeps its cross-device line.
 - **Scale:** machines with 4+ Studios collapse to "6 Studios · 2 active", expandable. 5+ similar machines stack into one card. Search ("Find a machine, Studio or project") dims the non-matches. There's zoom −/+/fit, and a Map / List toggle (List is the accessible, narrow-screen view of the same data).
 
 ### 5.5 Cross-machine Rojo (planned next)
@@ -223,8 +224,9 @@ Agent        { id, client: 'Claude Code'|..., connectedAt, lastCallAt, intent?, 
 Gateway      { host: '127.0.0.1', port: 4747, version }
 Machine      { id, label, os, roles: ('hub'|'playtests'|'rojoHost')[], state: 'up'|'restarting'|'down'|'signedOut',
                lastSeen, reach: { kind: 'thisPC'|'ssh'|'companion', host?, network: 'local'|'lan'|'tailscale' } }
-Studio       { id, machineId, place: { id?, name }, kind: 'user'|'testCopy', mode: 'edit'|'play'|'transition',
-               heldBy?: agentId, idleSince?, closesAt? }
+Studio       { id, machineId, place: { id?, name }, project?: projectKey, kind: 'user'|'testCopy', mode: 'edit'|'play'|'transition',
+               heldBy?: agentId, idleSince?, closesAt?,
+               purpose?: string }   // test copies: the label the agent gave (open_test_copy `purpose`/run_playtest label), else the call's intent; recorded at open, shown as the copy's name
 RojoProject  { id, name, hostMachineId, folder, port, state: 'serving'|'stopped'|'error' }
 AgentRoute   { agentId, studioId, active: boolean }                    // not drawn; drives the "in use" tag + Activity
 MachineLink  { machineId, transport: 'thisPC'|'ssh'|'companion', network, state: 'inUse'|'standby'|'offline' }
@@ -255,6 +257,7 @@ the user's call: **this repo, replacing v2**. The rollback point is the tag `v2-
 - [ ] Routing: `machine:studio` ids, stateless calls, cached tool lists for down machines
 - [ ] open_place: no double-open, launch gap, cooldown, sign-in refusal, background launch on the Mac
 - [ ] Test copies: download, deliver (inline or relay), open, idle, stray and unresponsive sweeps, file cleanup
+- [ ] Every test copy records its purpose (agent label or intent) at open; Devices and Activity show it
 - [ ] Playtests: queue, autoPick, agent Play per machine, warm-up, ready polling, recording stop
 - [ ] run_playtest with the Framework harness (as a configurable harness, not the user's paths)
 - [ ] Sign-in detection and refusal, state persisted
@@ -314,7 +317,8 @@ Rules that protect the account, machines or games are marked as **safety rails**
 | 4 | Licence | **FSL-1.1, converting to Apache-2.0 after 2 years** |
 | 5 | Home → **Devices** | One full-size column per device (Studios, test copies, Rojo projects), on a pan/zoom canvas. The gateway node is centred on top, with curved arrows labelled with their link (This PC / Tailscale / LAN / SSH). Rojo → Studio lines run between columns. No banners, and no settings on device cards or panels |
 | 6 | Rules → **Settings** | One scrolling page holding every setting, app ones included. General (single-value) settings come first, then a separate **Per machine** part with one column per machine (permissions, launch and playtest values). The two kinds never share a section |
-| 7 | Tabs | **Devices · Uploads · Activity · Settings**, with Connect an agent in the footer. Playtests (test copies, queue, test runs) live under Activity's feed. Add a machine is one window with Code / SSH tabs |
+| 7 | Tabs | **Devices · Uploads · Activity**, with Settings and Connect an agent at the bottom of the sidebar. Settings opens as its own window, modelled on T3 Code's: categories on the left, a breadcrumb, calm cards, Advanced behind a disclosure, and per-machine values on each machine's page. Playtests (test copies, queue, test runs) live under Activity's feed. Add a machine is one window with Code / SSH tabs |
 | 8 | Live security gap | Fixed in v2 by a separate thread; carried into v3 (§3.3) |
+| 11 | Roles | No machine is labelled a "playtest machine". Taking test copies is the per-machine setting `playtests.allowed` ("Agents may open test copies here"); several machines may be on. Only the hub has a designation (badge), and changing it is locked behind `machines.hub.locked` plus a warning dialog. Every test copy records its purpose |
 | 10 | Imported approvals | Second PC keeps upload approval, as today (2026-12-04). The licensor in `v3/LICENSE` stays "CountMyBands" |
 | 9 | Stack | Plain ESM JavaScript with JSDoc types, checked by `tsc --noEmit` (no build step, same as v2), Node 24 / Electron 43 |

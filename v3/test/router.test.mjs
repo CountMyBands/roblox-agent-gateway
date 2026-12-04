@@ -138,11 +138,12 @@ test('instructions are assembled from agentText rules with machine names filled 
   assert.match(text, /The hub, 'main-pc', is the user's own PC/);
   assert.match(text, /e\.g\. 'main-pc:<id>'/);
   assert.match(text, /\nRules:\n- Open Studio only through open_place/);
-  assert.doesNotMatch(text, /Playtests go to/, 'no playtest machine set');
+  assert.doesNotMatch(text, /Playtests go to/, 'no machine allows playtests');
   assert.doesNotMatch(text, /spare/, 'turned-off machines are left out');
 
   await withRules(t, [
-    { rule: 'machines.playtestMachines', value: ['test-mac'] },
+    { rule: 'playtests.allowed', scope: 'machine', target: 'test-mac', value: true },
+    { rule: 'playtests.allowed', scope: 'machine', target: 'spare', value: true },
     { rule: 'agentText.instructions.noShellBase64', value: 'Use save_image for images.' },
   ]);
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
@@ -151,8 +152,20 @@ test('instructions are assembled from agentText rules with machine names filled 
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
-  assert.match(changed, /- Playtests go to 'test-mac' only, never 'main-pc' or any other machine/);
+  assert.match(changed, /- Playtests go to 'test-mac', never 'main-pc' or any other machine: leave out machine/, 'turned-off machines are left out');
   assert.match(changed, /- Use save_image for images\./);
+
+  // Several machines, the hub among them: every one is listed and the hub is not refused.
+  await withRules(t, [{ rule: 'playtests.allowed', scope: 'machine', target: 'main-pc', value: true }]);
+  const third = new Client({ name: 'third-agent', version: '1' });
+  await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
+  const both = third.getInstructions();
+  await third.close();
+  assert.match(both, /- Playtests go to 'main-pc', 'test-mac', never any other machine:/);
+  assert.doesNotMatch(both, /never 'main-pc'/);
+  assert.deepEqual(g.gw.router.playtestMachines(), ['main-pc', 'test-mac']);
+  const pick = g.gw.router.pickPlaytestMachines({ state: { 'main-pc': { copies: 2 }, 'test-mac': { copies: 1 } } });
+  assert.deepEqual(pick.candidates, ['test-mac', 'main-pc'], 'fewest open copies first');
 });
 
 test('the activity feed is read-only and answers only to a loopback Host', async () => {

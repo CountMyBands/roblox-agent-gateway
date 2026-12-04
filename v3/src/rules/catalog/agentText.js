@@ -4,8 +4,9 @@
 // adds to tool results. v2: server.js instructions() and its result texts,
 // lib/saved-images.js.
 //
-// Placeholders are filled at runtime. {hub} and {playtestMachine} arrive
-// already quoted (e.g. 'main-pc'), as in v2; {hubName} is the bare hub name;
+// Placeholders are filled at runtime. {hub} arrives already quoted (e.g.
+// 'main-pc'), as in v2, and {playtestMachines} as every machine that allows
+// playtests, each quoted, joined with ", "; {hubName} is the bare hub name;
 // {machines} is the machine summary built from
 // agentText.instructions.machineEntry.
 import { defineRule, t } from '../define.js';
@@ -28,7 +29,7 @@ export default [
     type: t.list('string'), level: 'advanced',
     default: [
       'intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading',
-      'openClose', 'editOnHub', 'playtestInCopy', 'playtestMachineOnly', 'autoPickOff',
+      'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereWithHub', 'autoPickOff',
       'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools',
       'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown',
     ],
@@ -83,10 +84,14 @@ export default [
     "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.",
     "Playing in the user's Studio interrupts them and can lose their unsaved work.",
     { level: 'essential' }),
-  sentence('playtestMachineOnly', 'Playtests go to the playtest machine only',
-    'Playtests go to {playtestMachine} only, never {hub} or any other machine: leave out machine and open_test_copy picks it. If {playtestMachine} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.',
-    'Sent only when a playtest machine other than the hub is set; open_test_copy enforces it.',
+  sentence('playtestsWhere', 'Playtests go only to machines that allow them',
+    'Playtests go to {playtestMachines}, never {hub} or any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.',
+    'Sent when some machine allows playtests and the hub does not; open_test_copy enforces it.',
     { level: 'essential', enforcement: 'enforced' }),
+  sentence('playtestsWhereWithHub', 'Playtests go only to machines that allow them, the hub among them',
+    'Playtests go to {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.',
+    'Sent instead of the sentence above when the hub itself allows playtests.',
+    { level: 'essential', enforcement: 'enforced', v2: `${INSTRUCTIONS} (v2 had one playtest machine; the hub among several is new in v3)` }),
   sentence('autoPickOff', 'Leave autoPick: false Studios alone',
     'Never playtest on an autoPick: false Studio unless the user asked.',
     'Machines with autoPick off hold Studios people are using.'),
@@ -215,6 +220,14 @@ export default [
     default: "Tool '{tool}' needs a target_studio_id. Invalid target_studio_id '{given}'. Call list_roblox_studios and use the full machine-prefixed id, for example '{hubName}:<id>'.",
     why: 'Routing is stateless, so a call without a machine-prefixed Studio id cannot go anywhere.',
     v2: 'server.js:2104, 2477',
+  }),
+  defineRule({
+    id: 'agentText.refusals.noPlaytestMachineFree', title: 'Refusal: no machine that allows playtests can take a copy', group,
+    type: t.text(), level: 'advanced',
+    default: 'No machine that allows playtests can take a test copy right now: {reasons}. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on {hub} or any other machine.',
+    why: 'With several playtest machines, says why each one was passed over, so the agent knows whether waiting helps.',
+    appliesTo: ['open_test_copy', 'run_playtest'],
+    v2: 'lib/test-copies.js:246-272 (one playtest machine: its own refusal; several are new in v3)',
   }),
   defineRule({
     id: 'agentText.refusals.callFailed', title: 'A call could not run', group,

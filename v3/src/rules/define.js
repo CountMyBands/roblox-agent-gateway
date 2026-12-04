@@ -36,6 +36,7 @@
  * @property {string[]} [appliesTo] tools or views it affects, for the inspector's "Applies to"
  * @property {string} [v2]          where it lived in v2 (file:line or config key), for the import and the audit
  * @property {boolean} [setupSpecific] the default is the user's own setup; must get a neutral default before strangers install
+ * @property {string} [lockedBy]    id of a switch rule; while it is on, the store refuses changes to this rule unless the caller passes unlock (the dashboard's warning dialog does)
  */
 
 const ID = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
@@ -102,6 +103,7 @@ export function defineRule(def) {
   if (!def.type || !KINDS.has(def.type.kind)) throw new Error(`${where}: unknown type`);
   const scopes = def.scopes?.length ? def.scopes : ['global'];
   for (const s of scopes) if (!SCOPES.has(s)) throw new Error(`${where}: unknown scope ${s}`);
+  if (def.lockedBy !== undefined && (typeof def.lockedBy !== 'string' || !ID.test(def.lockedBy) || def.lockedBy === def.id)) throw new Error(`${where}: lockedBy must name another rule`);
   const bad = checkValue(def.type, def.default);
   if (bad) throw new Error(`${where}: default ${JSON.stringify(def.default)} ${bad}`);
   return Object.freeze({

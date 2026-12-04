@@ -10,6 +10,7 @@
 import { RuleRefusal } from '../rules/decision.js';
 import { NotConnected, errorText, isServerError, isTimeout } from '../machines/backend.js';
 import { fill, textOf, textResult } from './text.js';
+import { pickPlaytestMachines } from './playtestPick.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -18,6 +19,7 @@ import { fill, textOf, textResult } from './text.js';
  * @typedef {import('../machines/backend.js').Tool} Tool
  * @typedef {import('./text.js').ToolResult} ToolResult
  * @typedef {import('../rules/decision.js').DecisionInit} DecisionInit
+ * @typedef {import('./playtestPick.js').PickMachine} PickMachine
  * @typedef {{fullId: string, machine: string, studioId: string, backend: Backend}} Target
  * @typedef {{name: string, label: string, state: string, autoPick: boolean, hub?: true}} MachineRow
  * @typedef {{target_studio_id: string, name: string, state: 'ok'}} StudioRow
@@ -57,9 +59,20 @@ export class Router {
     return this.hub() ?? this.enabled()[0]?.id ?? 'machine';
   }
 
-  /** Enabled machines named by machines.playtestMachines. @returns {string[]} */
+  /** Enabled machines that allow playtests (playtests.allowed), in machine order. @returns {string[]} */
   playtestMachines() {
-    return /** @type {string[]} */ (this.rules.get('machines.playtestMachines')).filter((m) => this.backends.get(m)?.enabled);
+    return this.enabled().filter((b) => this.rules.get('playtests.allowed', { machine: b.id }) === true).map((b) => b.id);
+  }
+
+  /**
+   * Where a test copy may go, best first (see playtestPick.js). The caller
+   * supplies what the router does not track: open copies, queue lengths and
+   * sign-in state per machine.
+   * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
+   */
+  pickPlaytestMachines({ asked, state = {} } = {}) {
+    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, ...state[b.id] }));
+    return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 
   // ------------------------------------------------------------------ refusals

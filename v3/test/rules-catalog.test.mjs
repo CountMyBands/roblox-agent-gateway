@@ -23,3 +23,14 @@ test('key rules stay a short list', () => {
 test('safety rails explain what they protect', () => {
   for (const r of createRegistry().list().filter((x) => x.safetyRail)) assert.ok(r.why.length >= 15, `${r.id}: why is too thin for a safety rail`);
 });
+
+test('every lock names a declared switch rule that is a safety rail', () => {
+  const r = createRegistry();
+  const locked = r.list().filter((x) => x.lockedBy);
+  assert.deepEqual(locked.map((x) => x.id), ['machines.hub']);
+  for (const x of locked) {
+    const lock = r.def(x.lockedBy);
+    assert.equal(lock.type.kind, 'switch', `${x.lockedBy} must be a switch`);
+    assert.ok(lock.safetyRail, `${x.lockedBy} must be a safety rail`);
+  }
+});

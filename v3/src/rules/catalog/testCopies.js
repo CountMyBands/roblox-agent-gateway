@@ -165,6 +165,15 @@ export default [
     appliesTo: ['open_test_copy'], v2: 'lib/test-copies.js:333-337',
   }),
 
+  defineRule({
+    id: 'testCopies.purposeMaxChars', title: 'Test copy name length', group,
+    type: t.number({ min: 8 }), default: 80, level: 'advanced',
+    why: "A copy is named after its purpose (the agent's label, else the call's intent) on the Devices map and in Activity, so the name stays one short line.",
+    learnedFrom: { date: '2026-12-04', ref: 'the user: test copies named by purpose' },
+    appliesTo: ['open_test_copy', 'run_playtest', 'Devices', 'Activity'],
+    v2: 'none: new in v3 (v2 copies had no purpose; queue labels are cut at 120, lib/playtest-queue.js:299)',
+  }),
+
   // ---------------------------------------------------------------- limits
   defineRule({
     id: 'testCopies.maxPerMachine', title: 'Test copies open at once', group,

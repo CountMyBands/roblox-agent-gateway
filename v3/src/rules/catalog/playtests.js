@@ -8,6 +8,7 @@ const group = 'playtests';
 const play = ['start_stop_play'];
 const queue = ['wait_for_playtest'];
 const scripted = ['run_playtest'];
+const copies = ['open_test_copy', 'run_playtest'];
 
 export default [
   // ---------------------------------------------------------------- starting Play
@@ -73,6 +74,36 @@ export default [
     type: t.switch(), default: true, level: 'advanced',
     why: 'Errors seen while Play is starting or stopping get a hint to wait, stop or queue instead of retrying blindly.',
     appliesTo: ['execute_luau', 'start_stop_play'], v2: 'server.js:97,2252-2273,2531',
+  }),
+
+  // ---------------------------------------------------------------- where test copies go
+  // src/core/playtestPick.js applies these (the user, 2026-12-04: playtests may
+  // run on several machines).
+  defineRule({
+    id: 'playtests.allowed', title: 'Agents may open test copies here', group,
+    type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
+    why: "Agents' test copies open only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role (the user, 2026-12-04).",
+    learnedFrom: { date: '2026-12-04', ref: '8185413, 9c90cb1; the user: playtests on several machines' },
+    agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one.",
+    appliesTo: [...copies, 'instructions'],
+    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262',
+  }),
+  defineRule({
+    id: 'playtests.hubWhenNoneAllowed', title: 'Hub plays when no machine allows playtests', group,
+    type: t.switch(), default: true, level: 'essential',
+    why: 'Until a machine allows playtests, test copies go to the hub, or to a machine the agent names, so a one-PC setup works out of the box.',
+    agentText: 'No machine allows playtests, so no test copy was opened. Tell the user to turn on Allow playtests for a machine, or report the test as untested.',
+    appliesTo: copies,
+    v2: 'server.js:1023-1027 (no playtestMachine: the hub); lib/test-copies.js:256-258 (with the hub as tester, a named machine is not refused)',
+  }),
+  defineRule({
+    id: 'playtests.hubWhenAllowedDown', title: 'Use the hub while no allowed machine can play', group,
+    type: t.switch(), default: false, safetyRail: true, level: 'essential',
+    why: 'When every machine that allows playtests is down, full or signed out, copies never go to the hub; agents wait or report the test as untested.',
+    learnedFrom: { ref: '8185413' },
+    agentText: "'{machine}' allows playtests but is not connected right now. Wait a minute and try again; if it stays down, tell the user. Do not playtest on {hub} or any other machine.",
+    appliesTo: copies,
+    v2: 'lib/test-copies.js:263; server.js:1020-1026',
   }),
 
   // ---------------------------------------------------------------- who may play where
