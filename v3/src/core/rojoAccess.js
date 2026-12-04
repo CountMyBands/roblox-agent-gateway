@@ -2,7 +2,8 @@
 // Which machines host Rojo projects and which may sync them. Pure: the rules,
 // the machine names and the hub come in; nothing here assumes which machine
 // is the hub. 'auto' is today's behaviour (v2 server.js:1031, rojoMachines =
-// [hub]): the hub hosts, and a machine syncs where it may host.
+// [hub]): the hub hosts, and a machine syncs where it may host. chooseLink
+// picks how a project reaches a Studio on another machine (rojo.links.allowed).
 import { quoted } from './text.js';
 
 /** @typedef {import('../rules/registry.js').Registry} Registry */
@@ -51,4 +52,54 @@ export function syncRefusal({ rules, machines, hub, machine, host, project }) {
     };
   }
   return null;
+}
+
+/**
+ * @typedef {'thisPC'|'sshTunnel'|'tailscale'|'lan'} RojoLink
+ * @typedef {object} Reach  what can carry a project from the host to a machine now
+ * @property {boolean} ssh            the machine is reached over SSH (a tunnel can ride on it)
+ * @property {string|null} tailscale  the host's tailnet address, if it has one
+ * @property {string|null} lan        the host's local network address, if it has one
+ */
+
+/**
+ * The link a Studio on `machine` syncs a project hosted on `host` over: thisPC
+ * on the same machine, else the first link in ROJO_LINKS_PREFERENCE that
+ * rojo.links.allowed allows and `reach` can use. Returns {link, address?}
+ * (address: what the server listens on for tailscale and lan), or {refusal}:
+ * rule rojo.links.allowed when no link beyond this PC is allowed, else
+ * constant ROJO_LINKS_PREFERENCE naming why each allowed one can't reach.
+ * @param {{rules: Registry, host: string, machine: string, project: string, reach: Reach, order: readonly string[]}} o
+ * @returns {{link: RojoLink, address?: string, refusal?: undefined}|{refusal: DecisionInit, link?: undefined}}
+ */
+export function chooseLink({ rules, host, machine, project, reach, order }) {
+  if (host === machine) return { link: 'thisPC' };
+  const allowed = /** @type {string[]} */ (rules.get('rojo.links.allowed'));
+  const candidates = order.filter((l) => allowed.includes(l));
+  if (!candidates.length) {
+    return {
+      refusal: {
+        rule: 'rojo.links.allowed', action: 'refuse', machine, summary: `Refused Rojo sync of '${project}' from '${host}' to '${machine}': no link between machines is allowed`,
+        detail: { machine, host, project, links: allowed.join(', ') || 'none' },
+      },
+    };
+  }
+  /** @type {string[]} */
+  const why = [];
+  for (const link of candidates) {
+    if (link === 'sshTunnel') {
+      if (reach.ssh) return { link };
+      why.push(`sshTunnel: '${machine}' is not reached over SSH`);
+    } else if (link === 'tailscale' || link === 'lan') {
+      const address = reach[link];
+      if (address) return { link, address };
+      why.push(`${link}: '${host}' has no ${link === 'lan' ? 'local network' : 'tailnet'} address`);
+    }
+  }
+  return {
+    refusal: {
+      constant: 'rojo.ROJO_LINKS_PREFERENCE', action: 'refuse', machine, summary: `Refused Rojo sync of '${project}' from '${host}' to '${machine}': no allowed link reaches it (${why.join('; ')})`,
+      detail: { machine, host, project, links: candidates.join(', '), why: why.join('; ') },
+    },
+  };
 }

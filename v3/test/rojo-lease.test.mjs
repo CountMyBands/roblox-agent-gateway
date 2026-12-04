@@ -28,7 +28,7 @@ test('the first window is granted a project and the map draws one holder', () =>
   assert.equal(d.detail.outcome, 'granted');
   assert.match(d.forAgent(), /^Rojo project 'hollow-game' now syncs to Hollow Game \(win:a1\) on 'win'/);
   assert.deepEqual(leases.list(['hollow-game', 'sim']), [
-    { project: 'hollow-game', holder: { project: 'hollow-game', studioId: 'win:a1', machine: 'win', label: 'Hollow Game', since: T0, by: 'agent-1', goneAt: null }, also: [] },
+    { project: 'hollow-game', holder: { project: 'hollow-game', studioId: 'win:a1', machine: 'win', label: 'Hollow Game', since: T0, by: 'agent-1', goneAt: null, link: 'thisPC' }, also: [] },
     { project: 'sim', holder: null, also: [] },
   ]);
   // asking again from the same window is not a conflict

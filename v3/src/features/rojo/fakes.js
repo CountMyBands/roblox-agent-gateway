@@ -2,7 +2,9 @@
 // Fakes for the Rojo feature's tests: Rojo processes that start, serve, crash
 // and get killed on command (no process is ever started, no port opened), and
 // Studio machines whose Rojo Multiplex plugin answers rojo_connect's script
-// (no Studio is ever touched). Used by test/rojo-*.test.mjs.
+// (no Studio is ever touched), and ssh for the SSH tunnels (FakeSsh: no ssh is
+// ever run). Used by test/rojo-*.test.mjs.
+import { EventEmitter } from 'node:events';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -81,6 +83,47 @@ export class FakeRojoProcesses {
 }
 
 /**
+ * ssh for the Rojo SSH tunnels (tunnel.js's spawn): records every start and
+ * says the forward is up right away (autoUp), or when the test says so.
+ */
+export class FakeSsh {
+  /** @param {{autoUp?: boolean}} [o] */
+  constructor({ autoUp = true } = {}) {
+    this.autoUp = autoUp;
+    /** @type {{command: string, args: string[], proc: *, killed: boolean, exited: boolean}[]} */
+    this.runs = [];
+    /** @type {(command: string, args: string[]) => *} */
+    this.spawn = (command, args) => {
+      const proc = /** @type {*} */ (new EventEmitter());
+      proc.stderr = new EventEmitter();
+      proc.stderr.setEncoding = () => {};
+      const run = { command, args, proc, killed: false, exited: false };
+      proc.kill = () => { run.killed = true; if (!run.exited) { run.exited = true; proc.emit('exit', null); } };
+      this.runs.push(run);
+      if (this.autoUp) queueMicrotask(() => this.up(run));
+      return proc;
+    };
+  }
+
+  /** ssh says the forward is up. @param {FakeSsh['runs'][number]} run */
+  up(run) { if (!run.exited) run.proc.stderr.emit('data', `debug1: remote forward success for: listen ${this.forward(run)}\n`); }
+
+  /** The connection drops. @param {FakeSsh['runs'][number]} run @param {string} [why] */
+  drop(run, why = 'Connection reset by peer') {
+    if (run.exited) return;
+    run.proc.stderr.emit('data', `${why}\n`);
+    run.exited = true;
+    run.proc.emit('exit', 255); // not-a-rule: ssh's exit code for a lost connection
+  }
+
+  /** The -R value of a run ('127.0.0.1:34900:127.0.0.1:34900'). @param {FakeSsh['runs'][number]} run */
+  forward(run) { return run.args[run.args.indexOf('-R') + 1]; }
+
+  /** The forwards of every ssh still running. */
+  live() { return this.runs.filter((r) => !r.exited).map((r) => this.forward(r)); }
+}
+
+/**
  * Studio machines for a real Router, each window running a fake Rojo
  * Multiplex plugin that answers rojo_connect's script.
  * plugin: per window, 'missing' (no automation folder), 'old' (automation
@@ -114,7 +157,7 @@ export class FakePluginStudios {
   backend(id, { remote = false, enabled = true } = {}) {
     return {
       id, label: `${id} label`, enabled, state: 'connected', remote, generation: 1,
-      machine: { id, transport: { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: [] } },
+      machine: { id, transport: { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `me@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] } },
       tools: [{ name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' }, code: { type: 'string' }, datamodel_type: { type: 'string' } } } }],
       summary() { return { name: id }; },
       /** @param {string} name @param {Record<string, *>} args */
@@ -158,8 +201,8 @@ export class FakePluginStudios {
  * @param {{
  *   machines?: {id: string, remote?: boolean, enabled?: boolean}[], values?: *, mode?: 'observe'|'full',
  *   serveOnSpawn?: boolean, managerPort?: number|null, gatewayWindows?: string[], dataDir?: string,
- *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, deps?: Record<string, *>,
- * }} [o]
+ *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, ssh?: FakeSsh, addresses?: {tailscale: string|null, lan: string|null}, deps?: Record<string, *>,
+ * }} [o]  addresses: this PC's tailnet and LAN addresses (default none)
  */
 export async function createRojoWorld(o = {}) {
   const [{ createRegistry }, { Activity }, { Router }, { createFeature }, fs, os, path] = await Promise.all([
@@ -172,6 +215,8 @@ export async function createRojoWorld(o = {}) {
   const activity = new Activity(rules);
   const studios = o.studios ?? new FakePluginStudios();
   const procs = o.procs ?? new FakeRojoProcesses({ serveOnSpawn: o.serveOnSpawn ?? true });
+  const ssh = o.ssh ?? new FakeSsh();
+  const addresses = o.addresses ?? { tailscale: null, lan: null };
   const router = new Router({ rules, activity, backends: /** @type {*} */ (machines.map((m) => studios.backend(m.id, m))), mode: o.mode ?? 'full' });
   const dataDir = o.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-rojo-'));
   let t = Date.parse('2026-12-04T10:00:00Z');
@@ -184,13 +229,14 @@ export async function createRojoWorld(o = {}) {
       pluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), studios,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
+      spawn: ssh.spawn, addresses: () => addresses,
       ...o.deps,
     },
   });
   router.use({ tools: /** @type {*} */ (feature.tools) });
   const reposDir = path.join(dataDir, 'repos');
   return {
-    rules, activity, router, studios, procs, dataDir, clock, feature, gatewayWindows,
+    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows,
     /** @param {string} name @param {Record<string, *>} [args] */
     call: async (name, args = {}) => {
       const r = await router.call(name, { intent: 'test', ...args });

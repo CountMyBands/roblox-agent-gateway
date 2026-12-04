@@ -12,9 +12,11 @@ v2: `lib/rojo-projects.js`, `lib/rojo-tools.js`, `server.js:2789-2829, 3024, 329
 |---|---|
 | `projects.js` | One `rojo serve` per project on its own port. It saves pids and adopts running servers across restarts, restarts crashed servers with backoff, probes ports and keeps logs. Projects are hosted on the hub while `rojo.mayHost` allows it. |
 | `sync.js` | Exclusive leases (`core/rojoLease.js`), the plugin script through `execute_luau`, the picker and the map |
+| `links.js` | How a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN): picks the link, keeps the tunnels and serve addresses in line with the leases |
+| `tunnel.js` | One `ssh -N -R` forward, retried on its own with a doubling gap (modelled on `features/transfer/forward.js`) |
 | `manager.js` | The plugin API (loopback only) |
-| `adapters.js` | Real processes, the probe, the Rojo program, the plugin files |
-| `fakes.js` | Fake processes, fake plugin Studios, and `createRojoWorld` for tests |
+| `adapters.js` | Real processes, the probe, the Rojo program, the plugin files, this PC's tailnet and LAN addresses |
+| `fakes.js` | Fake processes, fake plugin Studios, fake ssh (`FakeSsh`), and `createRojoWorld` for tests |
 
 ## Creating it
 
@@ -33,7 +35,10 @@ All `deps` are optional. Defaults:
 - `rojoCommand`: `RAG_ROJO`, else the bundled Rojo copied to `<dataDir>/rojo-bin`, else `rojo`. It is found on first use.
 - `managerPort`: `ROJO_MANAGER_V3_DEV_PORT` while v3 runs beside the live gateway (so a dev run never takes v2's 34871), else `ROJO_MANAGER_PORT`. Use `0` for a free port, or `null` for no plugin API.
 - `pluginFile`: the bundled `bin/rojo/RojoMultiplex.rbxm`.
-- `pluginsDir`: `ROJO_PLUGIN_INSTALL_FOLDER`.
+- `pluginsDir`: this PC's plugins folder: `ROJO_PLUGIN_INSTALL_FOLDER` on Windows, `ROJO_PLUGIN_INSTALL_FOLDER_MAC` on a Mac.
+- `spawn`: starts the SSH tunnels' `ssh` (real `child_process.spawn`). Tests pass `FakeSsh`'s, or one that throws (`test/helpers.mjs`).
+- `addresses`: this PC's `{tailscale, lan}` IPv4 addresses, read from its network interfaces (no program run).
+- `run`: the process runner (`machines/hosts/run.js`), for installing the plugin on a Mac over SSH. `gateway.js` passes `deps.run`; without it a remote install says so.
 
 Without `isGatewayWindow`, only windows the snapshot marks `testCopy` count as gateway-opened, so agents can never take over from an `open_place` window. Always wire it.
 
@@ -103,6 +108,14 @@ The routes are the same as v2's: `GET /api/projects` `{version: 1, projects}`, `
   - `rojo.maySync` is checked on connect, disconnect, status and picker moves.
   - `rojo.links.allowed` is checked across machines.
   - All three come through `core/rojoAccess.js`.
+- **Across machines** (`links.js`, `core/rojoAccess.js chooseLink`): a Studio on the host gets `thisPC`. Elsewhere the first link in `ROJO_LINKS_PREFERENCE` (sshTunnel, tailscale, lan) that `rojo.links.allowed` allows and that can reach the machine is used. None allowed: refused by the rule. Allowed but none can reach (no SSH, no tailnet or LAN address): refused by `ROJO_LINKS_PREFERENCE`, saying why for each.
+  - **sshTunnel**: an `ssh -N -R` forward of the project's port (`ROJO_TUNNEL_SSH_ARGS`) over the machine's own ssh arguments. The plugin there connects to `localhost:<port>`, and the server stays on loopback. rojo_connect waits up to `ROJO_TUNNEL_UP_WAIT_MS` for it, else fails with why and frees the lease. A dropped tunnel retries on its own (`ROJO_TUNNEL_RETRY_*`, each a Decision); the lease stays.
+  - **tailscale / lan**: the server is restarted on this PC's tailnet or LAN address (`rojo serve --address <ip>`) and the project list's `host` points the plugin there. When that sync ends the server goes back to loopback (`ROJO_SERVE_ADDRESS`).
+  - The plugin reads its project list only at its own `localhost:34871`, so every cross-machine sync on an SSH machine also forwards `ROJO_MANAGER_PORT` there to this PC's plugin API (`ROJO_LINKS_FORWARD_MANAGER_PORT`).
+  - Each lease records its link. A tunnel exists while a lease on its machine needs it: it starts when the sync starts and stops when the last such lease is released, taken over or freed. After a restart, the kept leases' tunnels are started again.
+  - The map's rojo entries carry `link` (RojoSync.link) and, for an SSH tunnel, `syncing.tunnel: {state, error?}`.
+- **Leases kept across restarts** (`ROJO_LEASES_KEEP_ACROSS_RESTARTS`): every lease change is written to `ROJO_LEASES_FILE` (`{schemaVersion, leases}`, written whole and renamed into place), and `start()` puts them back. A kept lease whose window is not listed gets the full `ROJO_CONNECT_RELEASE_AFTER_GONE_MS` from the restart, and keeps its project if the window is listed again in time. A missing file starts empty quietly. A corrupt or newer one starts empty with a Decision; it never stops the gateway. `RojoLeases` stays pure: `save()` and `restore()` hand the data over, and the feature does the file. Gone windows are swept on every polling pass.
+- **Plugin install**: `installPlugin({machine?})`: this PC by copying, or a Mac over its SSH link through `run` (the bytes go on stdin to `ROJO_PLUGIN_INSTALL_FOLDER_MAC`). The dashboard route is behind `full()`.
 - **Exclusive leases:** `ROJO_CONNECT_EXCLUSIVE`. A second window is refused, and the refusal names the holder. `takeover: true` moves the project (`ROJO_CONNECT_TAKEOVER`). On a takeover, the previous window gets a plugin `disconnect` first.
 - **The user's own Studio:** `ROJO_CONNECT_KEEP_USER_STUDIO`. Agents never take a project from a window the gateway did not open, with or without `takeover`. Only the picker (`by: 'user'`) can move it.
 - **Server Decisions:**
@@ -115,9 +128,10 @@ The routes are the same as v2's: `GET /api/projects` `{version: 1, projects}`, `
 
 ## Not built yet (stubs)
 
-- **Cross-machine Rojo:** serving to a Studio on another machine over an SSH tunnel, Tailscale or LAN. When `rojo.links.allowed` names such a link, `rojo_connect` refuses with `ROJO_LINKS_CROSS_MACHINE_BUILT` ("not built in this gateway version yet"). Projects are always hosted on the hub, the local machine. Hosting on another machine is not built.
-- **The gateway's own Rojo plugin:** `ROJO_PLUGIN_MANAGED`, off. The plugin today is Rojo Multiplex, and it does not read leases. If someone connects a window by hand in Studio, the gateway does not see it.
-- **Leases live in memory.** A gateway restart forgets who holds what; the servers themselves are adopted. `status` reports the plugin's own view, without reconciling it with the leases.
+- **Hosting a project on a machine other than the hub.** Projects are served from this PC's disk only; `rojo.mayHost` on another machine does not make it serve anything. Cross-machine links carry hub projects to other machines' Studios, never the other way.
+- **The gateway's own Rojo plugin:** `ROJO_PLUGIN_MANAGED`, off. The plugin today is Rojo Multiplex, and it does not read leases. If someone connects a window by hand in Studio, the gateway does not see it. `status` reports the plugin's own view, without reconciling it with the leases.
+- **Tailscale and LAN need the project list over SSH.** Rojo Multiplex reads its list only at its own localhost, so those links work for machines reached over SSH (the manager port is forwarded). A machine reached any other way can't find the list.
+- **A kept lease and a slow first Studio list.** After a restart, a kept lease whose window is not listed within `ROJO_CONNECT_RELEASE_AFTER_GONE_MS` is freed (a Decision says so). The plugin keeps syncing in Studio; only the gateway's record goes.
+- **Installing the plugin on a remote Windows machine** over SSH is not built (Macs only); it says so.
 - **v2's `rojo-projects.json`** must be copied into the v3 data folder at cut-over, keeping its pids so running servers are adopted. That is the import's job (`src/import/v2.js`).
-- **The plugin install** writes to the hub's `ROJO_PLUGIN_INSTALL_FOLDER`, which is the Windows path. The Mac path is not handled.
 - **Time limits:** done. The Studio call for `rojo_connect` gets `timeout_seconds + ROJO_CONNECT_CALL_MARGIN_SECONDS` (20 s, as v2) through `router.forward`'s `timeoutMs`, capped at `HEALTH_FORWARD_TIMEOUT_MAX_MS`.

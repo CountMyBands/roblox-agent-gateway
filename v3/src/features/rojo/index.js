@@ -5,23 +5,30 @@
 //
 //   projects.js  one `rojo serve` per project: ports, adopt, restart, logs
 //   sync.js      who syncs what (exclusive leases), the Studio side, the picker, the map
+//   links.js     how a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN)
+//   tunnel.js    one ssh -R forward, retried on its own
 //   manager.js   the plugin API (HTTP, loopback only)
+// The leases are kept in ROJO_LEASES_FILE across restarts (ROJO_LEASES_KEEP_ACROSS_RESTARTS).
 //   adapters.js  processes, probes, the Rojo program and plugin files (fakes.js in tests)
 // v2: lib/rojo-projects.js, lib/rojo-tools.js; server.js:2789-2829, 3024, 3296-3324.
 import fs from 'node:fs';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { maySync } from '../../core/rojoAccess.js';
+import { osOf } from '../../machines/placeHost.js';
+import { saidTrue, sshVia } from '../../machines/hosts/common.js';
 import { RojoLeases } from '../../core/rojoLease.js';
 import { quoted } from '../../core/text.js';
 import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
 import { createManager } from './manager.js';
-import { bundledPlugin, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
+import { createLinks } from './links.js';
+import { bundledPlugin, hubAddresses, macPluginInstallScript, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
-  ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT, ROJO_PLUGIN_FILE_NAME, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT, ROJO_START_WAIT_MAX_SECONDS,
+  ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT, ROJO_PLUGIN_FILE_NAME,
+  ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PLUGIN_INSTALL_TIMEOUT_MS, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT, ROJO_START_WAIT_MAX_SECONDS,
 } from '../../constants/rojo.js';
 
 /**
@@ -33,7 +40,10 @@ import {
  * @property {string} [rojoCommand]             default: resolveRojoCommand (RAG_ROJO, the bundled Rojo, rojo on PATH)
  * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_V3_DEV_PORT while v3 runs beside v2, else ROJO_MANAGER_PORT; 0 = any free port; null = no plugin API
  * @property {string|null} [pluginFile]         the plugin to install; default the bundled one
- * @property {string} [pluginsDir]              Studio's plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER
+ * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
+ * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine over SSH (tests: a fake); unset: no remote install
+ * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
+ * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
  * @property {NodeJS.ProcessEnv} [env]
  * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
  * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
@@ -59,12 +69,84 @@ export function createFeature(ctx) {
   // While v3 is built beside the live gateway, its plugin API stays off v2's port (ROJO_MANAGER_V3_DEV_PORT).
   const managerPort = deps.managerPort === undefined ? (ROJO_MANAGER_V3_DEV_PORT ?? ROJO_MANAGER_PORT) : deps.managerPort;
   const leases = deps.leases ?? new RojoLeases({ rules });
+  const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
   const projects = createProjects({
     rules, activity, router, dataDir, now, processes: deps.processes ?? realProcesses,
     rojoCommand: deps.rojoCommand ?? (() => resolveRojoCommand({ dataDir, env: deps.env })),
-    ...(deps.sleep ? { sleep: deps.sleep } : {}), managerPort: managerPort ?? ROJO_MANAGER_PORT,
+    sleep, managerPort: managerPort ?? ROJO_MANAGER_PORT,
+    // Every polling pass frees leases whose windows have been gone too long.
+    onTick: () => { sync.sweep(); },
   });
-  const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow } });
+  const links = createLinks({
+    rules, activity, router, projects, now, sleep, managerPort, ...(deps.spawn ? { spawn: deps.spawn } : {}),
+    addresses: deps.addresses ?? (() => hubAddresses()),
+  });
+
+  // ------------------------------------------------------------ the leases on disk (ROJO_LEASES_FILE)
+
+  const leasesFile = path.join(dataDir, ROJO_LEASES_FILE);
+  let lastSaved = '';
+  /** Writes the leases when they changed (whole file, renamed into place). */
+  function saveLeases() {
+    if (!ROJO_LEASES_KEEP_ACROSS_RESTARTS) return;
+    const value = { schemaVersion: ROJO_LEASES_SCHEMA_VERSION, leases: leases.save() };
+    const text = `${JSON.stringify(value, null, 2)}\n`;
+    if (text === lastSaved) return;
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(`${leasesFile}.tmp`, text, 'utf8');
+      fs.renameSync(`${leasesFile}.tmp`, leasesFile);
+      lastSaved = text;
+    } catch (e) {
+      activity.event({ type: 'rojo', message: `could not save the Rojo leases to ${leasesFile}: ${e instanceof Error ? e.message : e}` });
+    }
+  }
+
+  /**
+   * Puts back the leases from before the restart. A missing file starts
+   * empty quietly (a first start); one that can't be read, or is from a newer
+   * gateway, starts empty with a Decision. Never throws.
+   */
+  function loadLeases() {
+    if (!ROJO_LEASES_KEEP_ACROSS_RESTARTS) return;
+    /** @param {string} why */
+    const empty = (why) => activity.decide({
+      constant: 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS', action: 'skip',
+      summary: `Started with no Rojo leases: ${why}`, detail: { file: leasesFile, why },
+    });
+    /** @type {*} */
+    let raw;
+    try {
+      if (!fs.existsSync(leasesFile)) { activity.event({ type: 'rojo', message: 'no saved Rojo leases: starting with none' }); return; }
+      raw = JSON.parse(fs.readFileSync(leasesFile, 'utf8'));
+    } catch (e) {
+      empty(`${ROJO_LEASES_FILE} could not be read (${e instanceof Error ? e.message : e})`);
+      return;
+    }
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.leases)) { empty(`${ROJO_LEASES_FILE} holds no lease list`); return; }
+    if (!Number.isInteger(raw.schemaVersion) || raw.schemaVersion > ROJO_LEASES_SCHEMA_VERSION) {
+      empty(`${ROJO_LEASES_FILE} is format ${raw.schemaVersion ?? 'unknown'}, not ${ROJO_LEASES_SCHEMA_VERSION}`);
+      return;
+    }
+    const { restored, skipped } = leases.restore(raw.leases, { now: now(), isListed: (id) => sync.isListed(id) });
+    if (restored.length || skipped) {
+      activity.decide({
+        constant: 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS', action: 'other',
+        summary: `Kept ${restored.length} Rojo lease${restored.length === 1 ? '' : 's'} from before the restart${skipped ? ` (${skipped} unreadable or clashing left out)` : ''}`,
+        detail: { leases: restored.map((l) => `${l.project} → ${l.studioId}${l.link === 'thisPC' ? '' : ` (${l.link})`}`).join(', ') || 'none', skipped },
+      });
+    }
+    lastSaved = '';
+    saveLeases();
+  }
+
+  /** A lease changed: save it, then bring the tunnels and serve addresses in line. */
+  function leasesChanged() {
+    saveLeases();
+    void links.reconcile(leases.list());
+  }
+
+  const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow, links, onChange: leasesChanged } });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)
 
@@ -77,15 +159,42 @@ export function createFeature(ctx) {
   /** @param {import('../../rules/decision.js').Decision} d */
   const refused = (d) => ({ error: d.forAgent(), refused: true, reason: d.rule ?? d.constant });
 
-  function installPlugin() {
+  /**
+   * Installs the bundled plugin into Studio's plugins folder on a machine:
+   * this PC (the default, or a machine that is not remote) by copying it, a
+   * Mac over its SSH link through the process runner
+   * (ROJO_PLUGIN_INSTALL_FOLDER_MAC). A remote Windows machine is not built.
+   * @param {{machine?: *}} [o] @returns {Promise<{installed: string, machine: string|null}|{error: string}>}
+   */
+  async function installPlugin({ machine } = {}) {
     const file = deps.pluginFile === undefined ? bundledPlugin() : deps.pluginFile;
     if (!file || !fs.existsSync(file)) return { error: 'The gateway has no bundled Rojo Multiplex plugin to install.' };
-    const dir = deps.pluginsDir ?? pluginsFolder(deps.env);
-    fs.mkdirSync(dir, { recursive: true });
-    const destination = path.join(dir, ROJO_PLUGIN_FILE_NAME);
-    fs.copyFileSync(file, destination);
-    activity.event({ type: 'rojo', message: `installed the Rojo Multiplex plugin at ${destination}` });
-    return { installed: destination };
+    const id = machine == null || machine === '' ? null : String(machine);
+    const backend = id ? router.backends?.get(id) : null;
+    if (id && !backend) return { error: `Unknown machine '${id}'.` };
+    if (!backend?.remote) {
+      const dir = deps.pluginsDir ?? pluginsFolder(deps.env);
+      fs.mkdirSync(dir, { recursive: true });
+      const destination = path.join(dir, ROJO_PLUGIN_FILE_NAME);
+      fs.copyFileSync(file, destination);
+      activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed the Rojo Multiplex plugin at ${destination}` });
+      return { installed: destination, machine: id ?? router.hub?.() ?? null };
+    }
+    const os = osOf(backend.machine, rules, true);
+    if (os !== 'mac') {
+      return { error: `Installing the Rojo plugin on '${id}' over SSH is built for Macs only${os ? '' : " (its OS is unknown: set the machine's OS in Settings)"}. Install it there by hand.` };
+    }
+    if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${id}' to install the Rojo plugin.` };
+    try {
+      const [command, args] = sshVia(backend.machine)(macPluginInstallScript());
+      const r = await deps.run(command, args, { input: fs.readFileSync(file), timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
+      if (!saidTrue(r.stdout)) return { error: `Installing the Rojo plugin on '${id}' failed: ${r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`)}` };
+    } catch (e) {
+      return { error: `Installing the Rojo plugin on '${id}' failed: ${e instanceof Error ? e.message : e}` };
+    }
+    const destination = `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${ROJO_PLUGIN_FILE_NAME}`;
+    activity.event({ type: 'rojo', machine: id, message: `installed the Rojo Multiplex plugin on '${id}' at ${destination}` });
+    return { installed: destination, machine: id };
   }
 
   const api = {
@@ -158,7 +267,7 @@ export function createFeature(ctx) {
     if (!others.length) return '';
     return others.every((/** @type {*} */ b) => b.remote) ? ' (remote machines have no Rojo)' : ' (other machines have no Rojo)';
   };
-  const exampleMachine = () => sync.syncMachines()[0] || router.hub() || 'win';
+  const exampleMachine = () => sync.syncMachines()[0] || router.hub() || 'machine';
 
   /** @param {*} raw */
   const target = (raw) => {
@@ -299,6 +408,8 @@ export function createFeature(ctx) {
 
   /** @param {{quit?: boolean}} [o] */
   async function shutdown({ quit = false } = {}) {
+    saveLeases();
+    links.stop();
     await projects.shutdown({ quit });
     await manager?.close();
   }
@@ -321,14 +432,21 @@ export function createFeature(ctx) {
     servers: projects,
     leases,
     sync,
+    links,
     api,
     manager,
+    /** Frees leases whose windows have been gone too long (also every polling pass). */
+    sweepLeases: () => sync.sweep(),
     /** A Studio left its machine's list (studios.onGone): its projects are freed after the grace period, each a Decision. */
     onStudioGone: (/** @type {string} */ fullId) => sync.onStudioGone(fullId),
     /** The Studios feature's rojoProjectsOf hook. */
     rojoProjectsOf: (/** @type {string} */ fullId) => sync.projectsOf(fullId),
     async start() {
+      links.start();
       await projects.start();
+      loadLeases();
+      // The tunnels and serve addresses the kept leases need (ssh forwards end with the gateway).
+      await links.reconcile(leases.list());
       await manager?.listen();
     },
     /** A gateway restart: servers keep running for the next gateway to adopt. */

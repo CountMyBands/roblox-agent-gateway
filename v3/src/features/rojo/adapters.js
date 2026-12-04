@@ -11,9 +11,13 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS } from '../../constants/rojo.js';
+import { MARK, shQuote } from '../../machines/hosts/common.js';
+import {
+  ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PROBE_MAX_BYTES, ROJO_PROBE_TIMEOUT_MS,
+} from '../../constants/rojo.js';
 
 /**
  * @typedef {object} ServerInfo  what GET /api/rojo answers ({} when it answered but could not be read)
@@ -27,7 +31,9 @@ import { ROJO_BIN_FOLDER, ROJO_COMMAND, ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTA
  * @property {(pid: number|null|undefined) => boolean} alive
  * @property {(pid: number|null|undefined) => Promise<boolean>} isRojo  true only for a live process whose image is Rojo (ROJO_KILL_ONLY_REAL_ROJO)
  * @property {(pid: number) => Promise<void>} kill  the process and its children
- * @property {(port: number) => Promise<ServerInfo|null>} probe  a Rojo server's info on the loopback port, or null
+ * @property {(port: number, host?: string) => Promise<ServerInfo|null>} probe  a Rojo server's info on the port (at host, default loopback), or null
+ *
+ * @typedef {{tailscale: string|null, lan: string|null}} HubAddresses  this PC's tailnet and local network IPv4 addresses, if any
  */
 
 /** @param {number|null|undefined} pid */
@@ -162,7 +168,31 @@ export function spawnRojo({ command, args, cwd, logPath }) {
 }
 
 /** The real processes. @type {RojoProcesses} */
-export const realProcesses = Object.freeze({ spawn: spawnRojo, alive: pidAlive, isRojo: isRojoProcess, kill: killTree, probe: (/** @type {number} */ port) => probe(port) });
+export const realProcesses = Object.freeze({
+  spawn: spawnRojo, alive: pidAlive, isRojo: isRojoProcess, kill: killTree,
+  probe: (/** @type {number} */ port, /** @type {string|undefined} */ host) => probe(port, host ? { host } : {}),
+});
+
+/** An IPv4 address as a number. @param {string} ip */
+const ipNumber = (ip) => ip.split('.').reduce((n, part) => n * 256 + Number(part), 0); // not-a-rule: IPv4 octets
+/** @param {string} ip @param {string} base @param {number} bits */
+const inRange = (ip, base, bits) => Math.floor(ipNumber(ip) / 2 ** (32 - bits)) === Math.floor(ipNumber(base) / 2 ** (32 - bits)); // not-a-rule: IPv4 width
+// Tailscale hands out 100.64.0.0/10 (RFC 6598); local networks use RFC 1918's ranges.
+const TAILNET = /** @type {const} */ (['100.64.0.0', 10]); // not-a-rule: RFC 6598 range
+const PRIVATE = /** @type {const} */ ([['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]]); // not-a-rule: RFC 1918 ranges
+
+/**
+ * This PC's tailnet and LAN addresses, read from its network interfaces (no
+ * program is run): the first IPv4 address in Tailscale's range, and the
+ * first private one outside it.
+ * @param {() => ReturnType<typeof os.networkInterfaces>} [interfaces] @returns {HubAddresses}
+ */
+export function hubAddresses(interfaces = os.networkInterfaces) {
+  const all = Object.values(interfaces()).flat().filter((a) => a && !a.internal && (a.family === 'IPv4' || /** @type {*} */ (a.family) === 4)).map((a) => /** @type {*} */ (a).address); // not-a-rule: Node's IPv4 family tag
+  const tailscale = all.find((ip) => inRange(ip, ...TAILNET)) ?? null;
+  const lan = all.find((ip) => ip !== tailscale && PRIVATE.some(([base, bits]) => inRange(ip, base, bits))) ?? null;
+  return { tailscale, lan };
+}
 
 /** The app's bundled files (bin/<parts> in the repo, or the packaged app's resources). @param {...string} parts */
 export function bundledFile(...parts) {
@@ -213,7 +243,26 @@ export function resolveRojoCommand({ dataDir, env = process.env }) {
 /** The bundled plugin, or null. */
 export const bundledPlugin = () => bundledFile('rojo', ROJO_PLUGIN_FILE_NAME);
 
-/** Studio's plugins folder (ROJO_PLUGIN_INSTALL_FOLDER, %VARS% from env). @param {NodeJS.ProcessEnv} [env] */
-export function pluginsFolder(env = process.env) {
+/** A ~/ folder constant as the part below the home folder. @param {string} folder */
+const belowHome = (folder) => folder.replace(/^~\//, '');
+
+/**
+ * This PC's Studio plugins folder: ROJO_PLUGIN_INSTALL_FOLDER (%VARS% from env)
+ * on Windows, ROJO_PLUGIN_INSTALL_FOLDER_MAC (~ = home) on a Mac.
+ * @param {NodeJS.ProcessEnv} [env] @param {{platform?: string, home?: string}} [o]
+ */
+export function pluginsFolder(env = process.env, { platform = process.platform, home = os.homedir() } = {}) {
+  if (platform === 'darwin') return path.join(home, ...belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC).split('/'));
   return ROJO_PLUGIN_INSTALL_FOLDER.replace(/%(\w+)%/g, (_m, name) => env[name] ?? '').replace(/\\/g, path.sep);
+}
+
+/**
+ * The sh script that writes the plugin into a Mac's plugins folder
+ * (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin, and
+ * answers `<MARK>true` once the file is in place. No agent text reaches it.
+ */
+export function macPluginInstallScript() {
+  const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
+  const part = shQuote(`${ROJO_PLUGIN_FILE_NAME}.part`);
+  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(ROJO_PLUGIN_FILE_NAME)} && echo ${MARK}true`;
 }

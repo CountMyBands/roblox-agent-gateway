@@ -166,15 +166,34 @@ export const ROJO_MAX_LOG_BYTES = 1_000_000;
 // ---------------------------------------------------------------- the plugin API
 
 /**
- * Studio plugins folder.
+ * Studio plugins folder on Windows.
  *
- * Why: Where the Rojo Multiplex plugin is installed; Windows only today (on a Mac it should be ~/Documents/Roblox/Plugins).
+ * Why: Where the Rojo Multiplex plugin is installed on a Windows machine (the hub today); a Mac uses ROJO_PLUGIN_INSTALL_FOLDER_MAC.
  * v2: lib/rojo-projects.js:495
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects
  * Was the fixed rule rojo.plugin.installFolder.
  */
 export const ROJO_PLUGIN_INSTALL_FOLDER = '%LOCALAPPDATA%\\Roblox\\Plugins';
+
+/**
+ * Studio plugins folder on a Mac.
+ *
+ * Why: Studio on a Mac loads plugins from here; the plugin install writes the file there, over the machine's SSH link when the Mac is not this PC.
+ * v2: none (v2 installs on the hub only)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_INSTALL_FOLDER_MAC = '~/Documents/Roblox/Plugins';
+
+/**
+ * Plugin install over SSH time limit (ms).
+ *
+ * Why: Copying the plugin file (well under a megabyte) to another machine takes seconds; a stuck SSH link must not hang the dashboard.
+ * v2: none (v2 installs on the hub only)
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_INSTALL_TIMEOUT_MS = 60_000;
 
 /**
  * Plugin version rojo_connect needs.
@@ -283,17 +302,106 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS = true;
  */
 export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove disconnect every Studio syncing it - ask the user before stopping one you did not start.';
 
-// ---------------------------------------------------------------- cross-machine sync (planned, §5.5)
+// ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)
 
 /**
  * Tunnel the plugin port too.
  *
- * Why: With an SSH tunnel, the plugin on the other machine finds the project list at its own localhost, as it does today.
+ * Why: The Rojo Multiplex plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself.
  * v2: new in v3
+ * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect
  * Was the fixed rule rojo.links.forwardManagerPort.
  */
 export const ROJO_LINKS_FORWARD_MANAGER_PORT = true;
+
+/**
+ * Which allowed link a cross-machine sync uses, best first.
+ *
+ * Why: The SSH tunnel keeps the project's server on loopback and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale exposes the source tree to the tailnet, and LAN to everyone on the network, so they come after.
+ * v2: new in v3
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_LINKS_PREFERENCE_TEXT.
+ */
+export const ROJO_LINKS_PREFERENCE = Object.freeze(['sshTunnel', 'tailscale', 'lan']);
+
+/**
+ * What agents are told when no allowed link can reach the machine; {placeholders} are filled in at runtime.
+ */
+export const ROJO_LINKS_PREFERENCE_TEXT = "Rojo project '{project}' is hosted on '{host}', and none of the links allowed for it can reach '{machine}' now ({why}). Use a Studio on '{host}', or ask the user to allow another link (Settings, Rojo).";
+
+/**
+ * The SSH tunnel's ssh arguments, before the machine's own.
+ *
+ * Why: A reverse forward of one port, alone in its own ssh process (no remote command, -N), apart from the MCP connection, so a failed forward retries without touching MCP; -v prints the line that says the forward is up, and ExitOnForwardFailure ends a forward that could not bind. The remote side may listen on another port than this PC (the plugin's fixed manager port).
+ * v2: none (same shape as transfer.TRANSFER_FORWARD_SSH_ARGS)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_TUNNEL_SSH_ARGS = '-v -N -o ExitOnForwardFailure=yes -R 127.0.0.1:{remotePort}:127.0.0.1:{port}';
+
+/**
+ * First wait before retrying a dropped or failed SSH tunnel (ms).
+ *
+ * Why: A tunnel that fails (the remote port still held by an ssh that has not quite exited, say) is retried on its own, doubling the gap each time; the same timing as the transfer relay's forward.
+ * v2: none (as transfer.TRANSFER_FORWARD_RETRY_MIN_MS)
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_TUNNEL_RETRY_MIN_MS = 2000;
+
+/**
+ * Longest wait between SSH tunnel retries (ms).
+ *
+ * Why: A machine that stays unreachable is tried once a minute, not hammered.
+ * v2: none (as transfer.TRANSFER_FORWARD_RETRY_MAX_MS)
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_TUNNEL_RETRY_MAX_MS = 60_000;
+
+/**
+ * An SSH tunnel up this long resets its retry gap (ms).
+ *
+ * Why: After a long healthy run, a drop is retried quickly again instead of at the last long gap.
+ * v2: none (as transfer.TRANSFER_FORWARD_STEADY_MS)
+ * Applies to: rojo_connect
+ */
+export const ROJO_TUNNEL_STEADY_MS = 60_000;
+
+/**
+ * How long rojo_connect waits for a new SSH tunnel to come up (ms).
+ *
+ * Why: The plugin on the other machine asks for the project list the moment it is told to connect, so the tunnel must be up first; ssh normally reports it within a few seconds.
+ * v2: none
+ * Applies to: rojo_connect
+ */
+export const ROJO_TUNNEL_UP_WAIT_MS = 15_000;
+
+/**
+ * Leases file, in the data folder.
+ *
+ * Why: Which window holds which project survives a gateway restart or update, like the servers themselves (ROJO_ADOPT_ACROSS_RESTARTS); one versioned JSON file, written whole and renamed into place.
+ * v2: none (v2 had no leases)
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_LEASES_FILE = 'rojo-leases.json';
+
+/**
+ * Leases file format version.
+ *
+ * Why: A file from a newer gateway is not guessed at: the gateway starts with no leases and says so.
+ * v2: none
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_LEASES_SCHEMA_VERSION = 1;
+
+/**
+ * Keep Rojo leases across gateway restarts.
+ *
+ * Why: A restart or update must not forget which window syncs which project, or a second window could take a project the first is still syncing. A kept lease whose window is not listed gets the full ROJO_CONNECT_RELEASE_AFTER_GONE_MS from the restart, not from when it was saved.
+ * v2: none (v2 had no leases)
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_LEASES_KEEP_ACROSS_RESTARTS = true;
 
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
@@ -313,8 +421,8 @@ export const ROJO_PORTS_FIRST = 34900;
 /**
  * Rojo servers listen on.
  *
- * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project.
- * Same for everyone: a Rojo server hands out your source tree, so it only ever listens on loopback.
+ * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project. The one exception: while a project syncs to another machine over a Tailscale or LAN link (rojo.links.allowed, both off by default), its server listens on that network's address instead, and goes back to loopback when that sync ends.
+ * Same for everyone: a Rojo server hands out your source tree, so it listens on loopback unless the user turned on a Tailscale or LAN link.
  * v2: lib/rojo-projects.js:270
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_projects, rojo_project, rojo_connect
@@ -541,21 +649,6 @@ export const ROJO_CONNECT_KEEP_USER_STUDIO = true;
  * What agents are told when ROJO_CONNECT_KEEP_USER_STUDIO acts; {placeholders} are filled in at runtime.
  */
 export const ROJO_CONNECT_KEEP_USER_STUDIO_TEXT = "Rojo project '{project}' is syncing to the user's own Studio {holder} on '{holderMachine}' (since {since}). Agents never take a project from the user's Studio, even with takeover: true. Ask the user to move it (the project picker on the Devices page), or sync another project.";
-
-/**
- * Rojo across machines is built.
- *
- * Why: Serving a project to a Studio on another machine (SSH tunnel, Tailscale, LAN; docs/REBUILD-PLAN.md §5.5), or hosting projects on a machine other than this PC, is not built in v3 yet; with a link allowed in rojo.links.allowed the gateway says so instead of failing in Studio.
- * v2: new in v3 (v2 served on the hub only)
- * Applies to: rojo_project, rojo_connect, Projects, Map
- * Agents are told: ROJO_LINKS_CROSS_MACHINE_BUILT_TEXT.
- */
-export const ROJO_LINKS_CROSS_MACHINE_BUILT = false;
-
-/**
- * What agents are told when ROJO_LINKS_CROSS_MACHINE_BUILT acts; {placeholders} are filled in at runtime.
- */
-export const ROJO_LINKS_CROSS_MACHINE_BUILT_TEXT = "Rojo project '{project}' is hosted on '{host}', and reaching a Studio on '{machine}' needs a link between machines ({links}), which this gateway version cannot make yet. Use a Studio on '{host}'.";
 
 /**
  * Extra time the rojo_connect Studio call gets beyond timeout_seconds (s).

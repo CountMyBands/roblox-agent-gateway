@@ -140,7 +140,7 @@ test('the Devices map has each project with its host, port, state and holder (or
   assert.equal(leases.holderOf(w.id).studioId, 'win:copy', 'the shared leases (studios feature, api.js) see the same holder');
 });
 
-test('Studios on machines that may not sync are refused by rule; across machines only once links are built', async () => {
+test('Studios on machines that may not sync are refused by rule; across machines only over an allowed link', async () => {
   const w = await harbor();
   const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
   assert.equal(r.isError, true);
@@ -150,10 +150,11 @@ test('Studios on machines that may not sync are refused by rule; across machines
   assert.equal(w.studios.scripts.length, 0);
   assert.match((await w.call('rojo_connect', { target_studio_id: 'nonsense', project: 'Hollow Game' })).text, /target_studio_id/);
 
+  // With a link allowed the sync goes through (test/rojo-links.test.mjs has the rest).
   const linked = await harbor({ values: { global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.maySync': 'yes' } } } });
   const x = await linked.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
-  assert.equal(x.isError, true);
-  assert.match(x.text, /is hosted on 'win', and reaching a Studio on 'agent' needs a link between machines \(sshTunnel\), which this gateway version cannot make yet\. .*\(fixed in code: rojo\.ROJO_LINKS_CROSS_MACHINE_BUILT\)$/);
+  assert.equal(x.isError, false, x.text);
+  assert.equal(linked.feature.leases.holderOf(linked.id).link, 'sshTunnel');
   const noLink = await harbor({ values: { machines: { agent: { 'rojo.maySync': 'yes' } } } });
   assert.match((await noLink.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).text, /rule: Ways a project may reach another machine/);
 });

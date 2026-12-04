@@ -38,6 +38,8 @@ import {
  * @property {string} folderPath
  * @property {number} port
  * @property {string|null} host       machine that serves it; null = the hub
+ * @property {string|null} address    what its server listens on when not loopback: a Tailscale or LAN address while
+ *                                    a sync over that link holds it (links.js); null = ROJO_SERVE_ADDRESS
  * @property {boolean} desiredRunning
  * @property {number|null} pid
  * @property {'stopped'|'starting'|'running'|'error'} state
@@ -49,6 +51,7 @@ import {
  * @property {boolean} [external]     answering, but not started by the gateway
  * @property {boolean} [timedOutNoted]
  * @property {string|null} [hostRefused]  the last host refusal's summary (decided once)
+ * @property {Promise<void>} [moving]       a restart on another serve address in progress (serveAt)
  * @property {string} logPath
  *
  * @typedef {ReturnType<typeof createProjects>} Projects
@@ -113,10 +116,10 @@ const cleanLine = (value) => String(value).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity,
  *   router: {hub: () => string|null, enabled: () => {id: string}[]},
  *   dataDir: string, processes: RojoProcesses, rojoCommand: string|(() => string), now?: () => number,
- *   sleep?: (ms: number) => Promise<void>, managerPort?: number,
- * }} o
+ *   sleep?: (ms: number) => Promise<void>, managerPort?: number, onTick?: () => void,
+ * }} o  onTick: called after every polling pass (the feature sweeps its leases there)
  */
-export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT }) {
+export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT, onTick = () => {} }) {
   const configPath = path.join(dataDir, ROJO_PROJECTS_FILE);
   const logsDir = path.join(dataDir, ...ROJO_LOGS_FOLDER);
   fs.mkdirSync(logsDir, { recursive: true });
@@ -174,6 +177,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       projects.set(id, {
         id, name: entry.name || projectName(projectPath), projectPath, folderPath: path.dirname(projectPath), port,
         host: typeof entry.host === 'string' ? entry.host : null,
+        address: typeof entry.address === 'string' && entry.address ? entry.address : null,
         desiredRunning: entry.desiredRunning === true, pid: Number(entry.pid) || null,
         state: 'stopped', detail: null, server: null, startedAt: entry.startedAt || null, failures: 0, retryAt: 0,
         logPath: path.join(logsDir, `${id}.log`),
@@ -188,6 +192,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       projects: [...projects.values()].map((p) => ({
         id: p.id, name: p.name, projectPath: p.projectPath, port: p.port, desiredRunning: p.desiredRunning,
         ...(p.host ? { host: p.host } : {}),
+        ...(p.address ? { address: p.address } : {}),
         ...(p.pid ? { pid: p.pid, startedAt: p.startedAt } : {}),
       })),
     };
@@ -252,7 +257,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       project.detail = `The project file is gone: ${project.projectPath}`;
       return;
     }
-    const args = ['serve', project.projectPath, '--address', ROJO_SERVE_ADDRESS, '--port', String(project.port)];
+    const args = ['serve', project.projectPath, '--address', project.address ?? ROJO_SERVE_ADDRESS, '--port', String(project.port)];
     const program = command();
     note(project, 'gateway', `Starting: ${program} ${args.join(' ')}`);
     const child = processes.spawn({ command: program, args, cwd: project.folderPath, logPath: project.logPath });
@@ -271,7 +276,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** One project: what answers, restart if it should run and died, forget dead pids. @param {Project} project */
   async function refreshOne(project) {
-    const server = await processes.probe(project.port);
+    const server = await processes.probe(project.port, project.address ?? ROJO_SERVE_ADDRESS);
     const alive = processes.alive(project.pid);
     if (server) {
       if (project.state !== 'running') note(project, 'gateway', `Serving ${server.projectName || project.name} on port ${project.port} (Rojo ${server.serverVersion || '?'})`);
@@ -344,6 +349,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       try { await refresh(); } catch (e) { activity.event({ type: 'rojo', message: `refresh failed: ${e instanceof Error ? e.message : e}` }); }
+      try { onTick(); } catch (e) { activity.event({ type: 'rojo', message: `lease sweep failed: ${e instanceof Error ? e.message : e}` }); }
       schedule();
     }, delay ?? (settled() ? ROJO_IDLE_POLL_MS : ROJO_POLL_MS));
     timer.unref?.();
@@ -359,7 +365,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       label: `${path.basename(p.folderPath)}/${p.name}`,
       folderPath: p.folderPath,
       projectPath: p.projectPath,
-      host: 'localhost', // what the plugin connects to (the serve address is loopback)
+      host: p.address ?? 'localhost', // what the plugin connects to: loopback, or the Tailscale/LAN address a sync over that link uses
       machine: hostOf(p),
       port: p.port,
       state: p.state,
@@ -430,7 +436,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     const id = stableId(projectPath);
     /** @type {Project} */
     const project = {
-      id, name: projectName(projectPath), projectPath, folderPath: path.dirname(projectPath), port: nextPort(), host: null,
+      id, name: projectName(projectPath), projectPath, folderPath: path.dirname(projectPath), port: nextPort(), host: null, address: null,
       desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, failures: 0, retryAt: 0,
       logPath: path.join(logsDir, `${id}.log`),
     };
@@ -493,6 +499,34 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (refusal) return activity.decide(refusal);
     await stop(project, { keepDesired: true });
     return setRunning(project, true);
+  }
+
+  /**
+   * Serves the project on `address` (a Tailscale or LAN address) or, with
+   * null, on loopback (ROJO_SERVE_ADDRESS). A running server is restarted on
+   * the new address; one that is not running starts there next time.
+   * @param {Project} project @param {string|null} address @returns {Promise<boolean>} whether it changed
+   */
+  async function serveAt(project, address) {
+    if ((project.address ?? null) === (address ?? null)) {
+      await project.moving; // a caller asking for the same address waits for the restart already under way
+      return false;
+    }
+    const from = project.address ?? ROJO_SERVE_ADDRESS;
+    project.address = address ?? null;
+    note(project, 'gateway', `Serving on ${project.address ?? ROJO_SERVE_ADDRESS} instead of ${from}`);
+    save();
+    if (!project.pid) return true;
+    const moving = (async () => {
+      await stop(project, { keepDesired: true });
+      if (project.desiredRunning) {
+        launch(project);
+        if (started) schedule(ROJO_POLL_MS);
+      }
+    })();
+    project.moving = moving;
+    try { await moving; } finally { if (project.moving === moving) delete project.moving; }
+    return true;
   }
 
   /** @param {Project} project */
@@ -573,7 +607,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   return {
-    load, start, shutdown, refresh, list, find, add, setRunning, stop, restart, remove, waitRunning, publicProject, logLines, clearLog, errorLog, summary,
+    load, start, shutdown, refresh, list, find, add, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
     hostOf, hostRefusal, configPath,
     /** Every project's id (the leases list idle projects too). */
     ids: () => [...projects.keys()],

@@ -88,11 +88,11 @@ test('a busy plugin port is retried, as a Decision, and closing stops the retry'
 
 test('the plugin installs from the bundled file into Studio\'s plugins folder', async () => {
   const w = await createRojoWorld();
-  assert.match(w.feature.api.installPlugin().error, /no bundled Rojo Multiplex plugin/);
+  assert.match((await w.feature.api.installPlugin()).error, /no bundled Rojo Multiplex plugin/);
   const plugin = path.join(w.dataDir, 'RojoMultiplex.rbxm');
   fs.writeFileSync(plugin, 'PLUGIN');
   const w2 = await createRojoWorld({ dataDir: w.dataDir, deps: { pluginFile: plugin } });
-  const out = w2.feature.api.installPlugin();
+  const out = await w2.feature.api.installPlugin();
   assert.equal(out.installed, path.join(w.dataDir, 'plugins', ROJO_PLUGIN_FILE_NAME));
   assert.equal(fs.readFileSync(out.installed, 'utf8'), 'PLUGIN');
   assert.equal(pluginsFolder({ LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }), ['C:', 'Users', 'x', 'AppData', 'Local', 'Roblox', 'Plugins'].join(path.sep));

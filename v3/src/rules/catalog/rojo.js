@@ -29,11 +29,11 @@ export default [
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
 
-  // ---------------------------------------------------------------- cross-machine sync (planned, §5.5)
+  // ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)
   defineRule({
     id: 'rojo.links.allowed', title: 'Ways a project may reach another machine', group,
     type: t.list(), default: ['thisPC'], safetyRail: true, level: 'essential',
-    why: "Choose from thisPC, sshTunnel, tailscale and lan; anything beyond this PC exposes your source tree further, so only thisPC is on today.",
+    why: "Choose from thisPC, sshTunnel, tailscale and lan. sshTunnel forwards the project's port over the machine's own SSH link, so the server stays on loopback; tailscale serves it on this PC's tailnet address, readable by every device on your tailnet; lan serves it on this PC's network address - warning: everyone on your local network can then read your source tree. Only thisPC is on until you turn another on; the first allowed one that reaches the machine is used, in that order.",
     agentText: "Rojo project '{project}' is hosted on '{host}', and a Studio on '{machine}' can reach it only through a link that is turned on (allowed: {links}). Use a Studio on '{host}'.",
     appliesTo: ['rojo_connect', 'Projects', 'Map'], v2: 'new in v3',
   }),

@@ -58,7 +58,7 @@ const clean = (body) => {
  * @property {(id: string) => Promise<*>} remove
  * @property {(id: string) => *} logs
  * @property {(id: string) => *} clearLogs
- * @property {() => *} installPlugin
+ * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
  */
 
 /**
@@ -93,9 +93,13 @@ export function pluginRouter({ api, activity }) {
     const out = api.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
     res.status(statusOf(out, out.existing ? OK : CREATED)).json(clean(out));
   });
-  router.post('/plugin/install', (_req, res) => {
-    const out = api.installPlugin();
-    res.status(out.error ? FAILED : OK).json(clean(out));
+  router.post('/plugin/install', async (_req, res) => {
+    try {
+      const out = await api.installPlugin();
+      res.status(out.error ? FAILED : OK).json(clean(out));
+    } catch (e) {
+      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+    }
   });
   router.all('/projects/:id/:action?', async (req, res) => {
     const { id, action } = /** @type {{id: string, action?: string}} */ (req.params);

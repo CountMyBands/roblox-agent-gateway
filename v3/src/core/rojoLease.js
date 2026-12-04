@@ -11,6 +11,8 @@
 // release, onStudioGone, onStudioSeen) with the time, records the returned
 // Decisions (activity.decide), and throws a RuleRefusal for a refused one.
 // list() is what the Devices map draws: each project to its one holder.
+// save() and restore() carry the holders across a gateway restart; the
+// caller reads and writes the file (features/rojo/index.js).
 import { Decision } from '../rules/decision.js';
 import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE } from '../constants/rojo.js';
 
@@ -30,6 +32,18 @@ import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_C
  * @property {number} since     ms since the epoch
  * @property {string} by        who asked: an agent session id, or 'user'
  * @property {number|null} goneAt  when the window dropped out of the Studio list; null while it is listed
+ * @property {RojoLink} link    how the project reaches the window (core/rojoAccess.js chooseLink): 'thisPC' on the host itself
+ *
+ * @typedef {import('./rojoAccess.js').RojoLink} RojoLink
+ *
+ * @typedef {object} SavedLease  a lease as kept across a restart (no goneAt: the restart starts its own clock)
+ * @property {string} project
+ * @property {string} studioId
+ * @property {string} machine
+ * @property {string} [label]
+ * @property {number} since
+ * @property {string} by
+ * @property {RojoLink} link
  *
  * @typedef {'granted'|'already'|'shared'|'refused'|'takenOver'} Outcome
  *   granted: nobody held it; already: this window holds it; shared:
@@ -41,6 +55,9 @@ import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_C
  * @property {Lease|null} holder  the window syncing it , or null when idle
  * @property {Lease[]} also       other windows syncing it; always empty: a project syncs to one window (ROJO_CONNECT_EXCLUSIVE)
  */
+
+/** The links a lease may record (rojo.links.allowed's items). */
+const LINKS = new Set(['thisPC', 'sshTunnel', 'tailscale', 'lan']);
 
 /** 'Hollow Game (win:1a2b)', or the id alone. @param {{studioId: string, label?: string}} l */
 const windowName = (l) => (l.label ? `${l.label} (${l.studioId})` : l.studioId);
@@ -60,16 +77,17 @@ export class RojoLeases {
    * project drops its other projects when ROJO_CONNECT_ONE_PER_STUDIO is on.
    * @param {string} project
    * @param {StudioRef} studio
-   * @param {{takeover?: boolean, by?: string, now?: number}} [o]
+   * @param {{takeover?: boolean, by?: string, now?: number, link?: RojoLink}} [o]  link: how the project reaches this window (default thisPC)
    * @returns {Decision}
    */
-  acquire(project, studio, { takeover = false, by = 'agent', now = Date.now() } = {}) {
+  acquire(project, studio, { takeover = false, by = 'agent', now = Date.now(), link = 'thisPC' } = {}) {
     this.sweep(now);
     const leases = this.leases.get(project) ?? [];
     const here = { project, studio: windowName({ studioId: studio.id, label: studio.label }), studioId: studio.id, machine: studio.machine };
     const mine = leases.find((l) => l.studioId === studio.id);
     if (mine) {
       mine.goneAt = null;
+      mine.link = link;
       if (studio.label) mine.label = studio.label;
       return this.#decide({ constant: 'rojo.ROJO_CONNECT_EXCLUSIVE', action: 'approve', machine: studio.machine, studio: studio.id, summary: `Rojo project '${project}' already syncs to ${here.studio} on '${studio.machine}'`, detail: { ...here, outcome: 'already' } }, true);
     }
@@ -77,7 +95,7 @@ export class RojoLeases {
     // One window per project, always (ROJO_CONNECT_EXCLUSIVE).
     const holder = leases[0];
     if (!holder) {
-      const released = this.#grant(project, studio, by, now);
+      const released = this.#grant(project, studio, by, now, link);
       return this.#decide({ constant: 'rojo.ROJO_CONNECT_EXCLUSIVE', action: 'approve', machine: studio.machine, studio: studio.id, summary: `Rojo project '${project}' now syncs to ${here.studio} on '${studio.machine}'`, detail: { ...here, outcome: 'granted', released, sharedWith: [] } }, true);
     }
 
@@ -85,7 +103,7 @@ export class RojoLeases {
     // Taken over only when the request asks (ROJO_CONNECT_TAKEOVER: 'onRequest').
     if (takeover) {
       leases.splice(0, leases.length); // exclusive: the holder is the only lease
-      const released = this.#grant(project, studio, by, now);
+      const released = this.#grant(project, studio, by, now, link);
       return this.#decide({
         constant: 'rojo.ROJO_CONNECT_TAKEOVER', action: 'other', machine: studio.machine, studio: studio.id,
         summary: `Rojo project '${project}' moved from ${held.holder} on '${holder.machine}' to ${here.studio} on '${studio.machine}' (takeover asked for)`,
@@ -173,15 +191,55 @@ export class RojoLeases {
     });
   }
 
-  /** @param {string} project @param {StudioRef} studio @param {string} by @param {number} now @returns {string[]} projects the window dropped */
-  #grant(project, studio, by, now) {
+  /**
+   * Every lease, as kept across a restart (goneAt left out: see restore).
+   * @returns {SavedLease[]}
+   */
+  save() {
+    return [...this.leases.values()].flat().map((l) => ({
+      project: l.project, studioId: l.studioId, machine: l.machine, ...(l.label ? { label: l.label } : {}), since: l.since, by: l.by, link: l.link,
+    }));
+  }
+
+  /**
+   * Puts back leases kept from before a restart. A lease whose window is not
+   * listed now starts its ROJO_CONNECT_RELEASE_AFTER_GONE_MS clock at `now`
+   * (the restart), never at when it was saved; a listed one is held as usual.
+   * Entries that are not leases, or that would break one window per project,
+   * are skipped. Leases already held win over kept ones.
+   * @param {*} saved @param {{now: number, isListed: (studioId: string) => boolean}} o
+   * @returns {{restored: SavedLease[], skipped: number}}
+   */
+  restore(saved, { now, isListed }) {
+    /** @type {SavedLease[]} */
+    const restored = [];
+    let skipped = 0;
+    for (const e of Array.isArray(saved) ? saved : []) {
+      const ok = e && typeof e.project === 'string' && e.project && typeof e.studioId === 'string' && e.studioId.includes(':')
+        && typeof e.machine === 'string' && Number.isFinite(e.since);
+      if (!ok || this.leases.get(e.project)?.length) { skipped += 1; continue; }
+      if (ROJO_CONNECT_ONE_PER_STUDIO && this.#leasesOf(e.studioId).length) { skipped += 1; continue; }
+      /** @type {Lease} */
+      const lease = {
+        project: e.project, studioId: e.studioId, machine: e.machine, ...(typeof e.label === 'string' && e.label ? { label: e.label } : {}),
+        since: e.since, by: typeof e.by === 'string' ? e.by : 'agent', link: LINKS.has(e.link) ? e.link : 'thisPC',
+        goneAt: isListed(e.studioId) ? null : now,
+      };
+      this.leases.set(e.project, [lease]);
+      restored.push({ project: lease.project, studioId: lease.studioId, machine: lease.machine, ...(lease.label ? { label: lease.label } : {}), since: lease.since, by: lease.by, link: lease.link });
+    }
+    return { restored, skipped };
+  }
+
+  /** @param {string} project @param {StudioRef} studio @param {string} by @param {number} now @param {RojoLink} link @returns {string[]} projects the window dropped */
+  #grant(project, studio, by, now, link) {
     /** @type {string[]} */
     const released = [];
     if (ROJO_CONNECT_ONE_PER_STUDIO) {
       for (const l of this.#leasesOf(studio.id)) if (l.project !== project && this.release(l.project, studio.id)) released.push(l.project);
     }
     const leases = this.leases.get(project) ?? [];
-    leases.push({ project, studioId: studio.id, machine: studio.machine, ...(studio.label ? { label: studio.label } : {}), since: now, by, goneAt: null });
+    leases.push({ project, studioId: studio.id, machine: studio.machine, ...(studio.label ? { label: studio.label } : {}), since: now, by, goneAt: null, link });
     this.leases.set(project, leases);
     return released;
   }
