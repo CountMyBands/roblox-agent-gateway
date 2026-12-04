@@ -22,8 +22,6 @@ window.Assets = (() => {
   let loaded = false;
   let sub = "requests";
   let sortBy = "newest";
-  let historyFilter = "all"; // all | uploaded | declined | failed
-  let historyQuery = "";
   let visible = false;
   let detailId = null;
   let lastSignature = "";
@@ -71,21 +69,11 @@ window.Assets = (() => {
 
   // The asset's own name is the title: the names in a batch, or the legacy
   // "Create thing: Name" title with its prefix dropped.
-  const batchNames = (request) => (Array.isArray(request.batch) ? request.batch : []).map((row) => row?.name).filter(Boolean);
   const displayTitle = (request) => {
-    const names = batchNames(request);
+    const names = (Array.isArray(request.batch) ? request.batch : []).map((row) => row?.name).filter(Boolean);
     if (names.length) return names.join(", ");
     const title = String(request.title || "");
     return title.includes(": ") ? title.slice(title.indexOf(": ") + 2) : title;
-  };
-  const rowTitleHtml = (request) => {
-    const names = batchNames(request);
-    if (names.length > 2) {
-      const shown = names.slice(0, 2).join(", ");
-      const rest = names.length - 2;
-      return `<span class="t-name">${esc(shown)}</span><span class="tag dim">+${rest} more</span>`;
-    }
-    return `<span class="t-name">${esc(titleOf(request))}</span>`;
   };
   const gameName = (request) => {
     const name = request.project?.game?.name;
@@ -95,14 +83,8 @@ window.Assets = (() => {
   // requests, or the legacy per-request type as it was.
   const TYPE_WORDS = { Images: "Image", Audios: "Audio", Videos: "Video", Models: "Model", Meshes: "Mesh", Animations: "Animation", Gamepasses: "Gamepass", Products: "Developer Product", Badges: "Badge", "Badge edits": "Badge Edit", "Product edits": "Developer Product Edit", "Gamepass edits": "Gamepass Edit", "Developer product": "Developer Product" };
   const typeWord = (request) => TYPE_WORDS[request.type] || request.type || "";
-  const typeWithCount = (request) => {
-    const word = typeWord(request);
-    const n = Array.isArray(request.batch) ? request.batch.filter(Boolean).length : 0;
-    if (n > 1) return `${n} ${request.type || `${word}s`}`;
-    return word;
-  };
-  // "9 Images · Game", like the facts line under a Studio row.
-  const metaHtml = (request) => [typeWithCount(request), gameName(request) || "Unknown game"].filter(Boolean).map(esc).join('<span class="sep">·</span>');
+  // "Image · Game", like the facts line under a Studio row.
+  const metaHtml = (request) => [typeWord(request), gameName(request) || "Unknown game"].filter(Boolean).map(esc).join('<span class="sep">·</span>');
   const fieldValue = (request, label) => (request.fields || []).find((field) => field.label === label)?.value;
   const findRequest = (id) => state.pending.find((item) => item.id === id) || state.history.find((item) => item.id === id);
 
@@ -314,23 +296,11 @@ window.Assets = (() => {
       acts = `<div class="acts">${approve}<button class="link danger" data-action="deny" data-id="${id}">Decline</button></div>`;
     }
     const stamp = when(request.createdAt);
-    const byModel = isPending && request.model ? `<span class="sep">·</span>${esc(request.model)}` : "";
-    let noteHtml = "";
-    if (isPending) {
-      const cred = credentialProblem(request);
-      if (request.blocked) noteHtml = `<div class="req-note bad">${esc(request.blockedReason || "Blocked before upload")}</div>`;
-      else if (cred) noteHtml = `<div class="req-note warn">Can't upload yet: ${esc(cred)}</div>`;
-      else if (request.review?.state === "done" && request.review.summary) {
-        const cls = request.review.verdict === "violation" ? " bad" : request.review.verdict === "caution" ? " warn" : "";
-        noteHtml = `<div class="req-note${cls}">${esc(request.review.summary)}</div>`;
-      }
-    }
     return `<div class="req${isPending ? " has-acts" : ""}" data-open="${id}" tabindex="0">
       ${thumbHtml(request)}
       <div class="txt">
-        <div class="t" title="${esc(titleOf(request))}">${rowTitleHtml(request)}</div>
-        <div class="s">${metaHtml(request)}${stamp ? `<span class="sep">·</span>${stamp}` : ""}${byModel}</div>
-        ${noteHtml}
+        <div class="t" title="${esc(titleOf(request))}">${esc(titleOf(request))}</div>
+        <div class="s">${metaHtml(request)}${stamp ? `<span class="sep">·</span>${stamp}` : ""}</div>
       </div>
       <div class="st">${statusTag(request, true)}</div>
       ${acts}
@@ -389,8 +359,7 @@ window.Assets = (() => {
     } else {
       add("Account", esc(request.result?.account || request.account || ""));
     }
-    const rawCreator = fieldValue(request, "Creator") || (project.creatorType ? `${project.creatorType} ${project.creatorId ?? ""}`.trim() : "");
-    const creator = String(rawCreator).replace(/\s*·\s*from the place$/i, "");
+    const creator = fieldValue(request, "Creator") || (project.creatorType ? `${project.creatorType} ${project.creatorId ?? ""}`.trim() : "");
     add("Creator", esc(creator));
     const game = project.game?.name && !/^\[.*\]$/.test(project.game.name) ? project.game.name : "";
     const place = fieldValue(request, "Place") || (project.name ? `${project.name}${project.placeId ? ` (${project.placeId})` : ""}` : "");
@@ -445,10 +414,9 @@ window.Assets = (() => {
     if (!entry) return "<td></td>";
     if (entry.ok) {
       const ref = entry.reference || (entry.id != null ? String(entry.id) : "");
-      const refHtml = ref ? `<div class="ref-line"><span class="ref-id">${esc(ref)}</span><button class="ref-copy" type="button" data-copy-ref="${esc(ref)}">Copy</button></div>` : "";
       const icon = entry.icon && typeof entry.icon === "object" && entry.icon.ok === false ? `<span class="sub bad">Icon failed: ${esc(entry.icon.error || "")}</span>` : "";
       const inserted = entry.inserted && entry.inserted.ok === false ? `<span class="sub bad">Not inserted: ${esc(entry.inserted.error || "")}</span>` : "";
-      return `<td class="res">${tag("good", edits ? "Updated" : "Uploaded")}${refHtml}${icon}${inserted}</td>`;
+      return `<td class="res">${tag("good", edits ? "Updated" : "Uploaded")}${ref ? `<span class="sub mono">${esc(ref)}</span>` : ""}${icon}${inserted}</td>`;
     }
     const text = String(entry.error || "");
     if (text.startsWith(SCREENED_OUT)) return `<td class="res">${tag("warn", "Left out")}<span class="sub">${esc(text.slice(SCREENED_OUT.length))}</span></td>`;
@@ -510,10 +478,8 @@ window.Assets = (() => {
   function footHtml(request) {
     const id = esc(request.id);
     const held = approveBlock(request);
-    const who = state.activeAccount?.label;
-    const approveText = !held && who ? `Approve & upload as ${esc(who)}` : "Approve";
     return `<div class="d-foot">
-      <button class="white" ${held ? `disabled title="${esc(held)}"` : `data-action="approve" data-id="${id}"`}>${approveText}</button>
+      <button class="white" ${held ? `disabled title="${esc(held)}"` : `data-action="approve" data-id="${id}"`}>Approve</button>
       <button class="danger" data-action="deny" data-id="${id}">Decline</button>
     </div>`;
   }
@@ -574,51 +540,8 @@ window.Assets = (() => {
     </div>`).join("");
   }
 
-  function historyBucket(request) {
-    if (request.state === "completed") {
-      const items = resultItems(request);
-      if (items.length && !okItems(request).length) return "failed";
-      return "uploaded";
-    }
-    if (request.state === "denied" || request.state === "cancelled" || request.state === "expired") return "declined";
-    if (request.state === "failed") return "failed";
-    return "other";
-  }
-
-  function filteredHistory() {
-    const q = historyQuery.trim().toLowerCase();
-    return state.history.filter((request) => {
-      if (historyFilter !== "all" && historyBucket(request) !== historyFilter) return false;
-      if (!q) return true;
-      const hay = [titleOf(request), typeWord(request), gameName(request), request.model, request.error, request.denyReason].filter(Boolean).join(" ").toLowerCase();
-      return hay.includes(q);
-    });
-  }
-
   function renderList(content, list, isPending) {
-    const filtered = !isPending && (historyFilter !== "all" || historyQuery.trim());
-    if (!list.length) {
-      const checkSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
-      const upSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>';
-      if (isPending) {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${checkSvg}</div><div class="es-title">All caught up</div><div class="es-desc">No asset uploads waiting. Requests from AI agents will appear here for your approval.</div></div>`;
-      } else if (filtered) {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No matching uploads</div><div class="es-desc">Try a different search term or clear your status filter.</div><button class="small" type="button" data-clear-history-filter>Clear filters</button></div>`;
-        const clearBtn = content.querySelector("[data-clear-history-filter]");
-        if (clearBtn) clearBtn.onclick = () => {
-          historyFilter = "all";
-          historyQuery = "";
-          const search = $("assets-search");
-          if (search) search.value = "";
-          lastSignature = "";
-          render();
-        };
-      } else {
-        content.innerHTML = `<div class="empty-state"><div class="es-ic">${upSvg}</div><div class="es-title">No upload history yet</div><div class="es-desc">Approved, declined, and failed upload requests will be logged here.</div></div>`;
-      }
-      return;
-    }
-    content.innerHTML = listHtml(list, isPending);
+    content.innerHTML = list.length ? listHtml(list, isPending) : `<div class="empty">${isPending ? "No requests" : "No decisions yet"}</div>`;
     bindRequests(content);
   }
 
@@ -641,19 +564,6 @@ window.Assets = (() => {
       button.onclick = (event) => { event.stopPropagation(); act(Number(button.dataset.id), button.dataset.action); };
     });
     root.querySelectorAll("[data-close-detail]").forEach((button) => { button.onclick = closeDetail; });
-    root.querySelectorAll("[data-copy-ref]").forEach((button) => {
-      button.onclick = async (event) => {
-        event.stopPropagation();
-        const ref = button.dataset.copyRef;
-        try {
-          await navigator.clipboard.writeText(ref);
-          const prev = button.textContent;
-          button.textContent = "Copied";
-          setTimeout(() => { button.textContent = prev; }, 1400);
-          toast(`Copied ${ref}`);
-        } catch { toast("Copy failed", true); }
-      };
-    });
   }
 
   function openDetail(id) { detailId = id; renderDetail(); }
@@ -745,24 +655,18 @@ window.Assets = (() => {
         <input type="text" class="acct-in" data-acc="label" data-id="${id}" value="${esc(account.label)}" spellcheck="false">
       </div>
       <div class="srow">
-        <div class="txt">
-          <div class="t">Roblox user ID</div>
-          <div class="s">Auto-filled from cookie; required for user-owned places</div>
-        </div>
+        <div class="txt"><div class="t" title="Who these credentials belong to. Filled in from a valid cookie. A user-owned place can only be uploaded to by this same user; group places work for any account with rights in the group.">Roblox user ID</div></div>
         <input type="text" class="acct-in" data-acc="userId" data-id="${id}" value="${esc(account.userId || "")}" placeholder="User ID" spellcheck="false">
       </div>
       <div class="srow wrap">
-        <div class="txt">
-          <div class="t">Open Cloud keys</div>
-          <div class="s">One key can cover all uploads, or scope keys to specific asset types</div>
-        </div>
+        <div class="txt"><div class="t" title="One key can cover everything, or give each kind of asset its own">Open Cloud keys</div></div>
         <button class="link" type="button" data-key-add="${id}">Add key</button>
         <div class="keys">${(account.keys || []).map((entry) => keyRowHtml(account.id, entry)).join("") || '<div class="hint">No keys</div>'}</div>
       </div>
       <div class="srow">
         <div class="txt">
-          <div class="t">.ROBLOSECURITY cookie</div>
-          <div class="s${account.cookieValid === false ? " err" : ""}">${esc(checked || "Only needed for badge icons · grants full account access")}</div>
+          <div class="t" title="Only badge icons need it. Paste without quotes; it grants full account access.">.ROBLOSECURITY cookie</div>
+          ${checked ? `<div class="s${account.cookieValid === false ? " err" : ""}">${esc(checked)}</div>` : ""}
         </div>
         <div class="secret acct-in">
           <input type="password" data-acc="cookie" data-id="${id}" autocomplete="off" spellcheck="false" placeholder="${account.hasCookie ? `Saved · ${account.cookieLength} characters` : "Not set"}"${account.hasCookie ? ' title="Type to replace the saved cookie"' : ""}>
@@ -788,7 +692,7 @@ window.Assets = (() => {
       account.hasCookie ? (account.cookieValid === false ? tag("bad", "Cookie", "The cookie no longer works") : tag("dim", "Cookie")) : "",
     ].join("");
     return `<div class="panel-box acct${account.isActive ? " is-active" : ""}${open ? " open" : ""}">
-      <div class="g-head" data-toggle="${esc(key)}" role="button" tabindex="0" aria-expanded="${open}">
+      <div class="g-head" data-toggle="${esc(key)}">
         <img class="avatar" src="${esc(account.avatar || BLANK_AVATAR)}" alt="">
         <span class="t">${esc(account.label)}</span>
         <span class="l">${esc(who)}</span>
@@ -808,10 +712,9 @@ window.Assets = (() => {
     accountsSig = accountsSignature();
     formDirty = false;
     if (!loaded) { host.innerHTML = '<div class="empty">Loading…</div>'; return; }
-    const standalone = host.closest("#settings-page") == null;
     host.innerHTML = `<div class="acct-list">
-      ${standalone ? '<div class="acct-top"><button class="white" type="button" data-acc-add>Add account</button></div>' : ""}
-      ${state.accounts.length ? state.accounts.map(accountCard).join("") : '<div class="empty">No accounts configured. Click Add account to set up a Roblox uploader.</div>'}
+      <div class="acct-top"><button class="white" type="button" data-acc-add>Add account</button></div>
+      ${state.accounts.length ? state.accounts.map(accountCard).join("") : '<div class="empty">No accounts</div>'}
     </div>`;
     bindAccounts(host);
   }
@@ -847,9 +750,6 @@ window.Assets = (() => {
       head.onclick = (event) => {
         if (event.target.closest("button, input, textarea, select, a")) return;
         toggle(head.dataset.toggle);
-      };
-      head.onkeydown = (event) => {
-        if (event.target === head && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); toggle(head.dataset.toggle); }
       };
     });
     on("[data-toggle-btn]", (button) => toggle(button.dataset.toggleBtn));
@@ -1001,8 +901,8 @@ window.Assets = (() => {
     const config = state.config || {};
     const review = config.review || {};
     const auto = config.autoDecide || {};
-    const row = (key, label, control, { sub = false, desc = "", title = "" } = {}) => `<div class="srow${sub ? " sub" : ""}" data-row="${key}">
-        <div class="txt"><div class="t"${title ? ` title="${esc(title)}"` : ""}>${label}</div>${desc ? `<div class="s">${esc(desc)}</div>` : ""}</div>${control}
+    const row = (key, label, control, { sub = false, title = "" } = {}) => `<div class="srow${sub ? " sub" : ""}" data-row="${key}">
+        <div class="txt"><div class="t"${title ? ` title="${esc(title)}"` : ""}>${label}</div></div>${control}
       </div>`;
     const toggle = (key, on) => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? "checked" : ""}><span class="track"></span></label>`;
     const number = (key, value, unit, min, max) => `<div class="ctl"><input type="number" data-set="${key}" min="${min}" max="${max}" value="${esc(value)}"><span class="unit">${unit}</span></div>`;
@@ -1014,68 +914,48 @@ window.Assets = (() => {
       ${config.forcedLock ? banner("danger", "Locked by the --lock-uploads launch flag") : ""}
       ${review.enabled && config.reviewerFound === false ? banner("warn", `Screening is on, but ${esc(review.command)} is not on PATH`) : ""}
       ${group("Uploads", [
-        row("locked", "Lock all uploads", toggle("locked", config.uploadsLocked), { desc: "Queue and screen requests, but block sending anything to Roblox" }),
-        row("bleed", "Fix transparent PNG fringes", toggle("bleed", config.bleedImages !== false), { desc: "Bleed alpha edges so transparent icons don't show dark halos when scaled" }),
+        row("locked", "Lock uploads", toggle("locked", config.uploadsLocked), { title: "Requests still arrive and are screened, but approving one sends nothing to Roblox" }),
+        row("bleed", "Bleed transparent edges", toggle("bleed", config.bleedImages !== false), { title: "Runs every PNG through chipng's alpha bleeding so edges do not turn dark when Roblox scales it" }),
       ])}
-      ${group("AI screening", [
-        row("review", "Screen images before upload", toggle("review", review.enabled), { desc: "Checks images against Roblox Community Standards using Codex" }),
-        row("review-model", "Model", text("review-model", review.model, "gpt-5.6-luna"), { sub: true, desc: review.fallbackModel ? `Falls back to ${review.fallbackModel} if out of usage` : "" }),
+      ${group("Screening", [
+        row("review", "Enabled", toggle("review", review.enabled), { title: "Codex judges every image against the Roblox Community Standards" }),
+        row("review-model", "Model", text("review-model", review.model, "gpt-5.6-luna"), { sub: true, title: review.fallbackModel ? `${review.fallbackModel} judges when this one is out of usage` : "" }),
         row("review-effort", "Reasoning effort", select("review-effort", review.effort, review.efforts || ["minimal", "low", "medium", "high", "xhigh", "max"]), { sub: true }),
         row("review-timeout", "Time limit", number("review-timeout", Math.round((review.timeoutMs || 240000) / 1000), "seconds", 30, 1800), { sub: true }),
-        row("auto-clear", "Auto-approve clear images", toggle("auto-clear", auto.approveClear), { sub: true, desc: "Upload automatically when screening finds no issues" }),
-        row("auto-violation", "Auto-decline flagged images", toggle("auto-violation", auto.denyViolations), { sub: true, desc: "Skip flagged items; other items in the batch continue" }),
+        row("auto-clear", "Auto-approve when clear", toggle("auto-clear", auto.approveClear), { sub: true }),
+        row("auto-violation", "Auto-deny violations", toggle("auto-violation", auto.denyViolations), { sub: true, title: "Leaves out each flagged image; the rest go on by their own verdict" }),
+        row("auto-no-images", "Auto-approve without images", toggle("auto-no-images", auto.approveWithoutImages !== false), { title: "Audio, video, models, and items with no icons" }),
+        row("auto-unreviewable", "Auto-approve with nothing to see or play", toggle("auto-unreviewable", auto.approveUnreviewable !== false), { title: "When the one above is off: audio and video still wait for you" }),
       ])}
-      ${group("Non-image uploads", [
-        row("auto-no-images", "Auto-approve non-image uploads", toggle("auto-no-images", auto.approveWithoutImages !== false), { desc: "Audio, video, models, meshes, and items without icons" }),
-        row("auto-unreviewable", "Still auto-approve models & meshes", toggle("auto-unreviewable", auto.approveUnreviewable !== false), { sub: true, desc: "Audio and video wait for your approval; non-media items upload immediately" }),
+      ${group("Waiting", [
+        row("wait", "Approval wait", number("wait", Math.round((config.approvalWaitMs || 110000) / 1000), "seconds", 10, 600), { title: "How long a tool call blocks before the agent polls instead" }),
+        row("ttl", "Request lifetime", number("ttl", config.requestTtlHours || 24, "hours", 1, 168)),
       ])}
-      ${group("Timeouts", [
-        row("wait", "Agent wait time", number("wait", Math.round((config.approvalWaitMs || 110000) / 1000), "seconds", 10, 600), { desc: "How long a tool call waits before switching to polling" }),
-        row("ttl", "Request expiration", number("ttl", config.requestTtlHours || 24, "hours", 1, 168), { desc: "Expire unanswered requests after this many hours" }),
+      ${group("Alerts", [
+        row("sound", "Notification sound", toggle("sound", config.notify?.sound !== false)),
+        row("front", "Bring window to front", toggle("front", config.notify?.bringToFront)),
       ])}
-      ${group("Notifications", [
-        row("sound", "Notification sound", toggle("sound", config.notify?.sound !== false), { desc: "Play a chime when an upload needs approval" }),
-        row("front", "Bring window to front", toggle("front", config.notify?.bringToFront), { desc: "Focus RAG automatically when an approval arrives" }),
-      ])}
-      <div class="as-foot" data-set-foot>
-        <span class="as-status" data-set-status>All changes saved</span>
-        <button class="link dim" type="button" data-set-discard hidden>Discard</button>
-        <button class="white" type="button" data-set-save disabled>Save changes</button>
-      </div>
+      <div class="as-foot"><button class="white" type="button" data-set-save>Save</button></div>
     </div>`;
 
     const field = (key) => host.querySelector(`[data-set="${key}"]`);
-    const foot = host.querySelector("[data-set-foot]");
-    const statusEl = host.querySelector("[data-set-status]");
-    const discardBtn = host.querySelector("[data-set-discard]");
-    const saveBtn = host.querySelector("[data-set-save]");
-    const syncDirty = () => {
-      foot.classList.toggle("dirty", settingsDirty);
-      statusEl.textContent = settingsDirty ? "You have unsaved changes" : "All changes saved";
-      discardBtn.hidden = !settingsDirty;
-      saveBtn.disabled = !settingsDirty;
-    };
-    const syncVisibility = () => {
+    const syncScreening = () => {
       const on = field("review").checked;
       for (const key of ["review-model", "review-effort", "review-timeout", "auto-clear", "auto-violation"]) {
-        const r = host.querySelector(`[data-row="${key}"]`);
-        if (r) r.hidden = !on;
+        // Only shown while screening is on, as in T3 Code.
+        const row = host.querySelector(`[data-row="${key}"]`);
+        if (row) row.hidden = !on;
       }
-      const unrevRow = host.querySelector('[data-row="auto-unreviewable"]');
-      if (unrevRow) unrevRow.hidden = field("auto-no-images").checked;
     };
-    field("review").addEventListener("change", syncVisibility);
-    field("auto-no-images").addEventListener("change", syncVisibility);
-    syncVisibility();
-    syncDirty();
+    field("review").addEventListener("change", syncScreening);
+    syncScreening();
     if (config.forcedLock) field("locked").disabled = true;
     host.querySelectorAll("[data-set]").forEach((input) => {
-      input.addEventListener("input", () => { settingsDirty = true; syncDirty(); });
-      input.addEventListener("change", () => { settingsDirty = true; syncDirty(); });
+      input.addEventListener("input", () => { settingsDirty = true; });
+      input.addEventListener("change", () => { settingsDirty = true; });
     });
-    discardBtn.onclick = () => drawSettings();
 
-    saveBtn.onclick = async () => {
+    host.querySelector("[data-set-save]").onclick = async () => {
       try {
         await api("/api/assets/config", "POST", {
           approvalWaitMs: Number(field("wait").value) * 1000,
@@ -1115,13 +995,8 @@ window.Assets = (() => {
     if (switcher) switcher.className = `account-switch${active ? "" : " none"}`;
     const lockbar = $("assets-lockbar");
     if (lockbar) {
-      const locked = Boolean(state.config?.uploadsLocked);
-      lockbar.hidden = !locked;
-      if (locked && !lockbar.dataset.built) {
-        lockbar.dataset.built = "1";
-        lockbar.innerHTML = `<span>Uploads are locked — requests are still queued and screened, but nothing will be sent to Roblox.</span><button class="small" type="button">Upload rules</button>`;
-        lockbar.querySelector("button").onclick = () => openSettings("uploads");
-      }
+      lockbar.hidden = !state.config?.uploadsLocked;
+      lockbar.textContent = "Uploads are locked";
     }
     const count = $("assets-count-requests");
     if (count) {
@@ -1167,25 +1042,11 @@ window.Assets = (() => {
     renderHeader();
     if (!visible) return;
     document.querySelectorAll("#assets-tabs .tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.sub === sub));
-    const activeList = sub === "history" ? filteredHistory() : state.pending;
     const sort = $("assets-sort");
-    if (sort) sort.hidden = !((sub === "requests" || sub === "history") && activeList.length > 0);
-    const bar = $("assets-history-bar");
-    if (bar) {
-      bar.hidden = !(sub === "history" && state.history.length > 0);
-      if (!bar.hidden) {
-        const counts = { all: state.history.length, uploaded: 0, declined: 0, failed: 0 };
-        for (const r of state.history) { const b = historyBucket(r); if (b in counts) counts[b]++; }
-        const labels = { all: `All (${counts.all})`, uploaded: `Uploaded (${counts.uploaded})`, declined: `Declined (${counts.declined})`, failed: `Failed (${counts.failed})` };
-        bar.querySelectorAll("button[data-afilter]").forEach((btn) => {
-          btn.classList.toggle("on", btn.dataset.afilter === historyFilter);
-          if (labels[btn.dataset.afilter]) btn.textContent = labels[btn.dataset.afilter];
-        });
-      }
-    }
+    if (sort) sort.hidden = !(sub === "requests" || sub === "history");
     const content = $("assets-content");
     if (content) {
-      if (sub === "history") renderList(content, activeList, false);
+      if (sub === "history") renderList(content, state.history, false);
       else if (sub === "accounts") { if (accountsHost !== content) renderAccounts(content); }
       else if (sub === "settings") { if (settingsHost !== content) renderSettings(content); }
       else renderList(content, state.pending, true);
@@ -1238,41 +1099,20 @@ window.Assets = (() => {
     });
     const sort = $("assets-sort");
     if (sort) sort.onchange = () => { sortBy = sort.value; lastSignature = ""; render(); };
-    const statusFilter = $("assets-status-filter");
-    if (statusFilter) {
-      statusFilter.onclick = (event) => {
-        const btn = event.target.closest("button[data-afilter]");
-        if (!btn) return;
-        historyFilter = btn.dataset.afilter;
-        lastSignature = "";
-        render();
-      };
-    }
-    const search = $("assets-search");
-    if (search) {
-      search.addEventListener("input", () => {
-        historyQuery = search.value;
-        lastSignature = "";
-        render();
-      });
-    }
     const switcher = $("account-switch");
     if (switcher) {
-      const toggleMenu = (event) => {
+      switcher.onclick = (event) => {
         event.stopPropagation();
         const menu = $("account-menu");
         if (!menu) return;
         if (menu.hidden) {
           renderMenu(menu);
+          // Opens under the switch, right edges aligned, wherever the page puts it.
           const box = switcher.getBoundingClientRect();
           menu.style.top = `${Math.round(box.bottom + 8)}px`;
           menu.style.right = `${Math.round(window.innerWidth - box.right)}px`;
           menu.hidden = false;
         } else menu.hidden = true;
-      };
-      switcher.onclick = toggleMenu;
-      switcher.onkeydown = (event) => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleMenu(event); }
       };
     }
     document.addEventListener("click", (event) => {
@@ -1306,6 +1146,5 @@ window.Assets = (() => {
     refresh: () => refresh(true),
     renderAccounts,
     renderSettings,
-    addAccount,
   };
 })();
