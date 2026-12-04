@@ -1,4 +1,4 @@
-# Agent Gateway v3 (in development)
+# Roblox Agent Gateway v3 (in development)
 
 This is the ground-up rebuild of the Roblox Agent Gateway. The plan is in [`../docs/REBUILD-PLAN.md`](../docs/REBUILD-PLAN.md).
 

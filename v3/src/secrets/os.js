@@ -7,7 +7,7 @@
 //     signed-in Windows user.
 //   - macOS: Electron safeStorage, whose key lives in the login Keychain
 //     ("<app> Safe Storage"); a standalone build may use the Keychain directly
-//     (security add-generic-password -s 'Agent Gateway' -a <name>).
+//     (security add-generic-password -s 'Roblox Agent Gateway' -a <name>).
 //   - Linux: safeStorage over libsecret / kwallet; refuse 'basic_text'.
 //
 // How it works once the shell passes Electron's safeStorage in

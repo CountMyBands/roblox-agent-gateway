@@ -2,7 +2,7 @@
   "name": "agent-gateway",
   "version": "3.0.0-dev",
   "private": true,
-  "description": "Agent Gateway for Roblox Studio: one MCP endpoint for AI agents across every machine running Studio, with every rule visible and editable.",
+  "description": "Roblox Agent Gateway: one MCP endpoint for AI agents across every machine running Studio, with every rule visible and editable.",
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "engines": {

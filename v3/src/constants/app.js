@@ -356,3 +356,10 @@ export const UPDATES_REPO = 'CountMyBands/roblox-agent-gateway';
  * Was the rule updates.hub.selfUpdate (a setting until 2026-12-04).
  */
 export const UPDATES_HUB_SELF_UPDATE = false;
+
+/**
+ * The product name, shown in the sidebar title, window titles, the tray and the OS keychain entry.
+ * Why: the user decided on 2026-12-04 that the name stays "Roblox Agent Gateway" everywhere; the sidebar must never shorten it to "Agent Gateway".
+ * v2: electron/main.cjs window title "Roblox Agent Gateway".
+ */
+export const APP_PRODUCT_NAME = 'Roblox Agent Gateway';
