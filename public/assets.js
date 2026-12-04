@@ -1104,7 +1104,7 @@ window.Assets = (() => {
       lockbar.hidden = !locked;
       if (locked && !lockbar.dataset.built) {
         lockbar.dataset.built = "1";
-        lockbar.innerHTML = `<span>Uploads are locked — requests are still queued and screened, but nothing will be sent to Roblox.</span><button class="small" type="button">Upload rules</button>`;
+        lockbar.innerHTML = `<span>Uploads are locked. Requests are still queued and screened, but nothing is sent to Roblox.</span><button class="small" type="button">Upload rules</button>`;
         lockbar.querySelector("button").onclick = () => openSettings("uploads");
       }
     }

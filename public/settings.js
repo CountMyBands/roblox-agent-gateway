@@ -23,11 +23,11 @@ window.Settings = (() => {
 #settings-page .set-card { display: none; min-width: 0; }
 #settings-page .set-card.active { display: block; }
 #settings-page .set-head { display: flex; align-items: center; gap: 10px; min-height: 32px; margin-bottom: 16px; }
-#settings-page .set-head h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+#settings-page .set-head h3 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
 #settings-page .set-head .acts { margin-left: auto; display: flex; gap: 8px; }
 /* A group: a small title over one bordered box of rows. */
 #settings-page .set-box { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 0 18px; }
-#settings-page .set-gtitle { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 24px 0 8px 2px; }
+#settings-page .set-gtitle { font-size: 13px; font-weight: 500; color: var(--ink-2); margin: 24px 0 8px 2px; }
 #settings-page .set-gtitle:first-child { margin-top: 0; }
 /* Setting names are regular weight; only titles are bold. */
 #settings-page .srow .t, #settings-page .set-row .k { font-size: 14px; font-weight: 500; color: var(--ink); }
@@ -37,7 +37,7 @@ window.Settings = (() => {
 #settings-page .set-drow:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #settings-page .set-drow + .set-drow { border-top: 1px solid var(--hair); }
 #settings-page .set-drow:hover .n { text-decoration: underline; text-underline-offset: 3px; }
-#settings-page .set-drow .n { font-size: 14.5px; font-weight: 600; }
+#settings-page .set-drow .n { font-size: 14.5px; font-weight: 500; }
 #settings-page .set-drow .l { font-size: 13px; color: var(--muted); }
 #settings-page .set-drow .s { margin-left: auto; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 #settings-page .set-drow .chev { color: var(--faint); display: flex; }
@@ -67,8 +67,8 @@ window.Settings = (() => {
 #settings-page .set-adv { margin-top: 24px; }
 #settings-page .set-adv > summary {
   list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px;
-  font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-  color: var(--muted); margin: 0 0 8px 2px; user-select: none; width: fit-content;
+  font-size: 13px; font-weight: 500;
+  color: var(--ink-2); margin: 0 0 8px 2px; user-select: none; width: fit-content;
 }
 #settings-page .set-adv > summary::-webkit-details-marker { display: none; }
 #settings-page .set-adv > summary:hover { color: var(--ink); }
@@ -94,7 +94,7 @@ window.Settings = (() => {
 #settings-page .set-rrow .switch { margin-left: 0; }
 #settings-page .set-box-foot { display: flex; padding: 12px 0; border-top: 1px solid var(--hair); }
 #settings-page .set-route { display: flex; align-items: center; gap: 10px; min-height: 30px; }
-#settings-page .set-route .n { font-size: 13.5px; font-weight: 600; flex: none; }
+#settings-page .set-route .n { font-size: 13.5px; font-weight: 500; flex: none; }
 #settings-page .set-route .d { font-family: var(--mono); font-size: 12px; color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings-page .set-route .tag { margin-left: 0; }
 #settings-page .set-route + .set-route { margin-top: 4px; }
@@ -354,7 +354,7 @@ window.Settings = (() => {
 
     const bar = el("div", "set-save");
     bar.hidden = true;
-    bar.appendChild(el("span", "dirty-msg", "Unsaved changes — saving will restart this device's MCP."));
+    bar.appendChild(el("span", "dirty-msg", "Unsaved changes. Saving restarts this device's MCP"));
     const save = button("Save & restart", "link white", async () => {
       const b = backendFor(name);
       if (!b) return;
