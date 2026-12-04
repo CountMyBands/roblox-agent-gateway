@@ -18,6 +18,15 @@ export default [
     v2: 'server.js:752, 2982, 3272; electron/main.cjs:122 (config.port)',
   }),
   defineRule({
+    id: 'network.v3DevPort', title: 'Port while built beside the live gateway', group,
+    type: t.number({ min: 1, max: 65535, nullable: true }), default: 5747,
+    why: 'v3 listens here during development so it never takes the live gateway\'s port; cut-over empties it so the gateway port is used.',
+    learnedFrom: { ref: 'docs/REBUILD-PLAN.md §6.1' },
+    applies: 'app-restart', level: 'advanced',
+    appliesTo: ['mcp', 'activity'],
+    v2: 'none: new in v3',
+  }),
+  defineRule({
     id: 'network.gatewayInternalPort', title: 'Gateway port behind the doorway', group,
     type: t.number({ min: 1, max: 65535, nullable: true }), default: null,
     why: 'With the doorway in front, the gateway itself listens here; empty means the gateway port + 1.',

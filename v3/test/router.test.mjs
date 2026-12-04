@@ -1,0 +1,178 @@
+// Routing, the merged tool catalog and Studio list, refusals and the
+// instructions, through the real MCP endpoint against two mock machines.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { resolvePort } from '../src/core/server.js';
+import { mockMachine, startGateway, textOf } from './helpers.mjs';
+
+/** @type {Awaited<ReturnType<typeof startGateway>>} */
+let g;
+before(async () => {
+  g = await startGateway([
+    mockMachine('main-pc', { MOCK_DESC: 'FIRST', MOCK_JUNK_SCHEMA: '1' }),
+    mockMachine('test-mac', { MOCK_DESC: 'SECOND', MOCK_LEGACY: '1', MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"},{"id":"delta"}]' }),
+    mockMachine('spare', {}, { enabled: false }),
+  ]);
+});
+after(async () => { await g?.close(); });
+
+/** Sets rule values for one test and clears them afterwards. */
+async function withRules(t, values) {
+  for (const v of values) g.gw.store.set({ by: 'test', ...v });
+  t.after(() => { for (const v of values) g.gw.store.set({ by: 'test', ...v, value: undefined }); });
+}
+
+const decisions = async (rule) => (await g.activity()).filter((e) => e.kind === 'decision' && e.rule === rule);
+
+test('each call goes to the machine its target_studio_id names, with studio_id filled in and intent kept back', async () => {
+  const a = await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha', intent: 'Check the mode' });
+  assert.equal(a.isError, false, textOf(a));
+  assert.match(textOf(a), /Machine: main-pc\n- Studio: alpha/);
+  const b = await g.call('get_studio_state', { target_studio_id: 'test-mac:gamma', intent: 'Check the mode' });
+  assert.equal(b.isError, false, textOf(b));
+  assert.match(textOf(b), /Machine: test-mac\n- Studio: gamma/);
+});
+
+test('list_roblox_studios merges every enabled machine, machine-prefixed, and compact gives one row each', async () => {
+  const full = JSON.parse(textOf(await g.call('list_roblox_studios')));
+  assert.deepEqual(full.studios.map((s) => s.target_studio_id), ['main-pc:alpha', 'main-pc:beta', 'test-mac:gamma', 'test-mac:delta']);
+  assert.equal(full.studios.find((s) => s.target_studio_id === 'test-mac:delta').name, 'delta', 'a Studio listed without a title is named by its id');
+  assert.deepEqual(full.machines.map((m) => [m.name, m.state, m.hub ?? false]), [['main-pc', 'connected', true], ['test-mac', 'connected', false]]);
+  assert.equal(full.problems, undefined);
+  const compact = JSON.parse(textOf(await g.call('list_roblox_studios', { compact: true })));
+  assert.deepEqual(compact.machines, ['main-pc:connected,hub', 'test-mac:connected']);
+  assert.deepEqual(compact.studios[0], ['main-pc:alpha', 'Alpha', null, '']);
+});
+
+test('tool catalog: the first machine\'s schema wins, target_studio_id replaces studio_id, junk is stripped, legacy and turned-off tools are hidden', async () => {
+  // listTools validates strictly, so junk keys or a nameless tool would fail here.
+  const { tools } = await g.client.listTools();
+  const by = Object.fromEntries(tools.map((t) => [t.name, t]));
+  assert.match(by.get_studio_state.description, /^FIRST /);
+  const luau = by.execute_luau.inputSchema;
+  assert.ok(luau.properties.target_studio_id, 'target_studio_id added');
+  assert.match(luau.properties.target_studio_id.description, /'main-pc:<id>'/);
+  assert.equal(luau.properties.studio_id, undefined, 'studio_id hidden from agents');
+  assert.equal(luau.properties.__hidden_json_table, undefined);
+  assert.equal(luau.__hidden_json_table, undefined);
+  assert.deepEqual([...luau.required].sort(), ['code', 'datamodel_type', 'intent', 'target_studio_id']);
+  assert.equal(by.set_active_studio, undefined, 'legacy pointer tool never listed');
+  assert.deepEqual(Object.keys(by.list_roblox_studios.inputSchema.properties), ['compact', 'intent']);
+  assert.match(by.list_roblox_studios.description, /\(main-pc, test-mac\)/);
+  assert.ok(!by.list_roblox_studios.inputSchema.required?.includes('intent'), 'reads need no intent');
+  assert.equal(by.list_roblox_skills._meta, undefined, 'always-loaded flag stripped');
+  assert.equal(by.list_roblox_skills.description, g.gw.rules.get('tools.skills.listDescription'));
+});
+
+test('turned-off tools: hidden when off everywhere, refused per machine with the rule named', async (t) => {
+  await withRules(t, [
+    { rule: 'tools.disabled', value: ['echo'] },
+    { rule: 'tools.disabled', scope: 'machine', target: 'test-mac', value: ['echo', 'get_studio_state'] },
+  ]);
+  const names = (await g.client.listTools()).tools.map((x) => x.name);
+  assert.ok(!names.includes('echo'), 'off everywhere: hidden');
+  assert.ok(names.includes('get_studio_state'), 'still offered by main-pc');
+  const r = await g.call('get_studio_state', { target_studio_id: 'test-mac:gamma' });
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /disabled on machine 'test-mac' \(test-mac label\).*\(rule: Tools turned off\)/s);
+  assert.equal((await decisions('tools.disabled')).at(-1).machine, 'test-mac');
+});
+
+test('an unknown or turned-off machine is refused by a Decision naming machines.enabled', async (t) => {
+  const r = await g.call('get_studio_state', { target_studio_id: 'nowhere:alpha' });
+  assert.equal(r.isError, true);
+  assert.equal(textOf(r), "Machine 'nowhere' is not enabled in the gateway. (rule: Machine enabled)");
+  const off = await g.call('get_studio_state', { target_studio_id: 'spare:alpha' });
+  assert.match(textOf(off), /Machine 'spare' is not enabled.*\(rule: Machine enabled\)/);
+  await withRules(t, [{ rule: 'machines.enabled', scope: 'machine', target: 'test-mac', value: false }]);
+  const ruledOff = await g.call('get_studio_state', { target_studio_id: 'test-mac:gamma' });
+  assert.match(textOf(ruledOff), /Machine 'test-mac' is not enabled/);
+  const d = await decisions('machines.enabled');
+  assert.deepEqual(d.slice(-3).map((x) => [x.action, x.detail.machine, x.detail.known]), [['refuse', 'nowhere', false], ['refuse', 'spare', true], ['refuse', 'test-mac', true]]);
+});
+
+test('a missing or unprefixed target_studio_id is refused naming tools.requireTargetStudioId', async () => {
+  const r = await g.call('get_studio_state', { target_studio_id: 'alpha' });
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /Invalid target_studio_id 'alpha'.*for example 'main-pc:<id>'.*\(rule: Every Studio tool takes target_studio_id\)/s);
+  assert.equal((await decisions('tools.requireTargetStudioId')).at(-1).detail.given, 'alpha');
+});
+
+test('a tool the target machine does not offer is refused', async () => {
+  const r = await g.call('get_console_output', { target_studio_id: 'main-pc:alpha' });
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /not provided by machine 'main-pc'/);
+});
+
+test('observe mode refuses a mutating tool naming gateway.mode, and sends nothing; full mode forwards it', async (t) => {
+  assert.equal(g.gw.rules.get('gateway.mode'), 'observe', 'v3 starts in observe mode');
+  const before = JSON.parse(textOf(await g.gw.backends.get('main-pc').call('mock_call_counts', {}, 5000)));
+  for (const [tool, args] of [['execute_luau', { code: 'return 1', datamodel_type: 'Edit' }], ['start_stop_play', { is_start: true }]]) {
+    const r = await g.call(tool, { target_studio_id: 'main-pc:alpha', intent: 'try', ...args });
+    assert.equal(r.isError, true);
+    assert.match(textOf(r), new RegExp(`observe mode.*'${tool}'.*\\(rule: What the gateway may do\\)`, 's'));
+  }
+  const afterCounts = JSON.parse(textOf(await g.gw.backends.get('main-pc').call('mock_call_counts', {}, 5000)));
+  assert.equal(afterCounts.execute_luau, before.execute_luau, 'nothing reached the machine');
+  assert.equal(afterCounts.start_stop_play, before.start_stop_play);
+  const refused = await decisions('gateway.mode');
+  assert.deepEqual(refused.slice(-2).map((d) => [d.action, d.detail.tool, d.machine, d.value]), [['refuse', 'execute_luau', 'main-pc', 'observe'], ['refuse', 'start_stop_play', 'main-pc', 'observe']]);
+
+  await withRules(t, [{ rule: 'gateway.mode', value: 'full' }]);
+  const ok = await g.call('execute_luau', { target_studio_id: 'test-mac:gamma', code: 'return 2', datamodel_type: 'Edit', intent: 'try' });
+  assert.equal(ok.isError, false, textOf(ok));
+  assert.deepEqual(JSON.parse(textOf(ok)), { machine: 'test-mac', studio: 'gamma', ran: 'return 2' });
+});
+
+test('the read-only list is itself a rule', async (t) => {
+  await withRules(t, [{ rule: 'gateway.readOnlyTools', value: ['list_roblox_studios'] }]);
+  const r = await g.call('get_studio_state', { target_studio_id: 'main-pc:alpha' });
+  assert.match(textOf(r), /observe mode/);
+});
+
+test('instructions are assembled from agentText rules with machine names filled in', async (t) => {
+  const text = g.client.getInstructions();
+  assert.match(text, /^Roblox Agent Gateway \(RAG\) bridges .* Machines: 'main-pc' = main-pc label \[connected, hub\], 'test-mac' = test-mac label \[connected\]\./);
+  assert.match(text, /The hub, 'main-pc', is the user's own PC/);
+  assert.match(text, /e\.g\. 'main-pc:<id>'/);
+  assert.match(text, /\nRules:\n- Open Studio only through open_place/);
+  assert.doesNotMatch(text, /Playtests go to/, 'no playtest machine set');
+  assert.doesNotMatch(text, /spare/, 'turned-off machines are left out');
+
+  await withRules(t, [
+    { rule: 'machines.playtestMachines', value: ['test-mac'] },
+    { rule: 'agentText.instructions.noShellBase64', value: 'Use save_image for images.' },
+  ]);
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const fresh = new Client({ name: 'second-agent', version: '1' });
+  await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
+  const changed = fresh.getInstructions();
+  await fresh.close();
+  assert.match(changed, /- Playtests go to 'test-mac' only, never 'main-pc' or any other machine/);
+  assert.match(changed, /- Use save_image for images\./);
+});
+
+test('the activity feed is read-only and answers only to a loopback Host', async () => {
+  const base = g.gw.url.replace(/\/mcp$/, '');
+  const entries = await g.activity();
+  assert.ok(entries.some((e) => e.kind === 'event' && /connected \(\d+ tools\)/.test(e.message)));
+  assert.ok(entries.every((e) => e.kind !== 'decision' || (e.rule && e.ruleTitle)), 'every Decision names its rule');
+  assert.notEqual((await fetch(`${base}/api/activity`, { method: 'POST' })).status, 200);
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(`${base}/api/activity`, { headers: { host: 'evil.example:80' } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+  assert.equal((await decisions('network.guard.loopbackHost')).at(-1).detail.host, 'evil.example');
+});
+
+test('the default port comes from the rules: the dev port, else the gateway port', () => {
+  const r = createRegistry();
+  assert.equal(resolvePort(r), 5747);
+  r.useValues({ global: { 'network.v3DevPort': null } });
+  assert.equal(resolvePort(r), r.get('network.port'));
+});

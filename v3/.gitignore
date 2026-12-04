@@ -1,0 +1,3 @@
+# The repo root ignores every bin/ (packaged Electron builds); v3 keeps its
+# dev launcher in bin/, so re-include it here.
+!bin/

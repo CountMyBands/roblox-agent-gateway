@@ -102,6 +102,15 @@ export default [
     v2: 'server.js:193-215, 1554 (listToolsLenient strips __hidden_json_table)',
   }),
   defineRule({
+    id: 'machines.lenientToolSchemas.stripKeys', title: 'Junk keys removed from Studio tool schemas', group,
+    type: t.list('string'), default: ['__hidden_json_table'],
+    why: 'Keys that Studio\'s Lua JSON encoder leaks into tool schemas; they are removed at any depth so agents\' MCP clients accept the tools.',
+    learnedFrom: { date: '2026-08' },
+    applies: 'machine-reconnect', level: 'platform',
+    appliesTo: ['tools'],
+    v2: 'server.js:198-209 (stripSchemaArtifacts)',
+  }),
+  defineRule({
     id: 'machines.followStudioUpdates', title: 'Follow Studio updates', group,
     type: t.switch(), default: true, scopes: ['machine'],
     why: 'Studio updates move StudioMCP.exe to a new version folder, and a pinned old path keeps running an outdated MCP server.',

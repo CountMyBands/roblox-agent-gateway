@@ -1,0 +1,42 @@
+#!/usr/bin/env node
+// Starts Agent Gateway v3 against a machines file and a data folder, for
+// manual development runs. It listens on the port the rules give (5747 while
+// network.v3DevPort is set) and starts in observe mode (gateway.mode), so it
+// lists Studios and reads but never launches, closes, plays, edits or uploads.
+//
+//   node bin/dev.mjs --machines <machines.json> --data <data folder> [--port <n>]
+//
+// machines.json is a list of {id, label?, enabled?, transport: {kind, command, args?, env?}}
+// (the shape `node scripts/import-v2.mjs --json` prints under "machines").
+import fs from 'node:fs';
+import path from 'node:path';
+import { createGateway, loadMachines } from '../src/core/gateway.js';
+
+const args = process.argv.slice(2);
+const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const machinesFile = opt('--machines');
+const dataDir = opt('--data');
+const portArg = opt('--port');
+if (!machinesFile || !dataDir) {
+  console.error('Usage: node bin/dev.mjs --machines <machines.json> --data <data folder> [--port <n>]');
+  process.exit(2);
+}
+const data = path.resolve(dataDir);
+// v3 writes rules.json and cache/<machine>.tools.json into its data folder;
+// a v2 data folder is never used, so the live gateway's files stay untouched.
+if (fs.existsSync(path.join(data, 'config.json'))) {
+  console.error(`${data} holds a config.json, so it looks like a v2 data folder. Give v3 its own folder (e.g. %APPDATA%/agent-gateway-v3).`);
+  process.exit(2);
+}
+
+const gateway = await createGateway({
+  machines: loadMachines(path.resolve(machinesFile)),
+  dataDir: data,
+  ...(portArg ? { port: Number(portArg) } : {}),
+});
+console.log(`Agent Gateway v3 listening on ${gateway.url} (mode: ${gateway.rules.get('gateway.mode')})`);
+console.log(`Machines: ${[...gateway.backends.keys()].join(', ') || 'none'}. Activity: ${gateway.url.replace(/\/mcp$/, '/api/activity')}`);
+
+const stop = async () => { await gateway.close(); process.exit(0); };
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

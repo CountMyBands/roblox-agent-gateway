@@ -93,6 +93,13 @@ export default [
     v2: 'lib/target-health.js:13-15; server.js:2129 (health.probeTimeoutMs)',
   }),
   defineRule({
+    id: 'health.probeTools', title: 'Tools that get the quick check timeout', group,
+    type: t.list('string'), default: ['get_studio_state'], level: 'platform',
+    why: 'A live Studio answers these in milliseconds, so a short wait is enough to call it not responding.',
+    applies: 'immediately', appliesTo: ['get_studio_state'],
+    v2: 'server.js:2132 (get_studio_state uses probeTimeoutMs)',
+  }),
+  defineRule({
     id: 'health.neverRetryTimedOutCalls', title: 'Never resend a timed-out call', group,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A call that timed out may still have run in Studio, so sending it again could make the same edit twice.',

@@ -210,6 +210,20 @@ export default [
     v2: 'server.js:2476',
   }),
   defineRule({
+    id: 'agentText.refusals.invalidTarget', title: 'Refusal: no usable target_studio_id', group,
+    type: t.text(), level: 'advanced',
+    default: "Tool '{tool}' needs a target_studio_id. Invalid target_studio_id '{given}'. Call list_roblox_studios and use the full machine-prefixed id, for example '{hubName}:<id>'.",
+    why: 'Routing is stateless, so a call without a machine-prefixed Studio id cannot go anywhere.',
+    v2: 'server.js:2104, 2477',
+  }),
+  defineRule({
+    id: 'agentText.refusals.callFailed', title: 'A call could not run', group,
+    type: t.text(), level: 'advanced',
+    default: "Target '{target}' on machine '{machine}' ({label}) could not run '{tool}': {error}",
+    why: 'Says which Studio and machine failed and why, so the agent can pick another target or report it.',
+    v2: 'server.js:2539',
+  }),
+  defineRule({
     id: 'agentText.refusals.callTimedOut', title: 'A call got no answer', group,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' got no answer from {target} within {seconds}s; the request was cancelled and not repeated (it may still have run in Studio).{marked} The machine's backend was not restarted, and other Studios on it are unaffected.",

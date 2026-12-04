@@ -1,0 +1,310 @@
+// @ts-check
+// One connection per machine to its Studio MCP server, over stdio: a local
+// StudioMCP command, or ssh to another machine that runs it. The connection
+// reconnects forever with a doubling backoff, lists the machine's tools
+// leniently (Studio builds have shipped malformed schemas), caches that list
+// on disk so a down machine's tools stay listed, and can be pinged without
+// reaching any Studio. Every number here comes from a rule.
+// v2: server.js addRuntime/connect/markDown/stop/restart/backendAnswers/callOnBackend.
+import fs from 'node:fs';
+import path from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+
+/**
+ * @typedef {import('../rules/registry.js').Registry} Registry
+ * @typedef {import('../core/activity.js').Activity} Activity
+ * @typedef {{kind: 'local'|'ssh', command: string, args?: string[], env?: Record<string, string>}} Transport
+ * @typedef {{id: string, label?: string, enabled?: boolean, transport: Transport}} Machine
+ * @typedef {{name: string, description?: string, inputSchema?: *, _meta?: Record<string, *>, [k: string]: *}} Tool
+ * @typedef {'disabled'|'down'|'connecting'|'connected'} State
+ */
+
+/** @param {unknown} e */
+export const errorText = (e) => (e instanceof Error ? e.message : String(e));
+/** The SDK words its own timeout "MCP error -32001: Request timed out". @param {unknown} e */
+export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.RequestTimeout) || /timed?\s*out|timeout/i.test(errorText(e));
+/** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */
+export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
+
+/** The machine could not be reached, so nothing was sent. */
+export class NotConnected extends Error {
+  /** @param {string} message */
+  constructor(message) { super(message); this.name = 'NotConnected'; }
+}
+
+// Accepts anything shaped like a tool list; the tools are cleaned up after.
+const LENIENT_TOOLS = z.object({ tools: z.array(z.unknown()) }).passthrough();
+
+/**
+ * Removes the given keys at any depth.
+ * @param {*} value @param {Set<string>} keys @returns {*}
+ */
+export function stripKeys(value, keys) {
+  if (Array.isArray(value)) return value.map((v) => stripKeys(v, keys));
+  if (value && typeof value === 'object') {
+    /** @type {Record<string, *>} */
+    const out = {};
+    for (const [k, v] of Object.entries(value)) if (!keys.has(k)) out[k] = stripKeys(v, keys);
+    return out;
+  }
+  return value;
+}
+
+export class Backend {
+  /** Transports this backend closed on purpose; their close/error events are ignored. @type {WeakSet<StdioClientTransport>} */
+  #retired = new WeakSet();
+
+  /**
+   * @param {Machine} machine
+   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string}} o
+   */
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '' }) {
+    this.machine = machine;
+    this.id = machine.id;
+    this.rules = rules;
+    this.activity = activity;
+    this.clientVersion = clientVersion;
+    this.cacheDir = cacheDir ?? null;
+    this.cachePath = cacheDir ? path.join(cacheDir, `${machine.id}.tools.json`) : null;
+    /** @type {Tool[]} */
+    this.tools = [];
+    /** @type {'none'|'cache'|'live'} */
+    this.toolsFrom = 'none';
+    if (this.cachePath) {
+      try {
+        const cached = JSON.parse(fs.readFileSync(this.cachePath, 'utf8'));
+        if (Array.isArray(cached)) { this.tools = cached; this.toolsFrom = 'cache'; }
+      } catch { /* no cache yet */ }
+    }
+    /** @type {State} */
+    this.state = this.enabled ? 'down' : 'disabled';
+    /** @type {Client|null} */
+    this.client = null;
+    /** @type {StdioClientTransport|null} */
+    this.transport = null;
+    /** @type {number|null} */
+    this.pid = null;
+    /** @type {number|null} */
+    this.connectedAt = null;
+    /** @type {string|null} */
+    this.lastError = null;
+    /** @type {NodeJS.Timeout|null} */
+    this.reconnectTimer = null;
+    /** @type {number|null} next reconnect delay; null = start again from the rule's first delay */
+    this.backoff = null;
+    this.generation = 0;
+    /** @type {Promise<boolean>|null} */
+    this.connecting = null;
+    this.inFlight = 0;
+    this.announcedDown = false;
+    /** @type {{at: string, reason: string}|null} */
+    this.lastRestart = null;
+  }
+
+  get ctx() { return { machine: this.id }; }
+
+  /** Off in the machine definition or by the machines.enabled rule. */
+  get enabled() {
+    return this.machine.enabled !== false && this.rules.get('machines.enabled', this.ctx) !== false;
+  }
+
+  /** The machines.remote rule; 'auto' means "its command is ssh". */
+  get remote() {
+    const how = this.rules.get('machines.remote', this.ctx);
+    if (how !== 'auto') return how === 'remote';
+    return this.machine.transport?.kind === 'ssh' || /(^|[\\/])ssh(\.exe)?$/i.test(String(this.machine.transport?.command ?? ''));
+  }
+
+  get label() {
+    return this.rules.get('machines.label', this.ctx) || this.machine.label || this.id;
+  }
+
+  /** Starts connecting if the machine is on. */
+  start() {
+    if (this.enabled) void this.connect();
+  }
+
+  /** @returns {Promise<boolean>} connected */
+  connect() {
+    if (!this.enabled) return Promise.resolve(false);
+    if (this.state === 'connected') return Promise.resolve(true);
+    if (this.connecting) return this.connecting;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    const generation = ++this.generation;
+    this.state = 'connecting';
+    this.connecting = (async () => {
+      /** @type {Client|null} */
+      let client = null;
+      /** @type {StdioClientTransport|null} */
+      let transport = null;
+      // Closes this attempt's process; its close/error events are then ignored.
+      const discard = () => {
+        if (transport) this.#retired.add(transport);
+        return client?.close().catch(() => {});
+      };
+      try {
+        const t = this.machine.transport;
+        if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
+        client = new Client({ name: `agent-gateway-${this.id}`, version: this.clientVersion });
+        const link = transport = new StdioClientTransport({
+          command: t.command,
+          args: t.args ?? [],
+          // Windows OpenSSH needs more than the SDK's reduced default environment.
+          env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
+          stderr: 'pipe',
+        });
+        const stderr = link.stderr;
+        if (stderr && this.rules.get('data.logs.backendStderr')) {
+          stderr.setEncoding('utf8');
+          stderr.on('data', (chunk) => {
+            for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) this.activity.event({ type: 'stderr', machine: this.id, message: line });
+          });
+        } else stderr?.resume();
+        link.onerror = (e) => { if (!this.#retired.has(link)) this.markDown(e, generation); };
+        link.onclose = () => { if (!this.#retired.has(link)) this.markDown(new Error('Studio MCP server process or pipe closed'), generation); };
+        await client.connect(link, { timeout: this.rules.get('health.connectTimeoutMs', this.ctx) });
+        if (generation !== this.generation || !this.enabled) { await discard(); return false; }
+        const tools = await this.#listTools(client);
+        if (generation !== this.generation || !this.enabled) { await discard(); return false; }
+        this.client = client;
+        this.transport = link;
+        this.pid = link.pid ?? null;
+        this.tools = tools;
+        this.toolsFrom = 'live';
+        const legacy = this.tools.filter((tool) => this.rules.get('tools.legacyHidden').includes(tool.name)).map((tool) => tool.name);
+        if (legacy.length) this.activity.event({ type: 'machine', machine: this.id, message: `this Studio MCP build still offers ${legacy.join(', ')}, which the gateway never forwards; update Roblox Studio on this machine` });
+        this.#writeCache();
+        // "connected" only once the tool list is in, so nothing races it.
+        this.state = 'connected';
+        this.connectedAt = Date.now();
+        this.lastError = null;
+        this.backoff = null;
+        this.announcedDown = false;
+        this.activity.event({ type: 'machine', machine: this.id, message: `connected (${this.tools.length} tools)` });
+        return true;
+      } catch (e) {
+        const closing = discard(); // retires the link at once; the process may take a moment to end
+        this.markDown(e, generation);
+        await closing;
+        return false;
+      } finally {
+        if (generation === this.generation) this.connecting = null;
+      }
+    })();
+    return this.connecting;
+  }
+
+  /** @param {Client} client @returns {Promise<Tool[]>} */
+  async #listTools(client) {
+    const timeout = this.rules.get('health.toolsListTimeoutMs', this.ctx);
+    if (!this.rules.get('machines.lenientToolSchemas')) {
+      return /** @type {Tool[]} */ ((await client.listTools({}, { timeout })).tools);
+    }
+    const result = await client.request({ method: 'tools/list', params: {} }, LENIENT_TOOLS, { timeout });
+    const junk = new Set(/** @type {string[]} */ (this.rules.get('machines.lenientToolSchemas.stripKeys')));
+    return /** @type {Tool[]} */ (result.tools
+      .filter((tool) => tool && typeof tool === 'object' && typeof (/** @type {*} */ (tool)).name === 'string')
+      .map((tool) => stripKeys(tool, junk)));
+  }
+
+  #writeCache() {
+    if (!this.cachePath || !this.cacheDir) return;
+    try {
+      fs.mkdirSync(this.cacheDir, { recursive: true });
+      fs.writeFileSync(this.cachePath, JSON.stringify(this.tools, null, 2) + '\n', 'utf8');
+    } catch (e) {
+      this.activity.event({ type: 'machine', machine: this.id, message: `could not cache the tool list: ${errorText(e)}` });
+    }
+  }
+
+  /**
+   * The link broke or never came up: forget it and schedule a reconnect.
+   * @param {unknown} error @param {number} [generation]
+   */
+  markDown(error, generation = this.generation) {
+    if (generation !== this.generation || !this.enabled) return;
+    // A link that reported an error may still have a live process: end it.
+    if (this.transport) this.#retired.add(this.transport);
+    void this.client?.close().catch(() => {});
+    this.client = null; this.transport = null; this.pid = null; this.connectedAt = null;
+    this.state = 'down';
+    this.lastError = errorText(error);
+    if (this.reconnectTimer) return;
+    const first = this.rules.get('health.reconnect.initialMs', this.ctx);
+    const max = this.rules.get('health.reconnect.maxMs', this.ctx);
+    const delay = Math.min(this.backoff ?? first, max);
+    this.backoff = Math.min(delay * 2, max);
+    if (!this.announcedDown) {
+      this.announcedDown = true;
+      this.activity.decide({
+        rule: 'health.reconnect.initialMs', action: 'retry', machine: this.id,
+        summary: `Machine '${this.id}' is down (${this.lastError}); reconnecting in ${delay / 1000} s, then backing off up to ${max / 1000} s`,
+        detail: { error: this.lastError, delayMs: delay, maxMs: max },
+      });
+    }
+    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; void this.connect(); }, delay);
+    this.reconnectTimer.unref?.();
+  }
+
+  /** Closes the link; disabled = turned off (no reconnect until started again). @param {{disabled?: boolean}} [o] */
+  async stop({ disabled = false } = {}) {
+    ++this.generation;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    const client = this.client;
+    if (this.transport) this.#retired.add(this.transport);
+    this.client = null; this.transport = null; this.pid = null; this.connectedAt = null; this.connecting = null;
+    this.state = disabled || !this.enabled ? 'disabled' : 'down';
+    if (client) await client.close().catch(() => {});
+  }
+
+  /** Drops the link and connects again at once. @param {string} reason @returns {Promise<boolean>} */
+  async restart(reason) {
+    if (!this.enabled) throw new Error(`machine '${this.id}' is not enabled`);
+    this.lastRestart = { at: new Date().toISOString(), reason };
+    this.activity.event({ type: 'machine', machine: this.id, message: `restarting: ${reason}` });
+    await this.stop();
+    this.backoff = null;
+    this.announcedDown = false;
+    return this.connect();
+  }
+
+  /**
+   * Does the MCP server process itself still answer? A ping never reaches a
+   * Studio; a JSON-RPC error back (a server without ping) is an answer too.
+   * @returns {Promise<boolean>}
+   */
+  async answersPing() {
+    if (this.state !== 'connected' || !this.client) return false;
+    try { await this.client.ping({ timeout: this.rules.get('health.pingTimeoutMs') }); return true; }
+    catch (e) { return isServerError(e); }
+  }
+
+  /**
+   * One tool call on this machine's MCP server, connecting first if needed.
+   * Throws on a timeout, a JSON-RPC error or a broken link; never retries.
+   * @param {string} tool @param {Record<string, *>} args @param {number} timeoutMs
+   */
+  async call(tool, args, timeoutMs) {
+    if (this.state !== 'connected') await this.connect().catch(() => false);
+    const client = this.client;
+    if (!client) throw new NotConnected(this.lastError || `machine '${this.id}' is not connected`);
+    this.inFlight++;
+    try {
+      return await client.callTool({ name: tool, arguments: args ?? {} }, undefined, { timeout: timeoutMs, maxTotalTimeout: timeoutMs });
+    } finally {
+      this.inFlight--;
+    }
+  }
+
+  /** For status views: never the command, arguments or environment. */
+  summary() {
+    return {
+      name: this.id, label: this.label, state: this.state, remote: this.remote, tools: this.tools.length, toolsFrom: this.toolsFrom,
+      connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null, lastError: this.lastError, inFlight: this.inFlight, lastRestart: this.lastRestart,
+    };
+  }
+}

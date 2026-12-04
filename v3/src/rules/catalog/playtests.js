@@ -45,6 +45,12 @@ export default [
     appliesTo: play, v2: 'server.js:94-95',
   }),
   defineRule({
+    id: 'playtests.transitionTools', title: 'Tools that change Play mode', group,
+    type: t.list('string'), default: ['start_stop_play'], level: 'platform',
+    why: 'These calls start or stop Play, so they get the Start/stop Play time limit, and a slow one adds no strike against its Studio.',
+    appliesTo: play, v2: 'server.js:97 (MODE_TRANSITION_TOOLS)',
+  }),
+  defineRule({
     id: 'playtests.transitionSparesBackend', title: "A slow mode change never restarts the machine's link", group,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: "Restarting the machine's Studio connection on a slow start or stop would kill the play session and every Studio there.",

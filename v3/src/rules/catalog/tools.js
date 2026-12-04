@@ -135,6 +135,31 @@ export default [
     v2: 'server.js:3052',
   }),
 
+  // ------------------------------------------------------- observe or act
+  defineRule({
+    id: 'gateway.mode', title: 'What the gateway may do', group,
+    type: t.choice(['observe', 'full']), default: 'observe', safetyRail: true, level: 'essential',
+    why: 'While v3 is built beside the live gateway it only lists Studios and forwards read-only tools, because two gateways launching on one machine bring back the sign-out race; cut-over sets it to full.',
+    learnedFrom: { ref: 'docs/REBUILD-PLAN.md §6.3' },
+    agentText: "Refused: this gateway is in observe mode and only forwards read-only tools. '{tool}' can launch, close, play, edit or upload, so it was not sent.",
+    appliesTo: ['tools'],
+    v2: 'none: new in v3 (v2 always acts in full)',
+  }),
+  defineRule({
+    id: 'gateway.readOnlyTools', title: 'Tools that only read', group,
+    type: t.list('string'), level: 'advanced',
+    default: [
+      'list_roblox_studios', 'get_studio_state', 'get_console_output', 'inspect_instance',
+      'search_game_tree', 'script_read', 'script_search', 'script_grep', 'screen_capture',
+      'list_plugin_actions', 'list_roblox_skills', 'get_roblox_skill', 'http_get', 'search_asset',
+      'wait_job_finished', 'gateway_status', 'asset_context', 'asset_request_status', 'rojo_projects',
+      'list_devices',
+    ],
+    why: 'The only tools observe mode forwards: Studio marks these read-only, and the gateway ones only report; anything not listed counts as a change.',
+    appliesTo: ['tools'],
+    v2: 'Studio tool catalog (cache/<machine>.tools.json readOnlyHint: true) plus server.js:105-111 gateway reads',
+  }),
+
   // --------------------------------------------------------------- intent
   defineRule({
     id: 'tools.intent.required', title: 'Calls that change things need an intent', group,
