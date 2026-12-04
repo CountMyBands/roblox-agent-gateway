@@ -89,7 +89,7 @@ const LINK_KINDS = [
   { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project.' },
   { id: 'sshTunnel', title: 'SSH tunnel', line: 'Through the gateway\'s own connection to a machine.' },
   { id: 'tailscale', title: 'Tailscale', line: 'To machines on your tailnet.' },
-  { id: 'lan', title: 'LAN', line: 'To machines on your local network.' },
+  { id: 'lan', title: 'LAN', line: 'To machines on your local network. Anyone on it can read your source.' },
 ];
 
 /** What an empty text setting means, shown greyed in its box. */
