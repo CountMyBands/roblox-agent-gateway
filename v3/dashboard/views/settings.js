@@ -310,7 +310,7 @@ export async function mount(ctx) {
     });
   }
   const nameOf = (id) => machines().find((m) => m.id === id)?.name ?? id;
-  const machineIcon = (m) => (m.os === 'mac' || (m.os === 'auto' && /mac/i.test(m.name)) ? 'laptop' : 'monitor');
+  const machineIcon = (m) => (m.os === 'mac' || (m.os === 'auto' && /mac|laptop/i.test(m.name)) ? 'laptop' : 'monitor');
   /** The machine a route names, by id or by name. */
   const routeMachine = () => {
     const want = st.route.machine;

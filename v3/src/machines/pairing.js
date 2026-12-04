@@ -75,7 +75,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     const issuedAt = now();
     pending = { hash: hashOf(code), issuedAt, expiresAt: issuedAt + DEVICES_PAIR_CODE_TTL_MS, failed: 0 };
     last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null };
-    activity.event({ type: 'device', message: `new pairing code (works once, for ${Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000)} min)` }); // not-a-rule: ms per minute
+    activity.event({ type: 'device', message: `New pairing code (works once, for ${Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000)} min)` }); // not-a-rule: ms per minute
     return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS };
   }
 
