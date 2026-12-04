@@ -338,6 +338,8 @@ Lifecycle:
 - **`npm run update`**: asks the running app to drain and stop (`--stop`), runs `npm run pack`, starts the new build, and waits for it to answer through the doorway. Add `-- --force` to kill an app that won't stop.
 - **Tray → Quit**, or `--quit`: drain and exit, and close the doorway too, so agents are refused again.
 
+**If the doorway dies** while the app runs (a crash, low memory), the app notices within 5 s and starts a new one on the same ports, with no gateway restart (`electron/doorway-watchdog.cjs`). A doorway whose process is still running gets three checks to answer first, and nothing is ever killed. `desktop.log` and the Logs page record each death and respawn. If a respawn fails, it retries after 5, 15, 30, then every 60 s, the tray icon gets a badge, and the window moves to the gateway's own port so the dashboard can show the alert.
+
 The doorway runs on plain `node` from a copy in the data folder (`doorway/`), not from the packaged app. Windows won't let an update overwrite a running exe. If Node isn't installed (or `STUDIO_GATEWAY_NODE` doesn't point at it), the app runs without a doorway exactly as before, and `desktop.log` says so. When the app starts and finds a doorway from an older build, it replaces it. The doorway logs to `logs/doorway.log` and exits by itself if the gateway has been gone for 30 minutes with nothing waiting. Set `"doorway": { "enabled": false }` in `config.json` to turn it off; `gatewayPort` and `relayPort` there change the internal ports.
 
 ## Run

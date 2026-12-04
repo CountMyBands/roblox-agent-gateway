@@ -108,6 +108,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 - While the gateway restarts or updates, requests are **held**, and the agent just sees one slow call.
 - A request the gateway had already received when it died is **never replayed** (except GETs), because the action may already have happened.
 - A graceful stop **drains**: it stops accepting new work and lets running calls finish. Long-polls answer immediately. Pending approvals are saved to disk and carry over.
+- If the doorway itself dies, the app's watchdog (`electron/doorway-watchdog.cjs`) starts a new one within about 5 s, with backoff and a tray badge when that fails.
 
 `npm run update` drains, rebuilds and restarts the app while the doorway holds incoming requests.
 

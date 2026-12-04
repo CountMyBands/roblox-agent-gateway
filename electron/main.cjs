@@ -6,6 +6,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createUpdater } = require("./updater.cjs");
 const { DASHBOARD_HEADER, signDashboardRequests: signWindowRequests } = require("./dashboard-signing.cjs");
+const { createDoorwayWatchdog } = require("./doorway-watchdog.cjs");
 // A Mac: screenshots and the focus guard run here, under this app's own
 // privacy permissions (electron/mac-access.cjs), signed so they last.
 const macAccessModule = process.platform === "darwin" ? require("./mac-access.cjs") : null;
@@ -85,6 +86,8 @@ let dataRoot = null;
 let gatewayOrigin = null;
 let windowOrigin = null;
 let doorway = null; // ports and options; doorway.active once it fronts the gateway
+let doorwayWatch = null; // the doorway's watchdog (electron/doorway-watchdog.cjs), while it fronts the gateway
+let doorwayDown = null; // its snapshot while a respawn has failed, else null
 let approvalsWaiting = 0; // asset requests waiting on the user's decision
 let badge = null; // the app icon's current badge (pickBadge)
 let signedOut = []; // machines whose Studio is signed out: [{ machine, label, since, fix }]
@@ -221,6 +224,10 @@ async function ensureDoorway() {
   if (!node) { appendDesktopLog("Node.js was not found, so there is no doorway: restarts will refuse agents briefly. Install Node or set STUDIO_GATEWAY_NODE."); return false; }
 
   fs.mkdirSync(doorwayDir(), { recursive: true });
+  // Put back if this one does not start: a doorway that is alive but not
+  // answering still holds the ports and only answers its own token.
+  let previousState = null;
+  try { previousState = fs.readFileSync(doorwayStatePath()); } catch {}
   const script = path.join(doorwayDir(), "doorway.mjs");
   fs.writeFileSync(script, source);
   fs.writeFileSync(doorwayStatePath(), JSON.stringify({ routes, token: crypto.randomBytes(24).toString("hex"), holdMs: doorway.holdMs }, null, 2));
@@ -238,7 +245,60 @@ async function ensureDoorway() {
   }
   const started = await until(doorwayHealth, 8000);
   appendDesktopLog(started ? `Doorway ${version} started with ${node} (pid ${started.pid}).` : "Doorway did not start; see logs/doorway.log. Running without it.");
+  if (!started && previousState) { try { fs.writeFileSync(doorwayStatePath(), previousState); } catch {} }
   return Boolean(started);
+}
+
+// The doorway is its own process, so it can die while the app runs (a crash,
+// low memory). The tray timer checks it; when it has gone, ensureDoorway
+// starts a new one on the same ports, with no gateway restart. A respawn that
+// fails badges the icon, alerts the dashboard, and moves an open window onto
+// the gateway's own port so the alert can be seen.
+function startDoorwayWatch(pid) {
+  doorwayWatch = createDoorwayWatchdog({
+    pid,
+    health: doorwayHealth,
+    respawn: () => (isQuitting ? false : ensureDoorway()),
+    log: (message) => {
+      appendDesktopLog(message);
+      if (ownsGateway) { try { gatewayModule?.gateway?.log({ type: "doorway", message }); } catch {} }
+    },
+    onChange: (snapshot) => {
+      const failed = snapshot.state === "failed" || (snapshot.state === "respawning" && snapshot.failures > 0);
+      const wasDown = doorwayDown;
+      doorwayDown = failed ? snapshot : null;
+      if (gatewayModule?.gateway) gatewayModule.gateway.desktop = { doorway: doorwayDown ? { state: "failed", port: doorway.port, since: wasDown?.since || snapshot.since, failures: snapshot.failures, lastError: snapshot.lastError } : null };
+      if (failed && !wasDown) {
+        announceDoorwayDown();
+        useWindowOrigin(gatewayOrigin);
+      } else if (!failed && wasDown) {
+        useWindowOrigin(`http://127.0.0.1:${doorway.port}`);
+      }
+      if (Boolean(failed) !== Boolean(wasDown)) void refreshTray();
+    },
+  });
+}
+
+function announceDoorwayDown() {
+  if (Notification.isSupported()) {
+    const notification = new Notification({
+      title: "Agents can't reach the gateway",
+      body: `Port ${doorway.port} is down and would not restart. Quit and reopen Roblox Agent Gateway.`,
+      urgency: "critical",
+      icon: assetPath("icon.png"),
+    });
+    notification.on("click", showWindow);
+    notification.show();
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+}
+
+// Point the window at another of this app's addresses, reloading it if open.
+function useWindowOrigin(origin) {
+  if (!origin || origin === windowOrigin) return;
+  appendDesktopLog(`The window now loads ${origin}.`);
+  windowOrigin = origin;
+  if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(dashboardUrl());
 }
 
 function readConfig() {
@@ -389,14 +449,17 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 // The one badge the app icon shows: the most urgent thing that needs the user
 // to act, or null. Candidates are in priority order and the first one wins:
-//   1. Studio signed out on a machine (nothing works until someone signs in)
-//   2. uploads waiting for approval
+//   1. the doorway is down and would not restart (no agent gets in)
+//   2. Studio signed out on a machine (nothing works until someone signs in)
+//   3. uploads waiting for approval
 // Uploads still being screened, running or finished need nobody, so they show
-// nothing. Each badge has art in electron/assets: badge-<kind>.png for the
-// taskbar overlay and status-<state>-<kind>.png for the tray
-// (scripts/generate-icons.mjs draws both).
-function pickBadge({ approvals = 0, signIn = [] } = {}) {
+// nothing. Each badge has art in electron/assets: badge-<art>.png for the
+// taskbar overlay and status-<state>-<art>.png for the tray
+// (scripts/generate-icons.mjs draws both); art is the kind unless it borrows
+// another kind's mark.
+function pickBadge({ approvals = 0, signIn = [], doorwayPort = null } = {}) {
   const candidates = [
+    doorwayPort && { kind: "doorway", art: "signin", count: null, text: `Agents can't reach the gateway: port ${doorwayPort} is down and would not restart` },
     signIn.length > 0 && { kind: "signin", count: null, text: `Sign in needed: Studio on ${signIn.map((m) => m.machine).join(", ")} is signed out` },
     approvals > 0 && { kind: "approval", count: approvals, text: `${plural(approvals, "upload")} waiting for your approval` },
   ];
@@ -438,7 +501,7 @@ const signInMenuItems = () => signedOut.length
 function showBadge(next) {
   badge = next;
   if (process.platform === "win32" && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setOverlayIcon(badge ? overlayIcon(badge.kind) : null, badge ? badge.text : "");
+    mainWindow.setOverlayIcon(badge ? overlayIcon(badge.art || badge.kind) : null, badge ? badge.text : "");
   }
   if (process.platform === "darwin") app.dock?.setBadge(badge ? (badge.count ? String(badge.count) : "!") : "");
 }
@@ -565,7 +628,7 @@ function createWindow({ showWhenReady }) {
   window.once("ready-to-show", () => {
     if (showWhenReady && mainWindow === window) showWindow();
   });
-  if (process.platform === "win32" && badge) window.setOverlayIcon(overlayIcon(badge.kind), badge.text);
+  if (process.platform === "win32" && badge) window.setOverlayIcon(overlayIcon(badge.art || badge.kind), badge.text);
   void window.loadURL(dashboardUrl());
 }
 
@@ -600,8 +663,8 @@ async function refreshTray() {
   signedOut = signInFrom(status);
   for (const machine of signedOut) if (!wasSignedOut.some((m) => m.machine === machine.machine)) announceSignIn(machine);
   const signInChanged = signedOut.map((m) => m.machine).join() !== wasSignedOut.map((m) => m.machine).join();
-  showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut }));
-  tray.setImage(trayIcon(state, badge?.kind));
+  showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut, doorwayPort: doorwayDown ? doorway.port : null }));
+  tray.setImage(trayIcon(state, badge ? badge.art || badge.kind : null));
   const summary = status.backends.map((backend) => `${backend.name}: ${backend.state}`).join(", ");
   // The badge leads the tooltip: it is why the user is looking.
   tray.setToolTip(`Roblox Agent Gateway${badge ? ` - ${badge.text}` : ""}${summary ? ` - ${summary}` : ""}`.slice(0, 127));
@@ -619,7 +682,10 @@ function createTray() {
   tray.on("double-click", showWindow);
   buildTrayMenu();
   void refreshTray();
-  trayTimer = setInterval(() => void refreshTray(), 5000);
+  trayTimer = setInterval(() => {
+    void refreshTray();
+    if (doorwayWatch && !isQuitting) void doorwayWatch.check().catch((error) => appendDesktopLog(`Doorway check failed: ${error.message}`));
+  }, 5000);
 }
 
 async function stopOwnedGateway(options) {
@@ -790,6 +856,7 @@ if (hasLock) {
     doorway.active = await ensureDoorway();
     if (doorway.active) gatewayOrigin = `http://127.0.0.1:${doorway.gatewayPort}`;
     await ensureGateway();
+    if (doorway.active) startDoorwayWatch((await doorwayHealth())?.pid ?? null);
     signDashboardRequests();
     windowAllowed = true;
     if (!hiddenAtLaunch) createWindow({ showWhenReady: true });

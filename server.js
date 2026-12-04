@@ -3010,7 +3010,10 @@ const relayServer = relayApp.listen(RELAY_LISTEN_PORT, "127.0.0.1", () => {
 });
 relayServer.on("error", (e) => gateway.log({ type: "transfer", message: `relay listener failed on port ${RELAY_LISTEN_PORT}: ${errorText(e)}` }));
 
-app.get("/api/status", (_req, res) => res.json({ ...gateway.status(), dashboard: { signedAt: dashboardSignedAt } }));
+// desktop: what the desktop app reports about itself (electron/main.cjs sets
+// gateway.desktop), e.g. { doorway: { state: "failed", port } } while the
+// doorway is down and would not restart.
+app.get("/api/status", (_req, res) => res.json({ ...gateway.status(), dashboard: { signedAt: dashboardSignedAt }, desktop: gateway.desktop || null }));
 // The dashboard polls these every few seconds. Given what it saw last
 // (epoch + finished / after), it gets only what is new instead of the whole
 // list again (hundreds of KB a poll).

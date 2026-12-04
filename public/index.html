@@ -817,7 +817,11 @@ function renderAlerts() {
   if (!state.status) {
     alerts.push({ kind: "err", html: `<b>Gateway unreachable</b>` });
   } else {
-    // Studio signed out on a machine: first, since nothing opens there until
+    // The doorway (the public port agents use) died and the app could not
+    // start a new one: no agent gets in until the app is reopened.
+    const doorway = state.status.desktop?.doorway;
+    if (doorway?.state === "failed") alerts.push({ kind: "err", html: `<b>Agents can't reach the gateway.</b> Port ${escHtml(String(doorway.port))} is down and would not restart. Quit and reopen Roblox Agent Gateway.` });
+    // Studio signed out on a machine: next, since nothing opens there until
     // someone signs in. The gateway clears it once Studio has signed in.
     for (const [machine, s] of Object.entries(state.status.signIn || {})) {
       if (s.state !== "signed_out") continue;
