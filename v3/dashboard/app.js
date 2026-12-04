@@ -3,7 +3,7 @@
 // bottom of the sidebar and open as windows over the app (#/settings/...,
 // #/connect). Each view module exports `mount(ctx)` and returns an optional
 // cleanup function; ctx = { view, actions, setTitle, navigate, overlay }.
-import { h, render, icon, poll } from './ui.js';
+import { h, render, navIcon, poll } from './ui.js';
 import { get, signedIn } from './api.js';
 
 const TABS = [
@@ -24,12 +24,12 @@ let uploadsWaiting = 0; let gatewayDown = false; let mode = 'observe';
 function drawSidebar() {
   const route = parse();
   render($('nav'), TABS.map((t) => h('a', { href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null },
-    icon(t.icon), t.label,
+    navIcon(t.icon), t.label,
     t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null)));
   render($('side-foot'),
-    h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, icon('settings'), 'Settings'),
-    h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, icon('connect'), 'Connect'),
-    mode === 'observe' ? h('div', { class: 'watching', 'data-tip': 'Running beside the current gateway: it watches, it does not launch, play, edit or upload' }, icon('eye'), 'Watching only') : null,
+    h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
+    h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),
+    mode === 'observe' ? h('div', { class: 'watching', 'data-tip': 'Running beside the current gateway: it watches, it does not launch, play, edit or upload' }, navIcon('eye'), 'Watching only') : null,
     h('div', { class: 'version' }, 'v3.0.0'));
 }
 
