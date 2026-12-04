@@ -393,6 +393,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     if (!matches.length) {
       const stem = (/** @type {Project} */ p) => normalize(path.basename(p.projectPath).replace(PROJECT_FILE, ''));
       matches = [...projects.values()].filter((p) => stem(p) === wanted || `${normalize(path.basename(path.dirname(p.projectPath)))}/${stem(p)}` === wanted);
+      // Else a looser spelling (case, spaces, hyphens and punctuation ignored:
+      // 'Hollow-Game' for 'Hollow Game'), then the project's folder alone. Agents
+      // guess repo-folder spellings; 50 test copies failed on this in one day (v2, 2026-12-04).
+      const loose = (/** @type {*} */ text) => String(text).toLowerCase().replace(/[^a-z0-9/]+/g, ''); // not-a-rule: name characters compared, as v2
+      const want = loose(wanted);
+      if (!matches.length && want) {
+        matches = [...projects.values()].filter((p) => [p.name, publicProject(p).label, stem(p)].some((t) => loose(t) === want));
+        if (!matches.length) matches = [...projects.values()].filter((p) => loose(path.basename(p.folderPath)) === want);
+      }
     }
     if (matches.length === 1) return { project: matches[0] };
     const names = (matches.length ? matches : [...projects.values()]).map((p) => publicProject(p).label).join(', ') || 'none';

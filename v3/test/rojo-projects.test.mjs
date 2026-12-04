@@ -57,6 +57,15 @@ test('projects are found by id, name, folder/name label, path or file stem, and 
   assert.deepEqual(Object.keys(find(id).project), ['id', 'name', 'projectPath']);
   assert.match(find('').error, /Name the project/);
   assert.match(find('nothing').error, /No Rojo project matches 'nothing'\. Projects: harbor\/Hollow Game, harbor-copy\/Hollow Game/);
+  // Looser spellings (case, spaces, hyphens ignored), then the folder alone; ambiguity still named.
+  assert.equal(find('Hollow-Copy').project.projectPath, two, 'the folder alone');
+  assert.match(find('HollowGame').error, /matches more than one project/);
+  const w2 = await createRojoWorld();
+  const solo = w2.project('Hollow-Game', { name: 'Hollow Game' });
+  w2.feature.api.add({ projectPath: solo });
+  assert.equal(w2.feature.projects.find('Hollow-Game').project.projectPath, solo);
+  assert.equal(w2.feature.projects.find('harbor_game').project.projectPath, solo);
+  assert.match(w2.feature.projects.find('Hollow Gamez').error, /No Rojo project matches/);
 });
 
 test('start serves on loopback at its port from its folder, waits for an answer; stop kills only Rojo', async () => {
