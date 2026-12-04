@@ -793,6 +793,8 @@ class Gateway {
       log: (entry) => this.log(entry),
       onChange: (change) => { events.emit("sign-in", { machine: change.machine, label: this.backends.has(change.machine) ? this.label(this.backends.get(change.machine)) : change.machine, state: change.state.state, previous: change.previous?.state || null }); events.emit("changed"); },
       config: this.config.signIn || {},
+      // Kept across restarts: a signed-out machine stays refused until checked.
+      file: path.join(DATA_ROOT, "sign-in.json"),
     });
     // Agents open places themselves through open_place, which never opens
     // the same place twice. config.json's optional "openPlace" block overrides

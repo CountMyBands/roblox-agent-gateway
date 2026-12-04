@@ -7,7 +7,7 @@ import { createPlaceLauncher } from "../lib/place-launcher.js";
 import { backendOs, macLaunchScript, macStudioBinary,parseElapsed, parseMacProcesses, parseWindowsProcesses, placeFromCommandLine, protocolLaunch, shQuote } from "../lib/place-hosts.js";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const FAST = { waitMs: 2_000, maxWaitMs: 2_000, pollMs: 20, connectTimeoutMs: 400, identifyTimeoutMs: 200, identifyPollMs: 10 };
+const FAST = { waitMs: 2_000, maxWaitMs: 2_000, pollMs: 20, connectTimeoutMs: 400, identifyTimeoutMs: 200, identifyPollMs: 10, launchGapMs: 0 };
 
 // One fake machine 'win': Studio processes the host reports, windows the MCP
 // list shows, and what a launch does.

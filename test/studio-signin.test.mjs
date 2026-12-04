@@ -48,9 +48,11 @@ test("Studio's login events are read from the scan, newest event deciding", () =
   assert.equal(signInStateFrom(parseSignInScan("LOG x_Studio_1_last.log\nnothing here")).state, "unknown");
 });
 
-test("copies started together that lose the race for the saved session do not mean signed out", () => {
-  // The Mac on 2026-12-04: three copies started within 5 s; one signed in,
-  // the other two opened on the login dialog.
+test("a dialog right after another Studio's sign-in is still a sign-out: the race loser logged the account out", () => {
+  // The Mac on 2026-12-04: three copies started within 5 s. 128e3 signed in;
+  // 754ef's token refresh then failed, and it deleted the saved cookie and
+  // logged it out on Roblox before its dialog; 1a58c found no cookie at all.
+  // The Mac stayed signed out until the user signed in again.
   const RACE = [
     "LOG 0.749.0_20261204T032546Z_Studio_1a58c_last.log",
     line("2026-12-04T03:25:49.388Z", DIALOG),
@@ -62,15 +64,42 @@ test("copies started together that lose the race for the saved session do not me
     line("2026-12-04T03:22:38.785Z", SUCCESS),
   ].join("\n");
   const out = signInStateFrom(parseSignInScan(RACE));
-  assert.equal(out.state, "signed_in");
-  assert.equal(out.log, "0.749.0_20261204T032541Z_Studio_128e3_last.log");
+  assert.equal(out.state, "signed_out");
+  assert.equal(out.log, "0.749.0_20261204T032546Z_Studio_1a58c_last.log");
+  // Signing in again clears it.
+  const back = parseSignInScan(`LOG z_Studio_9_last.log\n${line("2026-12-04T03:50:00.000Z", SUCCESS)}\n${RACE}`);
+  assert.equal(signInStateFrom(back).state, "signed_in");
+});
 
-  // A dialog well after the last sign-in is a real sign-out.
-  const later = parseSignInScan(`LOG z_Studio_9_last.log\n${line("2026-12-04T03:30:00.000Z", DIALOG)}\n${RACE}`);
-  assert.equal(signInStateFrom(later).state, "signed_out");
-  // So is a dialog after a success in the same window (no race there).
-  const own = parseSignInScan(`LOG a_Studio_1_last.log\n${line("2026-12-04T03:00:10.000Z", DIALOG)}\n${line("2026-12-04T03:00:00.000Z", SUCCESS)}`);
-  assert.equal(signInStateFrom(own).state, "signed_out");
+test("a restart keeps a signed-out machine refused, and checks an unchecked one before the first launch", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-signin-state-"));
+  const file = path.join(dir, "sign-in.json");
+  try {
+    const scans = fakeScans(TONIGHT);
+    const hostFor = () => ({ host: scans.host, label: "MacBook" });
+    const first = createSignInWatch({ hostFor, file, config: { reuseMs: 0 } });
+    assert.equal(await first.problemNow("agent"), "Studio on agent is signed out: sign in", "never checked: problemNow checks before answering");
+    assert.equal(scans.count, 1);
+    first.shutdown();
+
+    // The gateway restarts. Before any check, the saved state holds.
+    scans.output = "GATEWAY_JSON:true"; // and the logs say nothing either way
+    const second = createSignInWatch({ hostFor, file, config: { reuseMs: 0 } });
+    assert.equal(second.problem("agent"), "Studio on agent is signed out: sign in");
+    assert.equal(await second.problemNow("agent"), "Studio on agent is signed out: sign in");
+    assert.equal(scans.count, 2, "the loaded state is checked again before a launch");
+
+    // Signed in: saved too, and a restart checks it again before trusting it.
+    scans.output = `LOG new_Studio_1_last.log\n${line("2026-12-04T04:00:00.000Z", SUCCESS)}`;
+    assert.equal(await second.problemNow("agent"), null);
+    second.shutdown();
+    const third = createSignInWatch({ hostFor, file, config: { reuseMs: 0 } });
+    scans.output = `LOG newer_Studio_2_last.log\n${line("2026-12-04T04:10:00.000Z", DIALOG)}`;
+    assert.equal(await third.problemNow("agent"), "Studio on agent is signed out: sign in", "a saved signed_in is not trusted until checked");
+    third.shutdown();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the scan scripts look only at Studio logs for the two login events", () => {
@@ -127,7 +156,7 @@ test("the watch flags a signed-out machine, says what to do, and clears once Stu
 
 // ------------------------------------------------------------------ launches
 
-const FAST = { waitMs: 2_000, maxWaitMs: 2_000, pollMs: 20, connectTimeoutMs: 600, identifyTimeoutMs: 200, identifyPollMs: 10, signInCheckAfterMs: 50, signInCheckEveryMs: 50 };
+const FAST = { waitMs: 2_000, maxWaitMs: 2_000, pollMs: 20, connectTimeoutMs: 600, identifyTimeoutMs: 200, identifyPollMs: 10, signInCheckAfterMs: 50, signInCheckEveryMs: 50, launchGapMs: 0 };
 const COPY = "/Users/me/.rag/places/game-20261203-041302.rbxl";
 
 function fakeMac() {
@@ -215,6 +244,18 @@ test("a test copy that never connects is closed instead of left open; anything e
   assert.equal(own.status, "open_without_mcp");
   assert.equal(world.stopped.length, 1);
   assert.equal(world.procs.length, 1);
+});
+
+test("launches on one machine are spaced apart, so two Studios never race for the session", async (t) => {
+  const world = fakeMac();
+  world.scan = `LOG s_Studio_1_last.log\n${line(new Date().toISOString(), SUCCESS)}`;
+  const times = [];
+  world.onLaunch = (spec) => { times.push(Date.now()); world.listed.push(spec.file); };
+  const { open } = await launcherFor(t, world, { launchGapMs: 300 });
+  const bodies = await Promise.all([0, 1, 2].map((n) => open({ machine: "agent", file: COPY.replace("041302", `04130${n}`) })));
+  assert.deepEqual(bodies.map((b) => b.status), ["connected", "connected", "connected"]);
+  assert.equal(times.length, 3);
+  for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 290, `launch ${i} came ${times[i] - times[i - 1]} ms after the one before`);
 });
 
 // ------------------------------------------------------------------ the sweep

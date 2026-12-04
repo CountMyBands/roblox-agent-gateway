@@ -167,7 +167,9 @@ Lune comes from `RAG_LUNE`, `~/.rokit/bin`, `~/.aftman/bin` or PATH (`rokit add 
 - `open_test_copy` and `open_place` refuse to launch there, with `signed_out: true` and "Studio on <machine> is signed out: sign in".
 - A launch that opens on the login dialog fails within seconds with that message, and a test copy's window is closed.
 - `gateway_status` shows it under `signIn` and on the machine (`signIn: "signed_out"`); the app shows a **Sign in needed** alert in the dashboard, the tray and taskbar badge (more urgent than upload approvals), and a desktop notification.
-The alert clears by itself once Studio there has signed in. The optional `"signIn"` block overrides `checkEveryMs`, `signedOutCheckEveryMs`, `reuseMs` and `startupDelayMs`, and `"enabled": false` turns the checks off.
+The alert clears by itself once Studio there has signed in. The state is kept in `sign-in.json` in the data folder, so a restart starts from it, and a machine not yet checked since the start is checked before its first launch. The optional `"signIn"` block overrides `checkEveryMs`, `signedOutCheckEveryMs`, `reuseMs` and `startupDelayMs`, and `"enabled": false` turns the checks off.
+
+**Launches are spaced 15 s apart per machine** (`launchGapMs` in the `"openPlace"` block). Studios started a second or two apart race for the saved Roblox session: the first refreshes its token, the next one's refresh fails, and that Studio deletes the saved cookie and logs it out on Roblox before showing its login dialog. That signs the account out for every Studio on the machine. On 2026-12-04 it signed the Mac out at 03:07 (copies 2 s apart) and again at 03:25 (three copies within 5 s). So every login dialog counts as a sign-out; none is a harmless race loser.
 
 ## Devices
 
