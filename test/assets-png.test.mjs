@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { decode, encode, whiteout } from "../lib/assets/png.js";
+import { decode, encode, flatten, hasTransparency, visibleLuminance, whiteout } from "../lib/assets/png.js";
 
 const DIRECTORY = fs.mkdtempSync(path.join(os.tmpdir(), "rbx-png-"));
 
@@ -43,6 +43,38 @@ test("whiteout forces RGB white and preserves alpha", () => {
     assert.equal(decoded.data[index + 2], 255);
     assert.equal(decoded.data[index + 3], original.data[index + 3], "alpha must survive");
   }
+});
+
+test("flatten composites over a backdrop, opaque, and leaves the input alone", () => {
+  const data = Buffer.from([
+    255, 255, 255, 255,  // opaque white stays white
+    255, 255, 255, 0,    // fully transparent becomes the backdrop
+    255, 255, 255, 128,  // half-transparent white blends halfway
+    10, 20, 30, 255,
+  ]);
+  const original = { width: 2, height: 2, data: Buffer.from(data) };
+  const flat = flatten(original, [80, 80, 80]);
+  assert.deepEqual([...flat.data], [
+    255, 255, 255, 255,
+    80, 80, 80, 255,
+    168, 168, 168, 255,
+    10, 20, 30, 255,
+  ]);
+  assert.ok(original.data.equals(data), "the input must not change");
+  assert.equal(hasTransparency(original), true);
+  assert.equal(hasTransparency(flat), false);
+});
+
+test("visible luminance weighs only what is drawn", () => {
+  const image = (pixels) => ({ width: pixels.length, height: 1, data: Buffer.from(pixels.flat()) });
+  assert.equal(visibleLuminance(image([[255, 255, 255, 255], [0, 0, 0, 0]])), 255, "a transparent black pixel does not darken white art");
+  assert.equal(visibleLuminance(image([[0, 0, 0, 255], [255, 255, 255, 0]])), 0);
+  assert.equal(visibleLuminance(image([[255, 255, 255, 0]])), null, "nothing drawn");
+});
+
+test("a lower deflate level still round-trips", () => {
+  const original = gradient(33, 21);
+  assert.ok(decode(encode(original, { level: 1 })).data.equals(original.data));
 });
 
 test("a non-PNG is rejected with a clear message", () => {

@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { DEFAULT_REVIEW, MAX_IMAGES, PromptError, buildPrompt, canReviewAllMedia, chunkImageVerdicts, communityStandards, hasCompleteCoverage, mergeChunks, promptTemplate, resolveCommand, runReview, screeningSplit, shouldFallBack, viewableImages, worthScreening } from "../lib/assets/review.js";
+import { decode, encode, flatten, hasTransparency } from "../lib/assets/png.js";
+import { BACKDROP, DEFAULT_REVIEW, LOOK_ONLY, MAX_IMAGES, NO_TOOLS, PromptError, backdropFor, buildPrompt, canReviewAllMedia, chunkImageVerdicts, codexArgs, communityStandards, hasCompleteCoverage, mergeChunks, promptTemplate, resolveCommand, runReview, screeningCopies, screeningSplit, shouldFallBack, viewableImages, worthScreening } from "../lib/assets/review.js";
 
 const request = {
   type: "Images",
@@ -144,6 +145,91 @@ test("an edit to the prompt file takes effect without a restart, and a missing o
   }
   assert.doesNotMatch(buildPrompt(request, request.files), /A MARKER ADDED BY THE TEST/);
   assert.doesNotMatch(buildPrompt(request, request.files), /Placeholders, all substituted verbatim/);
+});
+
+test("the screening model gets no shell, no other tool that starts a process, and none of the user's own config", () => {
+  const args = codexArgs({ model: "gpt-5.6-luna", effort: "max", workDir: "C:/tmp/review-x", schemaPath: "C:/tmp/review-x/schema.json", outputPath: "C:/tmp/review-x/verdict.json", images: ["C:/tmp/review-x/1-a.png", "C:/snap/1-b.jpg"] });
+  const disabled = args.flatMap((arg, index) => (arg === "--disable" ? [args[index + 1]] : []));
+  for (const feature of ["shell_tool", "unified_exec", "shell_snapshot", "code_mode_host", "hooks", "multi_agent", "plugins", "apps", "browser_use", "computer_use"]) {
+    assert.ok(disabled.includes(feature), `${feature} must be disabled`);
+  }
+  assert.ok(args.includes("--ignore-user-config"), "the user's MCP servers, plugins and hooks stay out");
+  assert.ok(args.includes("--ignore-rules"));
+  assert.ok(args.includes("web_search=disabled"));
+  assert.equal(args[0], "exec");
+  assert.equal(args[args.indexOf("-s") + 1], "read-only");
+  assert.equal(args[args.indexOf("-C") + 1], "C:/tmp/review-x", "it runs in its scratch folder, not the gateway's checkout");
+  assert.equal(args[args.indexOf("-m") + 1], "gpt-5.6-luna");
+  assert.ok(args.includes("model_reasoning_effort=max"));
+  assert.deepEqual(args.flatMap((arg, index) => (arg === "-i" ? [args[index + 1]] : [])), ["C:/tmp/review-x/1-a.png", "C:/snap/1-b.jpg"]);
+  assert.equal(args.at(-1), "-", "the prompt arrives on stdin");
+  assert.equal(args.includes("--dangerously-bypass-approvals-and-sandbox"), false);
+  // Every value is a plain token, so nothing changes if the line passes through cmd.exe.
+  assert.ok(NO_TOOLS.every((arg) => /^[\w.=-]+$/.test(arg)), NO_TOOLS.join(" "));
+});
+
+test("the prompt tells the model to look, not to run anything, and no prompt edit can drop that", () => {
+  const prompt = buildPrompt(request, request.files);
+  assert.ok(prompt.endsWith(LOOK_ONLY));
+  assert.match(LOOK_ONLY, /do not run commands, open or read files, or try to decode an image yourself/);
+  assert.match(LOOK_ONLY, /grey backdrop/);
+});
+
+// A white glyph on a transparent square, the kind that came back as a blank to the model.
+function whiteGlyph(file) {
+  const size = 8;
+  const data = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const at = (y * size + x) * 4;
+      data.fill(255, at, at + 3);
+      data[at + 3] = x >= 2 && x < 6 && y >= 2 && y < 6 ? 255 : 0;
+    }
+  }
+  fs.writeFileSync(file, encode({ width: size, height: size, data }));
+  return fs.readFileSync(file);
+}
+
+test("transparent PNGs are shown to the model over a contrasting grey; the originals are untouched", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-copies-"));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "review-work-"));
+  try {
+    const glyph = path.join(dir, "0-star.png");
+    const glyphBytes = whiteGlyph(glyph);
+
+    const darkGlyph = path.join(dir, "1-dark.png");
+    const dark = decode(glyphBytes);
+    for (let index = 0; index < dark.data.length; index += 4) dark.data.fill(0, index, index + 3);
+    fs.writeFileSync(darkGlyph, encode(dark));
+
+    const opaque = path.join(dir, "2-opaque.png");
+    fs.writeFileSync(opaque, encode(flatten(decode(glyphBytes), [0, 0, 0])));
+    const jpeg = path.join(dir, "3-photo.jpg");
+    fs.writeFileSync(jpeg, "not decoded");
+    const broken = path.join(dir, "4-broken.png");
+    fs.writeFileSync(broken, "not a png");
+
+    const shown = await screeningCopies([glyph, darkGlyph, opaque, jpeg, broken], work);
+
+    assert.equal(path.dirname(shown[0]), work, "the copy lives in the screening's scratch folder");
+    assert.equal(path.basename(shown[0]), "1-star.png", "numbered like the prompt's list, with the art's own name");
+    const copy = decode(fs.readFileSync(shown[0]));
+    assert.equal(hasTransparency(copy), false);
+    const pixel = (image, x, y) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)];
+    const behindLight = BACKDROP.behindLight;
+    assert.deepEqual(pixel(copy, 0, 0), [behindLight, behindLight, behindLight, 255], "white art gets the darker backdrop");
+    assert.deepEqual(pixel(copy, 3, 3), [255, 255, 255, 255], "the art itself is unchanged");
+    assert.deepEqual(backdropFor(dark), [BACKDROP.behindDark, BACKDROP.behindDark, BACKDROP.behindDark], "dark art gets the lighter one");
+    assert.deepEqual(pixel(decode(fs.readFileSync(shown[1])), 0, 0), [BACKDROP.behindDark, BACKDROP.behindDark, BACKDROP.behindDark, 255]);
+
+    assert.equal(shown[2], opaque, "an image with nothing transparent is shown as it is");
+    assert.equal(shown[3], jpeg, "only PNGs are flattened");
+    assert.equal(shown[4], broken, "an image that will not decode is still shown, as it is");
+    assert.ok(fs.readFileSync(glyph).equals(glyphBytes), "the upload's file is never touched");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test("a spent model is a reason to ask another one; a broken request is not", () => {
