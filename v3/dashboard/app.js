@@ -1,0 +1,99 @@
+// The dashboard shell: sidebar, hash routing and overlays.
+// Main tabs: Devices · Uploads · Activity. Settings and Connect sit at the
+// bottom of the sidebar and open as windows over the app (#/settings/...,
+// #/connect). Each view module exports `mount(ctx)` and returns an optional
+// cleanup function; ctx = { view, actions, setTitle, navigate, overlay }.
+import { h, render, icon, poll } from './ui.js';
+import { get, signedIn } from './api.js';
+
+const TABS = [
+  { id: 'devices', label: 'Devices', icon: 'devices', load: () => import('./views/devices.js') },
+  { id: 'uploads', label: 'Uploads', icon: 'uploads', load: () => import('./views/uploads.js') },
+  { id: 'activity', label: 'Activity', icon: 'activity', load: () => import('./views/activity.js') },
+];
+const OVERLAYS = {
+  settings: () => import('./views/settings.js'),
+  connect: () => import('./views/connect.js'),
+  'add-machine': () => import('./views/addMachine.js'),
+};
+
+const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+let cleanupView = null; let cleanupOverlay = null; let currentTab = null;
+let uploadsWaiting = 0; let gatewayDown = false; let mode = 'observe';
+
+function drawSidebar() {
+  const route = parse();
+  render($('nav'), TABS.map((t) => h('a', { href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null },
+    icon(t.icon), t.label,
+    t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null)));
+  render($('side-foot'),
+    h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, icon('settings'), 'Settings'),
+    h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, icon('connect'), 'Connect'),
+    mode === 'observe' ? h('div', { class: 'watching', 'data-tip': 'Running beside the current gateway: it watches, it does not launch, play, edit or upload' }, icon('eye'), 'Watching only') : null,
+    h('div', { class: 'version' }, 'v3.0.0'));
+}
+
+/** @returns {{tab: string, overlay: string|null, rest: string[]}} */
+function parse() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  if (parts[0] && OVERLAYS[parts[0]]) return { tab: currentTab ?? 'devices', overlay: parts[0], rest: parts.slice(1) };
+  const tab = TABS.some((t) => t.id === parts[0]) ? parts[0] : 'devices';
+  return { tab, overlay: null, rest: parts.slice(1) };
+}
+
+const ctxBase = {
+  view: () => $('view'),
+  actions: () => $('actions'),
+  setTitle: (t) => { $('title').textContent = t; document.title = `${t} · Roblox Agent Gateway`; },
+  navigate: (hash) => { location.hash = hash; },
+  overlay: () => $('overlay'),
+  closeOverlay: () => { location.hash = `#/${currentTab ?? 'devices'}`; },
+};
+
+async function route() {
+  const r = parse();
+  if (r.tab !== currentTab) {
+    cleanupView?.(); cleanupView = null;
+    currentTab = r.tab;
+    render($('view')); render($('actions'));
+    try {
+      const mod = await TABS.find((t) => t.id === r.tab).load();
+      cleanupView = (await mod.mount({ ...ctxBase, rest: r.rest })) ?? null;
+    } catch (e) {
+      // A view that fails to load must not block Settings or Connect from opening.
+      render($('view'), h('div', { class: 'empty' }, 'This page could not load. ', String(e?.message ?? e)));
+    }
+  }
+  cleanupOverlay?.(); cleanupOverlay = null; render($('overlay'));
+  if (r.overlay) {
+    try {
+      const mod = await OVERLAYS[r.overlay]();
+      cleanupOverlay = (await mod.mount({ ...ctxBase, rest: r.rest })) ?? null;
+    } catch (e) {
+      render($('overlay'), h('div', { class: 'scrim' }, h('div', { class: 'window empty' }, 'This window could not load. ', String(e?.message ?? e))));
+    }
+  }
+  drawSidebar();
+}
+
+function drawBanner() {
+  render($('banner'), gatewayDown ? h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.') : null);
+}
+
+async function refreshShell() {
+  try {
+    const status = await get('/status');
+    gatewayDown = false;
+    mode = status?.mode ?? status?.gateway?.mode ?? mode;
+    if (signedIn()) {
+      const uploads = await get('/uploads').catch(() => null);
+      uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
+    }
+  } catch { gatewayDown = true; }
+  drawBanner(); drawSidebar();
+}
+
+window.addEventListener('hashchange', route);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && parse().overlay) ctxBase.closeOverlay(); });
+route();
+poll(refreshShell, 5000);

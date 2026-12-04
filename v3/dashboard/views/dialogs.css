@@ -1,0 +1,67 @@
+/* Dialogs: Change hub (settings.js), Connect an agent (connect.js), Add a machine (addMachine.js). */
+
+.dlg-scrim { z-index: 110; }
+.dlg { overflow: visible; width: 452px; max-width: calc(100vw - 32px); background: var(--panel); }
+.dlg-title { display: flex; align-items: center; gap: 10px; margin: 0; padding: 20px 24px 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+.dlg-title .warn-ic { width: 18px; height: 18px; color: var(--warning); flex: none; }
+.dlg-body { padding: 10px 24px 0; color: var(--ink-2); font-size: 14px; line-height: 20px; }
+.dlg-body p { margin: 0 0 8px; }
+.dlg-body ul { margin: 0; padding-left: 18px; }
+.dlg-body li { margin: 4px 0; }
+.dlg-body li::marker { color: var(--muted); }
+.dlg-field { display: flex; align-items: center; gap: 12px; margin: 14px 24px 0; font-size: 13px; color: var(--muted); }
+.dlg-field select { flex: 1; height: 32px; }
+.dlg > .set-err { margin: 12px 24px 0; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 20px 24px 20px; }
+.dlg-actions .btn { height: 34px; padding: 0 16px; font-size: 14px; }
+
+/* Window dialogs with a header, tabs, a body and a footer (Connect, Add a machine). */
+.wdlg { width: 736px; max-width: calc(100vw - 32px); }
+.wdlg.narrow { width: 520px; }
+.dlg .btn { white-space: nowrap; flex: none; }
+.wdlg-h { display: flex; align-items: center; padding: 18px 16px 0 24px; }
+.wdlg-h h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); }
+.wdlg-x { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.wdlg-x:hover { background: var(--raised); color: var(--ink); }
+.wdlg-x svg { width: 16px; height: 16px; }
+.tabs { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--line); }
+.tabs button { position: relative; height: 38px; padding: 0 8px; border: 0; background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; cursor: pointer; }
+.tabs button:hover { color: var(--ink-2); }
+.tabs button.on { color: var(--ink); font-weight: 600; }
+.tabs button.on::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--ink); }
+.wdlg-b { padding: 18px 24px 18px; }
+.wdlg-f { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 12px 16px 12px 24px; border-top: 1px solid var(--line); background: var(--page); border-radius: 0 0 var(--radius-lg) var(--radius-lg); font-size: 14px; }
+.wdlg-f .r { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.wdlg-f .btn { height: 34px; padding: 0 16px; font-size: 14px; }
+.hint { margin-top: 8px; font-size: 13px; color: var(--muted); }
+
+/* Copy line */
+.cmd { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--page); }
+.cmd code { flex: 1; min-width: 0; font: 13px/20px var(--mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd .btn { flex: none; }
+
+/* Status line: a hollow ring while waiting, never animated. */
+.ring { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+.wait { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+
+/* Add a machine: code */
+.code-box { display: flex; align-items: center; gap: 8px; padding: 16px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--page); }
+.code-box .digit { width: 40px; height: 48px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raised); font: 600 22px var(--mono); color: var(--faint); }
+.code-box .gap { width: 12px; }
+.code-box .btn { margin-left: auto; }
+.steps { list-style: none; margin: 16px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.steps li { display: flex; align-items: center; gap: 12px; min-height: 30px; color: var(--ink-2); }
+.steps .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--line-2); font-size: 12px; color: var(--muted); flex: none; }
+.steps .btn { margin-left: auto; }
+
+/* Add a machine: SSH */
+.form-row { display: grid; grid-template-columns: 1fr 160px; gap: 12px; }
+.form-row label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.form-row .field { height: 34px; }
+.form-row .field[disabled] { opacity: .6; }
+.keyline { display: flex; align-items: center; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.keyline b { color: var(--ink-2); font-weight: 600; margin-left: 4px; }
+.checks { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--page); display: flex; flex-direction: column; gap: 8px; }
+.checks div { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
+.soon { white-space: nowrap; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.soon .dot { background: var(--faint); }

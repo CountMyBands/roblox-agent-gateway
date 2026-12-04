@@ -1,0 +1,675 @@
+// Settings: an overlay window over the app (#/settings/<page>,
+// #/settings/machine/<id>). Left: search, the Rules pages, every machine, the
+// System pages. Right: grouped cards of rows (name, one line, control). Rows
+// come from GET /api/settings, so only the 32 real rules exist and every value
+// shown is the gateway's own; this file only decides where each rule sits and
+// the short line under its name. Writes go to POST /api/settings; a failed
+// write shows its error under the row. A rule not placed below still shows,
+// under "Other", so a new rule is never hidden.
+import { h, render, icon, svg, ago } from '../ui.js';
+import { get, post, isHub } from '../api.js';
+
+// ------------------------------------------------------------------ layout
+
+/** Pages with global rules, in the left list's order. `rows` are rule ids; '@tools' is the tools grid, '@hub' the hub row. */
+export const PAGES = {
+  general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub'] }] },
+  agents: {
+    title: 'Agents', group: 'Rules', icon: 'chat', sections: [
+      { title: 'Playtests', rows: ['playtests.agentPlay'] },
+      { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
+      { title: 'Tools', rows: ['@tools'] },
+    ],
+  },
+  uploads: {
+    title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
+      { title: 'Approval', rows: ['uploads.locked', 'uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval'] },
+      { title: 'Screening', rows: ['screening.enabled', 'screening.model', 'screening.effort'] },
+    ],
+  },
+  studio: {
+    title: 'Studio', group: 'Rules', icon: 'studio', sections: [
+      { title: 'Opening Studio', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds'] },
+      { title: 'Stuck Studios', rows: ['health.callTimeoutMs', 'health.probeTimeoutMs'] },
+    ],
+  },
+  rojo: { title: 'Rojo', group: 'Rules', icon: 'rojo', sections: [{ title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] }] },
+  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan'] }] },
+  storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
+};
+
+/** A machine's page. '@reach' is the read-only "how it is reached" row. */
+export const MACHINE_SECTIONS = [
+  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Permissions', rows: ['devices.canApprove', 'machines.allowOpenPlace', 'playtests.agentPlay', 'recordings.allowed'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
+  { title: 'Tools', rows: ['@tools'] },
+  { title: 'Studio timings', note: 'Grey = same as every machine', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+  { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
+];
+/** Rows the hub's own page leaves out: the hub is always on and always approves. */
+const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);
+
+/** The one line under a rule's name (the full `why` is on hover). A rule without one shows its `why`. */
+const LINE = {
+  'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
+  'app.launchAtLogin': 'Agents reach it only while the app is running.',
+  'devices.canApprove': 'Off: its window can only watch.',
+  'playtests.allowed': 'Throwaway copies of a place, for agents to playtest in.',
+  'playtests.autoPick': 'Off: only when an agent names it.',
+  'uploads.locked': 'Nothing is sent to Roblox while this is on.',
+  'uploads.autoDecide.approveClear': 'Only when the screening calls every image clear.',
+  'uploads.autoDecide.approveWithoutImages': 'Audio, meshes and models have nothing to screen.',
+  'uploads.animations.requireApproval': 'Off: they upload from Studio straight away.',
+  'screening.enabled': 'A second opinion on every image before it goes up.',
+  'screening.model': 'The model that judges the artwork.',
+  'screening.effort': 'Higher is slower and more thorough.',
+  'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
+  'playtests.warmupSeconds': 'Play too soon can crash Studio.',
+  'health.callTimeoutMs': 'How long one call to Studio may take.',
+  'health.probeTimeoutMs': 'A slow answer to a short check means Studio is stuck.',
+  'devices.allowLan': 'Fastest at home. Off keeps devices on your tailnet.',
+  'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
+  'data.images.keepDays': 'Screenshots and other images tools return.',
+  'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
+  'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
+  'rojo.maySync': (m) => (m?.hub ? 'Auto: yes, where projects are hosted.' : 'Auto: no, only where projects are hosted.'),
+  'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
+  // Title-only rows on a machine page.
+  'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.allowOpenPlace': null, 'recordings.allowed': null, 'testCopies.maxPerMachine': null,
+  'playtests.agentPlay': null,
+};
+
+/** The four ways a Rojo project may reach another machine (rojo.links.allowed's items). */
+const LINK_KINDS = [
+  { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project.' },
+  { id: 'sshTunnel', title: 'SSH tunnel', line: 'Through the gateway\'s own connection to a machine.' },
+  { id: 'tailscale', title: 'Tailscale', line: 'To machines on your tailnet.' },
+  { id: 'lan', title: 'LAN', line: 'To machines on your local network.' },
+];
+
+/** Choice labels as shown. */
+const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', no: 'No', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+
+/** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
+export const TOOL_GROUPS = [
+  { title: 'Uploads', test: (n) => /^(upload_|update_)/.test(n) || ['asset_request_status', 'cancel_asset_request', 'asset_context'].includes(n) },
+  { title: 'Studio windows', test: (n) => ['open_place', 'open_test_copy', 'close_studio', 'close_test_copy', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart'].includes(n) },
+  { title: 'Playtests', test: (n) => ['start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot'].includes(n) },
+  { title: 'Read the place', test: (n) => ['search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions'].includes(n) },
+  { title: 'Edit the place', test: (n) => ['execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset'].includes(n) || n.startsWith('rojo_') },
+  { title: 'Generate', test: (n) => n.startsWith('generate_') || ['auto_setup_avatar', 'segment_mesh', 'wait_job_finished'].includes(n) },
+  { title: 'Images', test: (n) => ['save_image', 'store_image'].includes(n) },
+  { title: 'Skills & web', test: (n) => /skill/.test(n) || ['http_get', 'subagent', 'submit_feedback', 'open_cloud_invoke'].includes(n) },
+];
+
+// ------------------------------------------------------------------ pure helpers (tested)
+
+/** "A", "A and B", "A, B and C". @param {string[]} names */
+export function joinNames(names) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** Which page each rule sits on: {global: Map<id, page>, machine: Set<id>, otherGlobal: id[], otherMachine: id[]}. @param {{id: string, scopes: string[]}[]} rules */
+export function placeRules(rules) {
+  const onPages = new Map();
+  for (const [page, p] of Object.entries(PAGES)) for (const s of p.sections) for (const r of s.rows) if (!r.startsWith('@')) onPages.set(r, page);
+  onPages.set('machines.hub', 'general');
+  onPages.set('tools.disabled', 'agents');
+  const onMachine = new Set(MACHINE_SECTIONS.flatMap((s) => s.rows).filter((r) => !r.startsWith('@')));
+  onMachine.add('tools.disabled');
+  const otherGlobal = []; const otherMachine = [];
+  for (const r of rules) {
+    if (r.scopes.includes('global') && !onPages.has(r.id)) otherGlobal.push(r.id);
+    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id)) otherMachine.push(r.id);
+  }
+  return { global: onPages, machine: onMachine, otherGlobal, otherMachine };
+}
+
+/** The unit and number a value is shown with: milliseconds show as seconds. @param {{kind: string, unit?: string}} type @param {*} v */
+export function shown(type, v) {
+  const unit = type.unit === 'ms' ? 's' : type.unit ?? '';
+  if (v === null || v === undefined) return { text: '', unit };
+  return { text: String(type.unit === 'ms' ? v / 1000 : v), unit };
+}
+
+/** Reads a typed number back: {value} or {error}. @param {{kind: string, unit?: string, nullable?: boolean}} type @param {string} text */
+export function parseShown(type, text) {
+  const t = String(text).trim();
+  if (!t) return type.nullable ? { value: null } : { error: 'Give a number.' };
+  const n = Number(t);
+  if (!Number.isFinite(n)) return { error: 'Give a number.' };
+  return { value: type.unit === 'ms' ? Math.round(n * 1000) : n };
+}
+
+/** A value in words, for summaries. @param {{kind: string, unit?: string}} type @param {*} v */
+export function words(type, v) {
+  if (type.kind === 'switch') return v ? 'on' : 'off';
+  if (v === null) return 'no limit';
+  if (type.kind === 'number' || type.kind === 'duration') { const s = shown(type, v); return `${s.text}${s.unit ? ` ${s.unit}` : ''}`; }
+  if (Array.isArray(v)) return v.length ? v.join(', ') : 'none';
+  return CHOICE_LABEL[v] ?? String(v);
+}
+
+/** How many values differ from their defaults: global ones plus each machine's own. @param {*} settings */
+export function changedCount(settings) {
+  let n = 0;
+  for (const r of settings?.rules ?? []) {
+    if (r.global?.changed) n += 1;
+    for (const e of Object.values(r.machines ?? {})) if (e.from === 'machine' && e.changed) n += 1;
+  }
+  return n;
+}
+
+/** "Off on Windows PC and Second PC." for a global rule some machines set differently, or null. @param {*} rule @param {(id: string) => string} nameOf */
+export function overrideLine(rule, nameOf) {
+  if (!rule.global || !rule.machines) return null;
+  const g = JSON.stringify(rule.global.value);
+  const diff = Object.entries(rule.machines).filter(([, e]) => e.from === 'machine' && JSON.stringify(e.value) !== g);
+  if (!diff.length) return null;
+  /** @type {Map<string, string[]>} */
+  const byValue = new Map();
+  for (const [m, e] of diff) { const w = words(rule.type, e.value); byValue.set(w, [...(byValue.get(w) ?? []), nameOf(m)]); }
+  return [...byValue].map(([w, ms]) => (rule.type.kind === 'switch' ? `${w === 'on' ? 'On for' : 'Off on'} ${joinNames(ms)}.` : `${w} on ${joinNames(ms)}.`)).join(' ');
+}
+
+/** Tool names grouped for a grid: off ones first, then by purpose. @param {string[]} names @param {string[]} off @param {string} [filter] */
+export function toolGroups(names, off, filter = '') {
+  const q = filter.trim().toLowerCase();
+  const offSet = new Set(off);
+  const list = [...new Set(names)].filter((n) => !q || n.toLowerCase().includes(q));
+  const groups = [{ title: 'Off', off: true, tools: list.filter((n) => offSet.has(n)) }];
+  const rest = list.filter((n) => !offSet.has(n));
+  const used = new Set();
+  for (const g of TOOL_GROUPS) {
+    const tools = rest.filter((n) => !used.has(n) && g.test(n));
+    tools.forEach((n) => used.add(n));
+    groups.push({ title: g.title, off: false, tools });
+  }
+  groups.push({ title: 'Other', off: false, tools: rest.filter((n) => !used.has(n)) });
+  return groups.filter((g) => g.tools.length);
+}
+
+/** True when a row matches the search. @param {string} q @param {...*} texts */
+export function matches(q, ...texts) {
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = texts.filter((t) => typeof t === 'string').join(' ').toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** The settings route from the hash rest: {page} or {machine}. @param {string[]} rest */
+export function parseRoute(rest = []) {
+  if (rest[0] === 'machine' && rest[1]) return { page: null, machine: decodeURIComponent(rest[1]) };
+  if (rest[0] && PAGES[rest[0]]) return { page: rest[0], machine: null };
+  return { page: 'general', machine: null };
+}
+
+// ------------------------------------------------------------------ icons this window needs (local, so ui.js stays the shell's)
+
+const PATHS = {
+  sliders: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11M5.5 3v3M10.5 6.5v3M7 10v3',
+  chat: 'M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z',
+  upload: 'M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10',
+  rojo: 'M5 13.5V2.5h4a2.75 2.75 0 0 1 0 5.5H5M8.5 8l3 5.5',
+  globe: 'M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM1.5 8h13M8 1.5c2 2 2.6 4.2 2.6 6.5S10 12.5 8 14.5M8 1.5C6 3.5 5.4 5.7 5.4 8S6 12.5 8 14.5',
+  disk: 'M3 3.8C3 2.8 5.2 2 8 2s5 .8 5 1.8v8.4c0 1-2.2 1.8-5 1.8s-5-.8-5-1.8zM3 3.8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8M3 8c0 1 2.2 1.8 5 1.8S13 9 13 8',
+  shield: 'M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6z',
+  warn: 'M8 2 14.5 13.5h-13zM8 6.5v3.2M8 11.6v.1',
+  check: 'M3.5 8.6l3 3 6-7',
+  x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+};
+/** @param {string} name @param {string} [cls] */
+export function sicon(name, cls) {
+  if (!PATHS[name]) return icon(/** @type {*} */ (name), cls);
+  return svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
+}
+
+// ------------------------------------------------------------------ the window
+
+/** Last answers, so moving between pages redraws at once. */
+const cache = { settings: null, status: null, map: null, tools: null };
+
+/** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (h: string) => void}} ctx */
+export async function mount(ctx) {
+  const root = ctx.overlay();
+  const st = { route: parseRoute(ctx.rest), query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, adding: false, focusAdd: false };
+  const hub = isHub();
+  let alive = true;
+
+  async function load() {
+    try {
+      const [settings, status, map, tools] = await Promise.all([
+        get('/settings'), get('/status').catch(() => null), get('/devices-map').catch(() => null), get('/tools').catch(() => null),
+      ]);
+      Object.assign(cache, { settings, status, map, tools });
+      st.loadError = null;
+    } catch (e) { st.loadError = e?.message ?? String(e); }
+    if (alive) draw();
+  }
+
+  // -------------------------------------------------------------- data views
+
+  const rules = () => new Map((cache.settings?.rules ?? []).map((r) => [r.id, r]));
+  const hubId = () => cache.status?.hub ?? cache.map?.hub ?? null;
+  /** @returns {{id: string, name: string, hub: boolean, os: string, reach: string, state: string, enabled: boolean, connectedAt: string|null}[]} */
+  function machines() {
+    const R = rules();
+    return (cache.settings?.machines ?? []).map((id) => {
+      const s = cache.status?.machines?.find((m) => m.name === id);
+      const mm = cache.map?.machines?.find((m) => m.id === id);
+      const label = R.get('machines.label')?.machines?.[id]?.value;
+      const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
+      return {
+        id, name: label || s?.label || mm?.label || id, hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
+        configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown', enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
+      };
+    });
+  }
+  const nameOf = (id) => machines().find((m) => m.id === id)?.name ?? id;
+  const machineIcon = (m) => (m.os === 'mac' || (m.os === 'auto' && /mac/i.test(m.name)) ? 'laptop' : 'monitor');
+  /** The machine a route names, by id or by name. */
+  const routeMachine = () => {
+    const want = st.route.machine;
+    return want ? machines().find((m) => m.id === want) ?? machines().find((m) => m.name.toLowerCase() === want.toLowerCase()) ?? null : null;
+  };
+
+  // -------------------------------------------------------------- writes
+
+  /** @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean}} body */
+  async function write(rule, body) {
+    const key = `${rule}|${body.target ?? ''}`;
+    try {
+      await post('/settings', { rule, scope: body.scope ?? 'global', ...(body.target ? { target: body.target } : {}), ...(body.reset ? { reset: true } : { value: body.value }), ...(body.unlock ? { unlock: true } : {}) });
+      st.errors.delete(key);
+      cache.settings = await get('/settings');
+      if (rule === 'machines.hub' || rule === 'machines.label') cache.status = await get('/status').catch(() => cache.status);
+    } catch (e) {
+      st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
+    }
+    if (alive) draw();
+  }
+
+  // -------------------------------------------------------------- controls
+
+  const ro = !hub;
+  /** @param {boolean} on @param {(v: boolean) => void} set @param {string} label @param {string} fk */
+  const sw = (on, set, label, fk) => h('button', { type: 'button', class: `switch${on ? ' on' : ''}`, role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': label, 'data-fk': fk, disabled: ro, onclick: () => set(!on) });
+
+  /** One row's control for a rule value. @param {*} rule @param {{value: *, from: string}} eff @param {(v: *) => void} set @param {{fk: string, inherited?: boolean}} o */
+  function control(rule, eff, set, o) {
+    const t = rule.type; const v = eff?.value;
+    switch (t.kind) {
+      case 'switch': return sw(v === true, set, rule.title, o.fk);
+      case 'number': case 'duration': {
+        const s = shown(t, v);
+        return h('label', { class: `set-num${o.inherited ? ' inherit' : ''}` },
+          h('input', {
+            class: 'field mono', type: 'text', inputmode: 'decimal', value: s.text, placeholder: t.nullable ? 'No limit' : '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro,
+            onchange: (e) => { const p = parseShown(t, e.target.value); if (p.error) { st.errors.set(o.fk, p.error); draw(); } else set(p.value); },
+            onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+          }),
+          s.unit ? h('span', { class: 'unit' }, s.unit) : null);
+      }
+      case 'choice':
+        return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
+          (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
+      case 'text': case 'machines':
+        return h('input', {
+          class: `field set-text${rule.id === 'screening.model' ? ' mono' : ''}`, type: 'text', value: Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro,
+          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : '',
+          onchange: (e) => set(t.kind === 'machines' ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : e.target.value),
+          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+        });
+      default: return null;
+    }
+  }
+
+  const resetBtn = (onclick, fk) => h('button', { type: 'button', class: 'set-reset', 'data-fk': fk, disabled: ro, 'data-tip': 'Back to the value below', onclick }, 'Reset');
+  const errLine = (key) => (st.errors.has(key) ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), st.errors.get(key)) : null);
+  const titleBits = (rule, { perMachine = false } = {}) => [
+    rule.title,
+    perMachine ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null,
+    rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: protects your account, machines or games' }, sicon('shield')) : null,
+  ];
+  /** @param {string} id @param {*} m @param {*} rule */
+  const lineOf = (id, m, rule) => {
+    if (!(id in LINE)) return rule?.why ?? null;
+    const l = LINE[id];
+    return typeof l === 'function' ? l(m, rule) : l;
+  };
+
+  /** A rule row. scope 'global' or 'machine' (with machine m). @param {*} rule @param {'global'|'machine'} scope @param {*} [m] */
+  function ruleRow(rule, scope, m) {
+    const target = scope === 'machine' ? m.id : undefined;
+    const eff = scope === 'machine' ? rule.machines?.[m.id] : rule.global;
+    if (!eff) return null;
+    const fk = `${rule.id}|${target ?? ''}`;
+    const layer = scope === 'machine' ? 'machine' : 'user';
+    const sharesGlobal = scope === 'machine' && rule.scopes.includes('global');
+    const owns = eff.from === layer;
+    const canReset = owns && (eff.changed || sharesGlobal);
+    const set = (value) => write(rule.id, { scope, target, value });
+    const reset = () => write(rule.id, { scope, target, reset: true });
+
+    if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
+    if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk);
+
+    let line = lineOf(rule.id, m, rule);
+    if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
+    return h('div', { class: 'set-row', 'data-rule': rule.id },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name', title: rule.why }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
+        line ? h('div', { class: 'set-desc' }, line) : null,
+        errLine(fk)),
+      h('div', { class: 'set-ctl' },
+        canReset ? resetBtn(reset, `${fk}:reset`) : null,
+        control(rule, eff, set, { fk, inherited: sharesGlobal && !owns, placeholder: m?.id, fallback: rule.id === 'machines.label' ? m?.configLabel : undefined })));
+  }
+
+  /** rojo.links.allowed as one switch per way. */
+  function linkRows(rule, eff, set, reset) {
+    const on = new Set(eff.value ?? []);
+    const kinds = [...LINK_KINDS, ...[...on].filter((x) => !LINK_KINDS.some((k) => k.id === x)).map((x) => ({ id: x, title: x, line: '' }))];
+    const fk = `${rule.id}|`;
+    return [
+      ...kinds.map((k) => h('div', { class: 'set-row', 'data-rule': rule.id },
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, k.title, k.id !== 'thisPC' && rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: shares your source code further' }, sicon('shield')) : null), k.line ? h('div', { class: 'set-desc' }, k.line) : null),
+        h('div', { class: 'set-ctl' }, sw(on.has(k.id), (v) => set(v ? [...(eff.value ?? []), k.id] : (eff.value ?? []).filter((x) => x !== k.id)), k.title, `${fk}${k.id}`)))),
+      reset || st.errors.has(fk) ? h('div', { class: 'set-row set-row-foot' }, h('div', { class: 'set-txt' }, errLine(fk)), h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null)) : null,
+    ];
+  }
+
+  /** A list rule (folders): a head row with Add…, then one row per item with a remove button. */
+  function listRows(rule, eff, set, reset, fk) {
+    const items = eff.value ?? [];
+    const isFolders = rule.id === 'transfer.insert.allowedFolders';
+    const addKey = `${fk}:add`;
+    return [
+      h('div', { class: 'set-row', 'data-rule': rule.id },
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, titleBits(rule)), h('div', { class: 'set-desc' }, lineOf(rule.id, null, rule)), errLine(fk)),
+        h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null,
+          h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': addKey, onclick: () => { st.adding = rule.id; st.focusAdd = true; draw(); } }, isFolders ? 'Add folder…' : 'Add…'))),
+      items.map((item, i) => h('div', { class: 'set-item' },
+        isFolders ? icon('folder') : null, h('span', { class: 'mono' }, item),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Remove ${item}`, 'data-tip': 'Remove', disabled: ro, 'data-fk': `${fk}:rm:${i}`, onclick: () => set(items.filter((_, j) => j !== i)) }, sicon('x')))),
+      st.adding === rule.id ? h('div', { class: 'set-item' },
+        isFolders ? icon('folder') : null,
+        h('input', {
+          class: 'field mono set-add', type: 'text', placeholder: isFolders ? '~/Documents/MyModels' : '', 'aria-label': isFolders ? 'Folder path' : 'New item', 'data-fk': `${fk}:new`,
+          onkeydown: (e) => {
+            if (e.key === 'Escape') { e.stopPropagation(); st.adding = false; draw(); }
+            if (e.key === 'Enter' && e.target.value.trim()) { st.adding = false; set([...items, e.target.value.trim()]); }
+          },
+        }),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': 'Cancel', onclick: () => { st.adding = false; draw(); } }, sicon('x'))) : null,
+    ];
+  }
+
+  /** The tools grid: the machine's tools (or every tool), off ones first. */
+  function toolsSection(scope, m) {
+    const rule = rules().get('tools.disabled');
+    if (!rule) return null;
+    const eff = scope === 'machine' ? rule.machines?.[m.id] : rule.global;
+    if (!eff) return null;
+    const all = scope === 'machine'
+      ? cache.tools?.machines?.[m.id] ?? []
+      : [...new Set([...(cache.tools?.gateway ?? []), ...Object.values(cache.tools?.machines ?? {}).flat()])].sort();
+    const names = scope === 'machine' ? [...all].sort() : all;
+    const off = new Set(eff.value ?? []);
+    const onCount = names.filter((n) => !off.has(n)).length;
+    const target = scope === 'machine' ? m.id : undefined;
+    const fk = `tools.disabled|${target ?? ''}`;
+    const owns = eff.from === (scope === 'machine' ? 'machine' : 'user');
+    const set = (name, on) => write('tools.disabled', { scope, target, value: on ? [...off].filter((x) => x !== name) : [...off, name] });
+    const groups = toolGroups(names, [...off], st.toolFilter);
+    const body = !cache.tools
+      ? h('div', { class: 'set-empty' }, 'The tool list is not available.')
+      : !names.length
+        ? h('div', { class: 'set-empty' }, scope === 'machine' ? 'No tools known yet: they show once this machine has connected.' : 'No tools known yet.')
+        : !groups.length
+          ? h('div', { class: 'set-empty' }, 'No tool matches the filter.')
+          : groups.map((g) => h('div', { class: `tool-group${g.off ? ' off' : ''}` },
+            h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length))),
+            h('div', { class: 'tool-grid' }, g.tools.map((n) => h('div', { class: 'tool' },
+              h('span', { class: 'mono' }, n),
+              sw(!off.has(n), (v) => set(n, v), n, `${fk}:${n}`))))));
+    return h('section', { class: 'set-sec' },
+      h('div', { class: 'set-sec-h' },
+        h('h3', null, 'Tools', scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
+        h('div', { class: 'set-sec-r' },
+          owns && (scope === 'machine' || eff.changed) ? resetBtn(() => write('tools.disabled', { scope, target, reset: true }), `${fk}:reset`) : null,
+          names.length ? h('span', { class: 'muted' }, `${onCount} of ${names.length} on`) : null,
+          h('label', { class: 'set-filter' }, icon('search'), h('input', {
+            type: 'search', placeholder: 'Filter tools', value: st.toolFilter, 'aria-label': 'Filter tools', 'data-fk': 'toolFilter',
+            oninput: (e) => { st.toolFilter = e.target.value; draw(); },
+            onkeydown: (e) => { if (e.key === 'Escape' && st.toolFilter) { e.stopPropagation(); st.toolFilter = ''; draw(); } },
+          })))),
+      errLine(fk),
+      h('div', { class: 'card set-card tools-card' }, body));
+  }
+
+  /** The hub row on General: "Hub machine · Windows PC" and Change hub… */
+  function hubRow() {
+    const rule = rules().get('machines.hub');
+    const cur = machines().find((m) => m.hub);
+    return h('div', { class: 'set-row', 'data-rule': 'machines.hub' },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name', title: rule?.why }, rule?.title ?? 'Hub machine', h('span', { class: 'sep' }, '·'), cur?.name ?? hubId() ?? 'not set',
+          rule?.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail' }, sicon('shield')) : null),
+        h('div', { class: 'set-desc' }, LINE['machines.hub']),
+        errLine('machines.hub|')),
+      h('div', { class: 'set-ctl' }, changeHubBtn()));
+  }
+  const changeHubBtn = () => {
+    const others = machines().filter((m) => !m.hub);
+    const tip = ro ? 'Only the hub can change this' : !others.length ? 'Add a second machine first' : null;
+    const b = h('button', { type: 'button', class: 'btn', disabled: ro || !others.length, 'data-fk': 'changeHub', onclick: () => { st.hubDialog = { pick: others.find((m) => m.enabled)?.id ?? others[0]?.id, error: null, busy: false }; draw(); } }, 'Change hub…');
+    return tip ? h('span', { 'data-tip': tip }, b) : b;
+  };
+
+  /** The read-only "how it is reached" row on a machine page. */
+  function reachRow(m) {
+    const port = cache.map?.gateway?.port ?? (location.port || null);
+    if (m.hub) {
+      return h('div', { class: 'set-row' },
+        h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'This PC', h('span', { class: 'tag' }, 'Hub')),
+          h('div', { class: 'set-desc' }, 'The gateway runs here', port ? [', at ', h('span', { class: 'mono ink' }, `127.0.0.1:${port}`)] : null, '.')),
+        h('div', { class: 'set-ctl' }, changeHubBtn()));
+    }
+    const since = m.state === 'connected' && m.connectedAt ? `connected ${ago(m.connectedAt) === 'now' ? 'just now' : `${ago(m.connectedAt)} ago`}` : null;
+    return h('div', { class: 'set-row' },
+      h('div', { class: 'set-txt' },
+        h('div', { class: 'set-name' }, m.reach === 'ssh' ? 'SSH' : 'This PC'),
+        h('div', { class: 'set-desc' }, [m.reach === 'ssh' ? 'Reached over SSH from the hub' : 'Runs on the hub\'s own PC', since].filter(Boolean).join(' · '))));
+  }
+
+  /** A titled card of rows. */
+  const section = (title, note, rows, { right } = {}) => {
+    const kids = rows.flat(Infinity).filter(Boolean);
+    if (!kids.length) return null;
+    return h('section', { class: 'set-sec' },
+      h('div', { class: 'set-sec-h' }, h('h3', null, title), right ?? (note ? h('div', { class: 'set-sec-r muted' }, note) : null)),
+      h('div', { class: 'card set-card' }, kids));
+  };
+
+  // -------------------------------------------------------------- pages
+
+  function globalPage(pageId) {
+    const R = rules(); const p = PAGES[pageId]; const placed = placeRules(cache.settings.rules);
+    const out = p.sections.map((s) => {
+      if (s.rows[0] === '@tools') return toolsSection('global');
+      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
+    });
+    if (pageId === 'general' && placed.otherGlobal.length) out.push(section('Other', null, placed.otherGlobal.map((id) => ruleRow(R.get(id), 'global'))));
+    return out;
+  }
+
+  function machinePage(m) {
+    const R = rules(); const placed = placeRules(cache.settings.rules);
+    const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
+      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
+    const out = MACHINE_SECTIONS.map((s) => {
+      if (s.rows[0] === '@tools') return toolsSection('machine', m);
+      const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id))).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
+      return section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {});
+    });
+    if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
+    return out;
+  }
+
+  function searchPage(q) {
+    const R = rules(); const out = [];
+    const hit = (id) => { const r = R.get(id); return r && matches(q, r.title, r.why, typeof LINE[id] === 'string' ? LINE[id] : '', r.id); };
+    for (const [pageId, p] of Object.entries(PAGES)) {
+      const rows = [];
+      for (const s of p.sections) for (const id of s.rows) {
+        if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
+      }
+      out.push(section(p.title, null, rows));
+    }
+    for (const m of machines()) {
+      const rows = MACHINE_SECTIONS.flatMap((s) => s.rows).filter((id) => !id.startsWith('@') && !(m.hub && NOT_ON_HUB.has(id)) && !R.get(id)?.scopes.includes('global') && hit(id)).map((id) => ruleRow(R.get(id), 'machine', m));
+      out.push(section(`Machines · ${m.name}`, null, rows));
+    }
+    const any = out.filter(Boolean);
+    return any.length ? any : [h('div', { class: 'set-empty big' }, `Nothing matches "${q.trim()}".`)];
+  }
+
+  // -------------------------------------------------------------- the change-hub dialog
+
+  function hubDialog() {
+    const d = st.hubDialog; if (!d) return null;
+    const cur = machines().find((m) => m.hub);
+    const others = machines().filter((m) => !m.hub);
+    const confirm = async () => {
+      if (!d.pick || d.busy) return;
+      d.busy = true; d.error = null; draw();
+      try {
+        await post('/settings', { rule: 'machines.hub', scope: 'global', value: d.pick, unlock: true });
+        st.hubDialog = null;
+        await load();
+        return;
+      } catch (e) { d.error = e?.message ?? String(e); d.busy = false; }
+      draw();
+    };
+    const close = () => { st.hubDialog = null; draw(); };
+    return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
+      h('div', {
+        class: 'window dlg hub-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'hub-dlg-t', 'aria-describedby': 'hub-dlg-d',
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+      },
+      h('h2', { id: 'hub-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), 'Change the hub?'),
+      h('div', { id: 'hub-dlg-d', class: 'dlg-body' },
+        h('p', null, 'The hub is ', h('b', { class: 'ink' }, cur?.name ?? 'not set'), '. Changing it:'),
+        h('ul', null, h('li', null, 'moves edits and Rojo to another machine'), h('li', null, 'may break every game\'s agent and Rojo connections'))),
+      h('label', { class: 'dlg-field' }, h('span', null, 'New hub'),
+        h('select', { class: 'field', 'data-fk': 'hubPick', onchange: (e) => { d.pick = e.target.value; } },
+          others.map((m) => h('option', { value: m.id, selected: m.id === d.pick ? true : null }, `${m.name}${m.enabled ? '' : ' (turned off)'}`)))),
+      d.error ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), d.error) : null,
+      h('div', { class: 'dlg-actions' },
+        h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, d.busy ? 'Changing…' : 'Change hub'),
+        h('button', { type: 'button', class: 'btn primary', 'data-fk': 'hubCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
+  }
+
+  // -------------------------------------------------------------- frame
+
+  function nav() {
+    const ms = machines(); const r = st.route; const q = st.query.trim();
+    const item = (href, ic, label, on, extra) => h('a', { href, class: `set-nav-i${on ? ' on' : ''}`, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'lbl' }, label), extra);
+    const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, !q && r.page === id);
+    return h('nav', { class: 'set-nav', 'aria-label': 'Settings pages' },
+      page('general'),
+      h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('studio'), page('rojo'),
+      h('div', { class: 'set-nav-h' }, 'Machines'),
+      ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
+        m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
+      item('#/add-machine', icon('plus'), 'Add a machine', false, null),
+      h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'));
+  }
+
+  function crumbs() {
+    const q = st.query.trim(); const m = routeMachine();
+    const parts = q ? ['Search'] : st.route.machine ? ['Machines', m?.name ?? st.route.machine] : [PAGES[st.route.page].title];
+    return h('div', { class: 'set-crumbs' },
+      h('a', { href: '#/settings/general' }, 'Settings'),
+      parts.map((p, i) => [h('span', { class: 'slash', 'aria-hidden': 'true' }, '/'), h('span', { class: i === parts.length - 1 ? 'here' : null }, p)]));
+  }
+
+  function body() {
+    if (st.loadError && !cache.settings) return [h('div', { class: 'set-empty big' }, h('span', { class: 'dot bad' }), ` Settings could not load: ${st.loadError}`)];
+    if (!cache.settings) return [h('div', { class: 'set-empty big' }, 'Loading…')];
+    const q = st.query.trim();
+    if (q) return searchPage(q);
+    if (st.route.machine) {
+      const m = routeMachine();
+      return m ? machinePage(m) : [h('div', { class: 'set-empty big' }, `No machine named "${st.route.machine}".`)];
+    }
+    return globalPage(st.route.page);
+  }
+
+  function headNote() {
+    if (ro) return h('span', { class: 'set-note' }, icon('lock'), 'View only on this device');
+    if (st.query.trim() || st.route.machine || !cache.settings) return null;
+    const R = rules();
+    const per = PAGES[st.route.page].sections.some((s) => s.rows.some((id) => (id === '@tools' ? R.get('tools.disabled') : R.get(id))?.scopes?.includes('machine')));
+    return per ? h('span', { class: 'set-note' }, icon('monitor'), 'A machine can set its own') : null;
+  }
+
+  function draw() {
+    // Keep focus, caret and scroll across a redraw.
+    const active = /** @type {HTMLElement|null} */ (document.activeElement);
+    const fk = active?.getAttribute?.('data-fk');
+    const caret = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+    const scroll = root.querySelector('.set-body')?.scrollTop ?? 0;
+    const hadDialog = Boolean(root.querySelector('.hub-dlg'));
+
+    const n = changedCount(cache.settings);
+    render(root, h('div', { class: 'scrim set-scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
+      h('div', { class: 'window set-win', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
+        h('aside', { class: 'set-side' },
+          h('label', { class: 'set-search' }, icon('search'),
+            h('input', {
+              type: 'search', placeholder: 'Search settings', value: st.query, 'aria-label': 'Search settings', 'data-fk': 'search',
+              oninput: (e) => { st.query = e.target.value; draw(); },
+              onkeydown: (e) => { if (e.key === 'Escape' && st.query) { e.stopPropagation(); st.query = ''; draw(); } },
+            }),
+            h('kbd', null, '/')),
+          nav(),
+          cache.settings ? h('div', { class: 'set-foot' }, h('b', null, `${n} changed`), ' from default') : null),
+        h('section', { class: 'set-main' },
+          h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
+            h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', 'data-tip': 'Close · Esc', onclick: () => ctx.closeOverlay() }, icon('close')))),
+          h('div', { class: 'set-body' }, h('div', { class: 'set-col' }, body()))))),
+    hubDialog());
+
+    root.querySelector('.set-body').scrollTop = scroll;
+    const dlg = root.querySelector('.hub-dlg');
+    if (dlg && !hadDialog) { /** @type {HTMLElement} */ (dlg.querySelector('[data-autofocus]'))?.focus(); return; }
+    if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-add'))?.focus(); return; }
+    if (fk) {
+      const el = /** @type {HTMLElement|null} */ (root.querySelector(`[data-fk="${CSS.escape(fk)}"]`));
+      if (el) { el.focus({ preventScroll: true }); if (caret && 'setSelectionRange' in el) try { /** @type {*} */ (el).setSelectionRange(caret[0], caret[1]); } catch { /* not a text input */ } }
+    }
+  }
+
+  /** Keeps Tab inside the open dialog. @param {KeyboardEvent} e */
+  function trapTab(e) {
+    if (e.key !== 'Tab') return;
+    const f = [...root.querySelectorAll('.hub-dlg button:not([disabled]), .hub-dlg select')];
+    if (!f.length) return;
+    const first = /** @type {HTMLElement} */ (f[0]); const last = /** @type {HTMLElement} */ (f[f.length - 1]);
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+
+  const onKey = (e) => {
+    const tag = /** @type {HTMLElement} */ (e.target)?.tagName;
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA' && !st.hubDialog) { e.preventDefault(); /** @type {HTMLElement} */ (root.querySelector('.set-search input'))?.focus(); }
+  };
+  document.addEventListener('keydown', onKey);
+
+  draw();
+  if (!cache.settings) root.querySelector('.set-search input')?.focus();
+  load();
+  return () => { alive = false; document.removeEventListener('keydown', onKey); };
+}

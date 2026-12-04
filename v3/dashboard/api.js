@@ -1,0 +1,63 @@
+// The dashboard's API client. The token never comes from the server: the app
+// shell or the dev entry point opens the page with #admin=<token> (the hub) or
+// #device=<token> (a paired device, view-only unless it may approve) in the URL
+// fragment, which is never sent over HTTP. We move it into sessionStorage and
+// strip it from the address bar at once. Every request sends it as a header
+// (src/core/auth.js): never an Origin check.
+
+const KEY = 'rag.auth';
+const ADMIN_HEADER = 'x-gateway-admin'; // NETWORK_ADMIN_TOKEN_HEADER
+
+(function takeTokenFromFragment() {
+  const m = /(?:^#|&)(admin|device)=([^&]+)/.exec(location.hash);
+  if (!m) return;
+  sessionStorage.setItem(KEY, JSON.stringify({ kind: m[1], token: decodeURIComponent(m[2]) }));
+  const rest = location.hash.replace(/(^#|&)(admin|device)=[^&]+/, '').replace(/^&/, '');
+  history.replaceState(null, '', location.pathname + location.search + (rest ? `#${rest.replace(/^#/, '')}` : ''));
+})();
+
+/** @returns {{kind: 'admin'|'device', token: string}|null} */
+function session() {
+  try { return JSON.parse(sessionStorage.getItem(KEY) ?? 'null'); } catch { return null; }
+}
+
+/** @returns {Record<string, string>} */
+function authHeaders() {
+  const s = session();
+  if (!s) return {};
+  return s.kind === 'admin' ? { [ADMIN_HEADER]: s.token } : { authorization: `Bearer ${s.token}` };
+}
+
+export class ApiError extends Error {
+  /** @param {number} status @param {string} message @param {*} [body] */
+  constructor(status, message, body) { super(message); this.status = status; this.body = body; }
+}
+
+/** @param {string} path @param {{method?: string, body?: *}} [o] */
+export async function api(path, o = {}) {
+  const res = await fetch(`/api${path}`, {
+    method: o.method ?? 'GET',
+    headers: { ...authHeaders(), ...(o.body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+  });
+  const text = await res.text();
+  let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  if (!res.ok) throw new ApiError(res.status, (body && (body.error || body.message)) || res.statusText, body);
+  return body;
+}
+
+export const get = (p) => api(p);
+export const post = (p, body = {}) => api(p, { method: 'POST', body });
+export const del = (p) => api(p, { method: 'DELETE' });
+
+/** True in the hub's own window (admin token); false on a paired device. */
+export const isHub = () => session()?.kind === 'admin';
+/** True when the page has any token at all. */
+export const signedIn = () => Boolean(session());
+
+/** URL for a resource that needs auth but is loaded by an <img> (no headers): fetched and turned into a blob URL. */
+export async function blobUrl(path) {
+  const res = await fetch(`/api${path}`, { headers: authHeaders() });
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  return URL.createObjectURL(await res.blob());
+}

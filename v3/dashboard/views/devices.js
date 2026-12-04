@@ -1,0 +1,536 @@
+// Devices: every machine the gateway reaches, and what is open on each.
+// Map: a pan/zoom canvas with the gateway on top, a curved link to each
+// machine, and one column per machine grouped by project (Rojo project →
+// the place's Studio → its test copies). List: the same data as a plain,
+// accessible list. Click a machine for what it is, how it connects and
+// what's open; click a Rojo project to choose which window it syncs into.
+// Data: GET /api/devices-map every 3 s (paused while the page is hidden).
+import { h, render, icon, rojoMark, poll, svg, ago, STATUS } from '../ui.js';
+import { get, post, isHub } from '../api.js';
+
+const POLL_MS = 3000;
+const ZOOM_MIN = 0.3;
+const ZOOM_MAX = 1.6;
+const MODE_KEY = 'rag.devices.mode';
+const PANEL_W = 390; // the side panel's width (devices.css .dv-panel)
+
+// ------------------------------------------------------------ the model (pure: tested in test/dashboard-devices.test.mjs)
+
+/** @param {number} n @param {string} one @param {string} [many] */
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "This PC", "SSH · Tailscale", "SSH · LAN" or "SSH". @param {{kind: string, via?: string}} reach */
+export function linkText(reach) {
+  if (reach?.kind === 'thisPC') return 'This PC';
+  const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
+  return via ? `SSH · ${via}` : 'SSH';
+}
+
+/** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
+export function minutesLeft(closesAt, now) {
+  const t = Date.parse(String(closesAt ?? ''));
+  return Number.isFinite(t) ? Math.max(1, Math.ceil((t - now) / 60000)) : null;
+}
+
+/**
+ * The status word, its tooltip and its tone for one window.
+ * tone: 'use' (an agent works in it), 'crit' (broken), 'idle', 'plain'.
+ * @param {*} studio a /devices-map studios row (or undefined) @param {{copy?: *, holds?: boolean, now: number}} o
+ * @returns {{word: string, tip: string, tone: 'use'|'crit'|'idle'|'plain'}}
+ */
+export function windowStatus(studio, { copy = null, now }) {
+  if (studio && (studio.status === 'quarantined' || studio.status === 'unresponsive')) return { word: 'Not answering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
+  if (studio?.inUse) return { ...STATUS.agentWorking, tone: 'use' };
+  if (copy) {
+    if (copy.state === 'starting') return { word: 'Opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
+    if (copy.state === 'built') return { word: 'Not opened', tip: 'The copy is made but not opened yet', tone: 'idle' };
+    const min = minutesLeft(copy.closesAt, now);
+    return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
+  }
+  if (studio && !studio.lastAgentCallAt) return { ...STATUS.yours, tone: 'plain' };
+  return { ...STATUS.idle, tone: 'idle' };
+}
+
+/**
+ * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
+ * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hub: boolean, now: number}} counts
+ * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean}}
+ */
+export function machineState(m, { studios, copies, rojo, hub, now }) {
+  void now;
+  if (!m.enabled) return { error: null, sub: 'Off', offline: true };
+  if (m.state !== 'connected') {
+    if (m.state === 'connecting' && !m.downSince) return { error: null, sub: 'Connecting…', offline: true };
+    const since = m.downSince ? ago(m.downSince) : 'now';
+    return { error: STATUS.unreachable(since), sub: '', offline: true };
+  }
+  if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
+  if (hub) return { error: null, sub: `${rojo} Rojo · ${plural(studios, 'Studio')}`, offline: false };
+  if (m.roles?.includes('playtests')) return { error: null, sub: `Playtest copies · ${copies}${Number.isFinite(m.testCopiesMax) ? ` of ${m.testCopiesMax}` : ''}`, offline: false };
+  return { error: null, sub: studios ? plural(studios, 'Studio') : 'No Studio open', offline: false };
+}
+
+/**
+ * Turns /api/devices-map into what the map and the list draw: one column per
+ * machine (hub first), each with project groups of rows in drawing order, and
+ * the Rojo syncs (folder row → its one holding window).
+ * @param {*} map the /api/devices-map answer @param {number} [now]
+ */
+export function buildModel(map, now = Date.now()) {
+  const studios = new Map((map.studios ?? []).map((s) => [s.id, s]));
+  const rojo = map.rojo ?? [];
+  const holderOf = (/** @type {*} */ r) => r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id ?? null;
+  /** A project key's name: a window's place, else a Rojo project's name. @param {string|null} key */
+  const nameOf = (key) => {
+    if (key === null) return 'Other windows';
+    for (const s of studios.values()) if (s.project === key && s.place?.name) return s.place.name;
+    const r = rojo.find((x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
+    return r?.name ?? `Place ${key}`;
+  };
+  const labelOf = (/** @type {string} */ id) => (map.machines ?? []).find((m) => m.id === id)?.label || id;
+
+  const machines = [...(map.machines ?? [])].sort((a, b) => Number(b.id === map.hub) - Number(a.id === map.hub));
+  const columns = machines.map((m) => {
+    const hub = m.id === map.hub;
+    /** @type {{key: string|null, name: string, rows: *[], active: boolean}[]} */
+    const groups = (m.projects ?? []).map((p) => ({ key: p.key, name: p.name || nameOf(p.key), source: p, rows: [], active: false }));
+    const groupFor = (/** @type {string|null} */ key, /** @type {string} */ name) => {
+      let g = groups.find((x) => x.key === key);
+      if (!g) { g = { key, name, source: { studios: [], testCopies: [] }, rows: [], active: false }; groups.push(g); }
+      return g;
+    };
+    const hosted = rojo.filter((r) => r.host === m.id);
+    /** @type {Map<*, *>} rojo entry → its group */
+    const rojoGroup = new Map();
+    for (const r of hosted) {
+      const keys = [...(r.placeIds ?? []).map(String), r.project];
+      const g = groups.find((x) => keys.includes(String(x.key))) ?? groupFor(r.project, r.name);
+      rojoGroup.set(r, g);
+    }
+    let studioCount = 0;
+    let copyCount = 0;
+    for (const g of groups) {
+      const placed = new Set();
+      const studioRow = (/** @type {string} */ id) => {
+        const s = studios.get(id);
+        const holds = rojo.filter((r) => holderOf(r) === id).map((r) => r.project);
+        placed.add(id);
+        studioCount += 1;
+        return { kind: 'studio', id, name: s?.place?.name || s?.name || id, status: windowStatus(s, { now }), holds, studio: s ?? null };
+      };
+      for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
+        const holder = holderOf(r);
+        const running = r.state === 'running';
+        const status = r.state === 'error' ? { word: 'Failed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
+          : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
+            : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
+        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, status, holder, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studios.get(holder)?.place?.name || studios.get(holder)?.name || r.syncing?.name || holder}` : null });
+        if (holder) g.active = true;
+        // Its holder right below it, when the holder is in this group (a short straight sync wire).
+        if (holder && (g.source.studios ?? []).includes(holder)) {
+          g.rows.at(-1).inlineHolder = true;
+          g.rows.push(studioRow(holder));
+        }
+      }
+      const copies = (g.source.testCopies ?? []).map((/** @type {*} */ entry) => {
+        // closesAt comes with the full copy record in map.testCopies.
+        const c = { ...(map.testCopies ?? []).find((x) => x.target === entry.target && entry.target), ...entry };
+        const s = studios.get(c.target);
+        copyCount += 1;
+        placed.add(c.target);
+        return { kind: 'copy', id: c.target, name: c.purpose || s?.name || 'Playtest copy', status: windowStatus(s, { copy: c, now }), studio: s ?? null };
+      });
+      for (const id of g.source.studios ?? []) if (!placed.has(id)) g.rows.push(studioRow(id));
+      // Copies hang under the group's first window, or alone in the group.
+      const under = g.rows.some((x) => x.kind === 'studio');
+      for (const c of copies) g.rows.push({ ...c, nested: true, solo: !under });
+      g.active ||= g.rows.some((x) => x.status?.tone === 'use');
+    }
+    groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
+    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hub, now });
+    const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
+    return {
+      id: m.id, label: m.label || m.id, hub, machine: m, link, groups: groups.filter((g) => g.rows.length), state,
+      laptop: /macbook|laptop/i.test(m.label || ''),
+    };
+  });
+  const syncs = rojo.filter((r) => r.host && holderOf(r)).map((r) => ({ project: r.project, from: r.project, to: holderOf(r), host: r.host }));
+  return { columns, syncs, gateway: map.gateway ?? {}, hub: map.hub };
+}
+
+// ------------------------------------------------------------ the view
+
+/** @param {*} ctx */
+export async function mount(ctx) {
+  ctx.setTitle('Devices');
+  const view = ctx.view();
+  /** @type {*} */ let data = null;
+  /** @type {string|null} */ let error = null;
+  let mode = sessionStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'map';
+  /** @type {null|{kind: 'machine', id: string}|{kind: 'project', id: string, picker: *, error: string|null, busy: boolean}} */
+  let panel = null;
+  let zoom = 1; let px = 0; let py = 0; let moved = false; let lastSig = ''; let lastCount = -1;
+
+  const root = h('div', { class: 'dv' });
+  const canvas = h('div', { class: 'dv-canvas', role: 'region', 'aria-label': 'Devices map' });
+  const scene = h('div', { class: 'dv-scene' });
+  canvas.append(scene);
+  const pct = h('button', { class: 'pct', 'data-tip': 'Back to 100%', onclick: () => zoomAt(1 / zoom) }, '100%');
+  const legend = h('div', { class: 'dv-legend' },
+    h('span', null, svg('svg', { width: 22, height: 6 }, svg('path', { d: 'M0 3H22', class: 'lg-active' })), 'Active'),
+    h('span', null, svg('svg', { width: 22, height: 6 }, svg('path', { d: 'M0 3H22', class: 'lg-standby' })), 'Standby'),
+    h('span', null, svg('svg', { width: 26, height: 8 }, svg('circle', { cx: 3, cy: 4, r: 2.6, class: 'lg-rojo-f' }), svg('path', { d: 'M5 4H20', class: 'lg-rojo' }), svg('path', { d: 'M25 4l-5.5-3.2v6.4z', class: 'lg-rojo-f' })), 'Rojo sync (1 window)'),
+    h('span', null, h('i', { class: 'lg-err' }), 'Error'),
+    h('span', null, h('i', { class: 'lg-pill' }), 'Machine link'),
+    h('div', { class: 'dv-zoom' },
+      h('button', { 'aria-label': 'Zoom out', onclick: () => zoomAt(1 / 1.2) }, '−'),
+      pct,
+      h('button', { 'aria-label': 'Zoom in', onclick: () => zoomAt(1.2) }, '+'),
+      h('button', { class: 'fit', onclick: () => { moved = false; fit(); } }, icon('fit'), 'Fit')));
+  const listEl = h('div', { class: 'dv-list' });
+  const panelEl = h('aside', { class: 'dv-panel', 'aria-label': 'Details' });
+  root.append(canvas, legend, listEl, panelEl);
+  render(view, root);
+
+  // ---------------------------------------------------------- top bar
+  const drawActions = () => render(ctx.actions(),
+    h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine'),
+    h('button', { class: 'btn', onclick: () => ctx.navigate('#/settings') }, 'Settings ›'),
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'View' },
+      h('button', { class: mode === 'map' ? 'on' : null, 'aria-pressed': String(mode === 'map'), onclick: () => setMode('map') }, 'Map'),
+      h('button', { class: mode === 'list' ? 'on' : null, 'aria-pressed': String(mode === 'list'), onclick: () => setMode('list') }, 'List')));
+  const setMode = (/** @type {'map'|'list'} */ m) => { mode = m; sessionStorage.setItem(MODE_KEY, m); lastSig = ''; drawActions(); draw(); };
+  drawActions();
+
+  // ---------------------------------------------------------- pan and zoom
+  const apply = () => {
+    scene.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px) scale(${zoom})`;
+    pct.textContent = `${Math.round(zoom * 100)}%`;
+  };
+  /** Zooms by factor around a canvas point (default: the canvas centre). */
+  function zoomAt(factor, cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2) {
+    const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * factor));
+    px = cx - ((cx - px) * z) / zoom;
+    py = cy - ((cy - py) * z) / zoom;
+    zoom = z; moved = true; apply();
+  }
+  function fit() {
+    const cw = canvas.clientWidth - (panel ? PANEL_W : 0); const ch = canvas.clientHeight - 56;
+    const sw = scene.offsetWidth; const sh = scene.offsetHeight;
+    if (!cw || !sw) return;
+    zoom = Math.min(1, Math.max(ZOOM_MIN, Math.min((cw - 48) / sw, (ch - 24) / sh)));
+    px = (cw - sw * zoom) / 2;
+    py = Math.max(12, Math.min(28, (ch - sh * zoom) / 2));
+    apply();
+  }
+  let drag = null; let dragMoved = false;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, px, py }; dragMoved = false;
+  });
+  const onMove = (/** @type {PointerEvent} */ e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
+    if (!dragMoved && Math.hypot(dx, dy) < 4) return;
+    dragMoved = true; moved = true;
+    canvas.classList.add('dragging');
+    px = drag.px + dx; py = drag.py + dy; apply();
+  };
+  const onUp = () => { drag = null; canvas.classList.remove('dragging'); };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  canvas.addEventListener('click', (e) => { if (dragMoved) { e.stopPropagation(); e.preventDefault(); dragMoved = false; } }, true);
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+    else { px -= e.deltaX; py -= e.deltaY; moved = true; apply(); }
+  }, { passive: false });
+  const onResize = () => { if (!moved) fit(); };
+  window.addEventListener('resize', onResize);
+
+  // ---------------------------------------------------------- data
+  async function refresh() {
+    try { data = await get('/devices-map'); error = null; } catch (e) { error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read the machines.'; }
+    draw();
+    if (panel?.kind === 'project' && !panel.busy) await loadPicker(panel.id);
+  }
+  const stop = poll(refresh, POLL_MS);
+
+  function draw() {
+    const now = Date.now();
+    const model = data ? buildModel(data, now) : null;
+    const sig = JSON.stringify([mode, error, model && model.columns.map((c) => [c.id, c.label, c.state, c.link?.state, c.groups.map((g) => [g.name, g.rows.map((r) => [r.kind, r.id, r.name, r.status?.word, r.port, r.holder, r.nested])])]), model?.gateway, panelSig()]);
+    if (sig === lastSig) return;
+    lastSig = sig;
+    root.classList.toggle('list-mode', mode === 'list');
+    if (!model) {
+      render(scene); render(listEl, h('div', { class: 'empty' }, error ?? 'Loading…'));
+      root.classList.add('list-mode');
+      drawPanel(null);
+      return;
+    }
+    if (mode === 'map') {
+      drawMap(model);
+      if (!moved && model.columns.length !== lastCount) requestAnimationFrame(fit);
+      lastCount = model.columns.length;
+    } else drawList(model);
+    drawPanel(model);
+  }
+
+  // ---------------------------------------------------------- the map
+  /** @param {ReturnType<typeof buildModel>} model */
+  function drawMap(model) {
+    const gw = model.gateway;
+    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'), h('span', { class: 'sep' }, '·'), h('span', { class: 'mono' }, `${gw.host ?? '127.0.0.1'}:${gw.port ?? ''}`));
+    const cols = h('div', { class: 'dv-cols' }, model.columns.map(column));
+    const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
+    const pills = h('div', { class: 'dv-pills' });
+    render(scene, gwNode, cols, wires, pills);
+    const drawWires = () => wire(model, gwNode, cols, wires, pills);
+    drawWires();
+    document.fonts?.ready.then(() => { if (scene.contains(gwNode)) { drawWires(); if (!moved) fit(); } });
+  }
+
+  /** @param {*} c a column */
+  function column(c) {
+    const st = c.state;
+    return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}`, 'data-machine': c.id },
+      h('button', { class: 'dv-mhead', 'aria-label': `${c.label}: details`, onclick: () => openPanel({ kind: 'machine', id: c.id }) },
+        h('div', { class: 'r1' }, icon(c.laptop ? 'laptop' : 'monitor'), h('span', { class: 'nm' }, c.label), c.hub ? h('span', { class: 'tag rt', 'data-tip': 'The hub: your own PC, where your Studio and repos live' }, 'Hub') : null),
+        st.error
+          ? h('div', { class: 'r2 crit' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': st.error.tip }, st.error.word))
+          : h('div', { class: 'r2' }, st.sub)),
+      h('div', { class: 'dv-mbody' },
+        c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
+          h('div', { class: 'dv-ghead' }, g.name),
+          g.rows.map((r) => row(r)))) : h('div', { class: 'dv-none' }, st.offline ? 'Can\'t see its Studios' : 'No Studio open')));
+  }
+
+  /** One row of a column. @param {*} r */
+  function row(r) {
+    const tone = r.status?.tone ?? 'plain';
+    const word = r.status?.word
+      ? h('span', { class: `st${tone === 'crit' ? ' crit' : ''}`, tabindex: 0, 'data-tip': r.status.tip }, tone === 'crit' ? h('span', { class: 'dot bad' }) : null, r.status.word)
+      : null;
+    if (r.kind === 'rojo') {
+      return h('button', {
+        class: `dv-row pj ${r.holder ? 'use' : tone === 'crit' ? 'crit' : 'idle'}${r.inlineHolder ? ' syncsrc' : ''}`, 'data-row': `rojo:${r.id}`,
+        'aria-label': `Rojo project ${r.name}: choose the window it syncs into`, onclick: (e) => { e.stopPropagation(); openPanel({ kind: 'project', id: r.id }); },
+      }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, r.port ? h('span', { class: 'mono' }, `:${r.port}`) : null, word ? h('span', { class: 'sep' }, '·') : null, word));
+    }
+    const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
+    const el = h('div', { class: `dv-row ${cls}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}`, 'data-row': `studio:${r.id}` },
+      r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
+      h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, word));
+    return el;
+  }
+
+  /** Measures the laid-out scene (untransformed offsets) and draws every wire and pill. */
+  function wire(model, gwNode, cols, wires, pills) {
+    const off = (/** @type {HTMLElement} */ el) => {
+      let x = 0; let y = 0; let n = el;
+      while (n && n !== scene) { x += n.offsetLeft; y += n.offsetTop; n = /** @type {HTMLElement} */ (n.offsetParent); }
+      return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+    };
+    wires.replaceChildren(); pills.replaceChildren();
+    wires.setAttribute('width', String(scene.offsetWidth)); wires.setAttribute('height', String(scene.offsetHeight));
+    const g = off(gwNode);
+    const colEls = [...cols.children];
+    const n = colEls.length;
+    const step = n > 1 ? Math.min(52, (g.w - 40) / (n - 1)) : 0;
+    colEls.forEach((el, i) => {
+      const c = model.columns[i];
+      if (!c.link) return;
+      const b = off(/** @type {HTMLElement} */ (el));
+      const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
+      const ex = b.x + b.w / 2; const ey = b.y;
+      const dy = Math.max(30, (ey - sy) / 2);
+      const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
+      wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
+      wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
+      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
+      const tip = c.link.state === 'inUse' ? 'An agent is working on this machine now' : c.link.state === 'offline' ? 'Not connected' : 'Connected, nothing running';
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': tip }, linkText(c.machine.reach)));
+    });
+    // Rojo: one wire from the project to the one window that holds it.
+    for (const s of model.syncs) {
+      const from = scene.querySelector(`[data-row="rojo:${CSS.escape(s.from)}"]`);
+      const to = scene.querySelector(`[data-row="studio:${CSS.escape(s.to)}"]`);
+      if (!from || !to) continue;
+      const a = off(/** @type {HTMLElement} */ (from)); const b = off(/** @type {HTMLElement} */ (to));
+      let d; let mx; let my;
+      if (from.classList.contains('syncsrc') && from.nextElementSibling === to) {
+        // Straight down to the window right below it.
+        const x = a.x + a.w / 2; const y1 = a.y + a.h; const y2 = b.y;
+        d = `M ${x} ${y1 + 3} V ${y2 - 7}`; mx = x; my = (y1 + y2) / 2;
+        wires.append(svg('circle', { cx: x, cy: y1, r: 3.4, class: 'rojo-f' }));
+        wires.append(svg('path', { class: 'rojo-f', d: `M ${x} ${y2} l -4.4 -7.5 h 8.8 z` }));
+      } else if (Math.abs(a.x - b.x) < 4) {
+        // Same column, elsewhere: around the right edge.
+        const x = a.x + a.w; const y1 = a.y + a.h / 2; const y2 = b.y + b.h / 2;
+        d = `M ${x + 3} ${y1} C ${x + 44} ${y1}, ${x + 44} ${y2}, ${x + 7} ${y2}`; mx = x + 33; my = (y1 + y2) / 2;
+        wires.append(svg('circle', { cx: x, cy: y1, r: 3.4, class: 'rojo-f' }));
+        wires.append(svg('path', { class: 'rojo-f', d: `M ${x} ${y2} l 7.5 -4.4 v 8.8 z` }));
+      } else {
+        const right = b.x > a.x;
+        const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
+        const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
+        const k = (x2 - x1) / 2;
+        d = `M ${x1 + (right ? 3 : -3)} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2 + (right ? -7 : 7)} ${y2}`; mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
+        wires.append(svg('circle', { cx: x1, cy: y1, r: 3.4, class: 'rojo-f' }));
+        wires.append(svg('path', { class: 'rojo-f', d: right ? `M ${x2} ${y2} l -7.5 -4.4 v 8.8 z` : `M ${x2} ${y2} l 7.5 -4.4 v 8.8 z` }));
+      }
+      wires.append(svg('path', { class: 'rojo', d }));
+      pills.append(h('button', {
+        class: 'dv-lk rojo', style: { left: `${mx}px`, top: `${my}px` }, 'data-tip': 'Rojo syncs this project into one window at a time',
+        'aria-label': `Rojo is syncing ${s.project}: choose the window`, onclick: (e) => { e.stopPropagation(); openPanel({ kind: 'project', id: s.project }); },
+      }, rojoMark(13), h('span', { class: 'lbl' }, 'Syncing')));
+    }
+  }
+
+  // ---------------------------------------------------------- the list
+  /** @param {ReturnType<typeof buildModel>} model */
+  function drawList(model) {
+    render(listEl, h('div', { class: 'dv-list-in' }, model.columns.map((c) => h('section', { class: `card dv-litem${c.state.error ? ' err-border' : ''}`, 'aria-label': c.label },
+      h('h2', null,
+        h('button', { class: 'dv-lname', onclick: () => openPanel({ kind: 'machine', id: c.id }) }, icon(c.laptop ? 'laptop' : 'monitor'), c.label),
+        c.hub ? h('span', { class: 'tag' }, 'Hub') : null,
+        h('span', { class: 'muted dv-lhow' }, linkText(c.machine.reach)),
+        c.state.error ? h('span', { class: 'dv-lerr' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': c.state.error.tip }, c.state.error.word)) : h('span', { class: 'muted' }, c.state.sub)),
+      c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-lgroup' },
+        h('h3', null, g.name),
+        h('ul', null, g.rows.map((r) => h('li', { class: r.nested ? 'nested' : null },
+          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+          r.kind === 'rojo'
+            ? h('button', { class: 'dv-lproj', onclick: () => openPanel({ kind: 'project', id: r.id }) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
+            : h('span', null, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
+          h('span', { class: 'r' },
+            r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
+            r.status?.word ? h('span', { class: r.status.tone === 'crit' ? 'crit' : null, 'data-tip': r.status.tip }, r.status.word) : null)))))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios' : 'No Studio open')))));
+  }
+
+  // ---------------------------------------------------------- the side panel
+  function panelSig() { return panel ? [panel.kind, panel.id, panel.kind === 'project' ? [panel.error, panel.busy, JSON.stringify(panel.picker)] : null] : null; }
+  /** @param {*} p */
+  function openPanel(p) {
+    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p;
+    lastSig = '';
+    draw();
+    if (!moved) requestAnimationFrame(fit);
+    if (panel.kind === 'project') void loadPicker(panel.id);
+  }
+  function closePanel() { panel = null; lastSig = ''; draw(); if (!moved) requestAnimationFrame(fit); }
+  const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !location.hash.includes('settings') && !location.hash.includes('add-machine') && !location.hash.includes('connect')) closePanel(); };
+  document.addEventListener('keydown', onKey);
+
+  /** Reads the project's windows; a failed read shows its message, an earlier refusal stays until the next choice. @param {string} id */
+  async function loadPicker(id) {
+    try {
+      const picker = await get(`/rojo/projects/${encodeURIComponent(id)}/windows`);
+      if (panel?.kind !== 'project' || panel.id !== id) return;
+      panel.picker = picker;
+    } catch (e) {
+      if (panel?.kind === 'project' && panel.id === id) panel.error = e?.message ?? 'Could not read the project.';
+    }
+    draw();
+  }
+
+  async function pick(id, body) {
+    if (panel?.kind !== 'project') return;
+    panel.busy = true; panel.error = null; lastSig = ''; draw();
+    try {
+      await post(`/rojo/projects/${encodeURIComponent(id)}/sync`, body);
+    } catch (e) {
+      if (panel?.kind === 'project') panel.error = e?.message ?? 'The gateway refused that.';
+    }
+    if (panel?.kind === 'project') panel.busy = false;
+    lastSig = '';
+    await refresh();
+  }
+
+  /** @param {ReturnType<typeof buildModel>|null} model */
+  function drawPanel(model) {
+    root.classList.toggle('panel-open', Boolean(panel && model));
+    if (!panel || !model) { render(panelEl); return; }
+    const head = (/** @type {*} */ ic, /** @type {*} */ title, /** @type {*} */ sub) => h('div', { class: 'dv-phead' },
+      h('div', { class: 'pic' }, ic), h('div', { class: 'pt' }, h('div', { class: 'ptitle' }, title), h('div', { class: 'psub' }, sub)),
+      h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: closePanel }, icon('close')));
+    if (panel.kind === 'machine') {
+      const c = model.columns.find((x) => x.id === panel.id);
+      if (!c) { render(panelEl); return; }
+      const m = c.machine;
+      const what = [
+        c.hub ? 'The hub: your Studio and repos live here' : null,
+        m.roles?.includes('playtests') ? `Agents playtest here${Number.isFinite(m.testCopiesMax) ? ` · up to ${m.testCopiesMax} copies` : ''}` : null,
+        m.roles?.includes('rojoHost') ? 'Hosts your Rojo projects' : null,
+      ].filter(Boolean);
+      if (!what.length) what.push('Agents can work in its Studios');
+      const signWord = m.signIn === 'signed_out' ? 'Signed out' : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked yet';
+      const rows = c.groups.flatMap((g) => g.rows.map((r) => ({ ...r, group: g.name })));
+      render(panelEl,
+        head(icon(c.laptop ? 'laptop' : 'monitor'), c.label, c.hub ? 'Hub · This PC' : linkText(m.reach)),
+        h('div', { class: 'dv-pbody' },
+          h('h3', null, 'What it is'),
+          h('ul', { class: 'dv-facts' }, what.map((w) => h('li', null, w))),
+          h('h3', null, 'How it connects'),
+          h('dl', { class: 'dv-kv' },
+            h('dt', null, 'Link'), h('dd', null, linkText(m.reach)),
+            h('dt', null, 'Gateway'), h('dd', null, c.state.offline && c.state.error ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), c.state.error.word) : c.state.offline ? c.state.sub : 'Connected'),
+            h('dt', null, 'Studio'), h('dd', null, m.signIn === 'signed_out' ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), `${signWord}${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`) : signWord)),
+          m.signIn === 'signed_out' ? h('p', { class: 'dv-hint' }, `Open Roblox Studio on ${c.label} and sign in. Launches there wait until then.`) : null,
+          h('h3', null, 'What\'s open'),
+          rows.length ? h('ul', { class: 'dv-open' }, rows.map((r) => h('li', null,
+            r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+            h('span', { class: 'nm' }, r.name, r.kind === 'rojo' && r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null),
+            h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.')));
+      return;
+    }
+    // A Rojo project: which window it syncs into.
+    const entry = (data?.rojo ?? []).find((r) => r.project === panel.id);
+    const hostLabel = model.columns.find((c) => c.id === entry?.host)?.label ?? entry?.host ?? '';
+    const picker = panel.picker;
+    const hub = isHub();
+    const labelOf = (/** @type {string} */ id) => model.columns.find((c) => c.id === id)?.label ?? id;
+    const studioOf = (/** @type {string} */ id) => (data?.studios ?? []).find((s) => s.id === id);
+    const disabled = panel.busy || !hub;
+    const onlyHub = hub ? null : 'Only the hub PC can move a sync';
+    const choice = (/** @type {*} */ o) => h('div', { class: `dv-choice${o.on ? ' on' : ''}${o.refused ? ' refused' : ''}` },
+      h('span', { class: `radio${o.on ? ' on' : ''}`, 'aria-hidden': 'true' }),
+      h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, o.title), h('div', { class: 'csub', 'data-tip': o.tip || null }, o.sub)),
+      o.button);
+    const windows = picker?.windows ?? [];
+    const holderId = picker?.holder?.target_studio_id ?? null;
+    render(panelEl,
+      head(icon('folder'), h('span', null, entry?.name ?? panel.id, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null), h('span', { class: 'rojo-sub' }, rojoMark(12), `Rojo project · ${hostLabel}`)),
+      h('div', { class: 'dv-pbody' },
+        h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted' }, '1 at a time')),
+        !picker && !panel.error ? h('p', { class: 'muted' }, 'Loading…') : null,
+        picker ? h('div', { class: 'dv-choices' },
+          windows.map((w) => {
+            const s = studioOf(w.target_studio_id);
+            const name = w.kind === 'testCopy' ? (s?.purpose || w.name) : (s?.place?.name || w.name || w.target_studio_id);
+            const title = `${labelOf(w.machine)} · ${name}`;
+            if (w.holds) {
+              return choice({ on: true, title, sub: `Syncing${picker.holder?.userStudio ? ' · your Studio' : ''}`,
+                button: h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'disconnect' }) }, 'Disconnect') });
+            }
+            if (!w.allowed) return choice({ refused: true, title, sub: 'Can\'t sync here', tip: w.why });
+            const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Your Studio';
+            const st = s ? windowStatus(s, { now: Date.now() }) : null;
+            return choice({ title, sub: `${kind}${st?.tone === 'use' ? ' · agent working' : ''}`,
+              button: h('button', { class: `btn small${w.placeMatches ? ' primary' : ''}`, disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'move', target_studio_id: w.target_studio_id }) }, 'Move here') });
+          }),
+          choice({ on: !holderId, title: 'None', sub: 'Keep serving, sync no window',
+            button: holderId ? h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'none' }) }, 'Choose') : null })) : null,
+        panel.error ? h('div', { class: 'dv-err', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', null, panel.error)) : null));
+  }
+
+  return () => {
+    stop();
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('resize', onResize);
+    document.removeEventListener('keydown', onKey);
+  };
+}

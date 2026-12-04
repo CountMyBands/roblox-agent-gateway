@@ -1,0 +1,95 @@
+// The Uploads view's model (dashboard/views/uploads.js) and the API fields it
+// reads: per-image verdicts, staged choices turned into the one decision the
+// server takes (approve {declineImages} or decline), History items, and
+// /api/uploads' `you` (a device without devices.canApprove sees it view-only).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mockMachine, startGateway } from './helpers.mjs';
+
+// The dashboard modules expect a browser; the model functions need none of it.
+globalThis.location ??= /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
+const U = await import('../dashboard/views/uploads.js');
+
+const request = (over = {}) => ({
+  id: 7, state: 'pending', title: 'Upload 4 images', createdAt: new Date().toISOString(),
+  project: { name: 'Hollow Game', game: { name: 'Hollow Game' } },
+  batch: [0, 1, 2, 3].map((i) => ({ index: i, name: `icon_${i}`, fileName: `icon_${i}.png`, kind: 'image', mimeType: 'image/png', url: `/api/uploads/requests/7/file?i=${i}` })),
+  review: { state: 'done', verdict: 'violation', summary: 'one is bad', images: [
+    { index: 0, label: 'icon_0.png', verdict: 'clear', reason: '' },
+    { index: 1, label: 'icon_1.png', verdict: 'caution', reason: 'a skull' },
+    { index: 2, label: 'icon_2.png', verdict: 'violation', reason: 'gore' },
+    { index: 3, label: 'icon_3.png', verdict: 'clear', reason: '' },
+  ] },
+  ...over,
+});
+
+test('verdicts and notes come per image from the screening', () => {
+  const r = request();
+  assert.deepEqual([0, 1, 2, 3].map((i) => U.verdictOf(r, i)), ['clear', 'caution', 'violation', 'clear']);
+  assert.equal(U.noteOf(r, 1), 'a skull');
+  assert.equal(U.noteOf(r, 0), '');
+  assert.equal(U.verdictOf({ ...r, review: { state: 'running' } }, 1), null, 'no verdict while it runs');
+  assert.match(U.noteOf({ ...r, review: { state: 'running' } }, 1), /still looking/);
+  assert.equal(U.verdictOf({ ...r, review: { state: 'done', verdict: 'clear' } }, 2), 'clear', 'a clear request without per-image verdicts is clear everywhere');
+});
+
+test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
+  const r = request();
+  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, leftOut: 0, staged: 0, decided: 0, screening: false });
+  const partial = request({ screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }] });
+  const staged = new Map([[0, 'approve']]);
+  assert.deepEqual(U.waitingRows(partial, staged).map((x) => x.i), [1, 3], 'only what still waits is shown');
+  const c = U.countsOf(partial, staged);
+  assert.equal(c.decided, 2);
+  assert.equal(c.waiting, 2);
+  assert.equal(c.leftOut, 1);
+});
+
+test('staged choices become one decision only once nothing waits', () => {
+  const r = request();
+  assert.equal(U.decisionOf(r, new Map([[0, 'approve']])), null, 'rows still wait');
+  assert.deepEqual(U.decisionOf(r, new Map([[0, 'approve'], [1, 'decline'], [2, 'decline'], [3, 'approve']])), { kind: 'approve', declineImages: [1, 2] });
+  assert.deepEqual(U.decisionOf(r, new Map([[0, 'decline'], [1, 'decline'], [2, 'decline'], [3, 'decline']])), { kind: 'decline' }, 'nothing approved declines the request');
+  const partial = request({ screenedOut: [{ index: 2, reason: 'gore' }] });
+  assert.deepEqual(U.decisionOf(partial, new Map([[0, 'approve'], [1, 'approve'], [3, 'decline']])), { kind: 'approve', declineImages: [3] }, 'screened-out files are not sent again');
+  assert.deepEqual(U.decisionOf(partial, new Map([[0, 'decline'], [1, 'decline'], [3, 'decline']])), { kind: 'decline' });
+});
+
+test('History: one item per file with the decision, who decided, when and the asset id', () => {
+  const done = request({
+    state: 'completed', decidedBy: 'user', approvedBy: 'hub', decidedAt: '2026-12-04T11:02:00.000Z',
+    screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }, { index: 1, label: 'icon_1.png', reason: 'no', by: 'user' }],
+    result: { items: [{ ok: true, id: 111 }, { ok: false, error: 'declined: no' }, { ok: false, error: 'screened out: gore' }, { ok: false, error: 'HTTP 500' }] },
+  });
+  const auto = { ...request({ id: 8, state: 'completed', decidedBy: 'screening', result: { items: [{ ok: true, id: 222 }] } }), batch: [{ index: 0, name: 'a', fileName: 'a.png', kind: 'image' }] };
+  const denied = { ...request({ id: 9, state: 'denied', declinedBy: 'agent' }), batch: [{ index: 0, name: 'b', fileName: 'b.png', kind: 'image' }] };
+  const items = U.historyItems([done, auto, denied]);
+  const by = Object.fromEntries(items.map((x) => [x.key, x]));
+  assert.deepEqual([by['7:0'].decision, by['7:0'].by, by['7:0'].assetId], ['Approved', 'You', '111']);
+  assert.deepEqual([by['7:1'].decision, by['7:1'].by], ['Declined', 'You']);
+  assert.deepEqual([by['7:2'].decision, by['7:2'].by, by['7:2'].assetId], ['Declined', 'Screening (flagged)', null]);
+  assert.equal(by['7:3'].decision, 'Failed');
+  assert.equal(by['7:3'].bad, true);
+  assert.equal(by['7:0'].at, '2026-12-04T11:02:00.000Z');
+  assert.deepEqual([by['8:0'].by, by['8:0'].assetId], ['Screening (clear)', '222']);
+  assert.deepEqual([by['9:0'].decision, by['9:0'].by], ['Declined', 'From agent']);
+});
+
+test('/api/uploads says who is looking: the hub may approve, a device only with devices.canApprove', async () => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')]);
+  try {
+    const hub = await g.api('GET', '/uploads');
+    assert.equal(hub.status, 200);
+    assert.deepEqual(hub.body.you, { hub: true, device: null, canApprove: true });
+    assert.ok(Array.isArray(hub.body.pending) && Array.isArray(hub.body.history));
+    const token = (await g.api('POST', '/devices/agent/tokens')).body.token;
+    const before = await g.api('GET', '/uploads', undefined, { as: token });
+    assert.equal(before.status, 200, 'a device may read the queue');
+    assert.deepEqual(before.body.you, { hub: false, device: 'agent', canApprove: false });
+    g.gw.store.set({ by: 'test', rule: 'devices.canApprove', scope: 'machine', target: 'agent', value: true });
+    const after = await g.api('GET', '/uploads', undefined, { as: token });
+    assert.equal(after.body.you.canApprove, true);
+  } finally {
+    await g.close();
+  }
+});

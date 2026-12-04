@@ -1,0 +1,6 @@
+/* Each view owns its own stylesheet; this file only gathers them. */
+@import url("./devices.css");
+@import url("./uploads.css");
+@import url("./activity.css");
+@import url("./settings.css");
+@import url("./dialogs.css");

@@ -14,6 +14,8 @@ import { RuleLocked } from '../rules/store.js';
 import { errorText } from '../machines/backend.js';
 import { mayHost } from './rojoAccess.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
+import { TOOLS_LEGACY_HIDDEN, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
+import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -36,6 +38,7 @@ import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 
 // HTTP status codes (protocol, not policy).
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
+const CONFLICT_MODE = 409; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 const CONFLICT = 409; // not-a-rule: HTTP status
@@ -78,6 +81,19 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   const callerOf = (res) => res.locals.caller;
 
   /**
+   * Actions that reach Studio or Roblox (moving a Rojo sync runs a script in a
+   * Studio; approving an upload sends it to Roblox; starting a Rojo server
+   * serves files) obey the same rule as agents' tools: in observe mode
+   * (GATEWAY_MODE, while v3 runs beside v2) they are refused, naming the constant.
+   * @param {string} what
+   */
+  const full = (what) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
+    if (router.mode === 'full') { next(); return; }
+    const d = activity.decide({ constant: 'tools.GATEWAY_MODE', action: 'refuse', summary: `Refused ${req.method} ${req.path}: watching only, so the dashboard may not ${what}`, detail: { path: req.path } });
+    res.status(CONFLICT_MODE).json({ error: d.forAgent() });
+  };
+
+  /**
    * Who may call: 'any' = the hub's dashboard or a paired device; 'hub' = the
    * hub's dashboard only (DEVICES_HUB_ONLY_ACTIONS). action names it for the record.
    * @param {'any'|'hub'} who @param {string} [action]
@@ -101,9 +117,14 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // ------------------------------------------------------------ open reads (as before)
 
+  /** A tool call marked readOnly when the tool only reads (Activity's "Changes" filter hides those). @param {*} e */
+  const withReadOnly = (e) => (e.kind === 'event' && e.type === 'call'
+    ? { ...e, readOnly: router.features.get(e.tool)?.readOnly === true || GATEWAY_READ_ONLY_TOOLS.includes(e.tool) }
+    : e);
+
   api.get('/activity', (req, res) => {
     const kind = String(req.query.kind ?? '');
-    const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind));
+    const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind)).map(withReadOnly);
     res.json({ entries });
   });
   api.get('/status', (_req, res) => { res.json(router.status()); });
@@ -113,11 +134,36 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   /** The project a window belongs to: its place id when known, else the Rojo project it syncs. @param {{place?: *, rojo?: string[]}} row */
   const projectKey = (row) => (row.place?.placeId ? String(row.place.placeId) : row.rojo?.[0] ?? null);
 
+  /**
+   * How an SSH machine is reached, for the map's link pill: 'tailscale', 'lan' or null.
+   * Only the kind of network, never the command, host or address.
+   * @param {*} b a Backend
+   */
+  const reachVia = (b) => {
+    const t = b.machine?.transport ?? {};
+    const text = [t.command, ...(t.args ?? [])].map(String).join(' ');
+    if (/tailscale|\.ts\.net\b|(^|[^\d.])100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/i.test(text)) return 'tailscale'; // not-a-rule: Tailscale's CGNAT range 100.64/10
+    if (/(^|[^\d.])(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+|\.local\b|\.lan\b/i.test(text)) return 'lan'; // not-a-rule: private address ranges
+    return null;
+  };
+
   function devicesMap() {
     const hub = router.hub();
     const listed = studios.studios.snapshot();
-    const copies = testCopies.copies.list();
+    // Each copy's idle-close time (TEST_COPIES_IDLE_CLOSE_MINUTES after its last call), for "Closes in N min".
+    const copies = testCopies.copies.list().map((c) => ({
+      ...c, closesAt: c.state === 'open' && TEST_COPIES_IDLE_CLOSE_MINUTES > 0 ? new Date(Date.parse(c.lastUsedAt) + TEST_COPIES_IDLE_CLOSE_MINUTES * 60 * 1000).toISOString() : null,
+    }));
     const signedIn = signIn.watch.summary();
+    const entries = activity.list();
+    /** @type {Map<string, string>} window → when an agent's tool call last ran in it (the gateway's own probes don't count) */
+    const agentCalls = new Map();
+    /** @type {Map<string, string>} machine → when it was last reported down */
+    const downAt = new Map();
+    for (const e of entries) {
+      if (e.kind === 'event' && e.type === 'call' && e.studio) agentCalls.set(e.studio, e.at);
+      if (e.kind === 'decision' && e.constant === 'health.HEALTH_RECONNECT_INITIAL_MS' && e.machine) downAt.set(e.machine, e.at);
+    }
     const rows = listed.map((s) => {
       const copy = testCopies.copies.testCopyOf(s.target_studio_id);
       const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
@@ -127,6 +173,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         project: projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
         kind: copy ? 'testCopy' : 'user', ...(copy ? { purpose: copy.purpose ?? null } : {}),
         status: s.status, inUse: s.inUse, heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
+        lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
       };
     });
     const machines = [...router.backends.values()].map((b) => {
@@ -148,11 +195,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       for (const c of copies.filter((x) => x.machine === b.id)) {
         group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state });
       }
+      const via = b.remote ? reachVia(b) : null;
       return {
         id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         signIn: signedIn[b.id]?.state ?? 'unknown',
-        reach: { kind: b.remote ? 'ssh' : 'thisPC' },
+        signInSince: signedIn[b.id]?.since ?? null,
+        reach: { kind: b.remote ? 'ssh' : 'thisPC', ...(via ? { via } : {}) },
+        downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
+        testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         projects: [...groups.values()],
       };
     });
@@ -164,14 +215,20 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
       hub, machines, links, studios: rows,
       testCopies: copies,
-      rojo: rojo ? rojo.api.map() : leases.list(),
+      // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
+      rojo: rojo ? rojo.api.map().map((e) => ({ ...e, placeIds: rojo.api.list().find((p) => p.id === e.project)?.placeIds ?? null })) : leases.list(),
     };
   }
   api.get('/devices-map', need('any'), route(() => devicesMap()));
 
   // ------------------------------------------------------------ uploads
 
-  api.get('/uploads', need('any'), route(() => uploads.api.list()));
+  // you: who is looking, so a device without devices.canApprove sees the queue view-only.
+  api.get('/uploads', need('any'), route((_req, res) => {
+    const caller = callerOf(res);
+    const canApprove = Boolean(caller.hub) || rules.get('devices.canApprove', { machine: caller.device }) === true;
+    return { ...uploads.api.list(), you: { hub: Boolean(caller.hub), device: caller.device ?? null, canApprove } };
+  }));
   api.get('/uploads/requests/:id', need('any'), route((req) => {
     const r = uploads.api.get(req.params.id);
     if (!r) throw Object.assign(new Error(`No request ${req.params.id}.`), { status: NOT_FOUND });
@@ -183,19 +240,19 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     res.set(f.headers);
     res.sendFile(f.path, { dotfiles: 'allow' });
   });
-  api.post('/uploads/requests/:id/approve', need('any'), route((req, res) => uploads.api.approve(req.params.id, {
+  api.post('/uploads/requests/:id/approve', need('any'), full('send uploads to Roblox'), route((req, res) => uploads.api.approve(req.params.id, {
     caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '',
   })));
   api.post('/uploads/requests/:id/decline', need('any'), route((req, res) => uploads.api.decline(req.params.id, { caller: callerOf(res), reason: req.body?.reason ?? '' })));
 
   // ------------------------------------------------------------ history and playtests
 
-  api.get('/history', need('any'), route(() => ({ calls: activity.list().filter((e) => e.kind === 'event' && e.type === 'call') })));
+  api.get('/history', need('any'), route(() => ({ calls: activity.list().filter((e) => e.kind === 'event' && e.type === 'call').map(withReadOnly) })));
 
   api.get('/playtests', need('any'), route(() => {
     const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
       || (e.kind === 'decision' && PLAYTEST_REASONS.test(String(e.rule ?? e.constant ?? ''))));
-    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [] };
+    return { copies: testCopies.copies.list(), queue: playtests.playtests.summary(), timeline, testRuns: scripted ? scripted.runs.list() : [], idleCloseMinutes: TEST_COPIES_IDLE_CLOSE_MINUTES };
   }));
 
   // ------------------------------------------------------------ Rojo projects and the picker (features/rojo/README.md)
@@ -220,17 +277,17 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       send(res, out, out?.existing ? undefined : CREATED);
     }));
     for (const action of /** @type {const} */ (['start', 'stop', 'restart'])) {
-      api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), rojoRoute((req) => R.act(req.params.id, action)));
+      api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), full(`${action} Rojo servers`), rojoRoute((req) => R.act(req.params.id, action)));
     }
     api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
-    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), route((_req, res) => {
+    api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route((_req, res) => {
       const out = R.installPlugin();
       res.status(out.error ? FAILED : OK).json(out);
     }));
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
-    api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
+    api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
   }
 
   // ------------------------------------------------------------ settings
@@ -258,6 +315,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return { change, effective: shown(rules.effective(rule, scope === 'machine' && target ? { machine: String(target) } : {})) };
   }));
   api.get('/settings/history', need('any'), route(() => ({ changes: store.history() })));
+
+  // Every tool name, for the Settings Tools grids: each machine's Studio tools
+  // (its live or cached list) and the gateway's own listed tools. Read-only.
+  api.get('/tools', need('any'), route(() => {
+    const never = new Set([...TOOLS_LEGACY_HIDDEN, ...TOOLS_SHADOWED]);
+    const machines = Object.fromEntries([...router.backends.values()].map((b) => [b.id, b.tools.map((t) => t.name).filter((n) => !never.has(n))]));
+    const gateway = [...router.features.values()].filter((f) => !f.hidden).map((f) => f.name);
+    return { gateway, machines };
+  }));
 
   // ------------------------------------------------------------ accounts (no secret ever leaves)
 

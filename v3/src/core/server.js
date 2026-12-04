@@ -7,6 +7,8 @@
 // rules and machine states of the moment.
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -26,6 +28,10 @@ const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+/** The dashboard's static files (v3/dashboard). They hold no secrets: the admin token reaches the page only through the URL fragment the app or dev entry point opens, never from the server. */
+const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard');
+/** Content-Security-Policy for the dashboard: only its own files, no inline scripts, images also from data:/blob: (thumbnails) and Roblox's CDN (avatars, icons). */
+const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
 
 /**
  * The port v3 listens on: the dev port while it is set, else the gateway port.
@@ -87,6 +93,10 @@ export async function startServer({ rules, router, activity, version, port, api 
     app.get('/api/activity', (_req, res) => { res.json({ entries: activity.list() }); });
     app.get('/api/status', (_req, res) => { res.json(router.status()); });
   }
+
+  // The dashboard: static files only, with a strict CSP. Unknown paths fall through to 404.
+  app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', DASHBOARD_CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
+  app.use(express.static(DASHBOARD_DIR, { index: 'index.html', fallthrough: true }));
 
   const host = NETWORK_LOOPBACK_ONLY ? '127.0.0.1' : '0.0.0.0';
   const listenPort = port ?? resolvePort(rules);

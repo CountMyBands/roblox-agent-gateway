@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+// A demo gateway for the dashboard: the full v3 gateway (src/core/gateway.js)
+// on a free loopback port, in a temp data folder, with mock Studio MCP
+// servers (test/mock-studio-backend.mjs) and fakes for everything else (fake
+// place hosts and Studio windows, a fake Roblox, a fake screening provider,
+// the in-memory keychain, fake Rojo processes with no plugin API). Nothing
+// reaches a real machine, Studio, Roblox, Rojo or the network: no process
+// runner (deps.run) is given, and it never listens on the live gateway's
+// ports (4747/4748/4750/4760), v2's Rojo port 34871 or the v3 dev port.
+//
+// It is seeded to look like the user's real setup: the hub "Windows PC", "the user's
+// MacBook" (playtests) and "Second PC" (signed out); Studios, two test
+// copies with purposes, two Rojo projects (one syncing), uploads waiting,
+// Activity with gateway decisions and a couple of test runs.
+//
+//   node bin/demo.mjs [--machines 3|6] [--port <n>] [--observe] [--url-file <file.json>]
+//
+//   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
+//   --observe     switches to observe mode ("Watching only") once seeded.
+//   --url-file    also writes {admin, device, base} there as JSON.
+//
+// It prints the dashboard URL with the admin token (#admin=...) and a paired
+// device's URL (#device=...). Ctrl+C stops it and deletes its temp folder.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createGateway } from '../src/core/gateway.js';
+import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
+import { PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS } from '../src/constants/playtests.js';
+import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
+import { MOCK, testDeps, tmpDir, waitFor } from '../test/helpers.mjs';
+import { fakeProvider, fakeRoblox, writePng } from '../test/uploads-fakes.mjs';
+
+const args = process.argv.slice(2);
+const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const SIX = Number(opt('--machines') ?? 3) >= 6;
+const OBSERVE = args.includes('--observe');
+const URL_FILE = opt('--url-file');
+const PORT = opt('--port') ? Number(opt('--port')) : 0;
+/** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev port. */
+const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 34871]);
+if (RESERVED.has(PORT)) {
+  console.error(`Port ${PORT} belongs to the live gateway or Rojo; the demo never uses it. Leave --port out for a free one.`);
+  process.exit(2);
+}
+
+const MINUTE = 60 * 1000;
+const MODEL = 'Claude Opus 5.5';
+const PLACES = {
+  harbor: { placeId: 4417301, universeId: 1600101, creatorId: 99001, creatorType: 'Group', name: 'Hollow Game' },
+  dig: { placeId: 5523002, universeId: 1600202, creatorId: 99001, creatorType: 'Group', name: 'Diamond Dig' },
+  orchard: { placeId: 6630003, universeId: 1600303, creatorId: 99002, creatorType: 'User', name: 'Prairie Fort' },
+  arena: { placeId: 7740004, universeId: 1600404, creatorId: 99001, creatorType: 'Group', name: 'Arena Test' },
+  shop: { placeId: 7740005, universeId: 1600405, creatorId: 99001, creatorType: 'Group', name: 'Shop Systems' },
+  perf: { placeId: 7740006, universeId: 1600406, creatorId: 99001, creatorType: 'Group', name: 'Perf Bench' },
+  obby: { placeId: 8850007, universeId: 1600507, creatorId: 99002, creatorType: 'User', name: 'Obby Rush' },
+};
+
+const dataDir = tmpDir();
+const files = path.join(dataDir, 'demo-files');
+fs.mkdirSync(files, { recursive: true });
+
+// ------------------------------------------------------------ machines (mock Studio MCP servers)
+
+/**
+ * A machine whose Studio MCP server is the mock. ssh machines run the mock
+ * too (no real ssh); the extra argument only tells the map how it is reached.
+ * @param {string} id @param {string} label @param {{kind?: 'local'|'ssh', host?: string, studios?: {id: string, name: string, place?: keyof typeof PLACES}[], env?: Record<string, string>, command?: string}} o
+ */
+function machine(id, label, { kind = 'ssh', host, studios = [], env = {}, command } = {}) {
+  const places = Object.fromEntries(studios.filter((s) => s.place).map((s) => [s.id, PLACES[/** @type {keyof typeof PLACES} */ (s.place)]]));
+  return {
+    id, label, enabled: true,
+    transport: {
+      kind, command: command ?? process.execPath, args: command ? [host ?? ''] : [MOCK, ...(host ? [host] : [])],
+      env: { MOCK_NAME: id, MOCK_STUDIOS: JSON.stringify(studios.map(({ id: sid, name }) => ({ id: sid, name }))), MOCK_PLACES: JSON.stringify(places), ...env },
+    },
+  };
+}
+
+const machines = [
+  machine('win', 'Windows PC', { kind: 'local', studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'dig', name: 'Diamond Dig', place: 'dig' }], env: { MOCK_ROJO: '1' } }),
+  machine('agent', "MacBook", {
+    host: 'macbook.your-tailnet.ts.net',
+    studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
+    env: { MOCK_HARNESS: '1' },
+  }),
+  machine('igloo', "Second PC", { host: 'pc-two.your-tailnet.ts.net', studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }] }),
+  ...(SIX ? [
+    // Unreachable: its Studio MCP command does not exist, so it never connects (nothing is started).
+    machine('mini', 'Mac mini', { host: 'mac-mini.your-tailnet.ts.net', command: path.join(dataDir, 'missing-studio-mcp') }),
+    machine('build', 'Build PC', { host: '192.168.1.40', studios: [{ id: 'arena', name: 'Arena Test', place: 'arena' }, { id: 'shop', name: 'Shop Systems', place: 'shop' }, { id: 'perf', name: 'Perf Bench', place: 'perf' }] }),
+    machine('laptop', 'Laptop', { host: 'laptop.your-tailnet.ts.net', studios: [{ id: 'obby', name: 'Obby Rush', place: 'obby' }] }),
+  ] : []),
+];
+
+// ------------------------------------------------------------ Rojo projects (fake processes; ports are only numbers here)
+
+/** A game repo with a Rojo project file (and the PlayTest layout when tests is true). */
+function repo(name, placeId, tests) {
+  const root = path.join(files, 'repos', name);
+  const server = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_SERVER_DIRS[0]);
+  const client = path.join(root, PLAYTESTS_SCRIPTED_LAYOUT_CLIENT_DIRS[0]);
+  fs.mkdirSync(server, { recursive: true });
+  fs.mkdirSync(client, { recursive: true });
+  if (tests) {
+    for (const dir of [path.join(server, 'Units'), path.join(server, 'Suites')]) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(server, 'Units', 'Combat.lua'), 'return {}');
+    fs.writeFileSync(path.join(server, 'Suites', 'Alley.lua'), 'return {}');
+    fs.writeFileSync(path.join(server, 'Service.lua'), 'return {}');
+    fs.writeFileSync(path.join(client, 'Controller.lua'), 'return {}');
+    fs.writeFileSync(path.join(client, 'Runner.lua'), 'return {}');
+  }
+  const file = path.join(root, 'default.project.json');
+  fs.writeFileSync(file, JSON.stringify({ name, servePlaceIds: [placeId], tree: { $className: 'DataModel' } }, null, 2));
+  return file;
+}
+fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({
+  projects: [
+    { id: 'hollow-game', name: 'hollow-game', projectPath: repo('hollow-game', PLACES.harbor.placeId, true), port: 34872, desiredRunning: true },
+    { id: 'diamond-dig', name: 'diamond-dig', projectPath: repo('diamond-dig', PLACES.dig.placeId, false), port: 34873, desiredRunning: true },
+  ],
+}, null, 2));
+
+// ------------------------------------------------------------ fakes
+
+const roblox = fakeRoblox();
+roblox.routes.places = (/** @type {*} */ call) => {
+  if (call.host === 'apis.roblox.com' && call.path.startsWith('/asset-delivery-api/')) {
+    return new Response(JSON.stringify({ location: `https://cdn.test/place/${call.path.split('/').pop()}` }), { headers: { 'content-type': 'application/json' } });
+  }
+  if (call.host === 'cdn.test') return new Response(Buffer.from(`<roblox place ${call.path.split('/').pop()}: enough bytes to be a place file>`));
+  return undefined;
+};
+
+// The screening calls every image clear except those named here (a judgement call: a person decides).
+const CAUTION = new Set(['skull_badge', 'blood_drop', 'knife_icon', 'bomb_icon', 'warning_sign', 'graffiti_tag', 'skull_rock', 'mine_bomb', 'rust_dagger', 'blood_spatter', 'warn_post', 'wall_tag_01', 'scope_mark', 'red_splash', 'cave_skull', 'blade_decal', 'hazard_spray', 'blast_mark']);
+const REASONS = { skull: 'A skull may read as gore at small sizes', blood: 'Red splatter may trip Roblox\'s gore moderation', knife: 'A blade on its own can read as a weapon ad', bomb: 'Explosives imagery is a judgement call', tag: 'Graffiti text needs a look for hidden words' };
+const reasonFor = (/** @type {string} */ label) => Object.entries(REASONS).find(([k]) => label.includes(k))?.[1] ?? 'Worth a quick look before it goes up';
+const provider = fakeProvider((call) => {
+  const labels = call.prompt.match(/Image \d+: (.+)/g).map((l) => l.replace(/^Image \d+: /, ''));
+  const images = labels.map((label, i) => {
+    const stem = label.replace(/\.[a-z]+$/i, '').split(/[\\/]/).pop();
+    return CAUTION.has(stem) ? { image: i + 1, verdict: 'caution', reason: reasonFor(stem) } : { image: i + 1, verdict: 'clear', reason: '' };
+  });
+  const caution = images.some((x) => x.verdict === 'caution');
+  return { verdict: caution ? 'caution' : 'clear', summary: caution ? 'Most are fine; a few need a person to look' : 'All fine', worstCase: 'none found', concerns: [], images };
+});
+
+// Launches land in pretend Studio windows (the copies), on pretend machines.
+const clock = new FakeClock(Date.now());
+const windows = new FakeStudios();
+const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.id === 'agent' || m.id === 'mini' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
+
+// The gateway's clock, shifted only while seeding the copy that "closes in 6 min".
+let shift = 0;
+const now = () => Date.now() + shift;
+
+// run_playtest's copies: the run plays in the "Alley combat loop" copy and leaves it open.
+const scriptedCopies = { copies: { open: async (/** @type {*} */ a) => ({ ok: true, purpose: a.purpose, opened: { ok: true, status: 'connected', target_studio_id: 'agent:alley' } }) } };
+
+const gw = await createGateway({
+  machines, dataDir, port: PORT, mode: 'full',
+  deps: testDeps({
+    fetch: roblox.fetch,
+    now,
+    placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
+    features: {
+      launch: { studios: windows, sleep: clock.sleep, findUniverse: async (/** @type {*} */ id) => id },
+      testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
+      uploads: { screeningProvider: provider, sleep: async () => {} },
+      playtests: { sleep: async () => {} },
+      scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
+    },
+  }),
+});
+
+let stopped = false;
+async function stop(code = 0) {
+  if (stopped) return;
+  stopped = true;
+  await Promise.race([gw.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+  try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  process.exit(code);
+}
+process.on('SIGINT', () => { void stop(); });
+process.on('SIGTERM', () => { void stop(); });
+
+const base = gw.url.replace(/\/mcp$/, '');
+/** A dashboard API call as the hub. @param {string} method @param {string} route @param {*} [body] */
+async function api(method, route, body) {
+  const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const text = await res.text();
+  let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  if (!res.ok) console.warn(`demo: ${method} /api${route} -> ${res.status} ${text.slice(0, 200)}`);
+  return json;
+}
+/** An agent's tool call through the real MCP endpoint path (the router), as an agent would make it. */
+async function call(/** @type {string} */ name, /** @type {Record<string, *>} */ { expectError = false, ...a }) {
+  const r = await gw.router.call(name, a);
+  if (r?.isError && !expectError) console.warn(`demo: ${name} answered an error: ${String(r.content?.[0]?.text ?? '').slice(0, 300)}`);
+  return r;
+}
+
+try {
+  const connected = machines.filter((m) => m.id !== 'mini').map((m) => m.id);
+  await waitFor(() => connected.every((id) => gw.backends.get(id)?.state === 'connected'), 30000, 'the mock machines to connect');
+  gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true });
+  gw.store.set({ by: 'demo', rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
+  gw.store.set({ by: 'demo', rule: 'uploads.autoDecide.approveClear', value: true });
+
+  // Sign-in, read from each machine's (fake) Studio logs: Second PC shows the login dialog.
+  for (const id of connected) hosts.get(id)?.logSignIn(id === 'igloo' ? 'dialog' : 'success', Date.now() - (id === 'igloo' ? 12 : 90) * MINUTE);
+  await Promise.all(connected.map((id) => gw.features.signIn.watch.check(id, { maxAgeMs: 0 })));
+
+  // Every Studio listed, with its place read.
+  await call('list_roblox_studios', { intent: 'See which Studios are open' });
+  await waitFor(() => gw.features.studios.studios.snapshot().filter((s) => s.place).length >= connected.length, 15000, 'places to be read').catch(() => {});
+
+  // An account, so test copies can download their place.
+  await api('POST', '/accounts', { label: 'Main', userId: '111', key: { value: 'KEY-DEMO', uses: [] } });
+
+  // Two test copies on the MacBook, named by purpose.
+  hosts.get('agent').plan.windowId = 'alley';
+  await call('open_test_copy', { project: 'hollow-game', purpose: 'Alley combat loop', intent: 'Playtest the alley fight after the knockback fix' });
+  hosts.get('agent').plan.windowId = 'wave3';
+  shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
+  await call('open_test_copy', { project: 'hollow-game', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
+  shift = 0;
+
+  // Rojo: hollow-game syncs into the hub's Hollow Game (the user's move, through the picker); diamond-dig serves, idle.
+  await waitFor(() => gw.features.rojo.api.list().every((p) => p.state === 'running'), 10000, 'Rojo projects to run').catch(() => {});
+  await api('POST', '/rojo/projects/hollow-game/sync', { action: 'move', target_studio_id: 'win:harbor' });
+
+  // Agents at work, and a few refusals (gateway decisions) on the way.
+  await call('execute_luau', { target_studio_id: 'win:dig', datamodel_type: 'Edit', code: 'return #workspace.Loot:GetChildren()', intent: 'Count the loot tables in Diamond Dig' });
+  await call('execute_luau', { target_studio_id: 'igloo:orchard', datamodel_type: 'Edit', code: 'return workspace.Waves:GetAttribute("Count")', intent: 'Read the wave spawner settings' });
+  await call('open_test_copy', { project: 'hollow-game', machine: 'win', purpose: 'Hub playtest', intent: 'Playtest on the hub', expectError: true });
+  await call('rojo_connect', { target_studio_id: 'agent:alley', project: 'hollow-game', intent: 'Sync hollow-game into the copy', expectError: true });
+  await call('wait_for_playtest', { target_studio_id: 'agent:alley', intent: 'Wait for my turn to playtest the alley fight' });
+  await call('start_stop_play', { target_studio_id: 'agent:alley', is_start: true, intent: 'Start the alley fight' });
+  await call('start_stop_play', { target_studio_id: 'agent:alley', is_start: false, intent: 'Stop play' });
+
+  // Test runs: one passes (hollow-game has units and suites), one finds no tests.
+  await call('run_playtest', { project: 'hollow-game', intent: 'Release check for Hollow Game' });
+  await call('run_playtest', { project: 'diamond-dig', intent: 'Run the Diamond Dig tests', expectError: true });
+
+  // Uploads: a 50-image request with 6 the screening wants a person to see;
+  // "Biome decals": 38 clear ones uploaded at once, the 12 it flagged waiting.
+  const colours = [[230, 180, 60], [90, 170, 220], [200, 90, 80], [120, 200, 120], [180, 120, 220], [220, 220, 220]];
+  const icon = (/** @type {string} */ name, /** @type {number} */ i) => writePng(files, `${name}.png`, 48, 48, (x, y) => {
+    const d = Math.hypot(x - 24, y - 24);
+    const c = colours[i % colours.length];
+    return d < 16 ? [...c, 255] : d < 19 ? [40, 40, 44, 255] : [0, 0, 0, 0];
+  });
+  const UI = ['coin', 'gem', 'heart', 'shield', 'sword_basic', 'boots', 'map', 'chest', 'key', 'potion', 'star', 'crown', 'bag', 'clock', 'trophy', 'flag', 'gear', 'home', 'lock', 'mail',
+    'music', 'pause', 'play', 'plus', 'minus', 'question', 'refresh', 'search', 'settings', 'share', 'shop', 'speed', 'team', 'ticket', 'timer', 'tools', 'trash', 'unlock', 'vip', 'xp'];
+  const uiNames = [...UI.slice(0, 44).map((n) => `ui_${n}`), 'skull_badge', 'blood_drop', 'knife_icon', 'bomb_icon', 'warning_sign', 'graffiti_tag'];
+  while (uiNames.length < 50) uiNames.splice(uiNames.length - 6, 0, `ui_extra_${uiNames.length}`);
+  await call('upload_images', { target_studio_id: 'win:harbor', model: MODEL, description: 'UI icon pack for the Hollow Game shop and HUD.', images: uiNames.map((n, i) => ({ file: icon(n, i) })), intent: 'Upload the UI icon pack' });
+
+  const biomeClear = Array.from({ length: 38 }, (_, i) => `biome_decal_${String(i + 1).padStart(2, '0')}`);
+  const biomeFlagged = ['skull_rock', 'mine_bomb', 'rust_dagger', 'blood_spatter', 'warn_post', 'wall_tag_01', 'scope_mark', 'red_splash', 'cave_skull', 'blade_decal', 'hazard_spray', 'blast_mark'];
+  await call('upload_images', { target_studio_id: 'win:dig', model: MODEL, description: 'Biome decals', images: biomeClear.map((n, i) => ({ file: icon(n, i + 2) })), intent: 'Upload the biome decals' });
+  await call('upload_images', { target_studio_id: 'win:dig', model: MODEL, description: 'Biome decals', images: biomeFlagged.map((n, i) => ({ file: icon(n, i + 3) })), intent: 'Upload the biome decals the screening held back' });
+  await gw.features.uploads.service.settled?.();
+
+  if (SIX) {
+    await call('execute_luau', { target_studio_id: 'build:shop', datamodel_type: 'Edit', code: 'return 1', intent: 'Check the shop prices' });
+    await call('execute_luau', { target_studio_id: 'laptop:obby', datamodel_type: 'Edit', code: 'return 1', intent: 'Read the obby checkpoints' });
+  }
+
+  // "Agent working": an agent's call is running in the hub's Hollow Game and in the alley copy (until the demo stops).
+  const forever = () => new Promise(() => {});
+  for (const id of ['win:harbor', 'agent:alley', ...(SIX ? ['build:arena'] : [])]) void gw.features.studios.studios.busyWhile(id, forever);
+} catch (e) {
+  console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
+  await stop(1);
+}
+
+// Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.
+const keepAlive = setInterval(() => {
+  const wave = gw.features.testCopies.copies.byTarget('agent:wave3');
+  if (wave && Date.parse(wave.lastUsedAt) + (TEST_COPIES_IDLE_CLOSE_MINUTES - 5) * MINUTE < Date.now()) {
+    shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
+    gw.features.testCopies.copies.touch('agent:wave3');
+    shift = 0;
+  }
+  void gw.router.call('list_roblox_studios', {}).catch(() => {});
+}, 20000);
+keepAlive.unref?.();
+
+const device = await api('POST', '/devices/agent/tokens');
+if (OBSERVE) gw.router.mode = 'observe';
+const urls = { base, admin: `${base}/#admin=${gw.adminToken()}`, device: device?.token ? `${base}/#device=${device.token}` : null };
+if (URL_FILE) fs.writeFileSync(path.resolve(URL_FILE), `${JSON.stringify(urls, null, 2)}\n`);
+console.log(`Demo gateway (${gw.router.mode} mode, ${machines.length} machines) on ${base}`);
+console.log(`Dashboard: ${urls.admin}`);
+if (urls.device) console.log(`Device:    ${urls.device}`);
+console.log('Ctrl+C stops it.');

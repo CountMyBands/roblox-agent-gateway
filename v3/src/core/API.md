@@ -20,19 +20,20 @@ No Origin check (rebuild plan §3.3). A request proves its caller with a token (
 
 | Method and path | Who | Answer |
 |---|---|---|
-| `GET /api/activity[?kind=decision\|event\|call]` | open | `{entries}`: Decisions and events, newest last. `kind=call` gives tool calls only. |
+| `GET /api/activity[?kind=decision\|event\|call]` | open | `{entries}`: Decisions and events, newest last. `kind=call` gives tool calls only. Tool calls carry `readOnly` (the tool only reads). |
 | `GET /api/status` | open | `router.status()`: the hub, the mode, machines, the gateway's own tool names |
 | `GET /api/devices-map` | any | `{gateway, hub, machines, links, studios, testCopies, rojo}` (below) |
-| `GET /api/uploads` | any | the uploads feature's `api.list()`: `{pending, history, needsYou, locked, forcedLock, screening}` |
+| `GET /api/uploads` | any | the uploads feature's `api.list()`: `{pending, history, needsYou, locked, forcedLock, screening}`, plus `you: {hub, device, canApprove}` (who is looking; a device without `devices.canApprove` sees the queue view-only) |
 | `GET /api/uploads/requests/:id` | any | one request |
 | `GET /api/uploads/requests/:id/file?i=N` | any | the snapshot of file N, sent with `UPLOADS_FILE_PREVIEW_HEADERS`. The cards' `batch[].url` points here. |
 | `POST /api/uploads/requests/:id/approve` | any* | body `{edits?, declineImages?: number[], reason?}`. Approves the whole request, or with `declineImages` approves the rest and leaves those file indexes out (each answers `declined: <reason>`). Declining every file declines the request. Resolves when the upload has run. |
 | `POST /api/uploads/requests/:id/decline` | any* | body `{reason?}`. Declines the whole request. |
-| `GET /api/history` | any | `{calls}`: every tool call (tool, machine, studio, intent, ms, isError), newest last |
-| `GET /api/playtests` | any | `{copies, queue, timeline, testRuns}`: open test copies with their purpose, the playtest queues per Studio, the playtest-related Activity (including `run-playtest` events), and `testRuns`: `run_playtest`'s recent runs, newest first, running ones included (`features/scripted/README.md`) |
+| `GET /api/history` | any | `{calls}`: every tool call (tool, machine, studio, intent, ms, isError, readOnly), newest last |
+| `GET /api/playtests` | any | `{copies, queue, timeline, testRuns}`: open test copies with their purpose, the playtest queues per Studio, the playtest-related Activity (including `run-playtest` events), and `testRuns`: `run_playtest`'s recent runs, newest first, running ones included (`features/scripted/README.md`), and `idleCloseMinutes` (`TEST_COPIES_IDLE_CLOSE_MINUTES`) |
 | `GET /api/settings[?machine=<id>]` | any | `{machines, rules}`: the 32 rules with `title, group, level, type, scopes, why, safetyRail, lockedBy, applies, appliesTo, default`, `global: {value, from, changed}` for global rules, and `machines: {<id>: {value, from, changed}}` for per-machine rules (one machine with `?machine=`) |
 | `POST /api/settings` | hub | body `{rule, scope?: 'global'\|'machine'\|'place', target?, value \| reset: true, unlock?}`. `store.set`. A rule with `lockedBy` (the hub) needs `unlock: true`, else 409. Answers `{change, effective}`. Playtest queues re-check agent Play at once. |
 | `GET /api/settings/history` | any | `{changes}` from `rules-history.jsonl` |
+| `GET /api/tools` | any | `{gateway, machines}`: the gateway's own listed tool names, and each machine's Studio tool names (`{<id>: [name]}`, its live or cached list), for the Settings Tools grids |
 | `GET /api/accounts` | any | `{accounts, active, keyUses}`. Secrets show as `{set, setAgo, length}`, never their value. |
 | `POST /api/accounts` | hub** | create or edit: `{id?, label?, userId?, cookie?, clearCookie?, key?: {id?, label?, uses?, value?, remove?}}` |
 | `POST /api/accounts/:id/activate` | hub** | uploads sign as this account from now on |
@@ -59,13 +60,15 @@ No Origin check (rebuild plan §3.3). A request proves its caller with a token (
 {
   gateway: { host: '127.0.0.1', version, port, mode },
   hub: 'win',
-  machines: [{ id, label, enabled, state, remote, roles: ['hub'|'playtests'|'rojoHost'], signIn: 'signed_in'|'signed_out'|'unknown',
-               reach: { kind: 'thisPC'|'ssh' },
+  machines: [{ id, label, enabled, state, remote, roles: ['hub'|'playtests'|'rojoHost'], signIn: 'signed_in'|'signed_out'|'unknown', signInSince,
+               reach: { kind: 'thisPC'|'ssh', via?: 'tailscale'|'lan' },   // via: the kind of network only, never the host
+               downSince,        // ISO time it was last reported down (null while connected)
+               testCopiesMax,    // testCopies.maxPerMachine here (null = no limit)
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],
   links:   [{ machineId, transport: 'thisPC'|'ssh', state: 'inUse'|'standby'|'offline' }],
-  studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt }],
-  testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ...
-  rojo: [{ project, holder, also, name, label, host, port, state, link, syncing }],   // the Rojo feature's api.map()
+  studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count)
+  testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ..., plus closesAt (lastUsedAt + TEST_COPIES_IDLE_CLOSE_MINUTES while open)
+  rojo: [{ project, holder, also, name, label, host, port, state, link, syncing, placeIds }],   // the Rojo feature's api.map(), plus the project's servePlaceIds
 }
 ```
 

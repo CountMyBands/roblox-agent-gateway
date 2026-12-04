@@ -1,0 +1,140 @@
+// The Settings window, Connect and Add a machine (dashboard/views/settings.js,
+// connect.js, addMachine.js): their layout covers every rule the API lists,
+// their value helpers, and the API routes they use (GET /api/tools, the
+// hub change with unlock). The views' DOM is checked by screenshots.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startGateway, mockMachine } from './helpers.mjs';
+import { createRegistry } from '../src/rules/catalog/index.js';
+
+// The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
+globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:4747', port: '4747' });
+globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
+globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+const S = await import('../dashboard/views/settings.js');
+const C = await import('../dashboard/views/connect.js');
+const A = await import('../dashboard/views/addMachine.js');
+
+const defs = createRegistry().list();
+const ids = new Set(defs.map((d) => d.id));
+
+test('every rule has a place: global ones on a page, machine-only ones on each machine page', () => {
+  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
+  assert.deepEqual(placed.otherGlobal, [], 'global rules no page shows (they would fall under General · Other)');
+  assert.deepEqual(placed.otherMachine, [], 'machine rules no machine section shows');
+  for (const d of defs) {
+    if (d.scopes.includes('global')) assert.ok(placed.global.has(d.id), `${d.id} on a global page`);
+    if (d.scopes.includes('machine')) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
+  }
+});
+
+test('the layout names only real rules, and each in a scope it has', () => {
+  for (const p of Object.values(S.PAGES)) for (const s of p.sections) for (const r of s.rows) {
+    if (r.startsWith('@')) continue;
+    assert.ok(ids.has(r), `${r} is a rule`);
+    assert.ok(defs.find((d) => d.id === r).scopes.includes('global'), `${r} has a global value`);
+  }
+  for (const s of S.MACHINE_SECTIONS) for (const r of s.rows) {
+    if (r.startsWith('@')) continue;
+    assert.ok(ids.has(r), `${r} is a rule`);
+    assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
+  }
+  assert.equal(defs.length, 32, 'the window is built for the 32 editable settings');
+});
+
+test('durations in ms show as seconds and read back as ms; empty is "no limit" only when nullable', () => {
+  const ms = { kind: 'duration', unit: 'ms' };
+  assert.deepEqual(S.shown(ms, 15000), { text: '15', unit: 's' });
+  assert.deepEqual(S.parseShown(ms, '2.5'), { value: 2500 });
+  assert.deepEqual(S.shown({ kind: 'duration', unit: 'days' }, 7), { text: '7', unit: 'days' });
+  assert.deepEqual(S.parseShown({ kind: 'number', nullable: true }, ''), { value: null });
+  assert.ok(S.parseShown({ kind: 'number' }, '').error);
+  assert.ok(S.parseShown({ kind: 'number' }, 'abc').error);
+  assert.equal(S.words({ kind: 'number', nullable: true }, null), 'no limit');
+  assert.equal(S.words({ kind: 'choice' }, 'xhigh'), 'X-high');
+});
+
+test('a global rule says where machines differ', () => {
+  const nameOf = (id) => ({ win: 'Windows PC', igloo: "Second PC", agent: "MacBook" })[id];
+  const rule = {
+    type: { kind: 'switch' }, global: { value: true, from: 'default' },
+    machines: { win: { value: false, from: 'machine' }, igloo: { value: false, from: 'machine' }, agent: { value: true, from: 'default' } },
+  };
+  assert.equal(S.overrideLine(rule, nameOf), "Off on Windows PC and Second PC.");
+  const gap = { type: { kind: 'duration', unit: 'ms' }, global: { value: 15000, from: 'default' }, machines: { agent: { value: 30000, from: 'machine' }, win: { value: 15000, from: 'machine' } } };
+  assert.equal(S.overrideLine(gap, nameOf), "30 s on MacBook.");
+  assert.equal(S.overrideLine({ ...gap, machines: {} }, nameOf), null);
+  assert.equal(S.joinNames(['a', 'b', 'c']), 'a, b and c');
+});
+
+test('tools group off ones first, then by purpose, with a filter', () => {
+  const names = ['save_place', 'execute_luau', 'upload_images', 'generate_mesh', 'subagent', 'brand_new_tool', 'start_stop_play'];
+  const g = S.toolGroups(names, ['subagent']);
+  assert.equal(g[0].title, 'Off'); assert.deepEqual(g[0].tools, ['subagent']);
+  const by = Object.fromEntries(g.map((x) => [x.title, x.tools]));
+  assert.deepEqual(by.Uploads, ['upload_images']);
+  assert.deepEqual(by['Studio windows'], ['save_place']);
+  assert.deepEqual(by.Playtests, ['start_stop_play']);
+  assert.deepEqual(by.Other, ['brand_new_tool']);
+  assert.deepEqual(S.toolGroups(names, [], 'LUAU').map((x) => x.tools).flat(), ['execute_luau']);
+  assert.deepEqual(S.toolGroups(names, [], 'nothing'), []);
+});
+
+test('changed count, search and routes', () => {
+  const settings = { rules: [
+    { global: { changed: true, from: 'user' }, machines: { a: { changed: true, from: 'machine' }, b: { changed: true, from: 'user' } } },
+    { machines: { a: { changed: false, from: 'machine' } } },
+  ] };
+  assert.equal(S.changedCount(settings), 2);
+  assert.ok(S.matches('gap launch', 'Gap between Studio launches'));
+  assert.ok(!S.matches('gap rojo', 'Gap between Studio launches'));
+  assert.deepEqual(S.parseRoute(['machine', 'the user%27s%20MacBook']), { page: null, machine: "MacBook" });
+  assert.deepEqual(S.parseRoute(['uploads']), { page: 'uploads', machine: null });
+  assert.deepEqual(S.parseRoute(['nope']), { page: 'general', machine: null });
+  assert.deepEqual(S.parseRoute([]), { page: 'general', machine: null });
+});
+
+test('Connect copies the real MCP URL for every agent; Add a machine has Code and SSH', () => {
+  const url = C.mcpUrl({ origin: 'http://127.0.0.1:4747' });
+  assert.equal(url, 'http://127.0.0.1:4747/mcp');
+  assert.deepEqual(C.CLIENTS.map((c) => c.label), ['Claude Code', 'Codex', 'Cursor', 'VS Code', 'Gemini CLI', 'Other']);
+  for (const c of C.CLIENTS) assert.ok(c.line(url).includes(url), `${c.label} names the URL`);
+  assert.equal(C.CLIENTS[0].line(url), 'claude mcp add --transport http --scope user agent-gateway http://127.0.0.1:4747/mcp');
+  assert.deepEqual(JSON.parse(C.CLIENTS.find((c) => c.id === 'cursor').line(url)), { mcpServers: { 'agent-gateway': { url } } });
+  assert.deepEqual(A.TABS.map((t) => t.label), ['Code', 'SSH']);
+});
+
+test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub changes only with unlock', async () => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')]);
+  try {
+    const tools = await g.api('GET', '/tools');
+    assert.equal(tools.status, 200);
+    assert.ok(tools.body.machines.win.includes('execute_luau'), 'a machine\'s Studio tools');
+    assert.ok(Array.isArray(tools.body.machines.agent));
+    assert.ok(tools.body.gateway.includes('open_test_copy'), 'the gateway\'s own tools');
+    assert.equal((await g.api('GET', '/tools', undefined, { as: null })).status, 401, 'needs a token');
+    const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
+    assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
+
+    const settings = (await g.api('GET', '/settings')).body;
+    assert.equal(settings.rules.length, 32);
+    const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
+    assert.ok(hubRule.lockedBy, 'the hub rule is locked');
+
+    const locked = await g.api('POST', '/settings', { rule: 'machines.hub', value: 'agent' });
+    assert.equal(locked.status, 409, 'Change hub without the warning is refused');
+    assert.ok(locked.body.lock);
+    const fromDevice = await g.api('POST', '/settings', { rule: 'machines.hub', value: 'agent', unlock: true }, { as: device });
+    assert.equal(fromDevice.status, 403, 'only the hub may change it');
+    const changed = await g.api('POST', '/settings', { rule: 'machines.hub', scope: 'global', value: 'agent', unlock: true });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal(changed.body.effective.value, 'agent');
+
+    const bad = await g.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 0 });
+    assert.equal(bad.status, 400, 'a bad value answers an error the row shows');
+    assert.match(bad.body.error, /at least 1/);
+    const reset = await g.api('POST', '/settings', { rule: 'studio.launch.gapMs', scope: 'machine', target: 'agent', value: 30000 });
+    assert.equal(reset.status, 200);
+    assert.equal((await g.api('POST', '/settings', { rule: 'studio.launch.gapMs', scope: 'machine', target: 'agent', reset: true })).body.effective.from, 'default');
+  } finally { await g.close(); }
+});
