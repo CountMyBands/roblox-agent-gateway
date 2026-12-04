@@ -1,0 +1,692 @@
+// @ts-check
+// Studios: what the gateway knows about every open Studio window, and the
+// list agents pick targets from.
+//
+//   - Which Studios each machine lists, and since when (window age).
+//   - Calls in flight per Studio (busy) and the last call's time.
+//   - The per-Studio circuit breaker (health.js): strikes, quarantine,
+//     background re-checks, and the all-stuck machine restart.
+//   - The place each Studio holds (places.js), read in the background.
+//   - Names for Studios that cannot be asked (identity.js).
+//   - list_roblox_studios, with the v2 fields: place, agentPlay, testCopy,
+//     autoPick, the unresponsive details and notes.
+//
+// Other features read Studio state through `feature.studios` (see README.md).
+// v2: server.js listStudios() 1803-1909, toolListStudios() 2016-2055,
+// noteListed()/forgetStudio() 1727-1747, markBusy() 1749-1754,
+// studioProcesses() 1756-1768, identityOf() 1911-1918, callOnTarget() health
+// parts 2123-2176, unresponsiveState() 2178-2186, recheckTarget() 2190-2220,
+// restartIfAllStuck() 1651-1663, checkBackendAfterTimeout() 1633-1648,
+// studioState() 2295-2299, studioClosed() 2407-2414, playWarmup()'s window age 2423-2438.
+import { NotConnected, errorText, isServerError, isTimeout } from '../../machines/backend.js';
+import { fill, textOf, textResult } from '../../core/text.js';
+import { createHealth, realClock } from './health.js';
+import { createPlaces } from './places.js';
+import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from './identity.js';
+import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
+import {
+  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
+  HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
+  HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
+} from '../../constants/health.js';
+import { PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
+import { TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT } from '../../constants/tools.js';
+import {
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
+  AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO,
+} from '../../constants/agentText.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../core/router.js').Router} Router
+ * @typedef {import('../../machines/backend.js').Backend} Backend
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ * @typedef {import('./health.js').Clock} Clock
+ * @typedef {import('./health.js').HealthState} HealthState
+ * @typedef {import('./identity.js').StudioProcess} StudioProcess
+ * @typedef {import('./identity.js').Identity} Identity
+ * @typedef {import('./places.js').PlaceInfo} PlaceInfo
+ *
+ * @typedef {object} Hooks  filled in by other features (see README.md); every one is optional
+ * @property {(fullId: string) => *} [testCopyOf]          the test copy record when this Studio is one, else null
+ * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null}|null|undefined)} [openedAs]  open_place's launch record
+ * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
+ * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
+ *
+ * @typedef {object} Deps
+ * @property {Clock} [clock]
+ * @property {(ms: number) => Promise<void>} [sleep]
+ * @property {(machine: string) => Promise<StudioProcess[]>|null} [listStudioProcesses]  the machine's Studio processes; null when it cannot list them
+ * @property {import('./places.js').LookupCreator} [lookupCreator]
+ * @property {Hooks} [hooks]
+ *
+ * @typedef {{fullId: string, machine: string, studioId: string, backend: Backend}} Target
+ * @typedef {{target_studio_id: string, machine: string, name: string, state: 'ok'|'unresponsive', [k: string]: *}} StudioRow
+ */
+
+const LIST_TOOL = 'list_roblox_studios';
+const STATE_TOOL = 'get_studio_state';
+const LUAU_TOOL = 'execute_luau';
+
+/** The tools field of a get_studio_state answer. @param {string} text @returns {{mode: string, available: string[]}|null} */
+export function parseStudioState(text) {
+  const mode = /Current Studio Mode:\s*(\w+)/i.exec(text)?.[1];
+  const list = /Available DataModels:\s*([^\n]*)/i.exec(text)?.[1];
+  if (!mode || list == null) return null;
+  return { mode, available: list.split(',').map((entry) => entry.trim()).filter(Boolean) };
+}
+
+/** A machine's Studio list answer as {id, name} rows, or null. @param {*} result */
+function parseListed(result) {
+  try {
+    const data = JSON.parse(textOf(result));
+    const list = Array.isArray(data?.studios) ? data.studios : Array.isArray(data) ? data : null;
+    return list ? list.map((/** @type {*} */ s) => ({ id: String(s.id), name: typeof s.name === 'string' ? s.name : null })) : null;
+  } catch { return null; }
+}
+
+/**
+ * @param {{rules: Registry, activity: Activity, router: Router, machines?: Map<string, Backend>|Backend[], dataDir?: string, now?: () => number, deps?: Deps}} ctx
+ */
+export function createFeature(ctx) {
+  const { rules, activity, router } = ctx;
+  const deps = ctx.deps ?? {};
+  const clock = deps.clock ?? (ctx.now ? { ...realClock, now: ctx.now } : realClock);
+  const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((resolve) => clock.setTimer(resolve, ms)));
+  /** @type {Hooks} */
+  const hooks = { ...(deps.hooks ?? {}) };
+  const startedAt = clock.now();
+
+  /** @param {string} machine @returns {Backend|undefined} */
+  const backendOf = (machine) => {
+    const m = ctx.machines;
+    if (m instanceof Map) return m.get(machine);
+    if (Array.isArray(m)) return m.find((b) => b.id === machine);
+    return router.backends.get(machine);
+  };
+
+  // ------------------------------------------------------------------ state
+
+  /** @type {Map<string, Map<string, {firstSeenAt: number, name: string|null}>>} machine → Studios it listed last time */
+  const listed = new Map();
+  /** @type {Map<string, number>} calls in flight per Studio */
+  const inFlight = new Map();
+  /** @type {Map<string, number>} when the last call to each Studio started */
+  const lastCall = new Map();
+  /** @type {Map<string, {list: StudioProcess[]|null, at: number, loading: Promise<StudioProcess[]|null>|null, error: string|null}>} */
+  const processCache = new Map();
+  /** @type {Map<string, number>} machine → last all-stuck restart */
+  const allStuckRestartAt = new Map();
+  /** @type {Set<string>} machines whose MCP server is being pinged */
+  const pinging = new Set();
+  /** @type {Set<(fullId: string) => void>} */
+  const goneListeners = new Set();
+
+  /** @param {string} fullId */
+  const machineOf = (fullId) => { const i = fullId.indexOf(':'); return i > 0 ? fullId.slice(0, i) : null; };
+  /** @param {string} fullId */
+  const busy = (fullId) => inFlight.get(fullId) || 0;
+  /** @param {string} fullId @param {number} delta */
+  const markBusy = (fullId, delta) => {
+    const n = busy(fullId) + delta;
+    if (n > 0) inFlight.set(fullId, n); else inFlight.delete(fullId);
+  };
+  /** @param {string} fullId */
+  const probeTimeoutMs = (fullId) => /** @type {number} */ (rules.get('health.probeTimeoutMs', { machine: machineOf(fullId) ?? undefined }));
+  /** @param {string} machine */
+  const autoPick = (machine) => rules.get('playtests.autoPick', { machine }) !== false;
+
+  /**
+   * A target_studio_id as the gateway can use it, or the problem in v2's words.
+   * @param {*} raw @returns {Target|{problem: string}}
+   */
+  function parse(raw) {
+    const fullId = String(raw ?? '').trim();
+    const colon = fullId.indexOf(':');
+    if (colon <= 0 || !fullId.slice(colon + 1)) {
+      return { problem: `Invalid target_studio_id '${fullId || '(missing)'}'. Call list_roblox_studios and use the full machine-prefixed id, for example '${router.hubName()}:<id>'.` };
+    }
+    const machine = fullId.slice(0, colon);
+    const backend = backendOf(machine);
+    if (!backend || !backend.enabled) return { problem: `Machine '${machine}' from target_studio_id '${fullId}' is not enabled in the gateway.` };
+    return { fullId, machine, studioId: fullId.slice(colon + 1), backend };
+  }
+
+  /** Studio takes the Studio as studio_id. @param {Backend} backend @param {string} tool @param {Record<string, *>} args @param {string} studioId */
+  const withStudioId = (backend, tool, args, studioId) => (backend.tools.find((x) => x.name === tool)?.inputSchema?.properties?.studio_id ? { ...args, studio_id: studioId } : args);
+
+  /** May the gateway run its own read-only Luau (place reads) on this machine? @param {string} machine */
+  const mayProbe = (machine) => rules.get('gateway.mode') === 'full'
+    && !/** @type {string[]} */ (rules.get('tools.disabled')).includes(LUAU_TOOL)
+    && !/** @type {string[]} */ (rules.get('tools.disabled', { machine })).includes(LUAU_TOOL);
+
+  // ------------------------------------------------------------------ health
+
+  const health = createHealth({
+    rules, activity, clock,
+    recheck: (fullId, timeoutMs) => recheck(fullId, timeoutMs),
+    onQuarantine: (fullId) => { void restartIfAllStuck(fullId).catch(() => {}); },
+    onRejoin: (fullId) => { const m = machineOf(fullId); if (m && mayProbe(m)) void places.probe(fullId).catch(() => {}); },
+  });
+
+  /**
+   * After a timeout on one of the gateway's own calls: restart the machine's
+   * MCP server only if it no longer answers a ping (the router does the same
+   * for agent calls).
+   * @param {Backend} backend @param {string} fullId @param {string} tool
+   */
+  async function checkBackendAfterTimeout(backend, fullId, tool) {
+    if (pinging.has(backend.id)) return;
+    pinging.add(backend.id);
+    try {
+      if (await backend.answersPing()) return;
+      if (backend.state !== 'connected') return;
+      activity.decide({
+        constant: 'health.HEALTH_PING_TIMEOUT_MS', action: 'restart', machine: backend.id, studio: fullId,
+        summary: `Restarting '${backend.id}': its MCP server did not answer a ping within ${HEALTH_PING_TIMEOUT_MS / 1000} s after '${tool}' on ${fullId} timed out`,
+        detail: { tool, target: fullId },
+      });
+      await backend.restart(`no ping answer after '${tool}' on ${fullId} timed out`).catch(() => {});
+    } finally {
+      pinging.delete(backend.id);
+    }
+  }
+
+  /**
+   * When every Studio on a machine is quarantined, its MCP server (or its
+   * link to Studio) may be what is wedged: restart it, at most once per
+   * HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, while health.restartWhenAllStuck is on.
+   * @param {string} fullId
+   */
+  async function restartIfAllStuck(fullId) {
+    const t = parse(fullId);
+    if ('problem' in t) return;
+    const ids = [...(listed.get(t.machine)?.keys() ?? [])];
+    if (!ids.length || !ids.every((id) => health.blocked(id))) return;
+    if (rules.get('health.restartWhenAllStuck', { machine: t.machine }) !== true) return;
+    const last = allStuckRestartAt.get(t.machine);
+    if (last !== undefined && clock.now() - last < HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS) return;
+    allStuckRestartAt.set(t.machine, clock.now());
+    activity.decide({
+      rule: 'health.restartWhenAllStuck', action: 'restart', machine: t.machine, studio: fullId,
+      summary: `Restarting '${t.machine}': every Studio on it (${ids.length}) stopped responding`,
+      detail: { studios: ids, lastTool: health.state(fullId).state === 'ok' ? null : /** @type {*} */ (health.state(fullId)).lastTool },
+    });
+    await t.backend.restart(`every Studio on this machine (${ids.length}) stopped responding`).catch(() => {});
+  }
+
+  /**
+   * The background re-check of an unresponsive Studio: still listed? then a
+   * get_studio_state (or a trivial execute_luau) within the quick check limit.
+   * @param {string} fullId @param {number} timeoutMs
+   * @returns {Promise<import('./health.js').RecheckOutcome>}
+   */
+  async function recheck(fullId, timeoutMs) {
+    const t = parse(fullId);
+    if ('problem' in t) { health.forget(fullId); return 'skipped'; }
+    const { backend } = t;
+    if (backend.state !== 'connected' || busy(fullId)) return 'skipped';
+    try {
+      const list = parseListed(await backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS));
+      if (list) {
+        noteListed(t.machine, list);
+        if (!list.some((s) => s.id === t.studioId)) return 'skipped'; // forgotten by noteListed
+      }
+    } catch {
+      return 'skipped';
+    }
+    const tool = backend.tools.some((x) => x.name === STATE_TOOL) ? STATE_TOOL : LUAU_TOOL;
+    const args = tool === STATE_TOOL ? {} : { datamodel_type: 'Edit', code: 'return 1' };
+    try {
+      await backend.call(tool, withStudioId(backend, tool, args, t.studioId), timeoutMs);
+      return 'ok';
+    } catch (e) {
+      if (isServerError(e)) return 'ok';
+      if (!isTimeout(e) || e instanceof NotConnected) return 'skipped';
+      void checkBackendAfterTimeout(backend, fullId, `${tool} (re-check)`);
+      return { result: 'timeout', error: `did not answer a ${tool} re-check within ${Math.round(timeoutMs / 1000)}s` };
+    }
+  }
+
+  /** get_studio_state for a Studio that does not answer: what the gateway knows without it. @param {string} fullId @returns {string} */
+  function unresponsiveText(fullId) {
+    const h = health.state(fullId);
+    const machine = machineOf(fullId) ?? '';
+    const seen = listed.get(machine)?.get(fullId);
+    const connection = seen
+      ? fill(HEALTH_UNRESPONSIVE_LISTED_TEXT, { machine, listedSince: new Date(seen.firstSeenAt).toISOString() })
+      : fill(HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, { machine });
+    const bad = h.state === 'ok' ? null : h;
+    const until = bad?.quarantinedUntil ? fill(HEALTH_UNRESPONSIVE_UNTIL_TEXT, { until: bad.quarantinedUntil }) : HEALTH_UNRESPONSIVE_RECHECKING_TEXT;
+    return fill(AGENT_TEXT_NOTES_UNRESPONSIVE_STATE, { target: fullId, connection, since: bad?.since ? ` since ${bad.since}` : '', lastError: bad?.lastError || 'timed out', until });
+  }
+
+  /**
+   * The answer a call to a quarantined Studio gets instead of being sent, or
+   * null when it may be sent. get_studio_state gets the Studio's known state.
+   * @param {string} fullId @param {string} tool @returns {ToolResult|null}
+   */
+  function blockedResult(fullId, tool) {
+    const b = health.blocked(fullId);
+    if (!b) return null;
+    const machine = machineOf(fullId) ?? undefined;
+    if (tool === STATE_TOOL) {
+      const d = activity.decide({
+        constant: 'health.HEALTH_QUARANTINE_AFTER', action: 'other', machine, studio: fullId,
+        summary: `Answered get_studio_state for ${fullId} from what the gateway knows: it is quarantined`,
+        agentText: unresponsiveText(fullId), detail: { target: fullId, tool },
+      });
+      return textResult(d.forAgent(), true);
+    }
+    const d = activity.decide({
+      constant: 'health.HEALTH_QUARANTINE_AFTER', action: 'refuse', machine, studio: fullId,
+      summary: `Refused '${tool}' on ${fullId}: the Studio is quarantined (not responding)`,
+      detail: { target: fullId, tool, since: b.since, lastError: b.lastError, until: b.quarantinedUntil ? fill(HEALTH_QUARANTINE_UNTIL_TEXT, { until: b.quarantinedUntil }) : '' },
+    });
+    return textResult(d.forAgent(), true);
+  }
+
+  /**
+   * The {marked} part of a timed-out call's answer (AGENT_TEXT_REFUSALS_CALL_TIMED_OUT).
+   * @param {string} fullId
+   */
+  const markedText = (fullId) => (health.blocked(fullId) ? HEALTH_MARKED_QUARANTINED_TEXT : health.unresponsive(fullId) ? HEALTH_MARKED_UNRESPONSIVE_TEXT : '');
+
+  /**
+   * What a timed-out call answers instead of the router's own text, or null:
+   * get_studio_state answers with the Studio's known state, as in v2.
+   * @param {string} fullId @param {string} tool @returns {ToolResult|null}
+   */
+  const timeoutAnswer = (fullId, tool) => (tool === STATE_TOOL ? textResult(unresponsiveText(fullId), true) : null);
+
+  /**
+   * Every Studio-bound call goes through here: a quarantined Studio is not
+   * called at all; a call that times out counts as a strike (two for a full
+   * call timeout), unless it is a Play transition or another call to the same
+   * Studio is still running (HEALTH_IGNORE_TIMEOUT_WHILE_BUSY). Any answer
+   * lifts the Studio's strikes. Errors are rethrown as they came.
+   * @template T
+   * @param {{fullId: string, machine?: string}} target @param {string} tool @param {number} timeoutMs
+   * @param {() => Promise<T>} send @returns {Promise<T|ToolResult>}
+   */
+  async function guardCall(target, tool, timeoutMs, send) {
+    const { fullId } = target;
+    const blocked = blockedResult(fullId, tool);
+    if (blocked) return blocked;
+    markBusy(fullId, 1);
+    lastCall.set(fullId, clock.now());
+    let result;
+    try {
+      result = await send();
+    } catch (e) {
+      markBusy(fullId, -1);
+      if (isTimeout(e) && !(e instanceof NotConnected) && !PLAYTESTS_TRANSITION_TOOLS.includes(tool) && !(HEALTH_IGNORE_TIMEOUT_WHILE_BUSY && busy(fullId))) {
+        const machine = target.machine ?? machineOf(fullId) ?? undefined;
+        const callTimeout = /** @type {number} */ (rules.get('health.callTimeoutMs', { machine }));
+        health.timedOut(fullId, { error: errorText(e), tool, severe: timeoutMs >= callTimeout });
+      }
+      throw e;
+    }
+    markBusy(fullId, -1);
+    health.succeeded(fullId);
+    return result;
+  }
+
+  /**
+   * One of the gateway's own Studio calls (place reads, state reads), with
+   * its own time limit, through guardCall. Never throws.
+   * @param {string} fullId @param {string} tool @param {Record<string, *>} args @param {number} timeoutMs
+   * @returns {Promise<{text: string}|{error: string}>}
+   */
+  async function callStudio(fullId, tool, args, timeoutMs) {
+    const t = parse(fullId);
+    if ('problem' in t) return { error: t.problem };
+    if (!t.backend.tools.some((x) => x.name === tool)) return { error: `Tool '${tool}' is not provided by machine '${t.machine}' (${t.backend.label}).` };
+    try {
+      const result = /** @type {ToolResult} */ (await guardCall(t, tool, timeoutMs, () => t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs)));
+      return result.isError ? { error: textOf(result) } : { text: textOf(result) };
+    } catch (e) {
+      if (isTimeout(e) && !(e instanceof NotConnected)) {
+        void checkBackendAfterTimeout(t.backend, fullId, tool);
+        return { error: `Tool '${tool}' got no answer from ${fullId} within ${Math.round(timeoutMs / 1000)}s; the request was cancelled and not repeated (it may still have run in Studio).${markedText(fullId)}` };
+      }
+      return { error: `${fullId}: ${errorText(e)}` };
+    }
+  }
+
+  /**
+   * A call straight to the Studio, past the breaker: for reads that must not
+   * count against it (Play readiness polls, datamodel hints). Throws as
+   * Backend.call does.
+   * @param {string} fullId @param {string} tool @param {Record<string, *>} args @param {number} timeoutMs @returns {Promise<ToolResult>}
+   */
+  async function rawCall(fullId, tool, args, timeoutMs) {
+    const t = parse(fullId);
+    if ('problem' in t) throw new Error(t.problem);
+    return /** @type {ToolResult} */ (await t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs));
+  }
+
+  /**
+   * Marks the Studio busy while fn runs, so background probes leave it alone
+   * and a slow answer elsewhere is not held against it.
+   * @template T @param {string} fullId @param {() => Promise<T>} fn @returns {Promise<T>}
+   */
+  async function busyWhile(fullId, fn) {
+    markBusy(fullId, 1);
+    try { return await fn(); } finally { markBusy(fullId, -1); }
+  }
+
+  const places = createPlaces({
+    activity, health, clock, probeTimeoutMs, lookupCreator: deps.lookupCreator ?? null,
+    runLuau: (fullId, code, datamodel, timeoutMs) => callStudio(fullId, LUAU_TOOL, { datamodel_type: datamodel, code }, timeoutMs),
+  });
+
+  // ------------------------------------------------------------------ the lists
+
+  /** A Studio left its machine's list: its place, health and listeners go with it. @param {string} fullId */
+  function forget(fullId) {
+    places.forget(fullId);
+    health.forget(fullId);
+    const machine = machineOf(fullId);
+    if (machine) listed.get(machine)?.delete(fullId);
+    for (const fn of goneListeners) { try { fn(fullId); } catch { /* a listener's problem is its own */ } }
+  }
+
+  /**
+   * Record what one machine's MCP server listed. A Studio that is no longer
+   * open takes its cached place and its health record with it.
+   * @param {string} machine @param {{id: string, name?: string|null}[]} studios
+   */
+  function noteListed(machine, studios) {
+    const previous = listed.get(machine) || new Map();
+    const current = new Map();
+    for (const s of studios) {
+      const fullId = `${machine}:${s.id}`;
+      current.set(fullId, { firstSeenAt: previous.get(fullId)?.firstSeenAt ?? clock.now(), name: s.name ?? null });
+    }
+    listed.set(machine, current);
+    for (const fullId of previous.keys()) if (!current.has(fullId)) forget(fullId);
+    for (const fullId of places.ids()) if (fullId.startsWith(`${machine}:`) && !current.has(fullId)) places.forget(fullId);
+  }
+
+  /** A machine's Studio processes, cached for HEALTH_PROCESS_LIST_CACHE_MS; never through a Studio. @param {string} machine */
+  function studioProcesses(machine) {
+    const entry = processCache.get(machine) || { list: null, at: 0, loading: null, error: null };
+    if (entry.loading) return entry.loading;
+    if (entry.at && clock.now() - entry.at < HEALTH_PROCESS_LIST_CACHE_MS) return Promise.resolve(entry.list);
+    const load = deps.listStudioProcesses?.(machine);
+    if (!load) return Promise.resolve(null);
+    entry.loading = Promise.resolve(load)
+      .then((list) => { entry.list = Array.isArray(list) ? list : null; entry.error = null; return entry.list; })
+      .catch((e) => { entry.list = null; entry.error = errorText(e); return null; })
+      .finally(() => { entry.at = clock.now(); entry.loading = null; });
+    processCache.set(machine, entry);
+    return entry.loading;
+  }
+
+  /** What is known about a listed Studio without asking it, for matching it to processes. @param {string} fullId @param {string|null} listedName */
+  function identityOf(fullId, listedName) {
+    const entry = places.get(fullId);
+    const place = entry?.info || entry?.lastGood?.info || null;
+    const fromName = placeFromListedName(listedName);
+    const titleName = listedName && !fromName.file ? listedName.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '') : null;
+    return { target_studio_id: fullId, placeId: place?.placeId || fromName.placeId, file: fromName.file, names: [place?.name, entry?.reportedName, titleName] };
+  }
+
+  /**
+   * Every machine's open Studios with everything the gateway knows about
+   * them. Place reads are short, run in parallel and skip busy or quarantined
+   * Studios, so one stuck window costs the listing at most one probe, once.
+   * @returns {Promise<{machines: import('../../core/router.js').MachineRow[], studios: StudioRow[], problems: string[]}>}
+   */
+  async function list() {
+    const { machines, studios: rows, problems } = await router.listStudios();
+    const failed = new Set(problems.map((p) => String(p).split(':')[0]));
+    /** @type {Map<string, {id: string, name: string|null}[]>} */
+    const byMachine = new Map(machines.filter((m) => !failed.has(m.name)).map((m) => [m.name, []]));
+    /** @type {StudioRow[]} */
+    const studios = [];
+    for (const row of rows) {
+      const machine = /** @type {string} */ (machineOf(row.target_studio_id));
+      const id = row.target_studio_id.slice(machine.length + 1);
+      // The router names an untitled window by its id.
+      const listedName = row.name && row.name !== id ? row.name : null;
+      byMachine.get(machine)?.push({ id, name: listedName });
+      studios.push({ target_studio_id: row.target_studio_id, machine, name: listedName ?? '', listedName, state: 'ok' });
+    }
+    for (const [machine, seen] of byMachine) noteListed(machine, seen);
+
+    // Refresh stale places in the background; a Studio nobody has asked yet
+    // is worth a short wait, so the first listing already carries its place.
+    /** @type {Promise<*>[]} */
+    const firstReads = [];
+    for (const s of studios) {
+      const fullId = s.target_studio_id;
+      if (!mayProbe(s.machine)) continue;
+      const entry = places.get(fullId);
+      if (health.blocked(fullId) || (HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) || entry?.probing) continue;
+      if (entry && clock.now() - (entry.probedAt || entry.checkedAt || 0) <= HEALTH_PLACES_REFRESH_MS) continue;
+      const probe = places.probe(fullId).catch(() => {});
+      if (!entry) firstReads.push(probe);
+    }
+    // A Studio with no title and no place known may need naming from its
+    // machine's processes; an unpublished place is only "Game" to its DataModel.
+    const known = (/** @type {StudioRow} */ s) => { const e = places.get(s.target_studio_id); return Boolean(e?.info || e?.lastGood || e?.reportedName); };
+    const unpublished = (/** @type {StudioRow} */ s) => Boolean(places.get(s.target_studio_id)?.unpublished);
+    const needProcesses = new Set(studios.filter((s) => (!s.listedName && !known(s)) || unpublished(s)).map((s) => s.machine));
+    for (const machine of needProcesses) {
+      const load = studioProcesses(machine);
+      if (!processCache.get(machine)?.list) firstReads.push(load);
+    }
+    if (firstReads.length) await Promise.race([Promise.allSettled(firstReads), sleep(HEALTH_PLACES_FIRST_LIST_WAIT_MS)]);
+
+    /** @type {Map<string, Identity>} */
+    const identities = new Map();
+    /** @type {Map<string, string>} */
+    const fileNames = new Map();
+    for (const machine of needProcesses) {
+      const processes = processCache.get(machine)?.list;
+      if (!processes) continue;
+      const onMachine = studios.filter((s) => s.machine === machine).map((s) => ({ ...identityOf(s.target_studio_id, s.listedName), unpublished: unpublished(s) }));
+      for (const [fullId, identity] of identifyStudios(onMachine, processes)) identities.set(fullId, identity);
+      for (const [fullId, name] of nameUnpublishedStudios(onMachine, processes)) fileNames.set(fullId, name);
+    }
+
+    for (const s of studios) {
+      const fullId = s.target_studio_id;
+      const entry = places.get(fullId);
+      const h = health.state(fullId);
+      s.state = h.state;
+      if (h.state !== 'ok') {
+        Object.assign(s, { since: h.since, lastError: h.lastError, quarantined: h.quarantined, ...(h.quarantinedUntil ? { quarantinedUntil: h.quarantinedUntil } : {}) });
+        // The last place it reported, marked stale: it may have changed since.
+        const stale = entry?.info || entry?.lastGood?.info || null;
+        s.place = stale;
+        if (stale && entry) { s.placeStale = true; s.placeCheckedAt = new Date(entry.info ? entry.checkedAt : /** @type {*} */ (entry.lastGood).checkedAt).toISOString(); }
+      } else {
+        Object.assign(s, places.summary(fullId));
+      }
+      s.agentPlay = agentPlay(rules, s.machine);
+      const firstSeenAt = listed.get(s.machine)?.get(fullId)?.firstSeenAt;
+      s.listedSince = firstSeenAt ? new Date(firstSeenAt).toISOString() : null;
+      const identity = identities.get(fullId);
+      if (identity) s.identity = identity;
+      if (fileNames.has(fullId)) s.name = /** @type {string} */ (fileNames.get(fullId));
+      s.name ||= s.place?.name || entry?.reportedName
+        || describeUnknownStudio({ unresponsive: h.state !== 'ok', identity, listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null });
+      delete s.listedName;
+      s.testCopy = Boolean(hooks.testCopyOf?.(fullId));
+      s.autoPick = autoPick(s.machine);
+      s.inUse = inUse(fullId);
+      const rojo = hooks.rojoProjectsOf?.(fullId) ?? [];
+      if (rojo.length) s.rojo = rojo;
+    }
+    return { machines, studios, problems };
+  }
+
+  /** list_roblox_studios as agents get it (v2's shape). @param {{compact?: boolean}} args @returns {Promise<ToolResult>} */
+  async function listTool(args = {}) {
+    const payload = await list();
+    const studios = payload.studios.map((s) => {
+      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine } = s;
+      return {
+        target_studio_id, name, state, agentPlay: play,
+        ...(play ? {} : { agentPlayNote: agentPlayNote(rules, machine) }),
+        // A test copy is its agent's own, whatever its machine's autoPick.
+        ...(testCopy ? { testCopy: true, testCopyNote: AGENT_TEXT_NOTES_TEST_COPY } : autoPick(machine) ? {} : { autoPick: false, autoPickNote: AGENT_TEXT_NOTES_AUTO_PICK_OFF }),
+        place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
+        ...(placeProblem ? { placeProblem } : {}),
+        ...(state !== 'ok' ? { since, lastError, ...(quarantinedUntil ? { quarantinedUntil } : {}), listedSince, note: AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO } : {}),
+        ...(identity ? { identity } : {}),
+      };
+    });
+    // Each kind of note is said once, not on every Studio it applies to.
+    /** @type {Record<string, string>} */
+    const notes = {};
+    for (const studio of /** @type {Record<string, *>[]} */ (studios)) {
+      for (const [field, key] of [['agentPlayNote', 'agentPlay: false'], ['autoPickNote', 'autoPick: false'], ['testCopyNote', 'testCopy: true']]) {
+        if (studio[field] == null) continue;
+        notes[key] ??= studio[field];
+        delete studio[field];
+      }
+    }
+    const problems = payload.problems.length ? { problems: payload.problems } : {};
+    if (args.compact === true) {
+      const rows = /** @type {Record<string, *>[]} */ (studios).map((s) => [s.target_studio_id, s.name, s.place?.placeId ?? null,
+        [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy'].filter(Boolean).join(',')]);
+      const machines = payload.machines.map((m) => `${m.name}:${m.state}${m.hub ? ',hub' : ''}${m.autoPick === false ? ',noAutoPick' : ''}`);
+      return textResult(JSON.stringify({ machines, columns: ['target_studio_id', 'name', 'placeId', 'flags'], studios: rows, ...problems }));
+    }
+    return textResult(JSON.stringify({ machines: payload.machines, studios, ...problems, ...(Object.keys(notes).length ? { notes } : {}) }));
+  }
+
+  // ------------------------------------------------------------------ lookups for other features
+
+  /** When the window opened, and how that is known. @param {string} fullId @returns {{at: number|null, from: 'launch'|'listed'|'beforeGateway'|null}} */
+  function windowOpenedAt(fullId) {
+    const opened = hooks.openedAs?.(fullId);
+    if (opened?.launched && opened.connectedAt) return { at: opened.connectedAt, from: 'launch' };
+    const machine = machineOf(fullId);
+    const firstSeenAt = machine ? listed.get(machine)?.get(fullId)?.firstSeenAt : undefined;
+    if (!firstSeenAt) return { at: null, from: null };
+    // A window first listed right after the gateway started was already open.
+    return firstSeenAt - startedAt > PLAYTESTS_WARMUP_STARTUP_GRACE_MS ? { at: firstSeenAt, from: 'listed' } : { at: firstSeenAt, from: 'beforeGateway' };
+  }
+
+  /** A call is running on it, or an agent holds its playtest turn. @param {string} fullId */
+  const inUse = (fullId) => busy(fullId) > 0 || Boolean(hooks.playtestHolder?.(fullId));
+
+  /** @param {string} fullId */
+  const isListed = (fullId) => { const m = machineOf(fullId); return Boolean(m && listed.get(m)?.has(fullId)); };
+
+  /** @param {string} fullId @returns {'gone'|'quarantined'|'unresponsive'|'busy'|'idle'} */
+  function status(fullId) {
+    if (!isListed(fullId)) return 'gone';
+    if (health.blocked(fullId)) return 'quarantined';
+    if (health.unresponsive(fullId)) return 'unresponsive';
+    return inUse(fullId) ? 'busy' : 'idle';
+  }
+
+  /** A Studio's mode and datamodels, read now, or null. @param {string} fullId */
+  async function studioState(fullId) {
+    const reply = await callStudio(fullId, STATE_TOOL, {}, probeTimeoutMs(fullId));
+    return 'text' in reply ? parseStudioState(reply.text) : null;
+  }
+
+  /**
+   * True once a Studio is no longer open: its machine is gone from the
+   * gateway, or no longer lists it. A machine that cannot be asked says nothing.
+   * @param {string} fullId
+   */
+  async function studioClosed(fullId) {
+    const t = parse(fullId);
+    if ('problem' in t) return true;
+    if (t.backend.state !== 'connected') return false;
+    try {
+      const result = await t.backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS);
+      const studios = result.isError ? null : parseListed(result);
+      if (!studios) return false;
+      noteListed(t.machine, studios);
+      return !studios.some((s) => s.id === t.studioId);
+    } catch { return false; }
+  }
+
+  /** The dashboard's view: every listed Studio from what is already known (no Studio is asked). */
+  function snapshot() {
+    return [...listed].flatMap(([machine, seen]) => [...seen].map(([fullId, s]) => {
+      const entry = places.get(fullId);
+      const opened = windowOpenedAt(fullId);
+      return {
+        target_studio_id: fullId, machine, name: s.name || entry?.info?.name || entry?.reportedName || null,
+        status: status(fullId), health: health.state(fullId), busy: busy(fullId), inUse: inUse(fullId),
+        lastCallAt: lastCall.has(fullId) ? new Date(/** @type {number} */ (lastCall.get(fullId))).toISOString() : null,
+        listedSince: new Date(s.firstSeenAt).toISOString(), openedAt: opened.at ? new Date(opened.at).toISOString() : null,
+        ...places.summary(fullId), agentPlay: agentPlay(rules, machine), autoPick: autoPick(machine),
+        testCopy: Boolean(hooks.testCopyOf?.(fullId)), rojo: hooks.rojoProjectsOf?.(fullId) ?? [],
+        playtestHolder: hooks.playtestHolder?.(fullId) ?? null,
+      };
+    }));
+  }
+
+  const studios = {
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget,
+    guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
+    /** @param {string} fullId */
+    machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
+    /** @param {string} fullId @returns {number|null} */
+    listedSince: (fullId) => { const m = machineOf(fullId); return (m && listed.get(m)?.get(fullId)?.firstSeenAt) || null; },
+    /** @param {string} fullId @returns {number|null} */
+    windowAgeMs: (fullId) => { const { at } = windowOpenedAt(fullId); return at ? clock.now() - at : null; },
+    /** @param {string} fullId @returns {number|null} */
+    lastCallAt: (fullId) => lastCall.get(fullId) ?? null,
+    /** @param {string} fullId */
+    isIdle: (fullId) => status(fullId) === 'idle',
+    /** @param {string} fullId @returns {HealthState} */
+    health: (fullId) => health.state(fullId),
+    /** @param {string} fullId */
+    isQuarantined: (fullId) => Boolean(health.blocked(fullId)),
+    /** @param {string} fullId */
+    isUnresponsive: (fullId) => health.unresponsive(fullId),
+    healthSummary: () => health.summary(),
+    /** @param {string} fullId */
+    place: (fullId) => places.summary(fullId),
+    /** @param {string} fullId */
+    placeEntry: (fullId) => places.get(fullId),
+    /** @param {string} fullId */
+    probePlace: (fullId) => places.probe(fullId),
+    /** @param {string} fullId */
+    requirePlace: (fullId) => places.require(fullId),
+    /** @param {string} machine */
+    agentPlay: (machine) => agentPlay(rules, machine),
+    autoPick,
+    /** @param {(fullId: string) => void} fn */
+    onGone: (fn) => { goneListeners.add(fn); return () => { goneListeners.delete(fn); }; },
+    /** @param {Hooks} more */
+    setHooks: (more) => { Object.assign(hooks, more); },
+    /** Test and diagnostics access to the breaker. */
+    healthMonitor: health,
+  };
+
+  const listToolDef = {
+    name: LIST_TOOL,
+    get description() {
+      return fill(TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, { machines: router.enabled().map((b) => b.id).join(', ') || AGENT_TEXT_INSTRUCTIONS_NO_MACHINES });
+    },
+    inputSchema: { type: 'object', properties: { compact: { type: 'boolean', description: 'One row per Studio.' } }, additionalProperties: false },
+    readOnly: true,
+    /** @param {Record<string, *>} args */
+    handler: (args) => listTool(args ?? {}),
+  };
+
+  return {
+    name: 'studios',
+    tools: [listToolDef],
+    studios,
+    start() {},
+    stop() { health.shutdown(); },
+  };
+}
+
+/** @typedef {ReturnType<typeof createFeature>['studios']} Studios */

@@ -1,0 +1,418 @@
+// The upload tools as agents call them, on a fake Studio (behind the real
+// Router), a fake Roblox and a fake screening provider. v2 specs:
+// test/assets.test.mjs, assets-partial-screening.test.mjs, upload-animations.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeUploads, addAccount, writePng, writeWav, fakeProvider, fakeRoblox, verdictsByLabel, TARGET, MODEL } from './uploads-fakes.mjs';
+import { UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from '../src/constants/uploads.js';
+
+const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }));
+
+test('the tool list: every v2 upload tool plus upload_animations, read-only flags, rule-driven descriptions', async () => {
+  const u = await makeUploads();
+  const names = u.feature.tools.map((t) => t.name);
+  assert.deepEqual(names.sort(), ['asset_context', 'asset_request_status', 'cancel_asset_request', 'update_badges', 'update_game_passes', 'update_products', 'upload_animations', 'upload_audios', 'upload_badges', 'upload_game_passes', 'upload_images', 'upload_meshes', 'upload_models', 'upload_products', 'upload_videos'].sort());
+  const ro = u.feature.tools.filter((t) => t.readOnly).map((t) => t.name).sort();
+  assert.deepEqual(ro, ['asset_context', 'asset_request_status']);
+  const img = u.feature.tools.find((t) => t.name === 'upload_images');
+  assert.match(img.description, /^Upload images \(max 8000x8000, 20 MB each\) as Image assets; they can't be updated later\. Opens ONE approval request \(max 50 entries\)/);
+  assert.deepEqual(img.inputSchema.required, ['target_studio_id', 'model']);
+  assert.match(u.feature.tools.find((t) => t.name === 'upload_videos').description, /max 5 min, 4096x2160, 20 MB each/);
+  const anim = u.feature.tools.find((t) => t.name === 'upload_animations');
+  assert.equal(anim.description, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL);
+  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.animations.requireApproval': true } });
+  assert.match(anim.description, /once the user approves.*Opens ONE approval request/);
+});
+
+test('a batch of images is one request, screened clear, uploaded at once under the place\'s creator with the stamp', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'rusty_shovel.png', 'GoldCoin.png'), description: 'Loot.', model: MODEL });
+  assert.equal(r.isError, false);
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.decided_by, 'screening');
+  assert.equal(r.data.creator, 'Group 999');
+  assert.deepEqual(r.data.items.map((i) => i.name), ['Rusty Shovel', 'Gold Coin']);
+  const posts = u.roblox.calls.filter((c) => c.path === '/assets/v1/assets');
+  assert.equal(posts.length, 2);
+  const sent = JSON.parse(posts[0].field('request'));
+  assert.deepEqual(sent.creationContext, { creator: { groupId: '999' } });
+  assert.equal(sent.description, `Loot.\n\nUploaded in an automation by ${MODEL}`);
+  assert.equal(posts[0].headers['x-api-key'], 'KEY-GENERAL');
+  assert.equal(u.provider.calls.length, 1, 'one screening call for two images');
+  assert.ok(u.provider.calls[0].prompt.includes('THE STANDARDS'));
+  const d = u.decisions().find((x) => x.action === 'approve');
+  assert.equal(d.rule, 'uploads.autoDecide.approveClear');
+});
+
+test('with clear-approval off it waits: STILL PENDING, then the dashboard approves and the agent polls the result', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.equal(r.data.state, 'pending');
+  assert.equal(r.data.ok, null);
+  assert.match(r.data.note, /^STILL PENDING: nothing has been sent to Roblox\. Call asset_request_status with request_id 1/);
+  await u.feature.service.settled();
+  const list = u.feature.api.list();
+  assert.equal(list.pending.length, 1);
+  assert.equal(list.needsYou, 1);
+  assert.equal(list.pending[0].review.verdict, 'clear');
+  assert.match(list.pending[0].batch[0].url, /^\/api\/uploads\/requests\/1\/file\?i=0$/);
+  const preview = u.feature.api.file(1, 0);
+  assert.ok(preview.path.includes(`${path.sep}snapshots${path.sep}`));
+  assert.equal(preview.headers['X-Content-Type-Options'], 'nosniff');
+  const waiting = u.call('asset_request_status', { request_id: 1 });
+  const done = await u.feature.api.approve(1, u.hub);
+  assert.equal(done.state, 'completed');
+  assert.equal(done.approvedBy, 'hub');
+  const polled = await waiting;
+  assert.equal(polled.data.state, 'completed');
+  assert.equal(polled.data.decided_by, 'user');
+});
+
+test('every upload needs a published place in a named Studio; refusals come back as {ok: false, error}', async () => {
+  const u = await makeUploads({ place: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Unpublished' } });
+  await addAccount(u);
+  const missing = await u.call('upload_images', { images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.equal(missing.isError, true);
+  assert.match(missing.data.error, /^Every asset tool needs target_studio_id/);
+  const unknownMachine = await u.call('upload_images', { target_studio_id: 'nope:1', images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.match(unknownMachine.data.error, /Machine 'nope' is not enabled.*\(rule: Machine enabled\)/);
+  const unpublished = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.match(unpublished.data.error, /this place is not published \(PlaceId is 0\)/);
+  const noModel = await (await makeUploads()).call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'b.png') });
+  assert.match(noModel.data.error, /'model' must be your own official model name/);
+  assert.equal(u.feature.api.list().pending.length, 0, 'nothing was queued');
+});
+
+test('a batch is checked before it is queued: folders, names, duplicates, extensions, the 50-entry cap', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const dir = path.join(u.dataDir, 'art');
+  fs.mkdirSync(dir);
+  writePng(dir, 'b_two.png'); writePng(dir, 'a_one.png'); fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
+  const folder = await u.call('upload_images', { target_studio_id: TARGET, folder: dir, model: MODEL });
+  assert.deepEqual(folder.data.items.map((i) => i.name), ['A One', 'B Two']);
+  const twice = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: path.join(dir, 'a_one.png') }, { file: path.join(dir, 'a_one.png') }], model: MODEL });
+  assert.match(twice.data.error, /listed twice in this batch/);
+  const wrong = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: path.join(dir, 'notes.txt') }], model: MODEL });
+  assert.match(wrong.data.error, /is not accepted for images/);
+  const many = await u.call('upload_images', { target_studio_id: TARGET, images: Array.from({ length: 51 }, (_, i) => ({ file: `/x/${i}.png` })), model: MODEL });
+  assert.match(many.data.error, /51 entries is too many for one approval; split it into batches of 50 or fewer/);
+});
+
+test('an image over a limit Roblox enforces blocks the request for everyone', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  const big = writePng(u.dataDir, 'huge.png', 8001, 1, () => [1, 2, 3, 255]);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: big }], model: MODEL });
+  assert.equal(r.data.state, 'pending');
+  const req = u.feature.api.get(1);
+  assert.equal(req.blocked, true);
+  assert.match(req.blockedReason, /exceeds the 8000x8000 image limit/);
+  await assert.rejects(u.feature.api.approve(1, u.hub), /exceeds the 8000x8000 image limit/);
+});
+
+test('audio carries no image, so it goes straight through; with that rule off it waits for a person', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const r = await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.decided_by, 'no-images');
+  assert.equal(u.provider.calls.length, 0, 'audio is never screened');
+  assert.equal(u.decisions().at(-1).rule, 'uploads.autoDecide.approveWithoutImages');
+
+  const off = await makeUploads({ values: { global: { 'uploads.autoDecide.approveWithoutImages': false } } });
+  await addAccount(off);
+  const waits = await off.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(off.dataDir, 'boom.wav') }], model: MODEL });
+  assert.equal(waits.data.state, 'pending');
+  assert.equal(off.feature.api.needsYouCount(), 1);
+});
+
+test('a few flagged images are left out and the rest upload; the result says PARTLY UPLOADED', async () => {
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'bad.png': 'violation' }, 'depicts a weapon')) });
+  await addAccount(u);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'bad.png', 'good2.png'), model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.uploaded, 2);
+  const bad = r.data.items.find((i) => i.name === 'Bad');
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, `${UPLOADS_SCREENED_OUT_PREFIX}depicts a weapon`);
+  assert.match(r.data.note, /^PARTLY UPLOADED: 1 left out because the screening flagged them.*Every other entry went through and is permanent\./);
+  assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 2);
+  assert.deepEqual(u.decisions().map((d) => d.rule), ['uploads.autoDecide.splitViolations', 'uploads.autoDecide.approveClear']);
+});
+
+test('every image flagged, or the split turned off: the whole request is declined with each item\'s reason', async () => {
+  const all = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation', 'y.png': 'violation' })) });
+  await addAccount(all);
+  const r = await all.call('upload_images', { target_studio_id: TARGET, images: images(all.dataDir, 'x.png', 'y.png'), model: MODEL });
+  assert.equal(r.data.state, 'denied');
+  assert.equal(r.data.decided_by, 'screening');
+  assert.deepEqual(r.data.items.map((i) => i.error), ['screening: shows something bad', 'screening: shows something bad']);
+  assert.match(r.data.note, /^Nothing was sent to Roblox\. .*Fix it yourself: edit each declined item/);
+  assert.equal(all.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
+
+  const nosplit = await makeUploads({ values: { global: { 'uploads.autoDecide.splitViolations': false, 'uploads.onDecline.agentAction': 'askUser' } }, provider: fakeProvider(verdictsByLabel({ 'x.png': 'violation' })) });
+  await addAccount(nosplit);
+  const whole = await nosplit.call('upload_images', { target_studio_id: TARGET, images: images(nosplit.dataDir, 'x.png', 'ok.png'), model: MODEL });
+  assert.equal(whole.data.state, 'denied');
+  assert.equal(whole.data.items[1].flagged, false);
+  assert.match(whole.data.note, /Ask the user how to proceed/);
+  assert.match(whole.data.note, /The 1 with flagged: false were not objected to themselves/);
+});
+
+test('caution goes to a person by default; the caution rule can approve or decline instead', async () => {
+  const caution = () => fakeProvider(verdictsByLabel({ 'c.png': 'caution' }));
+  const u = await makeUploads({ provider: caution() });
+  await addAccount(u);
+  assert.equal((await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'c.png'), model: MODEL })).data.state, 'pending');
+  const approve = await makeUploads({ provider: caution(), values: { global: { 'uploads.autoDecide.caution': 'approve' } } });
+  await addAccount(approve);
+  assert.equal((await approve.call('upload_images', { target_studio_id: TARGET, images: images(approve.dataDir, 'c.png'), model: MODEL })).data.state, 'completed');
+  const decline = await makeUploads({ provider: caution(), values: { global: { 'uploads.autoDecide.caution': 'decline' } } });
+  await addAccount(decline);
+  const d = await decline.call('upload_images', { target_studio_id: TARGET, images: images(decline.dataDir, 'c.png'), model: MODEL });
+  assert.equal(d.data.state, 'denied');
+  assert.equal(decline.decisions().at(-1).rule, 'uploads.autoDecide.caution');
+});
+
+test('a failed screening never declines by default; screening.onError = decline does', async () => {
+  const broken = () => fakeProvider(() => { throw new Error('model overloaded'); });
+  const u = await makeUploads({ provider: broken(), values: { global: { 'screening.fallbackModel': '' } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  await u.feature.service.settled();
+  const req = u.feature.api.get(1);
+  assert.equal(req.state, 'pending');
+  assert.equal(req.review.state, 'error');
+  assert.match(req.review.error, /model overloaded/);
+  const strict = await makeUploads({ provider: broken(), values: { global: { 'screening.onError': 'decline', 'screening.fallbackModel': '' } } });
+  await addAccount(strict);
+  const r = await strict.call('upload_images', { target_studio_id: TARGET, images: images(strict.dataDir, 'a.png'), model: MODEL });
+  assert.equal(r.data.state, 'denied');
+  assert.equal(strict.decisions().at(-1).rule, 'screening.onError');
+});
+
+test('the lock: an approval is recorded but nothing reaches Roblox; the launch flag cannot be undone', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.locked': true } } });
+  await addAccount(u);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.equal(r.data.state, 'failed');
+  assert.match(r.data.error, /^UPLOADS ARE LOCKED in the Assets settings.*\(rule: Lock all uploads\)$/);
+  assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0);
+  const flag = await makeUploads({ deps: { argv: ['node', 'gw', '--lock-uploads'] } });
+  await addAccount(flag);
+  const f = await flag.call('upload_images', { target_studio_id: TARGET, images: images(flag.dataDir, 'a.png'), model: MODEL });
+  assert.match(f.data.error, /UPLOADS ARE LOCKED by the --lock-uploads launch flag/);
+  assert.equal(flag.feature.api.list().forcedLock, true);
+});
+
+test('cancel_asset_request withdraws a pending request with a reason; anything else is refused', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.match((await u.call('cancel_asset_request', { request_id: 1 })).data.error, /needs a reason/);
+  const waiting = u.call('asset_request_status', { request_id: 1 });
+  const c = await u.call('cancel_asset_request', { request_id: 1, reason: 'user rejected it', model: MODEL });
+  assert.equal(c.data.ok, true);
+  assert.equal(c.data.state, 'cancelled');
+  const seen = await waiting;
+  assert.equal(seen.data.state, 'cancelled');
+  assert.equal(seen.data.cancelled_by, `agent (${MODEL})`);
+  const again = await u.call('cancel_asset_request', { request_id: 1, reason: 'again' });
+  assert.match(again.data.error, /already cancelled/);
+  assert.match((await u.call('cancel_asset_request', { request_id: 99, reason: 'x' })).data.error, /No request 99/);
+});
+
+test('undecided requests expire after the TTL rule, as a Decision', async () => {
+  let now = Date.parse('2026-12-04T00:00:00Z');
+  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoDecide.approveClear': false, 'uploads.approval.ttlHours': 2 } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  now += 3 * 3600_000;
+  u.feature.service.sweep();
+  const r = await u.call('asset_request_status', { request_id: 1, wait: false });
+  assert.equal(r.data.state, 'expired');
+  assert.match(r.data.error, /Nobody decided within 2h/);
+  const d = u.decisions().at(-1);
+  assert.equal(d.rule, 'uploads.approval.ttlHours');
+  assert.equal(d.action, 'close');
+});
+
+test('meshes upload as models and are inserted under the parent; a bad parent is refused first; a failed insert keeps the upload', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const mesh = path.join(u.dataDir, 'rock.fbx');
+  fs.writeFileSync(mesh, 'fbx bytes');
+  const r = await u.call('upload_meshes', { target_studio_id: TARGET, meshes: [{ file: mesh }], parent: 'game.Workspace.Props', model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.deepEqual(r.data.items[0].inserted, { ok: true, path: 'game.Workspace.Props.Rock', className: 'Model', meshParts: 2 });
+  assert.equal(JSON.parse(u.roblox.calls.find((c) => c.path === '/assets/v1/assets').field('request')).assetType, 'Model');
+  const bad = await u.call('upload_meshes', { target_studio_id: TARGET, meshes: [{ file: mesh }], parent: 'game.Nowhere', model: MODEL });
+  assert.match(bad.data.error, /Cannot insert under 'game.Nowhere'/);
+  u.studio.insertFails = true;
+  const kept = await u.call('upload_meshes', { target_studio_id: TARGET, meshes: [{ file: mesh, name: 'Rock 2' }], model: MODEL });
+  assert.equal(kept.data.items[0].ok, true);
+  assert.equal(kept.data.items[0].inserted.ok, false);
+  assert.match(kept.data.note, /1 uploaded but not inserted; .*Insert by id - do not upload again\./);
+});
+
+test('gamepasses: created on sale in the place\'s universe; icons wait for the screening; duplicates warned; edits read back', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const r = await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 100 }, { name: 'Speed', price: 50 }], model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.decided_by, 'no-images');
+  assert.deepEqual(r.data.items.map((i) => [i.name, i.ok, i.price]), [['VIP', true, 100], ['Speed', true, 50]]);
+  const post = u.roblox.calls.find((c) => /game-passes$/.test(c.path) && c.method === 'POST');
+  assert.equal(post.path, '/game-passes/v1/universes/456/game-passes');
+  assert.equal(post.field('isForSale'), 'true');
+  const bad = await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'X', price: 1.5 }], model: MODEL });
+  assert.match(bad.data.error, /price must be a whole number of Robux/);
+  const dup = await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'A', price: 1 }, { name: 'a', price: 2 }], model: MODEL });
+  assert.match(dup.data.error, /"a" appears twice in this batch/);
+
+  const withIcon = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(withIcon);
+  withIcon.roblox.state.passes.push({ gamePassId: 1, name: 'VIP', price: 5 });
+  const waits = await withIcon.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 10, icon: writePng(withIcon.dataDir, 'vip.png') }], model: MODEL });
+  assert.equal(waits.data.state, 'pending');
+  assert.match(withIcon.feature.api.get(1).banners[0].text, /A gamepass named "VIP" already exists/);
+
+  const id = String(r.data.items[0].id);
+  const edit = await u.call('update_game_passes', { target_studio_id: TARGET, game_passes: [{ game_pass_id: id, price: 150, is_for_sale: false }], model: MODEL });
+  assert.equal(edit.data.state, 'completed');
+  assert.equal(edit.data.items[0].price, 150);
+  assert.equal(edit.data.items[0].is_for_sale, false);
+  const patch = u.roblox.calls.find((c) => c.method === 'PATCH');
+  assert.equal(patch.field('name'), undefined, 'only the fields given change');
+});
+
+test('developer products need a price each and go straight through without icons', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const r = await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: '100 Coins', price: 25 }], model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.items[0].id, '800');
+  const missing = await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'Free' }], model: MODEL });
+  assert.match(missing.data.error, /needs a price/);
+});
+
+test('badges: counted against the free daily quota, blocked past it unless paid is set; icons use the cookie', async () => {
+  const u = await makeUploads({ roblox: fakeRoblox({ quota: 1, price: 100 }), values: { global: { 'uploads.autoDecide.approveClear': true } } });
+  await addAccount(u, { cookie: 'GOOD-COOKIE' });
+  const blocked = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'One' }, { name: 'Two' }], model: MODEL });
+  assert.equal(blocked.data.state, 'pending');
+  const req = u.feature.api.get(1);
+  assert.equal(req.blocked, true);
+  assert.match(req.blockedReason, /Not enough free badge quota \(1 left, 2 requested\)/);
+  const paid = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'Three', icon: writePng(u.dataDir, 'three.png') }, { name: 'Four' }], paid: 'user', model: MODEL });
+  assert.equal(paid.data.state, 'completed');
+  assert.deepEqual(paid.data.items.map((i) => i.cost), [0, 100]);
+  assert.deepEqual(paid.data.items[0].icon, { ok: true, assetId: '4242' });
+  const icon = u.roblox.calls.find((c) => c.host === 'publish.roblox.com');
+  assert.equal(icon.headers.Cookie, '.ROBLOSECURITY=GOOD-COOKIE');
+  assert.equal(icon.headers['X-CSRF-TOKEN'], 'TOKEN-1');
+  const created = u.roblox.calls.filter((c) => c.method === 'POST' && /legacy-badges/.test(c.path));
+  assert.equal(created[0].field('description'), `Three\n\nUploaded in an automation by ${MODEL}`);
+  assert.equal(created[1].field('paymentSourceType'), '1');
+});
+
+test('badge edits are a batch with nothing to review, read back after moderation', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  u.roblox.state.badges.set('55', { id: '55', name: 'Old', description: 'd' });
+  const r = await u.call('update_badges', { target_studio_id: TARGET, badges: [{ badge_id: '55', name: 'Recycled' }], model: MODEL });
+  assert.equal(r.data.state, 'completed');
+  assert.equal(r.data.items[0].name, 'Recycled');
+  assert.match((await u.call('update_badges', { target_studio_id: TARGET, badges: [{ badge_id: 'x', name: 'n' }], model: MODEL })).data.error, /badge_id must be numeric/);
+});
+
+test('a user-owned place refuses to upload as a different user, at approval time', async () => {
+  const u = await makeUploads({ place: { placeId: 1, universeId: 2, creatorId: 222, creatorType: 'User', name: 'Mine' } });
+  await addAccount(u, { userId: '111' });
+  const r = await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
+  assert.equal(r.data.state, 'failed');
+  assert.match(r.data.error, /the place belongs to user 222 but the active account is user 111/);
+  assert.match(r.data.note, /^Approved, but the upload failed/);
+});
+
+test('PNG edges are bled before the request is made, and the setting turns that off', async () => {
+  const transparent = (x) => (x ? [0, 0, 0, 0] : [255, 0, 0, 255]);
+  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  const file = writePng(u.dataDir, 'edge.png', 2, 1, transparent);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
+  const req = u.feature.api.get(1);
+  assert.ok(req.banners.some((b) => /Transparent edges were bled on 1 of 1 PNG/.test(b.text)));
+  assert.notEqual(fs.readFileSync(req.files[0]).toString('hex'), fs.readFileSync(file).toString('hex'), 'the snapshot is the bled copy');
+  const off = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false, 'uploads.images.bleedAlpha': false } } });
+  await addAccount(off);
+  const file2 = writePng(off.dataDir, 'edge.png', 2, 1, transparent);
+  await off.call('upload_images', { target_studio_id: TARGET, images: [{ file: file2 }], model: MODEL });
+  assert.equal(fs.readFileSync(off.feature.api.get(1).files[0]).toString('hex'), fs.readFileSync(file2).toString('hex'));
+});
+
+test('a second upload of the same file warns on the card; the ledger rule can block it', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  const file = writePng(u.dataDir, 'same.png');
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
+  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.autoDecide.approveClear': false } });
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
+  assert.match(u.feature.api.get(2).banners[0].text, /this exact file was already uploaded on .* as Image 5000/);
+  u.rules.useValues({ global: { 'gateway.mode': 'full', 'uploads.ledger.duplicateContent': 'block' } });
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
+  assert.equal(u.feature.api.get(3).blocked, true);
+});
+
+test('upload_animations runs in the Studio without approval by default; the rule puts it through the queue', async () => {
+  const u = await makeUploads();
+  const r = await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['game.Workspace.Rig.AnimSaves.Walk', 'game.Workspace.Rig.AnimSaves.Run'] });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.uploaded, 2);
+  assert.equal(r.data.items[0].reference, 'rbxassetid://7000');
+  assert.match(r.data.note, /^Use each reference as Animation.AnimationId/);
+  const code = u.studio.log.at(-1).args.code;
+  assert.match(code, /local DESCRIPTION = "Uploaded via Roblox Agent Gateway"/);
+  assert.match(code, /local GROUP_ID = nil/);
+  assert.match((await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: [] })).data.error, /requires instance_paths/);
+  assert.match((await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['a'], group_id: 'abc' })).data.error, /group_id must be a numeric/);
+
+  const gated = await makeUploads({ values: { global: { 'uploads.animations.requireApproval': true } } });
+  const p = await gated.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['game.Workspace.Rig.AnimSaves.Walk'], group_id: '42' });
+  assert.equal(p.data.state, 'pending', 'no auto-approval even though it carries no image');
+  assert.equal(gated.studio.log.length, 0, 'nothing ran in Studio yet');
+  const done = await gated.feature.api.approve(1, gated.hub);
+  assert.equal(done.state, 'completed');
+  assert.match(gated.studio.log.at(-1).args.code, /local GROUP_ID = 42/);
+  const status = await gated.call('asset_request_status', { request_id: 1, wait: false });
+  assert.equal(status.data.items[0].ok, true);
+});
+
+test('asset_context says what an upload from this Studio would use, without any secret', async () => {
+  const u = await makeUploads({ roblox: fakeRoblox({ quota: 3 }) });
+  await addAccount(u, { key: 'KEY-SECRET-VALUE' });
+  const r = await u.call('asset_context', { target_studio_id: TARGET });
+  assert.equal(r.data.ok, true);
+  assert.deepEqual(r.data.place, { placeId: 123, universeId: 456, game: 'Fake Game' });
+  assert.equal(r.data.creator.label, 'Fake Group (group 999)');
+  assert.equal(r.data.uploadsAs, 'Main');
+  assert.equal(r.data.openCloudKeys.image, true);
+  assert.equal(r.data.freeBadgeQuotaToday, 3);
+  assert.match(r.data.robloSecurityCookie, /^missing/);
+  assert.doesNotMatch(JSON.stringify(r.data), /KEY-SECRET-VALUE/);
+});
+
+test('a request with every entry failing reports a failure with each item\'s error', async () => {
+  const u = await makeUploads();
+  await addAccount(u);
+  u.roblox.state.failAssets.add('Nope');
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'nope.png') }], model: MODEL });
+  assert.equal(r.data.state, 'failed');
+  assert.match(r.data.error, /^All 1 failed\. First error: HTTP 400 from \/assets\/v1\/assets: moderation rejected Nope/);
+  assert.equal(r.data.items[0].ok, false);
+});

@@ -326,3 +326,91 @@ export const MAC_PERMISSIONS_SCREEN_RECORDING_PANE = 'x-apple.systempreferences:
  * Was the fixed rule macPermissions.accessibilityPane.
  */
 export const MAC_PERMISSIONS_ACCESSIBILITY_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+
+// ---------------------------------------------------------------- added with the v3 images feature
+
+/**
+ * Folder in the data folder where every returned image is saved.
+ *
+ * Why: v2 saved them in <data>/screenshots; agents already know paths of that shape.
+ * v2: lib/saved-images.js:19
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_image, screen_capture, machine_screenshot
+ */
+export const IMAGES_FOLDER = 'screenshots';
+
+/**
+ * File signatures save_image checks the image against, by format.
+ *
+ * Why: A PNG starts 89 50 4E 47 and a JPEG FF D8 FF; the destination's extension must match what the bytes are.
+ * v2: lib/saved-images.js:83-93 (formatOf)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: save_image
+ */
+export const IMAGES_SIGNATURES = Object.freeze({ png: Object.freeze([0x89, 0x50, 0x4e, 0x47]), jpeg: Object.freeze([0xff, 0xd8, 0xff]) });
+
+/**
+ * Bytes read from an image to find its signature.
+ *
+ * Why: The longest signature in IMAGES_SIGNATURES is 4 bytes.
+ * v2: lib/saved-images.js:86
+ * Applies to: save_image
+ */
+export const IMAGES_SIGNATURE_BYTES = 4;
+
+/**
+ * What agents are told when save_image's source is not a saved image.
+ *
+ * Why: Points at the "Image saved at" line, the only place a valid source comes from.
+ * v2: lib/saved-images.js:101
+ * Applies to: save_image
+ */
+export const IMAGES_SAVE_IMAGE_SOURCE_MUST_BE_SAVED_TEXT = 'source must be an image the gateway saved, in {dir}. Use the path from the tool result\'s "Image saved at" line.';
+
+/**
+ * What agents are told when save_image would overwrite a file.
+ *
+ * Why: Names the flag that allows it.
+ * v2: lib/saved-images.js:121
+ * Applies to: save_image
+ */
+export const IMAGES_SAVE_IMAGE_OVERWRITE_NEEDS_FLAG_TEXT = '{destination} already exists; pass overwrite: true to replace it.';
+
+/**
+ * Folder in the data folder where copied recordings go.
+ *
+ * Why: v2 copied each stopped recording to <data>/recordings/<recording id>/.
+ * v2: lib/video-capture.js:57
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: video_capture
+ */
+export const RECORDINGS_FOLDER = 'recordings';
+
+/**
+ * The folder name Studio writes captures under, on every OS.
+ *
+ * Why: Only files below a folder of this name are copied (RECORDINGS_ONLY_FROM_CAPTURE_FOLDER).
+ * v2: lib/video-capture.js:26 (CAPTURE_ROOT)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: video_capture
+ */
+export const RECORDINGS_CAPTURE_ROOT = 'tmp-capture-storage';
+
+/**
+ * Pattern each path segment below the capture folder must match.
+ *
+ * Why: Plain names only, so a crafted artifact path cannot name another file or anything a shell would read as code.
+ * v2: lib/video-capture.js:27 (SEGMENT)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: video_capture
+ */
+export const RECORDINGS_SEGMENT_PATTERN = '^[A-Za-z0-9._-]+$';
+
+/**
+ * What agents are told when their stop gets the result the gateway kept.
+ *
+ * Why: start_stop_play stopping play stops a running recording first; the agent's own stop then gets that result instead of an error.
+ * v2: lib/video-capture.js:121
+ * Applies to: video_capture, start_stop_play
+ */
+export const RECORDINGS_STOPPED_BY_PLAY_TEXT = 'The gateway stopped this recording when start_stop_play stopped play, so nothing was lost; this is its result.';

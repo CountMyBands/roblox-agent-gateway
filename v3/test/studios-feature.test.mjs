@@ -1,0 +1,284 @@
+// The studios feature against fake machines behind the real Router: the
+// list_roblox_studios fields v2 gives (place, agentPlay, testCopy, autoPick,
+// unresponsive details, notes, compact flags), place reads, naming Studios
+// that cannot be asked, the call guard (fail fast, synthetic state, strikes),
+// re-checks, the all-stuck restart, Studios leaving the list, and the
+// lookups other features use. Nothing touches a real machine.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { Activity } from '../src/core/activity.js';
+import { Router } from '../src/core/router.js';
+import { createFeature } from '../src/features/studios/index.js';
+import { HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
+import { PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
+
+const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
+const timeout = () => new McpError(ErrorCode.RequestTimeout, 'Request timed out');
+const textOf = (r) => (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
+const STUDIO_TOOLS = ['list_roblox_studios', 'get_studio_state', 'execute_luau', 'echo', 'start_stop_play', 'get_console_output'];
+
+/**
+ * A machine whose Studio MCP server is a function: studios are {id, name?,
+ * place?, stuck?, mode?}; place is the report LUAU place-info returns.
+ */
+function fakeBackend(id, studios, { remote = false } = {}) {
+  const b = {
+    id, label: `${id} label`, enabled: true, state: 'connected', remote, generation: 0, restarts: [], calls: [],
+    studios,
+    tools: STUDIO_TOOLS.map((name) => ({ name, inputSchema: { type: 'object', properties: name === 'list_roblox_studios' ? {} : { studio_id: { type: 'string' } } } })),
+    async call(tool, args) {
+      b.calls.push({ tool, args });
+      if (tool === 'list_roblox_studios') return text({ studios: b.studios.map((s) => ({ id: s.id, ...(s.name !== undefined ? { name: s.name } : {}) })) });
+      const s = b.studios.find((x) => x.id === args.studio_id);
+      if (!s) return text(`Studio ${args.studio_id} not found`, true);
+      if (s.stuck) throw timeout();
+      if (tool === 'get_studio_state') return text(`- Current Studio Mode: ${s.mode ?? 'Edit'}\n- Available DataModels: ${s.mode === 'Play' ? 'Client, Server' : 'Edit'}`);
+      if (tool === 'execute_luau' && String(args.code).includes('gateway:place-info')) return s.place ? text(JSON.stringify(s.place)) : text('PLACE_ERROR: no place');
+      return text({ ran: tool, studio: s.id });
+    },
+    async answersPing() { return true; },
+    async restart(reason) { b.restarts.push(reason); return true; },
+    async connect() { return true; },
+    summary() { return { name: id }; },
+  };
+  return b;
+}
+
+const place = (placeId, name = `Place ${placeId}`) => ({ placeId, universeId: placeId * 10, creatorId: 7, creatorType: 'User', name });
+
+function fakeClock(start = 1_700_000_000_000) {
+  let t = start;
+  let timers = [];
+  return {
+    now: () => t,
+    set: (v) => { t = v; },
+    setTimer(fn, ms) { const h = { at: t + ms, fn }; timers.push(h); return h; },
+    clearTimer(h) { timers = timers.filter((x) => x !== h); },
+    pending: () => timers.map((x) => x.at - t).sort((a, b) => a - b),
+    async advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers = timers.filter((x) => x !== due);
+        t = due.at;
+        due.fn();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      }
+      t = end;
+    },
+  };
+}
+
+function setup(backends, { values = {}, deps = {} } = {}) {
+  const rules = createRegistry();
+  rules.useValues({ global: { 'gateway.mode': 'full', ...(values.global ?? {}) }, machines: values.machines ?? {} });
+  const activity = new Activity(rules);
+  const router = new Router({ rules, activity, backends });
+  const clock = deps.clock ?? fakeClock();
+  const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock, ...deps } });
+  const list = async (args = {}) => JSON.parse(textOf(await feature.tools[0].handler(args)));
+  const decisions = (reason) => activity.list().filter((e) => e.kind === 'decision' && (e.rule === reason || e.constant === reason));
+  return { rules, activity, router, clock, feature, studios: feature.studios, list, decisions };
+}
+
+test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCopy, and each note once', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'b', name: 'Obby', place: place(222, 'Obby') }]);
+  const mac = fakeBackend('mac', [{ id: 'c', name: 'Copy', place: place(111, 'Hollow Game') }, { id: 'd', name: 'Mine', place: place(111) }], { remote: true });
+  const s = setup([pc, mac], {
+    values: { machines: { pc: { 'playtests.agentPlay': false, 'playtests.autoPick': false } } },
+    deps: { hooks: { testCopyOf: (id) => (id === 'mac:c' ? { purpose: 'test' } : null) } },
+  });
+  const out = await s.list();
+  assert.deepEqual(out.machines.map((m) => [m.name, m.autoPick, m.hub ?? false]), [['pc', false, true], ['mac', true, false]]);
+  const a = out.studios.find((x) => x.target_studio_id === 'pc:a');
+  assert.deepEqual(a, { target_studio_id: 'pc:a', name: 'Hollow Game', state: 'ok', agentPlay: false, autoPick: false, place: { placeId: 111, universeId: 1110, creatorType: 'User', creatorId: 7 } });
+  const c = out.studios.find((x) => x.target_studio_id === 'mac:c');
+  assert.equal(c.testCopy, true);
+  assert.equal(c.agentPlay, true);
+  assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:d').testCopy, undefined);
+  assert.deepEqual(Object.keys(out.notes).sort(), ['agentPlay: false', 'autoPick: false', 'testCopy: true']);
+  assert.match(out.notes['agentPlay: false'], /Play is turned off for agents here \(the setting 'Agents may start Play', off for machine 'pc'\)/);
+  assert.equal(out.problems, undefined);
+  // The place reads went to each Studio's Edit datamodel.
+  assert.ok(pc.calls.some((c2) => c2.tool === 'execute_luau' && c2.args.datamodel_type === 'Edit' && c2.args.studio_id === 'a'));
+
+  const compact = await s.list({ compact: true });
+  assert.deepEqual(compact.machines, ['pc:connected,hub,noAutoPick', 'mac:connected']);
+  assert.deepEqual(compact.columns, ['target_studio_id', 'name', 'placeId', 'flags']);
+  assert.deepEqual(compact.studios, [['pc:a', 'Hollow Game', 111, 'noPlay,noAutoPick'], ['pc:b', 'Obby', 222, 'noPlay,noAutoPick'], ['mac:c', 'Copy', 111, 'testCopy'], ['mac:d', 'Mine', 111, '']]);
+});
+
+test('places: an unpublished place is a problem, untitled windows are named by place or process, and observe mode reads nothing', async () => {
+  const pc = fakeBackend('pc', [
+    { id: 'u', name: 'Game', place: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Game' } },
+    { id: 'untitled', place: place(333, 'Tower') },
+    { id: 'silent' },
+  ]);
+  const s = setup([pc], {
+    deps: { listStudioProcesses: async () => [{ pid: 9, title: 'Lost.rbxl - Roblox Studio', file: 'C:\\Games\\Lost.rbxl', age: 120 }] },
+  });
+  const out = await s.list();
+  const by = Object.fromEntries(out.studios.map((x) => [x.target_studio_id, x]));
+  assert.match(by['pc:u'].placeProblem, /this place is not published \(PlaceId is 0\)/);
+  assert.equal(by['pc:u'].place, null);
+  assert.equal(by['pc:untitled'].name, 'Tower', 'an untitled window is named after the place it reported');
+  assert.match(by['pc:silent'].placeProblem, /could not read the place from pc:silent: .*no place/);
+
+  // requirePlace: a fresh validated place is used as is; an unpublished one throws.
+  assert.equal((await s.studios.requirePlace('pc:untitled')).placeId, 333);
+  await assert.rejects(s.studios.requirePlace('pc:u'), /not published/);
+
+  const quiet = fakeBackend('pc', [{ id: 'a', name: 'A', place: place(1) }]);
+  const o = setup([quiet], { values: { global: { 'gateway.mode': 'observe' } } });
+  const listed = await o.list();
+  assert.equal(listed.studios[0].place, null);
+  assert.equal(quiet.calls.some((c) => c.tool === 'execute_luau'), false, 'observe mode sends no execute_luau of its own');
+});
+
+test('a Studio that cannot be named gets its process by elimination', async () => {
+  const pc = fakeBackend('pc', [{ id: 'k', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'x' }]);
+  const s = setup([pc], {
+    values: { global: { 'tools.disabled': ['execute_luau'] } },
+    deps: { listStudioProcesses: async () => [{ pid: 1, title: 'Hollow Game - Roblox Studio', placeId: 111 }, { pid: 2, title: 'Roblox Studio', age: 50 }] },
+  });
+  const out = await s.list();
+  const x = out.studios.find((r) => r.target_studio_id === 'pc:x');
+  assert.deepEqual(x.identity, { pid: 2, title: 'Roblox Studio', processUptimeSeconds: 50 });
+  assert.match(x.name, /^Unidentified Studio \(pid 2 "Roblox Studio" up 50s, listed for 0s\)$/);
+});
+
+test('guardCall: two timeouts quarantine a Studio; calls then fail fast, get_studio_state answers from what is known, and a re-check lifts it', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A', place: place(1) }, { id: 'b', name: 'B', place: place(2) }]);
+  const s = setup([pc]);
+  await s.list();
+  const t = s.studios.parse('pc:a');
+  const send = () => pc.call('echo', { studio_id: 'a' });
+  pc.studios[0].stuck = true;
+  await assert.rejects(s.studios.guardCall(t, 'echo', 1000, send), /timed out/);
+  assert.equal(s.studios.markedText('pc:a'), ' It is now marked unresponsive and is being re-checked.');
+  assert.equal(s.studios.status('pc:a'), 'unresponsive');
+  await assert.rejects(s.studios.guardCall(t, 'echo', 1000, send), /timed out/);
+  assert.equal(s.studios.isQuarantined('pc:a'), true);
+  assert.equal(s.studios.markedText('pc:a'), ' It is now quarantined: further calls to it fail fast until it answers again.');
+
+  const before = pc.calls.length;
+  const fast = await s.studios.guardCall(t, 'echo', 1000, send);
+  assert.equal(pc.calls.length, before, 'nothing was sent');
+  assert.equal(fast.isError, true);
+  assert.match(textOf(fast), /^Studio pc:a is not responding: likely loading, a modal dialog, or a busy main thread \(unresponsive since .*; last error: .*Request timed out\)\. Quarantined until .*rejoins by itself as soon as it answers\. The call was not sent\..*\(fixed in code: health\.HEALTH_QUARANTINE_AFTER\)$/s);
+  const state = await s.studios.guardCall(t, 'get_studio_state', 1000, send);
+  assert.match(textOf(state), /^- Current Studio Mode: Unknown \(not responding\)\n- Available DataModels: none\nStudio pc:a is connected \(listed by machine 'pc''s Studio MCP server since /);
+  assert.equal(s.decisions('health.HEALTH_QUARANTINE_AFTER').filter((d) => d.action === 'refuse').length, 1);
+
+  // The list shows it unresponsive, with its last place marked stale and the note.
+  const row = (await s.list()).studios.find((r) => r.target_studio_id === 'pc:a');
+  assert.equal(row.state, 'unresponsive');
+  assert.equal(row.place.stale, true);
+  assert.ok(row.quarantinedUntil && row.since && row.listedSince);
+  assert.match(row.note, /Connected but not answering/);
+
+  // It answers again: the background re-check lists it, asks its state, and lifts the quarantine.
+  pc.studios[0].stuck = false;
+  await s.clock.advance(HEALTH_QUARANTINE_RECHECK_MS);
+  assert.equal(s.studios.isQuarantined('pc:a'), false);
+  assert.equal(s.studios.status('pc:a'), 'idle');
+});
+
+test('guardCall: a Play transition, or a timeout while another call runs, adds no strike; a full call timeout counts double', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const s = setup([pc]);
+  await s.list();
+  const t = s.studios.parse('pc:a');
+  await assert.rejects(s.studios.guardCall(t, 'start_stop_play', 300000, async () => { throw timeout(); }));
+  assert.equal(s.studios.isUnresponsive('pc:a'), false, 'transitions are slow on purpose');
+
+  let release;
+  const running = s.studios.guardCall(t, 'echo', 1000, () => new Promise((resolve) => { release = resolve; }));
+  assert.equal(s.studios.busy('pc:a'), 1);
+  assert.equal(s.studios.status('pc:a'), 'busy');
+  await assert.rejects(s.studios.guardCall(t, 'echo', 1000, async () => { throw timeout(); }));
+  assert.equal(s.studios.isUnresponsive('pc:a'), false, 'busy is not stuck');
+  release(text('done'));
+  await running;
+  assert.ok(s.studios.lastCallAt('pc:a'));
+
+  const b = s.studios.parse('pc:b');
+  await assert.rejects(s.studios.guardCall(b, 'echo', 90000, async () => { throw timeout(); }));
+  assert.equal(s.studios.isQuarantined('pc:b'), true, 'health.callTimeoutMs waited out counts as two strikes');
+});
+
+test('every Studio on a machine stuck: one restart per cooldown, only while health.restartWhenAllStuck is on', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const s = setup([pc]);
+  await s.list();
+  const fail = async () => { throw timeout(); };
+  await assert.rejects(s.studios.guardCall(s.studios.parse('pc:a'), 'echo', 90000, fail));
+  await Promise.resolve();
+  assert.equal(pc.restarts.length, 0, 'one stuck Studio of two restarts nothing');
+  await assert.rejects(s.studios.guardCall(s.studios.parse('pc:b'), 'echo', 90000, fail));
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(pc.restarts.length, 1);
+  assert.match(pc.restarts[0], /every Studio on this machine \(2\) stopped responding/);
+  assert.equal(s.decisions('health.restartWhenAllStuck')[0].action, 'restart');
+
+  const mac = fakeBackend('mac', [{ id: 'z', name: 'Z' }]);
+  const off = setup([mac], { values: { machines: { mac: { 'health.restartWhenAllStuck': false } } } });
+  await off.list();
+  await assert.rejects(off.studios.guardCall(off.studios.parse('mac:z'), 'echo', 90000, fail));
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(mac.restarts.length, 0);
+});
+
+test('a Studio leaving its machine\'s list is forgotten and announced; lookups report machine, window age and status', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A', place: place(1) }, { id: 'b', name: 'B', place: place(2) }]);
+  const s = setup([pc], { deps: { hooks: { openedAs: (id) => (id === 'pc:b' ? { launched: true, connectedAt: Date.UTC(2023, 10, 14) } : null) } } });
+  const startedAt = s.clock.now();
+  const gone = [];
+  s.studios.onGone((id) => gone.push(id));
+  await s.list();
+  assert.equal(s.studios.machine('pc:a')?.id, 'pc');
+  assert.equal(s.studios.machineOf('pc:a'), 'pc');
+  assert.equal(s.studios.isIdle('pc:a'), true);
+  assert.deepEqual(s.studios.windowOpenedAt('pc:a'), { at: startedAt, from: 'beforeGateway' });
+  assert.equal(s.studios.windowOpenedAt('pc:b').from, 'launch');
+  assert.equal(s.studios.windowAgeMs('pc:a'), 0);
+
+  // A window first listed well after the gateway started is young.
+  s.clock.set(startedAt + PLAYTESTS_WARMUP_STARTUP_GRACE_MS + 5000);
+  pc.studios.push({ id: 'c', name: 'C' });
+  await s.list();
+  assert.equal(s.studios.windowOpenedAt('pc:c').from, 'listed');
+  s.clock.set(s.clock.now() + 2000);
+  assert.equal(s.studios.windowAgeMs('pc:c'), 2000);
+
+  pc.studios = pc.studios.filter((x) => x.id !== 'a');
+  await s.list();
+  assert.deepEqual(gone, ['pc:a']);
+  assert.equal(s.studios.status('pc:a'), 'gone');
+  assert.deepEqual(s.studios.place('pc:a'), { place: null });
+  assert.equal(await s.studios.studioClosed('pc:a'), true);
+  assert.equal(await s.studios.studioClosed('pc:b'), false);
+  assert.deepEqual(await s.studios.studioState('pc:b'), { mode: 'Edit', available: ['Edit'] });
+
+  const snap = s.studios.snapshot();
+  assert.deepEqual(snap.map((r) => r.target_studio_id), ['pc:b', 'pc:c']);
+  assert.equal(snap[0].status, 'idle');
+  assert.equal(snap[0].place.placeId, 2);
+});
+
+test('a machine that fails to list keeps its Studios; parse refuses unknown machines in v2\'s words', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'A' }]);
+  const s = setup([pc]);
+  await s.list();
+  const original = pc.call;
+  pc.call = async (tool, args) => (tool === 'list_roblox_studios' ? text('boom', true) : original(tool, args));
+  const out = await s.list();
+  assert.deepEqual(out.problems, ['pc: boom']);
+  assert.equal(s.studios.isListed('pc:a'), true);
+  assert.match(s.studios.parse('nope:a').problem, /Machine 'nope' from target_studio_id 'nope:a' is not enabled in the gateway\./);
+  assert.match(s.studios.parse('a').problem, /Invalid target_studio_id 'a'\. Call list_roblox_studios and use the full machine-prefixed id, for example 'pc:<id>'\./);
+  assert.match(s.feature.tools[0].description, /Open Studios on every machine \(pc\)/);
+});

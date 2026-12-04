@@ -161,7 +161,78 @@ export const HEALTH_QUARANTINE_AFTER = 2;
  * What agents are told when HEALTH_QUARANTINE_AFTER acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule health.quarantineAfter.
  */
-export const HEALTH_QUARANTINE_AFTER_TEXT = 'Studio {target} is not responding: likely loading, a modal dialog, or a busy main thread. The call was not sent. Other Studios on this machine are unaffected: pick another target_studio_id from list_roblox_studios, or ask the user to check that Studio window.';
+export const HEALTH_QUARANTINE_AFTER_TEXT = 'Studio {target} is not responding: likely loading, a modal dialog, or a busy main thread (unresponsive since {since}; last error: {lastError}).{until} The call was not sent. Other Studios on this machine are unaffected: pick another target_studio_id from list_roblox_studios, or ask the user to check that Studio window.';
+
+/**
+ * Fills {until} in HEALTH_QUARANTINE_AFTER_TEXT while a re-check is scheduled; {placeholders} are filled in at runtime.
+ *
+ * Why: Tells the agent when the Studio is checked again and that it rejoins by itself, so it does not keep retrying.
+ * v2: lib/target-health.js:132 (message())
+ * Applies to: every Studio tool
+ */
+export const HEALTH_QUARANTINE_UNTIL_TEXT = ' Quarantined until {until}, when the gateway re-checks it in the background; it rejoins by itself as soon as it answers.';
+
+/**
+ * Fills {marked} in a timed-out call's answer once its Studio is quarantined.
+ *
+ * Why: The agent learns that further calls to that Studio fail fast instead of each waiting out the timeout.
+ * v2: server.js:2163
+ * Applies to: every Studio tool
+ */
+export const HEALTH_MARKED_QUARANTINED_TEXT = ' It is now quarantined: further calls to it fail fast until it answers again.';
+
+/**
+ * Fills {marked} in a timed-out call's answer after its Studio's first strike.
+ *
+ * Why: One timeout may be a hiccup; the agent learns the Studio is being re-checked right away.
+ * v2: server.js:2164
+ * Applies to: every Studio tool
+ */
+export const HEALTH_MARKED_UNRESPONSIVE_TEXT = ' It is now marked unresponsive and is being re-checked.';
+
+/**
+ * Longest last-error text kept per unresponsive Studio (characters).
+ *
+ * Why: The error is repeated in list rows and fail-fast answers, so a long stack trace is cut.
+ * v2: lib/target-health.js:61
+ */
+export const HEALTH_LAST_ERROR_MAX_CHARS = 300;
+
+/**
+ * Fills {connection} in AGENT_TEXT_NOTES_UNRESPONSIVE_STATE for a Studio its machine still lists; {placeholders} are filled in at runtime.
+ *
+ * Why: Tells the agent the window is still open, only not answering.
+ * v2: server.js:2176
+ * Applies to: get_studio_state
+ */
+export const HEALTH_UNRESPONSIVE_LISTED_TEXT = "connected (listed by machine '{machine}''s Studio MCP server since {listedSince})";
+
+/**
+ * Fills {connection} in AGENT_TEXT_NOTES_UNRESPONSIVE_STATE for a Studio its machine did not list last time; {placeholders} are filled in at runtime.
+ *
+ * Why: Tells the agent the window may have closed, so it lists Studios again.
+ * v2: server.js:2177
+ * Applies to: get_studio_state
+ */
+export const HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT = "not listed by machine '{machine}''s Studio MCP server at the last check (call list_roblox_studios)";
+
+/**
+ * Fills {until} in AGENT_TEXT_NOTES_UNRESPONSIVE_STATE for a quarantined Studio; {placeholders} are filled in at runtime.
+ *
+ * Why: Says calls fail fast and when the Studio is checked again.
+ * v2: server.js:2179
+ * Applies to: get_studio_state
+ */
+export const HEALTH_UNRESPONSIVE_UNTIL_TEXT = ' Calls to it fail fast; the gateway re-checks it at {until} and it rejoins by itself as soon as it answers.';
+
+/**
+ * Fills {until} in AGENT_TEXT_NOTES_UNRESPONSIVE_STATE before quarantine.
+ *
+ * Why: After one strike the Studio is re-checked at once, not on a schedule.
+ * v2: server.js:2179
+ * Applies to: get_studio_state
+ */
+export const HEALTH_UNRESPONSIVE_RECHECKING_TEXT = ' The gateway is re-checking it.';
 
 /**
  * First re-check of a quarantined Studio (ms).
@@ -265,3 +336,31 @@ export const HEALTH_CREATOR_NAME_CACHE_MS = 21_600_000;
  * Was the fixed rule health.creatorNameMissCacheMs.
  */
 export const HEALTH_CREATOR_NAME_MISS_CACHE_MS = 600_000;
+
+/**
+ * Datamodels a place read tries, in order.
+ *
+ * Why: A Studio in Play has no Edit datamodel; its Server datamodel carries the same place identity.
+ * v2: server.js:892-896 (probePlace)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: list_roblox_studios
+ */
+export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server']);
+
+/**
+ * Process candidates shown for a Studio that cannot be named.
+ *
+ * Why: Enough to tell windows apart without flooding the list.
+ * v2: lib/studio-identity.js:72
+ * Applies to: list_roblox_studios
+ */
+export const HEALTH_IDENTITY_MAX_CANDIDATES = 6;
+
+/**
+ * Longest problem text kept from a place read (characters).
+ *
+ * Why: An unexpected execute_luau answer is quoted in placeProblem, cut so the list stays readable.
+ * v2: server.js:1145, 1148
+ * Applies to: list_roblox_studios
+ */
+export const HEALTH_PLACES_PROBLEM_MAX_CHARS = 500;

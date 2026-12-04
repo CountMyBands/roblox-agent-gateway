@@ -1,0 +1,54 @@
+# Test copies
+
+`open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`testCopies.saveHubStudiosFirst`), downloads the place with the active account (`testCopies.download.account`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
+
+Every copy records its **purpose**: the agent's `purpose` argument, else the call's `intent` (`src/core/testCopy.js` `purposeFrom`). The router strips `intent` before a tool runs, so the integrator must pass the raw call to the handler: `handler(args, { intent, rawArgs })`.
+
+## The list of copies (for the Devices map)
+
+```js
+const testCopies = createFeature(ctx);   // src/features/testCopies/index.js
+testCopies.copies.list();                // ListedCopy[], oldest first
+testCopies.copies.byTarget('agent:1a2b'); // one ListedCopy, or null
+testCopies.copies.testCopyOf('agent:1a2b'); // {machine, file, pid, purpose} for any window the gateway opened on a copy file, or null
+```
+
+`ListedCopy` is the `TestCopy` record from `src/core/testCopy.js` plus a state:
+
+| Field | Meaning |
+|---|---|
+| `target` | the window's `target_studio_id` once it is listed (`''` before) |
+| `machine` | where it runs |
+| `file` | the copy's place file on that machine |
+| `pid` | its Studio process, when known |
+| `placeId` | the game it copies (as a string), when known; the Devices map's project key |
+| `project` | the Rojo project it was made for |
+| `purpose` | its name for people, e.g. "Edge cleanup verify"; `null` when the agent gave neither a purpose nor an intent |
+| `openedAt` | ISO time it was made |
+| `lastUsedAt` | ISO time of the last tool call on it (the idle clock) |
+| `state` | `built` (made with `open: false`), `starting` (launched, not listed yet), `open` (listed and connected) |
+
+Copies whose window closed, or never connected, drop out of the list. The list persists in `<data>/test-copies.json`, so purposes survive a restart. There is no push event of its own: every copy made or closed writes an Activity entry (`type: 'test-copy'`, or a Decision naming `testCopies.idleCloseMinutes` or a `testCopies.*` constant), which the dashboard's event stream can use as its cue to read the list again.
+
+## Wiring
+
+```js
+const signIn = createSignIn(ctx);
+const launch = createLaunch({ ...ctx, deps: { ...deps, signIn: signIn.watch } });
+const testCopies = createTestCopies({ ...ctx, deps: { ...deps, launch, signIn: signIn.watch } }); // attaches itself to launch
+```
+
+`deps` for this feature:
+
+| Dep | From | Default |
+|---|---|---|
+| `launch` | the launch feature (required) | |
+| `projects.find(project)` | the Rojo feature: `{project: {id, name, projectPath}}` or `{error}` (required) | |
+| `credentials()` | the accounts feature: the active account's `{apiKey, cookie}` for place downloads | none, so only `place_file` works |
+| `fetch` | Roblox downloads | global `fetch` |
+| `gitState(folder)` | the repo commit a copy was made next to | read-only `git rev-parse` / `git status` |
+| `queueLength(machine)` | the playtests feature | 0 |
+| `isActive(targetStudioId)` | a playtest is held or a call is running there (playtests + router) | never active |
+| `unresponsive()` | the health feature's quarantined Studios `[{targetStudioId, since, quarantined}]` | none |
+
+The integrator also calls `testCopies.copies.touch(target_studio_id)` before and after every tool call that names a Studio (`TEST_COPIES_TOUCH_ON_EVERY_CALL`), and `start()` / `stop()` for the sweep timers.

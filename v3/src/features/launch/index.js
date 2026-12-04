@@ -1,0 +1,141 @@
+// @ts-check
+// Launching and closing Studio: open_place (launcher.js) and close_studio
+// (closer.js), plus the hidden close_test_copy alias. Other features use the
+// same launcher (open_test_copy opens its copies through it) and the undo
+// baselines (keepingUndoBaseline, for housekeeping that leaves undo steps).
+//
+// Wiring (the integrator): create the sign-in feature first and pass its
+// watch as deps.signIn; create test copies with this feature's launcher, then
+// call attach({testCopies}) so close_studio closes copies through it.
+// v2: lib/place-launcher.js, lib/studio-closer.js; server.js:819-826, 2455-2461, 2880-2887.
+import { createLauncher, realSleep, universeLookup } from './launcher.js';
+import { createCloser } from './closer.js';
+import { createBaselines } from './unsaved.js';
+import { createStudioAccess } from './studios.js';
+import { placeHostResolver } from '../../machines/placeHost.js';
+import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ *
+ * @typedef {object} LaunchDeps
+ * @property {(machine: string, backend: *) => import('../../machines/placeHost.js').PlaceHost|null} [placeHost]  supplies a machine's place host (tests: the fake)
+ * @property {(machine: string, o?: {launch?: boolean}) => import('../../machines/placeHost.js').Reach|import('../../machines/placeHost.js').NoReach} [hostFor]
+ * @property {import('./studios.js').StudioAccess} [studios]       default: over the router's backends
+ * @property {(fullId: string) => Promise<number|null>|number|null} [placeOf]  the studios feature's probed place per window
+ * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null when signIn.enabled is off)
+ * @property {(placeId: number) => Promise<number|null>} [findUniverse]
+ * @property {typeof fetch} [fetch]
+ * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
+ * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
+ *
+ * @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, hidden?: boolean, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}} FeatureTool
+ */
+
+const SECOND = 1000;
+
+/** v2's reply: the value as JSON text and structured content. @param {Record<string, *>} value @returns {ToolResult} */
+export const reply = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: !value.ok });
+
+/**
+ * @param {{rules: Registry, activity: Activity, router: *, dataDir: string, now?: () => number, deps?: LaunchDeps}} ctx
+ */
+export function createFeature(ctx) {
+  const { rules, activity, router, dataDir, deps = {} } = ctx;
+  const now = ctx.now ?? Date.now;
+  const sleep = deps.sleep ?? realSleep;
+  const hostFor = deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost });
+  const studios = deps.studios ?? createStudioAccess({ router, rules, placeOf: deps.placeOf });
+  /** @type {import('./closer.js').TestCopiesForClose|null} */
+  let testCopies = null;
+
+  /** @type {ReturnType<typeof createBaselines>|null} */
+  let baselines = null;
+  const launcher = createLauncher({
+    rules, activity, hostFor, studios, signIn: deps.signIn ?? null, dataDir, now, sleep,
+    findUniverse: deps.findUniverse ?? universeLookup(deps.fetch ?? fetch),
+    onConnected: (fullId) => { void baselines?.capture(fullId); },
+  });
+  baselines = createBaselines({ studios, launcher, activity });
+  const closer = createCloser({ rules, activity, studios, launcher, hostFor, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
+
+  /** @type {FeatureTool[]} */
+  const tools = [
+    {
+      name: 'open_place',
+      get description() {
+        const minutes = Math.round(/** @type {number} */ (rules.get('studio.launch.relaunchCooldownMs')) / SECOND / 60);
+        return `Open a place in Studio on a machine and wait until it connects; never open Studio any other way. Never opens a place twice. 'connected': use target_studio_id. 'starting': still loading - call again with the same arguments. 'open_without_mcp': open but not connected (MCP off or stuck on a dialog) - stop, ask the user, never call again for that place. 'refused'/'failed': final - tell the user the message. A launch that never connected is not retried for ${minutes} min.`;
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          machine: { type: 'string', description: 'Machine name from list_roblox_studios.' },
+          place_id: { type: 'integer', minimum: 1, description: 'Published place to open. Give this or file.' },
+          universe_id: { type: 'integer', minimum: 1, description: 'Universe of place_id; looked up if omitted.' },
+          file: { type: 'string', description: 'Absolute .rbxl/.rbxlx path on that machine. Give this or place_id.' },
+          wait_seconds: { type: 'number', description: `Seconds to wait for it to connect, 0-${Math.round(STUDIO_LAUNCH_MAX_WAIT_MS / SECOND)}. Default ${Math.round(STUDIO_LAUNCH_WAIT_MS / SECOND)}.` },
+        },
+        required: ['machine'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      async handler(args) {
+        const opened = await launcher.open(args ?? {});
+        // A window that just connected is not handed over before its undo
+        // baseline is taken, so an agent's first edit is never part of it.
+        const id = opened.status === 'connected' ? opened.target_studio_id : null;
+        const pending = id ? baselines?.pending(id) : null;
+        if (pending) {
+          const done = new AbortController();
+          await Promise.race([pending, sleep(STUDIO_UNDO_BASELINE_WAIT_MS, done.signal)]);
+          done.abort();
+        }
+        return reply(opened);
+      },
+    },
+    {
+      name: 'close_studio',
+      description: 'Close a Studio window on any machine: your test copy as soon as you are done with it (everything done in it is thrown away), or a place you opened with open_place once you no longer need it. Closing ends the Studio process; nothing is saved. Refused while a playtest runs there, for windows the gateway did not open (the user\'s own) unless user_studio: true, and when the window has edits that may not be saved unless discard_unsaved: true. Pass either flag only when the user asked for it. unsaved_work in the answer says what was lost, if anything.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target_studio_id: { type: 'string', description: "The window's target_studio_id, from open_test_copy, open_place or list_roblox_studios." },
+          user_studio: { type: 'boolean', description: "Allow closing a window the gateway did not open (the user's own Studio). Only when the user asked you to close it." },
+          discard_unsaved: { type: 'boolean', description: 'Close even if the window may have unsaved edits, throwing them away. Only when the user said to.' },
+        },
+        required: ['target_studio_id'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      async handler(args) { return reply(await closer.close(args ?? {})); },
+    },
+    ...(STUDIO_CLOSE_TEST_COPY_ALIAS ? [{
+      // Called, never listed: agents that still know the old name.
+      name: 'close_test_copy',
+      description: 'Old name of close_studio, for test copies only.',
+      inputSchema: { type: 'object', properties: { target_studio_id: { type: 'string' } }, required: ['target_studio_id'] },
+      readOnly: false,
+      hidden: true,
+      /** @param {Record<string, *>} args */
+      async handler(args) { return reply(await closer.closeTestCopyAlias(args ?? {})); },
+    }] : []),
+  ];
+
+  return {
+    name: 'launch',
+    tools,
+    launcher,
+    closer,
+    baselines,
+    studios,
+    hostFor,
+    /** Lets close_studio close test copies through the test-copies feature. @param {{testCopies: import('./closer.js').TestCopiesForClose}} o */
+    attach(o) { testCopies = o.testCopies; },
+    /** For other features: run housekeeping in a window without it counting as the user's edits. @template T @param {string} fullId @param {() => Promise<T>} task */
+    keepingUndoBaseline(fullId, task) { return /** @type {ReturnType<typeof createBaselines>} */ (baselines).keeping(fullId, task); },
+    stop() { launcher.shutdown(); },
+  };
+}

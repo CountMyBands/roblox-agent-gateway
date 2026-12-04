@@ -1,0 +1,165 @@
+// close_studio (src/features/launch/closer.js): only windows the gateway
+// opened (or user_studio), never during a playtest, never with unsaved edits
+// unless discard_unsaved, and test copies through the test-copies feature.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createFakeWorld } from '../src/machines/placeHostFake.js';
+import { createFeature as createLaunch } from '../src/features/launch/index.js';
+import { assessUnsaved, undoStep } from '../src/features/launch/unsaved.js';
+import { claimsProcess } from '../src/features/launch/processMatch.js';
+import { parseStudioState, placeIdInName } from '../src/features/launch/studios.js';
+
+async function setup(o = {}) {
+  const w = await createFakeWorld(o);
+  const holders = new Map();
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null } });
+  const tool = (name) => launch.tools.find((t) => t.name === name);
+  const close = async (args) => (await tool('close_studio').handler(args)).structuredContent;
+  const open = async (args) => (await tool('open_place').handler(args)).structuredContent;
+  return { ...w, launch, close, open, holders, tool };
+}
+
+test('a window the gateway did not open is left alone unless user_studio', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'mine', name: 'Hollow (placeId: 5)', placeId: 5 });
+  const pid = s.hosts.get('win').addProcess({ placeId: 5 }, 600);
+  const r = await s.close({ target_studio_id: 'win:mine' });
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'not_opened_by_gateway');
+  assert.match(r.error, /was not opened by the gateway.*fixed in code: launches\.STUDIO_CLOSE_GATEWAY_OPENED_ONLY/);
+  const ok = await s.close({ target_studio_id: 'win:mine', user_studio: true });
+  assert.equal(ok.closed, true, JSON.stringify(ok));
+  assert.equal(ok.pid, pid);
+  assert.equal(ok.opened_by_gateway, false);
+  assert.equal(ok.unsaved_work, 'none');
+});
+
+test("the user's own window with undo history can't be judged, so it needs discard_unsaved", async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'mine', name: 'Hollow (placeId: 5)', placeId: 5, undo: 'Move' });
+  s.hosts.get('win').addProcess({ placeId: 5 }, 600);
+  const r = await s.close({ target_studio_id: 'win:mine', user_studio: true });
+  assert.equal(r.reason, 'unsaved_changes');
+  assert.equal(r.unsaved_work, 'unknown');
+  assert.match(r.error, /^Not closed: the window has undo history \(last change: 'Move'\)/);
+  assert.match(r.error, /rule: Never close a window with unsaved edits/);
+  const d = await s.close({ target_studio_id: 'win:mine', user_studio: true, discard_unsaved: true });
+  assert.equal(d.closed, true);
+  assert.equal(d.unsaved_work, 'discarded');
+  assert.match(d.unsaved_note, /Why it was risky/);
+});
+
+test('a window the gateway opened: nothing edited since its baseline closes; an edit is refused', async () => {
+  const s = await setup();
+  const opened = await s.open({ machine: 'win', place_id: 8 });
+  const w = s.studios.get(opened.target_studio_id);
+  // Studio's load-time step after the baseline was taken counts as no edit only when it equals the baseline.
+  w.undo = 'Insert Part';
+  const r = await s.close({ target_studio_id: opened.target_studio_id });
+  assert.equal(r.reason, 'unsaved_changes');
+  assert.equal(r.unsaved_work, 'edited');
+  w.undo = null;
+  const ok = await s.close({ target_studio_id: opened.target_studio_id });
+  assert.equal(ok.closed, true);
+  assert.equal(ok.opened_by_gateway, true);
+  assert.equal(ok.unsaved_work, 'none');
+  assert.equal(s.launch.launcher.openedAs(opened.target_studio_id).outcome, 'closed');
+});
+
+test('Team Create edits are already saved; with the unsaved check off, edits are discarded with a Decision', async () => {
+  const s = await setup();
+  const a = await s.open({ machine: 'win', place_id: 8 });
+  Object.assign(s.studios.get(a.target_studio_id), { undo: 'Move', editors: 2 });
+  const tc = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(tc.unsaved_work, 'team_create');
+
+  const off = await setup({ values: { global: { 'studio.close.unsavedCheck': false } } });
+  const b = await off.open({ machine: 'win', place_id: 9 });
+  off.studios.get(b.target_studio_id).undo = 'Move';
+  const r = await off.close({ target_studio_id: b.target_studio_id });
+  assert.equal(r.closed, true);
+  assert.equal(r.unsaved_work, 'discarded');
+  assert.ok(off.decisions().some((x) => x.rule === 'studio.close.unsavedCheck' && x.action === 'close'));
+});
+
+test('never during a playtest: Play mode or a held turn', async () => {
+  const s = await setup();
+  const a = await s.open({ machine: 'win', place_id: 8 });
+  s.studios.get(a.target_studio_id).mode = 'Play';
+  const play = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(play.reason, 'playtest_running');
+  assert.match(play.error, /is in Play mode/);
+  s.studios.get(a.target_studio_id).mode = 'Edit';
+  s.holders.set(a.target_studio_id, { state: 'granted', label: 'agent 7' });
+  const held = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(held.reason, 'playtest_running');
+  assert.match(held.error, /An agent \(agent 7\) holds a playtest turn/);
+});
+
+test('a window that stopped answering cannot be judged; a gone window is reported closed', async () => {
+  const s = await setup();
+  const a = await s.open({ machine: 'win', place_id: 8 });
+  s.studios.get(a.target_studio_id).answers = false;
+  const r = await s.close({ target_studio_id: a.target_studio_id });
+  assert.equal(r.unsaved_work, 'unknown');
+  const gone = await setup();
+  const b = await gone.open({ machine: 'win', place_id: 8 });
+  gone.studios.remove(b.target_studio_id);
+  for (const pid of gone.hosts.get('win').processes.keys()) gone.hosts.get('win').processes.delete(pid);
+  const g = await gone.close({ target_studio_id: b.target_studio_id, discard_unsaved: true });
+  assert.equal(g.ok, true);
+  assert.equal(g.closed, false);
+  assert.match(g.message, /already closed/);
+});
+
+test('two processes showing the same place are never guessed between', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'u', name: 'Hollow (placeId: 5)', placeId: 5 });
+  s.hosts.get('win').addProcess({ placeId: 5 }, 100);
+  s.hosts.get('win').addProcess({ placeId: 5 }, 200);
+  const r = await s.close({ target_studio_id: 'win:u', user_studio: true });
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /2 Studio processes on that machine show this window's place/);
+  assert.equal(s.hosts.get('win').stops.length, 0);
+});
+
+test('bad targets and close_test_copy on a non-copy are refused', async () => {
+  const s = await setup();
+  assert.equal((await s.close({ target_studio_id: 'nocolon' })).reason, 'bad_target');
+  s.launch.attach({ testCopies: { testCopyOf: () => null, closeCopy: async () => ({ ok: true }) } });
+  const alias = (await s.tool('close_test_copy').handler({ target_studio_id: 'win:x' })).structuredContent;
+  assert.equal(alias.reason, 'not_a_test_copy');
+  assert.match(alias.error, /close_test_copy is now close_studio/);
+});
+
+test('a test copy is closed through the test-copies feature', async () => {
+  const s = await setup();
+  const closed = [];
+  s.launch.attach({ testCopies: { testCopyOf: (id) => (id === 'agent:c1' ? { machine: 'agent' } : null), closeCopy: async (id, why) => { closed.push([id, why]); return { ok: true, target_studio_id: id, closed: true, pid: 1 }; } } });
+  const r = await s.close({ target_studio_id: 'agent:c1' });
+  assert.deepEqual(closed, [['agent:c1', 'close_studio']]);
+  assert.equal(r.kind, 'test_copy');
+  assert.equal(r.unsaved_work, 'test_copy');
+});
+
+test('undo baselines: housekeeping moves the baseline only when nothing was edited before', async () => {
+  const s = await setup();
+  const a = await s.open({ machine: 'win', place_id: 8 });
+  const w = s.studios.get(a.target_studio_id);
+  await s.launch.keepingUndoBaseline(a.target_studio_id, async () => { w.undo = 'Change HttpEnabled'; });
+  assert.equal(s.launch.launcher.openedAs(a.target_studio_id).undoBaseline, 'Change HttpEnabled');
+  assert.equal((await s.close({ target_studio_id: a.target_studio_id })).unsaved_work, 'none');
+});
+
+test('pure helpers: undo steps, assessments, process matching, Studio state parsing', () => {
+  assert.equal(undoStep({ report: { undoKnown: true, edited: false } }), '');
+  assert.equal(undoStep({ report: { undoKnown: false } }), null);
+  assert.equal(undoStep({ error: 'x' }), null);
+  assert.equal(assessUnsaved({ report: { undoKnown: true, edited: true, lastChange: 'A' } }, 'A').unsaved, 'none');
+  assert.equal(assessUnsaved({ report: { undoKnown: true, edited: true, lastChange: 'B' } }, 'A').unsaved, 'edited');
+  assert.equal(claimsProcess({ names: ['Hollow'] }, { pid: 1, age: 1, placeId: null, file: null, title: 'Hollow - Roblox Studio' }), true);
+  assert.equal(claimsProcess({ file: 'a.rbxl' }, { pid: 1, age: 1, placeId: null, file: 'C:\\x\\A.rbxl' }), true);
+  assert.equal(claimsProcess({ placeId: 3 }, { pid: 1, age: 1, placeId: 4, file: null }), false);
+  assert.deepEqual(parseStudioState('- Current Studio Mode: Play\n- Available DataModels: Client, Server'), { mode: 'Play', available: ['Client', 'Server'] });
+  assert.equal(placeIdInName('Hollow (placeId: 123)'), 123);
+});

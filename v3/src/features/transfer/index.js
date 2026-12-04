@@ -1,0 +1,827 @@
+// @ts-check
+// Moving instances: copy_instance (serialize in a source Studio and park the
+// bytes on the hub), paste_instance (fetch a parked copy into any Studio) and
+// insert_instance (load a .rbxm/.rbxmx file from the hub's disk into any
+// Studio). The bytes travel Studio -> relay -> Studio over HTTP, or base64 in
+// chunks through execute_luau when a Studio can't use HTTP; they never enter
+// an agent's context.
+//
+// The relay listens on 127.0.0.1 (relay.js). A remote machine reached over
+// SSH gets it at its own 127.0.0.1 through an ssh -R forward (forward.js);
+// Tailscale is the fallback address. Each Studio's reach is checked by a
+// small Luau script (check.luau) whose answer is remembered per Studio and
+// per machine.
+// v2: server.js TransferStore, runTransferLuau(), transferCheck(),
+// recordRelayCheck(), checkStudioRelay(), sweepStudioRelays(),
+// checkRelayFor(), inlineCopy(), inlinePaste(), toolCopyInstance(),
+// toolPasteInstance(), pasteParked(), toolInsertInstance(),
+// ensureRelayForward(), relayUrlsFor(), initTransferNetwork(), transferRouter.
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { RuleRefusal } from '../../rules/decision.js';
+import { errorText } from '../../machines/backend.js';
+import { fill, textOf, textResult } from '../../core/text.js';
+import { TransferStore, isKey, newKey } from './store.js';
+import { relayRouter, startRelay } from './relay.js';
+import { createRelayForward } from './forward.js';
+import { checkProblems, describeCheck, relayCause } from './check.js';
+import { insertFolders, readInsertFile } from './insert.js';
+import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
+import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
+import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
+import {
+  TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
+  TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
+  TRANSFER_INSERT_ALWAYS_DELETE, TRANSFER_INSERT_EXAMPLE_PATH, TRANSFER_PASTE_DEFAULT_PARENT, TRANSFER_PASTE_DELETE_AFTER, TRANSFER_PASTE_KEEP_ON_FAILURE,
+  TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, TRANSFER_RELAY_METADATA_MAX_CHARS, TRANSFER_RELAY_TOKEN_BYTES, TRANSFER_RELAY_TOKEN_SECRET_NAME, TRANSFER_RELAY_TTL_HOURS, TRANSFER_RELAY_TTL_HOURS_TEXT,
+  TRANSFER_RELAY_V3_DEV_PORT, TRANSFER_REPORT_SNIPPET_CHARS, TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX,
+  TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS, TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS, TRANSFER_URL_ORDER,
+} from '../../constants/transfer.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../core/router.js').Router} Router
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ * @typedef {import('./check.js').CheckReport} CheckReport
+ * @typedef {import('./forward.js').RelayForward} RelayForward
+ * @typedef {import('./forward.js').Spawn} Spawn
+ * @typedef {{error: string, report?: undefined} | {report: Record<string, *>, error?: undefined}} LuauReport
+ * @typedef {{stdout: string, stderr: string, error: Error|null}} TailscaleResult
+ * @typedef {{mode?: 'http'|'inline', reason?: string, cause?: string|null, fix?: string|null, url?: string|null, placeId?: number|null,
+ *   checkedAt?: number, attemptAt?: number, checking?: Promise<*>}} StudioRelay
+ * @typedef {{mode?: 'http'|'inline', reason?: string, target?: string, checkedAt?: number, attemptAt?: number, checking?: Promise<*>}} MachineRelay
+ * @typedef {{target_studio_id: string, state?: string, place?: {placeId?: number}|null, placeId?: number|null, placeProblem?: string}} StudioRow
+ *
+ * @typedef {object} TransferDeps
+ * @property {() => string} [getToken]   the relay token; wins over secrets
+ * @property {import('../../secrets/index.js').SecretStore} [secrets] where the relay token is kept (TRANSFER_RELAY_TOKEN_SECRET_NAME);
+ *   without either, a random token per process (the gateway writes it into every script, so nothing else needs it)
+ * @property {number} [relayPort]        listen and advertise this port instead of the rule (tests pass 0 for a free one)
+ * @property {number} [relayListenPort]  listen here but advertise the rule's port (a doorway in front)
+ * @property {(fullId: string, code: string) => Promise<ToolResult>} [runLuau] default: the router's execute_luau in Edit
+ * @property {Spawn} [spawn]             starts the ssh forward process; tests pass a fake, never real ssh
+ * @property {(args: string[], o?: {timeoutMs?: number}) => Promise<TailscaleResult>} [tailscale] runs the Tailscale CLI; tests pass a fake
+ * @property {{baseline: (fullId: string) => number|null|undefined, read: (fullId: string) => Promise<number|null>, set: (fullId: string, step: number) => void}} [undo]
+ *   the window's undo baseline (close_studio's "edited since it opened" mark); default none
+ * @property {(fullId: string) => boolean} [isBusy]      background checks skip a Studio in a call or playtest
+ * @property {(fullId: string) => boolean} [isBlocked]   background checks skip an unresponsive Studio
+ * @property {(fullId: string) => boolean} [isTestCopy]  background checks skip test copies (TRANSFER_CHECK_SKIP_TEST_COPIES)
+ */
+
+const SSH = /(^|[\\/])ssh(\.exe)?$/i;
+const MIN_SSH_ARGS = 2; // not-a-rule: a destination plus the remote command
+// Studio's own tool and datamodel names (protocol, not policy). Serializing
+// and pasting run against the Edit datamodel (TRANSFER_EDIT_MODE_ONLY).
+const EXECUTE_LUAU = 'execute_luau';
+const DATAMODEL = 'Edit';
+
+/** @param {*} value @param {boolean} [isError] */
+const json = (value, isError = false) => textResult(JSON.stringify(value), isError);
+/** @param {string} fullId */
+const machineOf = (fullId) => (String(fullId).includes(':') ? String(fullId).slice(0, String(fullId).indexOf(':')) : '');
+/** A pending copy as agents see it: never the payload. @param {import('./store.js').TransferMeta} m */
+const pendingRow = (m) => ({ key: m.key, name: m.name, bytes: m.bytes, createdAt: m.createdAt });
+
+/** Runs the Tailscale CLI (TRANSFER_TAILSCALE_BINARY, else the usual install places, else PATH). */
+function defaultTailscale(/** @type {string[]} */ args, { timeoutMs = TRANSFER_TAILSCALE_TIMEOUT_MS } = {}) {
+  const candidates = process.platform === 'win32'
+    ? TRANSFER_TAILSCALE_CANDIDATES_WINDOWS.map((c) => c.replace('%ProgramFiles%', process.env.ProgramFiles || 'C:\\Program Files'))
+    : TRANSFER_TAILSCALE_CANDIDATES_UNIX;
+  const binary = TRANSFER_TAILSCALE_BINARY ?? candidates.find((c) => fs.existsSync(c)) ?? 'tailscale';
+  return new Promise((resolve) => {
+    execFile(binary, args, { windowsHide: true, timeout: timeoutMs }, (error, stdout, stderr) => resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') }));
+  });
+}
+
+/**
+ * @param {{rules: Registry, activity: Activity, router: Router, machines?: *, dataDir: string, now?: () => number, deps?: TransferDeps}} ctx
+ */
+export function createFeature(ctx) {
+  const { rules, activity, router, dataDir } = ctx;
+  const deps = ctx.deps ?? {};
+  const now = ctx.now ?? Date.now;
+  const store = new TransferStore(dataDir, {
+    now,
+    onExpired: (gone) => activity.decide({
+      constant: 'transfer.TRANSFER_RELAY_TTL_HOURS', action: 'other',
+      summary: `Deleted ${gone.length} parked cop${gone.length === 1 ? 'y' : 'ies'} older than ${TRANSFER_RELAY_TTL_HOURS} h`,
+      detail: { keys: gone.map((m) => m.key), ttlHours: TRANSFER_RELAY_TTL_HOURS },
+    }),
+  });
+  const randomToken = () => crypto.randomBytes(TRANSFER_RELAY_TOKEN_BYTES).toString('hex');
+  let token = randomToken();
+  const getToken = deps.getToken ?? (() => token);
+  const tailscale = deps.tailscale ?? defaultTailscale;
+
+  /** @type {import('./relay.js').RunningRelay|null} */
+  let relay = null;
+  let started = false;
+  /** The port Studios are given (the relay's own, or the doorway's in front of it). */
+  let advertisedPort = deps.relayPort ?? TRANSFER_RELAY_V3_DEV_PORT ?? /** @type {number} */ (rules.get('transfer.relay.port'));
+  /** @type {string|null} the tailnet address found at start */
+  let discoveredPublicUrl = null;
+  /** @type {string} 'pending' | 'disabled' | 'published' | 'failed: ...' | 'skipped: ...' */
+  let tailscaleState = 'pending';
+  /** @type {Map<string, {key: string, forward: RelayForward}>} */
+  const forwards = new Map();
+  /** @type {Map<string, StudioRelay>} target_studio_id -> its latest check */
+  const studioRelay = new Map();
+  /** @type {Map<string, MachineRelay>} machine -> its latest check */
+  const relayChecks = new Map();
+  /** @type {Set<string>} machines whose Studios are being checked in the background */
+  const relaySweeps = new Set();
+
+  const localUrl = () => `http://127.0.0.1:${advertisedPort}`;
+  const publicUrl = () => /** @type {string|null} */ (rules.get('transfer.publicUrl')) || discoveredPublicUrl;
+  /** @param {string} machine */
+  const backendOf = (machine) => router.backends.get(machine);
+  /** @param {string} machine */
+  const isRemote = (machine) => Boolean(backendOf(machine)?.remote);
+
+  // ------------------------------------------------------------------ the SSH forward
+
+  /** @param {import('../../machines/backend.js').Backend} b @returns {string|null} what identifies the forward it wants, or null */
+  function wantedForward(b) {
+    const transport = b.machine?.transport;
+    const args = transport?.args ?? [];
+    const wanted = started && b.enabled && b.remote
+      && rules.get('transfer.forward.enabled', { machine: b.id }) === true
+      && !rules.get('transfer.machineUrl', { machine: b.id })
+      && SSH.test(String(transport?.command ?? '')) && args.length >= MIN_SSH_ARGS;
+    return wanted ? JSON.stringify([transport?.command, args, advertisedPort]) : null;
+  }
+
+  /** Starts, restarts (its ssh settings changed) or stops one machine's forward. @param {import('../../machines/backend.js').Backend} b */
+  function syncForward(b) {
+    const key = wantedForward(b);
+    const current = forwards.get(b.id);
+    if (current && current.key === key) return;
+    current?.forward.stop();
+    forwards.delete(b.id);
+    if (!key) return;
+    const transport = /** @type {import('../../machines/backend.js').Transport} */ (b.machine.transport);
+    const forward = createRelayForward({
+      name: b.id, command: transport.command, args: transport.args ?? [], port: advertisedPort,
+      env: { ...process.env, ...(transport.env ?? {}) },
+      spawn: deps.spawn, now,
+      log: (message) => activity.event({ type: 'transfer', machine: b.id, message }),
+      onRetry: ({ delayMs, error }) => activity.decide({
+        constant: 'transfer.TRANSFER_FORWARD_RETRY_MIN_MS', action: 'retry', machine: b.id,
+        summary: `Retrying the relay forward to '${b.id}' in ${Math.round(delayMs / 1000)} s${error ? ` (${error})` : ''}`,
+        detail: { delayMs, error },
+      }),
+    });
+    forwards.set(b.id, { key, forward });
+    forward.start();
+  }
+
+  /** Brings every machine's forward in line with the rules and machine list. */
+  function syncForwards() {
+    for (const b of router.backends.values()) syncForward(b);
+    for (const [machine, entry] of forwards) {
+      if (!router.backends.has(machine)) { entry.forward.stop(); forwards.delete(machine); }
+    }
+  }
+
+  /** @param {string} machine */
+  const forwardState = (machine) => forwards.get(machine)?.forward.state() ?? null;
+
+  // ------------------------------------------------------------------ addresses
+
+  /**
+   * The addresses a Studio on this machine may reach the relay at, best
+   * first: the machine's own address rule; the hub's loopback address for a
+   * local machine; for a remote one its forwarded loopback address (once ssh
+   * says the forward is up), then the tailnet address (TRANSFER_URL_ORDER).
+   * @param {string} machine @returns {string[]}
+   */
+  function relayUrlsFor(machine) {
+    const own = /** @type {string|null} */ (rules.get('transfer.machineUrl', { machine }));
+    if (own) return [own];
+    const b = backendOf(machine);
+    if (!b || !b.remote) return [localUrl()];
+    syncForward(b);
+    const forwarded = forwardState(machine) === 'up' ? localUrl() : null;
+    const order = TRANSFER_URL_ORDER === 'forwardFirst' ? [forwarded, publicUrl()] : [publicUrl(), forwarded];
+    return [...new Set(order.filter((u) => typeof u === 'string' && u))];
+  }
+
+  // ------------------------------------------------------------------ running Luau
+
+  /**
+   * Runs gateway housekeeping (work that edits nothing but leaves an undo
+   * step, like the HttpEnabled flip) and moves the window's undo baseline past
+   * it, provided nothing had been edited before.
+   * @template T @param {string} fullId @param {() => Promise<T>} task @returns {Promise<T>}
+   */
+  async function keepingUndoBaseline(fullId, task) {
+    const undo = deps.undo;
+    const baseline = undo?.baseline(fullId) ?? null;
+    if (!undo || baseline === null) return task();
+    const before = await undo.read(fullId).catch(() => null);
+    try {
+      return await task();
+    } finally {
+      if (before === baseline) {
+        const after = await undo.read(fullId).catch(() => null);
+        if (after !== null) undo.set(fullId, after);
+      }
+    }
+  }
+
+  /** @param {string} fullId @param {string} code @returns {Promise<ToolResult>} */
+  const runLuau = (fullId, code) => (deps.runLuau ? deps.runLuau(fullId, code) : router.call(EXECUTE_LUAU, { target_studio_id: fullId, datamodel_type: DATAMODEL, code }));
+
+  /**
+   * Runs a script and parses the small JSON report it returns. A line with
+   * the error prefix is a script-level failure.
+   * @param {string} fullId @param {string} template @param {Record<string, string>} values @returns {Promise<LuauReport>}
+   */
+  async function runReport(fullId, template, values) {
+    const prefix = 'TRANSFER_ERROR:';
+    let result;
+    try { result = await runLuau(fullId, fillLuau(template, values)); } catch (e) { return { error: `execute_luau on '${fullId}' failed: ${errorText(e)}` }; }
+    const text = textOf(result);
+    if (result.isError) return { error: `execute_luau on '${fullId}' failed: ${text}` };
+    const at = text.indexOf(prefix);
+    if (at >= 0) return { error: `${fullId}: ${text.slice(at + prefix.length).trim()}` };
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return { error: `Unexpected execute_luau output from '${fullId}': ${text.slice(0, TRANSFER_REPORT_SNIPPET_CHARS)}` };
+    try { return { report: JSON.parse(text.slice(start, end + 1)) }; }
+    catch { return { error: `Could not parse the report from '${fullId}': ${text.slice(0, TRANSFER_REPORT_SNIPPET_CHARS)}` }; }
+  }
+
+  /**
+   * A transfer script with the relay address and token filled in. The
+   * address is the one this Studio's last check reached, else its machine's best.
+   * @param {string} fullId @param {string} template @param {Record<string, string>} values @param {{url?: string|null}} [o]
+   * @returns {Promise<LuauReport>}
+   */
+  async function runTransferLuau(fullId, template, values, { url = null } = {}) {
+    const machine = machineOf(fullId);
+    const urls = relayUrlsFor(machine);
+    const known = studioRelay.get(fullId)?.url;
+    const baseUrl = url || (known && urls.includes(known) ? known : urls[0]);
+    if (!baseUrl) return { error: `Machine '${machine}' is remote but the gateway has no address it can reach the relay at. Set its relay address (or the relay address on the network) in Settings, or make sure Tailscale is running on this PC.` };
+    return runReport(fullId, template, {
+      BASE_URL: luauString(baseUrl), TOKEN: luauString(getToken()), REQUIRE_CLASS: luauString(''),
+      ALLOW_TOGGLE: rules.get('transfer.allowToggleHttpEnabled') ? 'true' : 'false', ...values,
+    });
+  }
+
+  // ------------------------------------------------------------------ checking a Studio can use the relay
+
+  /**
+   * Runs the check in a Studio. A machine with several relay addresses is
+   * tried at each in turn, but only past a block another address could get
+   * around (the allow list, or no answer). The answer kept is the first that
+   * works; failing that the best address's, unless nothing answered there and
+   * a later address got a reason a person can fix. The HttpEnabled flip leaves
+   * an undo step, so the window's baseline moves past it.
+   * sweep: a background check of one Studio, which leaves its machine's entry alone.
+   * @param {string} fullId @param {{sweep?: boolean}} [o] @returns {Promise<CheckReport>}
+   */
+  async function transferCheck(fullId, { sweep = false } = {}) {
+    const machine = machineOf(fullId);
+    const remote = isRemote(machine);
+    const urls = relayUrlsFor(machine);
+    /** @type {CheckReport[]} */
+    const checks = [];
+    for (const url of urls.length ? urls : [null]) {
+      const outcome = await keepingUndoBaseline(fullId, () => runTransferLuau(fullId, SCRIPTS.check, {}, { url }));
+      if (outcome.error !== undefined) return { target: fullId, error: outcome.error };
+      const check = /** @type {CheckReport} */ ({ target: fullId, ...outcome.report });
+      checks.push(check);
+      if (check.mode === 'http' || !check.serializationService) break;
+      const cause = relayCause(check, { remote })?.cause;
+      if (cause !== 'allowlist' && cause !== 'unreachable') break;
+    }
+    const check = checks.find((c) => c.mode === 'http')
+      || (relayCause(checks[0], { remote })?.cause === 'unreachable' && checks.find((c) => relayCause(c, { remote })?.cause !== 'unreachable'))
+      || checks[0];
+    if (checks.length > 1) check.triedUrls = checks.map((c) => /** @type {string} */ (c.gatewayUrl));
+    recordRelayCheck(check, { machine: !sweep });
+    if (!sweep && check.mode === 'inline' && !rules.get('transfer.allowToggleHttpEnabled') && check.networkCapability !== false && !check.httpEnabled) {
+      activity.decide({
+        rule: 'transfer.allowToggleHttpEnabled', action: 'skip', machine, studio: fullId,
+        summary: `Did not switch on HttpEnabled in ${fullId}; copies there go the slower inline way`, detail: { target: fullId },
+      });
+    }
+    return check;
+  }
+
+  /**
+   * Every check (an agent's preflight or a background one) updates its
+   * Studio's entry and, unless it was a sweep, its machine's. A check that
+   * could not run says nothing about the relay and leaves the last answer.
+   * @param {CheckReport} check @param {{machine?: boolean}} [o]
+   */
+  function recordRelayCheck(check, { machine: updateMachine = true } = {}) {
+    if (check.error || !check.serializationService || !check.mode) return;
+    const machine = machineOf(check.target);
+    const described = describeCheck(check, { remote: isRemote(machine) });
+    const previousStudio = studioRelay.get(check.target) ?? {};
+    if (previousStudio.mode && previousStudio.mode !== check.mode) activity.event({ type: 'transfer', machine, studio: check.target, message: `relay from ${check.target} (${check.place || '?'}): ${previousStudio.mode} -> ${check.mode}` });
+    studioRelay.set(check.target, {
+      ...previousStudio, mode: check.mode, reason: described.modeReason, cause: described.cause ?? null, fix: described.fix ?? null,
+      url: check.mode === 'http' ? check.gatewayUrl ?? null : null, placeId: check.placeId ?? null, checkedAt: now(),
+    });
+    if (!updateMachine) return;
+    const previous = relayChecks.get(machine) ?? {};
+    const entry = { ...previous, mode: check.mode, reason: described.modeReason, target: check.target, checkedAt: now() };
+    if (previous.mode && previous.mode !== entry.mode) activity.event({ type: 'transfer', machine, message: `relay from ${machine}: ${previous.mode} -> ${entry.mode}` });
+    relayChecks.set(machine, entry);
+  }
+
+  /**
+   * One Studio's own check, for the background. Whether HTTP reaches the
+   * relay is a per-place setting, so each Studio is checked once when first
+   * seen with a place; one that falls back is re-checked every
+   * TRANSFER_CHECK_RECHECK_MS, and one that works is left alone
+   * (TRANSFER_CHECK_KEEP_WORKING: each check leaves an undo step) until its
+   * place changes or force asks again.
+   * @param {string} fullId @param {{force?: boolean, placeId?: number|null}} [o]
+   */
+  async function checkStudioRelay(fullId, { force = false, placeId = null } = {}) {
+    const entry = studioRelay.get(fullId) ?? {};
+    if (entry.checking) return entry.checking.then(() => studioRelay.get(fullId));
+    const at = now();
+    const samePlace = !placeId || !entry.placeId || Number(entry.placeId) === Number(placeId);
+    if (!force && samePlace && TRANSFER_CHECK_KEEP_WORKING && entry.mode === 'http') return entry;
+    if (!force && samePlace && entry.checkedAt && at - entry.checkedAt < TRANSFER_CHECK_RECHECK_MS) return entry;
+    if (!force && entry.attemptAt && at - entry.attemptAt < TRANSFER_CHECK_RETRY_MS) return entry;
+    entry.attemptAt = at;
+    entry.checking = transferCheck(fullId, { sweep: !force })
+      .catch(() => null)
+      .finally(() => { const current = studioRelay.get(fullId); if (current) delete current.checking; });
+    studioRelay.set(fullId, entry);
+    await entry.checking;
+    return studioRelay.get(fullId);
+  }
+
+  /** @param {StudioRow} s */
+  const placeIdOf = (s) => s.place?.placeId ?? s.placeId ?? null;
+  /** @param {StudioRow} s */
+  const hasPlace = (s) => Boolean(s.place) || (s.placeId !== undefined && s.placeId !== null);
+
+  /**
+   * Background: checks each listed Studio that has a place and is free, one
+   * at a time per machine. Test copies are skipped (they come and go); a
+   * preflight there still records its answer. A machine whose forward is
+   * still coming up waits (TRANSFER_CHECK_WAIT_FOR_FORWARD), or every Studio
+   * there would settle on the fallback address.
+   * @param {StudioRow[]} studios
+   */
+  function sweepStudioRelays(studios) {
+    /** @type {Map<string, StudioRow[]>} */
+    const byMachine = new Map();
+    for (const studio of studios) {
+      const fullId = studio.target_studio_id;
+      if (!hasPlace(studio) || (studio.state && studio.state !== 'ok')) continue;
+      if (deps.isBlocked?.(fullId) || deps.isBusy?.(fullId) || (TRANSFER_CHECK_SKIP_TEST_COPIES && deps.isTestCopy?.(fullId))) continue;
+      const machine = machineOf(fullId);
+      if (!byMachine.has(machine)) byMachine.set(machine, []);
+      byMachine.get(machine)?.push(studio);
+    }
+    /** @type {Promise<void>[]} */
+    const runs = [];
+    for (const [machine, list] of byMachine) {
+      if (relaySweeps.has(machine)) continue;
+      if (TRANSFER_CHECK_WAIT_FOR_FORWARD && forwardState(machine) === 'starting') continue;
+      relaySweeps.add(machine);
+      runs.push((async () => {
+        for (const studio of list) await checkStudioRelay(studio.target_studio_id, { placeId: placeIdOf(studio) }).catch(() => {});
+      })().finally(() => relaySweeps.delete(machine)));
+    }
+    return Promise.all(runs).then(() => {});
+  }
+
+  /**
+   * Checks one machine through a Studio that has a place open (a bare window
+   * cannot run Luau). force skips the freshness wait (the dashboard's Re-check).
+   * @param {string} machine @param {StudioRow[]} studios @param {{force?: boolean}} [o]
+   */
+  async function checkRelayFor(machine, studios, { force = false } = {}) {
+    const entry = relayChecks.get(machine) ?? {};
+    if (entry.checking) return entry.checking.then(() => relayChecks.get(machine));
+    const at = now();
+    if (!force && entry.checkedAt && at - entry.checkedAt < TRANSFER_CHECK_RECHECK_MS) return entry;
+    if (!force && entry.attemptAt && at - entry.attemptAt < TRANSFER_CHECK_RETRY_MS) return entry;
+    const mine = studios.filter((s) => machineOf(s.target_studio_id) === machine);
+    const candidate = mine.find(hasPlace) || mine.find((s) => !/not open/i.test(s.placeProblem ?? ''));
+    if (!candidate) return entry;
+    entry.attemptAt = at;
+    entry.checking = transferCheck(candidate.target_studio_id)
+      .catch(() => null)
+      .finally(() => { const current = relayChecks.get(machine); if (current) delete current.checking; });
+    relayChecks.set(machine, entry);
+    await entry.checking;
+    return relayChecks.get(machine);
+  }
+
+  /**
+   * Drops the answers of Studios that are gone, except on machines whose
+   * Studio list just failed, so answers survive an outage.
+   * @param {Iterable<string>} listedIds @param {Iterable<string>} [failedMachines]
+   */
+  function forgetGoneStudios(listedIds, failedMachines = []) {
+    if (!TRANSFER_CHECK_FORGET_GONE_STUDIOS) return;
+    const listed = new Set(listedIds);
+    const failed = new Set(failedMachines);
+    for (const [fullId, entry] of studioRelay) {
+      if (!listed.has(fullId) && !failed.has(machineOf(fullId)) && !entry.checking) studioRelay.delete(fullId);
+    }
+  }
+
+  /** A Studio's relay answer for the Studio list and dashboard, or null. @param {string} fullId */
+  function studioRelaySummary(fullId) {
+    const entry = studioRelay.get(fullId);
+    if (!entry?.mode) return entry?.checking ? { mode: null, checking: true } : null;
+    return {
+      mode: entry.mode, reason: entry.reason, ...(entry.url ? { url: entry.url } : {}),
+      ...(entry.mode === 'inline' ? { cause: entry.cause, fix: entry.fix } : {}),
+      checkedAt: new Date(/** @type {number} */ (entry.checkedAt)).toISOString(), checking: Boolean(entry.checking),
+    };
+  }
+
+  /** A machine's latest check, plus which of its Studios fall back. @param {string} machine */
+  function relaySummary(machine) {
+    const entry = relayChecks.get(machine);
+    const blocked = [...studioRelay].filter(([fullId, s]) => machineOf(fullId) === machine && s.mode === 'inline').map(([fullId]) => fullId);
+    if (!entry?.mode) return { mode: null, checking: Boolean(entry?.checking), blocked };
+    return { mode: entry.mode, reason: entry.reason, target: entry.target, checkedAt: new Date(/** @type {number} */ (entry.checkedAt)).toISOString(), checking: Boolean(entry.checking), blocked };
+  }
+
+  // ------------------------------------------------------------------ the inline path
+
+  /**
+   * Refuses when a Studio can't use HTTP and the inline fallback is off;
+   * otherwise records that the copy goes the inline way.
+   * @param {CheckReport} check @param {string} tool
+   */
+  function inlineOrRefuse(check, tool) {
+    const machine = machineOf(check.target);
+    const reason = describeCheck(check, { remote: isRemote(machine) }).modeReason;
+    if (!TRANSFER_INLINE_ALLOWED) {
+      throw new RuleRefusal(activity.decide({ constant: 'transfer.TRANSFER_INLINE_ALLOWED', action: 'refuse', machine, studio: check.target, summary: `Refused ${tool} on ${check.target}: no HTTP and no inline fallback`, detail: { target: check.target, reason } }));
+    }
+    activity.decide({ constant: 'transfer.TRANSFER_INLINE_ALLOWED', action: 'other', machine, studio: check.target, summary: `${tool} on ${check.target} goes the inline way: ${reason}`, detail: { tool, target: check.target } });
+  }
+
+  /**
+   * Serializes in a Studio without HTTP: the bytes are staged as base64 in a
+   * non-archivable ServerStorage folder and read back in chunks.
+   * @param {string} fullId @param {string[]} paths @param {string} label @param {string} [requireClass] @returns {Promise<LuauReport>}
+   */
+  async function inlineCopy(fullId, paths, label, requireClass = '') {
+    const key = newKey();
+    const begin = await runTransferLuau(fullId, SCRIPTS.inlineCopyBegin, { KEY: luauString(key), PATHS: luauStringList(paths), CHUNK: String(TRANSFER_INLINE_COPY_CHUNK_CHARS), REQUIRE_CLASS: luauString(requireClass) });
+    if (begin.error !== undefined) return begin;
+    const b = begin.report;
+    const pieces = [];
+    for (let index = 1; index <= b.chunks; index++) {
+      const part = await runTransferLuau(fullId, SCRIPTS.inlineCopyChunk, { KEY: luauString(key), INDEX: String(index), LAST: index === b.chunks ? 'true' : 'false' });
+      if (part.error !== undefined) return part;
+      pieces.push(part.report.chunk);
+    }
+    const encoded = pieces.join('');
+    if (encoded.length !== b.encodedLength) return { error: `${fullId}: inline copy received ${encoded.length} base64 characters but Studio staged ${b.encodedLength}.` };
+    const bytes = Buffer.from(encoded, 'base64');
+    if (bytes.length !== b.bytes) return { error: `${fullId}: inline copy decoded ${bytes.length} bytes but Studio serialized ${b.bytes}.` };
+    const meta = store.put(bytes, { key, name: label, source: `${b.place || ''}` });
+    return { report: { status: 'uploaded', key: meta.key, bytes: meta.bytes, count: b.count, instances: b.instances, shortNames: b.shortNames, expiresAt: meta.expiresAt, chunks: b.chunks } };
+  }
+
+  /** @param {string} fullId @param {string} key @param {string} parentPath @returns {Promise<LuauReport>} */
+  async function inlinePaste(fullId, key, parentPath) {
+    const found = store.get(key);
+    if (!found) return { error: `No pending copy with key '${key}'.` };
+    const encoded = found.bytes.toString('base64');
+    const chunks = Math.max(1, Math.ceil(encoded.length / TRANSFER_INLINE_PASTE_CHUNK_CHARS));
+    for (let index = 1; index <= chunks; index++) {
+      const data = encoded.slice((index - 1) * TRANSFER_INLINE_PASTE_CHUNK_CHARS, index * TRANSFER_INLINE_PASTE_CHUNK_CHARS);
+      const part = await runTransferLuau(fullId, SCRIPTS.inlinePasteChunk, { KEY: luauString(key), INDEX: String(index), DATA: luauString(data) });
+      if (part.error !== undefined) return part;
+    }
+    const end = await runTransferLuau(fullId, SCRIPTS.inlinePasteEnd, { KEY: luauString(key), PARENT_PATH: luauString(parentPath), CHUNKS: String(chunks), EXPECTED_BYTES: String(found.bytes.length) });
+    if (end.error !== undefined) return end;
+    return { report: { ...end.report, chunks } };
+  }
+
+  /**
+   * The destination half of a paste, shared by paste_instance and
+   * insert_instance: bring parked bytes into a Studio whose check already
+   * ran, deserialize them under parentPath, and delete the copy unless keep.
+   * @param {string} destination @param {string} key @param {CheckReport} check @param {{parentPath?: string, keep?: boolean, tool: string}} o
+   * @returns {Promise<LuauReport>}
+   */
+  async function pasteParked(destination, key, check, { parentPath = TRANSFER_PASTE_DEFAULT_PARENT, keep = false, tool }) {
+    if (check.mode === 'http') return runTransferLuau(destination, SCRIPTS.download, { KEY: luauString(key), PARENT_PATH: luauString(parentPath), KEEP: keep ? 'true' : 'false' });
+    inlineOrRefuse(check, tool);
+    const down = await inlinePaste(destination, key, parentPath);
+    if (down.error === undefined) { down.report.kept = keep; down.report.deletedFromGateway = keep ? false : store.delete(key); }
+    return down;
+  }
+
+  // ------------------------------------------------------------------ the tools
+
+  /** Validates the Studio a call names (unknown or turned-off machines are refused by the router). @param {*} raw @param {string} tool */
+  const targetOf = (raw, tool) => router.target(raw, tool).fullId;
+
+  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
+  async function copyInstance(args = {}) {
+    const raw = String(args.target_studio_id ?? '').trim();
+    if (!raw) return textResult('copy_instance requires target_studio_id (the SOURCE Studio, machine-prefixed, from list_roblox_studios).', true);
+    const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((p) => String(p).trim()).filter(Boolean) : [];
+    if (!paths.length && args.check_only !== true) return textResult('copy_instance requires instance_paths, e.g. ["game.Workspace.House"] (full DataModel paths of creatable instances; services cannot be copied). Pass check_only: true to only run the HttpService/SerializationService preflight.', true);
+    const source = targetOf(raw, 'copy_instance');
+    const check = await transferCheck(source);
+    const problem = checkProblems(check);
+    if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
+    const remote = isRemote(machineOf(source));
+    if (args.check_only === true) return json({ ok: true, stage: 'preflight', mode: check.mode, check: describeCheck(check, { remote }) });
+    const label = String(args.label || paths.join(', ')).slice(0, TRANSFER_RELAY_METADATA_MAX_CHARS);
+    if (check.mode !== 'http') inlineOrRefuse(check, 'copy_instance');
+    // Copying out edits nothing, but the HttpEnabled flip leaves an undo step.
+    const up = await keepingUndoBaseline(source, () => (check.mode === 'http'
+      ? runTransferLuau(source, SCRIPTS.upload, { PATHS: luauStringList(paths), LABEL: luauString(label) })
+      : inlineCopy(source, paths, label)));
+    if (up.error !== undefined) return json({ ok: false, stage: 'copy', mode: check.mode, error: up.error }, true);
+    const r = up.report;
+    activity.event({ type: 'transfer', machine: machineOf(source), studio: source, message: `copied ${r.count} instance(s), ${r.bytes} bytes, key ${r.key} (${check.mode})` });
+    return json({ ok: true, stage: 'copied', mode: check.mode, key: r.key, count: r.count, bytes: r.bytes, expiresAt: r.expiresAt });
+  }
+
+  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
+  async function pasteInstance(args = {}) {
+    const pending = store.list();
+    if (args.discard === true) {
+      const key = String(args.key ?? '').trim();
+      if (!isKey(key)) return textResult('discard: true requires the key of the copy to delete (paste_instance with check_only: true lists the pending keys).', true);
+      const deleted = store.delete(key);
+      if (deleted) activity.event({ type: 'transfer', message: `discarded ${key}` });
+      return json({ ok: true, stage: 'discarded', key, deleted });
+    }
+    const raw = String(args.target_studio_id ?? '').trim();
+    if (!raw) return textResult('paste_instance requires target_studio_id (the DESTINATION Studio, machine-prefixed, from list_roblox_studios).', true);
+    const destination = targetOf(raw, 'paste_instance');
+    let key = String(args.key ?? '').trim();
+    if (args.check_only !== true) {
+      if (!key) {
+        if (!pending.length) return textResult('Nothing to paste: no pending copies on the gateway. Run copy_instance on the source Studio first.', true);
+        const newest = pending[pending.length - 1];
+        const machine = machineOf(destination);
+        if (!rules.get('transfer.paste.newestWhenNoKey')) {
+          throw new RuleRefusal(activity.decide({ rule: 'transfer.paste.newestWhenNoKey', action: 'refuse', machine, studio: destination, summary: `Refused paste_instance on ${destination}: no key given`, agentText: 'paste_instance needs a key: pasting the newest copy without one is turned off. paste_instance with check_only: true lists the pending keys.', detail: { pending: pending.length } }));
+        }
+        key = newest.key;
+        activity.decide({ rule: 'transfer.paste.newestWhenNoKey', action: 'other', machine, studio: destination, summary: `paste_instance on ${destination} named no key; pasting the newest copy, ${key}${newest.name ? ` (${newest.name})` : ''}`, detail: { key, name: newest.name } });
+      }
+      if (!isKey(key) || !store.get(key)) return json({ ok: false, error: `No pending copy with key '${key}' (already pasted, expired, or never copied).`, pending: pending.map(pendingRow) }, true);
+    }
+    const check = await transferCheck(destination);
+    const problem = checkProblems(check);
+    if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
+    if (args.check_only === true) return json({ ok: true, stage: 'preflight', mode: check.mode, check: describeCheck(check, { remote: isRemote(machineOf(destination)) }), pending: pending.map(pendingRow) });
+    const parentPath = String(args.destination_parent || TRANSFER_PASTE_DEFAULT_PARENT);
+    const keep = args.keep === true || !TRANSFER_PASTE_DELETE_AFTER;
+    const down = await pasteParked(destination, key, check, { parentPath, keep, tool: 'paste_instance' });
+    if (down.error !== undefined) {
+      const note = TRANSFER_PASTE_KEEP_ON_FAILURE ? fill(TRANSFER_PASTE_KEEP_ON_FAILURE_TEXT, { key }) : undefined;
+      if (!TRANSFER_PASTE_KEEP_ON_FAILURE) store.delete(key);
+      return json({ ok: false, stage: 'paste', mode: check.mode, key, error: down.error, ...(note ? { note } : {}) }, true);
+    }
+    const r = down.report;
+    activity.event({ type: 'transfer', machine: machineOf(destination), studio: destination, message: `pasted key ${key} into ${r.parent} (${check.mode})` });
+    return json({ ok: true, stage: 'pasted', mode: check.mode, key, count: r.count, bytes: r.bytes, parent: r.parent, instances: r.instances, deletedFromGateway: r.deletedFromGateway, kept: r.kept });
+  }
+
+  /** @param {Record<string, *>} args @returns {Promise<ToolResult>} */
+  async function insertInstance(args = {}) {
+    const raw = String(args.target_studio_id ?? '').trim();
+    if (!raw) return textResult('insert_instance requires target_studio_id (the DESTINATION Studio, machine-prefixed, from list_roblox_studios).', true);
+    const destination = targetOf(raw, 'insert_instance');
+    const checkOnly = args.check_only === true;
+    const read = readInsertFile(args.file_path, { rules, activity, read: !checkOnly, studio: destination });
+    if ('error' in read) return json({ ok: false, stage: 'file', error: read.error }, true);
+    const check = await transferCheck(destination);
+    const problem = checkProblems(check);
+    if (problem) return json({ ok: false, stage: 'preflight', error: problem }, true);
+    if (checkOnly) return json({ ok: true, stage: 'preflight', mode: check.mode, file: read.file, bytes: read.size, check: describeCheck(check, { remote: isRemote(machineOf(destination)) }) });
+    const parentPath = String(args.destination_parent || TRANSFER_PASTE_DEFAULT_PARENT);
+    const bytes = /** @type {Buffer} */ (read.bytes);
+    const name = path.basename(read.file);
+    const meta = store.put(bytes, { name, source: `file:${read.file}` });
+    /** @type {LuauReport} */
+    let down;
+    try { down = await pasteParked(destination, meta.key, check, { parentPath, keep: false, tool: 'insert_instance' }); }
+    catch (e) { if (e instanceof RuleRefusal) throw e; down = { error: errorText(e) }; }
+    finally { if (TRANSFER_INSERT_ALWAYS_DELETE) store.delete(meta.key); }
+    if (down.error !== undefined) return json({ ok: false, stage: 'insert', mode: check.mode, file: read.file, error: down.error }, true);
+    const r = down.report;
+    activity.event({ type: 'transfer', machine: machineOf(destination), studio: destination, message: `inserted ${name} (${bytes.length} bytes) into ${r.parent} (${check.mode})` });
+    return json({ ok: true, stage: 'inserted', mode: check.mode, file: read.file, count: r.count, bytes: r.bytes, parent: r.parent, instances: r.instances });
+  }
+
+  const ttlText = () => fill(TRANSFER_RELAY_TTL_HOURS_TEXT, { ttlHours: TRANSFER_RELAY_TTL_HOURS });
+
+  const tools = [
+    {
+      name: 'copy_instance',
+      get description() {
+        return `Copy instances out of a source Studio (Edit mode) for paste_instance into any other Studio, on any machine. The serialized bytes travel through the gateway, never your context - don't hand-roll SerializationService/HttpService in execute_luau. Returns a key, names, count and size. Services can't be copied. ${ttlText()}`;
+      },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          target_studio_id: { type: 'string', description: 'The source Studio, machine-prefixed.' },
+          instance_paths: { type: 'array', items: { type: 'string' }, description: 'DataModel paths, e.g. ["game.Workspace.House"]. No services.' },
+          label: { type: 'string', description: 'Note stored with the copy.' },
+          check_only: { type: 'boolean', description: 'Only check HttpService, SerializationService and the relay here; copy nothing.' },
+        },
+        required: ['target_studio_id'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      handler: (/** @type {Record<string, *>} */ args) => copyInstance(args),
+    },
+    {
+      name: 'paste_instance',
+      get description() {
+        const parent = TRANSFER_PASTE_DEFAULT_PARENT;
+        return `Paste a copy_instance copy into a destination Studio under destination_parent (default ${parent}), then delete it from the gateway unless keep: true. Only names, count and size come back.`;
+      },
+      get inputSchema() {
+        const newest = rules.get('transfer.paste.newestWhenNoKey');
+        return {
+          type: 'object',
+          properties: {
+            target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
+            key: { type: 'string', description: newest ? 'From copy_instance. Default: the latest pending copy.' : 'From copy_instance. Required.' },
+            destination_parent: { type: 'string', description: `DataModel path to paste under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
+            keep: { type: 'boolean', description: 'Keep the copy after pasting, e.g. to paste it into several Studios.' },
+            check_only: { type: 'boolean', description: 'Only check this Studio and list pending copies; paste nothing.' },
+            discard: { type: 'boolean', description: 'With key: delete that copy without pasting.' },
+          },
+          required: [],
+          additionalProperties: false,
+        };
+      },
+      readOnly: false,
+      handler: (/** @type {Record<string, *>} */ args) => pasteInstance(args),
+    },
+    {
+      name: 'insert_instance',
+      description: "Load a model file from the hub's disk (.rbxm binary or .rbxmx XML) into any machine's Studio under destination_parent - for generated or exported files, e.g. KeyframeSequences from Blender. The hub reads the file and the bytes travel like paste_instance's, never through your context; prefer this over hand-rolled SerializationService in execute_luau. Only names, count and size come back.",
+      get inputSchema() {
+        const folders = insertFolders(rules);
+        return {
+          type: 'object',
+          properties: {
+            target_studio_id: { type: 'string', description: 'The destination Studio, machine-prefixed.' },
+            file_path: { type: 'string', description: `Absolute path on the hub, under an allowed folder (${folders.join(', ') || 'none allowed'}), e.g. ${TRANSFER_INSERT_EXAMPLE_PATH}.` },
+            destination_parent: { type: 'string', description: `DataModel path to insert under. Default: ${TRANSFER_PASTE_DEFAULT_PARENT}.` },
+            check_only: { type: 'boolean', description: 'Only check the file and this Studio; insert nothing.' },
+          },
+          required: ['target_studio_id', 'file_path'],
+          additionalProperties: false,
+        };
+      },
+      readOnly: false,
+      handler: (/** @type {Record<string, *>} */ args) => insertInstance(args),
+    },
+  ];
+
+  // ------------------------------------------------------------------ the network
+
+  /**
+   * Learns this PC's tailnet address (MagicDNS name, else its 100.x IP) and,
+   * when devices.tailscale.publish allows, publishes the relay port to the
+   * tailnet with tailscale serve. Never while v3 is built beside the live
+   * gateway (TRANSFER_RELAY_V3_DEV_PORT), since that changes this PC's Tailscale settings.
+   */
+  async function initNetwork() {
+    if (!rules.get('transfer.publicUrl')) {
+      let host = null;
+      const status = await tailscale(['status', '--json']);
+      if (!status.error) {
+        try { host = String(JSON.parse(status.stdout)?.Self?.DNSName ?? '').replace(/\.$/, '') || null; } catch { /* not JSON */ }
+      }
+      if (!host) {
+        const ip = await tailscale(['ip', '-4']);
+        host = ip.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
+      }
+      if (host) discoveredPublicUrl = `http://${host}:${advertisedPort}`;
+      else activity.event({ type: 'transfer', message: "no Tailscale address found; remote machines need the relay's network address or their own relay address in Settings" });
+    }
+    if (!rules.get('devices.tailscale.publish')) { tailscaleState = 'disabled'; return; }
+    if (TRANSFER_RELAY_V3_DEV_PORT !== null && deps.relayPort === undefined) {
+      tailscaleState = 'skipped: built beside the live gateway';
+      activity.decide({ constant: 'transfer.TRANSFER_RELAY_V3_DEV_PORT', action: 'skip', summary: 'Did not publish the relay on the tailnet: v3 runs beside the live gateway', detail: { port: advertisedPort } });
+      return;
+    }
+    const result = await tailscale(['serve', '--bg', `--http=${advertisedPort}`, `http://127.0.0.1:${advertisedPort}`]);
+    tailscaleState = result.error ? `failed: ${(result.stderr || errorText(result.error)).trim()}` : 'published';
+    activity.event({ type: 'transfer', message: result.error ? `tailscale serve failed: ${result.stderr || errorText(result.error)}` : `tailscale serve published relay port ${advertisedPort} (tailnet only)` });
+  }
+
+  /**
+   * The relay token kept in the secret store, made the first time. A store
+   * that can't be used leaves the random per-process token.
+   * @param {import('../../secrets/index.js').SecretStore} secrets
+   */
+  async function tokenFromSecrets(secrets) {
+    try {
+      const kept = await secrets.get(TRANSFER_RELAY_TOKEN_SECRET_NAME);
+      if (kept) return kept;
+      const made = randomToken();
+      await secrets.set(TRANSFER_RELAY_TOKEN_SECRET_NAME, made);
+      return made;
+    } catch (e) {
+      activity.event({ type: 'transfer', message: `relay token not kept in the secret store (${errorText(e)}); using one for this run` });
+      return token;
+    }
+  }
+
+  /** Starts the relay listener, the expiry sweep, the forwards and the tailnet lookup. */
+  async function start() {
+    if (started) return;
+    if (!deps.getToken && deps.secrets) token = await tokenFromSecrets(deps.secrets);
+    store.start();
+    const listen = deps.relayPort ?? deps.relayListenPort ?? NETWORK_RELAY_INTERNAL_PORT ?? advertisedPort;
+    relay = await startRelay({ store, activity, getToken, port: listen });
+    if (deps.relayPort !== undefined) advertisedPort = relay.port;
+    started = true;
+    activity.event({ type: 'transfer', message: `relay listening on ${relay.url}${relay.port !== advertisedPort ? ` behind ${localUrl()}` : ''}` });
+    syncForwards();
+    await initNetwork().catch((e) => activity.event({ type: 'transfer', message: `network init failed: ${errorText(e)}` }));
+  }
+
+  /**
+   * Stops everything. The tailnet publication stays across restarts and is
+   * removed only when the app quits (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY).
+   * @param {{quitting?: boolean}} [o]
+   */
+  async function stop({ quitting = false } = {}) {
+    started = false;
+    store.stop();
+    for (const { forward } of forwards.values()) forward.stop();
+    forwards.clear();
+    if (tailscaleState === 'published' && (quitting || !DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY)) {
+      await tailscale(['serve', `--http=${advertisedPort}`, 'off'], { timeoutMs: TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS }).catch(() => {});
+      tailscaleState = 'pending';
+    }
+    await relay?.close();
+    relay = null;
+  }
+
+  /** For the dashboard (/api/status) and gateway_status. */
+  function summary() {
+    return {
+      localUrl: localUrl(),
+      listening: relay?.url ?? null,
+      publicUrl: publicUrl(),
+      tailscale: tailscaleState,
+      ttlHours: TRANSFER_RELAY_TTL_HOURS,
+      pending: store.list().map(({ key, bytes, name, source, createdAt, expiresAt }) => ({ key, bytes, name, source, createdAt, expiresAt })),
+      machines: router.enabled().map((b) => ({
+        name: b.id, remote: b.remote, transferUrl: relayUrlsFor(b.id)[0] ?? null, relayUrls: relayUrlsFor(b.id),
+        ...(forwards.has(b.id) ? { forward: forwards.get(b.id)?.forward.summary() } : {}),
+        relay: relaySummary(b.id),
+      })),
+    };
+  }
+
+  /** gateway_status's transfer part, as v2 gave it to agents. */
+  function statusForAgents() {
+    const s = summary();
+    return { tailscale: s.tailscale, ttlHours: s.ttlHours, pending: s.pending.length, machines: s.machines.map(({ relay: _r, ...m }) => m) };
+  }
+
+  return {
+    name: 'transfer',
+    tools,
+    start,
+    stop,
+    // For the integrator: the dashboard, gateway_status, the Studio list and other features.
+    store,
+    summary,
+    statusForAgents,
+    relayRouter: () => relayRouter({ store, activity, getToken }),
+    relayUrlsFor,
+    syncForwards,
+    transferCheck,
+    checkStudioRelay,
+    checkRelayFor,
+    sweepStudioRelays,
+    forgetGoneStudios,
+    studioRelaySummary,
+    relaySummary,
+    /** @returns {number} the port Studios are given */
+    get port() { return advertisedPort; },
+  };
+}

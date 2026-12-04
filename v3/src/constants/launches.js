@@ -373,3 +373,63 @@ export const STUDIO_CLOSE_MAC_KILL_GRACE_MS = 3000;
  * Was the fixed rule studio.close.testCopyAlias.
  */
 export const STUDIO_CLOSE_TEST_COPY_ALIAS = true;
+
+// ------------------------------------------------------------ launch records and checks (v3 features/launch)
+
+/**
+ * How long a finished launch record is kept (ms).
+ *
+ * Why: Records name the windows the gateway opened (for close_studio and the cooldown) and hold the per-machine launch gap across restarts; a day covers every live window without the file growing forever.
+ * v2: lib/place-launcher.js:49, 105-106 (RECORD_TTL_MS = 24 h; unfinished records are never dropped)
+ * Applies to: open_place, close_studio
+ */
+export const STUDIO_LAUNCH_RECORD_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Most launch records kept in launches.json.
+ *
+ * Why: Caps the file even on a day of many launches; the newest are the ones that matter.
+ * v2: lib/place-launcher.js:50, 106 (RECORD_LIMIT)
+ * Applies to: open_place, close_studio
+ */
+export const STUDIO_LAUNCH_RECORD_LIMIT = 300;
+
+/**
+ * Time limit for asking Roblox which universe a place is in (ms).
+ *
+ * Why: A slow or unreachable Roblox API must not hold an open_place call; the agent can pass universe_id instead.
+ * v2: lib/place-launcher.js:65 (AbortSignal.timeout(10_000))
+ * Applies to: open_place
+ */
+export const STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS = 10_000;
+
+/**
+ * open_place checks its arguments before anything reaches a machine.
+ *
+ * Why: A machine name, exactly one of place_id (a positive whole number) or file (an existing absolute place file), so nothing an agent typed is guessed at or reaches a shell.
+ * v2: lib/place-launcher.js:124-143, 365-367 (parseSpec; "There is no file at")
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_place, open_test_copy
+ * Agents are told: STUDIO_LAUNCH_VALIDATE_ARGS_TEXT.
+ */
+export const STUDIO_LAUNCH_VALIDATE_ARGS = true;
+
+/**
+ * What agents are told when STUDIO_LAUNCH_VALIDATE_ARGS acts; {problem} is the specific complaint.
+ */
+export const STUDIO_LAUNCH_VALIDATE_ARGS_TEXT = '{problem}';
+
+/**
+ * A launch that died before its window connected answers "failed" and counts for the cooldown.
+ *
+ * Why: The window crashed, hit a prompt, never appeared as a process, or Studio could not be started; only the user can find out why, so agents are told not to retry.
+ * v2: lib/place-launcher.js:205, 278, 353, 395, 405
+ * Applies to: open_place, open_test_copy
+ * Agents are told: STUDIO_LAUNCH_FAILED_TEXT.
+ */
+export const STUDIO_LAUNCH_FAILED_IS_FINAL = true;
+
+/**
+ * What agents are told when STUDIO_LAUNCH_FAILED_IS_FINAL acts; {problem} says what happened.
+ */
+export const STUDIO_LAUNCH_FAILED_TEXT = '{problem} Tell the user; do not retry open_place for this place.';

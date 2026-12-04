@@ -280,3 +280,45 @@ export const SCREENING_CODEX_NO_TOOLS_ARGS = Object.freeze([
  * Was the fixed rule screening.codex.strippedEnv.
  */
 export const SCREENING_CODEX_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CODEX_CLI_PATH']);
+
+// ------------------------------------------------- added by the uploads feature (v3 build)
+
+/**
+ * Failures that are local and would fail the same on any model, as a regular expression.
+ *
+ * Why: Everything except these falls back to the reserve model (SCREENING_FALLBACK_ON), because the ways a service can say "no" cannot be listed.
+ * v2: lib/assets/review.js:51 (LOCAL_FAILURE)
+ */
+export const SCREENING_LOCAL_FAILURE_PATTERN = "not found on PATH|timed out after|No screening instructions|No Community Standards|Could not run '[^']*':";
+
+/**
+ * Brightness from which artwork counts as light (0-255).
+ *
+ * Why: Light artwork gets the darker backdrop and dark artwork the lighter one; the midpoint splits them.
+ * v2: lib/assets/review.js:302
+ */
+export const SCREENING_BACKDROP_LIGHT_FROM = 128;
+
+/**
+ * Deflate level of the backdrop copies shown to the model.
+ *
+ * Why: The copies are thrown away after the call, so speed matters more than size.
+ * v2: lib/assets/review.js:316 (encode(..., { level: 1 }))
+ */
+export const SCREENING_COPY_DEFLATE_LEVEL = 1;
+
+/**
+ * Characters of the screening program's error output kept in a failure message.
+ *
+ * Why: The end of the program's output says why it failed; the rest is noise.
+ * v2: lib/assets/review.js:381
+ */
+export const SCREENING_STDERR_TAIL_CHARS = 300;
+
+/**
+ * Kinds of request whose files are all images by construction.
+ *
+ * Why: For these, seeing every image means seeing every file, which is what an automatic approval needs (UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE).
+ * v2: lib/assets/review.js:228
+ */
+export const SCREENING_IMAGE_KINDS = Object.freeze(['Images', 'Gamepasses', 'Gamepass edits', 'Products', 'Product edits', 'Badges']);

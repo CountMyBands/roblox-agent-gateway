@@ -1,0 +1,637 @@
+// @ts-check
+// open_place: agents open a Studio place themselves, on any machine, without
+// ever opening the same place twice.
+//
+// The failure this prevents: a place whose Studio MCP connection is off is
+// invisible in list_roblox_studios, so an agent that only looks there opens
+// it again, still can't see it, and opens it again. Here a launch happens
+// only when the place is neither listed nor running as a Studio process on
+// that machine (studio.launch.neverOpenTwice), and every launch is recorded
+// (pid included, persisted to launches.json) so a window the gateway opened
+// is recognised even when its command line does not name the place. A window
+// open without MCP gets one terminal answer, open_without_mcp.
+//
+// On top of that: one decision per machine at a time
+// (STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE), launches on one machine spaced by
+// studio.launch.gapMs (two Studios starting together sign the account out), a
+// cooldown after a launch that never connected
+// (studio.launch.relaunchCooldownMs), and no launch into a signed-out machine
+// (signIn.refuseLaunches).
+// v2: lib/place-launcher.js (createPlaceLauncher).
+import fs from 'node:fs';
+import path from 'node:path';
+import { RuleRefusal } from '../../rules/decision.js';
+import { fill } from '../../core/text.js';
+import { baseName, isTestCopyFile, isWindowsPath, normalizeFile, sameFile } from '../../machines/placeHost.js';
+import { signedOutMessage } from '../signIn/scan.js';
+import {
+  STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT, STUDIO_LAUNCH_FAILED_TEXT,
+  STUDIO_LAUNCH_IDENTIFY_POLL_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_IN_BACKGROUND, STUDIO_LAUNCH_MAX_WAIT_MS,
+  STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
+  STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
+  STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
+} from '../../constants/launches.js';
+import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
+import {
+  SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, SIGN_IN_LAUNCH_SLACK_MS,
+} from '../../constants/signIn.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../rules/decision.js').DecisionInit} DecisionInit
+ * @typedef {import('../../machines/placeHost.js').PlaceHost} PlaceHost
+ * @typedef {import('../../machines/placeHost.js').PlaceProcess} PlaceProcess
+ * @typedef {import('../../machines/placeHost.js').Reach} Reach
+ * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
+ * @typedef {import('./studios.js').StudioAccess} StudioAccess
+ * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
+ *
+ * @typedef {{machine: string, placeId?: number, universeId?: number|null, file?: string, testCopy?: boolean}} Spec
+ *
+ * @typedef {object} LaunchRecord  one entry of launches.json
+ * @property {string} key                 '<machine>|place:<id>' or '<machine>|file:<path>'
+ * @property {string} machine
+ * @property {{place_id?: number, universe_id?: number, file?: string}} place
+ * @property {boolean} launched           the gateway started the window (false: found it open and watched it)
+ * @property {number|null} pid
+ * @property {number} launchedAt
+ * @property {number} [startedAt]
+ * @property {string} outcome             launching | starting | connected | open_without_mcp | failed | closed
+ * @property {number|null} outcomeAt
+ * @property {string|null} message
+ * @property {string} [targetStudioId]
+ * @property {string} [name]
+ * @property {boolean} [testCopy]
+ * @property {boolean} [signedOut]
+ * @property {boolean} [closedByGateway]
+ * @property {string} [undoBaseline]
+ *
+ * @typedef {{ok: boolean, status: string, machine?: string, place?: *, message?: string, [k: string]: *}} Answer
+ * @typedef {{result: Answer}|{watch: {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}}} Outcome
+ */
+
+// "closed": close_studio ended the window; the place may be opened again at once.
+const TERMINAL = new Set(['connected', 'open_without_mcp', 'failed', 'closed']);
+const SECOND = 1000;
+const seconds = (/** @type {number} */ ms) => Math.max(0, Math.round(ms / SECOND));
+const positiveInt = (/** @type {*} */ v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
+const given = (/** @type {*} */ v) => v !== undefined && v !== null && v !== '';
+
+/**
+ * Asks Roblox which universe a place is in. null: Roblox has no such place.
+ * @param {typeof fetch} fetchImpl @returns {(placeId: number) => Promise<number|null>}
+ */
+export const universeLookup = (fetchImpl) => async (placeId) => {
+  const response = await fetchImpl(fill(STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, { placeId }), { signal: AbortSignal.timeout(STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS) });
+  if (response.status === 404 || response.status === 400) return null; // not-a-rule: HTTP statuses for "no such place"
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return positiveInt((await response.json())?.universeId);
+};
+
+/** The real sleep: resolves after ms, or at once when the signal aborts. @param {number} ms @param {AbortSignal} [signal] */
+export const realSleep = (ms, signal) => new Promise((resolve) => {
+  if (signal?.aborted) return resolve(undefined);
+  const timer = setTimeout(done, ms);
+  function done() { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(undefined); }
+  signal?.addEventListener('abort', done, { once: true });
+});
+
+/**
+ * @param {object} o
+ * @param {Registry} o.rules
+ * @param {Activity} o.activity
+ * @param {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} o.hostFor
+ * @param {StudioAccess} o.studios
+ * @param {SignInWatch|null} [o.signIn]   null: no sign-in watch (signIn.enabled off)
+ * @param {string} o.dataDir
+ * @param {() => number} [o.now]
+ * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [o.sleep]
+ * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
+ * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
+ */
+export function createLauncher({ rules, activity, hostFor, studios, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {} }) {
+  const file = path.join(dataDir, 'launches.json');
+  /** @type {LaunchRecord[]} */
+  let records = [];
+  try { records = JSON.parse(fs.readFileSync(file, 'utf8')).records || []; } catch { records = []; }
+  /** @type {Map<string, Promise<Outcome>>} */
+  const deciding = new Map();
+  /** @type {Map<string, {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}>} */
+  const watches = new Map();
+  /** @type {Map<string, Promise<void>>} */
+  const machineLocks = new Map();
+  /** @type {Map<number, number>} */
+  const universes = new Map();
+  const draining = new AbortController();
+  const stopping = new AbortController();
+  const stopped = () => stopping.signal.aborted;
+
+  // A window close_studio ended. Its machine's MCP proxy can list it for a
+  // few seconds more, and that listing must never pass for the place being open.
+  const isClosed = (/** @type {string} */ id) => records.some((r) => r.outcome === 'closed' && r.targetStudioId === id);
+
+  function save() {
+    const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
+    records = records.filter((r) => r.launchedAt > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ records }, null, 2)}\n`, 'utf8');
+      fs.renameSync(`${file}.tmp`, file);
+    } catch (e) {
+      activity.event({ type: 'open-place', message: `could not save launches.json: ${e instanceof Error ? e.message : e}` });
+    }
+  }
+
+  // ------------------------------------------------------------ inputs
+
+  /** @param {Record<string, *>} args @returns {Spec|{error: string}} */
+  function parseSpec(args) {
+    const machine = String(args.machine ?? '').trim();
+    if (!machine) return { error: "open_place needs machine: the machine name from list_roblox_studios (e.g. 'win')." };
+    const hasPlace = given(args.place_id);
+    const hasFile = typeof args.file === 'string' && args.file.trim() !== '';
+    if (hasPlace === hasFile) return { error: 'open_place needs exactly one of place_id (a published place) or file (an absolute .rbxl/.rbxlx path on that machine).' };
+    if (hasPlace) {
+      const placeId = positiveInt(args.place_id);
+      if (!placeId) return { error: `place_id must be a positive integer, got '${args.place_id}'.` };
+      const universeId = given(args.universe_id) ? positiveInt(args.universe_id) : null;
+      if (given(args.universe_id) && !universeId) return { error: `universe_id must be a positive integer, got '${args.universe_id}'.` };
+      return { machine, placeId, universeId };
+    }
+    const filePath = args.file.trim();
+    if (/[\0\r\n"]/.test(filePath)) return { error: `file contains characters a path cannot. ${STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT}` };
+    if (!isWindowsPath(filePath) && !filePath.startsWith('/')) return { error: `file must be an absolute path on that machine, got '${filePath}'. ${STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT}` };
+    if (!STUDIO_LAUNCH_PLACE_FILE_RULES.some((ext) => filePath.toLowerCase().endsWith(ext))) return { error: `file must be a place file ending in ${STUDIO_LAUNCH_PLACE_FILE_RULES.join(' or ')}.` };
+    return { machine, file: filePath };
+  }
+
+  const keyOf = (/** @type {Spec} */ s) => (s.file ? `${s.machine}|file:${normalizeFile(s.file)}` : `${s.machine}|place:${s.placeId}`);
+  const placeOf = (/** @type {Spec} */ s) => (s.file ? { file: s.file } : { place_id: s.placeId, ...(s.universeId ? { universe_id: s.universeId } : {}) });
+  const describePlace = (/** @type {Spec} */ s) => (s.file ? `'${baseName(s.file)}'` : `place ${s.placeId}`);
+
+  /** Is this Studio process showing this place? @param {PlaceProcess} proc @param {Spec} spec */
+  function processMatches(proc, spec) {
+    if (spec.placeId) return proc.placeId === spec.placeId;
+    const wanted = normalizeFile(/** @type {string} */ (spec.file));
+    if (proc.file && normalizeFile(proc.file) === wanted) return true;
+    // Windows titles a file window "<full path> - ... - Roblox Studio".
+    return Boolean(proc.title) && normalizeFile(String(proc.title)).startsWith(`${wanted} - `);
+  }
+
+  /**
+   * The listed window on a machine that has this place open, or null.
+   * A file is matched by its name, a place by the placeId in its name or the
+   * window's probed place; windows close_studio ended are left out.
+   * @param {Spec} spec
+   */
+  async function findOpen(spec) {
+    const entries = (await studios.listOn(spec.machine)).filter((e) => !isClosed(e.target_studio_id));
+    if (spec.file) {
+      const wanted = baseName(spec.file).toLowerCase();
+      return entries.find((e) => e.name.toLowerCase() === wanted) ?? null;
+    }
+    for (const e of entries) if ((await studios.placeIdOf(e.target_studio_id, e.name)) === spec.placeId) return e;
+    return null;
+  }
+
+  // ------------------------------------------------------------ records
+
+  const latest = (/** @type {string} */ key) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].key === key) return records[i]; return null; };
+  // When the gateway last launched a Studio on this machine (0: never), from
+  // the records, so the gap holds across a restart too.
+  const lastLaunchOn = (/** @type {string} */ machine) => { for (let i = records.length - 1; i >= 0; i--) if (records[i].machine === machine && records[i].launched) return records[i].launchedAt || 0; return 0; };
+
+  /** @param {Partial<LaunchRecord> & {key: string, machine: string, launched: boolean, launchedAt: number}} fields */
+  function addRecord(fields) {
+    const record = /** @type {LaunchRecord} */ ({ pid: null, place: {}, ...fields, outcome: fields.outcome || 'starting', outcomeAt: null, message: null });
+    records.push(record);
+    save();
+    return record;
+  }
+
+  /**
+   * Settles a launch. A launch that ends without connecting is an automatic
+   * outcome, so it is a Decision naming what decided it.
+   * @param {LaunchRecord} record @param {string} outcome @param {string|null} message @param {Partial<LaunchRecord>} [extra]
+   */
+  function settle(record, outcome, message, extra = {}) {
+    Object.assign(record, { outcome, outcomeAt: now(), message, ...extra });
+    save();
+    const where = { machine: record.machine, ...(record.targetStudioId ? { studio: record.targetStudioId } : {}) };
+    if (outcome === 'failed' || outcome === 'open_without_mcp') {
+      activity.decide({
+        ...where,
+        ...(record.signedOut ? { constant: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS' } : outcome === 'open_without_mcp' ? { constant: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS' } : { constant: 'launches.STUDIO_LAUNCH_FAILED_IS_FINAL' }),
+        action: 'skip', summary: `${record.key}: ${outcome}${message ? ` - ${message}` : ''}`,
+        agentText: message ?? outcome, detail: { key: record.key, outcome, pid: record.pid },
+      });
+    } else {
+      activity.event({ type: 'open-place', ...where, message: `${record.key}: ${outcome}${message ? ` - ${message}` : ''}` });
+    }
+    if (outcome === 'connected' && record.launched && !record.testCopy && record.targetStudioId && record.undoBaseline === undefined) {
+      try { onConnected(record.targetStudioId); } catch { /* the baseline is best effort */ }
+    }
+    return record;
+  }
+
+  // ------------------------------------------------------------ answers
+
+  /** @param {string} status @param {Spec} spec @param {Record<string, *>} [fields] @returns {Answer} */
+  function answer(status, spec, fields = {}) {
+    const isError = status === 'refused' || status === 'failed' || status === 'open_without_mcp';
+    return { ok: !isError, status, machine: spec.machine, place: placeOf(spec), ...fields };
+  }
+
+  /** A refusal: recorded as a Decision, answered in v2's shape with the Decision's text. @param {Spec} spec @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  function refuse(spec, init, extra = {}) {
+    const d = activity.decide({ action: 'refuse', machine: spec.machine, ...init });
+    return answer('refused', spec, { message: d.forAgent(), ...extra });
+  }
+
+  const connected = (/** @type {Spec} */ spec, /** @type {{target_studio_id?: string, name?: string}} */ listed) => answer('connected', spec, {
+    target_studio_id: listed.target_studio_id,
+    name: listed.name,
+    message: `${describePlace(spec)} is open on '${spec.machine}' and connected. Use target_studio_id for every Studio tool call.`,
+  });
+
+  const withoutMcp = (/** @type {Spec} */ spec, /** @type {number|null|undefined} */ pid) => answer('open_without_mcp', spec, {
+    pid: pid ?? null,
+    message: fill(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT, { place: describePlace(spec), machine: spec.machine }),
+  });
+
+  /** @param {Spec} spec @param {LaunchRecord} record @returns {Answer} */
+  function fromRecord(spec, record) {
+    if (record.outcome === 'connected') return connected(spec, { target_studio_id: record.targetStudioId, name: record.name });
+    if (record.outcome === 'open_without_mcp') return withoutMcp(spec, record.pid);
+    if (record.outcome === 'failed' && record.signedOut) return answer('failed', spec, { pid: record.pid, signed_out: true, message: record.message });
+    if (record.outcome === 'failed' && record.closedByGateway) return answer('failed', spec, { pid: record.pid, closed: true, message: `${describePlace(spec)} on '${spec.machine}' never connected to Studio MCP (${record.message}) You may open one new copy; if that fails the same way, stop and tell the user.` });
+    if (record.outcome === 'failed') return answer('failed', spec, { pid: record.pid, message: fill(STUDIO_LAUNCH_FAILED_TEXT, { problem: record.message ?? '' }) });
+    return answer('starting', spec, {
+      pid: record.pid,
+      elapsed_seconds: seconds(now() - (record.startedAt || record.launchedAt)),
+      message: fill(/** @type {string} */ (rules.def('studio.launch.neverOpenTwice').agentText), { place: describePlace(spec), machine: spec.machine }),
+    });
+  }
+
+  // ------------------------------------------------------------ abandoning
+
+  // A test copy the gateway launched that will never connect: end its Studio
+  // (only while that pid still has this copy open: pids get reused) and
+  // delete the file. Never any other window.
+  /** @param {LaunchRecord} record @param {PlaceHost} host */
+  async function closeAbandoned(record, host) {
+    const copy = record.place?.file;
+    if (!TEST_COPIES_CLOSE_ABANDONED || !record.launched || !record.testCopy || !record.pid || !copy || !isTestCopyFile(copy)) return false;
+    try {
+      const procs = await host.listStudioProcesses();
+      const proc = procs.find((p) => p.pid === record.pid && sameFile(p.file, copy));
+      if (!proc) return false;
+      await host.stopStudio(proc.pid, { file: copy });
+      Object.assign(record, { closedByGateway: true });
+      save();
+      activity.decide({ constant: 'testCopies.TEST_COPIES_CLOSE_ABANDONED', action: 'close', machine: record.machine, summary: `${record.key}: closed the test copy's Studio (pid ${proc.pid}): it never connected`, detail: { pid: proc.pid, file: copy } });
+      return true;
+    } catch (e) {
+      activity.event({ type: 'open-place', machine: record.machine, message: `${record.key}: could not close the test copy's Studio (pid ${record.pid}): ${e instanceof Error ? e.message : e}` });
+      return false;
+    }
+  }
+
+  /** The machine's sign-in state when it is signed out (since a time), else null. @param {string} machine @param {{since?: number, maxAgeMs?: number}} [o] */
+  async function signedOutNow(machine, { since = 0, maxAgeMs } = {}) {
+    if (!signIn) return null;
+    const state = await signIn.check(machine, maxAgeMs === undefined ? {} : { maxAgeMs }).catch(() => null);
+    return state?.state === 'signed_out' && (!since || !state.at || state.at >= since) ? state : null;
+  }
+
+  /** @param {Spec} spec @param {string} label @param {LaunchRecord} record */
+  const signedOutText = (spec, label, record) => `${signedOutMessage(spec.machine)}. ${fill(SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, { label, place: describePlace(spec) })}${record.closedByGateway ? ` The gateway closed that window (pid ${record.pid}).` : ''} Do not open another window there until then: open_test_copy and open_place refuse on '${spec.machine}' while it is signed out.`;
+
+  /** A launch that has not connected: signed out, or the generic outcome. @param {LaunchRecord} record @param {Spec} spec @param {PlaceHost} host @param {string} label @param {string} outcome @param {string} message */
+  async function giveUp(record, spec, host, label, outcome, message) {
+    const signedOut = record.launched ? await signedOutNow(spec.machine, { since: (record.launchedAt || 0) - SIGN_IN_LAUNCH_SLACK_MS, maxAgeMs: 0 }) : null;
+    if (signedOut) {
+      record.signedOut = true;
+      await closeAbandoned(record, host);
+      return settle(record, 'failed', signedOutText(spec, label, record), { signedOut: true });
+    }
+    if (outcome === 'open_without_mcp' && await closeAbandoned(record, host)) {
+      return settle(record, 'failed', `${message}; the gateway closed it (pid ${record.pid}) instead of leaving it open.`);
+    }
+    return settle(record, outcome, message);
+  }
+
+  // ------------------------------------------------------------ watching
+
+  // Follow a starting window until MCP lists it, its process ends, or it has
+  // been up long enough that MCP being off is the only explanation.
+  /** @param {string} key @param {Spec} spec @param {PlaceHost} host @param {string} label @param {LaunchRecord} record */
+  function watch(key, spec, host, label, record) {
+    const existing = watches.get(key);
+    if (existing) return existing;
+    const startedAt = record.startedAt || record.launchedAt;
+    const promise = (async () => {
+      let signInCheckAt = startedAt + SIGN_IN_AFTER_LAUNCH_CHECK_MS;
+      while (!stopped()) {
+        const listed = await findOpen(spec).catch(() => null);
+        if (listed) return settle(record, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
+        const procs = await host.listStudioProcesses().catch(() => null);
+        if (procs && record.pid && !procs.some((p) => p.pid === record.pid)) {
+          const late = await findOpen(spec).catch(() => null);
+          if (late) return settle(record, 'connected', null, { targetStudioId: late.target_studio_id, name: late.name });
+          return giveUp(record, spec, host, label, 'failed', `The Studio window for ${describePlace(spec)} on '${spec.machine}' (pid ${record.pid}) closed before its MCP connection came up - it may have crashed, hit a permission prompt, or been closed by the user.`);
+        }
+        if (now() - startedAt >= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
+          return giveUp(record, spec, host, label, 'open_without_mcp', `not listed in MCP ${seconds(now() - startedAt)}s after it started`);
+        }
+        // Stuck on the login dialog: no reason to wait out the connect timeout.
+        if (record.launched && signIn && now() >= signInCheckAt) {
+          signInCheckAt = now() + SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS;
+          if (await signedOutNow(spec.machine, { since: (record.launchedAt || 0) - SIGN_IN_LAUNCH_SLACK_MS })) {
+            record.signedOut = true;
+            await closeAbandoned(record, host);
+            return settle(record, 'failed', signedOutText(spec, label, record), { signedOut: true });
+          }
+        }
+        await sleep(STUDIO_LAUNCH_POLL_MS, stopping.signal);
+      }
+      return record;
+    })();
+    const entry = { record, promise, label };
+    watches.set(key, entry);
+    void promise.finally(() => { if (watches.get(key) === entry) watches.delete(key); });
+    return entry;
+  }
+
+  /** @template T @param {string} machine @param {() => Promise<T>} task @returns {Promise<T>} */
+  async function withMachineLock(machine, task) {
+    if (!STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE) return task();
+    const previous = machineLocks.get(machine) || Promise.resolve();
+    /** @type {() => void} */
+    let release = () => {};
+    const mine = new Promise((resolve) => { release = () => resolve(undefined); });
+    const tail = previous.then(() => mine);
+    machineLocks.set(machine, /** @type {Promise<void>} */ (tail));
+    await previous;
+    try { return await task(); } finally { release(); if (machineLocks.get(machine) === tail) machineLocks.delete(machine); }
+  }
+
+  // ------------------------------------------------------------ deciding
+
+  /** @param {string} key @param {Spec} spec @param {PlaceHost} host @param {string} label @returns {Promise<Outcome>} */
+  async function decide(key, spec, host, label) {
+    const active = watches.get(key);
+    if (active) return { watch: active };
+
+    // 1. Already open and connected.
+    const listed = await findOpen(spec);
+    let record = latest(key);
+    if (listed) {
+      if (record && !TERMINAL.has(record.outcome)) settle(record, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
+      return { result: connected(spec, listed) };
+    }
+
+    // 2. Already running, MCP or not: never launch it again.
+    const procs = await host.listStudioProcesses();
+    if (rules.get('studio.launch.neverOpenTwice')) {
+      // A recorded pid only counts while that process is as old as the launch;
+      // a younger one is the OS reusing the number for another window.
+      const rec = record;
+      const recorded = (/** @type {PlaceProcess} */ p) => Boolean(rec?.pid) && p.pid === rec?.pid && (p.age === null || p.age * SECOND >= now() - rec.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS);
+      const running = procs.find(recorded) || procs.find((p) => processMatches(p, spec));
+      if (running) {
+        const ours = Boolean(record && record.pid === running.pid);
+        const startedAt = ours && record ? (record.startedAt || record.launchedAt) : running.age !== null ? now() - running.age * SECOND : 0;
+        if (!ours || !record) {
+          record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: false, pid: running.pid, launchedAt: now(), startedAt });
+          activity.decide({ rule: 'studio.launch.neverOpenTwice', action: 'skip', machine: spec.machine, summary: `${key}: not launched - Studio process ${running.pid} already shows it; watching that window instead`, detail: { place: describePlace(spec), machine: spec.machine, pid: running.pid } });
+        }
+        if (now() - startedAt < STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
+          // Watched again (e.g. connected, then MCP was turned off): the old
+          // outcome no longer holds and must not be handed back as the answer.
+          if (TERMINAL.has(record.outcome)) { Object.assign(record, { outcome: 'starting', outcomeAt: null, message: null }); save(); }
+          return { watch: watch(key, spec, host, label, record) };
+        }
+        if (record.outcome !== 'open_without_mcp') {
+          await giveUp(record, spec, host, label, 'open_without_mcp', `process ${running.pid} running ${seconds(now() - startedAt)}s but not listed in MCP`);
+          if (record.outcome !== 'open_without_mcp') return { result: fromRecord(spec, record) };
+        }
+        return { result: withoutMcp(spec, running.pid) };
+      }
+    }
+
+    // A launch left half-finished (the gateway restarted mid-wait) whose
+    // window is gone never connected.
+    if (record && !TERMINAL.has(record.outcome)) settle(record, 'failed', `The Studio window launched for ${describePlace(spec)} on '${spec.machine}'${record.pid ? ` (pid ${record.pid})` : ''} closed before its MCP connection came up.`);
+
+    // 3. Guards. A signed-out Studio would open on its login dialog.
+    if (signIn && rules.get('signIn.refuseLaunches', { machine: spec.machine })) {
+      const signedOut = await signIn.problemNow(spec.machine).catch(() => null);
+      if (signedOut) return { result: refuse(spec, { rule: 'signIn.refuseLaunches', summary: `Refused to open ${describePlace(spec)} on '${spec.machine}': Studio there is signed out`, detail: { signedOut, label } }, { signed_out: true }) };
+    }
+    const t = now();
+    const cooldown = /** @type {number} */ (rules.get('studio.launch.relaunchCooldownMs', { machine: spec.machine }));
+    if (record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
+      const wait = seconds(cooldown - (t - record.outcomeAt));
+      return { result: refuse(spec, { rule: 'studio.launch.relaunchCooldownMs', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome } }) };
+    }
+    if (spec.file && !(await host.fileExists(spec.file))) {
+      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };
+    }
+    if (spec.placeId && !spec.universeId) {
+      const placeId = spec.placeId;
+      if (!universes.has(placeId)) {
+        /** @type {number|null} */
+        let universeId;
+        try { universeId = await findUniverse(placeId); } catch (e) {
+          if (STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: its universe could not be looked up`, detail: { placeId, error: e instanceof Error ? e.message : String(e) } }) };
+          universeId = null;
+        }
+        if (!universeId && STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE) return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE', summary: `Refused place ${placeId}: Roblox has no such place`, agentText: `Roblox has no place ${placeId}. Check the place id.`, detail: { placeId } }) };
+        if (universeId) universes.set(placeId, universeId);
+      }
+      spec.universeId = universes.get(placeId) ?? null;
+    }
+
+    // 4. Launch, spaced from the machine's previous launch (the machine lock
+    // is held, so launches there go one at a time). Recorded before anything
+    // runs, so even a launch that dies halfway counts against the cooldown.
+    const gapMs = /** @type {number} */ (rules.get('studio.launch.gapMs', { machine: spec.machine }));
+    const gap = lastLaunchOn(spec.machine) + gapMs - now();
+    if (gap > 0) {
+      activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine: spec.machine, summary: `${key}: waiting ${seconds(gap)}s after the previous launch on '${spec.machine}' (launches that close together sign Studio out)`, detail: { remaining: seconds(gap) } });
+      await sleep(gap, stopping.signal);
+      if (stopped()) return { result: answer('failed', spec, { message: 'The gateway is shutting down; nothing was launched. Try again in a minute.' }) };
+    }
+    const before = new Set((await host.listStudioProcesses().catch(() => procs)).map((p) => p.pid));
+    record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(spec.testCopy ? { testCopy: true } : {}) });
+    activity.event({ type: 'open-place', machine: spec.machine, message: `${key}: launching` });
+    /** @type {{pid: number|null}|undefined} */
+    let launched;
+    try {
+      launched = await host.launch({ ...(spec.file ? { file: spec.file } : { placeId: spec.placeId, universeId: spec.universeId ?? null }) }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
+    } catch (e) {
+      settle(record, 'failed', `Launching Studio on '${spec.machine}' failed: ${e instanceof Error ? e.message : e}`);
+      return { result: fromRecord(spec, record) };
+    }
+    const pid = await identify(host, spec, before, launched?.pid ?? null);
+    if (!pid) {
+      const late = await findOpen(spec).catch(() => null);
+      if (late) {
+        settle(record, 'connected', null, { targetStudioId: late.target_studio_id, name: late.name });
+        return { result: connected(spec, late) };
+      }
+      settle(record, 'failed', `Studio was launched on '${spec.machine}' but no new Studio process appeared within ${seconds(STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS)}s.`);
+      return { result: fromRecord(spec, record) };
+    }
+    Object.assign(record, { pid, outcome: 'starting' });
+    save();
+    return { watch: watch(key, spec, host, label, record) };
+  }
+
+  // The new Studio process a launch created: the one naming the place if any,
+  // otherwise (STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS) the youngest new one.
+  /** @param {PlaceHost} host @param {Spec} spec @param {Set<number>} before @param {number|null} spawnedPid */
+  async function identify(host, spec, before, spawnedPid) {
+    const deadline = now() + STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS;
+    while (!stopped()) {
+      const procs = await host.listStudioProcesses().catch(() => /** @type {PlaceProcess[]} */ ([]));
+      if (spawnedPid && procs.some((p) => p.pid === spawnedPid)) return spawnedPid;
+      const fresh = procs.filter((p) => !before.has(p.pid));
+      const match = fresh.find((p) => processMatches(p, spec));
+      if (match) return match.pid;
+      if (fresh.length && STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS) return [...fresh].sort((a, b) => (a.age ?? 0) - (b.age ?? 0))[0].pid;
+      if (now() >= deadline) return null;
+      await sleep(STUDIO_LAUNCH_IDENTIFY_POLL_MS, stopping.signal);
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------ the tool
+
+  /**
+   * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
+   * @param {Record<string, *>} args @param {{testCopy?: boolean}} [o] testCopy: opened by open_test_copy
+   * @returns {Promise<Answer>}
+   */
+  async function open(args = {}, { testCopy = false } = {}) {
+    const parsed = parseSpec(args);
+    if ('error' in parsed) {
+      const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
+      return { ok: false, status: 'refused', message: d.forAgent() };
+    }
+    const spec = parsed;
+    if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
+    const reach = hostFor(spec.machine, { launch: true });
+    if ('problem' in reach) return refuse(spec, reach.problem);
+    const requested = Number(args.wait_seconds);
+    const waitMs = given(args.wait_seconds) && Number.isFinite(requested) ? Math.min(Math.max(0, requested * SECOND), STUDIO_LAUNCH_MAX_WAIT_MS) : STUDIO_LAUNCH_WAIT_MS;
+    const deadline = now() + waitMs;
+    const key = keyOf(spec);
+
+    let decision = deciding.get(key);
+    if (!decision) {
+      decision = withMachineLock(spec.machine, () => decide(key, spec, reach.host, reach.label)).finally(() => deciding.delete(key));
+      deciding.set(key, decision);
+    }
+    /** @type {Outcome} */
+    let outcome;
+    try { outcome = await decision; } catch (e) {
+      if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message });
+      return answer('failed', spec, { message: `Could not check '${spec.machine}' for ${describePlace(spec)}: ${e instanceof Error ? e.message : e}. Nothing was launched.` });
+    }
+    if ('result' in outcome) return outcome.result;
+
+    const { promise, record } = outcome.watch;
+    while (!TERMINAL.has(record.outcome) && !draining.signal.aborted && !stopped()) {
+      const left = deadline - now();
+      if (left <= 0) break;
+      const nap = new AbortController();
+      const wake = () => nap.abort();
+      for (const s of [stopping.signal, draining.signal]) s.addEventListener('abort', wake, { once: true });
+      await Promise.race([promise, sleep(left, nap.signal)]);
+      nap.abort();
+      for (const s of [stopping.signal, draining.signal]) s.removeEventListener('abort', wake);
+    }
+    return fromRecord(spec, record);
+  }
+
+  // ------------------------------------------------------------ for other features
+
+  /**
+   * The record that became this Studio, newest first. launched: the gateway
+   * started the window (false: found it open and only watched it).
+   * @param {string} targetStudioId
+   */
+  function openedAs(targetStudioId) {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (r.targetStudioId === targetStudioId) {
+        return { machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+      }
+    }
+    return null;
+  }
+
+  /** The newest launch record of a file on a machine (test copies), or null. @param {string} machine @param {string} placeFile */
+  function stateOf(machine, placeFile) {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (r.machine === machine && sameFile(r.place?.file, placeFile)) return { outcome: r.outcome, targetStudioId: r.targetStudioId ?? null, pid: r.pid ?? null, launchedAt: r.launchedAt };
+    }
+    return null;
+  }
+
+  /** The window's undo step from before anything was edited ('' for none). @param {string} targetStudioId @param {string} value */
+  function setUndoBaseline(targetStudioId, value) {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (r.targetStudioId !== targetStudioId) continue;
+      if (r.undoBaseline !== value) { r.undoBaseline = String(value); save(); }
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * close_studio ended this window: its record settles "closed", so open_place
+   * relaunches the place without a cooldown (STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN)
+   * and never hands back the dead window's target_studio_id.
+   * @param {string} targetStudioId @param {string} [message]
+   */
+  function markClosed(targetStudioId, message = 'closed by close_studio') {
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (r.targetStudioId !== targetStudioId) continue;
+      if (r.outcome !== 'closed' && STUDIO_LAUNCH_CLOSED_SKIPS_COOLDOWN) settle(r, 'closed', message);
+      return true;
+    }
+    return false;
+  }
+
+  /** A launch of this file on this machine is still being watched: the stray sweep leaves its window alone. @param {string} machine @param {string} placeFile */
+  function isStarting(machine, placeFile) {
+    return [...watches.values()].some(({ record }) => record.machine === machine && sameFile(record.place?.file, placeFile));
+  }
+
+  /** For gateway_status. */
+  function summary() {
+    return {
+      active: [...watches.values()].map(({ record }) => ({ key: record.key, pid: record.pid, elapsedSeconds: seconds(now() - (record.startedAt || record.launchedAt)) })),
+      recent: records.slice(-15).map(({ key, launched, pid, launchedAt, outcome, message, targetStudioId, signedOut, closedByGateway }) => ({ // not-a-rule: v2 shows the last 15
+        key, launched, pid, launchedAt: new Date(launchedAt).toISOString(), outcome, ...(message ? { message } : {}), ...(targetStudioId ? { targetStudioId } : {}),
+        ...(signedOut ? { signedOut: true } : {}), ...(closedByGateway ? { closedByGateway: true } : {}),
+      })),
+    };
+  }
+
+  return {
+    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, summary,
+    /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
+    drain() { draining.abort(); },
+    shutdown() { stopping.abort(); },
+  };
+}
+
+/** @typedef {ReturnType<typeof createLauncher>} Launcher */

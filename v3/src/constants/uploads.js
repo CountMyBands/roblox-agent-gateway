@@ -745,3 +745,318 @@ export const UPLOADS_TEXT_CARD_NOTE_VIDEO = 'Video cannot be updated after uploa
  * Was the fixed rule uploads.text.cardNote.animation.
  */
 export const UPLOADS_TEXT_CARD_NOTE_ANIMATION = 'Animations must have been authored in Studio; only .rbxm/.rbxmx round-trip correctly. Animation assets cannot be deleted afterwards, only archived.';
+
+// ------------------------------------------------- added by the uploads feature (v3 build)
+
+/**
+ * Environment variable that forces the lock, like UPLOADS_LOCKED_BY_LAUNCH_FLAG.
+ *
+ * Why: The same hard stop for a gateway started by a script, where adding a flag is awkward.
+ * v2: lib/assets/service.js:139 (STUDIO_GATEWAY_LOCK_UPLOADS=1)
+ * Safety rail: protects the approval gate.
+ */
+export const UPLOADS_LOCKED_BY_ENV = 'STUDIO_GATEWAY_LOCK_UPLOADS';
+
+/**
+ * Where meshes are inserted when the agent names no parent.
+ *
+ * Why: The Workspace is where a new prop is expected to appear.
+ * v2: lib/assets/service.js:123 (DEFAULT_INSERT_PARENT)
+ * Applies to: upload_meshes
+ */
+export const UPLOADS_INSERT_DEFAULT_PARENT = 'game.Workspace';
+
+/**
+ * Prefix of an item's error when the screening left it out.
+ *
+ * Why: Agents tell a screening skip from an upload failure by this exact prefix, and the tool descriptions name it.
+ * v2: lib/assets/service.js:51 (SCREENED_OUT)
+ * Applies to: every upload tool, asset_request_status
+ */
+export const UPLOADS_SCREENED_OUT_PREFIX = 'screening: ';
+
+/**
+ * Prefix of an item's error when a person declined the request.
+ *
+ * Why: Tells the agent the user declined it rather than the screening.
+ * v2: lib/assets/service.js:66 (DECLINED)
+ * Applies to: every upload tool, asset_request_status
+ */
+export const UPLOADS_DECLINED_PREFIX = 'declined: ';
+
+/**
+ * Longest card subtitle (characters).
+ *
+ * Why: The subtitle lists the entries' names; a 50-entry batch would otherwise fill the card.
+ * v2: lib/assets/service.js:442,581,682,769,874 (.slice(0, 120))
+ */
+export const UPLOADS_CARD_SUBTITLE_MAX_CHARS = 120;
+
+/**
+ * Address of a request file's preview, for the dashboard; {id} and {index} are filled in.
+ *
+ * Why: Cards show the snapshot (exactly what uploads), never the agent's file.
+ * v2: lib/assets/service.js:352 (/api/assets/requests/:id/file?i=)
+ */
+export const UPLOADS_FILE_URL_TEMPLATE = '/api/uploads/requests/{id}/file?i={index}';
+
+/**
+ * Response headers for a request file served to the dashboard.
+ *
+ * Why: The file is an agent's: on the dashboard's origin it must stay a picture or a sound, never a page that runs.
+ * v2: lib/assets/service.js:1499-1502
+ * Safety rail: protects the approval gate.
+ */
+export const UPLOADS_FILE_PREVIEW_HEADERS = Object.freeze({
+  'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+});
+
+/**
+ * Tries to remove a staged (bled) image copy.
+ *
+ * Why: On Windows a virus scanner can hold a just-written copy open for a moment; a leftover copy must never fail a request that was already created.
+ * v2: lib/assets/service.js:300-306; lib/assets/snapshots.js:38
+ */
+export const UPLOADS_STAGING_REMOVE_RETRIES = 5;
+
+/**
+ * Wait between tries to remove a staged copy (ms).
+ *
+ * Why: Long enough for a scanner to let go of the file.
+ * v2: lib/assets/service.js:302; lib/assets/snapshots.js:38
+ */
+export const UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS = 100;
+
+/**
+ * Roblox's payment source codes for paid badges.
+ *
+ * Why: The legacy badges API takes the payer as a number: 1 = the user's funds, 2 = the group's.
+ * v2: lib/assets/roblox.js:24 (PAYMENT_SOURCES)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: upload_badges
+ */
+export const UPLOADS_BADGES_PAYMENT_SOURCES = Object.freeze({ user: 1, group: 2 });
+
+/**
+ * Longest Roblox error detail kept in a message (characters).
+ *
+ * Why: Roblox sometimes answers with a whole HTML page; the start of it is enough to diagnose.
+ * v2: lib/assets/roblox.js:66
+ */
+export const UPLOADS_ROBLOX_ERROR_DETAIL_CHARS = 300;
+
+/**
+ * Longest badge-icon error detail kept in a message (characters).
+ *
+ * Why: As UPLOADS_ROBLOX_ERROR_DETAIL_CHARS, for the cookie-authenticated icon call.
+ * v2: lib/assets/roblox.js:290
+ */
+export const UPLOADS_ROBLOX_ICON_ERROR_DETAIL_CHARS = 200;
+
+/**
+ * Timeout of a cookie call to Roblox (ms): the CSRF token harvest.
+ *
+ * Why: A cookie call is quick when the cookie works; a hung one must not hold up an approved upload.
+ * v2: lib/assets/roblox.js:254
+ */
+export const UPLOADS_ROBLOX_CSRF_TIMEOUT_MS = 30_000;
+
+/**
+ * Timeout of the "who is this cookie" call (ms).
+ *
+ * Why: Labels an account from Roblox when a cookie is saved or checked; a failure just means "not verified".
+ * v2: lib/assets/roblox.js:318
+ */
+export const UPLOADS_ROBLOX_WHO_AM_I_TIMEOUT_MS = 20_000;
+
+/**
+ * Size of the game icon on a card.
+ *
+ * Why: The thumbnail size the card shows next to the game's name.
+ * v2: lib/assets/roblox.js:302
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const UPLOADS_ROBLOX_GAME_ICON_SIZE = '128x128';
+
+/**
+ * Size of an account's avatar on the Accounts card.
+ *
+ * Why: The thumbnail size the Accounts card shows.
+ * v2: lib/assets/roblox.js:332
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const UPLOADS_ROBLOX_HEADSHOT_SIZE = '48x48';
+
+/**
+ * Keep a found avatar picture for (ms).
+ *
+ * Why: The Accounts card is polled; a picture rarely changes, so it is asked for at most every few hours.
+ * v2: lib/assets/roblox.js:326-336
+ */
+export const UPLOADS_ROBLOX_HEADSHOT_CACHE_MS = 21_600_000;
+
+/**
+ * Ask again for a missing avatar picture after (ms).
+ *
+ * Why: Roblox sometimes has no picture yet; asking again soon fills it in without hammering the API.
+ * v2: lib/assets/roblox.js:334
+ */
+export const UPLOADS_ROBLOX_HEADSHOT_RETRY_MS = 300_000;
+
+/**
+ * Prefix of a Luau error line in a gateway script's output, per script.
+ *
+ * Why: The gateway's own Studio scripts report a failure as one line starting with this, so it is told apart from a JSON report.
+ * v2: server.js:894,936,946,998 (PLACE_ERROR:, INSERT_ERROR:, UPLOAD_ERROR:)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const UPLOADS_LUAU_ERROR_PREFIXES = Object.freeze({ place: 'PLACE_ERROR:', insert: 'INSERT_ERROR:', animation: 'UPLOAD_ERROR:' });
+
+/**
+ * Partial-results line in an upload tool's description.
+ *
+ * Why: Said on every upload tool whose results can be partial for reasons other than the screening.
+ * v2: lib/assets/service.js:953 (PARTIAL)
+ * Applies to: upload_audios, upload_videos, upload_models, upload_meshes, update_badges
+ */
+export const UPLOADS_TEXT_PARTIAL = "Read each item's ok/error: results can be partial.";
+
+/**
+ * Some entries failed for other reasons than the screening; {failed} is the count.
+ *
+ * Why: The ones that worked are permanent, so only the failures may be resent.
+ * v2: lib/assets/service.js:1228
+ */
+export const UPLOADS_TEXT_SOME_FAILED = '{failed} failed; see items[].error. The rest are permanent - resend only the failures.';
+
+/**
+ * Only screening skips, everything else went through.
+ *
+ * Why: Says plainly that nothing else needs resending.
+ * v2: lib/assets/service.js:1229
+ */
+export const UPLOADS_TEXT_REST_PERMANENT = 'Every other entry went through and is permanent.';
+
+/**
+ * Meshes that uploaded but did not insert; {count} is how many.
+ *
+ * Why: The upload is permanent, so the agent inserts by id instead of uploading again.
+ * v2: lib/assets/service.js:1230
+ */
+export const UPLOADS_TEXT_NOT_INSERTED = '{count} uploaded but not inserted; see items[].inserted.error. Insert by id - do not upload again.';
+
+/**
+ * Nothing was sent to Roblox.
+ *
+ * Why: Opens the answer for a declined or expired request, so the agent knows nothing is half-done.
+ * v2: lib/assets/service.js:1251,1268
+ */
+export const UPLOADS_TEXT_NOTHING_SENT = 'Nothing was sent to Roblox.';
+
+/**
+ * How to read a declined request's items; {screened} and {declined} are the two prefixes.
+ *
+ * Why: Tells the agent which items the screening declined and which the user did.
+ * v2: lib/assets/service.js:1252
+ */
+export const UPLOADS_TEXT_DECLINED_REASONS = "items[].error says why each one was declined - the screening's reasons ('{screened}' = it declined them, '{declined}' = the user did).";
+
+/**
+ * What agents do with declined items when uploads.onDecline.agentAction is askUser.
+ *
+ * Why: The setting's other choice to the default (fix it yourself).
+ * v2: none (v2 only had the self-fix wording, lib/assets/service.js:1253)
+ */
+export const UPLOADS_TEXT_ON_DECLINE_ASK_USER = 'Ask the user how to proceed before uploading any of these again. Never resend an item unchanged.';
+
+/**
+ * What agents do with declined items when uploads.onDecline.agentAction is stop.
+ *
+ * Why: The setting's strictest choice.
+ * v2: none (v2 only had the self-fix wording, lib/assets/service.js:1253)
+ */
+export const UPLOADS_TEXT_ON_DECLINE_STOP = 'Do not upload these items again.';
+
+/**
+ * Answer for a request withdrawn with cancel_asset_request.
+ *
+ * Why: Anyone waiting on it learns it is gone and that nothing was sent.
+ * v2: lib/assets/service.js:1276
+ */
+export const UPLOADS_TEXT_CANCELLED_NOTE = 'Cancelled before approval with cancel_asset_request; nothing was sent to Roblox.';
+
+/**
+ * Answer to the agent that just cancelled a request.
+ *
+ * Why: Confirms it is off the user's queue and when a new request is still wanted.
+ * v2: lib/assets/service.js:1418
+ */
+export const UPLOADS_TEXT_CANCEL_DONE = "Cancelled: nothing was sent to Roblox and it is off the user's queue. Submit a new request only if you still need the upload.";
+
+/**
+ * Answer while an approved request uploads; {id} is the request.
+ *
+ * Why: It can no longer be cancelled, so the agent only waits for the result.
+ * v2: lib/assets/service.js:1284
+ */
+export const UPLOADS_TEXT_APPROVED_UPLOADING = 'APPROVED AND UPLOADING: it can no longer be cancelled. Call asset_request_status with request_id {id} for the result.';
+
+/**
+ * Note when every animation uploaded.
+ *
+ * Why: Animation assets are permanent; agents need to know how to use the ids.
+ * v2: server.js:1007
+ * Applies to: upload_animations
+ */
+export const UPLOADS_TEXT_ANIMATIONS_OK = 'Use each reference as Animation.AnimationId. Animation assets cannot be deleted, only archived on the Creator Dashboard.';
+
+/**
+ * Note when some animations failed.
+ *
+ * Why: Names the usual causes, all fixable by the user or agent.
+ * v2: server.js:1008
+ * Applies to: upload_animations
+ */
+export const UPLOADS_TEXT_ANIMATIONS_FAILED = 'Some uploads failed; see items[].error. Typical causes: Studio is not logged in, the account lacks upload rights for the group, moderation rejected the name, or the place is not published.';
+
+/**
+ * What upload_animations says about approval while uploads.animations.requireApproval is off.
+ *
+ * Why: Today animation uploads run in Studio as its signed-in user with no approval card, so the agent must confirm bulk uploads with the user itself.
+ * v2: server.js:2676
+ * Applies to: upload_animations
+ */
+export const UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets, without an approval step, by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived: confirm bulk uploads with the user.";
+
+/**
+ * What upload_animations says while uploads.animations.requireApproval is on; {contract} is UPLOADS_TEXT_APPROVAL_CONTRACT.
+ *
+ * Why: With the rule on, animation uploads wait on the approval card like every other upload.
+ * v2: none (v2 never put animations through the queue)
+ * Applies to: upload_animations
+ */
+export const UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id, once the user approves - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived. {contract}";
+
+/**
+ * Only the hub's own dashboard may approve when a caller names no device.
+ *
+ * Why: An approval with no caller could come from anything on the network; a paired device names itself and needs devices.canApprove.
+ * v2: lib/request-guard.js:98 (approve/deny need the dashboard token)
+ * Safety rail: protects the approval gate.
+ * Agents are told: UPLOADS_APPROVE_NEEDS_CALLER_TEXT.
+ */
+export const UPLOADS_APPROVE_NEEDS_CALLER = true;
+
+/**
+ * What a caller is told when UPLOADS_APPROVE_NEEDS_CALLER acts; {action} is approve or decline.
+ */
+export const UPLOADS_APPROVE_NEEDS_CALLER_TEXT = 'Only the hub dashboard, or a device allowed to approve uploads, may {action} a request.';
+
+/**
+ * What a caller is told when a paired device without devices.canApprove tries to approve or decline; {device} and {action} are filled in.
+ *
+ * Why: devices.canApprove has no agent text of its own (it lives with the device settings), so the uploads feature says it.
+ * v2: lib/request-guard.js:98
+ */
+export const UPLOADS_DEVICE_CANNOT_APPROVE_TEXT = "'{device}' may not {action} uploads: turn on \"Can approve uploads\" for it on the hub.";

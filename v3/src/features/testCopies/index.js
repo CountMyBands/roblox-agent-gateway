@@ -1,0 +1,88 @@
+// @ts-check
+// The test-copies feature: open_test_copy, the sweeps that close copies
+// agents left behind, and the list of copies (each with its purpose) that the
+// Devices map draws. See README.md for the list's interface.
+//
+// Needs the launch feature (deps.launch): copies are opened through its
+// launcher, and close_studio closes copies through this feature, so creating
+// it attaches itself to the launch feature.
+// v2: lib/test-copies.js; server.js:2830-2878, 2896-2933, 3037-3047.
+import { createTestCopies } from './copies.js';
+import { reply } from '../launch/index.js';
+import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
+
+/**
+ * @typedef {import('./copies.js').TestCopiesDeps & {
+ *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void},
+ *   signIn?: import('../signIn/watch.js').SignInWatch|null,
+ * }} Deps
+ */
+
+/**
+ * @param {{rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity, router: *, dataDir: string, now?: () => number, deps: Deps}} ctx
+ */
+export function createFeature(ctx) {
+  const { rules, activity, router, dataDir, deps } = ctx;
+  const { launch } = deps;
+  const copies = createTestCopies({
+    rules, activity, router, dataDir, launcher: launch.launcher, hostFor: launch.hostFor, studios: launch.studios,
+    signIn: deps.signIn ?? null, now: ctx.now, deps,
+  });
+  launch.attach({ testCopies: copies });
+
+  /** @type {NodeJS.Timeout|null} */
+  let timer = null;
+  /** @type {NodeJS.Timeout|null} */
+  let first = null;
+  let sweeping = false;
+  const sweep = async () => {
+    if (sweeping) return;
+    sweeping = true;
+    try { await copies.sweep(); } catch (e) {
+      activity.event({ type: 'test-copy', message: `closing unused test copies failed: ${e instanceof Error ? e.message : e}` });
+    } finally { sweeping = false; }
+  };
+
+  return {
+    name: 'testCopies',
+    tools: [{
+      name: 'open_test_copy',
+      description: "Open your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, close the copy and open a new one. It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string', description: 'Rojo project id, name or folder/name label, from rojo_projects.' },
+          purpose: { type: 'string', description: 'What this copy is for, in a few words (e.g. "Edge cleanup verify"); names the copy for the user. Default: your intent.' },
+          machine: { type: 'string', description: 'Machine to playtest on. Default: one the user allows playtests on (see the server instructions). Leave it out.' },
+          place_id: { type: 'integer', minimum: 1, description: "Published place to snapshot. Default: the project's servePlaceIds, if it names one." },
+          place_file: { type: 'string', description: 'Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC.' },
+          merge_repo: { type: 'boolean', description: 'Turned off: the gateway no longer runs Lune, and true is refused.' },
+          reuse_snapshot_seconds: { type: 'number', description: `Reuse a download of the same place this recent. Default ${TEST_COPIES_REUSE_SNAPSHOT_SECONDS}; 0 always downloads.` },
+          open: { type: 'boolean', description: 'Open it in Studio. Default true.' },
+          wait_seconds: { type: 'number', description: 'Seconds to wait for the window to connect, as open_place.' },
+        },
+        required: ['project'],
+        additionalProperties: false,
+      },
+      readOnly: false,
+      /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] */
+      async handler(args, callCtx) { return reply(await copies.open(args ?? {}, callCtx ?? {})); },
+    }],
+    copies,
+    /** One sweep now (the timer's work). */
+    sweep,
+    start() {
+      if (timer) return;
+      timer = setInterval(() => { void sweep(); }, TEST_COPIES_SWEEP_MS);
+      timer.unref?.();
+      first = setTimeout(() => { void sweep(); }, TEST_COPIES_FIRST_SWEEP_MS);
+      first.unref?.();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      if (first) clearTimeout(first);
+      timer = null;
+      first = null;
+    },
+  };
+}

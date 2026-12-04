@@ -1,0 +1,220 @@
+// open_place (src/features/launch): never opens a place twice, spaces launches
+// on a machine, cools down after a launch that never connected, refuses a
+// signed-out machine, persists its launches. Everything runs on the fake
+// world (src/machines/placeHostFake.js): no processes, no Studio, virtual time.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createFakeWorld } from '../src/machines/placeHostFake.js';
+import { createFeature as createLaunch } from '../src/features/launch/index.js';
+import { createFeature as createSignIn } from '../src/features/signIn/index.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS } from '../src/constants/launches.js';
+
+const GAP = 15000;
+const COOLDOWN = 600000;
+
+async function setup(o = {}) {
+  const w = await createFakeWorld(o);
+  const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
+  const universes = [];
+  const launch = createLaunch({
+    ...w, now: w.clock.now,
+    deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => { universes.push(id); return id === 404 ? null : id * 10; }, ...o.deps },
+  });
+  const open = async (args) => (await launch.tools.find((t) => t.name === 'open_place').handler(args)).structuredContent;
+  return { ...w, signIn, launch, open, universes };
+}
+
+const FILE = 'C:\\Games\\Hollow.rbxl';
+
+test('opens a file in the background, answers connected, and a second call never launches again', async () => {
+  const s = await setup();
+  s.hosts.get('win').files.set(FILE, Buffer.from('x'));
+  const first = await s.open({ machine: 'win', file: FILE });
+  assert.equal(first.status, 'connected', first.message);
+  assert.equal(first.ok, true);
+  assert.match(first.target_studio_id, /^win:/);
+  assert.equal(s.hosts.get('win').launches.length, 1);
+  assert.equal(s.hosts.get('win').launches[0].background, true, 'STUDIO_LAUNCH_IN_BACKGROUND');
+  const again = await s.open({ machine: 'win', file: 'c:/games/harbor.rbxl'.replace(/\//g, '\\') });
+  assert.equal(again.status, 'connected');
+  assert.equal(again.target_studio_id, first.target_studio_id);
+  assert.equal(s.hosts.get('win').launches.length, 1, 'never a second window');
+  const opened = s.launch.launcher.openedAs(first.target_studio_id);
+  assert.equal(opened.launched, true);
+  assert.equal(opened.undoBaseline, '', 'the undo baseline is taken before open_place answers');
+});
+
+test('two calls at once for one place make one launch', async () => {
+  const s = await setup({ plan: { connectAfterMs: 20000 } });
+  const [a, b] = await Promise.all([s.open({ machine: 'agent', place_id: 7 }), s.open({ machine: 'agent', place_id: 7 })]);
+  assert.equal(a.status, 'connected');
+  assert.equal(b.target_studio_id, a.target_studio_id);
+  assert.equal(s.hosts.get('agent').launches.length, 1);
+  assert.deepEqual(s.hosts.get('agent').launches[0].spec, { placeId: 7, universeId: 70 });
+  assert.deepEqual(s.universes, [7], 'the universe is looked up once');
+});
+
+test('a place already running without MCP is watched, not launched, and ends open_without_mcp', async () => {
+  const s = await setup();
+  s.hosts.get('win').addProcess({ placeId: 42 }, 30);
+  const r = await s.open({ machine: 'win', place_id: 42, wait_seconds: 0 });
+  assert.equal(r.status, 'starting');
+  assert.match(r.message, /never opens a second window/);
+  assert.ok(s.decisions().some((d) => d.rule === 'studio.launch.neverOpenTwice' && d.action === 'skip'));
+  s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS);
+  const later = await s.open({ machine: 'win', place_id: 42 });
+  assert.equal(later.status, 'open_without_mcp');
+  assert.equal(later.ok, false);
+  assert.match(later.message, /not connected to Studio MCP/);
+  assert.equal(s.hosts.get('win').launches.length, 0);
+});
+
+test('with studio.launch.neverOpenTwice off, a running process does not stop a launch', async () => {
+  const s = await setup({ values: { global: { 'studio.launch.neverOpenTwice': false } } });
+  s.hosts.get('win').addProcess({ placeId: 42 }, 30);
+  const r = await s.open({ machine: 'win', place_id: 42 });
+  assert.equal(r.status, 'connected');
+  assert.equal(s.hosts.get('win').launches.length, 1);
+});
+
+test('launches on one machine are spaced by studio.launch.gapMs; other machines are not held', async () => {
+  const s = await setup();
+  const t0 = s.clock.now();
+  await Promise.all([s.open({ machine: 'win', place_id: 1 }), s.open({ machine: 'win', place_id: 2 }), s.open({ machine: 'agent', place_id: 3 })]);
+  const win = s.hosts.get('win').launches.map((l) => l.at - t0);
+  assert.equal(win.length, 2);
+  assert.ok(win[1] - win[0] >= GAP, `second launch on win after ${win[1] - win[0]} ms`);
+  assert.ok(s.hosts.get('agent').launches[0].at - t0 < GAP, 'agent did not wait for win');
+  const hold = s.decisions().find((d) => d.rule === 'studio.launch.gapMs');
+  assert.equal(hold.action, 'hold');
+  assert.equal(hold.machine, 'win');
+});
+
+test('the gap is per machine: 0 on one machine means no wait there', async () => {
+  const s = await setup({ values: { machines: { win: { 'studio.launch.gapMs': 0 } } } });
+  const t0 = s.clock.now();
+  await s.open({ machine: 'win', place_id: 1 });
+  await s.open({ machine: 'win', place_id: 2 });
+  const [a, b] = s.hosts.get('win').launches.map((l) => l.at - t0);
+  assert.ok(b - a < GAP);
+});
+
+test('a launch that never showed a process fails, and is not relaunched until the cooldown passes', async () => {
+  const s = await setup({ plan: { kind: 'none' } });
+  const r = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(r.status, 'failed');
+  assert.match(r.message, new RegExp(`no new Studio process appeared within ${STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS / 1000}s`));
+  assert.match(r.message, /do not retry/);
+  const refused = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(refused.status, 'refused');
+  assert.match(refused.message, /never connected\. It will not launch it again for another \d+s/);
+  assert.match(refused.message, /rule: Cooldown after a launch that never connected/);
+  s.clock.advance(COOLDOWN);
+  s.hosts.get('agent').plan.kind = 'process';
+  const ok = await s.open({ machine: 'agent', place_id: 5 });
+  assert.equal(ok.status, 'connected');
+});
+
+test('a window that closes before connecting fails; a window close_studio ended may reopen at once', async () => {
+  const s = await setup({ plan: { connectAfterMs: null, exitAfterMs: 5000 } });
+  const r = await s.open({ machine: 'win', place_id: 9 });
+  assert.equal(r.status, 'failed');
+  assert.match(r.message, /closed before its MCP connection came up/);
+  // Mark the newest record closed, as close_studio does: no cooldown.
+  s.hosts.get('win').plan = { ...s.hosts.get('win').plan, connectAfterMs: 0, exitAfterMs: null };
+  s.clock.advance(COOLDOWN);
+  const ok = await s.open({ machine: 'win', place_id: 9 });
+  assert.equal(ok.status, 'connected');
+  s.launch.launcher.markClosed(ok.target_studio_id);
+  s.studios.remove(ok.target_studio_id);
+  for (const pid of s.hosts.get('win').processes.keys()) s.hosts.get('win').processes.delete(pid);
+  const reopened = await s.open({ machine: 'win', place_id: 9 });
+  assert.equal(reopened.status, 'connected');
+  assert.notEqual(reopened.target_studio_id, ok.target_studio_id, 'the closed window is never handed back');
+});
+
+test('a signed-out machine is refused before anything launches (signIn.refuseLaunches)', async () => {
+  const s = await setup();
+  s.hosts.get('agent').logSignIn('dialog');
+  const r = await s.open({ machine: 'agent', place_id: 3 });
+  assert.equal(r.status, 'refused');
+  assert.equal(r.signed_out, true);
+  assert.match(r.message, /^Studio on agent is signed out: sign in\. Nothing was launched/);
+  assert.match(r.message, /agent label/);
+  assert.equal(s.hosts.get('agent').launches.length, 0);
+});
+
+test('with signIn.refuseLaunches off for a machine, a signed-out machine is launched into', async () => {
+  const s = await setup({ values: { machines: { agent: { 'signIn.refuseLaunches': false } } } });
+  s.hosts.get('agent').logSignIn('dialog');
+  const r = await s.open({ machine: 'agent', place_id: 3 });
+  assert.equal(r.status, 'connected');
+});
+
+test('a launch that lands on the login dialog fails within seconds and its test copy is closed', async () => {
+  const s = await setup({ plan: { loginDialog: true, connectAfterMs: null } });
+  const copy = `${s.hosts.get('agent').placesDir}/harbor-20261204-120000.rbxl`;
+  s.hosts.get('agent').files.set(copy, Buffer.from('x'));
+  const t0 = s.clock.now();
+  const r = await s.open({ machine: 'agent', file: copy });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.signed_out, true);
+  assert.match(r.message, /opened 'harbor-20261204-120000\.rbxl' on its login dialog/);
+  assert.match(r.message, /The gateway closed that window/);
+  assert.ok(s.clock.now() - t0 < STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, 'did not wait out the connect timeout');
+  assert.equal(s.hosts.get('agent').processes.size, 0);
+  assert.equal(s.hosts.get('agent').files.has(copy), false, 'the copy file is deleted');
+  assert.ok(s.decisions().some((d) => d.constant === 'testCopies.TEST_COPIES_CLOSE_ABANDONED'));
+});
+
+test('bad arguments are refused naming the constant, before any machine is touched', async () => {
+  const s = await setup();
+  for (const [args, re] of [
+    [{}, /needs machine/],
+    [{ machine: 'win' }, /exactly one of place_id/],
+    [{ machine: 'win', place_id: 1, file: FILE }, /exactly one of place_id/],
+    [{ machine: 'win', place_id: -3 }, /positive integer/],
+    [{ machine: 'win', file: 'Hollow.rbxl' }, /absolute path/],
+    [{ machine: 'win', file: 'C:\\x\\Hollow.exe' }, /ending in \.rbxl or \.rbxlx/],
+    [{ machine: 'win', file: 'C:\\x\\"; calc".rbxl' }, /characters a path cannot/],
+  ]) {
+    const r = await s.open(args);
+    assert.equal(r.status, 'refused', JSON.stringify(args));
+    assert.match(r.message, re);
+    assert.match(r.message, /fixed in code: launches\.STUDIO_LAUNCH_VALIDATE_ARGS/);
+  }
+  const missing = await s.open({ machine: 'win', file: 'C:\\nowhere\\Gone.rbxl' });
+  assert.match(missing.message, /There is no file at/);
+  assert.equal(s.hosts.get('win').launches.length, 0);
+});
+
+test('an unknown place, a turned-off machine and machines.allowOpenPlace are refused', async () => {
+  const s = await setup({ values: { machines: { agent: { 'machines.allowOpenPlace': false } } } });
+  const none = await s.open({ machine: 'win', place_id: 404 });
+  assert.match(none.message, /Roblox has no place 404/);
+  const off = await s.open({ machine: 'agent', place_id: 1 });
+  assert.match(off.message, /Opening places is turned off for machine 'agent' \(agent label\)/);
+  const unknown = await s.open({ machine: 'mars', place_id: 1 });
+  assert.match(unknown.message, /Machine 'mars' is not enabled in the gateway\. Machines: 'win', 'agent'/);
+});
+
+test('launches are persisted: a restarted launcher still knows the windows it opened and keeps the gap', async () => {
+  const s = await setup();
+  const r = await s.open({ machine: 'win', place_id: 11 });
+  s.launch.stop();
+  const again = createLaunch({ ...s, now: s.clock.now, deps: { placeHost: s.placeHost, studios: s.studios, sleep: s.clock.sleep, findUniverse: async (id) => id } });
+  const opened = again.launcher.openedAs(r.target_studio_id);
+  assert.equal(opened.launched, true);
+  assert.equal(opened.machine, 'win');
+  const t0 = s.clock.now();
+  await (await again.tools.find((t) => t.name === 'open_place').handler({ machine: 'win', place_id: 12 }));
+  const second = s.hosts.get('win').launches[1].at;
+  assert.ok(second - s.hosts.get('win').launches[0].at >= GAP, 'the gap holds across a restart');
+  assert.ok(second >= t0);
+});
+
+test('the description states the cooldown from the rule', async () => {
+  const s = await setup({ values: { global: { 'studio.launch.relaunchCooldownMs': 300000 } } });
+  assert.match(s.launch.tools[0].description, /not retried for 5 min/);
+  assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
+});

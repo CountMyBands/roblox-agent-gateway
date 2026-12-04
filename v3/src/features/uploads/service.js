@@ -1,0 +1,1602 @@
+// @ts-check
+// The approval side of the gateway: every tool that would make something
+// permanent on Roblox becomes a request in the queue and waits for a person
+// or an auto-decide rule. Roblox is only reached through roblox.js, and only
+// RequestQueue runs an upload, which is where the upload lock is checked, at
+// the last moment.
+//
+// Every tool is a batch, and every batch belongs to ONE open Studio: the
+// caller names it with target_studio_id, and the place id, universe and
+// creator are read out of that Studio. Uploads are created under that
+// creator (the group when the place is a group's, the user otherwise),
+// signed by whichever account is active.
+//
+// v2: lib/assets/service.js (tools, cards, outcomes, auto-decisions, REST
+// routes) and server.js toolUploadAnimations().
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ASSET_LIMITS, formatBytes, probeFile } from './media.js';
+import { Ledger, RequestQueue, cancelRefusal } from './requests.js';
+import { AttributionError, withAttribution } from './attribution.js';
+import { AccountStore } from './accounts.js';
+import { bleedPng } from './bleed.js';
+import { createRobloxClient, priceOf } from './roblox.js';
+import { hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
+import { createCodexProvider } from './providers/codex.js';
+import { createStudioAccess, parseTarget } from './studio.js';
+import { createSecretStore } from '../../secrets/index.js';
+import { RuleRefusal } from '../../rules/decision.js';
+import { fill } from '../../core/text.js';
+import {
+  UPLOADS_APPROVAL_ANSWER_INLINE, UPLOADS_APPROVAL_SWEEP_MS, UPLOADS_APPROVAL_WAIT_MS, UPLOADS_APPROVE_NEEDS_CALLER, UPLOADS_APPROVE_NEEDS_CALLER_TEXT,
+  UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE, UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION, UPLOADS_BADGES_DESCRIPTION_FROM_NAME, UPLOADS_BADGES_ICON_NEEDS_COOKIE,
+  UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE, UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT, UPLOADS_BADGES_PAYMENT_SOURCES, UPLOADS_BADGES_SKIP_FLAGGED_ICON,
+  UPLOADS_BATCH_MAX_ITEMS, UPLOADS_BATCH_ONE_BLOCKER_BLOCKS_ALL, UPLOADS_BATCH_REFUSE_DUPLICATE_FILES, UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES,
+  UPLOADS_CANCEL_REQUIRE_REASON, UPLOADS_CANCEL_REQUIRE_REASON_TEXT, UPLOADS_CARD_SUBTITLE_MAX_CHARS, UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL,
+  UPLOADS_DECLINED_PREFIX, UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, UPLOADS_FILE_PREVIEW_HEADERS, UPLOADS_FILE_URL_TEMPLATE, UPLOADS_HISTORY_DASHBOARD_ROWS,
+  UPLOADS_INSERT_DEFAULT_PARENT, UPLOADS_LIMITS_MESH_EXTENSIONS, UPLOADS_LOCKED_BY_ENV, UPLOADS_LOCKED_BY_LAUNCH_FLAG, UPLOADS_MESHES_CHECK_PARENT_FIRST,
+  UPLOADS_MONETIZATION_MARKETPLACE_CUT, UPLOADS_NAMING_FROM_FILE, UPLOADS_ROBLOX_POLL_MS, UPLOADS_SCREENED_OUT_PREFIX, UPLOADS_STAGING_REMOVE_RETRIES,
+  UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS, UPLOADS_TEXT_ANIMATIONS_FAILED, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_TEXT_ANIMATIONS_OK,
+  UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, UPLOADS_TEXT_APPROVAL_CONTRACT, UPLOADS_TEXT_APPROVED_UPLOADING, UPLOADS_TEXT_BADGE_QUOTA,
+  UPLOADS_TEXT_CANCEL_DONE, UPLOADS_TEXT_CANCELLED_NOTE, UPLOADS_TEXT_CREDENTIAL_FIX, UPLOADS_TEXT_DECLINED_REASONS, UPLOADS_TEXT_FAILED_AFTER_APPROVAL,
+  UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_ON_DECLINE_ASK_USER, UPLOADS_TEXT_ON_DECLINE_STOP, UPLOADS_TEXT_PARTIAL,
+  UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
+  UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
+} from '../../constants/uploads.js';
+import {
+  ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_REFUSED_TEXT, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
+  ACCOUNTS_USE_FOR_TYPE, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER,
+} from '../../constants/accounts.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('./requests.js').UploadRequest} UploadRequest
+ * @typedef {import('./studio.js').Target} Target
+ * @typedef {import('./studio.js').PlaceInfo} PlaceInfo
+ * @typedef {import('./screening.js').ScreeningProvider} ScreeningProvider
+ * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
+ * @typedef {{hub?: boolean, device?: string}} Caller  who is deciding: the hub's own dashboard session ({hub: true}) or a paired device ({device: name})
+ * @typedef {{content: {type: string, text: string}[], structuredContent?: *, isError: boolean}} ToolResult
+ */
+
+/** A refusal of the agent's arguments, said to the agent as it is. */
+export class ToolError extends Error {}
+
+const errorText = (/** @type {*} */ error) => (error instanceof Error ? error.message : String(error));
+const isRecord = (/** @type {*} */ value) => value && typeof value === 'object' && !Array.isArray(value);
+const robux = (/** @type {number} */ amount) => `${Number(amount).toLocaleString('en-US')} Robux`;
+const netOf = (/** @type {number} */ price) => robux(Math.floor(price * (1 - UPLOADS_MONETIZATION_MARKETPLACE_CUT)));
+const subtitle = (/** @type {string} */ text) => text.slice(0, UPLOADS_CARD_SUBTITLE_MAX_CHARS);
+const cutPercent = Math.round(UPLOADS_MONETIZATION_MARKETPLACE_CUT * 100);
+const IMAGE_EXTENSIONS = new Set(ASSET_LIMITS.Image.extensions);
+const isImageFile = (/** @type {string} */ file) => IMAGE_EXTENSIONS.has(path.extname(file).toLowerCase());
+/** Which file a batch row carries: a media row is its own file, the others point at their icon (or -1). @param {*} row */
+const rowFile = (row) => row.fileIndex ?? row.index ?? -1;
+
+/**
+ * The screening left this file out of the upload: the error its entry
+ * reports, or null. Every runner checks it before sending an entry's file.
+ * @param {*} request @param {number} fileIndex
+ */
+const screenedOut = (request, fileIndex) => {
+  const entry = fileIndex >= 0 ? (request.screenedOut || []).find((/** @type {*} */ item) => item.index === fileIndex) : null;
+  return entry ? `${UPLOADS_SCREENED_OUT_PREFIX}${entry.reason}` : null;
+};
+
+/** A file name is usually already the asset name: 'rusty_shovel.png' reads 'Rusty Shovel'. @param {string} file */
+export const nameFromFile = (file) => path.basename(file, path.extname(file))
+  .replace(/[_-]+/g, ' ')
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2') // not-a-rule: regex character class
+  .replace(/\s+/g, ' ')
+  .trim()
+  .replace(/\b[a-z][a-z0-9]*\b/g, (word) => word[0].toUpperCase() + word.slice(1)); // not-a-rule: regex character class
+
+/**
+ * Why each item of a declined request was declined, shaped like a finished
+ * request's items (ok: false + error). The reasons are the screening's, per
+ * image, whoever pressed Decline; flagged: false marks an item declined only
+ * along with the rest.
+ * @param {*} request
+ */
+export function declinedItems(request) {
+  const rows = Array.isArray(request.batch) ? request.batch.filter(Boolean) : [];
+  const review = request.review?.state === 'done' ? request.review : null;
+  const perImage = Array.isArray(review?.images) ? review.images : null;
+  const anyFlagged = Boolean(perImage?.some((/** @type {*} */ entry) => entry.verdict !== 'clear'));
+  const byScreening = request.decidedBy === 'screening';
+  const prefix = byScreening ? UPLOADS_SCREENED_OUT_PREFIX : UPLOADS_DECLINED_PREFIX;
+  return rows.map((/** @type {*} */ row) => {
+    const item = { name: row.name || row.fileName || null, ...(row.asset != null ? { asset: row.asset } : {}), ok: false };
+    const image = perImage?.find((/** @type {*} */ entry) => entry.index === rowFile(row) && entry.index >= 0);
+    const imageNote = !image || image.verdict === 'clear' ? ''
+      : image.verdict === 'violation' ? image.reason || 'flagged as a violation of the Community Standards'
+        : `${image.verdict}: ${image.reason || 'no reason given'}`;
+    const own = byScreening ? '' : request.denyReason || '';
+    if (imageNote) return { ...item, error: `${prefix}${own ? `${own} (the screening noted: ${imageNote})` : imageNote}` };
+    if (own) return { ...item, error: `${prefix}${own}` };
+    if (anyFlagged) return { ...item, error: `${prefix}not flagged itself; declined with the rest of the batch`, flagged: false };
+    return { ...item, error: `${prefix}${review?.summary || (byScreening ? 'flagged as a violation of the Community Standards' : 'no reason given')}` };
+  });
+}
+
+// Each media tool: the request type on the card, the Open Cloud asset type,
+// and the argument that carries the batch. Open Cloud's own Mesh type only
+// takes re-uploads, so a mesh file goes up as a Model and is then inserted.
+const MEDIA_TOOLS = /** @type {Record<string, {type: string, assetType: string, itemsKey: string, noun: string, plural?: string, extensions?: readonly string[], insert?: boolean}>} */ ({
+  upload_images: { type: 'Images', assetType: 'Image', itemsKey: 'images', noun: 'image' },
+  upload_audios: { type: 'Audios', assetType: 'Audio', itemsKey: 'audios', noun: 'audio file' },
+  upload_videos: { type: 'Videos', assetType: 'Video', itemsKey: 'videos', noun: 'video' },
+  upload_models: { type: 'Models', assetType: 'Model', itemsKey: 'models', noun: 'model' },
+  upload_meshes: { type: 'Meshes', assetType: 'Model', itemsKey: 'meshes', noun: 'mesh', plural: 'meshes', extensions: UPLOADS_LIMITS_MESH_EXTENSIONS, insert: true },
+});
+const plural = (/** @type {*} */ spec) => spec.plural || `${spec.noun}s`;
+const nounPlural = (/** @type {string} */ noun) => (noun.endsWith('s') ? `${noun}es` : `${noun}s`);
+const extensionsFor = (/** @type {*} */ spec) => [...(spec.extensions || /** @type {*} */ (ASSET_LIMITS)[spec.assetType].extensions)];
+
+/**
+ * @param {{rules: Registry, activity: Activity, router: *, dataDir: string, now?: () => number, deps?: Record<string, *>}} ctx
+ *   deps (all optional, injectable for tests): fetch, sleep, roblox (a client), secrets (a SecretStore),
+ *   safeStorage, screeningProvider, spawn, standards (() => string), argv, env, approvalWaitMs, tmpDir
+ */
+export function createUploadService({ rules, activity, router, dataDir, now = Date.now, deps = {} }) {
+  const dir = path.join(dataDir, 'uploads');
+  const queue = new RequestQueue({ dir, now, ttlHours: () => /** @type {number} */ (rules.get('uploads.approval.ttlHours')) });
+  const ledger = new Ledger(dir, { now });
+  /** @type {SecretStore} */
+  const secrets = deps.secrets ?? createSecretStore({ kind: String(rules.get('secrets.store')), dataDir, deps: { safeStorage: deps.safeStorage, now } });
+  const accounts = new AccountStore(dir, { secrets, now });
+  const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
+  const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
+  /** @type {ScreeningProvider} */
+  const provider = deps.screeningProvider ?? createCodexProvider({ spawn: deps.spawn, env: deps.env, now });
+  const standards = deps.standards ?? loadStandards;
+  const waitMs = deps.approvalWaitMs ?? UPLOADS_APPROVAL_WAIT_MS;
+  const argv = deps.argv ?? process.argv;
+  const env = deps.env ?? process.env;
+  const forcedLock = argv.includes(UPLOADS_LOCKED_BY_LAUNCH_FLAG) || env[UPLOADS_LOCKED_BY_ENV] === '1';
+  const events = new EventEmitter();
+  /** @type {Set<Promise<*>>} screenings under way */
+  const screenings = new Set();
+  /** @type {NodeJS.Timeout|null} */
+  let sweepTimer = null;
+
+  // ------------------------------------------------------------ the gate
+
+  // When locked, an approval still records the decision but nothing is sent
+  // to Roblox. Checked at the last possible moment, inside the queue.
+  queue.beforeRun = (request) => {
+    if (forcedLock) {
+      const d = activity.decide({ constant: 'uploads.UPLOADS_LOCKED_BY_LAUNCH_FLAG', action: 'refuse', summary: `Did not upload request #${request.id}: uploads are locked by the launch flag`, detail: { id: request.id, flag: UPLOADS_LOCKED_BY_LAUNCH_FLAG } });
+      throw new Error(d.forAgent());
+    }
+    if (rules.get('uploads.locked')) {
+      const d = activity.decide({ rule: 'uploads.locked', action: 'refuse', summary: `Did not upload request #${request.id}: uploads are locked`, detail: { id: request.id } });
+      throw new Error(d.forAgent());
+    }
+  };
+
+  const willScreen = (/** @type {*} */ request) => Boolean(rules.get('screening.enabled')) && worthScreening(request);
+  const hasImages = (/** @type {*} */ request) => (request.files || []).some(isImageFile);
+  // An image always needs the screening's verdict or a person's eyes. A
+  // request without one has nothing to wait for while
+  // uploads.autoDecide.approveWithoutImages is on.
+  const autoApproveReason = (/** @type {*} */ request) => {
+    if (request.noAutoDecide || hasImages(request) || willScreen(request)) return null;
+    return rules.get('uploads.autoDecide.approveWithoutImages') ? 'no-images' : null;
+  };
+  const willAutoApprove = (/** @type {*} */ request) => autoApproveReason(request) !== null;
+  const notify = () => ({ sound: rules.get('uploads.notify.sound'), bringToFront: rules.get('uploads.notify.bringToFront') });
+  /** Tells the app a request now waits on a person (it notifies per uploads.notify.*). @param {UploadRequest} request */
+  const announceIfWaiting = (request) => { if (request.state === 'pending') events.emit('request', { request, notify: notify() }); };
+
+  queue.on('created', (request) => {
+    activity.event({ type: 'upload-request', message: `Upload request #${request.id} created: ${request.title}`, id: request.id, tool: request.tool, machine: request.project?.machine });
+    if (!willScreen(request) && !willAutoApprove(request)) announceIfWaiting(request);
+  });
+  queue.on('changed', (request) => events.emit('changed', request));
+
+  // ------------------------------------------------------------ credentials
+
+  /**
+   * Who SIGNS the upload is the active account; who OWNS it is the place's creator.
+   * @param {PlaceInfo|null} place @param {string|null} kind
+   */
+  async function credentialsNow(place, kind) {
+    const account = accounts.active();
+    const described = await accounts.describe(account);
+    const use = kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null;
+    const cookieAllowed = rules.get('accounts.cookie.allowed') === true;
+    return {
+      accountId: account?.id || null,
+      label: described?.label || 'no account selected',
+      userId: described?.userId ? String(described.userId) : null,
+      apiKey: await accounts.keyFor(account, use),
+      cookie: cookieAllowed ? await accounts.cookieFor(account) : '',
+      cookieAllowed,
+      creator: place ? { type: place.creatorType === 'Group' ? 'group' : 'user', id: String(place.creatorId) } : null,
+    };
+  }
+
+  /** What is missing, phrased for a person. Never thrown at request time. @param {*} credentials @param {{cookie?: boolean}} [needs] */
+  function credentialProblems(credentials, { cookie = false } = {}) {
+    const problems = [];
+    if (!credentials.apiKey) problems.push('no Open Cloud API key on the active account for this kind of asset');
+    if (cookie && !credentials.cookie) {
+      problems.push(credentials.cookieAllowed ? 'no .ROBLOSECURITY cookie on the active account (badge icons need one)' : 'a .ROBLOSECURITY cookie is not allowed in Settings (badge icons need one)');
+    }
+    if (ACCOUNTS_USER_PLACE_NEEDS_SAME_USER && credentials.creator?.type === 'user' && credentials.userId && credentials.creator.id !== credentials.userId) {
+      problems.push(`the place belongs to user ${credentials.creator.id} but the active account is user ${credentials.userId} - an Open Cloud key can only publish as its own user, so switch to that user's account`);
+    }
+    return problems;
+  }
+
+  /** Only called at approval time, when something is about to leave. @param {PlaceInfo} place @param {string} kind @param {{cookie?: boolean}} [needs] */
+  async function requireCredentials(place, kind, needs = {}) {
+    const credentials = await credentialsNow(place, kind);
+    const problems = credentialProblems(credentials, needs);
+    if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));
+    return credentials;
+  }
+
+  /** @param {*} credentials @param {{cookie?: boolean}} [needs] */
+  function credentialBanner(credentials, needs) {
+    const problems = credentialProblems(credentials, needs);
+    if (!problems.length) return null;
+    return { level: 'warn', text: `This cannot be uploaded yet: ${problems.join('; ')}. The request is still here, and the screening still runs.` };
+  }
+
+  // ----------------------------------------------------- the target Studio
+
+  /**
+   * Which Studio, which place, which creator. An unpublished place, or one
+   * whose creator cannot be read, is refused before anything is queued.
+   * @param {string} tool @param {*} args @param {string} kind @param {{cookie?: boolean}} [needs]
+   */
+  async function targetContext(tool, args, kind, needs = {}) {
+    const parsed = parseTarget(args.target_studio_id);
+    if ('problem' in parsed) throw new ToolError(`Every asset tool needs target_studio_id: the open Studio whose place this belongs to. ${parsed.problem}`);
+    /** @type {Target} */
+    const target = typeof router.target === 'function' ? router.target(parsed.fullId, tool) : parsed;
+    let place;
+    try { place = await studio.requirePlace(target); } catch (error) { throw new ToolError(errorText(error)); }
+    const credentials = await credentialsNow(place, kind);
+    const [game, icon, creatorLabel] = await Promise.all([roblox.gameInfo(place.universeId), roblox.gameIcon(place.universeId), roblox.creatorLabel(credentials.creator)]);
+    const project = {
+      target: target.fullId, machine: target.machine, placeId: place.placeId, universeId: place.universeId, name: place.name,
+      creatorType: place.creatorType, creatorId: place.creatorId,
+      game: { name: game?.name || place.name, icon, playing: game?.playing, visits: game?.visits },
+    };
+    const fields = [
+      { label: 'Studio', value: target.fullId, mono: true },
+      { label: 'Place', value: `${place.name} (${place.placeId})`, strong: true },
+      { label: 'Universe', value: String(place.universeId), mono: true },
+      { label: 'Creator', value: `${creatorLabel || `${place.creatorType.toLowerCase()} ${place.creatorId}`} · from the place` },
+      { label: 'Uploads as', value: credentials.label },
+    ];
+    return { target, place, credentials, project, fields, credentialWarning: credentialBanner(credentials, needs) };
+  }
+
+  const requestBase = (/** @type {string} */ tool, /** @type {string} */ type, /** @type {*} */ context, /** @type {*} */ args) => ({
+    tool, type, account: context.credentials.label, accountId: context.credentials.accountId, model: args.model,
+    target: context.target.fullId, project: context.project, editable: {},
+  });
+
+  /** The duplicate-content warning (rule uploads.ledger.duplicateContent). @param {string} hash @param {string} name */
+  function ledgerCheck(hash, name) {
+    const mode = rules.get('uploads.ledger.duplicateContent');
+    const previous = mode === 'off' ? null : ledger.lookup(hash);
+    if (!previous) return { banner: null, blocker: null };
+    const text = `${name}: this exact file was already uploaded on ${new Date(previous.at).toLocaleString()} as ${previous.assetType} ${previous.assetId}. Approving creates a second copy.`;
+    return mode === 'block' ? { banner: { level: 'danger', text }, blocker: text } : { banner: { level: 'warn', text }, blocker: null };
+  }
+
+  /** The description as it goes to Roblox, stamped per uploads.attribution.enabled. @param {*} description @param {*} model */
+  const attributed = (description, model) => withAttribution(description, model, { enabled: rules.get('uploads.attribution.enabled') === true });
+
+  // ------------------------------------------------------- alpha bleeding
+
+  // With uploads.images.bleedAlpha on, every PNG headed for Roblox is bled
+  // into a staged copy first, and that copy is what is probed, snapshotted,
+  // screened and uploaded. Copies live only until the queue snapshotted them.
+  const stagingRoot = path.join(dir, 'staging');
+  const removeStaged = (/** @type {string} */ directory) => {
+    try {
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: UPLOADS_STAGING_REMOVE_RETRIES, retryDelay: UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS });
+    } catch (error) {
+      activity.event({ type: 'upload-staging', message: `Could not remove staged copies in ${directory}: ${errorText(error)}` });
+    }
+  };
+  if (fs.existsSync(stagingRoot)) for (const entry of fs.readdirSync(stagingRoot)) removeStaged(path.join(stagingRoot, entry));
+
+  function imageStage() {
+    /** @type {string[]} */
+    const directories = [];
+    /** @type {string[]} */
+    const skipped = [];
+    let seen = 0;
+    let bled = 0;
+    return {
+      /** @param {string} file */
+      prepare(file) {
+        const resolved = path.resolve(file);
+        if (!rules.get('uploads.images.bleedAlpha') || path.extname(resolved).toLowerCase() !== '.png' || !fs.existsSync(resolved)) return resolved;
+        seen += 1;
+        let output;
+        try {
+          const input = fs.readFileSync(resolved);
+          // Past the pixel cap the card blocks it anyway; do not decode it.
+          const side = ASSET_LIMITS.Image.maxPixels;
+          if (input.length >= PNG_IHDR_END && (input.readUInt32BE(PNG_WIDTH_AT) > side || input.readUInt32BE(PNG_HEIGHT_AT) > side)) return resolved;
+          output = bleedPng(input);
+        } catch (error) {
+          skipped.push(`${path.basename(resolved)} (${errorText(error)})`);
+          return resolved;
+        }
+        if (!output) return resolved;
+        const directory = path.join(stagingRoot, crypto.randomUUID());
+        fs.mkdirSync(directory, { recursive: true });
+        directories.push(directory);
+        const target = path.join(directory, path.basename(resolved));
+        fs.writeFileSync(target, output);
+        bled += 1;
+        return target;
+      },
+      banners() {
+        const banners = [];
+        if (bled) banners.push({ level: 'info', text: `Transparent edges were bled on ${bled} of ${seen} PNG${seen === 1 ? '' : 's'} (chipng), so they will not go dark when Roblox scales them. The preview is exactly what uploads. Turn this off in Settings > Uploads.` });
+        if (skipped.length) banners.push({ level: 'warn', text: `Could not bleed the edges of ${skipped.join(', ')} - uploading as-is.` });
+        return banners;
+      },
+      dispose() { for (const directory of directories) removeStaged(directory); },
+    };
+  }
+
+  const fileUrl = (/** @type {number} */ id, /** @type {number} */ index) => fill(UPLOADS_FILE_URL_TEMPLATE, { id, index });
+  const previewKind = (/** @type {*} */ file) => (file.mimeType.startsWith('audio') ? 'audio' : file.mimeType.startsWith('video') ? 'video' : file.mimeType.startsWith('image') ? 'image' : 'file');
+
+  /** Icons on passes, products and badges go on the card as a gallery. @param {UploadRequest} request */
+  function iconPreview(request) {
+    for (const row of request.batch) if (row.fileIndex >= 0) row.url = fileUrl(request.id, row.fileIndex);
+    const shown = request.batch.filter((/** @type {*} */ row) => row.url);
+    if (shown.length) request.preview = shown.length === 1 ? { kind: 'image', url: shown[0].url } : { kind: 'gallery', urls: shown.map((/** @type {*} */ row) => row.url) };
+    queue.save();
+  }
+
+  // ------------------------------------------------------- list arguments
+
+  /** @param {*} args @param {string} key @param {{allowFolder?: boolean, extensions?: string[]}} [o] @returns {Record<string, *>[]} */
+  function batchItems(args, key, { allowFolder = false, extensions = [] } = {}) {
+    let items = Array.isArray(args[key]) ? args[key] : null;
+    if (!items && allowFolder && args.folder) {
+      const folder = path.resolve(String(args.folder));
+      if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) throw new ToolError(`No such folder: ${folder}`);
+      items = fs.readdirSync(folder).filter((entry) => extensions.includes(path.extname(entry).toLowerCase())).sort().map((entry) => ({ file: path.join(folder, entry) }));
+      if (!items.length) throw new ToolError(`No ${extensions.join('/')} files in ${folder}.`);
+    }
+    if (!items) throw new ToolError(allowFolder ? `Give '${key}' (a list) or 'folder' (a directory).` : `'${key}' must be a list with at least one entry.`);
+    if (!items.length) throw new ToolError(`'${key}' is empty - nothing to do.`);
+    if (items.length > UPLOADS_BATCH_MAX_ITEMS) throw new ToolError(`${items.length} entries is too many for one approval; split it into batches of ${UPLOADS_BATCH_MAX_ITEMS} or fewer.`);
+    return items.map((/** @type {*} */ item, /** @type {number} */ index) => {
+      if (typeof item === 'string') return { file: item };
+      if (!isRecord(item)) throw new ToolError(`'${key}[${index}]' must be an object.`);
+      return item;
+    });
+  }
+
+  /** Probe warnings onto banners, the blockers into one list. @param {*[]} banners @param {string} who @param {*} probe @param {string[]} blockers */
+  function probeBanners(banners, who, probe, blockers) {
+    for (const warning of probe?.warnings || []) banners.unshift({ level: probe.blocking.includes(warning) ? 'danger' : 'warn', text: `${who}: ${warning}` });
+    for (const text of probe?.blocking || []) blockers.push(`${who}: ${text}`);
+  }
+  /** @param {string[]} blockers */
+  const blockedFields = (blockers) => ({ blocked: UPLOADS_BATCH_ONE_BLOCKER_BLOCKS_ALL ? blockers.length > 0 : false, blockedReason: blockers[0] || null });
+
+  /**
+   * Every one failing is a failure; some failing is a result the agent still
+   * needs, because the ones that worked are permanent.
+   * @param {*[]} results @param {string} account
+   */
+  function summarize(results, account) {
+    const failed = results.filter((entry) => !entry.ok);
+    if (results.length && failed.length === results.length) {
+      const first = failed.find((entry) => !String(entry.error).startsWith(UPLOADS_SCREENED_OUT_PREFIX)) || failed[0];
+      const error = /** @type {*} */ (new Error(`All ${results.length} failed. First error: ${first.error}`));
+      error.items = results;
+      throw error;
+    }
+    return { items: results, uploaded: results.length - failed.length, failed: failed.length, account };
+  }
+
+  // ------------------------------------------------------- media uploads
+
+  /** One card, one decision, every file on it. @param {string} tool @param {*} args */
+  async function mediaBatchRequest(tool, args) {
+    const spec = MEDIA_TOOLS[tool];
+    const { assetType } = spec;
+    const extensions = extensionsFor(spec);
+    const context = await targetContext(tool, args, spec.type);
+    const rawItems = batchItems(args, spec.itemsKey, { allowFolder: true, extensions });
+
+    // Where inserted meshes go, resolved in the Studio now: a bad path is
+    // refused here rather than discovered after a permanent upload.
+    let insertParent = null;
+    if (spec.insert) {
+      const parentPath = String(args.parent ?? UPLOADS_INSERT_DEFAULT_PARENT).trim() || UPLOADS_INSERT_DEFAULT_PARENT;
+      if (UPLOADS_MESHES_CHECK_PARENT_FIRST) {
+        try { insertParent = { path: parentPath, resolved: await studio.resolveInsertParent(context.target, parentPath) }; } catch (error) { throw new ToolError(errorText(error)); }
+      } else insertParent = { path: parentPath, resolved: parentPath };
+    }
+
+    const seen = new Set();
+    const items = [];
+    for (const [index, item] of rawItems.entries()) {
+      const file = item.file ? path.resolve(String(item.file)) : null;
+      if (!file) throw new ToolError(`'${spec.itemsKey}[${index}]' needs a file.`);
+      if (!extensions.includes(path.extname(file).toLowerCase())) throw new ToolError(`${file} is not accepted for ${spec.type.toLowerCase()}: the gateway uploads ${extensions.join(', ')}.`);
+      const dedupe = file.toLowerCase();
+      if (UPLOADS_BATCH_REFUSE_DUPLICATE_FILES && seen.has(dedupe)) throw new ToolError(`${file} is listed twice in this batch.`);
+      seen.add(dedupe);
+      const name = String(item.name || (UPLOADS_NAMING_FROM_FILE ? nameFromFile(file) : '')).trim();
+      if (!name) throw new ToolError(`'${spec.itemsKey}[${index}]' needs a name.`);
+      items.push({ file, asset: file, name, description: item.description });
+    }
+
+    const stage = imageStage();
+    try {
+      let probed;
+      try {
+        probed = await Promise.all(items.map((item) => probeFile(assetType === 'Image' ? stage.prepare(item.file) : item.file, assetType)));
+      } catch (error) { throw new ToolError(errorText(error)); }
+      const jobs = items.map((item, index) => ({ ...item, description: attributed(item.description ?? args.description, args.model), probe: probed[index] }));
+      const shared = attributed(args.description, args.model);
+
+      const banners = [];
+      if (context.credentialWarning) banners.push(context.credentialWarning);
+      banners.push(...stage.banners());
+      /** @type {string[]} */
+      const blockers = [];
+      for (const job of jobs) {
+        const duplicate = ledgerCheck(job.probe.hash, job.name);
+        if (duplicate.banner) banners.unshift(duplicate.banner);
+        if (duplicate.blocker) blockers.push(duplicate.blocker);
+        probeBanners(banners, job.name, job.probe, blockers);
+      }
+      const totalBytes = jobs.reduce((sum, job) => sum + job.probe.bytes, 0);
+      const place = context.place;
+
+      const request = queue.create({
+        ...requestBase(tool, spec.type, context, args),
+        title: `Upload ${jobs.length} ${jobs.length === 1 ? spec.noun : plural(spec)}`,
+        subtitle: subtitle(jobs.map((job) => job.name).join(', ')),
+        fields: [
+          { label: spec.type, value: String(jobs.length), strong: true },
+          ...context.fields,
+          ...(insertParent ? [{ label: 'Inserts into', value: insertParent.resolved, mono: true }] : []),
+          { label: 'Total size', value: formatBytes(totalBytes) },
+          { label: 'Description', value: shared, block: true },
+        ],
+        banners,
+        files: jobs.map((job) => job.probe.path),
+        fileHashes: jobs.map((job) => job.probe.hash),
+        ...blockedFields(blockers),
+        batchKind: 'media',
+        batch: jobs.map((job, index) => ({
+          index, name: job.name, asset: job.asset, fileName: path.basename(job.probe.path), kind: previewKind(job.probe), mimeType: job.probe.mimeType,
+          dimensions: job.probe.width ? `${job.probe.width} x ${job.probe.height}` : '', duration: job.probe.durationLabel || '',
+          bytesLabel: job.probe.bytesLabel, description: job.description, url: null,
+        })),
+        preview: null,
+      }, async (approved, progress, media) => {
+        const nowCreds = await requireCredentials(place, spec.type);
+        const results = [];
+        for (const [index, job] of jobs.entries()) {
+          const skipped = screenedOut(approved, index);
+          if (skipped) { results.push({ asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
+          progress(`Uploading ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+          try {
+            const assetId = await roblox.createAsset({
+              apiKey: nowCreds.apiKey, assetType, displayName: job.name, description: job.description, creator: /** @type {*} */ (nowCreds.creator),
+              filePath: approved.files[index], fileContent: media[index],
+              onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
+            });
+            ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
+            /** @type {Record<string, *>} */
+            const entry = { asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
+            // The upload is permanent whatever happens next, so a failed
+            // insert is reported on the entry, never as a failed upload.
+            if (insertParent) {
+              progress(`Inserting ${job.name} into ${insertParent.resolved} in ${context.target.fullId}...`);
+              try {
+                const inserted = await studio.insertAsset(context.target, { assetId, name: job.name, parentPath: insertParent.path });
+                entry.inserted = { ok: true, path: inserted.path, className: inserted.className, meshParts: inserted.meshParts };
+              } catch (error) {
+                entry.inserted = { ok: false, error: errorText(error) };
+              }
+            }
+            results.push(entry);
+          } catch (error) {
+            results.push({ asset: job.asset, name: job.name, ok: false, error: errorText(error) });
+          }
+        }
+        return summarize(results, nowCreds.label);
+      });
+
+      for (const row of request.batch) row.url = fileUrl(request.id, row.index);
+      const kinds = new Set(request.batch.map((/** @type {*} */ row) => row.kind));
+      if (kinds.has('image') && kinds.size === 1) request.preview = { kind: 'gallery', urls: request.batch.map((/** @type {*} */ row) => row.url) };
+      else if (request.batch[0].kind === 'audio' || request.batch[0].kind === 'video') request.preview = { kind: request.batch[0].kind, url: request.batch[0].url, mimeType: request.batch[0].mimeType };
+      queue.save();
+      return request;
+    } finally {
+      stage.dispose();
+    }
+  }
+
+  // -------------------------------------------------- passes and products
+
+  /** @param {string} tool @param {*} args */
+  async function monetizationRequest(tool, args) {
+    const isPass = tool === 'upload_game_passes';
+    const type = isPass ? 'Gamepasses' : 'Products';
+    const noun = isPass ? 'gamepass' : 'developer product';
+    const itemsKey = isPass ? 'game_passes' : 'products';
+    const context = await targetContext(tool, args, type);
+    const rawItems = batchItems(args, itemsKey);
+
+    const stage = imageStage();
+    try {
+      const jobs = [];
+      for (const [index, item] of rawItems.entries()) {
+        const name = String(item.name ?? '').trim();
+        if (!name) throw new ToolError(`'${itemsKey}[${index}]' needs a name.`);
+        if (item.price == null) throw new ToolError(`'${itemsKey}[${index}]' (${name}) needs a price.`);
+        if (typeof item.price === 'boolean' || !Number.isInteger(Number(item.price)) || Number(item.price) < 0) throw new ToolError(`'${itemsKey}[${index}]' (${name}): price must be a whole number of Robux.`);
+        if (UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES && jobs.some((job) => job.name.toLowerCase() === name.toLowerCase())) throw new ToolError(`"${name}" appears twice in this batch.`);
+        let icon = null;
+        try { icon = item.icon ? await probeFile(stage.prepare(String(item.icon)), 'Image') : null; } catch (error) { throw new ToolError(errorText(error)); }
+        jobs.push({ name, price: Number(item.price), description: attributed(item.description, args.model), icon });
+      }
+
+      const place = context.place;
+      const existing = isPass ? await roblox.listGamePasses(place.universeId) : await roblox.listDeveloperProducts(context.credentials.apiKey, place.universeId);
+      const taken = new Set((existing || []).map((/** @type {*} */ entry) => String(entry.name).toLowerCase()));
+
+      const banners = [];
+      if (context.credentialWarning) banners.push(context.credentialWarning);
+      banners.push(...stage.banners());
+      /** @type {string[]} */
+      const blockers = [];
+      for (const job of jobs) {
+        if (taken.has(job.name.toLowerCase())) banners.unshift({ level: 'danger', text: `A ${noun} named "${job.name}" already exists in this universe. Roblox rejects duplicate names, so that one will fail.` });
+        probeBanners(banners, `${job.name} icon`, job.icon, blockers);
+      }
+      const files = jobs.filter((job) => job.icon).map((job) => job.icon);
+      const fileIndex = (/** @type {*} */ job) => (job.icon ? files.indexOf(job.icon) : -1);
+      const total = jobs.reduce((sum, job) => sum + job.price, 0);
+
+      const request = queue.create({
+        ...requestBase(tool, type, context, args),
+        title: `Create ${jobs.length} ${jobs.length === 1 ? noun : nounPlural(noun)}`,
+        subtitle: subtitle(jobs.map((job) => `${job.name} · ${robux(job.price)}`).join(', ')),
+        fields: [
+          { label: type, value: String(jobs.length), strong: true },
+          ...context.fields,
+          { label: 'Prices', value: jobs.map((job) => `${job.name}: ${robux(job.price)}`).join('\n'), block: true },
+          { label: 'You receive', value: `${netOf(total)} per full set sold (after Roblox's ${cutPercent}% cut)` },
+        ],
+        banners,
+        files: files.map((file) => file.path),
+        fileHashes: files.map((file) => file.hash),
+        ...blockedFields(blockers),
+        batchKind: 'monetization',
+        batch: jobs.map((job) => ({
+          name: job.name, price: job.price, priceLabel: robux(job.price), net: netOf(job.price), description: job.description,
+          duplicate: taken.has(job.name.toLowerCase()), fileIndex: fileIndex(job), url: null,
+        })),
+      }, async (approved, progress, media) => {
+        const nowCreds = await requireCredentials(place, type);
+        const results = [];
+        for (const [index, job] of jobs.entries()) {
+          const at = fileIndex(job);
+          const skipped = screenedOut(approved, at);
+          if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
+          progress(`Creating ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+          try {
+            const iconArgs = at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {};
+            const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, ...iconArgs };
+            const id = isPass ? await roblox.createGamePass(fields) : await roblox.createDeveloperProduct(fields);
+            results.push({ name: job.name, ok: true, id, price: job.price, icon: job.icon ? path.basename(job.icon.path) : null });
+          } catch (error) {
+            results.push({ name: job.name, ok: false, error: errorText(error) });
+          }
+        }
+        return summarize(results, nowCreds.label);
+      });
+      iconPreview(request);
+      return request;
+    } finally {
+      stage.dispose();
+    }
+  }
+
+  // -------------------------------------------------------------- badges
+
+  /** @param {*} args */
+  async function badgesRequest(args) {
+    const context = await targetContext('upload_badges', args, 'Badges');
+    const rawItems = batchItems(args, 'badges');
+    const stage = imageStage();
+    try {
+      const jobs = [];
+      for (const [index, item] of rawItems.entries()) {
+        const name = String(item.name ?? '').trim();
+        if (!name) throw new ToolError(`'badges[${index}]' needs a name.`);
+        if (UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES && jobs.some((job) => job.name.toLowerCase() === name.toLowerCase())) throw new ToolError(`"${name}" appears twice in this batch.`);
+        let icon = null;
+        try { icon = item.icon ? await probeFile(stage.prepare(String(item.icon)), 'Image') : null; } catch (error) { throw new ToolError(errorText(error)); }
+        jobs.push({ name, description: attributed(item.description ?? (UPLOADS_BADGES_DESCRIPTION_FROM_NAME ? name : ''), args.model), icon });
+      }
+      const paid = args.paid ? String(args.paid) : null;
+      if (paid && !Object.hasOwn(UPLOADS_BADGES_PAYMENT_SOURCES, paid)) throw new ToolError(`paid must be ${Object.keys(UPLOADS_BADGES_PAYMENT_SOURCES).map((k) => `'${k}'`).join(' or ')}.`);
+      const place = context.place;
+      const needsCookie = UPLOADS_BADGES_ICON_NEEDS_COOKIE && jobs.some((job) => job.icon);
+      const credentialWarning = credentialBanner(context.credentials, { cookie: needsCookie });
+
+      // Every universe gets a few free badge creations per UTC day; past that
+      // each one costs the live price and needs explicit authorisation.
+      let quota;
+      try { quota = Number(await roblox.badgeQuota(place.universeId)); } catch (error) { throw new ToolError(`Could not read the free badge quota: ${errorText(error)}`); }
+      const price = quota >= jobs.length ? 0 : Number(await roblox.badgeCreationPrice());
+      const paidCount = Math.max(0, jobs.length - Math.max(0, quota));
+      const cost = paidCount * price;
+      const unauthorised = UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE && paidCount > 0 && !paid;
+
+      const banners = [
+        ...(credentialWarning ? [credentialWarning] : []),
+        ...stage.banners(),
+        { level: 'info', text: 'Badges can never be deleted. Retired badges are renamed and recycled instead of replaced.' },
+        { level: 'info', text: 'Names and descriptions pass through moderation - a rejected one comes back as an error with that badge uncreated.' },
+      ];
+      if (paidCount === 0) banners.unshift({ level: 'info', text: `${quota} free badge creation${quota === 1 ? '' : 's'} left in this universe today - all ${jobs.length} are free.` });
+      else if (!unauthorised) banners.unshift({ level: 'danger', text: `Only ${Math.max(0, quota)} free creation${quota === 1 ? '' : 's'} left today. Approving SPENDS ${robux(cost)} from ${paid || 'user'} funds for the other ${paidCount}.` });
+      else banners.unshift({ level: 'danger', text: `Only ${Math.max(0, quota)} free creation${quota === 1 ? '' : 's'} left today and the caller did not authorise payment, so this cannot proceed. Deny it, send fewer badges, or re-run with paid="user" or paid="group" to spend ${robux(cost)}.` });
+      /** @type {string[]} */
+      const blockers = [];
+      for (const job of jobs) probeBanners(banners, `${job.name} icon`, job.icon, blockers);
+      const files = jobs.filter((job) => job.icon).map((job) => job.icon);
+      const fileIndex = (/** @type {*} */ job) => (job.icon ? files.indexOf(job.icon) : -1);
+
+      const request = queue.create({
+        ...requestBase('upload_badges', 'Badges', context, args),
+        title: `Create ${jobs.length} badge${jobs.length === 1 ? '' : 's'}`,
+        subtitle: paidCount === 0 ? 'free (within daily quota)' : !unauthorised ? `${robux(cost)} from ${paid || 'user'} funds` : 'blocked - not enough quota, no payment authorisation',
+        fields: [
+          { label: 'Badges', value: String(jobs.length), strong: true },
+          ...context.fields,
+          { label: 'Free quota left today', value: String(quota) },
+          { label: 'Cost', value: cost ? robux(cost) : 'free', strong: cost > 0 },
+          { label: 'Payment source', value: paid ? `${paid} funds` : 'not authorised' },
+        ],
+        banners,
+        files: files.map((file) => file.path),
+        fileHashes: files.map((file) => file.hash),
+        blocked: unauthorised || blockedFields(blockers).blocked,
+        blockedReason: unauthorised ? `Not enough free badge quota (${Math.max(0, quota)} left, ${jobs.length} requested) and no payment source was authorised.` : blockers[0] || null,
+        batchKind: 'badges',
+        batch: jobs.map((job) => ({ name: job.name, description: job.description, fileIndex: fileIndex(job), url: null })),
+      }, async (approved, progress, media) => {
+        const nowCreds = await requireCredentials(place, 'Badges', { cookie: needsCookie });
+        const results = [];
+        for (const [index, job] of jobs.entries()) {
+          // A badge whose icon was flagged is not created at all: badges can
+          // never be deleted, and one with the default icon is not what was asked.
+          const skipped = UPLOADS_BADGES_SKIP_FLAGGED_ICON ? screenedOut(approved, fileIndex(job)) : null;
+          if (skipped) { results.push({ name: job.name, ok: false, error: skipped }); continue; }
+          progress(`Creating badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+          try {
+            const currentQuota = Number(await roblox.badgeQuota(place.universeId));
+            const expectedCost = currentQuota > 0 ? 0 : Number(await roblox.badgeCreationPrice());
+            if (expectedCost > 0 && !paid && UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE) throw new Error(`Free quota ran out and no payment source was authorised (would cost ${robux(expectedCost)}).`);
+            const id = await roblox.createBadge({
+              apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description,
+              paymentSource: /** @type {*} */ (UPLOADS_BADGES_PAYMENT_SOURCES)[paid || 'user'], expectedCost,
+            });
+            // Badges are created with the default icon; setting the real one is
+            // a separate cookie call that must not undo the creation.
+            let icon = null;
+            const at = fileIndex(job);
+            if (at >= 0) {
+              try {
+                progress(`Setting the icon for ${job.name}...`);
+                const outcome = await roblox.setBadgeIcon({ cookie: nowCreds.cookie, badgeId: id, filePath: approved.files[at], fileContent: media[at] });
+                icon = { ok: true, assetId: outcome.assetId };
+              } catch (error) {
+                icon = { ok: false, error: errorText(error) };
+              }
+            }
+            results.push({ name: job.name, ok: true, id, cost: expectedCost, icon });
+          } catch (error) {
+            results.push({ name: job.name, ok: false, error: errorText(error) });
+          }
+        }
+        return summarize(results, nowCreds.label);
+      });
+      iconPreview(request);
+      return request;
+    } finally {
+      stage.dispose();
+    }
+  }
+
+  /** @param {*} args */
+  async function badgeUpdatesRequest(args) {
+    const context = await targetContext('update_badges', args, 'Badge edits');
+    const items = batchItems(args, 'badges');
+    const jobs = [];
+    for (const [index, item] of items.entries()) {
+      const badgeId = String(item.badge_id ?? '').trim();
+      if (!/^\d+$/.test(badgeId)) throw new ToolError(`'badges[${index}]': badge_id must be numeric, got '${item.badge_id ?? '(missing)'}'.`);
+      if (item.name == null && item.description == null) throw new ToolError(`'badges[${index}]' (badge ${badgeId}): give a new name, a new description, or both.`);
+      const badge = await roblox.getBadge(badgeId).catch(() => null);
+      jobs.push({ badgeId, current: badge, name: item.name != null ? String(item.name) : null, description: item.description != null ? String(item.description) : null });
+    }
+    const place = context.place;
+    return queue.create({
+      ...requestBase('update_badges', 'Badge edits', context, args),
+      title: jobs.length === 1 ? `Edit badge: ${jobs[0].current?.name || jobs[0].badgeId}` : `Edit ${jobs.length} badges`,
+      subtitle: subtitle(jobs.map((job) => job.current?.name || job.badgeId).join(', ')),
+      fields: [{ label: 'Badges', value: String(jobs.length), strong: true }, ...context.fields],
+      banners: [
+        ...(context.credentialWarning ? [context.credentialWarning] : []),
+        { level: 'info', text: 'Text runs through moderation; a rejected name comes back as an error and leaves that badge unchanged. The gateway reads each badge back afterwards to confirm what landed.' },
+      ],
+      files: [],
+      batchKind: 'badge-edits',
+      batch: jobs.map((job) => ({
+        badgeId: job.badgeId, name: job.current?.name || job.badgeId, asset: job.badgeId, nameBefore: job.current?.name || 'unknown', nameAfter: job.name,
+        descriptionBefore: job.current?.description || '', descriptionAfter: job.description,
+      })),
+    }, async (_approved, progress) => {
+      const nowCreds = await requireCredentials(place, 'Badge edits');
+      const results = [];
+      for (const [index, job] of jobs.entries()) {
+        progress(`Patching badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.current?.name || job.badgeId}`);
+        try {
+          await roblox.updateBadge({ apiKey: nowCreds.apiKey, badgeId: job.badgeId, name: job.name ?? undefined, description: job.description ?? undefined });
+          const after = await roblox.getBadge(job.badgeId).catch(() => null);
+          results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: true, id: job.badgeId, name: after?.name ?? job.name, description: after?.description ?? job.description });
+        } catch (error) {
+          results.push({ asset: job.badgeId, badge_id: job.badgeId, ok: false, error: errorText(error) });
+        }
+      }
+      return summarize(results, nowCreds.label);
+    });
+  }
+
+  // ------------------------------------------- gamepass and product edits
+
+  /** @param {string} tool @param {*} args */
+  async function monetizationUpdatesRequest(tool, args) {
+    const isPass = tool === 'update_game_passes';
+    const type = isPass ? 'Gamepass edits' : 'Product edits';
+    const noun = isPass ? 'gamepass' : 'developer product';
+    const Noun = isPass ? 'Gamepass' : 'Developer product';
+    const itemsKey = isPass ? 'game_passes' : 'products';
+    const idKey = isPass ? 'game_pass_id' : 'product_id';
+    const context = await targetContext(tool, args, type);
+    const items = batchItems(args, itemsKey);
+    const place = context.place;
+    const apiKey = context.credentials.apiKey;
+    const read = (/** @type {string} */ key, /** @type {string} */ id) => (isPass ? roblox.getGamePass(key, place.universeId, id) : roblox.getDeveloperProduct(key, place.universeId, id));
+    const stage = imageStage();
+    try {
+      const jobs = [];
+      for (const [index, item] of items.entries()) {
+        const id = String(item[idKey] ?? '').trim();
+        if (!/^\d+$/.test(id)) throw new ToolError(`'${itemsKey}[${index}]': ${idKey} must be numeric, got '${item[idKey] ?? '(missing)'}'.`);
+        const where = `'${itemsKey}[${index}]' (${noun} ${id})`;
+        if (jobs.some((job) => job.id === id)) throw new ToolError(`${Noun} ${id} appears twice in this batch.`);
+        if (item.name == null && item.description == null && item.price == null && item.is_for_sale == null && !item.icon) throw new ToolError(`${where}: give at least one of name, description, price, is_for_sale or icon.`);
+        if (item.name != null && !String(item.name).trim()) throw new ToolError(`${where}: name cannot be empty.`);
+        if (item.price != null && (!Number.isInteger(Number(item.price)) || Number(item.price) < 0)) throw new ToolError(`${where}: price must be a whole number of Robux.`);
+        if (item.is_for_sale != null && typeof item.is_for_sale !== 'boolean') throw new ToolError(`${where}: is_for_sale must be true or false.`);
+        const name = item.name != null ? String(item.name).trim() : null;
+        if (UPLOADS_BATCH_REFUSE_DUPLICATE_NAMES && name && jobs.some((job) => job.name?.toLowerCase() === name.toLowerCase())) throw new ToolError(`"${name}" appears twice in this batch.`);
+        let icon = null;
+        try { icon = item.icon ? await probeFile(stage.prepare(String(item.icon)), 'Image') : null; } catch (error) { throw new ToolError(errorText(error)); }
+        jobs.push({
+          id, current: apiKey ? await read(apiKey, id).catch(() => null) : null, name,
+          description: item.description != null ? attributed(item.description, args.model) : null,
+          price: item.price != null ? Number(item.price) : null, isForSale: item.is_for_sale ?? null, icon,
+        });
+      }
+
+      // Renaming onto another item's name is rejected by Roblox, so check
+      // against everything in the universe except the one being renamed.
+      const existing = isPass ? await roblox.listGamePasses(place.universeId) : apiKey ? await roblox.listDeveloperProducts(apiKey, place.universeId) : null;
+      const takenBy = new Map((existing || []).map((/** @type {*} */ entry) => [String(entry.name).toLowerCase(), String(entry.productId ?? entry.gamePassId ?? entry.id)]));
+      const duplicate = (/** @type {*} */ job) => Boolean(job.name) && takenBy.has(job.name.toLowerCase()) && takenBy.get(job.name.toLowerCase()) !== job.id;
+      const label = (/** @type {*} */ job) => job.current?.name || job.id;
+      const priceLabel = (/** @type {*} */ price) => (price == null ? null : robux(price));
+      const saleLabel = (/** @type {*} */ value) => (value == null ? null : value ? 'on sale' : 'off sale');
+
+      const banners = [];
+      if (context.credentialWarning) banners.push(context.credentialWarning);
+      banners.push(...stage.banners());
+      banners.push({ level: 'info', text: `Only the fields shown change. Text runs through moderation; the gateway reads each ${noun} back afterwards to confirm what landed.` });
+      /** @type {string[]} */
+      const blockers = [];
+      for (const job of jobs) {
+        if (apiKey && !job.current) banners.unshift({ level: 'warn', text: `${Noun} ${job.id} could not be read in this universe - it may not exist or may belong to another game, in which case that one will fail.` });
+        if (job.current?.isImmutable) banners.unshift({ level: 'danger', text: `${label(job)} is immutable (for example a commerce product), so Roblox will refuse to change it.` });
+        if (duplicate(job)) banners.unshift({ level: 'danger', text: `Another ${noun} is already named "${job.name}". Roblox rejects duplicate names, so that one will fail.` });
+        if (job.isForSale === false) banners.unshift({ level: 'warn', text: `${label(job)} is being taken OFF SALE - ${isPass ? 'players can no longer buy it' : 'in-game purchases of it will stop working'}.` });
+        probeBanners(banners, `${label(job)} icon`, job.icon, blockers);
+      }
+      const files = jobs.filter((job) => job.icon).map((job) => job.icon);
+      const fileIndex = (/** @type {*} */ job) => (job.icon ? files.indexOf(job.icon) : -1);
+
+      const request = queue.create({
+        ...requestBase(tool, type, context, args),
+        title: jobs.length === 1 ? `Edit ${noun}: ${label(jobs[0])}` : `Edit ${jobs.length} ${nounPlural(noun)}`,
+        subtitle: subtitle(jobs.map(label).join(', ')),
+        fields: [{ label: isPass ? 'Gamepasses' : 'Products', value: String(jobs.length), strong: true }, ...context.fields],
+        banners,
+        files: files.map((file) => file.path),
+        fileHashes: files.map((file) => file.hash),
+        ...blockedFields(blockers),
+        batchKind: 'monetization-edits',
+        batch: jobs.map((job) => ({
+          id: job.id, name: label(job), asset: job.id, nameBefore: job.current?.name || 'unknown', nameAfter: job.name, duplicate: duplicate(job),
+          priceBefore: priceLabel(priceOf(job.current)) || 'unknown', priceAfter: priceLabel(job.price), net: job.price != null ? netOf(job.price) : null,
+          descriptionBefore: job.current?.description || '', descriptionAfter: job.description,
+          saleBefore: saleLabel(job.current?.isForSale) || 'unknown', saleAfter: saleLabel(job.isForSale), fileIndex: fileIndex(job), url: null,
+        })),
+      }, async (approved, progress, media) => {
+        const nowCreds = await requireCredentials(place, type);
+        const results = [];
+        for (const [index, job] of jobs.entries()) {
+          // A flagged icon skips the whole edit, so no half of it lands.
+          const at = fileIndex(job);
+          const skipped = screenedOut(approved, at);
+          if (skipped) { results.push({ asset: job.id, [idKey]: job.id, ok: false, error: skipped }); continue; }
+          progress(`Patching ${noun} ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${label(job)}`);
+          try {
+            const fields = {
+              apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name ?? undefined, description: job.description ?? undefined,
+              price: job.price ?? undefined, isForSale: job.isForSale ?? undefined, ...(at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {}),
+            };
+            await (isPass ? roblox.updateGamePass({ ...fields, gamePassId: job.id }) : roblox.updateDeveloperProduct({ ...fields, productId: job.id }));
+            const after = await read(nowCreds.apiKey, job.id).catch(() => null);
+            results.push({
+              asset: job.id, [idKey]: job.id, ok: true, id: job.id,
+              name: after?.name ?? job.name ?? job.current?.name ?? null,
+              description: after?.description ?? job.description ?? job.current?.description ?? null,
+              price: priceOf(after) ?? job.price ?? priceOf(job.current),
+              is_for_sale: after?.isForSale ?? job.isForSale ?? job.current?.isForSale ?? null,
+              icon: job.icon ? path.basename(job.icon.path) : null,
+            });
+          } catch (error) {
+            results.push({ asset: job.id, [idKey]: job.id, ok: false, error: errorText(error) });
+          }
+        }
+        return summarize(results, nowCreds.label);
+      });
+      iconPreview(request);
+      return request;
+    } finally {
+      stage.dispose();
+    }
+  }
+
+  // ---------------------------------------------------------- animations
+
+  /**
+   * upload_animations: KeyframeSequences become Animation assets through
+   * AssetService:CreateAssetAsync inside the target Studio, under its
+   * signed-in user or group_id. With uploads.animations.requireApproval off
+   * (today) it runs at once; on, it waits on the approval card like the rest.
+   * @param {*} args
+   */
+  async function animationsTool(args) {
+    const fail = (/** @type {string} */ error) => result({ ok: false, error }, true);
+    const raw = String(args.target_studio_id || '').trim();
+    if (!raw) return fail('upload_animations requires target_studio_id (machine-prefixed, from list_roblox_studios) of the Studio that holds the KeyframeSequences.');
+    const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((/** @type {*} */ p) => String(p).trim()).filter(Boolean) : [];
+    if (!paths.length) return fail('upload_animations requires instance_paths: a list of KeyframeSequence paths, e.g. ["game.Workspace.Rig.AnimSaves.Walk"]. The Animation Editor\'s Save creates them under <Rig>.AnimSaves.');
+    const parsed = parseTarget(raw);
+    if ('problem' in parsed) return fail(`upload_animations requires explicit stateless routing. ${parsed.problem}`);
+    /** @type {Target} */
+    const target = typeof router.target === 'function' ? router.target(parsed.fullId, 'upload_animations') : parsed;
+    const description = String(args.description ?? UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION).trim();
+    let groupId = null;
+    if (args.group_id !== undefined && args.group_id !== null && String(args.group_id).trim() !== '') {
+      if (!/^\d+$/.test(String(args.group_id).trim())) return fail(`upload_animations: group_id must be a numeric Roblox group id, got '${args.group_id}'.`);
+      groupId = String(args.group_id).trim();
+    }
+    const run = async () => {
+      const outcome = await studio.createAnimations(target, { paths, description, groupId });
+      if (outcome.error) return { error: outcome.error };
+      const report = outcome.report;
+      activity.event({ type: 'upload', machine: target.machine, studio: target.fullId, message: `upload_animations: ${report.uploaded}/${report.total} uploaded as ${report.creatorType}${groupId ? ` ${groupId}` : ''}${report.failed === 0 ? '' : ` (${report.failed} failed)`}` });
+      return { report };
+    };
+
+    if (!rules.get('uploads.animations.requireApproval')) {
+      const outcome = await run();
+      if (outcome.error) return result({ ok: false, stage: 'upload', error: outcome.error }, true);
+      const report = outcome.report;
+      const ok = report.failed === 0;
+      return result({
+        ok, creatorType: report.creatorType, creatorId: report.creatorId ?? null, total: report.total, uploaded: report.uploaded, failed: report.failed, items: report.items,
+        note: ok ? UPLOADS_TEXT_ANIMATIONS_OK : UPLOADS_TEXT_ANIMATIONS_FAILED,
+      }, !ok && report.uploaded === 0);
+    }
+
+    const request = queue.create({
+      tool: 'upload_animations', type: 'Animations', account: "the Studio's signed-in user", accountId: null, model: args.model ?? null, target: target.fullId,
+      project: { target: target.fullId, machine: target.machine }, editable: {}, noAutoDecide: true,
+      title: `Upload ${paths.length} animation${paths.length === 1 ? '' : 's'}`,
+      subtitle: subtitle(paths.join(', ')),
+      fields: [
+        { label: 'Animations', value: String(paths.length), strong: true },
+        { label: 'Studio', value: target.fullId, mono: true },
+        { label: 'Uploads as', value: groupId ? `group ${groupId}` : "the Studio's signed-in user" },
+        { label: 'Description', value: description, block: true },
+      ],
+      banners: [{ level: 'info', text: 'Animation assets cannot be deleted afterwards, only archived.' }],
+      files: [], batchKind: 'animations',
+      batch: paths.map((/** @type {string} */ p) => ({ name: p.split('.').pop(), asset: p })),
+    }, async () => {
+      const outcome = await run();
+      if (outcome.error) throw new Error(outcome.error);
+      return summarize(outcome.report.items, groupId ? `group ${groupId}` : "the Studio's signed-in user");
+    });
+    activity.event({ type: 'upload-approval', message: `upload_animations request #${request.id} waits for approval (Animation uploads wait for approval is on)`, id: request.id });
+    return finishRequest(request);
+  }
+
+  // ------------------------------------------------------- MCP interface
+
+  // Compact on the wire: the text exists for clients that ignore structuredContent.
+  /** @param {*} value @param {boolean} [isError] @returns {ToolResult} */
+  const result = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError });
+  const failure = (/** @type {string} */ message) => result({ ok: false, error: message }, true);
+
+  /** What agents are told about declined items (rule uploads.onDecline.agentAction). */
+  function onDeclineText() {
+    const action = rules.get('uploads.onDecline.agentAction');
+    if (action === 'askUser') return UPLOADS_TEXT_ON_DECLINE_ASK_USER;
+    if (action === 'stop') return UPLOADS_TEXT_ON_DECLINE_STOP;
+    return /** @type {string} */ (rules.def('uploads.onDecline.agentAction').agentText);
+  }
+
+  /**
+   * How a request reads back to the agent: only what it did not already send
+   * or know, and a note only when there is something to act on.
+   * @param {UploadRequest|null} request
+   */
+  function describeOutcome(request) {
+    if (!request) return failure('That request no longer exists.');
+    const base = {
+      request_id: request.id,
+      tool: request.tool,
+      state: request.state,
+      decided_by: request.decidedBy || (request.state === 'pending' ? null : 'user'),
+      account: request.result?.account || request.account || null,
+      creator: request.project?.creatorType ? `${request.project.creatorType} ${request.project.creatorId}` : null,
+    };
+    const items = request.result?.items;
+    if (request.state === 'completed') {
+      const list = items || [];
+      const failed = request.result?.failed ?? list.filter((/** @type {*} */ entry) => !entry.ok).length;
+      const notInserted = list.filter((/** @type {*} */ entry) => entry.inserted && !entry.inserted.ok).length;
+      const screened = list.filter((/** @type {*} */ entry) => !entry.ok && String(entry.error || '').startsWith(UPLOADS_SCREENED_OUT_PREFIX)).length;
+      const notes = [];
+      if (screened) notes.push(fill(UPLOADS_TEXT_PARTLY_UPLOADED, { screened }));
+      if (failed - screened > 0) notes.push(fill(UPLOADS_TEXT_SOME_FAILED, { failed: failed - screened }));
+      else if (screened) notes.push(UPLOADS_TEXT_REST_PERMANENT);
+      if (notInserted) notes.push(fill(UPLOADS_TEXT_NOT_INSERTED, { count: notInserted }));
+      return result({ ok: true, ...base, uploaded: request.result?.uploaded ?? list.filter((/** @type {*} */ entry) => entry.ok).length, failed, items: list, ...(notes.length ? { note: notes.join(' ') } : {}) });
+    }
+    if (request.state === 'denied') {
+      const declined = declinedItems(request);
+      const review = request.review?.state === 'done' ? request.review : null;
+      const unflagged = declined.filter((/** @type {*} */ entry) => entry.flagged === false).length;
+      return result({
+        ok: false,
+        ...base,
+        deny_reason: request.denyReason || null,
+        ...(declined.length ? { items: declined } : {}),
+        ...(review ? { screening: { verdict: review.verdict, summary: review.summary || '', concerns: review.concerns || [] } } : {}),
+        note: [
+          UPLOADS_TEXT_NOTHING_SENT,
+          declined.length ? fill(UPLOADS_TEXT_DECLINED_REASONS, { screened: UPLOADS_SCREENED_OUT_PREFIX.trim(), declined: UPLOADS_DECLINED_PREFIX.trim() }) : '',
+          onDeclineText(),
+          unflagged ? fill(UPLOADS_TEXT_UNFLAGGED_IN_DECLINED, { count: unflagged }) : '',
+        ].filter(Boolean).join(' '),
+      }, true);
+    }
+    if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items } : {}), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
+    if (request.state === 'expired') {
+      const ttl = rules.get('uploads.approval.ttlHours');
+      return result({ ok: false, ...base, error: request.error || fill(/** @type {string} */ (rules.def('uploads.approval.ttlHours').agentText), { id: request.id, ttlHours: ttl }), note: UPLOADS_TEXT_NOTHING_SENT }, true);
+    }
+    if (request.state === 'cancelled') {
+      return result({
+        ok: false, ...base, cancel_reason: request.cancelReason || null,
+        cancelled_by: request.cancelledBy?.model ? `agent (${request.cancelledBy.model})` : request.cancelledBy?.by || 'agent',
+        note: UPLOADS_TEXT_CANCELLED_NOTE,
+      }, true);
+    }
+    if (request.state === 'approved' || request.state === 'running') {
+      return result({ ok: null, ...base, progress: request.progress || null, note: fill(UPLOADS_TEXT_APPROVED_UPLOADING, { id: request.id }) });
+    }
+    return result({ ok: null, ...base, note: fill(UPLOADS_TEXT_STILL_PENDING, { id: request.id }) });
+  }
+
+  // ----------------------------------------------------- auto-decisions
+
+  const coverageOk = (/** @type {*} */ request) => !UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE || hasCompleteCoverage(request);
+
+  /** Approves on a rule's say-so, recorded in Activity. @param {UploadRequest} request @param {string} rule @param {string} decidedBy @param {string} summary */
+  async function autoApprove(request, rule, decidedBy, summary) {
+    activity.decide({ rule, action: 'approve', machine: request.project?.machine, summary: `Approved upload request #${request.id} without asking: ${summary}`, detail: { id: request.id, tool: request.tool } });
+    await queue.approve(request.id, {}, { decidedBy });
+  }
+
+  /** @param {UploadRequest} request @param {string} rule @param {string} reason */
+  function autoDecline(request, rule, reason) {
+    activity.decide({ rule, action: 'decline', machine: request.project?.machine, summary: `Declined upload request #${request.id}: ${reason}`, detail: { id: request.id, tool: request.tool } });
+    queue.deny(request.id, reason, { decidedBy: 'screening' });
+  }
+
+  /** Nothing to look at: approve now (uploads.autoDecide.approveWithoutImages). @param {UploadRequest} request */
+  async function approveIfNothingToReview(request) {
+    if (request.state !== 'pending' || request.blocked) return;
+    if (!autoApproveReason(request)) return;
+    await autoApprove(request, 'uploads.autoDecide.approveWithoutImages', 'no-images', 'it carries no image to screen');
+  }
+
+  /** What a clear or caution verdict may decide. @param {UploadRequest} request @param {string} verdict @param {string} [note] */
+  async function applyVerdict(request, verdict, note = '') {
+    if (verdict === 'clear' && rules.get('uploads.autoDecide.approveClear') && coverageOk(request)) {
+      await autoApprove(request, 'uploads.autoDecide.approveClear', 'screening', `the screening called every image clear${note}`);
+      return;
+    }
+    if (verdict === 'caution') {
+      const choice = rules.get('uploads.autoDecide.caution');
+      if (choice === 'approve' && coverageOk(request)) await autoApprove(request, 'uploads.autoDecide.caution', 'screening', `the screening said caution${note}`);
+      else if (choice === 'decline') autoDecline(request, 'uploads.autoDecide.caution', request.review?.summary || 'the screening said caution');
+    }
+  }
+
+  /** What the screening may decide on its own. @param {UploadRequest} request */
+  async function applyScreeningPolicy(request) {
+    if (request.state !== 'pending' || request.blocked || request.noAutoDecide) return;
+    const verdict = request.review?.verdict;
+    if (verdict !== 'violation') return applyVerdict(request, verdict);
+    if (!rules.get('uploads.autoDecide.declineViolations')) return;
+    // Images flagged on their own are left out and the rest go on as their
+    // own verdict allows; the whole request is refused only when nothing
+    // would be left, or when the violation can't be pinned on single images.
+    const split = rules.get('uploads.autoDecide.splitViolations') ? screeningSplit(request.review) : null;
+    const rows = request.batch || [];
+    const left = split ? rows.filter((/** @type {*} */ row) => !split.flagged.some((/** @type {*} */ entry) => entry.index === rowFile(row))).length : 0;
+    if (!split || !left) {
+      autoDecline(request, 'uploads.autoDecide.declineViolations', request.review.summary);
+      return;
+    }
+    const skipped = rows.length - left;
+    const banner = {
+      level: 'danger',
+      text: `The screening flagged ${skipped} of ${rows.length}, so ${skipped === 1 ? 'it is' : 'they are'} left out and the other ${left} go${left === 1 ? 'es' : ''} ahead: ${split.flagged.map((/** @type {*} */ entry) => `${entry.label} (${entry.reason})`).join('; ')}.`,
+    };
+    queue.update(request, { screenedOut: split.flagged, banners: [banner, ...(request.banners || [])] });
+    activity.decide({ rule: 'uploads.autoDecide.splitViolations', action: 'skip', machine: request.project?.machine, summary: `Left ${skipped} of ${rows.length} out of upload request #${request.id}: the screening flagged them`, detail: { id: request.id, flagged: split.flagged.map((/** @type {*} */ e) => e.label) } });
+    await applyVerdict(request, split.restVerdict, ` (without the ${skipped} it flagged)`);
+  }
+
+  /**
+   * Advisory screening, started the moment a request exists and never waited
+   * on by the card: the verdict lands when ready.
+   * @param {UploadRequest} request
+   */
+  function startReview(request) {
+    if (!willScreen(request)) return;
+    const model = String(rules.get('screening.model'));
+    const effort = String(rules.get('screening.effort'));
+    queue.update(request, { review: { state: 'running', model, effort, provider: provider.name } });
+    const work = runScreening(request, {
+      provider, template: String(rules.get('screening.prompt')), standards: standards(), model,
+      fallbackModel: String(rules.get('screening.fallbackModel') || ''), effort, tmpDir: deps.tmpDir, now,
+    })
+      .then(async (verdict) => {
+        activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.model}, ${verdict.calls} call(s))` });
+        queue.update(request, { review: { state: 'done', ...verdict } });
+        await applyScreeningPolicy(request);
+        announceIfWaiting(request);
+      })
+      .catch((error) => {
+        // A failed screening never makes a request harder to approve, unless
+        // screening.onError says to decline.
+        queue.update(request, { review: { state: 'error', error: errorText(error) } });
+        if (request.state === 'pending' && rules.get('screening.onError') === 'decline') {
+          activity.decide({ rule: 'screening.onError', action: 'decline', machine: request.project?.machine, summary: `Declined upload request #${request.id}: the screening failed (${errorText(error)})`, detail: { id: request.id } });
+          queue.deny(request.id, `the screening failed: ${errorText(error)}`, { decidedBy: 'screening' });
+          return;
+        }
+        activity.event({ type: 'upload-screening', id: request.id, message: `Screening failed for request #${request.id}: ${errorText(error)}; a person decides` });
+        announceIfWaiting(request);
+      });
+    screenings.add(work);
+    work.finally(() => screenings.delete(work));
+  }
+
+  /** Screen, auto-approve what needs nobody, then wait for the decision. @param {UploadRequest} request */
+  async function finishRequest(request) {
+    startReview(request);
+    // Awaited, so an agent creating a product with no icon gets its id back
+    // from this one call (UPLOADS_APPROVAL_ANSWER_INLINE).
+    if (UPLOADS_APPROVAL_ANSWER_INLINE) await approveIfNothingToReview(request);
+    else void approveIfNothingToReview(request);
+    const decided = await queue.wait(request.id, waitMs);
+    return describeOutcome(decided || queue.get(request.id));
+  }
+
+  /** @param {*} args */
+  async function contextTool(args) {
+    const parsed = parseTarget(args.target_studio_id);
+    if ('problem' in parsed) throw new ToolError(`asset_context needs target_studio_id. ${parsed.problem}`);
+    /** @type {Target} */
+    const target = typeof router.target === 'function' ? router.target(parsed.fullId, 'asset_context') : parsed;
+    let place;
+    try { place = await studio.requirePlace(target); } catch (error) { throw new ToolError(errorText(error)); }
+    const account = accounts.active();
+    const described = await accounts.describe(account);
+    const creator = { type: place.creatorType === 'Group' ? 'group' : 'user', id: String(place.creatorId) };
+    const [game, creatorLabel, quota] = await Promise.all([roblox.gameInfo(place.universeId), roblox.creatorLabel(creator), roblox.badgeQuota(place.universeId).catch(() => null)]);
+    /** @type {Record<string, boolean>} */
+    const keys = {};
+    for (const use of ACCOUNTS_KEYS_USES) keys[use] = Boolean(await accounts.keyFor(account, use));
+    const warnings = credentialProblems({ ...(await credentialsNow(place, null)), apiKey: 'x' }, {});
+    const cookieAllowed = rules.get('accounts.cookie.allowed') === true;
+    return result({
+      ok: true,
+      place: { placeId: place.placeId, universeId: place.universeId, game: game?.name || null },
+      creator: { type: creator.type, id: creator.id, label: creatorLabel || `${creator.type} ${creator.id}` },
+      uploadsAs: described?.label || 'no account selected - add one on the Settings > Accounts tab',
+      accountUserId: described?.userId || null,
+      openCloudKeys: keys,
+      robloSecurityCookie: !cookieAllowed ? 'not allowed in Settings (badge icons will not work)' : described?.hasCookie ? 'present (needed only for badge icons)' : 'missing (badge icons will not work)',
+      freeBadgeQuotaToday: quota,
+      warnings,
+    });
+  }
+
+  /**
+   * An agent withdrawing a pending request (UPLOADS_CANCEL_WHO: any agent;
+   * each cancel is recorded with its model and reason).
+   * @param {*} args
+   */
+  function cancelTool(args) {
+    const id = args.request_id;
+    if (id === undefined || id === null || String(id).trim() === '') throw new ToolError('cancel_asset_request needs request_id: the id the upload tool returned.');
+    const reason = String(args.reason ?? '').trim();
+    if (UPLOADS_CANCEL_REQUIRE_REASON && !reason) throw new ToolError(UPLOADS_CANCEL_REQUIRE_REASON_TEXT);
+    const request = queue.get(id);
+    if (!request) return failure(`No request ${id}.`);
+    if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, error: cancelRefusal(request) }, true);
+    const model = args.model ? String(args.model).trim() : null;
+    queue.cancel(request.id, { reason, by: 'agent', model });
+    activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} cancelled by an agent${model ? ` (${model})` : ''}: ${reason}` });
+    return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, note: UPLOADS_TEXT_CANCEL_DONE });
+  }
+
+  /** @type {Record<string, (args: *) => Promise<UploadRequest>>} */
+  const builders = {
+    upload_images: (args) => mediaBatchRequest('upload_images', args),
+    upload_audios: (args) => mediaBatchRequest('upload_audios', args),
+    upload_videos: (args) => mediaBatchRequest('upload_videos', args),
+    upload_models: (args) => mediaBatchRequest('upload_models', args),
+    upload_meshes: (args) => mediaBatchRequest('upload_meshes', args),
+    upload_game_passes: (args) => monetizationRequest('upload_game_passes', args),
+    upload_products: (args) => monetizationRequest('upload_products', args),
+    update_game_passes: (args) => monetizationUpdatesRequest('update_game_passes', args),
+    update_products: (args) => monetizationUpdatesRequest('update_products', args),
+    upload_badges: (args) => badgesRequest(args),
+    update_badges: (args) => badgeUpdatesRequest(args),
+  };
+
+  /**
+   * Runs one tool. Never throws: refusals and bad arguments come back as
+   * {ok: false, error} results, as in v2.
+   * @param {string} name @param {*} [args] @returns {Promise<ToolResult>}
+   */
+  async function handleTool(name, args = {}) {
+    try {
+      if (name === 'asset_context') return await contextTool(args);
+      if (name === 'asset_request_status') {
+        const request = queue.get(args.request_id);
+        if (!request) return failure(`No request ${args.request_id}.`);
+        if (args.wait === false) return describeOutcome(request);
+        return describeOutcome(await queue.wait(request.id, waitMs));
+      }
+      if (name === 'cancel_asset_request') return cancelTool(args);
+      if (name === 'upload_animations') return await animationsTool(args);
+      const builder = builders[name];
+      if (!builder) return failure(`Unknown asset tool '${name}'.`);
+      return await finishRequest(await builder(args));
+    } catch (error) {
+      const message = error instanceof ToolError || error instanceof AttributionError || error instanceof RuleRefusal ? errorText(error) : `${name} could not be prepared: ${errorText(error)}`;
+      activity.event({ type: 'upload-refused', tool: name, message });
+      return failure(message);
+    }
+  }
+
+  // --------------------------------------------------- the dashboard API
+
+  /**
+   * Who may approve or decline: the hub's own dashboard session always, a
+   * paired device only with devices.canApprove. Refusals are Decisions.
+   * @param {Caller|undefined} caller @param {'approve'|'decline'} action @param {*} id @returns {string} who, for the record
+   */
+  function approver(caller, action, id) {
+    if (caller?.hub === true) return 'hub';
+    const device = typeof caller?.device === 'string' && caller.device ? caller.device : null;
+    if (!device) {
+      if (!UPLOADS_APPROVE_NEEDS_CALLER) return 'unknown';
+      throw new RuleRefusal(activity.decide({ constant: 'uploads.UPLOADS_APPROVE_NEEDS_CALLER', action: 'refuse', summary: `Refused to ${action} upload request #${id}: the caller named no device`, agentText: UPLOADS_APPROVE_NEEDS_CALLER_TEXT, detail: { action, id } }));
+    }
+    if (rules.get('devices.canApprove', { machine: device }) !== true) {
+      throw new RuleRefusal(activity.decide({ rule: 'devices.canApprove', action: 'refuse', machine: device, summary: `Refused to ${action} upload request #${id} from '${device}': it may not approve uploads`, agentText: UPLOADS_DEVICE_CANNOT_APPROVE_TEXT, detail: { device, action, id } }));
+    }
+    return device;
+  }
+
+  /** Account changes only from the hub's own dashboard. @param {Caller|undefined} caller @param {string} what */
+  function requireHub(caller, what) {
+    if (caller?.hub === true || !ACCOUNTS_CHANGE_ONLY_FROM_HUB) return;
+    throw new RuleRefusal(activity.decide({ constant: 'accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB', action: 'refuse', machine: caller?.device, summary: `Refused to ${what}: accounts change only from the hub's dashboard`, detail: { device: caller?.device ?? null } }));
+  }
+
+  /** The requests that wait on a person now: pending, past the screening, not about to approve themselves. */
+  const needsYouCount = () => queue.pending().filter((request) => request.review?.state !== 'running' && !willAutoApprove(request)).length;
+
+  async function accountsView() {
+    const list = await accounts.list();
+    await Promise.all(list.map(async (account) => {
+      const userId = account?.identity?.id || account?.userId;
+      if (account && userId) /** @type {*} */ (account).avatar = await roblox.avatarHeadshot(String(userId));
+    }));
+    return { accounts: list, active: list.find((account) => account?.isActive) || null, keyUses: ACCOUNTS_KEYS_USES.map((id) => ({ id, label: /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[id] || id })) };
+  }
+
+  const api = {
+    events,
+    /** Pending requests (oldest first), recent history (newest first) and the badge count. */
+    list() {
+      return {
+        pending: structuredClone(queue.pending()),
+        history: structuredClone(queue.history().slice(0, UPLOADS_HISTORY_DASHBOARD_ROWS)),
+        needsYou: needsYouCount(),
+        locked: Boolean(rules.get('uploads.locked')) || forcedLock,
+        forcedLock,
+        screening: { enabled: rules.get('screening.enabled'), provider: provider.name, ...(provider.status ? provider.status() : {}) },
+      };
+    },
+    /** @param {*} id */
+    get: (id) => { const r = queue.get(id); return r ? structuredClone(r) : null; },
+    needsYouCount,
+    busy: () => queue.busy(),
+    /**
+     * Approves and runs a request; resolves when the upload finished.
+     * @param {*} id @param {{caller: Caller, edits?: Record<string, *>}} o
+     */
+    async approve(id, { caller, edits = {} }) {
+      const who = approver(caller, 'approve', id);
+      const request = queue.get(id);
+      if (!request) throw new Error(`No request ${id}.`);
+      // Recorded before the upload runs, so the record survives a crash mid-upload.
+      activity.event({ type: 'upload-approved', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}` });
+      const done = await queue.approve(id, edits, { decidedBy: 'user', approvedBy: who });
+      return structuredClone(done);
+    },
+    /** @param {*} id @param {{caller: Caller, reason?: string}} o */
+    decline(id, { caller, reason = '' }) {
+      const who = approver(caller, 'decline', id);
+      const request = queue.get(id);
+      if (!request) throw new Error(`No request ${id}.`);
+      activity.event({ type: 'upload-declined', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}${reason ? `: ${reason}` : ''}` });
+      return structuredClone(queue.deny(id, reason, { declinedBy: who }));
+    },
+    /**
+     * A request file's snapshot for the card preview, with the headers to send
+     * (UPLOADS_FILE_PREVIEW_HEADERS), or null.
+     * @param {*} id @param {number} index
+     */
+    file(id, index) {
+      const file = queue.get(id)?.files?.[Number(index) || 0];
+      if (!file || !fs.existsSync(file)) return null;
+      return { path: file, headers: UPLOADS_FILE_PREVIEW_HEADERS };
+    },
+
+    accounts: {
+      /** Every account without its secrets: "set 2 days ago", never the value. */
+      list: () => accountsView(),
+      /**
+       * Creates or edits an account (keys one at a time; blank secrets keep
+       * what is stored). A cookie is checked with Roblox as it is saved.
+       * @param {import('./accounts.js').AccountInput} input @param {{caller: Caller}} o
+       */
+      async save(input, { caller }) {
+        requireHub(caller, 'change an account');
+        if (input?.cookie && rules.get('accounts.cookie.allowed') !== true) {
+          throw new RuleRefusal(activity.decide({ rule: 'accounts.cookie.allowed', action: 'refuse', summary: 'Refused to store a .ROBLOSECURITY cookie: cookies are not allowed', agentText: ACCOUNTS_COOKIE_REFUSED_TEXT }));
+        }
+        const account = await accounts.upsert(input || {});
+        if (input?.cookie && ACCOUNTS_COOKIE_VERIFY_ON_SAVE) {
+          const identity = await roblox.whoAmI(await accounts.cookieFor(account));
+          await accounts.upsert({
+            id: account.id, cookieValid: Boolean(identity), cookieCheckedAt: new Date(now()).toISOString(),
+            ...(identity ? { identity } : {}),
+            ...(identity && !account.label ? { label: identity.displayName || identity.name } : {}),
+            ...(identity && !account.userId ? { userId: identity.id } : {}),
+          });
+        }
+        activity.event({ type: 'account', message: `Account ${input?.id ? 'updated' : 'added'}: ${account.label || account.id}` });
+        return { account: await accounts.describe(accounts.get(account.id)), ...(await accountsView()) };
+      },
+      /** @param {string} id @param {{caller: Caller}} o */
+      async activate(id, { caller }) {
+        requireHub(caller, 'switch the active account');
+        const account = accounts.setActive(id);
+        activity.event({ type: 'account', message: `Uploads now sign as ${account.label || account.id}` });
+        events.emit('changed', null);
+        return accountsView();
+      },
+      /** @param {string} id @param {{caller: Caller}} o */
+      async remove(id, { caller }) {
+        requireHub(caller, 'remove an account');
+        await accounts.remove(id);
+        activity.event({ type: 'account', message: `Account removed: ${id}` });
+        return accountsView();
+      },
+      /** Tests a stored cookie with Roblox (the "Test" button); the cookie itself never leaves. @param {string} id @param {{caller: Caller}} o */
+      async verify(id, { caller }) {
+        requireHub(caller, 'test a cookie');
+        const account = accounts.get(id);
+        if (!account) throw new Error('No such account.');
+        const cookie = await accounts.cookieFor(account);
+        if (!cookie) throw new Error('That account has no cookie to check.');
+        const identity = await roblox.whoAmI(cookie);
+        await accounts.upsert({ id, cookieValid: Boolean(identity), cookieCheckedAt: new Date(now()).toISOString(), ...(identity ? { identity } : {}) });
+        return { ok: Boolean(identity), identity, ...(await accountsView()) };
+      },
+    },
+  };
+
+  // ------------------------------------------------------------ the tools
+
+  const TARGET_ARG = { type: 'string', description: 'Machine-prefixed Studio id; its place (must be published) sets the universe and creator.' };
+  const MODEL_ARG = { type: 'string', description: "Your official model name, e.g. 'Claude Opus 5'. The gateway adds the attribution line itself." };
+  const DESCRIPTION_ARG = { type: 'string', description: 'Player-facing Roblox description for entries without their own; not a note about your task.' };
+  const APPROVAL = fill(UPLOADS_TEXT_APPROVAL_CONTRACT, { maxBatch: UPLOADS_BATCH_MAX_ITEMS });
+  const ICON = { type: 'string', description: 'Icon image path (.png/.jpg/.bmp, 512x512 recommended).' };
+  const lim = ASSET_LIMITS;
+  const mb = (/** @type {number} */ bytes) => Math.round(bytes / (1024 * 1024)); // not-a-rule: bytes in a megabyte
+  const minutes = (/** @type {number} */ s) => Math.round(s / 60);
+
+  /** @param {*} spec */
+  const mediaSchema = (spec) => ({
+    type: 'object',
+    properties: {
+      target_studio_id: TARGET_ARG,
+      [spec.itemsKey]: {
+        type: 'array',
+        description: `The ${plural(spec)} to upload: {file, name?, description?}.`,
+        items: {
+          type: 'object',
+          properties: {
+            file: { type: 'string', description: `Absolute path (${extensionsFor(spec).join(', ')}).` },
+            name: { type: 'string', description: "Roblox name. Default: the file name tidied up ('rusty_shovel.png' -> 'Rusty Shovel')." },
+            description: { type: 'string', description: 'Player-facing description for this entry; overrides the shared one.' },
+          },
+          additionalProperties: false,
+        },
+      },
+      folder: { type: 'string', description: `Instead of '${spec.itemsKey}': upload every ${spec.noun} file in this directory.` },
+      ...(spec.insert ? { parent: { type: 'string', description: `Where each inserted ${spec.noun} goes, e.g. 'game.Workspace.Props'. Default ${UPLOADS_INSERT_DEFAULT_PARENT}.` } } : {}),
+      description: DESCRIPTION_ARG,
+      model: MODEL_ARG,
+    },
+    required: ['target_studio_id', 'model'],
+    additionalProperties: false,
+  });
+
+  /** @param {{itemsKey: string, idKey: string, offSale: string}} o */
+  const editSchema = ({ itemsKey, idKey, offSale }) => ({
+    type: 'object',
+    properties: {
+      target_studio_id: TARGET_ARG,
+      [itemsKey]: {
+        type: 'array',
+        description: `Each entry needs ${idKey} and at least one field to change.`,
+        items: {
+          type: 'object',
+          properties: {
+            [idKey]: { type: 'string' },
+            name: { type: 'string' },
+            description: { type: 'string', description: 'Player-facing.' },
+            price: { type: 'integer', description: 'Robux.', minimum: 0 },
+            is_for_sale: { type: 'boolean', description: `false takes it off sale. ${offSale}` },
+            icon: { type: 'string', description: 'New icon image path (.png/.jpg/.bmp, 512x512 recommended).' },
+          },
+          required: [idKey],
+          additionalProperties: false,
+        },
+      },
+      model: MODEL_ARG,
+    },
+    required: ['target_studio_id', itemsKey, 'model'],
+    additionalProperties: false,
+  });
+
+  /** @param {string} key */
+  const createSchema = (key) => ({
+    type: 'object',
+    properties: {
+      target_studio_id: TARGET_ARG,
+      [key]: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { name: { type: 'string' }, description: { type: 'string', description: 'Player-facing.' }, price: { type: 'integer', description: 'Robux.', minimum: 0 }, icon: ICON },
+          required: ['name', 'price'],
+          additionalProperties: false,
+        },
+      },
+      model: MODEL_ARG,
+    },
+    required: ['target_studio_id', key, 'model'],
+    additionalProperties: false,
+  });
+
+  /** @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, handler: (args: *, callCtx?: *) => Promise<ToolResult>}} FeatureTool */
+  /** @param {string} name @param {() => string} describe @param {*} inputSchema @param {boolean} [readOnly] @returns {FeatureTool} */
+  const tool = (name, describe, inputSchema, readOnly = false) => ({
+    name,
+    // A getter, so a changed rule shows in the next tool list.
+    get description() { return describe(); },
+    inputSchema,
+    readOnly,
+    handler: (args) => handleTool(name, args ?? {}),
+  });
+
+  const tools = [
+    tool('upload_images', () => `Upload images (max ${lim.Image.maxPixels}x${lim.Image.maxPixels}, ${mb(lim.Image.maxBytes)} MB each) as Image assets; they can't be updated later. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_SCREENING}`, mediaSchema(MEDIA_TOOLS.upload_images)),
+    tool('upload_audios', () => `Upload audio files (max ${minutes(lim.Audio.maxSeconds)} min, ${mb(lim.Audio.maxBytes)} MB each) as Audio assets; uses the monthly audio quota, can't be updated later. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_audios)),
+    tool('upload_videos', () => `Upload videos (max ${minutes(lim.Video.maxSeconds)} min, ${lim.Video.maxWidth}x${lim.Video.maxHeight}, ${mb(lim.Video.maxBytes)} MB each) as Video assets; 20 a day. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_videos)),
+    tool('upload_models', () => `Upload 3D models (max ${mb(lim.Model.maxBytes)} MB each), each as a package of MeshParts. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_models)),
+    tool('upload_meshes', () => `Upload mesh files (max ${mb(lim.Model.maxBytes)} MB each) as packages of MeshParts and insert each into the Studio (Edit mode) under parent. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL} A failed insert (inserted.error) keeps the upload: insert by id, don't upload again.`, mediaSchema(MEDIA_TOOLS.upload_meshes)),
+    tool('upload_game_passes', () => `Create a batch of gamepasses in the Studio's universe; they go on sale at once. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, createSchema('game_passes')),
+    tool('upload_products', () => `Create a batch of developer products in the Studio's universe; they go on sale at once. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, createSchema('products')),
+    tool('update_products', () => `Edit existing developer products in the Studio's universe; only the fields given change, and each result reports what actually landed. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, editSchema({ itemsKey: 'products', idKey: 'product_id', offSale: 'Off sale breaks in-game purchases of it.' })),
+    tool('update_game_passes', () => `Edit existing gamepasses in the Studio's universe; only the fields given change, and each result reports what actually landed. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, editSchema({ itemsKey: 'game_passes', idKey: 'game_pass_id', offSale: 'Off sale means players can no longer buy it.' })),
+    tool('upload_badges', () => `Create a batch of badges in the Studio's universe; ${UPLOADS_TEXT_BADGE_QUOTA.charAt(0).toLowerCase()}${UPLOADS_TEXT_BADGE_QUOTA.slice(1)} ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, {
+      type: 'object',
+      properties: {
+        target_studio_id: TARGET_ARG,
+        badges: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { name: { type: 'string' }, description: { type: 'string', description: 'Player-facing. Default: the name.' }, icon: { type: 'string', description: 'Icon image path.' } },
+            required: ['name'],
+            additionalProperties: false,
+          },
+        },
+        paid: { type: 'string', enum: Object.keys(UPLOADS_BADGES_PAYMENT_SOURCES), description: UPLOADS_BADGES_PAID_NEEDS_EXPLICIT_SOURCE_TEXT },
+        model: MODEL_ARG,
+      },
+      required: ['target_studio_id', 'badges', 'model'],
+      additionalProperties: false,
+    }),
+    tool('update_badges', () => `Rename and/or re-describe existing badges, e.g. to recycle retired ones; each result reports what actually landed after moderation. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, {
+      type: 'object',
+      properties: {
+        target_studio_id: TARGET_ARG,
+        badges: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { badge_id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string', description: 'Player-facing.' } },
+            required: ['badge_id'],
+            additionalProperties: false,
+          },
+        },
+        model: MODEL_ARG,
+      },
+      required: ['target_studio_id', 'badges', 'model'],
+      additionalProperties: false,
+    }),
+    tool('asset_request_status', () => 'Wait on an approval request (long-polls); call it again while it is STILL PENDING - never create a second request. Returns the original tool\'s result, which can be PARTLY UPLOADED: read each item\'s ok/error. state is pending, approved/running (uploading), completed, failed, denied (declined by the user or the screening; items[].error says why for each), expired or cancelled (withdrawn with cancel_asset_request).', {
+      type: 'object',
+      properties: {
+        request_id: { type: 'integer', description: 'From the pending result.' },
+        wait: { type: 'boolean', description: 'Default true: block until decided or the wait window ends.' },
+      },
+      required: ['request_id'],
+      additionalProperties: false,
+    }, true),
+    tool('cancel_asset_request', () => "Withdraw an approval request that is still pending (from any upload_* or update_* tool) when you no longer want it, e.g. the user rejected the file. Cancel it yourself instead of asking the user to decline it. Nothing is sent to Roblox, it leaves the user's queue, and History shows it cancelled with your reason; anyone waiting on it gets state 'cancelled'. Refused once it is approved or uploading (part may already be on Roblox) or already decided. Cancel only requests you made.", {
+      type: 'object',
+      properties: {
+        request_id: { type: 'integer', description: "From the upload tool's result." },
+        reason: { type: 'string', description: "Why you are withdrawing it, shown to the user in History, e.g. 'User rejected this artwork; a new version follows'." },
+        model: { type: 'string', description: "Your official model name, e.g. 'Claude Opus 5'; recorded as who cancelled it." },
+      },
+      required: ['request_id', 'reason'],
+      additionalProperties: false,
+    }),
+    tool('asset_context', () => 'Read-only: what an upload from this Studio would use - place, universe, creator (group or user), the active account\'s Open Cloud keys and cookie, and free badges left today. Call it first when unsure. Refuses an unpublished place.', {
+      type: 'object',
+      properties: { target_studio_id: TARGET_ARG },
+      required: ['target_studio_id'],
+      additionalProperties: false,
+    }, true),
+    tool('upload_animations', () => (rules.get('uploads.animations.requireApproval') ? fill(UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, { contract: APPROVAL }) : UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL), {
+      type: 'object',
+      properties: {
+        target_studio_id: { type: 'string', description: 'The Studio holding the KeyframeSequences, machine-prefixed.' },
+        instance_paths: { type: 'array', items: { type: 'string' }, description: 'KeyframeSequence paths (not containers), e.g. ["game.Workspace.Rig.AnimSaves.Walk"].' },
+        description: { type: 'string', description: `Description for every asset. Default '${UPLOADS_ANIMATIONS_DEFAULT_DESCRIPTION}'.` },
+        group_id: { type: 'string', description: 'Group to own them (needs upload rights there). Default: the logged-in user.' },
+      },
+      required: ['target_studio_id', 'instance_paths'],
+      additionalProperties: false,
+    }),
+  ];
+
+  return {
+    tools,
+    api,
+    handleTool,
+    describeOutcome,
+    applyScreeningPolicy,
+    queue,
+    accounts,
+    ledger,
+    studio,
+    secrets,
+    events,
+    /** Resolves once every screening under way has landed (for tests and shutdown). */
+    async settled() { while (screenings.size) await Promise.allSettled([...screenings]); },
+    start() {
+      if (sweepTimer) return;
+      sweepTimer = setInterval(() => sweep(), UPLOADS_APPROVAL_SWEEP_MS);
+      sweepTimer.unref?.();
+    },
+    stop() {
+      if (sweepTimer) clearInterval(sweepTimer);
+      sweepTimer = null;
+      queue.drain();
+    },
+    sweep,
+  };
+
+  /** Expires undecided requests (rule uploads.approval.ttlHours), each a Decision. */
+  function sweep() {
+    for (const request of queue.sweep()) {
+      activity.decide({ rule: 'uploads.approval.ttlHours', action: 'close', machine: request.project?.machine, summary: `Upload request #${request.id} expired undecided`, detail: { id: request.id, ttlHours: rules.get('uploads.approval.ttlHours') } });
+    }
+  }
+}
+
+// Where a PNG's width and height sit in its IHDR chunk (format facts).
+const PNG_WIDTH_AT = 16; // not-a-rule: PNG format offset
+const PNG_HEIGHT_AT = 20; // not-a-rule: PNG format offset
+const PNG_IHDR_END = 24; // not-a-rule: PNG format offset

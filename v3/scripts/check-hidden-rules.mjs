@@ -32,7 +32,7 @@ function files(dir, skip = () => false) {
  * @param {string} text @returns {{line: number, name: string}[]}
  */
 export function undocumentedExports(text) {
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/); // CRLF-safe: git checkouts on Windows may use CRLF
   /** @type {{line: number, name: string}[]} */
   const bad = [];
   lines.forEach((raw, i) => {
@@ -51,7 +51,7 @@ export function undocumentedExports(text) {
 export function check() {
   const numbers = [];
   for (const file of files(root, (p) => HOMES.includes(p))) {
-    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/); // CRLF-safe, else `//` comments are not stripped
     lines.forEach((raw, i) => {
       if (raw.includes('not-a-rule:')) return;
       const code = raw.replace(/\/\/.*$/, '').replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '""'); // drop comments and strings

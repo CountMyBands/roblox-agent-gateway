@@ -93,3 +93,59 @@ export const ACCOUNTS_COOKIE_VERIFY_ON_SAVE = true;
  * Was the fixed rule accounts.cookie.userAgent.
  */
 export const ACCOUNTS_COOKIE_USER_AGENT = 'Mozilla/5.0';
+
+// ------------------------------------------------- added by the uploads feature (v3 build)
+
+/**
+ * Which kind of request each key use signs.
+ *
+ * Why: A request picks its key by kind: a key marked for that use first (ACCOUNTS_KEYS_PICK_ORDER).
+ * v2: lib/assets/accounts.js:36-50 (USE_FOR_TYPE)
+ */
+export const ACCOUNTS_USE_FOR_TYPE = Object.freeze({
+  Images: 'image', Audios: 'audio', Videos: 'video', Models: 'model', Meshes: 'model', Animations: 'animation',
+  Gamepasses: 'gamepass', 'Gamepass edits': 'gamepass', Products: 'product', 'Product edits': 'product', Badges: 'badge', 'Badge edits': 'badge',
+});
+
+/**
+ * Labels of the key uses, for the Accounts card.
+ *
+ * Why: The card names what each key may sign in words, not ids.
+ * v2: lib/assets/accounts.js:24-33 (KEY_USES)
+ */
+export const ACCOUNTS_KEY_USE_LABELS = Object.freeze({
+  image: 'Images', audio: 'Audio', video: 'Video', model: 'Models', animation: 'Animations',
+  gamepass: 'Gamepasses', product: 'Developer products', badge: 'Badges', place: 'Place downloads',
+});
+
+/**
+ * Account changes only from the hub's own dashboard.
+ *
+ * Why: Keys and cookies are full-account credentials; a paired device may view accounts but never add, replace or remove one.
+ * v2: lib/request-guard.js:19-34 (account routes need the hub's dashboard token)
+ * Safety rail: protects the Roblox account.
+ * Agents are told: ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT.
+ */
+export const ACCOUNTS_CHANGE_ONLY_FROM_HUB = true;
+
+/**
+ * What a caller is told when ACCOUNTS_CHANGE_ONLY_FROM_HUB acts.
+ */
+export const ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT = 'Accounts can only be changed from the dashboard on the hub PC.';
+
+/**
+ * Secrets are never sent to the dashboard.
+ *
+ * Why: A stored key or cookie shows as "set 2 days ago" and can be replaced or tested, never read back (rebuild plan 3.3). This replaces v2's eye icon.
+ * v2: lib/assets/service.js:1601-1616 (reveal routes, removed in v3)
+ * Safety rail: protects the Roblox account.
+ */
+export const ACCOUNTS_SECRETS_NEVER_SHOWN = true;
+
+/**
+ * What a caller is told when accounts.cookie.allowed is off and a cookie is saved.
+ *
+ * Why: accounts.cookie.allowed has no agent text of its own; this says what to change.
+ * v2: none (v2 always accepted a cookie)
+ */
+export const ACCOUNTS_COOKIE_REFUSED_TEXT = 'A .ROBLOSECURITY cookie is not allowed (Settings > Accounts > Allow a .ROBLOSECURITY cookie), so it was not stored.';

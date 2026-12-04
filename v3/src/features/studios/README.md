@@ -1,0 +1,95 @@
+# Studios (and how playtests plug in)
+
+`features/studios` knows every open Studio window: which machine lists it and since when, calls in flight, its health (the per-Studio circuit breaker), the place it holds, and a name for windows that can't be asked. It serves `list_roblox_studios`. `features/playtests` builds on it: `wait_for_playtest`, `start_stop_play` and `get_console_output`.
+
+## Creating them
+
+```js
+import { createFeature as createStudios } from './features/studios/index.js';
+import { createFeature as createPlaytests } from './features/playtests/index.js';
+
+const studios = createStudios({ rules, activity, router, machines: router.backends, deps: {
+  listStudioProcesses,  // optional: (machine) => Promise<[{pid, title, file, placeId, age}]> | null (names untitled windows)
+  lookupCreator,        // optional: (creatorType, creatorId) => Promise<'@name'|group name|null> (Roblox, cached)
+  hooks,                // optional, or later via studios.studios.setHooks({...}); see below
+}});
+const playtests = createPlaytests({ rules, activity, router, deps: { studios: studios.studios, hooks } });
+// start(): playtests starts the queue watcher. stop(): both clear their timers.
+```
+
+Hooks other features fill in (all optional; late binding via `setHooks`):
+
+| Hook | Who provides it | Used for |
+|---|---|---|
+| `testCopyOf(fullId)` → record or null | test copies | `testCopy: true` in the list, the close-your-copy note when Play stops |
+| `openedAs(fullId)` → `{launched, connectedAt}` | open_place / launcher | window age for the Play warm-up |
+| `rojoProjectsOf(fullId)` → `string[]` | rojo (`RojoLeases` holders) | `rojo` on `studios.list()` rows and `snapshot()` |
+| `beforePlayStop(fullId)` → Promise (playtests hook) | capture | stops a running `video_capture` before Play stops |
+
+`playtestHolder` is wired by the playtests feature itself.
+
+## Tools
+
+| Tool | readOnly | Notes |
+|---|---|---|
+| `list_roblox_studios` (studios) | yes | Replaces `Router.listStudiosTool`. `description` is a getter (machine names change). |
+| `wait_for_playtest` (playtests) | no | Gateway-own tool. |
+| `start_stop_play` (playtests) | no | `extendsStudioTool: true` |
+| `get_console_output` (playtests) | yes | `extendsStudioTool: true` |
+
+A tool with `extendsStudioTool: true` has the same name as a Studio tool:
+- **Catalog:** list `tool.describe(studioToolFromMachineCatalog)` instead of the Studio's definition. It adds the description suffix or filter properties. Then apply the usual `target_studio_id`/intent changes.
+- **Calls:** call `tool.handler(args, { forward })` instead of forwarding. `args` are the agent's arguments without `intent`, with `target_studio_id`. `forward(name, args)` must send a Studio call the way the router forwards any Studio tool (same refusals, time limits and guard as below, never re-entering the feature tool). Without `forward`, the feature falls back to its own direct send (guard, `router.timeoutFor`, never resent).
+
+## Router hooks needed
+
+1. **Guard every Studio-bound call** in `Router.#callOnTarget`. Replace `this.#send(...)` with:
+   ```js
+   studios.guardCall({ fullId, machine }, name, limit.ms, () => this.#send(backend, name, args, limit.ms, fullId))
+   ```
+   This returns the fail-fast answer for a quarantined Studio without sending, records strikes on timeouts and rethrows them, and clears strikes on any answer. In the timeout branch:
+   - Use `studios.timeoutAnswer(fullId, name) ?? <current text>`. get_studio_state answers with the known state.
+   - Pass `marked: studios.markedText(fullId)` instead of `''`.
+2. **Hint on mid-transition errors:** run every forwarded Studio result through `await playtests.playtests.decorateResult({ fullId, args, result })`.
+3. **Studio lists from elsewhere:** if other code calls `router.listStudios()`, also call `studios.noteListed(machine, [{id, name}])`, so closed windows are forgotten. The playtest queue and Rojo leases learn of them through `studios.onGone(fn)`.
+4. **Rule changes:** after any `store.set`, call `playtests.playtests.rulesChanged()`. Tickets on Studios whose agent Play was just turned off end at once. The watcher also catches them within `PLAYTESTS_QUEUE_POLL_MS`.
+5. **Order:** `tools.disabled` / observe-mode refusals stay in the router, before these tools. `start_stop_play` is not read-only. The queue also refuses where `playtests.agentPlay` is off.
+
+## Studio state interface (`studios.studios`)
+
+Lookups below ask no Studio unless marked *(asks)*.
+
+| Call | Answer |
+|---|---|
+| `parse(raw)` | `{fullId, machine, studioId, backend}` or `{problem}` (v2 wording) |
+| `machineOf(fullId)` / `machine(fullId)` | machine name / its `Backend` |
+| `isListed(fullId)` | listed by its machine at the last list |
+| `status(fullId)` | `'gone'`, `'quarantined'`, `'unresponsive'`, `'busy'` or `'idle'` |
+| `isIdle`, `isQuarantined`, `isUnresponsive`, `inUse` | booleans. `inUse` = a call is running or an agent holds its playtest turn |
+| `busy(fullId)` | calls in flight |
+| `lastCallAt(fullId)` | ms of the last call started through the guard, or null |
+| `listedSince(fullId)` | ms when the gateway first listed it |
+| `windowOpenedAt(fullId)` | `{at, from: 'launch'\|'listed'\|'beforeGateway'\|null}` |
+| `windowAgeMs(fullId)` | ms since it opened, or null |
+| `health(fullId)` / `healthSummary()` | `{state:'ok'}` or `{state:'unresponsive', since, lastError, lastTool, strikes, quarantined, quarantinedUntil?}` |
+| `place(fullId)` / `placeEntry(fullId)` | cached `{place, placeProblem?}` / the raw cache entry |
+| `requirePlace(fullId)` *(asks if stale)* | validated place no older than `HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS`, else throws. For uploads |
+| `probePlace(fullId)` *(asks)* | re-reads the place |
+| `studioState(fullId)` *(asks)* | `{mode, available}` or null |
+| `studioClosed(fullId)` *(asks the machine)* | true once its machine no longer lists it |
+| `list()` *(asks)* | the full rows behind `list_roblox_studios`, plus `testCopy`, `autoPick`, `inUse`, `rojo` |
+| `snapshot()` | the dashboard's rows from caches only |
+| `agentPlay(machine)`, `autoPick(machine)` | the rules, per machine |
+| `callStudio(fullId, tool, args, ms)` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}` |
+| `rawCall`, `busyWhile` | unguarded call / mark busy around work (Play readiness polls) |
+| `onGone(fn)` | `fn(fullId)` when a Studio leaves its machine's list; returns unsubscribe |
+
+`playtests.playtests` gives: `summary()` (queues per Studio), `holderOf(fullId)`, `playRefusal(fullId)`, `playtestCandidates()`, `decorateResult()`, `rulesChanged()`, `drain()`.
+
+## What agents see
+
+Matches v2. The list has: `place` (`placeId`, `universeId`, `creatorType`, `creatorId`, `stale`), `placeProblem`, `agentPlay`, `testCopy`, `autoPick: false`, the unresponsive fields with `note`, `identity`, one `notes` entry per kind, and the compact `flags`.
+
+`inUse` and `rojo` go only to `list()`/`snapshot()` (dashboard), not to agents. Where v2 named its config entry (`disabledTools`), v3 names the setting "Agents may start Play". Refusals and holds end with the `(rule: …)` / `(fixed in code: …)` suffix every Decision carries.
+
+In observe mode (`gateway.mode`), the gateway sends no `execute_luau` of its own. Places stay unread, and `get_console_output`'s `errors_only`/`since` are refused.

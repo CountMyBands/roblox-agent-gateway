@@ -410,3 +410,52 @@ export const TEST_COPIES_DELETE_ON_CLOSE = true;
  * Was the fixed rule testCopies.closeAbandoned.
  */
 export const TEST_COPIES_CLOSE_ABANDONED = true;
+
+// ---------------------------------------------------------------- naming and downloading (v3 features/testCopies)
+
+/**
+ * Longest project slug at the front of a copy's file name (characters).
+ *
+ * Why: Keeps copy file names short on every OS while still saying which game they are.
+ * v2: lib/test-copies.js:87 (slug ... .slice(0, 40))
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_FILE_SLUG_MAX_CHARS = 40;
+
+/**
+ * How long a copy's file name stays reserved after it is handed out (ms).
+ *
+ * Why: Two copies built in the same second must not share a file; names are stamped to the second, so a minute is plenty.
+ * v2: lib/test-copies.js:125, 217-218 (naming set, 60_000)
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_NAME_RESERVE_MS = 60_000;
+
+/**
+ * Open Cloud asset delivery address for a place download.
+ *
+ * Why: Where Roblox hands out a place's latest saved version for an Open Cloud key with legacy-asset:manage.
+ * v2: lib/test-copies.js:52 (OPEN_CLOUD_DELIVERY)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD = 'https://apis.roblox.com/asset-delivery-api/v1/assetId/{placeId}';
+
+/**
+ * Cookie asset delivery address for a place download.
+ *
+ * Why: Where Roblox hands out a place's latest saved version for an account's .ROBLOSECURITY cookie.
+ * v2: lib/test-copies.js:53 (COOKIE_DELIVERY)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_DOWNLOAD_URL_COOKIE = 'https://assetdelivery.roblox.com/v2/assetId/{placeId}';
+
+/**
+ * Longest Roblox error detail kept in a download failure (characters).
+ *
+ * Why: Enough of Roblox's error body to say what went wrong, without pasting an HTML page into the agent's answer.
+ * v2: lib/test-copies.js:135 (text.slice(0, 200))
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_DOWNLOAD_ERROR_CHARS = 200;

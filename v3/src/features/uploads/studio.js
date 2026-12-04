@@ -1,0 +1,137 @@
+// @ts-check
+// What the uploads feature needs from a Studio, asked through the router's
+// execute_luau (so every routing rule, time limit and refusal applies): which
+// place it has open (the owner of every upload), where a mesh may be
+// inserted, inserting it, and uploading KeyframeSequences.
+// v2: server.js probePlace(), requirePlace(), validatePlaceReport(),
+// resolveInsertParent(), insertAsset(), runLuauReport().
+import { LUAU_CREATE_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
+import { textOf } from '../../core/text.js';
+import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
+import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED } from '../../constants/uploads.js';
+
+/**
+ * @typedef {{fullId: string, machine: string, studioId: string}} Target
+ * @typedef {{placeId: number, universeId: number, creatorId: number, creatorType: 'User'|'Group', name: string}} PlaceInfo
+ * @typedef {{call: (name: string, args: Record<string, *>) => Promise<*>, target?: (raw: *, tool: string) => Target}} RouterLike
+ */
+
+const UPLOADS_LUAU_OUTPUT_PREVIEW = 500; // not-a-rule: how much unexpected script output an error message quotes (a format width), as v2
+
+/**
+ * Refuses anything that could not own an upload: a bad report is a problem, never data.
+ * @param {*} report @returns {{info?: PlaceInfo, problem?: string}}
+ */
+export function validatePlaceReport(report) {
+  const positive = (/** @type {*} */ value) => Number.isInteger(value) && value > 0;
+  if (!report || typeof report !== 'object') return { problem: 'Studio returned no place report.' };
+  if (UPLOADS_PLACE_REQUIRE_PUBLISHED && !positive(report.placeId)) return { problem: `this place is not published (PlaceId is ${report.placeId ?? 'unknown'}). Publish it to Roblox (File > Publish to Roblox As...) and try again.` };
+  if (!positive(report.universeId)) return { problem: `Studio reported no universe for this place (GameId is ${report.universeId ?? 'unknown'}). Publish the place and reopen it from the Creator Dashboard.` };
+  if (!positive(report.creatorId)) return { problem: `Studio reported creator id ${report.creatorId ?? 'unknown'} for this place, which cannot own an upload. Reopen the published place from the Creator Dashboard.` };
+  if (report.creatorType !== 'User' && report.creatorType !== 'Group') return { problem: `Studio reported creator type '${report.creatorType ?? 'unknown'}' for this place; only User and Group places can own uploads.` };
+  const name = typeof report.name === 'string' && report.name.trim() ? report.name.trim() : `Place ${report.placeId}`;
+  return { info: { placeId: report.placeId, universeId: report.universeId, creatorId: report.creatorId, creatorType: report.creatorType, name } };
+}
+
+/** "<machine>:<studio id>", or a problem. @param {*} raw @returns {Target|{problem: string}} */
+export function parseTarget(raw) {
+  const fullId = String(raw ?? '').trim();
+  const colon = fullId.indexOf(':');
+  if (!fullId) return { problem: 'target_studio_id is missing: pass the machine-prefixed id from list_roblox_studios.' };
+  if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `'${fullId}' is not a target_studio_id: pass the machine-prefixed id from list_roblox_studios, e.g. 'win:<id>'.` };
+  return { fullId, machine: fullId.slice(0, colon), studioId: fullId.slice(colon + 1) };
+}
+
+/**
+ * @param {{router: RouterLike, now?: () => number, sleep?: (ms: number) => Promise<void>, requirePlace?: (fullId: string) => Promise<PlaceInfo>}} o
+ *   requirePlace: the studios feature's shared place lookup when wired (same
+ *   rules: validated, re-read past HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS); else
+ *   this module reads the place itself
+ */
+export function createStudioAccess({ router, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), requirePlace: sharedRequirePlace }) {
+  /** @type {Map<string, {info: PlaceInfo, checkedAt: number}>} */
+  const places = new Map();
+
+  /**
+   * Runs a gateway script and parses the JSON report it returns.
+   * @param {Target} target @param {string} template @param {Record<string, string>} values @param {string} errorPrefix @param {string} [datamodel]
+   * @returns {Promise<{report?: *, error?: string}>}
+   */
+  async function runLuauReport(target, template, values, errorPrefix, datamodel = 'Edit') {
+    const result = await router.call('execute_luau', { target_studio_id: target.fullId, datamodel_type: datamodel, code: fillLuau(template, values) });
+    const text = textOf(result);
+    if (result?.isError) return { error: `execute_luau on '${target.fullId}' failed: ${text}` };
+    const errorAt = text.indexOf(errorPrefix);
+    if (errorAt >= 0) return { error: `${target.fullId}: ${text.slice(errorAt + errorPrefix.length).trim()}` };
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start < 0 || end <= start) return { error: `Unexpected execute_luau output from '${target.fullId}': ${text.slice(0, UPLOADS_LUAU_OUTPUT_PREVIEW)}` };
+    try { return { report: JSON.parse(text.slice(start, end + 1)) }; } catch { return { error: `Could not parse the report from '${target.fullId}': ${text.slice(0, UPLOADS_LUAU_OUTPUT_PREVIEW)}` }; }
+  }
+
+  return {
+    places,
+    runLuauReport,
+
+    /**
+     * The place an upload from this Studio belongs to, or an Error. Only a
+     * validated answer younger than HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS is
+     * used; anything else is read again live (Edit, then the Server datamodel
+     * for a Studio in Play).
+     * @param {Target} target @returns {Promise<PlaceInfo>}
+     */
+    async requirePlace(target) {
+      if (sharedRequirePlace) return sharedRequirePlace(target.fullId);
+      const cached = places.get(target.fullId);
+      if (cached && now() - cached.checkedAt < HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS) return cached.info;
+      let run = { error: 'not read' };
+      for (const datamodel of ['Edit', 'Server']) {
+        run = await runLuauReport(target, LUAU_PLACE_INFO, {}, UPLOADS_LUAU_ERROR_PREFIXES.place, datamodel);
+        if (!run.error) break;
+      }
+      if (run.error) throw new Error(`could not read the place from ${target.fullId}: ${run.error}`);
+      const checked = validatePlaceReport(/** @type {*} */ (run).report);
+      if (!checked.info) {
+        places.delete(target.fullId);
+        throw new Error(`${target.fullId}: ${checked.problem}`);
+      }
+      places.set(target.fullId, { info: checked.info, checkedAt: now() });
+      return checked.info;
+    },
+
+    /** Where upload_meshes will put things, checked before anything is queued. @param {Target} target @param {string} parentPath */
+    async resolveInsertParent(target, parentPath) {
+      const run = await runLuauReport(target, LUAU_INSERT_ASSET, { ASSET_ID: 'nil', NAME: luauString(''), PARENT_PATH: luauString(parentPath) }, UPLOADS_LUAU_ERROR_PREFIXES.insert);
+      if (run.error) throw new Error(`Cannot insert under '${parentPath}': ${run.error}`);
+      return String(run.report.parent);
+    },
+
+    /**
+     * Loads a fresh upload into the Studio. Roblox takes a while to make a new
+     * asset loadable, so only a LoadAsset failure is retried.
+     * @param {Target} target @param {{assetId: string, name: string, parentPath: string}} o
+     */
+    async insertAsset(target, { assetId, name, parentPath }) {
+      let run = { error: 'not run' };
+      for (let attempt = 1; attempt <= UPLOADS_INSERT_RETRY_ATTEMPTS; attempt++) {
+        run = await runLuauReport(target, LUAU_INSERT_ASSET, { ASSET_ID: String(Number(assetId)), NAME: luauString(name), PARENT_PATH: luauString(parentPath) }, UPLOADS_LUAU_ERROR_PREFIXES.insert);
+        if (!run.error || !/LoadAsset failed/.test(run.error) || attempt === UPLOADS_INSERT_RETRY_ATTEMPTS) break;
+        await sleep(UPLOADS_INSERT_RETRY_DELAY_MS);
+      }
+      if (run.error) throw new Error(run.error);
+      return /** @type {*} */ (run).report;
+    },
+
+    /**
+     * Uploads KeyframeSequences as Animation assets inside the Studio, under
+     * its signed-in user or a group. Only ids and names come back.
+     * @param {Target} target @param {{paths: string[], description: string, groupId: string|null}} o
+     */
+    createAnimations(target, { paths, description, groupId }) {
+      return runLuauReport(target, LUAU_CREATE_ANIMATION, { PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    },
+  };
+}
+
+
+/** @typedef {ReturnType<typeof createStudioAccess>} StudioAccess */

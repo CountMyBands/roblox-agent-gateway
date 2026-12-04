@@ -1,0 +1,221 @@
+// @ts-check
+// Playtest video through Studio's own video_capture tool. The gateway
+// forwards the tool like any other; this adds what an agent on the hub needs
+// around it:
+//   - Studio writes the video, its manifest and frame times under its
+//     tmp-capture-storage folder on the Studio's own machine. When a
+//     recording stops, the files are copied to <data>/recordings/<id>/ on the
+//     hub and the answer gives the hub's paths, keeping the originals under
+//     machine_artifacts (RECORDINGS_COPY_TO_HUB).
+//   - start_stop_play stopping play on a Studio that is recording stops the
+//     recording first and keeps its result; the agent's own stop then gets
+//     that result instead of an error from a Studio no longer playing.
+//   - Copies older than data.recordings.keepDays are deleted.
+// Only files below tmp-capture-storage are read, named by plain path segments
+// (RECORDINGS_ONLY_FROM_CAPTURE_FOLDER).
+// v2: lib/video-capture.js.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { RuleRefusal } from '../../rules/decision.js';
+import { errorText } from '../../machines/backend.js';
+import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
+import {
+  RECORDINGS_CAPTURE_FOLDER_MAC, RECORDINGS_CAPTURE_FOLDER_WINDOWS, RECORDINGS_CAPTURE_ROOT, RECORDINGS_COPY_TO_HUB, RECORDINGS_FOLDER,
+  RECORDINGS_ONLY_FROM_CAPTURE_FOLDER, RECORDINGS_SEGMENT_PATTERN, RECORDINGS_STOPPED_BY_PLAY_TEXT,
+} from '../../constants/capture.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../core/text.js').ToolResult} ToolResult
+ * @typedef {{fullId: string, machine: string}} Target
+ * @typedef {{readCapture: (segments: string[]) => Promise<Buffer>|Buffer}} CaptureHost
+ * @typedef {(machine: string) => {host: CaptureHost, problem?: undefined} | {problem: string, host?: undefined}} HostFor
+ */
+
+const SEGMENT = new RegExp(RECORDINGS_SEGMENT_PATTERN);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The part of a Studio artifact path below the capture folder, as segments,
+ * or null when the path is anywhere else.
+ * @param {*} file @returns {string[]|null}
+ */
+export function captureRelativePath(file) {
+  const parts = String(file ?? '').split(/[\\/]+/).filter(Boolean);
+  const at = parts.lastIndexOf(RECORDINGS_CAPTURE_ROOT);
+  if (at < 0) return null;
+  const rest = parts.slice(at + 1);
+  if (!rest.length || rest.some((part) => !SEGMENT.test(part) || part === '.' || part === '..')) return null;
+  return rest;
+}
+
+/**
+ * Reads captures from this PC's own capture folder (for the hub's Studios).
+ * @returns {CaptureHost}
+ */
+export function localCaptureHost() {
+  const root = process.platform === 'win32'
+    ? RECORDINGS_CAPTURE_FOLDER_WINDOWS.replace('%LOCALAPPDATA%', process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'))
+    : RECORDINGS_CAPTURE_FOLDER_MAC.replace(/^~/, os.homedir());
+  return { readCapture: (segments) => fs.promises.readFile(path.join(root, ...segments)) };
+}
+
+/** video_capture's stop answer: one JSON object in the text content. @param {*} result */
+function parseStopResult(result) {
+  for (const item of result?.content ?? []) {
+    if (item?.type !== 'text') continue;
+    try {
+      const value = JSON.parse(item.text);
+      if (value && typeof value === 'object' && value.artifacts && typeof value.artifacts === 'object') return value;
+    } catch { /* not the stop answer */ }
+  }
+  return null;
+}
+
+/**
+ * @param {{rules: Registry, activity: Activity, dataDir: string, hostFor: HostFor, now?: () => number}} o
+ */
+export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now }) {
+  const dir = path.join(dataDir, RECORDINGS_FOLDER);
+  /** @type {Map<string, {machine: string, startedAt: number}>} */
+  const recording = new Map();
+  /** @type {Map<string, ToolResult>} the stop result kept for the agent's own stop */
+  const stoppedByPlay = new Map();
+  /** @type {NodeJS.Timeout|null} */
+  let sweeper = null;
+
+  /**
+   * Before video_capture starts: refuses on a machine where recordings.allowed is off.
+   * @param {Target} target
+   */
+  function beforeStart(target) {
+    if (rules.get('recordings.allowed', { machine: target.machine }) !== false) return;
+    throw new RuleRefusal(activity.decide({
+      rule: 'recordings.allowed', action: 'refuse', machine: target.machine, studio: target.fullId,
+      summary: `Refused video_capture on ${target.fullId}: recording is off on '${target.machine}'`,
+      agentText: `Recording video is turned off on '${target.machine}'. Record in a test copy on a machine that allows it, or ask the user.`,
+      detail: { machine: target.machine },
+    }));
+  }
+
+  /** After video_capture started. @param {Target} target */
+  function started(target) {
+    stoppedByPlay.delete(target.fullId);
+    recording.set(target.fullId, { machine: target.machine, startedAt: now() });
+  }
+
+  /**
+   * After video_capture stopped: copy the recording's files to the hub and
+   * answer with their paths there. Anything that cannot be copied keeps its
+   * machine path and a warning.
+   * @param {Target} target @param {ToolResult} result @returns {Promise<ToolResult>}
+   */
+  async function collect(target, result) {
+    recording.delete(target.fullId);
+    if (result?.isError || !RECORDINGS_COPY_TO_HUB) return result;
+    const parsed = parseStopResult(result);
+    if (!parsed) return result;
+    const reach = hostFor(target.machine);
+    /** @type {string[]} */
+    const warnings = [];
+    /** @type {Record<string, string>} */
+    const local = {};
+    const folderFrom = captureRelativePath(parsed.artifacts.video || Object.values(parsed.artifacts)[0]);
+    // The recording's own folder (the segment above the file), else its id.
+    const folderName = folderFrom && folderFrom.length > 1 ? folderFrom[folderFrom.length - 2] : String(parsed.recording_id ?? '').replace(/[^\w.-]/g, '') || `capture-${now()}`;
+    const folder = path.join(dir, folderName);
+    for (const [kind, file] of Object.entries(parsed.artifacts)) {
+      if (typeof file !== 'string' || !file) continue;
+      const segments = RECORDINGS_ONLY_FROM_CAPTURE_FOLDER ? captureRelativePath(file) : null;
+      if (!segments) { warnings.push(`${kind}: ${file} is outside Studio's capture folder, so the gateway did not copy it; it is on '${target.machine}'.`); continue; }
+      if (reach.problem !== undefined) { warnings.push(`${kind}: not copied to the hub (${reach.problem}); it is on '${target.machine}' at ${file}.`); continue; }
+      try {
+        const bytes = await reach.host.readCapture(segments);
+        fs.mkdirSync(folder, { recursive: true });
+        const out = path.join(folder, /** @type {string} */ (segments.at(-1)));
+        fs.writeFileSync(out, bytes);
+        local[kind] = out;
+      } catch (e) {
+        warnings.push(`${kind}: could not be copied from '${target.machine}' (${errorText(e)}); it is there at ${file}.`);
+      }
+    }
+    const value = {
+      ...parsed,
+      artifacts: { ...parsed.artifacts, ...local },
+      machine: target.machine,
+      machine_artifacts: parsed.artifacts,
+      ...(warnings.length ? { gateway_warnings: warnings } : {}),
+    };
+    if (Object.keys(local).length) activity.event({ type: 'recording', machine: target.machine, studio: target.fullId, message: `video_capture ${parsed.recording_id || ''} copied to ${folder}` });
+    return { ...result, content: [{ type: 'text', text: JSON.stringify(value) }] };
+  }
+
+  /**
+   * Before play stops: finish a running recording. stop() calls
+   * video_capture { is_start: false } on that Studio.
+   * @param {Target} target @param {() => Promise<ToolResult>} stop
+   */
+  async function beforePlayStop(target, stop) {
+    if (!recording.has(target.fullId)) return;
+    let result;
+    try { result = await stop(); } catch (e) {
+      recording.delete(target.fullId);
+      activity.event({ type: 'recording', machine: target.machine, studio: target.fullId, message: `could not stop video_capture before play stopped: ${errorText(e)}` });
+      return;
+    }
+    const collected = await collect(target, result);
+    if (!collected?.isError) {
+      stoppedByPlay.set(target.fullId, collected);
+      activity.decide({ constant: 'capture.RECORDINGS_COPY_TO_HUB', action: 'other', machine: target.machine, studio: target.fullId, summary: `Stopped the recording on ${target.fullId} before play stopped, and kept its result`, agentText: RECORDINGS_STOPPED_BY_PLAY_TEXT });
+    }
+  }
+
+  /** The agent's own stop after play already stopped the recording, or null. @param {string} fullId @returns {ToolResult|null} */
+  function takeStoppedByPlay(fullId) {
+    const kept = stoppedByPlay.get(fullId);
+    if (!kept) return null;
+    stoppedByPlay.delete(fullId);
+    return { ...kept, content: [...(kept.content ?? []), { type: 'text', text: RECORDINGS_STOPPED_BY_PLAY_TEXT }] };
+  }
+
+  /** Deletes copies older than data.recordings.keepDays (0 keeps them forever). */
+  function sweep() {
+    const keepDays = /** @type {number} */ (rules.get('data.recordings.keepDays'));
+    if (!(keepDays > 0)) return [];
+    const cutoff = now() - keepDays * DAY_MS;
+    /** @type {string[]} */
+    const gone = [];
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return gone; }
+    for (const name of names) {
+      const file = path.join(dir, name);
+      try { if (fs.statSync(file).mtimeMs < cutoff) { fs.rmSync(file, { recursive: true, force: true }); gone.push(file); } } catch { /* gone already */ }
+    }
+    if (gone.length) activity.decide({ rule: 'data.recordings.keepDays', action: 'other', summary: `Deleted ${gone.length} recording${gone.length === 1 ? '' : 's'} older than ${keepDays} days`, detail: { count: gone.length, keepDays } });
+    return gone;
+  }
+
+  function start() {
+    fs.mkdirSync(dir, { recursive: true });
+    sweep();
+    if (sweeper) return;
+    sweeper = setInterval(sweep, DATA_RECORDINGS_SWEEP_MS);
+    sweeper.unref?.();
+  }
+
+  function stop() {
+    if (sweeper) clearInterval(sweeper);
+    sweeper = null;
+  }
+
+  function summary() {
+    return {
+      dir,
+      active: [...recording.entries()].map(([id, rec]) => ({ target_studio_id: id, started_at: new Date(rec.startedAt).toISOString(), elapsed_seconds: Math.round((now() - rec.startedAt) / 1000) })),
+    };
+  }
+
+  return { dir, beforeStart, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary };
+}

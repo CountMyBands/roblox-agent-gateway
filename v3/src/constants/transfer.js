@@ -396,3 +396,188 @@ export const TRANSFER_INSERT_ALWAYS_DELETE = true;
  * Was the fixed rule transfer.insert.examplePath.
  */
 export const TRANSFER_INSERT_EXAMPLE_PATH = 'C:/Users/you/Documents/GitHub/Project/out/model.rbxmx';
+
+// ---------------------------------------------------------------- added with the v3 transfer feature
+
+/**
+ * Relay port while v3 is built beside the live gateway. null = use the transfer.relay.port rule.
+ *
+ * Why: v3's relay must never take the live gateway's relay port (4750); like NETWORK_V3_DEV_PORT (5747) it sits at the dev gateway port + 3, and the cut-over sets it to null.
+ * v2: none: new in v3
+ * Learned from: docs/REBUILD-PLAN.md §6.1
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_V3_DEV_PORT = 5750;
+
+/**
+ * Folder in the data folder where parked copies wait.
+ *
+ * Why: v2 kept them in <data>/transfers (a <key>.rbxm with a <key>.json beside it); the same name keeps the layout familiar.
+ * v2: server.js:148 (TRANSFER_DIR)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_FOLDER = 'transfers';
+
+/**
+ * Random bytes in the relay token (hex-encoded, so twice as many characters).
+ *
+ * Why: 24 bytes cannot be guessed; used only when no secret store hands the feature a token.
+ * v2: server.js:756 (crypto.randomBytes(24))
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_TOKEN_BYTES = 24;
+
+/**
+ * Random bytes in a copy key (hex-encoded, so 16 characters, as TRANSFER_RELAY_KEY_PATTERN expects).
+ *
+ * Why: 8 random bytes make keys unique among the few copies parked at a time.
+ * v2: server.js:235, 1316 (crypto.randomBytes(8))
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_KEY_BYTES = 8;
+
+/**
+ * Header that carries the relay token.
+ *
+ * Why: A header, never the URL, so the token stays out of logs and proxies; the Luau the gateway runs sends it.
+ * v2: server.js:341, 3096-3099
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_TOKEN_HEADER = 'x-transfer-token';
+
+/**
+ * What ssh prints once a reverse forward is up (case-insensitive pattern).
+ *
+ * Why: ssh -v prints this line when the remote end accepted the forward, so the gateway knows the 127.0.0.1 address works there.
+ * v2: lib/relay-forward.js:53
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_FORWARD_UP_PATTERN = 'remote forward success';
+
+/**
+ * ssh lines that explain a failed forward (case-insensitive pattern).
+ *
+ * Why: The last such line is kept as the forward's error, so the dashboard can say why it is down.
+ * v2: lib/relay-forward.js:57
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_FORWARD_FAILURE_PATTERN = 'remote port forwarding failed|forwarding failed|permission denied|could not resolve|connection (refused|timed out)|connect to host';
+
+/**
+ * Where the Tailscale command is looked for on Windows, before PATH.
+ *
+ * Why: Tailscale's installer puts it here and does not always add it to PATH; %ProgramFiles% is filled in at runtime.
+ * v2: server.js:734-736 (tailscaleBinary)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_TAILSCALE_CANDIDATES_WINDOWS = Object.freeze(['%ProgramFiles%\\Tailscale\\tailscale.exe']);
+
+/**
+ * Where the Tailscale command is looked for on Macs and Linux, before PATH.
+ *
+ * Why: The Mac app bundles the CLI; package installs put it in /usr(/local)/bin.
+ * v2: server.js:737 (tailscaleBinary)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_TAILSCALE_CANDIDATES_UNIX = Object.freeze(['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/bin/tailscale', '/usr/local/bin/tailscale']);
+
+/**
+ * Time limit for unpublishing the relay port from the tailnet when the app quits (ms).
+ *
+ * Why: Quitting must not hang on a stuck Tailscale CLI.
+ * v2: server.js:1102 (timeout: 10000)
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS = 10_000;
+
+/**
+ * How much of an unexpected execute_luau answer an error quotes (chars).
+ *
+ * Why: Enough to see what went wrong without flooding the agent's context.
+ * v2: server.js:1144, 1146 (text.slice(0, 500))
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_REPORT_SNIPPET_CHARS = 500;
+
+/**
+ * Model file extensions insert_instance loads.
+ *
+ * Why: .rbxm is Roblox's binary model format and .rbxmx its XML one; nothing else is a model file.
+ * v2: server.js:1430-1431
+ * Platform fact (Studio, Roblox or the OS).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_EXTENSIONS = Object.freeze(['.rbxm', '.rbxmx']);
+
+/**
+ * What every Roblox model file starts with.
+ *
+ * Why: Both formats begin with <roblox (binary: <roblox!), so a renamed non-model file is refused before Studio sees it.
+ * v2: server.js:1452-1453
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_MAGIC = '<roblox';
+
+/**
+ * Bytes read from the start of a model file to find TRANSFER_INSERT_MAGIC.
+ *
+ * Why: Room for a byte-order mark and leading whitespace before <roblox.
+ * v2: server.js:1452 (bytes.subarray(0, 64))
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_HEAD_BYTES = 64;
+
+/**
+ * What agents are told when a model file path is not a plain absolute path.
+ *
+ * Why: Names the rule's shape with an example path ({example} is TRANSFER_INSERT_EXAMPLE_PATH).
+ * v2: server.js:1428-1429
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_STRICT_PATHS_TEXT = 'file_path must be an absolute path on the hub without .. segments, e.g. {example} (got \'{path}\').';
+
+/**
+ * What agents are told when a file is not a Roblox model file.
+ *
+ * Why: Says which formats insert_instance loads.
+ * v2: server.js:1431, 1453
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_MODEL_FILES_ONLY_TEXT = "insert_instance loads only .rbxm (binary) or .rbxmx (XML) model files; '{path}' {problem}.";
+
+/**
+ * What agents are told when a model file is over TRANSFER_INSERT_MAX_MB.
+ *
+ * Why: Gives the size and the cap so the agent knows to split or slim the file.
+ * v2: server.js:1448
+ * Applies to: insert_instance
+ */
+export const TRANSFER_INSERT_MAX_MB_TEXT = "'{path}' is {bytes} bytes, over insert_instance's {maxBytes}-byte cap.";
+
+/**
+ * What agents are told when a Studio cannot use HTTP and the inline fallback is off.
+ *
+ * Why: TRANSFER_INLINE_ALLOWED is on today; this is the sentence if it is ever turned off.
+ * v2: none: v2 always fell back
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_INLINE_ALLOWED_TEXT = '{target} cannot use HTTP for the relay ({reason}), and the inline fallback is off.';
+
+/**
+ * Name the relay token is kept under in the secret store.
+ *
+ * Why: v2 kept it in config.json (transfer.token); v3 keeps secrets only in the secret store (docs/REBUILD-PLAN.md §3.3).
+ * v2: server.js:756 (config.transfer.token)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: copy_instance, paste_instance, insert_instance
+ */
+export const TRANSFER_RELAY_TOKEN_SECRET_NAME = 'transfer:relayToken';

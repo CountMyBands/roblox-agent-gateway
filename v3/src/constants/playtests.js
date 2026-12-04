@@ -545,3 +545,303 @@ export const PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE = 'PlayTest/(Units|Suites)/';
  * Was the fixed rule playtests.scripted.descriptionHint.
  */
 export const PLAYTESTS_SCRIPTED_DESCRIPTION_HINT = 'Layout and format: the playtesting skill';
+
+// ---------------------------------------------------------------- start_stop_play: readiness and hints
+
+/**
+ * Studio error texts meaning "Play is still starting or stopping" (a regular expression, case-insensitive).
+ *
+ * Why: A call that fails with one of these gets a hint (wait, or which mode Studio settled in) instead of a bare error.
+ * v2: server.js:99 (TRANSIENT_PLAY_ERRORS), 2526-2529
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: execute_luau, start_stop_play, every Studio tool
+ */
+export const PLAYTESTS_TRANSIENT_ERROR_PATTERN = "Start play hasn't finished yet|Target is not reachable \\(|datamodel is not available";
+
+/**
+ * The datamodels each mode has once it has finished coming up.
+ *
+ * Why: Anything short of the full set, or a mode not listed, still counts as a transition.
+ * v2: server.js:131 (SETTLED_DATAMODELS)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: start_stop_play, wait_for_playtest
+ */
+export const PLAYTESTS_SETTLED_DATAMODELS = Object.freeze({ Edit: Object.freeze(['Edit']), Play: Object.freeze(['Client', 'Server']) });
+
+/**
+ * One get_studio_state read while waiting for Play or Edit to be ready, time limit (ms).
+ *
+ * Why: A Studio coming in or out of Play is slow on purpose, so each read gets as long as a Studio list.
+ * v2: server.js:2233, 2259 (STUDIO_TIMEOUT)
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_READY_STATE_TIMEOUT_MS = 30_000;
+
+/**
+ * Longest get_studio_state text quoted in a READY answer (characters).
+ *
+ * Why: The agent sees what Studio reported without a wall of text.
+ * v2: server.js:2238-2239
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_READY_REPORT_MAX_CHARS = 300;
+
+/**
+ * Longest get_studio_state text quoted when the transition is still settling (characters).
+ *
+ * Why: Same as the READY quote, shorter because it follows a longer note.
+ * v2: server.js:2245
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_READY_LATEST_MAX_CHARS = 200;
+
+/**
+ * Added to start_stop_play's answer once Play is up; {placeholders} are filled in at runtime.
+ *
+ * Why: One clean READY answer instead of a window of "not reachable" errors.
+ * v2: server.js:2238
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_READY_PLAY_TEXT = 'Play mode is READY - get_studio_state reports: {state}';
+
+/**
+ * Added to start_stop_play's answer once Edit is back; {placeholders} are filled in at runtime.
+ *
+ * Why: Same as the Play READY answer, for stopping.
+ * v2: server.js:2239
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_READY_EDIT_TEXT = 'Edit mode is READY - get_studio_state reports: {state}';
+
+/**
+ * start_stop_play's whole answer when Studio said "Start play hasn't finished yet" and Play then came up; {placeholders} are filled in at runtime.
+ *
+ * Why: Studio words an accepted start as an error; the agent is told it worked.
+ * v2: server.js:2512
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_ASYNC_START_ACCEPTED_TEXT = 'start_stop_play accepted; Studio reported the transition as in progress and the gateway waited for it. {readiness}';
+
+/**
+ * Fills {latest} in AGENT_TEXT_HINTS_STILL_SETTLING; {placeholders} are filled in at runtime.
+ *
+ * Why: Quotes the latest state so the agent knows how far the transition got.
+ * v2: server.js:2245
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_STILL_SETTLING_LATEST_TEXT = ' (latest get_studio_state: {state})';
+
+// ---------------------------------------------------------------- agent Play wording
+
+/**
+ * Fills {where} in AGENT_TEXT_REFUSALS_PLAY_DISABLED when Play is off for every machine.
+ *
+ * Why: Says the refusal is not about this one machine.
+ * v2: server.js:2370
+ * Applies to: start_stop_play, wait_for_playtest
+ */
+export const PLAYTESTS_AGENT_PLAY_WHERE_EVERYWHERE_TEXT = 'on every machine';
+
+/**
+ * Fills {where} in AGENT_TEXT_REFUSALS_PLAY_DISABLED when Play is off on one machine; {placeholders} are filled in at runtime.
+ *
+ * Why: Names the machine so the agent can pick a Studio elsewhere.
+ * v2: server.js:2370
+ * Applies to: start_stop_play, wait_for_playtest
+ */
+export const PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT = "on machine '{machine}' ({label})";
+
+/**
+ * The setting named in a Play-off refusal and list note when it is off for every machine; {placeholders} are filled in at runtime.
+ *
+ * Why: v2 named its config entry; v3 names the setting that turned Play off.
+ * v2: server.js:2375 (setting: config.json disabledTools 'start_stop_play')
+ * Applies to: start_stop_play, wait_for_playtest, list_roblox_studios
+ */
+export const PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT = "the setting '{title}', off for every machine";
+
+/**
+ * The setting named in a Play-off refusal and list note when it is off on one machine; {placeholders} are filled in at runtime.
+ *
+ * Why: v2 named its config entry; v3 names the setting that turned Play off.
+ * v2: server.js:2375 (setting: config.json disabledTools '<machine>:start_stop_play')
+ * Applies to: start_stop_play, wait_for_playtest, list_roblox_studios
+ */
+export const PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT = "the setting '{title}', off for machine '{machine}'";
+
+/**
+ * Refusal when playtests.queue.enforced is on and nobody holds the Studio's turn; {placeholders} are filled in at runtime.
+ *
+ * Why: With the queue enforced, Play starts only for a turn the queue granted.
+ * v2: none (v2 never enforces the queue: lib/playtest-queue.js:8-11)
+ * Applies to: start_stop_play
+ */
+export const PLAYTESTS_QUEUE_ENFORCED_TEXT = "No agent holds a playtest turn on '{target}', and the gateway requires one. Queue with wait_for_playtest { target_studio_id: '{target}' } and start play once it says 'granted'.";
+
+// ---------------------------------------------------------------- wait_for_playtest wording
+
+/**
+ * wait_for_playtest's description; {placeholders} are filled in at runtime.
+ *
+ * Why: Says the whole protocol in one place, since agents read only the description.
+ * v2: lib/playtest-queue.js:470
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_DESCRIPTION_TEXT = "Queue for a Studio's playtest; call before start_stop_play { is_start: true }. 'granted': start play within {grantSeconds}s, stop it as soon as done. 'waiting': call again with your ticket (dropped after {waitingSeconds}s unpolled). 'refused' (not queued): 'play_disabled' is final - use a Studio with agentPlay: true; 'ambiguous_place': pass place_id or universe_id; 'no_studio': none fits. Omit target_studio_id to let the gateway pick; use the target_studio_id of the latest answer for every playtest call. Never use autoPick: false Studios unless the user asked. release: true with ticket leaves.";
+
+/**
+ * Description of wait_for_playtest's wait_seconds; {placeholders} are filled in at runtime.
+ *
+ * Why: States the allowed range and the default.
+ * v2: lib/playtest-queue.js:479
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_WAIT_SECONDS_DESCRIPTION_TEXT = 'Seconds to block, 0-{maxSeconds}. Default {defaultSeconds}; 0 joins or reports without waiting.';
+
+/**
+ * Opening of every answer for a ticket the gateway picked a Studio for; {placeholders} are filled in at runtime.
+ *
+ * Why: The agent must use the picked Studio's id for every call of its playtest.
+ * v2: lib/playtest-queue.js:242
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_PICKED_USE_TEXT = "The gateway picked '{target}' for you: pass target_studio_id '{target}' to start_stop_play, execute_luau, video_capture and every other call for this playtest. ";
+
+/**
+ * How to end a turn, quoted in granted and playing answers; {placeholders} are filled in at runtime.
+ *
+ * Why: The next agent's turn begins only when this one's Studio is back in Edit mode.
+ * v2: lib/playtest-queue.js:243
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_STOP_TEXT = "stop it with start_stop_play { target_studio_id: '{target}', is_start: false } as soon as you are done - your turn ends when the Studio is back in Edit mode, and the next agent's begins";
+
+/**
+ * Next step when the turn is granted; {placeholders} are filled in at runtime.
+ *
+ * Why: Tells the agent to start now, how to stop, and how to give the turn back.
+ * v2: lib/playtest-queue.js:249
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_GRANTED_NEXT_TEXT = "YOUR TURN: {use}'{target}' is in Edit mode and no other queued agent is playtesting. Start the playtest now with start_stop_play { target_studio_id: '{target}', is_start: true }, then {stop}. If you no longer need it, call wait_for_playtest with release: true and this ticket.";
+
+/**
+ * Next step while the agent's playtest runs; {placeholders} are filled in at runtime.
+ *
+ * Why: Reminds the agent to stop Play when done.
+ * v2: lib/playtest-queue.js:253
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_PLAYING_NEXT_TEXT = "{use}It is your turn on '{target}' and it is in Play mode; {stop}.";
+
+/**
+ * Next step while waiting on a Studio the agent named; {placeholders} are filled in at runtime.
+ *
+ * Why: The agent must keep polling with its ticket, and not start Play meanwhile.
+ * v2: lib/playtest-queue.js:267
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_WAITING_NEXT_TEXT = "STILL WAITING: call wait_for_playtest again with ticket '{ticket}' to keep your place (it long-polls). A ticket not polled for {waitingSeconds}s is dropped. Do not start a playtest on this Studio meanwhile.";
+
+/**
+ * Next step while waiting on a Studio the gateway picked; {placeholders} are filled in at runtime.
+ *
+ * Why: The gateway may move the ticket, so the agent always uses the latest target_studio_id.
+ * v2: lib/playtest-queue.js:266
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_WAITING_PICKED_NEXT_TEXT = "STILL WAITING on '{target}', which the gateway picked for you: call wait_for_playtest again with ticket '{ticket}' to keep your place (it long-polls; target_studio_id may be left out). If this Studio closes or Play is turned off for agents there, the gateway moves you to another one, so always use the target_studio_id of the latest answer. A ticket not polled for {waitingSeconds}s is dropped. Do not start a playtest anywhere meanwhile.";
+
+/**
+ * Note when nobody queued holds the Studio but it is not settled in Edit; {placeholders} are filled in at runtime.
+ *
+ * Why: Someone is playtesting outside the queue (or a transition is under way); the queue moves once Edit is back.
+ * v2: lib/playtest-queue.js:263
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_OUTSIDE_NOTE_TEXT = "No queued agent holds '{target}', but it is in {mode} mode (datamodels: {available}) - a playtest started outside the queue, by the user or an agent, or a transition in progress. The queue moves once it is back in Edit mode.";
+
+/**
+ * Note when the Studio's state could not be read; {placeholders} are filled in at runtime.
+ *
+ * Why: The Studio may have closed; the agent should not wait forever.
+ * v2: lib/playtest-queue.js:264
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_UNREADABLE_NOTE_TEXT = "Could not read the state of '{target}' just now; if it has been closed, stop waiting.";
+
+/**
+ * Refusal when no Studio may be picked; {placeholders} are filled in at runtime.
+ *
+ * Why: Polling again will not help until a fitting Studio is open, and a Studio kept out of picks is never a fallback.
+ * v2: lib/playtest-queue.js:366
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_NO_STUDIO_TEXT = 'No Studio the gateway may pick {asked} and ready for an agent playtest (see studios for why each was passed over). Nothing was queued; polling again will not help until that changes. If the place is not open anywhere, open it with open_place on a machine whose Studios agents may playtest in, or ask the user. Do not fall back to a Studio kept out of automatic picks unless the user told you to use it.';
+
+/**
+ * Refusal when the candidates hold several places; {placeholders} are filled in at runtime.
+ *
+ * Why: The gateway never guesses which game the agent is testing.
+ * v2: lib/playtest-queue.js:381
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_AMBIGUOUS_TEXT = 'The Studios the gateway may pick hold {count} different places, so it will not guess which game you mean. Call wait_for_playtest again with the place_id (or universe_id) of the game you are testing. Nothing was queued.';
+
+/**
+ * Refusal after PLAYTESTS_AUTO_PICK_MAX_MOVES_PER_CALL moves in one call; {placeholders} are filled in at runtime.
+ *
+ * Why: A call that keeps losing its Studio answers instead of moving forever.
+ * v2: lib/playtest-queue.js:425
+ * Applies to: wait_for_playtest
+ */
+export const PLAYTESTS_QUEUE_TOO_MANY_MOVES_TEXT = 'The gateway had to move you between Studios {moves} times in one call. Nothing is queued now; call wait_for_playtest again.';
+
+// ---------------------------------------------------------------- get_console_output filters
+
+/**
+ * Console lines that count as errors when Studio's own console is filtered (a regular expression, case-insensitive).
+ *
+ * Why: Back in Edit mode the Play datamodels' typed logs are gone, and Studio's own console text has no message types, so errors are picked out by their usual wording.
+ * v2: server.js:86 (CONSOLE_PROBLEM)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: get_console_output
+ */
+export const PLAYTESTS_CONSOLE_ERROR_PATTERN = "\\berror\\b|exception|stack begin|^Script '.*', Line \\d+|attempt to |failed|infinite yield";
+
+/**
+ * Console lines that count as errors or warnings when Studio's own console is filtered (a regular expression, case-insensitive).
+ *
+ * Why: errors_only with warnings: true adds warnings and deprecations to the error wording.
+ * v2: server.js:87 (CONSOLE_PROBLEM_OR_WARNING)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: get_console_output
+ */
+export const PLAYTESTS_CONSOLE_WARNING_PATTERN = "\\berror\\b|exception|stack begin|^Script '.*', Line \\d+|attempt to |failed|infinite yield|warn|deprecated";
+
+/**
+ * Lines a filtered console answer returns at most, when tail does not say.
+ *
+ * Why: Enough to diagnose, small enough for an agent's context.
+ * v2: server.js:2081, 2096 (limit: tail || 200)
+ * Applies to: get_console_output
+ */
+export const PLAYTESTS_CONSOLE_LINE_LIMIT = 200;
+
+/**
+ * Longest single log message in a filtered answer (characters).
+ *
+ * Why: Long stack traces are cut so one line cannot flood the answer.
+ * v2: lib/scripted-playtests.js:202 (string.sub(entry.message, 1, 400))
+ * Applies to: get_console_output
+ */
+export const PLAYTESTS_CONSOLE_MESSAGE_MAX_CHARS = 400;
+
+/**
+ * Longest error quoted when a datamodel's log could not be read (characters).
+ *
+ * Why: The failure is shown inline among the log lines, so it stays short.
+ * v2: server.js:2082
+ * Applies to: get_console_output
+ */
+export const PLAYTESTS_CONSOLE_READ_ERROR_MAX_CHARS = 200;

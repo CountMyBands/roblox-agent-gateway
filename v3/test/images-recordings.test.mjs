@@ -1,0 +1,110 @@
+// video_capture recordings copied to the hub when they stop. A fake capture
+// host stands in for reading the Studio machine's capture folder.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { Activity } from '../src/core/activity.js';
+import { RuleRefusal } from '../src/rules/decision.js';
+import { createFeature } from '../src/features/images/index.js';
+import { captureRelativePath } from '../src/features/images/recordings.js';
+import { tmpDir } from './helpers.mjs';
+
+const stopResult = (artifacts, extra = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ recording_id: 'rec-1', artifacts, ...extra }) }] });
+const MAC = '/Users/x/Library/Roblox/tmp-capture-storage/mcp/abc123';
+
+function fixture({ values, host, now } = {}) {
+  const rules = createRegistry();
+  if (values) rules.useValues(values);
+  const activity = new Activity(rules);
+  const dataDir = tmpDir();
+  const reads = [];
+  const captureHost = (machine) => (host === 'none'
+    ? { problem: `no file reader for '${machine}'` }
+    : { host: { readCapture: async (segments) => { reads.push(segments.join('/')); if (segments.at(-1).includes('broken')) throw new Error('read failed'); return Buffer.from(`bytes of ${segments.join('/')}`); } } });
+  const feature = createFeature({ rules, activity, router: { backends: new Map() }, dataDir, now, deps: { captureHost } });
+  return { rules, activity, dataDir, feature, rec: feature.recordings, reads };
+}
+
+test('only plain names below tmp-capture-storage count as capture files', () => {
+  assert.deepEqual(captureRelativePath(`${MAC}/wob-1.mp4`), ['mcp', 'abc123', 'wob-1.mp4']);
+  assert.deepEqual(captureRelativePath('C:\\Users\\x\\AppData\\Local\\Roblox\\tmp-capture-storage\\mcp\\id\\v.mp4'), ['mcp', 'id', 'v.mp4']);
+  assert.equal(captureRelativePath('/etc/passwd'), null);
+  assert.equal(captureRelativePath('/x/tmp-capture-storage/../secrets.txt'), null);
+  assert.equal(captureRelativePath('/x/tmp-capture-storage/$(rm -rf).mp4'), null);
+  assert.equal(captureRelativePath('/x/tmp-capture-storage'), null);
+});
+
+test('a stopped recording is copied to <data>/recordings/<id>/ and answered with hub paths, keeping the originals', async () => {
+  const { rec, dataDir, reads, activity } = fixture();
+  const target = { fullId: 'agent:s1', machine: 'agent' };
+  rec.started(target);
+  assert.equal(rec.summary().active.length, 1);
+  const result = await rec.collect(target, stopResult({ video: `${MAC}/wob-1.mp4`, manifest: `${MAC}/manifest.json`, stray: '/tmp/elsewhere.txt', broken: `${MAC}/broken.bin` }));
+  const value = JSON.parse(result.content[0].text);
+  const folder = path.join(dataDir, 'recordings', 'abc123');
+  assert.equal(value.artifacts.video, path.join(folder, 'wob-1.mp4'));
+  assert.equal(fs.readFileSync(value.artifacts.video, 'utf8'), 'bytes of mcp/abc123/wob-1.mp4');
+  assert.equal(value.artifacts.manifest, path.join(folder, 'manifest.json'));
+  assert.equal(value.machine_artifacts.video, `${MAC}/wob-1.mp4`);
+  assert.equal(value.machine, 'agent');
+  assert.equal(value.artifacts.stray, '/tmp/elsewhere.txt');
+  assert.equal(value.gateway_warnings.length, 2);
+  assert.match(value.gateway_warnings.join('\n'), /stray: .* outside Studio's capture folder/);
+  assert.match(value.gateway_warnings.join('\n'), /broken: could not be copied/);
+  assert.equal(reads.includes('tmp/elsewhere.txt'), false, 'nothing outside the capture folder is read');
+  assert.equal(rec.summary().active.length, 0);
+  assert.ok(activity.list().some((e) => e.type === 'recording'));
+});
+
+test('a machine the gateway cannot read keeps the machine paths with a warning; errors and other answers pass through', async () => {
+  const { rec } = fixture({ host: 'none' });
+  const target = { fullId: 'mac:s', machine: 'mac' };
+  const value = JSON.parse((await rec.collect(target, stopResult({ video: `${MAC}/v.mp4` }))).content[0].text);
+  assert.equal(value.artifacts.video, `${MAC}/v.mp4`);
+  assert.match(value.gateway_warnings[0], /not copied to the hub \(no file reader for 'mac'\)/);
+  const err = { content: [{ type: 'text', text: 'boom' }], isError: true };
+  assert.equal(await rec.collect(target, err), err);
+  const other = { content: [{ type: 'text', text: 'Recording started' }] };
+  assert.equal(await rec.collect(target, other), other);
+});
+
+test('stopping play stops a running recording first and keeps its result for the agent\'s own stop', async () => {
+  const { rec, activity } = fixture();
+  const target = { fullId: 'agent:s1', machine: 'agent' };
+  let stops = 0;
+  await rec.beforePlayStop(target, async () => { stops++; return stopResult({ video: `${MAC}/v.mp4` }); });
+  assert.equal(stops, 0, 'nothing to stop when not recording');
+  rec.started(target);
+  await rec.beforePlayStop(target, async () => { stops++; return stopResult({ video: `${MAC}/v.mp4` }); });
+  assert.equal(stops, 1);
+  const kept = rec.takeStoppedByPlay('agent:s1');
+  assert.ok(JSON.parse(kept.content[0].text).artifacts.video.endsWith('v.mp4'));
+  assert.match(kept.content.at(-1).text, /stopped this recording when start_stop_play stopped play/);
+  assert.equal(rec.takeStoppedByPlay('agent:s1'), null, 'handed over once');
+  assert.ok(activity.list().some((e) => e.kind === 'decision' && e.constant === 'capture.RECORDINGS_COPY_TO_HUB'));
+});
+
+test('recordings.allowed off refuses video_capture on that machine, naming the rule', () => {
+  const { rec } = fixture({ values: { machines: { win: { 'recordings.allowed': false } } } });
+  assert.doesNotThrow(() => rec.beforeStart({ fullId: 'agent:s', machine: 'agent' }));
+  assert.throws(() => rec.beforeStart({ fullId: 'win:s', machine: 'win' }), (e) => e instanceof RuleRefusal && e.decision.rule === 'recordings.allowed');
+});
+
+test('copies older than data.recordings.keepDays are swept, as a Decision; 0 keeps them forever', () => {
+  const clock = Date.parse('2026-12-04T10:00:00Z');
+  const { rec, dataDir, activity, rules } = fixture({ values: { global: { 'data.recordings.keepDays': 3 } }, now: () => clock });
+  const dir = path.join(dataDir, 'recordings');
+  for (const [name, days] of [['old', 4], ['new', 1]]) {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    const t = new Date(clock - days * 24 * 3600_000);
+    fs.utimesSync(path.join(dir, name), t, t);
+  }
+  rules.useValues({ global: { 'data.recordings.keepDays': 0 } });
+  assert.deepEqual(rec.sweep(), []);
+  rules.useValues({ global: { 'data.recordings.keepDays': 3 } });
+  assert.equal(rec.sweep().length, 1);
+  assert.deepEqual(fs.readdirSync(dir), ['new']);
+  assert.ok(activity.list().some((e) => e.kind === 'decision' && e.rule === 'data.recordings.keepDays'));
+});

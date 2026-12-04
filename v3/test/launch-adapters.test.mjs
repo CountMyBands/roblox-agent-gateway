@@ -1,0 +1,62 @@
+// The adapters under open_place and close_studio: the default StudioAccess
+// over real router backends (against the mock Studio MCP server), the place
+// host resolver, and the real place hosts, which are not ported yet.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mockMachine, startGateway } from './helpers.mjs';
+import { createStudioAccess } from '../src/features/launch/studios.js';
+import { NotYetPorted, createPlaceHost, isTestCopyFile, osOf, placeHostResolver, sameFile } from '../src/machines/placeHost.js';
+import { createFakeWorld } from '../src/machines/placeHostFake.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+
+test('the default StudioAccess lists, reads modes and passes studio_id through the backends', async () => {
+  const g = await startGateway([mockMachine('win', { MOCK_STUDIOS: JSON.stringify([{ id: 'a', name: 'Hollow (placeId: 9)' }, { id: 'b', name: 'Copy.rbxl' }]) })]);
+  try {
+    const studios = createStudioAccess({ router: g.gw.router, rules: g.gw.rules });
+    const listed = await studios.listOn('win');
+    assert.deepEqual(listed, [{ target_studio_id: 'win:a', name: 'Hollow (placeId: 9)' }, { target_studio_id: 'win:b', name: 'Copy.rbxl' }]);
+    assert.equal(await studios.placeIdOf('win:a'), 9);
+    assert.equal(await studios.placeIdOf('win:b'), null);
+    assert.deepEqual(studios.identityOf('win:b'), { placeId: null, file: 'Copy.rbxl', names: [] });
+    assert.deepEqual(await studios.mode('win:a'), { mode: 'Edit', available: ['Edit'] });
+    assert.equal(await studios.mode('win:zzz'), null);
+    const read = await studios.editState('win:a');
+    assert.ok('report' in read, JSON.stringify(read)); // the mock echoes JSON, which has no undo fields
+    const all = await studios.listAll(['win']);
+    assert.deepEqual([...all.listedMachines], ['win']);
+    await assert.rejects(studios.listOn('mars'), /no machine is named 'mars'/);
+  } finally {
+    await g.close();
+  }
+});
+
+test('the real place hosts are stubs that name the v2 code to port', async () => {
+  const machine = { id: 'agent', transport: { kind: /** @type {const} */ ('ssh'), command: 'ssh', args: ['agent', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
+  const host = createPlaceHost({ machine, os: 'mac', remote: true });
+  await assert.rejects(host.listStudioProcesses(), (e) => e instanceof NotYetPorted && /lib\/place-hosts\.js:472/.test(e.message));
+  await assert.rejects(host.launch({ file: '/x.rbxl' }, { background: true }), /macLaunchScript/);
+  const rules = createRegistry();
+  assert.equal(osOf(machine, rules, true), 'mac');
+  assert.equal(osOf({ id: 'igloo', transport: { kind: 'ssh', command: 'ssh', args: ['igloo', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] } }, rules, true), 'windows');
+  rules.useValues({ machines: { agent: { 'machines.os': 'windows' } } });
+  assert.equal(osOf(machine, rules, true), 'windows');
+});
+
+test('the resolver refuses unknown machines and an OS it cannot tell, and caches hosts', async () => {
+  const w = await createFakeWorld({ machines: [{ id: 'win' }, { id: 'odd', remote: true }] });
+  const resolve = placeHostResolver({ router: w.router, rules: w.rules });
+  assert.equal(resolve('mars').problem.rule, 'machines.enabled');
+  assert.equal(resolve('odd').problem.rule, 'machines.os');
+  const a = resolve('win');
+  assert.equal(a.label, 'win label');
+  assert.equal(resolve('win').host, a.host);
+});
+
+test('what counts as a test copy', () => {
+  assert.ok(isTestCopyFile('C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.rbxl'));
+  assert.ok(isTestCopyFile('/Users/me/.rag/places/harbor-2-20261204-120000.rbxl'));
+  assert.ok(isTestCopyFile('C:\\data\\places\\copies\\harbor-20261204-120000.rbxl'));
+  assert.equal(isTestCopyFile('C:\\Users\\me\\Games\\Hollow.rbxl'), false);
+  assert.equal(isTestCopyFile('/Users/me/.rag/places/harbor-20261204-120000.rbxlx'), false, 'TEST_COPIES_RECOGNISE_RBXLX is off, as in v2');
+  assert.ok(sameFile('C:\\A\\b.rbxl', 'c:/a/B.rbxl'));
+});

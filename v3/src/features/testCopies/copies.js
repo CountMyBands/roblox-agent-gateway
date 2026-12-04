@@ -1,0 +1,633 @@
+// @ts-check
+// Test copies: one private copy of the game per agent, so several agents can
+// playtest the same game at once. A copy is the place at one moment:
+//   1. save      the hub's open Studios of that place are saved first
+//                (testCopies.saveHubStudiosFirst), so the download has the
+//                code Rojo synced into them;
+//   2. snapshot  the place's latest saved version, downloaded from Roblox
+//                with the active account (testCopies.download.account), or a
+//                .rbxl on the hub;
+//   3. deliver   the file copied to the machine that tests it (its place
+//                host's writePlace) and opened there through open_place.
+// Where it goes is src/core/playtestPick.js. Each copy records its purpose
+// (src/core/testCopy.js purposeFrom), so the Devices map names it. Copies an
+// agent forgot are closed by the sweep: unused (testCopies.idleCloseMinutes),
+// unresponsive, or open with no Studio connected (stray). Never a copy with a
+// playtest held or a call running, and never a window the user opened.
+// v2: lib/test-copies.js; server.js:2830-2878 (wiring, saveLatest), 2896-2933 (sweep).
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { purposeFrom } from '../../core/testCopy.js';
+import { fill } from '../../core/text.js';
+import { baseName, isPlaceFile, isTestCopyFile, sameFile } from '../../machines/placeHost.js';
+import { projectPlaceId } from './project.js';
+import { signedOutMessage } from '../signIn/scan.js';
+import {
+  TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
+  TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
+  TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
+  TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
+  TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
+  TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
+} from '../../constants/testCopies.js';
+import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
+import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/agentText.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../rules/decision.js').DecisionInit} DecisionInit
+ * @typedef {import('../../machines/placeHost.js').Reach} Reach
+ * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
+ * @typedef {import('../launch/launcher.js').Launcher} Launcher
+ * @typedef {import('../launch/studios.js').StudioAccess} StudioAccess
+ * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
+ *
+ * @typedef {{id: string, name: string, projectPath?: string}} Project
+ *
+ * @typedef {object} TestCopiesDeps
+ * @property {{find: (project: *) => {project: Project}|{error: string}}} projects  the Rojo feature's projects (rojo_projects)
+ * @property {() => {apiKey?: string, cookie?: string}} [credentials]  the active upload account's place key and cookie (accounts feature)
+ * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
+ * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
+ * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
+ * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
+ * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
+ *
+ * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
+ * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean}} CopyRecord
+ */
+
+const MINUTE = 60 * 1000;
+const DAY = 24 * 60 * MINUTE;
+const SECOND = 1000;
+const TENTHS = 10; // not-a-rule: seconds shown to one decimal
+const slug = (/** @type {string} */ text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, TEST_COPIES_FILE_SLUG_MAX_CHARS) || 'place'; // not-a-rule: regex character class
+const STAMP_CHARS = 15; // not-a-rule: 'yyyymmdd-hhmmss' is 15 characters
+const stamp = (/** @type {number} */ t) => new Date(t).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, STAMP_CHARS);
+/** Registry key: the machine and the file, compared as sameFile compares them. @param {string} machine @param {string} file */
+const keyOf = (machine, file) => `${machine}|${String(file).replace(/\\/g, '/').toLowerCase()}`;
+const errText = (/** @type {unknown} */ e) => (e instanceof Error ? e.message : String(e));
+
+/** Asset delivery answers where the file is: {location} (Open Cloud) or {locations: [{location}]} (cookie). @param {*} json */
+export const deliveryLocation = (json) => json?.location || json?.locations?.find((/** @type {*} */ e) => e?.location)?.location || null;
+
+/** The repo state a copy was made next to (read-only git). @param {string} folder */
+async function defaultGitState(folder) {
+  const git = (/** @type {string[]} */ ...args) => new Promise((resolve, reject) => {
+    execFile('git', ['-C', folder, ...args], { windowsHide: true, timeout: TEST_COPIES_GIT_STATE_TIMEOUT_MS }, (error, stdout) => (error ? reject(error) : resolve(String(stdout).trim())));
+  });
+  try {
+    const [commit, branch, status] = /** @type {string[]} */ (await Promise.all([git('rev-parse', '--short', 'HEAD'), git('rev-parse', '--abbrev-ref', 'HEAD'), git('status', '--porcelain')]));
+    return { commit, branch, uncommittedFiles: status ? status.split(/\r?\n/).length : 0 };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {object} o
+ * @param {Registry} o.rules
+ * @param {Activity} o.activity
+ * @param {*} o.router                 hub(), enabled(), playtestMachines(), pickPlaytestMachines()
+ * @param {string} o.dataDir
+ * @param {Launcher} o.launcher        the launch feature's launcher
+ * @param {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} o.hostFor
+ * @param {StudioAccess} o.studios
+ * @param {SignInWatch|null} [o.signIn]
+ * @param {() => number} [o.now]
+ * @param {TestCopiesDeps} o.deps
+ */
+export function createTestCopies({ rules, activity, router, dataDir, launcher, hostFor, studios, signIn = null, now = Date.now, deps }) {
+  const root = path.join(dataDir, 'places');
+  const snapshotDir = path.join(root, 'snapshots');
+  const copyDir = path.join(root, 'copies');
+  const registryFile = path.join(dataDir, 'test-copies.json');
+  const fetchImpl = deps.fetch ?? fetch;
+  const gitState = deps.gitState ?? defaultGitState;
+  /** @type {Map<number, Promise<{file: string, reused: boolean, via?: string}>>} one download per place at a time */
+  const downloads = new Map();
+  /** @type {Map<string, number>} copy file names handed out recently → when */
+  const naming = new Map();
+  /** @type {Map<string, number>} when a tool last ran on each open copy */
+  const lastUsed = new Map();
+  /** @type {Map<string, number>} test-copy processes no listed Studio accounts for, machine:pid → first seen */
+  const strays = new Map();
+  /** @type {Set<string>} copies past their idle time but spared as active, so the Decision is recorded once */
+  const spared = new Set();
+  let sweeps = 0;
+
+  /** @type {Map<string, CopyRecord>} */
+  const registry = new Map();
+  try {
+    for (const r of JSON.parse(fs.readFileSync(registryFile, 'utf8')).copies ?? []) if (r?.machine && r?.file) registry.set(keyOf(r.machine, r.file), r);
+  } catch { /* none yet */ }
+  const saveRegistry = () => {
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(`${registryFile}.tmp`, `${JSON.stringify({ copies: [...registry.values()] }, null, 2)}\n`, 'utf8');
+      fs.renameSync(`${registryFile}.tmp`, registryFile);
+    } catch (e) {
+      activity.event({ type: 'test-copy', message: `could not save test-copies.json: ${errText(e)}` });
+    }
+  };
+
+  /** A refusal as a Decision, answered in v2's shape ({ok: false, error}). @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  const refuse = (init, extra = {}) => {
+    const d = activity.decide({ action: 'refuse', ...init });
+    return { ok: false, error: d.forAgent(), ...extra };
+  };
+
+  // ------------------------------------------------------------ download and build
+
+  /** @param {string} url @param {Record<string, string>} headers */
+  async function fetchBytes(url, headers) {
+    const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(TEST_COPIES_DOWNLOAD_TIMEOUT_MS) });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      let detail = text.slice(0, TEST_COPIES_DOWNLOAD_ERROR_CHARS);
+      try { const json = JSON.parse(text); detail = json.errors?.[0]?.message || json.message || detail; } catch { /* not JSON */ }
+      throw new Error(`HTTP ${response.status}: ${detail}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  /** The credentials testCopies.download.account allows. */
+  function credentials() {
+    if (rules.get('testCopies.download.account') !== 'activeUploadAccount') return {};
+    const c = deps.credentials?.() ?? {};
+    return { apiKey: c.apiKey || '', cookie: rules.get('accounts.cookie.allowed') ? c.cookie || '' : '' };
+  }
+
+  // The place's latest saved version. A Team Create place saves itself every
+  // few minutes, so this is close to what its editors see.
+  /** @param {number} placeId */
+  async function download(placeId) {
+    const { apiKey, cookie } = credentials();
+    /** @type {{via: string, url: string, headers: Record<string, string>}[]} */
+    const routes = [];
+    const key = apiKey ? { via: 'Open Cloud key', url: fill(TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD, { placeId }), headers: { 'x-api-key': apiKey } } : null;
+    const jar = cookie ? { via: 'cookie', url: fill(TEST_COPIES_DOWNLOAD_URL_COOKIE, { placeId }), headers: { Cookie: `.ROBLOSECURITY=${cookie}`, 'User-Agent': ACCOUNTS_COOKIE_USER_AGENT } } : null;
+    for (const route of TEST_COPIES_DOWNLOAD_VIA === 'keyThenCookie' ? [key, jar] : [jar, key]) if (route) routes.push(route);
+    const failures = [];
+    for (const route of routes) {
+      try {
+        const location = deliveryLocation(JSON.parse((await fetchBytes(route.url, { ...route.headers, Accept: 'application/json' })).toString('utf8')));
+        if (!location) throw new Error('Roblox gave no download location');
+        const bytes = await fetchBytes(location, {});
+        if (bytes.length < TEST_COPIES_DOWNLOAD_MIN_BYTES) throw new Error(`the download has only ${bytes.length} bytes`);
+        return { bytes, via: route.via };
+      } catch (e) {
+        failures.push(`${route.via}: ${errText(e)}`);
+      }
+    }
+    const tried = failures.length ? ` (${failures.join('; ')})` : ' (the active account has neither an Open Cloud key nor a cookie)';
+    throw new Error(`Could not download place ${placeId}${tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the gateway's Settings > Accounts tab, or a .ROBLOSECURITY cookie on the active account. Or pass place_file: a .rbxl saved on the hub PC.`);
+  }
+
+  /** @param {number} placeId @param {number} reuseSeconds */
+  async function snapshot(placeId, reuseSeconds) {
+    const file = path.join(snapshotDir, `${placeId}.rbxl`);
+    try { if (reuseSeconds > 0 && (now() - fs.statSync(file).mtimeMs) / SECOND <= reuseSeconds) return { file, reused: true }; } catch { /* no snapshot yet */ }
+    let pending = TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT ? downloads.get(placeId) : undefined;
+    if (!pending) {
+      pending = (async () => {
+        const { bytes, via } = await download(placeId);
+        fs.mkdirSync(snapshotDir, { recursive: true });
+        fs.writeFileSync(`${file}.tmp`, bytes);
+        fs.renameSync(`${file}.tmp`, file);
+        const t = new Date(now());
+        fs.utimesSync(file, t, t);
+        activity.event({ type: 'test-copy', message: `downloaded place ${placeId} (${bytes.length} bytes, ${via})` });
+        return { file, reused: false, via };
+      })().finally(() => downloads.delete(placeId));
+      downloads.set(placeId, pending);
+    }
+    return pending;
+  }
+
+  function prune() {
+    /** @type {string[]} */
+    let files;
+    try { files = fs.readdirSync(copyDir).filter((n) => isPlaceFile(n)); } catch { return; }
+    const mtime = (/** @type {string} */ n) => { try { return fs.statSync(path.join(copyDir, n)).mtimeMs; } catch { return 0; } };
+    const stale = files.map((name) => ({ name, mtime: mtime(name) })).sort((a, b) => b.mtime - a.mtime).slice(TEST_COPIES_KEEP_ON_HUB);
+    for (const { name } of stale) fs.rmSync(path.join(copyDir, name), { force: true });
+  }
+
+  // The snapshot, copied to its own file on the hub: that is the test copy.
+  /** @param {Project} project @param {{placeId: number|null, placeFile: string|null, reuseSeconds: number}} o */
+  async function build(project, { placeId, placeFile, reuseSeconds }) {
+    const source = placeFile ? { file: placeFile, reused: true, via: 'file' } : await snapshot(/** @type {number} */ (placeId), reuseSeconds);
+    // Copies opened in the same second must not share a file. A number before
+    // the stamp keeps them recognisable (TEST_COPIES_RECOGNISE_PATTERN).
+    const t = now();
+    for (const [n, at] of naming) if (t - at > TEST_COPIES_NAME_RESERVE_MS) naming.delete(n);
+    const base = slug(project.name);
+    const when = stamp(t);
+    let name = `${base}-${when}.rbxl`;
+    for (let n = 2; naming.has(name) || fs.existsSync(path.join(copyDir, name)); n++) name = `${base}-${n}-${when}.rbxl`;
+    naming.set(name, t);
+    fs.mkdirSync(copyDir, { recursive: true });
+    // An .rbxlx source keeps its own extension so Studio reads it as XML.
+    if (/\.rbxlx$/i.test(source.file)) name = name.replace(/\.rbxl$/i, '.rbxlx');
+    const out = path.join(copyDir, name);
+    fs.copyFileSync(source.file, out);
+    prune();
+    return { file: out, name, source };
+  }
+
+  /**
+   * Saves the hub's open Studios of a place (never a test copy), so the
+   * download holds what Rojo synced into them.
+   * @param {number} placeId
+   */
+  async function saveLatest(placeId) {
+    const hub = router.hub();
+    if (!hub) return [];
+    /** @type {string[]} */
+    let ids = [];
+    try {
+      const listed = await studios.listOn(hub);
+      for (const s of listed) {
+        if (testCopyOf(s.target_studio_id)) continue;
+        if ((await studios.placeIdOf(s.target_studio_id, s.name)) === placeId) ids.push(s.target_studio_id);
+      }
+    } catch { ids = []; }
+    const results = [];
+    for (const id of ids) results.push({ target_studio_id: id, ...(await studios.save(id)) });
+    if (results.length) activity.event({ type: 'test-copy', machine: hub, message: `saved place ${placeId} before a test copy: ${results.map((r) => `${r.target_studio_id} ${r.status}`).join(', ')}` });
+    return results;
+  }
+
+  // ------------------------------------------------------------ where it goes
+
+  /** Open copies per machine, from the registry. @param {string} machine */
+  const openOn = (machine) => [...registry.values()].filter((r) => r.machine === machine && r.opened).length;
+
+  /**
+   * The machine for a copy, or the refusal. Records a Decision for every
+   * machine passed over.
+   * @param {string|null} asked
+   * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}>}
+   */
+  async function pickMachine(asked) {
+    const ids = router.enabled().map((/** @type {*} */ b) => b.id);
+    /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
+    const state = {};
+    await Promise.all(ids.map(async (/** @type {string} */ id) => {
+      const out = state[id] = { copies: openOn(id), queue: deps.queueLength?.(id) ?? 0 };
+      if (signIn) Object.assign(out, { signIn: (await signIn.problemNow(id).catch(() => null)) ? 'signed_out' : signIn.stateOf(id) });
+    }));
+    const pick = router.pickPlaytestMachines({ asked, state });
+    for (const s of pick.skipped) activity.decide(s.decision);
+    if (pick.refusal?.rule === 'signIn.refuseLaunches' && pick.refusal.machine) {
+      // v2's wording, the one sentence the alert and gateway_status show too.
+      const machine = pick.refusal.machine;
+      return { refusal: refuse({ ...pick.refusal, detail: { ...pick.refusal.detail, signedOut: signedOutMessage(machine) } }, { signed_out: true }) };
+    }
+    if (pick.refusal) return { refusal: refuse(pick.refusal) };
+    if (pick.fallback) activity.decide(pick.fallback);
+    /** @type {string[]} */
+    const reasons = [];
+    /** @type {DecisionInit|null} */
+    let last = null;
+    for (const machine of pick.candidates) {
+      const reach = hostFor(machine);
+      if ('problem' in reach) { last = reach.problem; reasons.push(reach.problem.summary); continue; }
+      const limit = rules.get('testCopies.maxPerMachine', { machine });
+      if (limit === null) return { machine, reach };
+      /** @type {number} */
+      let open;
+      try { open = (await reach.host.listStudioProcesses()).filter((p) => isTestCopyFile(p.file)).length; } catch (e) {
+        last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errText(e)}`, detail: { machine } };
+        reasons.push(`could not check the Studios open on '${machine}'`);
+        continue;
+      }
+      if (open < limit) return { machine, reach };
+      last = { rule: 'testCopies.maxPerMachine', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} open`, detail: { machine, open, limit } };
+      reasons.push(`'${machine}' has ${open} of ${limit} test copies open`);
+      if (pick.candidates.length > 1) activity.decide({ ...last, action: 'skip' });
+    }
+    if (pick.candidates.length === 1 && last) return { refusal: refuse(last) };
+    return { refusal: refuse({ rule: 'playtests.allowed', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
+  }
+
+  // ------------------------------------------------------------ open_test_copy
+
+  /**
+   * Makes, delivers and opens a copy. Answers v2's shape plus `purpose`.
+   * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
+   * @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] the raw call, so the purpose can fall back to its intent
+   */
+  async function open(args = {}, callCtx = {}) {
+    const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
+    const hub = router.hub();
+    if (!hub) return refuse({ rule: 'machines.hub', summary: 'Refused a test copy: there is no hub machine', agentText: 'There is no hub machine: the gateway has no local backend to build on.' });
+    const found = deps.projects.find(args.project);
+    if ('error' in found) return { ok: false, error: found.error };
+    const project = found.project;
+
+    // Where it goes. open: false only builds and delivers it, as v2.
+    const asked = String(args.machine ?? '').trim() || null;
+    /** @type {string} */
+    let machine;
+    /** @type {Reach} */
+    let reach;
+    if (args.open === false) {
+      machine = asked || router.playtestMachines()[0] || hub;
+      const r = hostFor(machine);
+      if ('problem' in r) return refuse(r.problem);
+      reach = r;
+    } else {
+      const picked = await pickMachine(asked);
+      if ('refusal' in picked) return picked.refusal;
+      ({ machine, reach } = picked);
+    }
+
+    /** @type {string|null} */
+    let placeFile = null;
+    /** @type {number|null} */
+    let placeId = null;
+    if (args.place_file != null && String(args.place_file).trim()) {
+      placeFile = path.resolve(String(args.place_file).trim());
+      if (TEST_COPIES_PLACE_FILE_HUB_ONLY && !isPlaceFile(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: 'Refused a test copy: place_file is not a place file', agentText: 'place_file must be a .rbxl or .rbxlx file on the hub PC.' });
+      if (!fs.existsSync(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: `Refused a test copy: no file at '${placeFile}' on the hub`, agentText: `There is no file at '${placeFile}' on the hub PC.` });
+    } else {
+      placeId = args.place_id != null ? Number(args.place_id) : projectPlaceId(project);
+      if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) {
+        return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_ID_FROM_PROJECT', summary: `Refused a test copy of ${project.name}: no place to copy`, agentText: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: project.name }) });
+      }
+    }
+    let reuseSeconds = Number.isFinite(Number(args.reuse_snapshot_seconds)) && args.reuse_snapshot_seconds !== null ? Math.max(0, Number(args.reuse_snapshot_seconds)) : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
+    if (args.merge_repo === true && !TEST_COPIES_MERGE_REPO_ALLOWED) return refuse({ constant: 'testCopies.TEST_COPIES_MERGE_REPO_ALLOWED', summary: 'Refused merge_repo: the gateway no longer runs Lune', agentText: TEST_COPIES_MERGE_REPO_ALLOWED_TEXT });
+
+    const started = now();
+    /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
+    let saved = null;
+    if (placeId && rules.get('testCopies.saveHubStudiosFirst', { place: String(placeId) })) {
+      try { saved = await saveLatest(placeId); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      if (TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved')) reuseSeconds = 0;
+    }
+    /** @type {Awaited<ReturnType<typeof build>>} */
+    let copy;
+    try { copy = await build(project, { placeId, placeFile, reuseSeconds }); } catch (e) {
+      return { ok: false, stage: 'build', error: errText(e), project: project.name };
+    }
+    const git = project.projectPath ? await gitState(path.dirname(project.projectPath)) : null;
+
+    let file = copy.file;
+    if (machine !== hub) {
+      try { file = (await reach.host.writePlace(copy.name, fs.readFileSync(copy.file))).path; } catch (e) {
+        return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errText(e)}`, hub_file: copy.file };
+      }
+    }
+    const bytes = fs.statSync(copy.file).size;
+    activity.event({ type: 'test-copy', machine, message: `${project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
+    /** @type {CopyRecord} */
+    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false };
+    registry.set(keyOf(machine, file), record);
+    saveRegistry();
+
+    const saveWarning = saved?.some((s) => !['Saved', 'NotNeeded'].includes(s.status));
+    /** @type {Record<string, *>} */
+    const value = {
+      ok: true,
+      machine,
+      file,
+      bytes,
+      purpose,
+      project: { id: project.id, name: project.name },
+      snapshot: placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) },
+      ...(git ? { repo: git } : {}),
+      code: 'the saved place as is: the code Rojo had synced into it when it was saved',
+      ...(saved ? { saved } : {}),
+      ...(saveWarning ? { warning: activity.decide({ rule: 'testCopies.saveHubStudiosFirst', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent() } : {}),
+      seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
+    };
+    if (args.open !== false) {
+      const opened = await launcher.open({ machine, file, ...(args.wait_seconds != null ? { wait_seconds: args.wait_seconds } : {}) }, { testCopy: true });
+      value.opened = opened;
+      if (!opened.ok) value.ok = false;
+      if (opened.target_studio_id) {
+        record.target = opened.target_studio_id;
+        record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
+        lastUsed.set(opened.target_studio_id, now());
+        saveRegistry();
+      }
+    }
+    value.next = value.opened?.target_studio_id
+      ? fill(TEST_COPIES_NEXT_STEP_TEXT, { target: value.opened.target_studio_id })
+      : args.open === false
+        ? `Open it with open_place { machine: '${machine}', file } when you want it.`
+        : 'The window is not connected yet; follow opened.status (call open_place with the same machine and file to keep waiting).';
+    return value;
+  }
+
+  // ------------------------------------------------------------ the copies
+
+  /**
+   * The test copy a listed Studio has open: {machine, file, pid, purpose}, or null.
+   * Any window the gateway opened on a test-copy file counts, even one an agent opened with open_place.
+   * @param {string} targetStudioId
+   */
+  function testCopyOf(targetStudioId) {
+    const opened = launcher.openedAs(String(targetStudioId || ''));
+    const f = opened?.place?.file;
+    if (!opened || !f || !(opened.testCopy || isTestCopyFile(f))) return null;
+    return { machine: opened.machine, file: f, pid: opened.pid, purpose: registry.get(keyOf(opened.machine, f))?.purpose ?? null };
+  }
+
+  /** @param {string} machine @param {string} file */
+  const forget = (machine, file) => { if (registry.delete(keyOf(machine, file))) saveRegistry(); };
+
+  /**
+   * Ends a test copy's Studio and deletes its file. close_studio calls this
+   * for test copies; so do the sweeps (with the Decision that closed it).
+   * @param {string} targetStudioId @param {string} [why] @param {Omit<DecisionInit, 'action'|'summary'>} [reason] the rule or constant behind an automatic close
+   * @returns {Promise<Record<string, *>>}
+   */
+  async function closeCopy(targetStudioId, why = '', reason) {
+    const id = String(targetStudioId || '').trim();
+    const copy = testCopyOf(id);
+    if (!copy) return { ok: false, error: `'${id}' is not a test copy the gateway opened.` };
+    const reach = hostFor(copy.machine);
+    if ('problem' in reach) return { ok: false, error: activity.decide({ action: 'refuse', ...reach.problem }).forAgent() };
+    /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
+    let procs;
+    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+      return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errText(e)}` };
+    }
+    // Only a process that has this copy open: a recorded pid can have been reused.
+    const byPid = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file)));
+    const proc = byPid || procs.find((p) => sameFile(p.file, copy.file));
+    if (!proc) {
+      launcher.markClosed(id, 'test copy found already closed');
+      lastUsed.delete(id);
+      forget(copy.machine, copy.file);
+      return { ok: true, target_studio_id: id, closed: false, message: "That test copy's window is already closed." };
+    }
+    try { await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? copy.file : null }); } catch (e) {
+      return { ok: false, error: `Could not close the test copy's Studio (pid ${proc.pid}) on '${copy.machine}': ${errText(e)}` };
+    }
+    lastUsed.delete(id);
+    spared.delete(id);
+    launcher.markClosed(id, `test copy closed${why ? `: ${why}` : ''}`);
+    forget(copy.machine, copy.file);
+    const summary = `closed ${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} (pid ${proc.pid})${why ? `: ${why}` : ''}`;
+    if (reason) activity.decide({ ...reason, action: 'close', machine: copy.machine, studio: id, summary });
+    else activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: summary });
+    return { ok: true, target_studio_id: id, closed: true, pid: proc.pid };
+  }
+
+  /** A tool call on a copy restarts its idle clock (the integrator calls this before and after every call). @param {string} targetStudioId */
+  function touch(targetStudioId) {
+    if (testCopyOf(targetStudioId)) lastUsed.set(targetStudioId, now());
+  }
+
+  /**
+   * Closes copies left behind: listed copies no tool has touched for
+   * testCopies.idleCloseMinutes, listed copies unresponsive for
+   * TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES, and, on the given machines, copy
+   * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
+   * Only ever test copies, and never one that is active.
+   * @param {{target_studio_id: string}[]} listedStudios every listed Studio
+   * @param {{machines?: string[], listedMachines?: Set<string>|null, unresponsive?: {targetStudioId: string, since: string, quarantined: boolean}[], isActive?: (id: string) => boolean}} [o]
+   */
+  async function closeIdle(listedStudios, { machines = [], listedMachines = null, unresponsive = [], isActive = () => false } = {}) {
+    const t = now();
+    const active = (/** @type {string} */ id) => TEST_COPIES_NEVER_CLOSE_ACTIVE && isActive(id);
+    /** @type {Record<string, *>[]} */
+    const closed = [];
+    const listed = new Set();
+    /** @type {string[]} */
+    const listedFiles = [];
+    for (const s of listedStudios || []) {
+      const copy = testCopyOf(s.target_studio_id);
+      if (!copy) continue;
+      listed.add(s.target_studio_id);
+      listedFiles.push(copy.file);
+    }
+
+    // Unresponsive: its agent can't use it, and it holds memory.
+    const stuckMs = TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES * MINUTE;
+    if (stuckMs > 0) {
+      for (const entry of unresponsive || []) {
+        const id = entry.targetStudioId;
+        const since = Date.parse(entry.since || '');
+        if (!entry.quarantined || !Number.isFinite(since) || t - since < stuckMs || !testCopyOf(id) || active(id)) continue;
+        closed.push(await closeCopy(id, `unresponsive for ${Math.round((t - since) / MINUTE)} min`, { constant: 'testCopies.TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES', detail: { minutes: Math.round((t - since) / MINUTE) } }));
+        lastUsed.delete(id);
+      }
+    }
+
+    for (const id of listed) {
+      const machine = id.slice(0, id.indexOf(':'));
+      const idleMs = /** @type {number} */ (rules.get('testCopies.idleCloseMinutes', { machine })) * MINUTE;
+      if (!(idleMs > 0) || closed.some((c) => c.target_studio_id === id)) continue;
+      const last = lastUsed.get(id);
+      if (last === undefined) { lastUsed.set(id, t); continue; }
+      const idle = t - last;
+      if (idle < idleMs) { spared.delete(id); continue; }
+      if (active(id)) {
+        if (!spared.has(id)) {
+          spared.add(id);
+          activity.decide({ constant: 'testCopies.TEST_COPIES_NEVER_CLOSE_ACTIVE', action: 'skip', machine, studio: id, summary: `Kept test copy ${id} open past its idle time: a playtest is held or a call is running in it` });
+        }
+        continue;
+      }
+      closed.push(await closeCopy(id, `unused for ${Math.round(idle / MINUTE)} min`, { rule: 'testCopies.idleCloseMinutes', detail: { minutes: Math.round(idle / MINUTE) } }));
+      lastUsed.delete(id);
+    }
+    for (const id of [...lastUsed.keys()]) if (!listed.has(id)) lastUsed.delete(id);
+
+    const strayMs = TEST_COPIES_STRAY_CLOSE_MINUTES * MINUTE;
+    const orphanAgeMs = TEST_COPIES_STRAY_MIN_AGE_MINUTES * MINUTE;
+    for (const machine of machines) {
+      if (!(strayMs > 0)) break;
+      // A list that failed would make every copy there look orphaned.
+      if (TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES && listedMachines && !listedMachines.has(machine)) continue;
+      const reach = hostFor(machine);
+      if ('problem' in reach) continue;
+      /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
+      let procs;
+      try { procs = await reach.host.listStudioProcesses(); } catch { continue; }
+      const seen = new Set();
+      for (const proc of procs) {
+        if (!isTestCopyFile(proc.file) || listedFiles.some((f) => sameFile(f, proc.file))) continue;
+        if (TEST_COPIES_SPARE_STARTING_WINDOWS && launcher.isStarting(machine, /** @type {string} */ (proc.file))) continue;
+        const key = `${machine}:${proc.pid}`;
+        seen.add(key);
+        const first = strays.get(key);
+        if (first === undefined) { strays.set(key, t); continue; }
+        if (t - first < strayMs) continue;
+        if (proc.age != null && proc.age * SECOND < orphanAgeMs) continue;
+        try {
+          await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? proc.file : null });
+          forget(machine, /** @type {string} */ (proc.file));
+          activity.decide({ constant: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES', action: 'close', machine, summary: `closed ${baseName(proc.file)} (pid ${proc.pid}): open with no Studio connected for ${Math.round((t - first) / MINUTE)} min (running ${proc.age != null ? `${Math.round(proc.age / 60)} min` : 'an unknown time'})`, detail: { pid: proc.pid, file: proc.file } });
+          closed.push({ ok: true, machine, pid: proc.pid, closed: true });
+          strays.delete(key);
+        } catch (e) {
+          activity.event({ type: 'test-copy', machine, message: `could not close stray test copy pid ${proc.pid}: ${errText(e)}` });
+        }
+      }
+      for (const key of [...strays.keys()]) if (key.startsWith(`${machine}:`) && !seen.has(key)) strays.delete(key);
+    }
+    return closed;
+  }
+
+  /**
+   * One sweep, as the timer runs it: every listed Studio, the strays on every
+   * TEST_COPIES_STRAY_SWEEP_EVERY-th sweep (connected machines only).
+   */
+  async function sweep() {
+    const machinesNow = router.enabled().map((/** @type {*} */ b) => b.id);
+    const withStrays = sweeps++ % TEST_COPIES_STRAY_SWEEP_EVERY === 0;
+    const { studios: listedStudios, listedMachines } = await studios.listAll(machinesNow);
+    return closeIdle(listedStudios, {
+      machines: withStrays ? router.enabled().filter((/** @type {*} */ b) => b.state === 'connected').map((/** @type {*} */ b) => b.id) : [],
+      listedMachines,
+      unresponsive: deps.unresponsive?.() ?? [],
+      isActive: (id) => deps.isActive?.(id) ?? false,
+    });
+  }
+
+  /**
+   * Every test copy the gateway knows of, oldest first, each with its purpose.
+   * This is what the Devices map draws (see README.md). Copies whose window
+   * has closed or never connected drop out.
+   * @returns {ListedCopy[]}
+   */
+  function list() {
+    const t = now();
+    /** @type {ListedCopy[]} */
+    const out = [];
+    let changed = false;
+    for (const [key, r] of registry) {
+      const launch = launcher.stateOf(r.machine, r.file);
+      const ended = launch && ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome);
+      const stale = !r.opened && t - Date.parse(r.openedAt) > TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY;
+      if (ended || stale) { registry.delete(key); changed = true; continue; }
+      const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
+      const used = target ? lastUsed.get(target) : undefined;
+      out.push({
+        target: target ?? '', machine: r.machine, file: r.file, pid: launch?.pid ?? r.pid ?? undefined,
+        placeId: r.placeId ?? undefined, project: r.project ?? undefined, purpose: r.purpose,
+        openedAt: r.openedAt, lastUsedAt: used ? new Date(used).toISOString() : r.openedAt,
+        state: !r.opened ? 'built' : target && launch?.outcome === 'connected' ? 'open' : 'starting',
+      });
+    }
+    if (changed) saveRegistry();
+    return out.sort((a, b) => a.openedAt.localeCompare(b.openedAt));
+  }
+
+  /** One copy by its window, or null. @param {string} targetStudioId */
+  const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
+
+  return { open, build, saveLatest, testCopyOf, closeCopy, touch, closeIdle, sweep, list, byTarget };
+}
+
+/** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

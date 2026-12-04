@@ -27,11 +27,7 @@ export default [
     appliesTo: ['upload_badges', 'open_test_copy', 'run_playtest', 'Accounts'],
     v2: 'lib/assets/service.js:202,654; lib/test-copies.js:147',
   }),
-  defineRule({
-    id: 'accounts.reveal.allowed', title: 'Show stored secrets in the dashboard', group,
-    type: t.switch(), default: true, safetyRail: true, level: 'advanced',
-    why: 'The eye icon fetches one key or cookie on request, from the hub only, and every reveal is logged.',
-    appliesTo: ['Accounts'],
-    v2: 'lib/assets/service.js:1596-1611; lib/request-guard.js:19-34',
-  }),
+  // v2's eye icon (accounts.reveal.allowed) is gone: a secret is never sent
+  // to the dashboard, only "set 2 days ago" (rebuild plan 3.3; constants
+  // ACCOUNTS_SECRETS_NEVER_SHOWN).
 ];

@@ -1,0 +1,201 @@
+// @ts-check
+// close_studio: an agent closes a Studio window on any machine, test copies
+// included (close_test_copy, its old name, stays as a hidden alias for test
+// copies only: STUDIO_CLOSE_TEST_COPY_ALIAS).
+//
+// Closing ends the Studio process: Studio can't be asked to close and save
+// from outside, and a polite close would leave a "Save changes?" dialog that
+// nobody at the machine may answer. Before ending a real place it checks, in
+// this order:
+//   1. who opened it: only windows the gateway launched, unless
+//      user_studio: true (STUDIO_CLOSE_GATEWAY_OPENED_ONLY);
+//   2. a playtest: a window in Play, or one an agent holds a playtest turn
+//      on, is never closed (STUDIO_CLOSE_NOT_DURING_PLAYTEST);
+//   3. unsaved work, compared with the window's undo baseline (unsaved.js):
+//      edits outside Team Create, or a window it can't judge, need
+//      discard_unsaved: true (studio.close.unsavedCheck).
+// Every answer says which held (unsaved_work), so nobody guesses whether
+// something was lost.
+// v2: lib/studio-closer.js (createStudioCloser).
+import { assessUnsaved } from './unsaved.js';
+import { claimsProcess } from './processMatch.js';
+import { fill } from '../../core/text.js';
+import { sameFile } from '../../machines/placeHost.js';
+import {
+  STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
+  STUDIO_LAUNCH_PID_REUSE_SLACK_MS,
+} from '../../constants/launches.js';
+
+/**
+ * @typedef {import('../../rules/registry.js').Registry} Registry
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../rules/decision.js').DecisionInit} DecisionInit
+ * @typedef {import('../../machines/placeHost.js').PlaceProcess} PlaceProcess
+ * @typedef {import('../../machines/placeHost.js').Reach} Reach
+ * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
+ * @typedef {import('./studios.js').StudioAccess} StudioAccess
+ * @typedef {import('./launcher.js').Launcher} Launcher
+ *
+ * @typedef {object} TestCopiesForClose  what close_studio needs from the test-copies feature
+ * @property {(targetStudioId: string) => *} testCopyOf
+ * @property {(targetStudioId: string, why?: string) => Promise<Record<string, *>>} closeCopy
+ *
+ * @typedef {{state: string, label?: string}} Holder  an agent's playtest turn on a window
+ */
+
+const SECOND = 1000;
+
+/** What each unsaved_work value means, for the answer. @param {string} unsaved */
+export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} */ ({
+  none: 'Nothing was edited in this window since it opened (Studio\'s undo history had nothing newer than when it opened), so nothing was lost.',
+  team_create: 'Edits were made in this window, but it is a Team Create session, which sends edits to Roblox as they are made, so closing it lost none of them (only uncommitted script drafts, in the old Drafts mode, would be).',
+  discarded: 'Unsaved changes in this window, if it had any, were thrown away (discard_unsaved: true).',
+  test_copy: 'A test copy: everything done in it was thrown away, as it always is.',
+})[unsaved];
+
+/**
+ * @param {object} o
+ * @param {Registry} o.rules
+ * @param {Activity} o.activity
+ * @param {StudioAccess} o.studios
+ * @param {Launcher} o.launcher
+ * @param {(machine: string) => Reach|NoReach} o.hostFor
+ * @param {() => TestCopiesForClose|null} o.testCopies     the test-copies feature, once attached
+ * @param {(targetStudioId: string) => Holder|null} [o.playtestHolder]  the playtests feature's holder of a window
+ * @param {() => number} [o.now]
+ */
+export function createCloser({ rules, activity, studios, launcher, hostFor, testCopies, playtestHolder = () => null, now = Date.now }) {
+  /** @param {Record<string, *>} value */
+  const reply = (value) => value;
+
+  /** A refusal: a Decision, answered in v2's shape. @param {string} id @param {string} reason @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
+  const refuse = (id, reason, init, extra = {}) => {
+    const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : undefined;
+    const d = activity.decide({ action: 'refuse', machine, studio: id, ...init });
+    return reply({ ok: false, status: 'refused', reason, target_studio_id: id, closed: false, error: d.forAgent(), ...extra });
+  };
+
+  /** @param {string} id */
+  async function closeTestCopy(id) {
+    const tc = /** @type {TestCopiesForClose} */ (testCopies());
+    const result = await tc.closeCopy(id, 'close_studio');
+    return reply({ ...result, kind: 'test_copy', ...(result.ok ? { unsaved_work: 'test_copy', unsaved_note: describeUnsaved('test_copy') } : {}) });
+  }
+
+  /**
+   * The process showing this Studio: the recorded pid of a window the gateway
+   * launched (unless the OS gave that number to a younger process, or it
+   * shows another place); otherwise the one process whose place matches.
+   * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
+   * @returns {{proc: PlaceProcess}|{gone: true}|{problem: string}}
+   */
+  function findProcess(procs, id, opened, alive) {
+    if (opened?.launched && opened.pid) {
+      const proc = procs.find((p) => p.pid === opened.pid);
+      const tooYoung = proc && proc.age != null && opened.launchedAt && proc.age * SECOND < now() - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
+      const otherPlace = proc && ((opened.place?.place_id && proc.placeId && proc.placeId !== opened.place.place_id)
+        || (opened.place?.file && proc.file && !sameFile(proc.file, opened.place.file)));
+      if (proc && !tooYoung && !otherPlace) return { proc };
+    }
+    if (opened?.launched && !alive) return { gone: true };
+    const identity = studios.identityOf(id);
+    const matches = procs.filter((p) => claimsProcess(identity, p));
+    if (matches.length === 1) return { proc: matches[0] };
+    if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
+    if (!STUDIO_CLOSE_EXACT_PROCESS_ONLY) return { proc: matches[0] };
+    return { problem: `${matches.length} Studio processes on that machine show this window's place (pids ${matches.map((p) => p.pid).join(', ')}), so the gateway cannot tell which one is this window` };
+  }
+
+  /** @param {Record<string, *>} args */
+  async function close(args = {}) {
+    const id = String(args.target_studio_id ?? '').trim();
+    const colon = id.indexOf(':');
+    if (colon <= 0 || !id.slice(colon + 1)) {
+      return refuse(id, 'bad_target', { constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', summary: `Refused close_studio: no usable target_studio_id ('${id}')`, agentText: `Invalid target_studio_id '${id}'. Call list_roblox_studios and use the full machine-prefixed id.` });
+    }
+    const machine = id.slice(0, colon);
+    if (testCopies()?.testCopyOf(id)) return closeTestCopy(id);
+
+    // 1. Who opened it.
+    const opened = launcher.openedAs(id);
+    const ours = Boolean(opened?.launched);
+    if (!ours && args.user_studio !== true && STUDIO_CLOSE_GATEWAY_OPENED_ONLY) {
+      return refuse(id, 'not_opened_by_gateway', { constant: 'launches.STUDIO_CLOSE_GATEWAY_OPENED_ONLY', summary: `Refused to close ${id}: the gateway did not open it`, agentText: fill(STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, { target: id }) });
+    }
+
+    // 2. A playtest.
+    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST) {
+      const holder = playtestHolder(id);
+      if (holder && (holder.state === 'playing' || holder.state === 'granted')) {
+        return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: an agent holds a playtest turn there`, agentText: `An agent${holder.label ? ` (${holder.label})` : ''} holds a playtest turn on '${id}' (${holder.state}). Do not close it under them: if that is you, stop play (start_stop_play is_start: false) and release your ticket first.` });
+      }
+    }
+    const state = await studios.mode(id).catch(() => null);
+    if (STUDIO_CLOSE_NOT_DURING_PLAYTEST && state && state.mode !== 'Edit') {
+      return refuse(id, 'playtest_running', { constant: 'launches.STUDIO_CLOSE_NOT_DURING_PLAYTEST', summary: `Refused to close ${id}: it is in ${state.mode} mode`, agentText: `'${id}' is in ${state.mode} mode: a playtest is running. Stop it first (start_stop_play is_start: false) if you started it; if the user is playtesting, leave the window open.` });
+    }
+
+    // 3. Unsaved work.
+    const assessed = assessUnsaved(
+      state ? await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' },
+      ours ? opened?.undoBaseline ?? null : null,
+    );
+    const risky = assessed.unsaved === 'edited' || assessed.unsaved === 'unknown';
+    const checking = rules.get('studio.close.unsavedCheck', { machine }) === true;
+    if (risky && args.discard_unsaved !== true && checking) {
+      return refuse(id, 'unsaved_changes', { rule: 'studio.close.unsavedCheck', summary: `Refused to close ${id}: ${assessed.unsaved} unsaved work`, detail: { why: assessed.why } }, { unsaved_work: assessed.unsaved, ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}) });
+    }
+    if (risky && args.discard_unsaved !== true && !checking) {
+      activity.decide({ rule: 'studio.close.unsavedCheck', action: 'close', machine, studio: id, summary: `Closing ${id} with ${assessed.unsaved} unsaved work: the unsaved-edits check is off`, detail: { why: assessed.why } });
+    }
+
+    const reach = hostFor(machine);
+    if ('problem' in reach) {
+      const d = activity.decide({ action: 'refuse', ...reach.problem });
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: d.forAgent() });
+    }
+    /** @type {PlaceProcess[]} */
+    let procs;
+    try { procs = await reach.host.listStudioProcesses(); } catch (e) {
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}` });
+    }
+    const found = findProcess(procs, id, opened, Boolean(state));
+    if ('problem' in found) {
+      const d = activity.decide({ constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine, studio: id, summary: `Could not close ${id}: ${found.problem}`, agentText: `Could not find the Studio process for '${id}': ${found.problem}. Ask the user to close that window.` });
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: d.forAgent() });
+    }
+    if ('gone' in found) {
+      launcher.markClosed(id, 'found already closed by close_studio');
+      return reply({ ok: true, target_studio_id: id, closed: false, opened_by_gateway: ours, message: 'That Studio window is already closed.' });
+    }
+    const { proc } = found;
+    try { await reach.host.stopStudio(proc.pid); } catch (e) {
+      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not close the Studio (pid ${proc.pid}) on '${machine}': ${e instanceof Error ? e.message : e}` });
+    }
+    const unsaved = risky ? 'discarded' : assessed.unsaved;
+    launcher.markClosed(id, `closed by close_studio (unsaved work: ${unsaved})`);
+    activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${proc.pid}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}` });
+    return reply({
+      ok: true,
+      target_studio_id: id,
+      closed: true,
+      pid: proc.pid,
+      opened_by_gateway: ours,
+      unsaved_work: unsaved,
+      unsaved_note: unsaved === 'discarded' ? `${describeUnsaved('discarded')} Why it was risky: ${assessed.why}.` : describeUnsaved(unsaved),
+      ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}),
+      message: 'Closed. To work in that place again, open it with open_place.',
+    });
+  }
+
+  /** close_test_copy, from before close_studio: test copies only. @param {Record<string, *>} args */
+  async function closeTestCopyAlias(args = {}) {
+    const id = String(args.target_studio_id ?? '').trim();
+    if (!testCopies()?.testCopyOf(id)) {
+      return refuse(id, 'not_a_test_copy', { constant: 'launches.STUDIO_CLOSE_TEST_COPY_ALIAS', summary: `Refused close_test_copy on '${id}': not a test copy`, agentText: `'${id}' is not a test copy the gateway opened. close_test_copy is now close_studio; use close_studio, which closes other windows only under its own checks.` });
+    }
+    return closeTestCopy(id);
+  }
+
+  return { close, closeTestCopyAlias };
+}

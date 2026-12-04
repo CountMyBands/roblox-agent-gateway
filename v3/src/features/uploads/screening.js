@@ -1,0 +1,297 @@
+// @ts-check
+// A second opinion before a person gives theirs: every request carrying
+// artwork is screened against the Roblox Community Standards while it sits in
+// the queue. Only IMAGES are judged (SCREENING_INCLUDE_TEXT is off): titles
+// and descriptions are never sent.
+//
+// Who judges is a pluggable ScreeningProvider. The default is the Codex CLI
+// (providers/codex.js); tests use a fake one. This file does what is the same
+// for every provider: the prompt (rule screening.prompt + the standards + the
+// fixed look-only line), the backdrop copies of transparent PNGs, splitting a
+// batch into calls of SCREENING_MAX_IMAGES_PER_CALL, merging the verdicts
+// (the worst wins), per-image verdicts, and the fallback model.
+// v2: lib/assets/review.js.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { decode, encode, flatten, hasTransparency, visibleLuminance } from './png.js';
+import {
+  SCREENING_BACKDROP_BEHIND_DARK, SCREENING_BACKDROP_BEHIND_LIGHT, SCREENING_BACKDROP_LIGHT_FROM, SCREENING_COPY_DEFLATE_LEVEL,
+  SCREENING_DISTRUST_INCONSISTENT_VERDICTS, SCREENING_FALLBACK_ON, SCREENING_IMAGE_KINDS, SCREENING_LOCAL_FAILURE_PATTERN,
+  SCREENING_MAX_IMAGES_PER_CALL, SCREENING_OUTPUT_SCHEMA, SCREENING_PROMPT_LOOK_ONLY, SCREENING_PROMPT_NO_IMAGES,
+  SCREENING_REQUIRE_PROMPT, SCREENING_REQUIRE_PROMPT_TEXT, SCREENING_STANDARDS_FILE, SCREENING_TIMEOUT_MS, SCREENING_VIEWABLE_EXTENSIONS,
+} from '../../constants/screening.js';
+import { fill } from '../../core/text.js';
+
+/**
+ * What a provider is asked for one call.
+ * @typedef {object} ScreeningCall
+ * @property {string} prompt        the full instructions, standards and media list
+ * @property {string[]} images      image files to show, in the prompt's order (backdrop copies where needed)
+ * @property {string} model
+ * @property {string} effort
+ * @property {string} schema        SCREENING_OUTPUT_SCHEMA (JSON Schema text) the answer must follow
+ * @property {number} timeoutMs
+ * @property {string} workDir       an empty scratch folder for this call, removed afterwards
+ *
+ * What a provider answers (the schema's shape).
+ * @typedef {object} RawVerdict
+ * @property {'clear'|'caution'|'violation'} verdict
+ * @property {string} summary
+ * @property {string} [worstCase]
+ * @property {*[]} [concerns]
+ * @property {{image: number, verdict: string, reason: string}[]|null} [images]
+ *
+ * A screening provider. judge() throws on failure; a message matching
+ * SCREENING_LOCAL_FAILURE_PATTERN is a local failure that no other model
+ * would fix (no fallback).
+ * @typedef {object} ScreeningProvider
+ * @property {string} name
+ * @property {(call: ScreeningCall) => Promise<RawVerdict>} judge
+ * @property {() => {found: boolean, detail?: string}} [status]   for the dashboard: is the program there
+ */
+
+export class PromptError extends Error {}
+
+const SEVERITY = /** @type {Record<string, number>} */ ({ clear: 0, caution: 1, violation: 2 });
+/** @param {string} a @param {string} b */
+const worse = (a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a);
+const LOCAL_FAILURE = new RegExp(SCREENING_LOCAL_FAILURE_PATTERN, 'i');
+
+/** Fall back on anything EXCEPT failures known to be local and deterministic. @param {*} message */
+export function shouldFallBack(message) {
+  const text = String(message || '').trim();
+  if (!text || SCREENING_FALLBACK_ON !== 'nonLocalFailures') return false;
+  return !LOCAL_FAILURE.test(text);
+}
+
+// --------------------------------------------------------------- the standards
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// v3/src/features/uploads -> the v3 folder, then the repo root (where v2 keeps reference/).
+const STANDARDS_CANDIDATES = [path.resolve(HERE, '..', '..', '..', SCREENING_STANDARDS_FILE), path.resolve(HERE, '..', '..', '..', '..', SCREENING_STANDARDS_FILE)];
+const standardsCache = { stamp: '', text: /** @type {string|null} */ (null), file: '' };
+
+/** The saved Community Standards, without the file's HTML comment header; '' when missing. */
+export function loadStandards() {
+  for (const file of STANDARDS_CANDIDATES) {
+    let stamp;
+    try { const s = fs.statSync(file); stamp = `${file}:${s.mtimeMs}:${s.size}`; } catch { continue; }
+    if (standardsCache.stamp !== stamp) {
+      standardsCache.text = fs.readFileSync(file, 'utf8').replace(/^\s*<!--[\s\S]*?-->\s*/, '').trim();
+      standardsCache.stamp = stamp;
+      standardsCache.file = file;
+    }
+    return standardsCache.text || '';
+  }
+  return '';
+}
+
+// ------------------------------------------------------------------- the prompt
+
+/** Snapshot files are named "<index>-<original name>"; the model sees the original. @param {string} file */
+export const imageLabel = (file) => path.basename(file).replace(/^\d+-/, '');
+
+/** @param {string[]} images */
+function mediaNote(images) {
+  if (!images.length) return SCREENING_PROMPT_NO_IMAGES;
+  return `${images.length} image(s), attached to this message in this order:\n${images.map((file, index) => `  Image ${index + 1}: ${imageLabel(file)}`).join('\n')}`;
+}
+
+/**
+ * The prompt for one call: the editable instructions (rule screening.prompt)
+ * with {{STANDARDS}}, {{KIND}} and {{MEDIA}} filled in, then the fixed
+ * look-only line, which editing the prompt can never drop.
+ * @param {{template: string, standards: string, kind: string, images: string[]}} o
+ */
+export function buildPrompt({ template, standards, kind, images }) {
+  if (SCREENING_REQUIRE_PROMPT && !String(template || '').trim()) {
+    throw new PromptError(fill(SCREENING_REQUIRE_PROMPT_TEXT, { path: 'the Screening instructions setting' }));
+  }
+  if (SCREENING_REQUIRE_PROMPT && !standards) throw new PromptError(`No Community Standards at ${SCREENING_STANDARDS_FILE}. Restore the screening resources.`);
+  /** @type {Record<string, string>} */
+  const values = { STANDARDS: standards, KIND: kind, MEDIA: mediaNote(images) };
+  return `${String(template).replace(/^\s*<!--[\s\S]*?-->\s*/, '').replace(/\{\{(\w+)\}\}/g, (whole, key) => (key in values ? values[key] : whole))}\n\n${SCREENING_PROMPT_LOOK_ONLY}`;
+}
+
+// ---------------------------------------------------------------- what is seen
+
+/** @param {{files?: string[]}} request */
+export const viewableImages = (request) => (request.files || []).filter((file) => SCREENING_VIEWABLE_EXTENSIONS.includes(path.extname(file).toLowerCase()));
+
+/** Anything carrying an image the model can be shown is screened. @param {{files?: string[]}} request */
+export const worthScreening = (request) => viewableImages(request).length > 0;
+
+/** @param {{files?: string[], type?: string}} request @param {string[]} [images] */
+export function canReviewAllMedia(request, images = viewableImages(request)) {
+  const files = request.files || [];
+  if (!SCREENING_IMAGE_KINDS.includes(String(request.type))) return false;
+  if (!files.length) return false;
+  return files.length === images.length && files.every((file, index) => file === images[index]);
+}
+
+/** The screening saw every file of the request. @param {*} request */
+export function hasCompleteCoverage(request) {
+  return request.review?.state === 'done' && request.review.mediaComplete === true
+    && canReviewAllMedia(request) && request.review.sawImages === (request.files || []).length;
+}
+
+// ------------------------------------------------------------- backdrop copies
+
+/** Darker grey behind light art, lighter behind dark art. @param {{data: Buffer}} image @returns {[number, number, number]} */
+export function backdropFor(image) {
+  const luminance = visibleLuminance(image);
+  const grey = luminance === null || luminance >= SCREENING_BACKDROP_LIGHT_FROM ? SCREENING_BACKDROP_BEHIND_LIGHT : SCREENING_BACKDROP_BEHIND_DARK;
+  return [grey, grey, grey];
+}
+
+/**
+ * Transparent PNGs flattened onto a contrasting grey, so light art does not
+ * reach the model looking empty. The upload always uses the originals.
+ * @param {string[]} images @param {string} workDir
+ */
+export async function screeningCopies(images, workDir) {
+  const shown = [];
+  for (const [index, file] of images.entries()) {
+    let copy = file;
+    if (path.extname(file).toLowerCase() === '.png') {
+      try {
+        const image = decode(await fs.promises.readFile(file));
+        if (hasTransparency(image)) {
+          copy = path.join(workDir, `${index + 1}-${imageLabel(file)}`);
+          await fs.promises.writeFile(copy, encode(flatten(image, backdropFor(image)), { level: SCREENING_COPY_DEFLATE_LEVEL }));
+        }
+      } catch {
+        copy = file;
+      }
+    }
+    shown.push(copy);
+    // Decoding is synchronous; let the gateway breathe between images.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return shown;
+}
+
+// ---------------------------------------------------------------- the verdicts
+
+/**
+ * One call's per-image verdicts in the call's order, or null when they can't
+ * be trusted to say which image is which. Null never loosens anything.
+ * @param {RawVerdict} part @param {number} count
+ */
+export function chunkImageVerdicts(part, count) {
+  if (!Array.isArray(part.images) || part.images.length !== count) return null;
+  /** @type {({verdict: string, reason: string}|null)[]} */
+  const byNumber = new Array(count).fill(null);
+  for (const entry of part.images) {
+    const number = Number(entry?.image);
+    if (!Number.isInteger(number) || number < 1 || number > count || byNumber[number - 1]) return null;
+    if (!(entry.verdict in SEVERITY)) return null;
+    byNumber[number - 1] = { verdict: entry.verdict, reason: String(entry.reason || '').trim() };
+  }
+  const all = /** @type {{verdict: string, reason: string}[]} */ (byNumber);
+  const worst = all.reduce((verdict, entry) => worse(verdict, entry.verdict), 'clear');
+  if (SCREENING_DISTRUST_INCONSISTENT_VERDICTS && SEVERITY[worst] < SEVERITY[part.verdict]) return null;
+  return all;
+}
+
+/**
+ * Several calls' answers merged into one verdict: the worst decides, every
+ * concern survives, per-image verdicts are renumbered to file indexes.
+ * @param {{files?: string[]}} request @param {string[][]} chunks @param {RawVerdict[]} parts
+ */
+export function mergeChunks(request, chunks, parts) {
+  const files = request.files || [];
+  /** @type {{index: number, label: string, verdict: string, reason: string}[]|null} */
+  let perImage = [];
+  for (const [index, part] of parts.entries()) {
+    const verdicts = chunkImageVerdicts(part, chunks[index].length);
+    if (!verdicts) { perImage = null; break; }
+    for (const [position, file] of chunks[index].entries()) perImage.push({ index: files.indexOf(file), label: imageLabel(file), ...verdicts[position] });
+  }
+  const verdict = [...parts.map((part) => part.verdict), ...(perImage || []).map((entry) => entry.verdict)].reduce(worse, 'clear');
+  const worstCases = parts.map((part) => part.worstCase).filter((text) => text && !/^\s*none found\.?\s*$/i.test(text));
+  return {
+    verdict,
+    summary: parts.length === 1 ? parts[0].summary : parts.map((part, index) => `Images ${index * SCREENING_MAX_IMAGES_PER_CALL + 1}-${index * SCREENING_MAX_IMAGES_PER_CALL + chunks[index].length}: ${part.summary}`).join(' '),
+    worstCase: worstCases.join(' ') || 'none found',
+    concerns: parts.flatMap((part) => part.concerns || []),
+    images: perImage,
+  };
+}
+
+/**
+ * Which files the screening flagged on their own, and the verdict on the
+ * rest; null unless a violation can be pinned on particular images.
+ * @param {*} review
+ */
+export function screeningSplit(review) {
+  if (review?.state !== 'done' || review.verdict !== 'violation' || !Array.isArray(review.images)) return null;
+  const flagged = review.images.filter((/** @type {*} */ entry) => entry.verdict === 'violation');
+  if (!flagged.length) return null;
+  const rest = review.images.filter((/** @type {*} */ entry) => entry.verdict !== 'violation');
+  return {
+    flagged: flagged.map((/** @type {*} */ { index, label, reason }) => ({ index, label, reason: reason || 'flagged as a violation of the Community Standards' })),
+    restVerdict: /** @type {string} */ (rest.reduce((/** @type {string} */ verdict, /** @type {*} */ entry) => worse(verdict, entry.verdict), 'clear')),
+  };
+}
+
+// ------------------------------------------------------------------- running
+
+/**
+ * @param {*} request @param {{provider: ScreeningProvider, template: string, standards: string, model: string, effort: string, tmpDir?: string, now?: () => number}} o
+ */
+async function runAll(request, { provider, template, standards, model, effort, tmpDir = os.tmpdir(), now = Date.now }) {
+  const images = viewableImages(request);
+  const chunks = [];
+  for (let index = 0; index < images.length; index += SCREENING_MAX_IMAGES_PER_CALL) chunks.push(images.slice(index, index + SCREENING_MAX_IMAGES_PER_CALL));
+  if (!chunks.length) chunks.push([]);
+  const started = now();
+  const parts = [];
+  for (const chunk of chunks) {
+    const prompt = buildPrompt({ template, standards, kind: request.type, images: chunk });
+    const workDir = fs.mkdtempSync(path.join(tmpDir, 'agent-gateway-screening-'));
+    try {
+      const shown = await screeningCopies(chunk, workDir);
+      const answer = await provider.judge({ prompt, images: shown, model, effort, schema: SCREENING_OUTPUT_SCHEMA, timeoutMs: SCREENING_TIMEOUT_MS, workDir });
+      parts.push({ ...answer, worstCase: answer.worstCase || '', concerns: Array.isArray(answer.concerns) ? answer.concerns : [], images: Array.isArray(answer.images) ? answer.images : null });
+    } finally {
+      fs.rm(workDir, { recursive: true, force: true }, () => {});
+    }
+  }
+  return {
+    ...mergeChunks(request, chunks, parts),
+    model,
+    effort,
+    provider: provider.name,
+    sawImages: images.length,
+    calls: parts.length,
+    mediaComplete: canReviewAllMedia(request, images),
+    durationMs: now() - started,
+    checkedAt: new Date(now()).toISOString(),
+  };
+}
+
+/**
+ * Screens a request: the preferred model, and if it cannot answer for a
+ * reason another model might not share, the fallback one. The result always
+ * records which model actually judged it.
+ * @param {*} request
+ * @param {{provider: ScreeningProvider, template: string, standards: string, model: string, fallbackModel?: string, effort: string, tmpDir?: string, now?: () => number}} o
+ */
+export async function runScreening(request, o) {
+  const fallback = o.fallbackModel;
+  try {
+    return await runAll(request, o);
+  } catch (error) {
+    const message = /** @type {*} */ (error)?.message;
+    if (error instanceof PromptError || !fallback || fallback === o.model || !shouldFallBack(message)) throw error;
+    try {
+      const result = await runAll(request, { ...o, model: fallback });
+      return { ...result, fellBackFrom: o.model, fallbackReason: message };
+    } catch (second) {
+      throw new Error(`${o.model} could not run (${message}) and ${fallback} could not either: ${/** @type {*} */ (second)?.message}`);
+    }
+  }
+}
