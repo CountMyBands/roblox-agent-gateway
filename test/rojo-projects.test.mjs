@@ -52,6 +52,10 @@ test("adds a project, keeps its port and serves it", async (t) => {
   assert.equal(found.project.id, added.project.id, "labels match regardless of case and slashes");
   assert.equal(rojo.find("default").project?.id, added.project.id, "so does the project file's own name");
   assert.equal(rojo.find("Game/default").project?.id, added.project.id);
+  assert.equal(rojo.find("Sprint-Game").project?.id, added.project.id, "looser spellings: hyphens, spaces and case ignored");
+  assert.equal(rojo.find("sprintgame").project?.id, added.project.id);
+  assert.equal(rojo.find("GAME").project?.id, added.project.id, "and the project's folder alone");
+  assert.match(rojo.find("Sprint Gamez").error, /No Rojo project matches/);
   rojo.setRunning(found.project, true);
   assert.equal(await rojo.waitRunning(found.project, 10_000), true);
   assert.equal(rojo.publicProject(found.project).server.projectName, "Sprint Game");
