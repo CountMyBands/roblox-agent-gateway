@@ -48,6 +48,31 @@ test("Studio's login events are read from the scan, newest event deciding", () =
   assert.equal(signInStateFrom(parseSignInScan("LOG x_Studio_1_last.log\nnothing here")).state, "unknown");
 });
 
+test("copies started together that lose the race for the saved session do not mean signed out", () => {
+  // The Mac on 2026-12-04: three copies started within 5 s; one signed in,
+  // the other two opened on the login dialog.
+  const RACE = [
+    "LOG 0.749.0_20261204T032546Z_Studio_1a58c_last.log",
+    line("2026-12-04T03:25:49.388Z", DIALOG),
+    "LOG 0.749.0_20261204T032543Z_Studio_754ef_last.log",
+    line("2026-12-04T03:25:44.417Z", DIALOG),
+    "LOG 0.749.0_20261204T032541Z_Studio_128e3_last.log",
+    line("2026-12-04T03:25:42.388Z", SUCCESS),
+    "LOG 0.749.0_20261204T032237Z_Studio_39ed1_last.log",
+    line("2026-12-04T03:22:38.785Z", SUCCESS),
+  ].join("\n");
+  const out = signInStateFrom(parseSignInScan(RACE));
+  assert.equal(out.state, "signed_in");
+  assert.equal(out.log, "0.749.0_20261204T032541Z_Studio_128e3_last.log");
+
+  // A dialog well after the last sign-in is a real sign-out.
+  const later = parseSignInScan(`LOG z_Studio_9_last.log\n${line("2026-12-04T03:30:00.000Z", DIALOG)}\n${RACE}`);
+  assert.equal(signInStateFrom(later).state, "signed_out");
+  // So is a dialog after a success in the same window (no race there).
+  const own = parseSignInScan(`LOG a_Studio_1_last.log\n${line("2026-12-04T03:00:10.000Z", DIALOG)}\n${line("2026-12-04T03:00:00.000Z", SUCCESS)}`);
+  assert.equal(signInStateFrom(own).state, "signed_out");
+});
+
 test("the scan scripts look only at Studio logs for the two login events", () => {
   const mac = macSignInScan();
   assert.match(mac, /Library\/Logs\/Roblox/);
