@@ -40,7 +40,7 @@ async function setup(o = {}) {
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id } });
   const tc = createTestCopies({
     ...w, now: w.clock.now,
-    deps: { launch, signIn: signIn.watch, projects, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps },
+    deps: { launch, signIn: signIn.watch, projects, sleep: w.clock.sleep, fetch: roblox.fetch, credentials: () => ({ apiKey: 'KEY', cookie: 'COOKIE' }), gitState: async () => ({ commit: 'abc123', branch: 'main', uncommittedFiles: 0 }), ...o.deps },
   });
   const open = async (args, callCtx) => (await tc.tools[0].handler(args, callCtx)).structuredContent;
   const close = async (id) => (await launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: id })).structuredContent;
@@ -154,9 +154,49 @@ test('a signed-out playtest machine and a full one are refused before anything i
 
   const full = await setup({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 } } } });
   full.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.rbxl' }, 60);
+  const t0 = full.clock.now();
   const r = await full.open({ project: 'harbor' });
   assert.equal(r.ok, false);
-  assert.match(r.error, /'agent' already has 1 test copies open, its limit/);
+  assert.match(r.error, /'agent' already has 1 test copies open, its limit, and none closed in the 60s this call waited\. .*call open_test_copy again/);
+  assert.equal(full.clock.now() - t0, 60_000, 'waited TEST_COPIES_ROOM_WAIT_MS for room first');
+  assert.equal(full.roblox.calls.length, 0, 'nothing downloaded');
+  assert.equal(full.hosts.get('agent').launches.length, 0);
+});
+
+const CAP = (n) => ({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': n } } } });
+
+test('a full machine holds the copy until one closes, then opens it, with the wait taken off the connect wait', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const other = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.rbxl' }, 60);
+  void s.clock.sleep(12_000).then(() => host.stopStudio(other));
+  const t0 = s.clock.now();
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.opened.status, 'connected');
+  assert.equal(host.launches[0].at - t0, 15_000, 'opened at the first poll after the other copy closed');
+  const holds = s.activity.list().filter((e) => e.kind === 'decision' && e.rule === 'testCopies.maxPerMachine' && e.action === 'hold');
+  assert.equal(holds.length, 1, 'one hold Decision, not one per poll');
+  assert.match(holds[0].summary, /Holding a test copy up to 60s: 'agent' already has 1 test copies open/);
+  assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /room for a test copy on 'agent' after waiting 15s/.test(e.message)));
+});
+
+test('copies being built or launched count against the limit, so agents asking together never overshoot it', async () => {
+  const s = await setup(CAP(2));
+  const results = await Promise.all([1, 2, 3].map((n) => s.open({ project: 'harbor', purpose: `run ${n}` })));
+  assert.deepEqual(results.map((r) => r.ok), [true, true, false], JSON.stringify(results.map((r) => r.error ?? r.opened?.status)));
+  assert.match(results[2].error, /'agent' already has 2 test copies open, its limit/);
+  assert.equal(s.hosts.get('agent').launches.length, 2, 'only two Studios were launched');
+});
+
+test('a copy closed with close_studio wakes an agent waiting for room at once', async () => {
+  const s = await setup(CAP(1));
+  const a = await s.open({ project: 'harbor' });
+  assert.equal(a.ok, true);
+  void s.clock.sleep(2_000).then(() => s.close(a.opened.target_studio_id));
+  const b = await s.open({ project: 'harbor' });
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /after waiting 2s/.test(e.message)), 'woken at the close, not at the next 5 s poll');
 });
 
 test('with two machines allowed, the one with fewer copies takes it', async () => {

@@ -31,8 +31,10 @@ import {
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
-  TEST_COPIES_IDLE_CLOSE_MINUTES,
+  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT,
 } from '../../constants/testCopies.js';
+import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
+import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
 import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/agentText.js';
 
@@ -56,6 +58,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
+ * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean}} CopyRecord
@@ -108,6 +111,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const registryFile = path.join(dataDir, 'test-copies.json');
   const fetchImpl = deps.fetch ?? fetch;
   const gitState = deps.gitState ?? defaultGitState;
+  const sleep = deps.sleep ?? realSleep;
   /** @type {Map<number, Promise<{file: string, reused: boolean, via?: string}>>} one download per place at a time */
   const downloads = new Map();
   /** @type {Map<string, number>} copy file names handed out recently → when */
@@ -264,16 +268,45 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   // ------------------------------------------------------------ where it goes
 
-  /** Open copies per machine, from the registry. @param {string} machine */
-  const openOn = (machine) => [...registry.values()].filter((r) => r.machine === machine && r.opened).length;
+  // A copy holds a slot under testCopies.maxPerMachine from the moment its
+  // machine is picked: building, delivering and launching it take up to a
+  // couple of minutes, and a check that only counted Studio processes let
+  // every agent asking in that time through (11 copies on a 4-copy budget,
+  // 2026-12-04). Picks run one at a time, so two can't take the last slot.
+  /** @type {Set<{machine: string, file: string|null}>} copies picked but not yet launched; file once delivered */
+  const starting = new Set();
+  /** @type {Promise<unknown>} */
+  let pickChain = Promise.resolve();
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  const oneAtATime = (fn) => {
+    const run = pickChain.then(fn);
+    pickChain = run.catch(() => {});
+    return run;
+  };
+  /** @type {Set<() => void>} waiters for room, woken when a slot frees */
+  const wakers = new Set();
+  const wake = () => { for (const w of [...wakers]) w(); };
+  /** Sleeps up to ms, or until a slot frees. @param {number} ms */
+  const nap = async (ms) => {
+    const ac = new AbortController();
+    const done = () => ac.abort();
+    wakers.add(done);
+    try { await sleep(ms, ac.signal); } finally { wakers.delete(done); }
+  };
+  /** @param {string} machine */
+  const startingOn = (machine) => [...starting].filter((s) => s.machine === machine);
+
+  /** Open copies per machine: the registry's live ones plus those still being made. @param {string} machine */
+  const openOn = (machine) => list().filter((c) => c.machine === machine && c.state !== 'built').length + startingOn(machine).filter((s) => !s.file).length;
 
   /**
-   * The machine for a copy, or the refusal. Records a Decision for every
-   * machine passed over.
-   * @param {string|null} asked
-   * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}>}
+   * The machine for a copy; {full} when the only obstacle is
+   * testCopies.maxPerMachine (the caller waits for room); or the refusal.
+   * With record, records a Decision for every machine passed over.
+   * @param {string|null} asked @param {boolean} record
+   * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}|{full: {machine: string, open: number, limit: number}[]}>}
    */
-  async function pickMachine(asked) {
+  async function pickMachine(asked, record) {
     const ids = router.enabled().map((/** @type {*} */ b) => b.id);
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
     const state = {};
@@ -282,7 +315,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (signIn) Object.assign(out, { signIn: (await signIn.problemNow(id).catch(() => null)) ? 'signed_out' : signIn.stateOf(id) });
     }));
     const pick = router.pickPlaytestMachines({ asked, state });
-    for (const s of pick.skipped) activity.decide(s.decision);
+    /** @type {{machine: string, open: number, limit: number}[]} */
+    const full = pick.skipped.filter((s) => s.decision.rule === 'testCopies.maxPerMachine')
+      .map((s) => ({ machine: s.machine, open: Number(s.decision.detail?.open), limit: Number(s.decision.detail?.limit) }));
+    if (pick.refusal && full.length) return { full };
+    if (record) for (const s of pick.skipped) activity.decide(s.decision);
     if (pick.refusal?.constant === 'signIn.SIGN_IN_REFUSE_LAUNCHES' && pick.refusal.machine) {
       // v2's wording, the one sentence the alert and gateway_status show too.
       const machine = pick.refusal.machine;
@@ -298,20 +335,61 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in reach) { last = reach.problem; reasons.push(reach.problem.summary); continue; }
       const limit = rules.get('testCopies.maxPerMachine', { machine });
       if (limit === null) return { machine, reach };
+      // Running copies, plus the ones still being made (a launched one is
+      // counted once: by its slot until open() returns, then as a process).
+      const mine = startingOn(machine);
       /** @type {number} */
       let open;
-      try { open = (await reach.host.listStudioProcesses()).filter((p) => isTestCopyFile(p.file)).length; } catch (e) {
+      try {
+        open = (await reach.host.listStudioProcesses()).filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length + mine.length;
+      } catch (e) {
         last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errText(e)}`, detail: { machine } };
         reasons.push(`could not check the Studios open on '${machine}'`);
         continue;
       }
       if (open < limit) return { machine, reach };
-      last = { rule: 'testCopies.maxPerMachine', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} open`, detail: { machine, open, limit } };
+      full.push({ machine, open, limit });
       reasons.push(`'${machine}' has ${open} of ${limit} test copies open`);
-      if (pick.candidates.length > 1) activity.decide({ ...last, action: 'skip' });
+      if (record && pick.candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} open`, detail: { machine, open, limit } });
     }
+    if (full.length) return { full };
     if (pick.candidates.length === 1 && last) return { refusal: refuse(last) };
     return { refusal: refuse({ rule: 'playtests.allowed', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
+  }
+
+  /**
+   * Picks a machine and takes a slot on it, waiting up to
+   * TEST_COPIES_ROOM_WAIT_MS while every machine that could take the copy is
+   * full. The caller must release the slot (starting.delete) when done.
+   * @param {string|null} asked
+   * @returns {Promise<{machine: string, reach: Reach, slot: {machine: string, file: string|null}, waited: number}|{refusal: Record<string, *>}>}
+   */
+  async function claim(asked) {
+    const started = now();
+    for (let attempt = 0; ; attempt++) {
+      const got = await oneAtATime(async () => {
+        const picked = await pickMachine(asked, attempt === 0);
+        if (!('machine' in picked)) return picked;
+        const slot = { machine: picked.machine, file: null };
+        starting.add(slot);
+        return { ...picked, slot };
+      });
+      const waited = now() - started;
+      if ('slot' in got) {
+        if (attempt > 0) activity.event({ type: 'test-copy', machine: got.machine, message: `room for a test copy on '${got.machine}' after waiting ${Math.round(waited / SECOND)}s` });
+        return { ...got, waited };
+      }
+      if ('refusal' in got) return got;
+      const fullText = got.full.map((f) => `'${f.machine}' already has ${f.open} test copies open`).join('; ');
+      const detail = { machine: got.full[0].machine, open: got.full[0].open, limit: got.full[0].limit, seconds: Math.round(TEST_COPIES_ROOM_WAIT_MS / SECOND) };
+      if (attempt === 0) {
+        activity.decide({ rule: 'testCopies.maxPerMachine', action: 'hold', machine: detail.machine, summary: `Holding a test copy up to ${detail.seconds}s: ${fullText}, its limit`, detail });
+      }
+      if (waited >= TEST_COPIES_ROOM_WAIT_MS) {
+        return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine, summary: `Refused a test copy: ${fullText}, its limit, after waiting ${Math.round(waited / SECOND)}s`, agentText: fill(TEST_COPIES_ROOM_WAIT_TEXT, { full: fullText, seconds: Math.round(waited / SECOND) }), detail }) };
+      }
+      await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS - waited));
+    }
   }
 
   // ------------------------------------------------------------ open_test_copy
@@ -341,10 +419,22 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       reach = r;
     } else {
-      const picked = await pickMachine(asked);
+      const picked = await claim(asked);
       if ('refusal' in picked) return picked.refusal;
-      ({ machine, reach } = picked);
+      const { slot } = picked;
+      try { return await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited }); } finally {
+        starting.delete(slot);
+        wake();
+      }
     }
+    return make({ args, purpose, hub, project, machine, reach, slot: null, waited: 0 });
+  }
+
+  /**
+   * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number}} o
+   */
+  async function make({ args, purpose, hub, project, machine, reach, slot, waited }) {
 
     /** @type {string|null} */
     let placeFile = null;
@@ -383,6 +473,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errText(e)}`, hub_file: copy.file };
       }
     }
+    if (slot) slot.file = file;
     const bytes = fs.statSync(copy.file).size;
     activity.event({ type: 'test-copy', machine, message: `${project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
@@ -407,7 +498,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
     };
     if (args.open !== false) {
-      const opened = await launcher.open({ machine, file, ...(args.wait_seconds != null ? { wait_seconds: args.wait_seconds } : {}) }, { testCopy: true });
+      // Time spent waiting for room comes off the default connect wait, so
+      // the call still answers before the agent's client gives up.
+      const waitSeconds = args.wait_seconds != null ? args.wait_seconds : waited > 0 ? Math.max(0, Math.round((STUDIO_LAUNCH_WAIT_MS - waited) / SECOND)) : null;
+      const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true });
       value.opened = opened;
       if (!opened.ok) value.ok = false;
       if (opened.target_studio_id) {
@@ -466,6 +560,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       launcher.markClosed(id, 'test copy found already closed');
       lastUsed.delete(id);
       forget(copy.machine, copy.file);
+      wake();
       return { ok: true, target_studio_id: id, closed: false, message: "That test copy's window is already closed." };
     }
     try { await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? copy.file : null }); } catch (e) {
@@ -475,6 +570,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     spared.delete(id);
     launcher.markClosed(id, `test copy closed${why ? `: ${why}` : ''}`);
     forget(copy.machine, copy.file);
+    wake();
     const summary = `closed ${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} (pid ${proc.pid})${why ? `: ${why}` : ''}`;
     if (reason) activity.decide({ ...reason, action: 'close', machine: copy.machine, studio: id, summary });
     else activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: summary });
@@ -566,6 +662,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         try {
           await reach.host.stopStudio(proc.pid, { file: TEST_COPIES_DELETE_ON_CLOSE ? proc.file : null });
           forget(machine, /** @type {string} */ (proc.file));
+          wake();
           activity.decide({ constant: 'testCopies.TEST_COPIES_STRAY_CLOSE_MINUTES', action: 'close', machine, summary: `closed ${baseName(proc.file)} (pid ${proc.pid}): open with no Studio connected for ${Math.round((t - first) / MINUTE)} min (running ${proc.age != null ? `${Math.round(proc.age / 60)} min` : 'an unknown time'})`, detail: { pid: proc.pid, file: proc.file } });
           closed.push({ ok: true, machine, pid: proc.pid, closed: true });
           strays.delete(key);

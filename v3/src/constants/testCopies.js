@@ -506,3 +506,30 @@ export const TEST_COPIES_DOWNLOAD_ACCOUNT = 'activeUploadAccount';
  * Was the rule testCopies.idleCloseMinutes (a setting until 2026-12-04).
  */
 export const TEST_COPIES_IDLE_CLOSE_MINUTES = 10;
+
+// ---------------------------------------------------------------- room on a machine (testCopies.maxPerMachine)
+
+/**
+ * How long open_test_copy waits for room on a full machine (ms).
+ *
+ * Why: Agents asked for copies faster than others closed theirs, and an immediate refusal left their tests unrun. A short wait catches most closes. It is kept short because agent clients give up around two minutes, and building and launching the copy need the rest of that time. After the wait, the agent is told to call again.
+ * Copies still being built, delivered or launched count against the limit. Before this, several agents could pass the check together and overshoot it (11 copies on a 24 GB Mac, swap full, 2026-12-04).
+ * Learned from: 2026-12-04, Mac overloaded by test copies
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_ROOM_WAIT_TEXT.
+ */
+export const TEST_COPIES_ROOM_WAIT_MS = 60_000;
+
+/**
+ * Re-check a full machine's open Studios every (ms) while waiting for room.
+ *
+ * Why: A copy closed through the gateway wakes waiters at once; this poll catches copies that crashed or were closed outside the gateway. One process list per poll is cheap.
+ * Learned from: 2026-12-04, Mac overloaded by test copies
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_ROOM_POLL_MS = 5_000;
+
+/**
+ * What agents are told when TEST_COPIES_ROOM_WAIT_MS runs out; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, its limit, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';
