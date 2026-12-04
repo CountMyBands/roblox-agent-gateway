@@ -37,6 +37,10 @@
  * @property {string} [v2]          where it lived in v2 (file:line or config key), for the import and the audit
  * @property {boolean} [setupSpecific] the default is the user's own setup; must get a neutral default before strangers install
  * @property {string} [lockedBy]    id of a switch rule; while it is on, the store refuses changes to this rule unless the caller passes unlock (the dashboard's warning dialog does)
+ * @property {boolean} [fixed]      a fixed value: an internal constant, platform fact or protocol detail nobody tunes. It keeps
+ *                                  its default everywhere: the registry and store refuse any value for it, and it has no
+ *                                  machine or place scope. Settings still lists it read-only under "Fixed values", so
+ *                                  nothing is hidden. A release that fixes a rule must migrate stored values away (store.js).
  */
 
 const ID = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/;
@@ -104,6 +108,11 @@ export function defineRule(def) {
   const scopes = def.scopes?.length ? def.scopes : ['global'];
   for (const s of scopes) if (!SCOPES.has(s)) throw new Error(`${where}: unknown scope ${s}`);
   if (def.lockedBy !== undefined && (typeof def.lockedBy !== 'string' || !ID.test(def.lockedBy) || def.lockedBy === def.id)) throw new Error(`${where}: lockedBy must name another rule`);
+  if (def.fixed !== undefined && typeof def.fixed !== 'boolean') throw new Error(`${where}: fixed must be true or false`);
+  if (def.fixed) {
+    if (scopes.some((s) => s !== 'global')) throw new Error(`${where}: a fixed value is the same everywhere, so it takes no machine or place scope`);
+    if (def.lockedBy) throw new Error(`${where}: a fixed value can't also be locked`);
+  }
   const bad = checkValue(def.type, def.default);
   if (bad) throw new Error(`${where}: default ${JSON.stringify(def.default)} ${bad}`);
   return Object.freeze({
@@ -111,6 +120,7 @@ export function defineRule(def) {
     applies: 'immediately',
     enforcement: 'enforced',
     safetyRail: false,
+    fixed: false,
     ...def,
     scopes: Object.freeze(scopes.includes('global') ? [...scopes] : ['global', ...scopes]),
   });

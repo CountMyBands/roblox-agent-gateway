@@ -27,6 +27,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.checkBeforeLaunch', title: 'Check sign-in before a launch', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A machine not checked since the gateway started, or last seen signed out, is checked again before a launch goes through.',
     learnedFrom: { ref: 'd372909' },
@@ -36,6 +37,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.dialogMeansSignedOut', title: 'Every login dialog is a sign-out', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A login dialog after a session race really did sign the account out for every Studio on that machine, so no dialog is excused.',
     learnedFrom: { date: '2026-12-04', ref: 'd372909, 0149abe' },
@@ -44,6 +46,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.successWinsTie', title: 'Sign-in beats a dialog logged at the same moment', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'When a login success and a dialog share a timestamp, the machine counts as signed in.',
     applies: 'immediately', level: 'platform',
@@ -51,6 +54,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.unknownKeepsState', title: 'An unreadable check keeps the last state', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A check that finds no sign-in events never clears a known sign-out.',
     applies: 'immediately', level: 'advanced',
@@ -58,6 +62,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.persistState', title: 'Remember sign-outs across restarts', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A machine signed out before a restart stays refused until it is checked again.',
     learnedFrom: { ref: 'd372909' },
@@ -66,6 +71,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.onlyUserClears', title: 'Only the user can sign back in', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'The gateway never signs in for the user; it tells them which machine needs it and clears the alert once Studio has signed in.',
     learnedFrom: { ref: '63ff388' },
@@ -76,6 +82,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.connectedMachinesOnly', title: 'Check only connected machines', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Machines that are down or turned off are skipped, since their logs can\'t be read anyway.',
     learnedFrom: { ref: '63ff388' },
@@ -86,7 +93,8 @@ export default [
   // ------------------------------------------------------------ cadence
   defineRule({
     id: 'signIn.checkEveryMs', title: 'Check each machine every', group,
-    type: t.duration('ms', { min: 1000 }), default: 600000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 600000,
     why: 'Routine check of every connected machine, to notice a sign-out that happened outside a launch.',
     learnedFrom: { ref: '63ff388' },
     applies: 'immediately', level: 'advanced',
@@ -94,7 +102,8 @@ export default [
   }),
   defineRule({
     id: 'signIn.signedOutCheckEveryMs', title: 'Check a signed-out machine every', group,
-    type: t.duration('ms', { min: 1000 }), default: 30000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 30000,
     why: 'Clears the alert soon after the user signs back in.',
     learnedFrom: { ref: '63ff388' },
     applies: 'immediately', level: 'advanced',
@@ -102,6 +111,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.reuseMs', title: 'Reuse a check younger than', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 10000,
     why: 'Launches close together share one log read instead of each asking the machine.',
     applies: 'immediately', level: 'advanced',
@@ -109,6 +119,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.startupDelayMs', title: 'First check after start', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 20000,
     why: 'Gives machines time to connect before the first round of checks.',
     applies: 'app-restart', level: 'advanced',
@@ -116,7 +127,8 @@ export default [
   }),
   defineRule({
     id: 'signIn.afterLaunchCheckMs', title: 'Check a new window for the login dialog after', group,
-    type: t.duration('ms', { min: 0 }), default: 8000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 8000,
     why: 'A launch that has not connected after a few seconds is checked for the login dialog, so it fails fast instead of waiting minutes.',
     learnedFrom: { ref: '63ff388' },
     applies: 'next-launch', level: 'advanced',
@@ -126,13 +138,15 @@ export default [
   }),
   defineRule({
     id: 'signIn.afterLaunchCheckEveryMs', title: 'Then check it again every', group,
-    type: t.duration('ms', { min: 1000 }), default: 15000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 15000,
     why: 'Keeps watching a starting window for the login dialog until it connects.',
     applies: 'next-launch', level: 'advanced',
     v2: 'lib/place-launcher.js:40 (openPlace.signInCheckEveryMs)',
   }),
   defineRule({
     id: 'signIn.launchSlackMs', title: 'Count dialogs from just before the launch', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 5000,
     why: 'Only login dialogs from this launch (allowing for clock slack) fail it; older ones were already judged.',
     applies: 'immediately', level: 'advanced',
@@ -142,6 +156,7 @@ export default [
   // ------------------------------------------------------------ Studio's log format (platform)
   defineRule({
     id: 'signIn.patterns.dialog', title: 'Log line for the login dialog', group,
+    fixed: true,
     type: t.text(), default: 'StudioKeyEvents\\] show login dialog \\[start\\]',
     why: 'Studio writes this when it shows its login dialog; if Roblox rewords it, the state turns "unknown" and the protection is off.',
     learnedFrom: { ref: '63ff388' },
@@ -150,6 +165,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.patterns.success', title: 'Log line for a successful sign-in', group,
+    fixed: true,
     type: t.text(), default: 'StudioKeyEvents\\] login \\[end\\]\\[success\\]',
     why: 'Studio writes this when a sign-in succeeds, which clears the alert.',
     learnedFrom: { ref: '63ff388' },
@@ -158,6 +174,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.patterns.lineTime', title: 'Log line timestamp', group,
+    fixed: true,
     type: t.text(), default: '^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z)',
     why: 'Studio log lines start with an ISO-8601 UTC time, which orders the events.',
     applies: 'immediately', level: 'platform',
@@ -165,6 +182,7 @@ export default [
   }),
   defineRule({
     id: 'signIn.logsToScan', title: 'Newest Studio logs read', group,
+    fixed: true,
     type: t.number({ min: 1 }), default: 8,
     why: 'Only the newest Studio logs matter for the current session (with the last 6 matching lines of each, 200 characters per line).',
     learnedFrom: { ref: '63ff388' },
@@ -173,7 +191,8 @@ export default [
   }),
   defineRule({
     id: 'signIn.logFolders', title: 'Studio log folders', group,
-    type: t.list('string'), default: ['%LOCALAPPDATA%\\Roblox\\logs', '~/Library/Logs/Roblox'], scopes: ['machine'],
+    fixed: true,
+    type: t.list('string'), default: ['%LOCALAPPDATA%\\Roblox\\logs', '~/Library/Logs/Roblox'],
     why: 'Where Studio writes its logs on Windows and on a Mac (Mac files named *_Studio_*_last.log).',
     learnedFrom: { ref: '63ff388' },
     applies: 'immediately', level: 'platform',

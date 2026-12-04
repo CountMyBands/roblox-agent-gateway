@@ -1,8 +1,12 @@
 // @ts-check
 // What agents are told: the MCP server instructions, one rule per sentence so
-// each can be edited or dropped, and the hints, refusals and notes the gateway
-// adds to tool results. v2: server.js instructions() and its result texts,
-// lib/saved-images.js.
+// each can be dropped (agentText.instructions.order), and the hints, refusals
+// and notes the gateway adds to tool results. v2: server.js instructions() and
+// its result texts, lib/saved-images.js.
+//
+// The wording is fixed: it describes how the gateway works. Only the sentences
+// about the user's own setup or policy (hubIsUsersPc, editOnHub,
+// playtestInCopy) are editable. Fixed texts are still listed in Settings.
 //
 // Placeholders are filled at runtime. {hub} arrives already quoted (e.g.
 // 'main-pc'), as in v2, and {playtestMachines} as every machine that allows
@@ -15,9 +19,10 @@ const group = 'agentText';
 const INSTRUCTIONS = 'server.js:2700-2717 (instructions())';
 
 // One instructions sentence. Instruction rules are text only, so the default
-// level is 'advanced' unless the sentence is one of the key rules.
+// level is 'advanced' unless the sentence is one of the key rules. Sentences
+// are fixed unless extra says fixed: false.
 const sentence = (id, title, text, why, extra = {}) => defineRule({
-  id: `agentText.instructions.${id}`, title, group,
+  id: `agentText.instructions.${id}`, title, group, fixed: true,
   type: t.text(), default: text, level: 'advanced', enforcement: 'advised',
   why, appliesTo: ['MCP instructions'], v2: INSTRUCTIONS, ...extra,
 });
@@ -52,7 +57,7 @@ export default [
   sentence('hubIsUsersPc', 'What the hub is',
     "The hub, {hub}, is the user's own PC, with their Studio and repos.",
     "Agents treat the hub with care because it is someone's workstation; this describes one particular setup.",
-    { setupSpecific: true, v2: 'server.js:2704' }),
+    { fixed: false, setupSpecific: true, v2: 'server.js:2704' }),
   sentence('hubUnnamedInIntro', 'Hub name in the opening when there is none',
     "the gateway's own PC",
     'Stands in for {hub} in the hub sentence when no hub is configured.',
@@ -79,11 +84,11 @@ export default [
   sentence('editOnHub', 'Edit the game only on the hub',
     "Make in-Studio edits (building, moving instances, editing the place) on the hub, {hub}, where the user's place and Rojo live; never edit the game in another machine's Studio.",
     "Edits elsewhere never reach the user's place or repo and get lost; v2 only tells agents this, it does not enforce it.",
-    { level: 'essential', learnedFrom: { ref: '8185413' }, v2: `${INSTRUCTIONS}; server.js:2707` }),
+    { fixed: false, level: 'essential', learnedFrom: { ref: '8185413' }, v2: `${INSTRUCTIONS}; server.js:2707` }),
   sentence('playtestInCopy', 'Playtest in your own test copy',
     "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.",
     "Playing in the user's Studio interrupts them and can lose their unsaved work.",
-    { level: 'essential' }),
+    { fixed: false, level: 'essential' }),
   sentence('playtestsWhere', 'Playtests go only to machines that allow them',
     'Playtests go to {playtestMachines}, never {hub} or any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.',
     'Sent when some machine allows playtests and the hub does not; open_test_copy enforces it.',
@@ -133,6 +138,7 @@ export default [
   // ------------------------------------------------------ datamodel hints
   defineRule({
     id: 'agentText.hints.transient', title: 'Hint: Studio is between modes', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'TRANSIENT: Studio is mid play-mode transition. WAIT and poll get_studio_state on this target until the datamodel you need (Edit/Server/Client) is listed, instead of re-sending commands. Never re-send start_stop_play while a transition is in progress - it makes the window longer.',
     why: 'Re-sending commands during a mode change makes it take longer.',
@@ -141,6 +147,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.hints.playRunning', title: 'Hint: a playtest is running', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'PLAYTEST RUNNING: Studio is in Play mode (datamodels: {available}){missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Server or Client if that fits the task. Otherwise stop the playtest with start_stop_play only if you started it; if the user is playtesting, tell them this needs Edit mode. If you need a playtest of your own, queue for the next one with wait_for_playtest.',
     why: "Stops agents waiting forever, or stopping the user's own playtest.",
@@ -148,6 +155,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.hints.editMode', title: 'Hint: no playtest is running', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'EDIT MODE: no playtest is running (datamodels: {available}){missing}. This is settled, not a transition - waiting will not change it. Use datamodel_type Edit, or if the task needs a playtest, queue for one with wait_for_playtest, then start it with start_stop_play once it is your turn.',
     why: 'Stops agents waiting for a Play datamodel that will never appear.',
@@ -155,6 +163,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.hints.settledRetry', title: 'Hint: the datamodel is there now', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Studio has settled in {mode} mode and the {datamodel} datamodel is available now (datamodels: {available}). Retry the call.',
     why: 'The call failed during a transition that has since finished.',
@@ -162,6 +171,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.hints.stillSettling', title: 'Hint: play is still settling', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Note: the transition is still settling after ~100s{latest}. Poll get_studio_state until the datamodel you need is available before running other tools; do NOT re-send start_stop_play.',
     why: 'Play started but Studio was not ready within the gateway\'s wait.',
@@ -172,6 +182,7 @@ export default [
   // ------------------------------------------------------------ refusals
   defineRule({
     id: 'agentText.refusals.playDisabled', title: 'Refusal: agent Play is off', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Play is turned off for agents on '{target}': start_stop_play is disabled {where} in Roblox Agent Gateway, so no agent playtest can start there. This is final - do not queue, wait or retry. {fix}",
     why: 'A final refusal, so agents do not queue for a turn that can never come.',
@@ -181,6 +192,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.playDisabledFixEverywhere', title: 'Fix when Play is off everywhere', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Ask the user to turn start_stop_play back on in the gateway dashboard's Tools page.",
     why: 'Fills {fix} when Play is off on every machine.',
@@ -188,6 +200,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.playDisabledFixMachine', title: 'Fix when Play is off on one machine', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' in the gateway dashboard's Tools page.",
     why: 'Fills {fix} when Play is off on one machine.',
@@ -195,6 +208,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.toolDisabled', title: 'Refusal: tool turned off', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' is disabled in Roblox Agent Gateway.",
     why: 'Answer to a call of a tool the user turned off everywhere.',
@@ -202,6 +216,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.toolDisabledOnMachine', title: 'Refusal: tool turned off on that machine', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' is disabled on machine '{machine}' ({label}) in Roblox Agent Gateway. Choose a target on another machine or enable the tool in the gateway dashboard.",
     why: 'Answer to a call of a tool the user turned off on one machine.',
@@ -209,6 +224,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.toolNotOnMachine', title: 'Refusal: machine lacks the tool', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' is not provided by machine '{machine}' ({label}). Choose a target_studio_id on a machine that provides it.",
     why: 'Machines on different Studio versions offer different tools.',
@@ -216,6 +232,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.invalidTarget', title: 'Refusal: no usable target_studio_id', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' needs a target_studio_id. Invalid target_studio_id '{given}'. Call list_roblox_studios and use the full machine-prefixed id, for example '{hubName}:<id>'.",
     why: 'Routing is stateless, so a call without a machine-prefixed Studio id cannot go anywhere.',
@@ -223,6 +240,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.noPlaytestMachineFree', title: 'Refusal: no machine that allows playtests can take a copy', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'No machine that allows playtests can take a test copy right now: {reasons}. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on {hub} or any other machine.',
     why: 'With several playtest machines, says why each one was passed over, so the agent knows whether waiting helps.',
@@ -231,6 +249,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.callFailed', title: 'A call could not run', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Target '{target}' on machine '{machine}' ({label}) could not run '{tool}': {error}",
     why: 'Says which Studio and machine failed and why, so the agent can pick another target or report it.',
@@ -238,6 +257,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.callTimedOut', title: 'A call got no answer', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Tool '{tool}' got no answer from {target} within {seconds}s; the request was cancelled and not repeated (it may still have run in Studio).{marked} The machine's backend was not restarted, and other Studios on it are unaffected.",
     why: 'Timed-out calls may have run, so agents must check rather than blindly resend.',
@@ -245,6 +265,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.refusals.transitionTimedOut', title: 'Play start or stop got no answer', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "'{tool}' did not respond within {minutes} minutes, but the transition may still be completing in Studio. The backend was left running. Poll get_studio_state on '{target}' until the datamodel you need appears; do NOT re-send '{tool}'.",
     why: 'Mode changes can take minutes; re-sending makes them longer.',
@@ -255,6 +276,7 @@ export default [
   // --------------------------------------------------------------- notes
   defineRule({
     id: 'agentText.notes.unresponsiveState', title: 'State of a Studio that is not answering', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: '- Current Studio Mode: Unknown (not responding)\n- Available DataModels: none\nStudio {target} is {connection} but not responding{since}: likely loading, a modal dialog, or a busy main thread. Last error: {lastError}.{until} Pick another Studio or ask the user to check that window.',
     why: 'get_studio_state answers at once from what the gateway knows instead of timing out.',
@@ -263,6 +285,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.unresponsiveStudio', title: 'List note: Studio not answering', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Connected but not answering (loading, a modal dialog, or a busy main thread). Calls to it fail fast until it answers again; it rejoins by itself. Pick another Studio or ask the user to check this window.',
     why: 'Explains why calls to that Studio fail fast.',
@@ -271,6 +294,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.agentPlayOff', title: 'List note: Play off for agents', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Play is turned off for agents here ({setting}): wait_for_playtest and start_stop_play are refused at once. Tools that work in Edit mode still work. Pick a Studio with agentPlay: true to playtest.',
     why: 'Said once per list so agents pick a Studio where Play is allowed.',
@@ -279,6 +303,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.autoPickOff', title: 'List note: kept out of automatic picks', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Kept out of automatic picks (its machine has "autoPick": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to.',
     why: 'Said once per list so agents leave those Studios alone.',
@@ -288,6 +313,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.testCopy', title: 'List note: this is a test copy', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done.',
     why: 'Gives agents permission to playtest in their own copy without asking, and reminds them to close it afterwards.',
@@ -297,6 +323,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.closeYourCopy', title: 'Reminder to close a test copy', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '{target}' }.",
     why: 'Agents forget copies, so stopping Play in one reminds them to close it and finished copies do not linger.',
@@ -306,6 +333,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.warmup', title: 'Note: play start was held', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'The gateway held this start for {seconds}s: the window had just connected, and Studio crashes when play starts while a place is still loading. No need to wait yourself.',
     why: 'Explains the delay so agents do not add a wait of their own.',
@@ -315,6 +343,7 @@ export default [
   }),
   defineRule({
     id: 'agentText.notes.imageSaved', title: 'Note: where a returned image was saved', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: '{savedAt} To keep, attach or show it, use save_image to copy it where you need it (or attach it by path); never decode or re-save the image through a shell.',
     why: '{savedAt} is "Image saved at <path>." (or "Images saved at <paths>."); agents copy images with save_image instead of decoding them in a shell.',

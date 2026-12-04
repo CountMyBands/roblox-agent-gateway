@@ -18,6 +18,7 @@ export default [
   // ---------------------------------------------------------------- servers and ports
   defineRule({
     id: 'rojo.managerPort', title: 'Rojo Multiplex plugin port', group,
+    fixed: true,
     type: t.number({ min: 1, max: 65535 }), default: 34871, applies: 'app-restart', level: 'platform',
     why: 'The Rojo Multiplex plugin in Studio looks for the project list on this port.',
     learnedFrom: { ref: '3c6e053' },
@@ -25,6 +26,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.managerRetryMs', title: 'Retry a busy plugin port every', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 10000, level: 'advanced',
     why: 'If another program holds the plugin port, the gateway keeps trying until it is free.',
     appliesTo: ['Projects'], v2: 'server.js:3303',
@@ -43,6 +45,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.command', title: 'Rojo program', group,
+    fixed: true,
     type: { ...t.text(), nullable: true }, default: null, level: 'platform',
     why: 'Empty uses RAG_ROJO, then the bundled Rojo 7.7 (with the Windows symlink fix), then rojo on PATH.',
     learnedFrom: { ref: '3c6e053' },
@@ -50,18 +53,21 @@ export default [
   }),
   defineRule({
     id: 'rojo.startTimeoutMs', title: 'Give a starting server', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 60000, level: 'advanced',
     why: 'A server that has not answered by then is shown as running but not answering.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:25,312',
   }),
   defineRule({
     id: 'rojo.pollMs', title: 'Check servers every', group,
+    fixed: true,
     type: t.duration('ms', { min: 250 }), default: 2000, level: 'advanced',
     why: 'Notices crashed or stopped servers quickly while something is changing.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:24,356',
   }),
   defineRule({
     id: 'rojo.idlePollMs', title: 'Check settled servers every', group,
+    fixed: true,
     type: t.duration('ms', { min: 250 }), default: 10000, level: 'advanced',
     why: 'Once every server is settled, checks slow down to keep the gateway light.',
     learnedFrom: { date: '2026-11-18', ref: 'lightweight resources' },
@@ -69,30 +75,35 @@ export default [
   }),
   defineRule({
     id: 'rojo.probeTimeoutMs', title: 'Server answer time limit', group,
+    fixed: true,
     type: t.duration('ms', { min: 100 }), default: 1000, level: 'advanced',
     why: 'A local Rojo server answers at once; a slow answer means it is not up.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:127-144',
   }),
   defineRule({
     id: 'rojo.restart.crashed', title: 'Restart crashed servers', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'A server that should be running and died is started again so Studios keep syncing.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:293-335',
   }),
   defineRule({
     id: 'rojo.restart.minMs', title: 'First restart after', group,
+    fixed: true,
     type: t.duration('ms', { min: 100 }), default: 1000, level: 'advanced',
     why: 'A crash is retried quickly, then with doubling gaps.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:329',
   }),
   defineRule({
     id: 'rojo.restart.maxMs', title: 'Longest gap between restarts', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 30000, level: 'advanced',
     why: 'A project that keeps crashing is retried at most every 30 s.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:329',
   }),
   defineRule({
     id: 'rojo.adoptAcrossRestarts', title: 'Keep servers running across gateway restarts', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'Servers run detached and are adopted by the next gateway, so Studios stay synced through an update.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:7-9,525-544',
@@ -105,18 +116,21 @@ export default [
   }),
   defineRule({
     id: 'rojo.killOnlyRealRojo', title: 'Only ever stop real Rojo processes', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: "Saved process ids can be reused after a reboot, so a process is stopped only if it is Rojo.",
     appliesTo: tools, v2: 'lib/rojo-projects.js:149-172',
   }),
   defineRule({
     id: 'rojo.maxLogLines', title: 'Server log lines kept', group,
+    fixed: true,
     type: t.number({ min: 0 }), default: 500, level: 'advanced',
     why: "Each server's recent output is kept for the Projects page and agents.",
     appliesTo: tools, v2: 'lib/rojo-projects.js:26',
   }),
   defineRule({
     id: 'rojo.maxLogBytes', title: 'Server log file size', group,
+    fixed: true,
     type: t.number({ unit: 'bytes', min: 0 }), default: 1000000, level: 'advanced',
     why: 'Bounds the log file each server writes.',
     appliesTo: tools, v2: 'lib/rojo-projects.js:27',
@@ -125,12 +139,14 @@ export default [
   // ---------------------------------------------------------------- the plugin API
   defineRule({
     id: 'rojo.plugin.installFolder', title: 'Studio plugins folder', group,
-    type: t.text(), default: '%LOCALAPPDATA%\\Roblox\\Plugins', scopes: ['machine'], level: 'platform',
+    fixed: true,
+    type: t.text(), default: '%LOCALAPPDATA%\\Roblox\\Plugins', level: 'platform',
     why: 'Where the Rojo Multiplex plugin is installed; Windows only today (on a Mac it should be ~/Documents/Roblox/Plugins).',
     appliesTo: ['Projects'], v2: 'lib/rojo-projects.js:495',
   }),
   defineRule({
     id: 'rojo.plugin.minAutomationVersion', title: 'Plugin version rojo_connect needs', group,
+    fixed: true,
     type: t.number({ min: 1 }), default: 2, level: 'platform',
     why: 'Older plugins cannot accept the initial sync without a click in Studio.',
     agentText: 'This Studio has an old Rojo Multiplex plugin that cannot accept the sync by itself. Install the current one from the gateway\'s Projects page and restart this Studio.',
@@ -145,6 +161,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.plugin.corsOrigins', title: 'Web pages allowed to read the project list', group,
+    fixed: true,
     type: t.list(), default: ['*'], level: 'advanced',
     why: 'The plugin API answers any origin; that also lets a local web page read project paths (changes stay blocked).',
     appliesTo: ['Projects'], v2: 'lib/rojo-projects.js:485-486',
@@ -175,18 +192,21 @@ export default [
   }),
   defineRule({
     id: 'rojo.connect.startWaitSeconds', title: 'Wait for a server to start', group,
+    fixed: true,
     type: t.duration('s', { min: 0, max: 60 }), default: 20, level: 'advanced',
     why: 'Starting a project before connecting takes a few seconds.',
     appliesTo: ['rojo_project', 'rojo_connect'], v2: 'lib/rojo-tools.js:72,107,124',
   }),
   defineRule({
     id: 'rojo.connect.timeoutSeconds', title: 'Connect time limit', group,
+    fixed: true,
     type: t.duration('s', { min: 5, max: 90 }), default: 45, level: 'advanced',
     why: 'A large first sync takes a while, but a stuck one must end.',
     appliesTo: ['rojo_connect'], v2: 'lib/rojo-tools.js:87,146,152',
   }),
   defineRule({
     id: 'rojo.connect.onePerStudio', title: 'One project per Studio', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'platform',
     why: 'The plugin syncs one project at a time; disconnect before connecting another.',
     appliesTo: ['rojo_connect'], v2: 'lib/rojo-tools.js:80',
@@ -209,6 +229,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.connect.takeover.notice', title: 'What an agent is told after a takeover', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Took Rojo project '{project}' over from Studio {previous} on '{previousMachine}'; that window no longer syncs it.",
     why: 'The agent that took a project over learns which window lost it, so nobody is surprised.',
@@ -223,6 +244,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.connect.avoidUserStudios', title: "Don't sync into the user's own Studio unasked", group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced', enforcement: 'advised',
     why: "Syncing replaces folders in that Studio, so agents leave the user's (autoPick off) Studios alone unless asked.",
     agentText: "Not the user's Studio (autoPick: false) unless they asked.",
@@ -230,6 +252,7 @@ export default [
   }),
   defineRule({
     id: 'rojo.project.askBeforeStoppingOthers', title: "Ask before stopping someone else's server", group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced', enforcement: 'advised',
     why: 'Stopping or removing a project disconnects every Studio syncing it.',
     agentText: 'stop and remove disconnect every Studio syncing it - ask the user before stopping one you did not start.',
@@ -246,7 +269,8 @@ export default [
   }),
   defineRule({
     id: 'rojo.links.forwardManagerPort', title: 'Tunnel the plugin port too', group,
-    type: t.switch(), default: true, scopes: ['machine'], level: 'advanced',
+    fixed: true,
+    type: t.switch(), default: true, level: 'advanced',
     why: "With an SSH tunnel, the plugin on the other machine finds the project list at its own localhost, as it does today.",
     appliesTo: ['rojo_connect'], v2: 'new in v3',
   }),

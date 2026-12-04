@@ -151,7 +151,7 @@ const DEVICES_BLOCK = {
   restartMaxMs: 'devices.localClient.restartMaxMs',
   maxLogLines: 'devices.maxLogLines',
   allowLan: { special: true }, // devices.json's allowLan wins over it
-  tailscale: { rules: 'devices.tailscale.publish', convert: on },
+  tailscale: { special: true }, // with transfer.tailscale: one rule, devices.tailscale.publish
 };
 
 // "doorway" (electron/main.cjs:124-133)
@@ -169,7 +169,7 @@ const TRANSFER = {
   port: 'transfer.relay.port',
   token: { secret: 'Transfer relay token' },
   publicUrl: 'transfer.publicUrl',
-  tailscale: { rules: ['transfer.tailscale.publish', 'devices.tailscale.publish'], convert: on, note: 'v2 transfer.tailscale: false also stops publishing the device port' },
+  tailscale: { special: true }, // with devices.tailscale: one rule, devices.tailscale.publish
 };
 
 // "insertInstance" (server.js:1415-1419)
@@ -193,7 +193,7 @@ const ASSETS = {
       approveClear: 'uploads.autoDecide.approveClear',
       denyViolations: 'uploads.autoDecide.declineViolations',
       approveWithoutImages: 'uploads.autoDecide.approveWithoutImages',
-      approveUnreviewable: 'uploads.autoDecide.approveUnreviewable',
+      approveUnreviewable: { special: true }, // merged into approveWithoutImages
     },
   },
   review: {
@@ -297,6 +297,12 @@ export function importV2(dir, registry) {
   function put(rule, value, { scope = 'global', target, from, note }) {
     const def = registry.rules.get(rule);
     if (!def) return unmapped(from, value, `maps to rule ${rule}, which the catalog does not declare`);
+    if (def.fixed) {
+      // A fixed rule keeps its default: a v2 value equal to it is reported, any other is not carried.
+      if (!same(value, def.default)) return unmapped(from, value, `fixed value: ${def.title} (${rule}) is always ${JSON.stringify(def.default)} in v3; v2 value not carried`);
+      out.report.push({ rule, title: def.title, scope: 'global', value, default: def.default, changed: false, from, note: note ? `${note}; fixed value` : 'fixed value' });
+      return;
+    }
     if (!def.scopes.includes(scope)) return unmapped(from, value, `${def.title} (${rule}) can't be set per ${scope}`);
     const bad = checkValue(def.type, value);
     if (bad) return unmapped(from, value, `${def.title} (${rule}) ${bad}; v2 value not carried`);
@@ -350,8 +356,35 @@ export function importV2(dir, registry) {
     derive('rojo.idlePollMs', 'rojo.pollMs', cfg.rojo.pollMs * (registry.def('rojo.idlePollMs').default / registry.def('rojo.pollMs').default), 'v2 default idle poll: 5 x pollMs');
   }
 
+  // v2 settings merged into one v3 rule. Carried when nothing is lost; a
+  // combination v3 can't hold goes to unmapped, saying what changes.
+  // devices.tailscale + transfer.tailscale → "Publish on your tailnet". v2
+  // published the device port unless either was false, the relay unless
+  // transfer.tailscale was false.
+  const PUBLISH = 'devices.tailscale.publish';
+  const devTs = isObject(cfg.devices) && 'tailscale' in cfg.devices ? on(cfg.devices.tailscale) : null;
+  const relayTs = isObject(cfg.transfer) && 'tailscale' in cfg.transfer ? on(cfg.transfer.tailscale) : null;
+  if (devTs !== null || relayTs !== null) {
+    const device = devTs !== false && relayTs !== false;
+    const from = [devTs !== null && 'devices.tailscale', relayTs !== null && 'transfer.tailscale'].filter(Boolean).join(' + ');
+    if (!device && relayTs !== false) {
+      unmapped('transfer.tailscale', true, `merged into ${registry.def(PUBLISH).title} (${PUBLISH}): v2 published the copy relay but not the device port; v3 publishes both or neither, so neither until it is turned on`);
+    }
+    put(PUBLISH, device, { from, note: relayTs === false && devTs !== false ? 'v2 transfer.tailscale: false also stopped publishing the device port' : undefined });
+  }
+  // assets.autoDecide.approveUnreviewable (no image, audio or video) only
+  // mattered with approveWithoutImages off; v3 keeps the wider switch alone.
+  const WIDE = 'uploads.autoDecide.approveWithoutImages';
+  const autoDecide = isObject(cfg.assets?.autoDecide) ? cfg.assets.autoDecide : {};
+  if ('approveUnreviewable' in autoDecide) {
+    const wide = 'approveWithoutImages' in autoDecide ? autoDecide.approveWithoutImages : registry.def(WIDE).default;
+    if (wide === false && autoDecide.approveUnreviewable !== false) {
+      unmapped('assets.autoDecide.approveUnreviewable', autoDecide.approveUnreviewable, `merged into ${registry.def(WIDE).title} (${WIDE}), which is off here: v3 now asks about requests with nothing to see or play too`);
+    }
+  }
+
   // ------------------------------------------------------------ machines
-  const backends = Array.isArray(cfg.backends) ? cfg.backends.filter(isObject) : [];
+  const backends =Array.isArray(cfg.backends) ? cfg.backends.filter(isObject) : [];
   if (cfg.backends !== undefined && !Array.isArray(cfg.backends)) unmapped('backends', undefined, 'not a list; v2 starts no machines from it');
   const names = new Set(backends.map((b) => String(b.name)));
   const remote = (/** @type {*} */ b) => b.remote === true || isSsh(b.command);

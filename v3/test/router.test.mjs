@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { resolvePort } from '../src/core/server.js';
-import { mockMachine, startGateway, textOf } from './helpers.mjs';
+import { mockMachine, startGateway, textOf, unfixedRegistry } from './helpers.mjs';
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
 let g;
@@ -14,7 +14,7 @@ before(async () => {
     mockMachine('main-pc', { MOCK_DESC: 'FIRST', MOCK_JUNK_SCHEMA: '1' }),
     mockMachine('test-mac', { MOCK_DESC: 'SECOND', MOCK_LEGACY: '1', MOCK_STUDIOS: '[{"id":"gamma","name":"Gamma"},{"id":"delta"}]' }),
     mockMachine('spare', {}, { enabled: false }),
-  ]);
+  ], { unfix: ['gateway.readOnlyTools', 'agentText.instructions.noShellBase64'] });
 });
 after(async () => { await g?.close(); });
 
@@ -184,8 +184,8 @@ test('the activity feed is read-only and answers only to a loopback Host', async
 });
 
 test('the default port comes from the rules: the dev port, else the gateway port', () => {
-  const r = createRegistry();
-  assert.equal(resolvePort(r), 5747);
+  assert.equal(resolvePort(createRegistry()), 5747);
+  const r = unfixedRegistry(['network.v3DevPort']); // fixed; cut-over empties its default
   r.useValues({ global: { 'network.v3DevPort': null } });
   assert.equal(resolvePort(r), r.get('network.port'));
 });

@@ -80,6 +80,7 @@ test('with the never-resend rail turned off, a timed-out call is sent once more'
       { rule: 'health.callTimeoutMs', value: 1000 },
       { rule: 'health.neverRetryTimedOutCalls', value: false },
     ],
+    unfix: ['health.neverRetryTimedOutCalls'],
   });
   t.after(() => g.close());
   const r = await g.call('echo', { target_studio_id: 'pc:alpha', delay_ms: 1800, intent: 'slow' });
@@ -92,7 +93,7 @@ test('with the never-resend rail turned off, a timed-out call is sent once more'
 
 test('the Studio list gets its own time limit; a slow machine becomes a problem line, the others still list', async (t) => {
   const g = await startGateway([mockMachine('fast'), mockMachine('slow', { MOCK_LIST_DELAY_MS: '3000' })], {
-    values: [{ rule: 'health.listTimeoutMs', scope: 'machine', target: 'slow', value: 1000 }],
+    values: [{ rule: 'health.listTimeoutMs', value: 1000 }], unfix: ['health.listTimeoutMs'],
   });
   t.after(() => g.close());
   const started = Date.now();
@@ -103,7 +104,7 @@ test('the Studio list gets its own time limit; a slow machine becomes a problem 
 });
 
 test('a machine reconnects by itself after its Studio MCP server exits, and its tools stay listed meanwhile', async (t) => {
-  const g = await startGateway([mockMachine('pc')], { values: [{ rule: 'health.reconnect.initialMs', scope: 'machine', target: 'pc', value: 1500 }] });
+  const g = await startGateway([mockMachine('pc')], { values: [{ rule: 'health.reconnect.initialMs', value: 1500 }], unfix: ['health.reconnect.initialMs'] });
   t.after(() => g.close());
   const b = g.gw.backends.get('pc');
   const firstPid = b.pid;
@@ -114,7 +115,7 @@ test('a machine reconnects by itself after its Studio MCP server exits, and its 
   assert.ok((await g.client.listTools()).tools.some((x) => x.name === 'get_studio_state'));
   const down = (await g.activity()).find((e) => e.kind === 'decision' && e.rule === 'health.reconnect.initialMs');
   assert.ok(down, 'going down is a Decision naming the reconnect rule');
-  assert.equal(down.detail.delayMs, 1500, 'first reconnect delay from the machine\'s rule value');
+  assert.equal(down.detail.delayMs, 1500, 'first reconnect delay from the rule value');
   await waitFor(() => b.state === 'connected', 15000, 'the machine to reconnect');
   assert.notEqual(b.pid, firstPid);
   const r = await g.call('get_studio_state', { target_studio_id: 'pc:alpha' });
@@ -126,7 +127,7 @@ test('a machine that is down from the start is listed from its cached tools, unl
   fs.mkdirSync(path.join(dataDir, 'cache'), { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'cache', 'away.tools.json'), JSON.stringify([{ name: 'cached_only_tool', description: 'from cache', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }]));
   const away = { id: 'away', label: 'Away', enabled: true, transport: { kind: 'local', command: path.join(dataDir, 'missing-studio-mcp.exe'), args: [] } };
-  const g = await startGateway([mockMachine('pc'), away], { dataDir });
+  const g = await startGateway([mockMachine('pc'), away], { dataDir, unfix: ['tools.listOfflineMachines'] });
   t.after(() => g.close());
   await waitFor(() => g.gw.backends.get('away').state === 'down', 10000, 'the missing machine to fail');
   assert.ok((await g.client.listTools()).tools.some((x) => x.name === 'cached_only_tool'));
@@ -140,7 +141,7 @@ test('a machine that is down from the start is listed from its cached tools, unl
 
 test('lenient tool lists: a Studio build with junk schemas connects only while the lenient rule is on', async (t) => {
   const junk = mockMachine('junky', { MOCK_JUNK_SCHEMA: '1' });
-  const strict = await startGateway([junk], { waitConnected: false, values: [] });
+  const strict = await startGateway([junk], { waitConnected: false, unfix: ['machines.lenientToolSchemas', 'health.reconnect.initialMs'] });
   t.after(() => strict.close());
   await waitFor(() => strict.gw.backends.get('junky').state === 'connected', 15000, 'lenient connect');
   assert.ok(strict.gw.backends.get('junky').tools.every((x) => typeof x.name === 'string'), 'the nameless tool is dropped');

@@ -24,6 +24,7 @@ export default [
   }),
   defineRule({
     id: 'app.launchAtLogin.packagedOnly', title: 'Start at login only for the installed app', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'platform',
     why: 'A development run would register "Electron" in the OS startup list.',
     v2: 'electron/main.cjs:507-511',
@@ -37,31 +38,28 @@ export default [
   }),
   defineRule({
     id: 'app.singleInstance', title: 'One copy of the app at a time', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'platform', applies: 'app-restart',
     why: 'Launching again focuses the running window, or passes it --restart, --stop or --quit.',
     v2: 'electron/main.cjs:17-22,71,93-103',
   }),
   defineRule({
     id: 'app.startup.gatewayWaitMs', title: 'Wait for the gateway to answer at start', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 15000, level: 'advanced', applies: 'app-restart',
     why: 'The window and tray wait this long for the embedded gateway before showing it as starting.',
     v2: 'electron/main.cjs:300-308',
   }),
   defineRule({
     id: 'app.startup.onFailure', title: 'When the app fails to start', group,
+    fixed: true,
     type: t.choice(['quitAndLog', 'showError']), default: 'quitAndLog', level: 'advanced', applies: 'app-restart',
     why: 'v2 writes the error to desktop.log and quits, with no dialog.',
     v2: 'electron/main.cjs:801-804',
   }),
   defineRule({
-    id: 'app.dataDir.moveLegacy', title: 'Move the data of the old app name', group,
-    type: t.switch(), default: true, level: 'advanced', applies: 'app-restart', setupSpecific: true,
-    why: 'The app was renamed from Studio MCP Gateway; its first run moves the old studio-mcp-gateway folder across.',
-    learnedFrom: { date: '2026-10-29' },
-    v2: 'electron/main.cjs:24-50',
-  }),
-  defineRule({
     id: 'app.firstRun.seedConfig', title: 'Start from the shipped config', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced', applies: 'app-restart',
     why: 'With no config yet, the app copies the example config.json into the data folder.',
     v2: 'electron/main.cjs:116-119',
@@ -70,6 +68,7 @@ export default [
   // ------------------------------------------------------- window and quit
   defineRule({
     id: 'app.window.closeAction', title: 'Closing the window', group,
+    fixed: true,
     type: t.choice(['destroy', 'hide']), default: 'destroy', level: 'advanced',
     why: 'A closed window is destroyed, so a dashboard nobody looks at holds no memory and polls nothing.',
     learnedFrom: { date: '2026-11-18' },
@@ -83,31 +82,36 @@ export default [
   }),
   defineRule({
     id: 'app.quit.drainFirst', title: 'Finish calls in progress before quitting', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: 'Quitting from anywhere (tray, OS, installer) first lets running calls and uploads finish.',
     v2: 'electron/main.cjs:639-661,808-812',
   }),
   defineRule({
     id: 'app.quit.forceExitMs', title: 'Force the exit after quitting', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 3000, level: 'advanced',
     why: 'A quit started by the OS was otherwise ignored after draining, and the process stayed up for good.',
     v2: 'electron/main.cjs:655-660',
   }),
   defineRule({
     id: 'app.window.externalLinksInBrowser', title: 'Open web links in the browser', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true, level: 'platform',
     why: 'The app window never opens other sites; http(s) links go to the default browser.',
     v2: 'electron/main.cjs:550-553',
   }),
   defineRule({
     id: 'app.window.lockToDashboard', title: 'The window stays on the dashboard', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true, level: 'platform',
     why: 'Navigation away from the dashboard address is blocked.',
     v2: 'electron/main.cjs:554-556',
   }),
   defineRule({
     id: 'app.window.reloadAfterFailMs', title: 'Reload the dashboard after a failed load', group,
-    type: t.duration('ms', { min: 250 }), default: 1000, level: 'advanced', scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 250 }), default: 1000, level: 'advanced',
     why: 'The gateway may be restarting; a device waits 5 s instead, for a hub that may be asleep.',
     v2: 'electron/main.cjs:557-566',
   }),
@@ -115,18 +119,21 @@ export default [
   // ------------------------------------------------------------------ tray
   defineRule({
     id: 'app.tray.pollMs', title: 'Tray refresh', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 5000, level: 'advanced',
     why: 'How often the tray icon, badge and tooltip are brought up to date.',
     v2: 'electron/main.cjs:626',
   }),
   defineRule({
     id: 'app.tray.clickOpensWindow', title: 'Clicking the tray icon opens the window', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'The tray is the way back to the dashboard after the window is closed.',
     v2: 'electron/main.cjs:622-623',
   }),
   defineRule({
     id: 'app.tray.menu', title: 'Tray menu', group,
+    fixed: true,
     type: t.list('string'), level: 'advanced',
     default: ['signInAlerts', 'approvalsWaiting', 'openWindow', 'restartGateway', 'restartAllBackends', 'launchAtLogin', 'quit'],
     why: "The hub's tray menu, top to bottom; a device shows its connection, Permissions, Reload and Check for Updates instead of the restarts.",
@@ -140,6 +147,7 @@ export default [
   }),
   defineRule({
     id: 'app.badge.priority', title: 'What the badge shows first', group,
+    fixed: true,
     type: t.list('string'), default: ['signIn', 'approvals'], level: 'advanced',
     why: 'A signed-out Studio beats waiting uploads, since nothing works until someone signs in; uploads being screened or running need nobody and show nothing.',
     v2: 'electron/main.cjs:394-411',
@@ -148,16 +156,10 @@ export default [
   // --------------------------------------------------------- notifications
   defineRule({
     id: 'app.notify.approval', title: 'Notify when an upload needs approval', group,
-    type: t.switch(), default: true,
-    why: 'A waiting upload holds up an agent; this is the one thing worth interrupting for (the taskbar button also flashes).',
+    type: t.switch(), default: true, scopes: ['machine'],
+    why: 'A waiting upload holds up an agent; this is the one thing worth interrupting for (the taskbar button also flashes). Paired devices notify too, unless turned off on that machine.',
     appliesTo: ['Approvals'],
-    v2: 'electron/main.cjs:338-356',
-  }),
-  defineRule({
-    id: 'app.notify.approvalOnDevices', title: 'Devices notify about approvals too', group,
-    type: t.switch(), default: true, level: 'advanced', scopes: ['machine'],
-    why: 'A device learns of new requests by polling and announces them when the count rises.',
-    v2: 'electron/main.cjs:612-615',
+    v2: 'electron/main.cjs:338-356; devices: electron/main.cjs:612-615 (was app.notify.approvalOnDevices)',
   }),
   defineRule({
     id: 'app.notify.signIn', title: 'Notify when a machine signs out', group,
@@ -191,18 +193,21 @@ export default [
   }),
   defineRule({
     id: 'updates.source', title: 'How the hub fetches releases', group,
+    fixed: true,
     type: t.choice(['ghCli']), default: 'ghCli', level: 'platform', setupSpecific: true, applies: 'app-restart',
     why: "The repository is private, so the hub uses its own GitHub CLI login and devices never talk to GitHub.",
     v2: 'lib/updates.js:1-9,42-53',
   }),
   defineRule({
     id: 'updates.channel', title: 'Release channel', group,
+    fixed: true,
     type: t.choice(['everyPushToMain']), default: 'everyPushToMain', level: 'advanced',
     why: 'Every change pushed to main is built and released to all devices within minutes; there is no slower channel yet.',
     v2: '.github/workflows/release.yml:9-23',
   }),
   defineRule({
     id: 'updates.checkMinutes', title: 'Hub checks for releases every', group,
+    fixed: true,
     type: t.duration('min', { min: 1 }), default: 10, level: 'advanced',
     why: 'New releases reach the hub, and then devices, within this long.',
     appliesTo: ['Updates'],
@@ -210,6 +215,7 @@ export default [
   }),
   defineRule({
     id: 'updates.keepVersions', title: 'Releases kept on the hub', group,
+    fixed: true,
     type: t.number({ min: 1 }), default: 2, level: 'advanced',
     why: 'The current and previous release stay available to devices; older ones are deleted.',
     appliesTo: ['Updates'],
@@ -217,6 +223,7 @@ export default [
   }),
   defineRule({
     id: 'updates.fetchTimeoutMs', title: 'Release download timeout', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 600000, level: 'advanced',
     why: 'Release downloads through the GitHub CLI may be large, but a hung call is stopped after this.',
     appliesTo: ['Updates'],
@@ -232,20 +239,23 @@ export default [
   // ---------------------------------------------------------- Mac signing
   defineRule({
     id: 'mac.signing.mode', title: 'How the Mac app is signed', group,
-    type: t.choice(['localIdentity', 'adHoc']), default: 'localIdentity', level: 'advanced', scopes: ['machine'], applies: 'app-restart',
+    fixed: true,
+    type: t.choice(['localIdentity', 'adHoc']), default: 'localIdentity', level: 'advanced', applies: 'app-restart',
     why: "Each Mac signs the app with its own local certificate, so the privacy permissions macOS granted survive updates.",
     learnedFrom: { ref: '242c870' },
     v2: 'electron/mac-signing.cjs:85-109; electron/mac/sign-app.sh',
   }),
   defineRule({
     id: 'mac.signing.retryMinutes', title: 'Retry signing a build after', group,
-    type: t.duration('min', { min: 1 }), default: 30, level: 'advanced', scopes: ['machine'],
+    fixed: true,
+    type: t.duration('min', { min: 1 }), default: 30, level: 'advanced',
     why: 'A Mac that cannot sign keeps running unsigned instead of restarting forever.',
     v2: 'electron/mac-signing.cjs:13-15',
   }),
   defineRule({
     id: 'mac.signing.reopenHidden', title: 'Reopen hidden after signing', group,
-    type: t.switch(), default: true, level: 'advanced', scopes: ['machine'],
+    fixed: true,
+    type: t.switch(), default: true, level: 'advanced',
     why: 'The app quits to be re-signed and comes back in the tray, not in the user\'s face.',
     v2: 'electron/mac-signing.cjs:72-79',
   }),

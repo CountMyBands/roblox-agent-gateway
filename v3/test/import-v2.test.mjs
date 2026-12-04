@@ -47,7 +47,6 @@ test('every rule the mapping tables name is declared in the catalog', () => {
 });
 
 test('each v2 setting carries onto one rule, not a duplicate pair', () => {
-  // transfer.tailscale is the one v2 key that drives two behaviours (the relay and the device port).
   const multi = [];
   const collect = (table, prefix) => {
     for (const [k, e] of Object.entries(table)) {
@@ -57,7 +56,7 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
     }
   };
   collect(TABLES.TOP, '');
-  assert.deepEqual(multi, ['transfer.tailscale']);
+  assert.deepEqual(multi, []);
 
   // The specially handled keys (hub, playtestMachine, backends, disabledTools...) too:
   // every report line names its v2 key, and no key lands on two rules, except
@@ -126,11 +125,12 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(g['playtests.agentPlay'], undefined, 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
   assert.equal(g['uploads.autoDecide.approveWithoutImages'], false);
-  assert.equal(g['uploads.autoDecide.approveUnreviewable'], false);
+  assert.equal(line(r, 'uploads.autoDecide.approveUnreviewable'), undefined, 'merged into approveWithoutImages; both off loses nothing');
   assert.equal(g['uploads.autoDecide.approveClear'], undefined, 'same as the default, so not stored');
   assert.equal(g['playtests.warmupSeconds'], 45);
   assert.equal(g['studio.launch.gapMs'], 20000);
-  assert.equal(g['network.doorway.holdMs'], 90000);
+  assert.equal(g['network.doorway.holdMs'], undefined, 'a fixed value is never carried');
+  assert.match(r.unmapped.find((u) => u.key === 'doorway.holdSeconds').reason, /^fixed value: .*network\.doorway\.holdMs.*120000/);
   assert.equal(g['devices.allowLan'], false);
   assert.equal(g['tools.shadowed'], undefined, 'upload_image is off on every machine: still shadowed');
 
@@ -150,7 +150,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(m.spare['transfer.forward.enabled'], false);
   for (const machine of ['win', 'agent', 'igloo', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: only Play and shadowed tools were off per machine`);
 
-  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), ['assets.migratedFrom', 'backends[spare].colour', 'jev', 'mystery']);
+  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), ['assets.migratedFrom', 'backends[spare].colour', 'doorway.holdSeconds', 'jev', 'mystery']);
   assert.equal(r.unmapped.find((u) => u.key === 'mystery').value.apiToken, '(secret, not shown)');
   assert.equal(r.secrets.length, 8);
   assert.ok(r.secrets.every((s) => s.to === 'osKeychain'));
@@ -185,8 +185,11 @@ test('values whose v2 default follows another setting are carried with it', () =
   const r = run(tmpFolder({ ...BASE, port: 5000, health: { probeTimeoutMs: 10000 }, rojo: { pollMs: 3000 } }));
   assert.equal(r.values.global['network.port'], 5000);
   assert.equal(r.values.global['transfer.relay.port'], 5003);
-  assert.equal(r.values.global['health.places.firstListWaitMs'], 11000);
-  assert.equal(r.values.global['rojo.idlePollMs'], 15000);
+  // ...unless the follower is a fixed value: then it stays at its default and the import says so.
+  assert.equal(r.values.global['rojo.idlePollMs'], undefined);
+  assert.ok(r.unmapped.some((u) => /^fixed value/.test(u.reason) && /rojo\.idlePollMs/.test(u.reason)), 'rojo poll follower is reported as a fixed value');
+  assert.equal(r.values.global['health.places.firstListWaitMs'], undefined);
+  assert.match(r.unmapped.find((u) => u.key === 'health.probeTimeoutMs').reason, /^fixed value: .*health\.places\.firstListWaitMs/);
 });
 
 test('a shadowed tool turned back on in v2 stays on', () => {
@@ -202,7 +205,49 @@ test('values a rule cannot hold, and Play off everywhere, are handled', () => {
   assert.ok(r.unmapped.some((u) => u.key === 'disabledTools[ghost:upload_audios]'));
   assert.equal(r.values.global['playtests.agentPlay'], false);
   assert.equal(r.values.global['tools.disabled'], undefined);
-  assert.equal(r.values.global['transfer.insert.maxMB'], 32);
+  assert.equal(r.values.global['transfer.insert.maxMB'], undefined, 'fixed value');
+  assert.match(r.unmapped.find((u) => u.key === 'insertInstance.maxBytes').reason, /^fixed value/);
+});
+
+test('a fixed rule: a v2 value equal to its default is reported, any other goes to unmapped', () => {
+  const r = run(tmpFolder({ ...BASE, openPlace: { pollMs: 3000, identifyPollMs: 999 } }));
+  const same = line(r, 'studio.launch.pollMs');
+  assert.deepEqual([same.changed, same.note], [false, 'fixed value']);
+  assert.equal(line(r, 'studio.launch.identifyPollMs'), undefined);
+  const u = r.unmapped.find((x) => x.key === 'openPlace.identifyPollMs');
+  assert.equal(u.value, 999);
+  assert.match(u.reason, /^fixed value: Look for the new process every \(studio\.launch\.identifyPollMs\) is always 1500/);
+  assert.deepEqual(Object.keys(r.values.global).filter((k) => k.startsWith('studio.')), []);
+});
+
+test('devices.tailscale and transfer.tailscale merge into one tailnet switch', () => {
+  const publish = (devices, transfer) => {
+    const r = run(tmpFolder({ ...BASE, ...(devices === undefined ? {} : { devices: { tailscale: devices } }), ...(transfer === undefined ? {} : { transfer: { tailscale: transfer } }) }));
+    return { value: r.values.global['devices.tailscale.publish'], line: line(r, 'devices.tailscale.publish'), unmapped: r.unmapped.map((u) => u.key) };
+  };
+  assert.equal(publish().line, undefined, 'unset: the default');
+  assert.deepEqual(publish(true, true).unmapped, []);
+  assert.equal(publish(true, true).line.changed, false);
+  // transfer.tailscale: false stopped both in v2
+  const off = publish(undefined, false);
+  assert.deepEqual([off.value, off.unmapped], [false, []]);
+  assert.match(off.line.note, /also stopped publishing the device port/);
+  assert.equal(publish(false, false).value, false);
+  // relay on, device port off: v3 can't hold that, so neither is published and the import says so
+  const split = publish(false, undefined);
+  assert.deepEqual([split.value, split.unmapped], [false, ['transfer.tailscale']]);
+  assert.equal(split.line.from, 'devices.tailscale');
+});
+
+test('approveUnreviewable merges into approveWithoutImages; only the combination v3 cannot hold is unmapped', () => {
+  const ad = (autoDecide) => run(tmpFolder({ ...BASE, assets: { ...BASE.assets, autoDecide } }));
+  for (const autoDecide of [{ approveUnreviewable: true }, { approveWithoutImages: true, approveUnreviewable: false }, { approveWithoutImages: false, approveUnreviewable: false }]) {
+    assert.deepEqual(ad(autoDecide).unmapped, [], JSON.stringify(autoDecide));
+  }
+  const lost = ad({ approveWithoutImages: false, approveUnreviewable: true });
+  assert.equal(lost.values.global['uploads.autoDecide.approveWithoutImages'], false);
+  assert.deepEqual(lost.unmapped.map((u) => u.key), ['assets.autoDecide.approveUnreviewable']);
+  assert.match(lost.unmapped[0].reason, /merged into .*approveWithoutImages/);
 });
 
 test('a device paired before canApprove existed keeps approving', () => {

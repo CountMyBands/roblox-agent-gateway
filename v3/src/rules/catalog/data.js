@@ -27,6 +27,7 @@ export default [
   }),
   defineRule({
     id: 'data.history.maxFileBytes', title: 'Rotate the history file past', group,
+    fixed: true,
     type: t.number({ unit: 'bytes', min: 1024 }), default: 5242880,
     why: 'At startup a history file bigger than this is moved to one .old copy, so it never grows without bound.',
     learnedFrom: { ref: '72de798' },
@@ -35,6 +36,7 @@ export default [
   }),
   defineRule({
     id: 'data.history.maxTextChars', title: 'Longest text kept per argument', group,
+    fixed: true,
     type: t.number({ min: 10 }), default: 400,
     why: 'History keeps enough of each call to see what it did, never a whole script or payload (also arrays 20 items, depth 3, preview 300, error 1500, intent 500 characters).',
     applies: 'immediately', level: 'advanced',
@@ -43,6 +45,7 @@ export default [
   }),
   defineRule({
     id: 'data.history.agentCallsOnly', title: 'History shows agent calls only', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'The gateway\'s own probes, transfer chunks and polling go to the activity log, not History.',
     learnedFrom: { ref: '72de798' },
@@ -54,6 +57,7 @@ export default [
   // ------------------------------------------------------------ logs
   defineRule({
     id: 'data.logs.gatewayRotateBytes', title: 'Rotate the gateway log past', group,
+    fixed: true,
     type: t.number({ unit: 'bytes', min: 1024 }), default: 2097152,
     why: 'At startup a gateway.log bigger than this is moved to one .old copy.',
     applies: 'app-restart', level: 'advanced',
@@ -61,6 +65,7 @@ export default [
   }),
   defineRule({
     id: 'data.logs.activityEntries', title: 'Activity entries kept in memory', group,
+    fixed: true,
     type: t.number({ min: 10 }), default: 500,
     why: 'The live activity feed keeps the newest entries only.',
     applies: 'immediately', level: 'advanced',
@@ -69,6 +74,7 @@ export default [
   }),
   defineRule({
     id: 'data.logs.backendStderr', title: 'Log Studio MCP servers\' error output', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Every line a machine\'s MCP server writes to stderr goes to the log, for diagnosing connection problems.',
     applies: 'machine-reconnect', level: 'advanced',
@@ -87,6 +93,7 @@ export default [
   }),
   defineRule({
     id: 'data.recordings.sweepMs', title: 'Look for old recordings every', group,
+    fixed: true,
     type: t.duration('ms', { min: 60000 }), default: 3600000,
     why: 'How often the recordings folder on the hub is swept for old videos.',
     applies: 'immediately', level: 'advanced',
@@ -105,6 +112,7 @@ export default [
   }),
   defineRule({
     id: 'data.images.pruneEveryMs', title: 'Look for old images at most every', group,
+    fixed: true,
     type: t.duration('ms', { min: 60000 }), default: 3600000,
     why: 'Old images are pruned when a new one is saved, but no more often than this.',
     applies: 'immediately', level: 'advanced',
@@ -114,6 +122,7 @@ export default [
   // ------------------------------------------------------------ launch records
   defineRule({
     id: 'data.launchRecords.keepHours', title: 'Keep launch records for', group,
+    fixed: true,
     type: t.duration('h', { min: 1 }), default: 24,
     why: 'open_place remembers each launch (process, outcome, undo baseline) for de-dupe and cooldowns; finished records older than this are dropped.',
     learnedFrom: { ref: '72de798' },
@@ -122,6 +131,7 @@ export default [
   }),
   defineRule({
     id: 'data.launchRecords.max', title: 'Most launch records kept', group,
+    fixed: true,
     type: t.number({ min: 10 }), default: 300,
     why: 'Caps launches.json; records of launches still in progress are always kept.',
     applies: 'immediately', level: 'advanced',

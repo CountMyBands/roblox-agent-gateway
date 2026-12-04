@@ -12,7 +12,7 @@ Every behaviour is a declared rule, with a default (today's v2 behaviour), a one
 - `registry.js`: layered values (default → preset → user → machine → place), with where each value came from.
 - `store.js`: `rules.json` (versioned, migrated with a backup) and `rules-history.jsonl` (every change, revertible).
 - `decision.js`: every automatic action names its rule; refusals are `RuleRefusal`s.
-- `catalog/`: every rule, one file per group (conventions in `catalog/README.md`).
+- `catalog/`: every rule, one file per group (conventions in `catalog/README.md`). Rules marked `fixed: true` are constants nobody tunes: listed read-only, never settable.
 
 `npm run check:rules` fails if code outside `src/rules/` holds a behaviour number of its own.
 

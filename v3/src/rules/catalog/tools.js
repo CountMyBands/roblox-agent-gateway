@@ -19,12 +19,14 @@ export default [
   }),
   defineRule({
     id: 'tools.hideOnlyWhenOffEverywhere', title: 'Hide a tool only when every machine has it off', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'A tool turned off on one machine stays listed for the machines that still allow it; calls to the others are refused.',
     v2: 'server.js:2610-2613',
   }),
   defineRule({
     id: 'tools.disabled.dropUnknown', title: 'Forget turned-off tools nobody offers', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'Saving the Tools page keeps only names some connected machine or the gateway provides.',
     v2: 'server.js:3166-3173',
@@ -40,24 +42,28 @@ export default [
   // -------------------------------------------------------- the catalog
   defineRule({
     id: 'tools.listOfflineMachines', title: "List tools of machines that are down", group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced', applies: 'machine-reconnect',
     why: "Each machine's last tool list is cached on disk, so agents keep seeing its tools while it reconnects.",
     v2: 'server.js:1494-1497 (cache/<machine>.tools.json)',
   }),
   defineRule({
     id: 'tools.schemaSource', title: 'Whose version of a shared tool agents see', group,
+    fixed: true,
     type: t.choice(['firstEnabledMachine']), default: 'firstEnabledMachine', level: 'advanced',
     why: 'Machines on different Studio versions can describe one tool differently; the first enabled machine in the list wins.',
     v2: 'server.js:2547-2549',
   }),
   defineRule({
     id: 'tools.legacyHidden', title: 'Legacy Studio tools never listed', group,
+    fixed: true,
     type: t.list('string'), default: ['set_active_studio'], level: 'platform',
     why: 'An old Studio pointer tool cannot be routed per call; the machine logs a warning to update Studio.',
     v2: 'server.js:1556-1560,2553',
   }),
   defineRule({
     id: 'tools.requireTargetStudioId', title: 'Every Studio tool takes target_studio_id', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'platform',
     why: "Routing is stateless: the gateway adds a required target_studio_id to every forwarded tool and fills in Studio's own studio_id from it.",
     agentText: "Machine-prefixed Studio id from list_roblox_studios, e.g. '{hubName}:<id>'.",
@@ -65,6 +71,7 @@ export default [
   }),
   defineRule({
     id: 'tools.listStudios.replaceSchema', title: 'Simplify list_roblox_studios', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: "Studio's own parameters are dropped for one compact switch, and the description names the machines.",
     agentText: 'Open Studios on every machine ({machines}) with the target_studio_id each Studio call takes; notes explains the flags.',
@@ -74,6 +81,7 @@ export default [
   }),
   defineRule({
     id: 'tools.skills.loadOnDemand', title: 'Load Roblox skill tools on demand', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: "Studio marks its skill tools always-loaded; stripping that and shortening their text cut each agent's always-loaded tool text from about 4,700 to 500 characters.",
     appliesTo: ['list_roblox_skills', 'get_roblox_skill'],
@@ -82,6 +90,7 @@ export default [
   }),
   defineRule({
     id: 'tools.skills.listDescription', title: 'list_roblox_skills description', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'List the Roblox skills (current guides to Roblox APIs and workflows) in a Studio. Load one with get_roblox_skill before Roblox work it covers.',
     why: 'The short description used once the tool is no longer always-loaded.',
@@ -90,6 +99,7 @@ export default [
   }),
   defineRule({
     id: 'tools.skills.getDescription', title: 'get_roblox_skill description', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: 'Load one Roblox skill by name (from list_roblox_skills) and follow it.',
     why: 'The short description used once the tool is no longer always-loaded.',
@@ -98,6 +108,7 @@ export default [
   }),
   defineRule({
     id: 'tools.console.filters', title: 'Add filters to get_console_output', group,
+    fixed: true,
     type: t.switch(), default: true, level: 'advanced',
     why: 'errors_only, warnings, since and tail are filtered by the gateway, so agents read only the lines they need.',
     appliesTo: ['get_console_output'],
@@ -106,6 +117,7 @@ export default [
   }),
   defineRule({
     id: 'tools.startStopPlay.descriptionSuffix', title: 'Added to start_stop_play', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Queue with wait_for_playtest before starting. Refused at once ('refused', reason 'play_disabled', final) where agentPlay: false.",
     why: 'Tells agents to queue first and that a Play-off refusal is final.',
@@ -114,6 +126,7 @@ export default [
   }),
   defineRule({
     id: 'tools.videoCapture.descriptionSuffix', title: 'Added to video_capture', group,
+    fixed: true,
     type: t.text(), level: 'advanced',
     default: "Through the gateway: the stop's artifact paths are on the hub PC (the gateway copies the files there from the Studio's machine; machine_artifacts has the originals), and stopping play with start_stop_play stops a running recording first and keeps its result for your stop call.",
     why: 'Recordings are copied to the hub, and stopping play stops them first.',
@@ -122,6 +135,7 @@ export default [
   }),
   defineRule({
     id: 'tools.gatewayRestart.example', title: 'Machine-name example in gateway_restart', group,
+    fixed: true,
     type: t.text(), default: "Machine name, e.g. '{hubName}'.", level: 'advanced',
     why: 'v2 used one particular machine name as the example; a placeholder shows the real hub.',
     appliesTo: ['gateway_restart'],
@@ -129,6 +143,7 @@ export default [
   }),
   defineRule({
     id: 'tools.gatewayStatus.hideCommands', title: 'gateway_status hides how machines are reached', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: 'Agents never see machine commands, ssh arguments, environment or process ids.',
     appliesTo: ['gateway_status'],
@@ -147,6 +162,7 @@ export default [
   }),
   defineRule({
     id: 'gateway.readOnlyTools', title: 'Tools that only read', group,
+    fixed: true,
     type: t.list('string'), level: 'advanced',
     default: [
       'list_roblox_studios', 'get_studio_state', 'get_console_output', 'inspect_instance',
@@ -171,6 +187,7 @@ export default [
   }),
   defineRule({
     id: 'tools.intent.optionalFor', title: 'Read-only tools that need no intent', group,
+    fixed: true,
     type: t.list('string'), level: 'advanced',
     default: [
       'list_roblox_studios', 'get_studio_state', 'get_console_output', 'inspect_instance',

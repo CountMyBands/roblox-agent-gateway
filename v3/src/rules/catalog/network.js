@@ -19,6 +19,7 @@ export default [
   }),
   defineRule({
     id: 'network.v3DevPort', title: 'Port while built beside the live gateway', group,
+    fixed: true,
     type: t.number({ min: 1, max: 65535, nullable: true }), default: 5747,
     why: 'v3 listens here during development so it never takes the live gateway\'s port; cut-over empties it so the gateway port is used.',
     learnedFrom: { ref: 'docs/REBUILD-PLAN.md §6.1' },
@@ -28,6 +29,7 @@ export default [
   }),
   defineRule({
     id: 'network.gatewayInternalPort', title: 'Gateway port behind the doorway', group,
+    fixed: true,
     type: t.number({ min: 1, max: 65535, nullable: true }), default: null,
     why: 'With the doorway in front, the gateway itself listens here; empty means the gateway port + 1.',
     applies: 'app-restart', level: 'advanced',
@@ -35,6 +37,7 @@ export default [
   }),
   defineRule({
     id: 'network.relayInternalPort', title: 'Relay port behind the doorway', group,
+    fixed: true,
     type: t.number({ min: 1, max: 65535, nullable: true }), default: null,
     why: 'With the doorway in front, the relay itself listens here; empty means the relay port + 1 (gateway port + 4).',
     applies: 'app-restart', level: 'advanced',
@@ -42,6 +45,7 @@ export default [
   }),
   defineRule({
     id: 'network.loopbackOnly', title: 'Gateway, relay and doorway listen on this PC only', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'The agent endpoint, dashboard and relay bind to 127.0.0.1, so nothing else on the network reaches them except through Tailscale serve; remote Studios reach the relay through an SSH forward or Tailscale, never the open LAN.',
     applies: 'app-restart', level: 'advanced',
@@ -50,6 +54,7 @@ export default [
   }),
   defineRule({
     id: 'network.jsonBodyLimitBytes', title: 'Largest dashboard or MCP request', group,
+    fixed: true,
     type: t.number({ unit: 'bytes', min: 1024 }), default: 1048576,
     why: 'Bounds the size of a JSON request to the gateway port (large payloads go through the relay).',
     applies: 'app-restart', level: 'advanced',
@@ -68,6 +73,7 @@ export default [
   // ------------------------------------------------------------ who may call the admin API
   defineRule({
     id: 'network.guard.loopbackHost', title: 'Answer only to 127.0.0.1 or localhost', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A web page that rebinds its own name to this PC is refused, because its Host header names another site.',
     learnedFrom: { ref: 'e95f30d' },
@@ -78,6 +84,7 @@ export default [
   }),
   defineRule({
     id: 'network.guard.sameOrigin', title: 'Changes only from the dashboard\'s own page', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A change request whose Origin is another site is refused, so no web page can post forms to the gateway.',
     learnedFrom: { ref: 'e95f30d' },
@@ -99,6 +106,7 @@ export default [
   // ------------------------------------------------------------ doorway (holds requests across restarts)
   defineRule({
     id: 'network.doorway.enabled', title: 'Hold requests across restarts', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'A small front door owns the public ports, so a gateway restart looks like a short pause to agents instead of an error.',
     learnedFrom: { ref: '72de798' },
@@ -107,6 +115,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.holdMs', title: 'Hold a request for up to', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 120000,
     why: 'How long a request may wait for the gateway to come back during a restart.',
     learnedFrom: { ref: '72de798' },
@@ -116,6 +125,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.warmMs', title: 'After a restart, wait for machines up to', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 30000,
     why: 'Agent calls wait until machines have reconnected, so the first call after a restart doesn\'t find them missing.',
     applies: 'app-restart', level: 'advanced',
@@ -123,6 +133,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.orphanExitMs', title: 'Doorway quits with no gateway after', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 1800000,
     why: 'A doorway left behind with no gateway and nobody waiting exits on its own.',
     applies: 'app-restart', level: 'advanced',
@@ -130,6 +141,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.maxBodyBytes', title: 'Largest request the doorway holds', group,
+    fixed: true,
     type: t.number({ unit: 'bytes', min: 1024 }), default: 314572800,
     why: 'Must stay above the relay\'s largest copy (256 MB) so copies pass through.',
     applies: 'app-restart', level: 'advanced',
@@ -137,6 +149,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.retryMs', title: 'Doorway retries the gateway every', group,
+    fixed: true,
     type: t.duration('ms', { min: 10 }), default: 250,
     why: 'How often a held request checks whether the gateway is back.',
     applies: 'app-restart', level: 'advanced',
@@ -144,6 +157,7 @@ export default [
   }),
   defineRule({
     id: 'network.doorway.neverReplayChanges', title: 'Never resend a change after a restart', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'Only reads are replayed; a lost upload or tool call is answered "may or may not have run" so it never runs twice.',
     learnedFrom: { ref: '72de798' },

@@ -11,6 +11,7 @@ Every behaviour of the gateway is declared here, one `defineRule` per rule (see 
 - **`scopes`**: add `'machine'` for anything that can sensibly differ per machine (launch gap, Play warm-up, test copies at once, agent Play, autoPick, Studio paths, idle close…). Add `'place'` only where a game could reasonably differ.
 - **`safetyRail: true`** for rules that protect the Roblox account, the user's machines or work, or the approval gate.
 - **`level`**: `essential` (shown in Key rules; about 30 overall), `advanced` (tuning), or `platform` (facts about Studio, Roblox or the OS, such as paths and log patterns).
+- **`fixed: true`** for an internal constant, platform fact or protocol detail nobody would change (poll intervals, backoffs, caches, log patterns, Roblox limits, wording that describes how the gateway works). It keeps its default everywhere, takes no machine or place scope, and the registry and store refuse any value for it. Settings lists it read-only under "Fixed values", so nothing is hidden. Prefer fewer settings over hidden ones: a rule stays editable only if a stranger might plausibly change it (the catalog test caps how many are editable).
 - **`enforcement: 'advised'`** when v2 only tells agents and doesn't enforce (e.g. "edit only on the hub").
 - **`agentText`** is the sentence an agent receives when the rule acts, with `{placeholders}`.
 - **`v2`** is where it lived: `server.js:2406`, `lib/place-launcher.js:36`, or a config key.

@@ -10,34 +10,39 @@ export default [
   // ------------------------------------------------------------ connecting to a machine
   defineRule({
     id: 'health.reconnect.initialMs', title: 'First reconnect after a machine drops', group,
-    type: t.duration('ms', { min: 100 }), default: 1000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 100 }), default: 1000,
     why: 'A machine whose Studio MCP server is down is retried forever, starting this soon and doubling each time.',
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'server.js:1501, 1567, 1588-1590, 1616 (backoff 1 s, doubling)',
   }),
   defineRule({
     id: 'health.reconnect.maxMs', title: 'Longest wait between reconnects', group,
-    type: t.duration('ms', { min: 1000 }), default: 60000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 60000,
     why: 'Caps the reconnect backoff so a machine that comes back is found within a minute.',
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'server.js:1589 (60 s cap)',
   }),
   defineRule({
     id: 'health.connectTimeoutMs', title: 'Connect timeout', group,
-    type: t.duration('ms', { min: 1000 }), default: 30000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 30000,
     why: 'How long the handshake with a machine\'s Studio MCP server may take before it counts as down.',
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'server.js:1549',
   }),
   defineRule({
     id: 'health.toolsListTimeoutMs', title: 'Tool list timeout', group,
-    type: t.duration('ms', { min: 1000 }), default: 30000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 30000,
     why: 'How long fetching a machine\'s tool list may take while connecting.',
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'server.js:1554',
   }),
   defineRule({
     id: 'health.pingTimeoutMs', title: 'Ping after a timed-out call', group,
+    fixed: true,
     type: t.duration('ms', { min: 500 }), default: 5000,
     why: 'After a call times out the machine\'s MCP server is pinged, and only restarted if it doesn\'t answer, so one slow Studio never restarts the machine.',
     learnedFrom: { ref: '72de798' },
@@ -46,6 +51,7 @@ export default [
   }),
   defineRule({
     id: 'health.retryAfterTransportFailure', title: 'Resend a call once after the link breaks', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'When the MCP server process or its pipe dies mid-call, nothing reached Studio, so the link is restarted and the call sent once more.',
     applies: 'immediately', level: 'advanced',
@@ -70,6 +76,7 @@ export default [
   }),
   defineRule({
     id: 'health.longRunningTools', title: 'Tools that get the long timeout', group,
+    fixed: true,
     type: t.list('string'), default: ['generate_mesh', 'generate_material', 'generate_procedural_model', 'wait_job_finished'],
     why: 'These Studio tools wait on Roblox-side jobs that take minutes.',
     applies: 'immediately', level: 'advanced',
@@ -77,7 +84,8 @@ export default [
   }),
   defineRule({
     id: 'health.listTimeoutMs', title: 'Studio list timeout', group,
-    type: t.duration('ms', { min: 1000 }), default: 30000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 30000,
     why: 'list_roblox_studios is answered by the machine\'s MCP server itself, so it gets its own limit.',
     applies: 'immediately', level: 'advanced',
     appliesTo: ['list_roblox_studios'],
@@ -94,6 +102,7 @@ export default [
   }),
   defineRule({
     id: 'health.probeTools', title: 'Tools that get the quick check timeout', group,
+    fixed: true,
     type: t.list('string'), default: ['get_studio_state'], level: 'platform',
     why: 'A live Studio answers these in milliseconds, so a short wait is enough to call it not responding.',
     applies: 'immediately', appliesTo: ['get_studio_state'],
@@ -101,6 +110,7 @@ export default [
   }),
   defineRule({
     id: 'health.neverRetryTimedOutCalls', title: 'Never resend a timed-out call', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A call that timed out may still have run in Studio, so sending it again could make the same edit twice.',
     learnedFrom: { ref: '72de798' },
@@ -110,6 +120,7 @@ export default [
   }),
   defineRule({
     id: 'health.ignoreTimeoutWhileBusy', title: 'A busy Studio is not a stuck one', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'A timeout while another call to the same Studio is still running adds no strike; that other call will tell.',
     learnedFrom: { ref: '72de798' },
@@ -120,7 +131,8 @@ export default [
   // ------------------------------------------------------------ host commands (process list, launch, file delivery)
   defineRule({
     id: 'health.hostCommandTimeoutMs', title: 'Machine command timeout', group,
-    type: t.duration('ms', { min: 1000 }), default: 60000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 60000,
     why: 'Limit for each PowerShell, shell or ssh command the gateway runs on a machine (process lists, launches, log scans).',
     learnedFrom: { ref: '72de798' },
     applies: 'immediately', level: 'advanced',
@@ -128,7 +140,8 @@ export default [
   }),
   defineRule({
     id: 'health.hostReadTimeoutMs', title: 'File read timeout', group,
-    type: t.duration('ms', { min: 1000 }), default: 300000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 1000 }), default: 300000,
     why: 'Limit for copying a file (such as a recording) back from a machine.',
     applies: 'immediately', level: 'advanced',
     v2: 'lib/place-hosts.js:39, 198 (READ_TIMEOUT)',
@@ -137,6 +150,7 @@ export default [
   // ------------------------------------------------------------ quarantine (per-Studio circuit breaker)
   defineRule({
     id: 'health.quarantineAfter', title: 'Strikes before a Studio is quarantined', group,
+    fixed: true,
     type: t.number({ min: 1 }), default: 2,
     why: 'After this many timeouts in a row, calls to that Studio fail at once instead of each waiting out the timeout.',
     learnedFrom: { ref: '72de798' },
@@ -147,6 +161,7 @@ export default [
   }),
   defineRule({
     id: 'health.quarantineRecheckMs', title: 'First re-check of a quarantined Studio', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 15000,
     why: 'A quarantined Studio is checked again in the background, starting this soon and doubling, and rejoins as soon as it answers.',
     learnedFrom: { ref: '72de798' },
@@ -155,6 +170,7 @@ export default [
   }),
   defineRule({
     id: 'health.quarantineRecheckMaxMs', title: 'Longest wait between re-checks', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 120000,
     why: 'Caps the re-check backoff so a recovered Studio rejoins within two minutes.',
     applies: 'immediately', level: 'advanced',
@@ -170,7 +186,8 @@ export default [
   }),
   defineRule({
     id: 'health.allStuckRestartCooldownMs', title: 'At most one all-stuck restart per', group,
-    type: t.duration('ms', { min: 0 }), default: 600000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 600000,
     why: 'Stops a machine whose Studios stay stuck from being restarted over and over.',
     learnedFrom: { ref: '72de798' },
     applies: 'immediately', level: 'advanced',
@@ -180,6 +197,7 @@ export default [
   // ------------------------------------------------------------ cached facts about Studios
   defineRule({
     id: 'health.places.refreshMs', title: 'Re-read a Studio\'s place after', group,
+    fixed: true,
     type: t.duration('ms', { min: 1000 }), default: 60000,
     why: 'Which place each Studio has open is refreshed in the background when the Studio list is read and the answer is older than this.',
     learnedFrom: { ref: '72de798' },
@@ -189,6 +207,7 @@ export default [
   }),
   defineRule({
     id: 'health.places.maxAgeForUploadsMs', title: 'Re-read the place before an upload after', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 600000, safetyRail: true,
     why: 'An upload\'s owner comes from the Studio\'s place, so an older answer is read again before anything is uploaded.',
     learnedFrom: { ref: '72de798' },
@@ -198,6 +217,7 @@ export default [
   }),
   defineRule({
     id: 'health.places.firstListWaitMs', title: 'First list waits for place reads', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 9000,
     why: 'The first Studio list waits briefly for place reads so it already names each place (the quick check timeout plus 1 s).',
     applies: 'immediately', level: 'advanced',
@@ -206,6 +226,7 @@ export default [
   }),
   defineRule({
     id: 'health.places.skipBusyStudios', title: 'Don\'t probe busy or quarantined Studios', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Background reads never pile onto a Studio that is already working or not answering.',
     learnedFrom: { ref: '72de798' },
@@ -214,7 +235,8 @@ export default [
   }),
   defineRule({
     id: 'health.processListCacheMs', title: 'Reuse a machine\'s process list for', group,
-    type: t.duration('ms', { min: 0 }), default: 60000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 60000,
     why: 'The Studio process list (used to name Studios that can\'t be asked) is read from the OS at most this often.',
     learnedFrom: { ref: '72de798' },
     applies: 'immediately', level: 'advanced',
@@ -222,6 +244,7 @@ export default [
   }),
   defineRule({
     id: 'health.creatorNameCacheMs', title: 'Remember a place owner\'s name for', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 21600000,
     why: 'Owner names are looked up on Roblox in the background and reused, so the Studio list never waits on Roblox.',
     learnedFrom: { ref: '8b1bb59' },
@@ -230,6 +253,7 @@ export default [
   }),
   defineRule({
     id: 'health.creatorNameMissCacheMs', title: 'Retry a failed owner lookup after', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 600000,
     why: 'A lookup that found no name is tried again sooner than a found one.',
     applies: 'immediately', level: 'advanced',

@@ -20,6 +20,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.onePerMachineAtOnce', title: 'One launch decision at a time per machine', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'Launch decisions on a machine are taken in turn, so two callers can never both decide to launch.',
     learnedFrom: { ref: '72de798' },
@@ -39,6 +40,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.pidReuseSlackMs', title: 'Process age slack for launch records', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 60000,
     why: 'A process much younger than the recorded launch is someone else\'s, because the OS reuses process ids.',
     applies: 'immediately', level: 'advanced',
@@ -56,6 +58,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.closedSkipsCooldown', title: 'A closed window may reopen at once', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'A window ended with close_studio did not fail, so the place can be opened again straight away.',
     learnedFrom: { ref: '8185413' },
@@ -67,6 +70,7 @@ export default [
   // ------------------------------------------------------------ waiting for the window
   defineRule({
     id: 'studio.launch.waitMs', title: 'How long one open_place call waits', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 100000,
     why: 'One call blocks this long for the window to connect, staying under agents\' own call timeouts.',
     learnedFrom: { ref: '72de798' },
@@ -76,6 +80,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.maxWaitMs', title: 'Longest wait an agent may ask for', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 110000,
     why: 'Caps wait_seconds so a call never outlives the agent\'s MCP timeout.',
     applies: 'immediately', level: 'advanced',
@@ -84,6 +89,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.pollMs', title: 'Check a starting window every', group,
+    fixed: true,
     type: t.duration('ms', { min: 100 }), default: 3000,
     why: 'How often a launching Studio is looked for in the machine\'s Studio list.',
     applies: 'immediately', level: 'advanced',
@@ -91,13 +97,15 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.identifyTimeoutMs', title: 'Wait for the new Studio process', group,
-    type: t.duration('ms', { min: 0 }), default: 45000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 45000,
     why: 'How long a launch may take to show up as a new Studio process before it counts as failed.',
     applies: 'immediately', level: 'advanced',
     v2: 'lib/place-launcher.js:33, 415-428 (openPlace.identifyTimeoutMs)',
   }),
   defineRule({
     id: 'studio.launch.identifyPollMs', title: 'Look for the new process every', group,
+    fixed: true,
     type: t.duration('ms', { min: 100 }), default: 1500,
     why: 'How often the process list is read while a launch is being identified.',
     applies: 'immediately', level: 'advanced',
@@ -105,6 +113,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.youngestProcessGuess', title: 'Guess the youngest new process', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'When no new process names the place, the youngest new Studio process is taken as the launch.',
     applies: 'immediately', level: 'platform',
@@ -112,7 +121,8 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.connectTimeoutMs', title: 'Give up on a window that never connects', group,
-    type: t.duration('ms', { min: 0 }), default: 180000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 180000,
     why: 'A window not in the Studio list this long has MCP off or sits on a dialog, and only the user can fix it.',
     learnedFrom: { ref: '72de798' },
     applies: 'immediately', level: 'advanced',
@@ -124,6 +134,7 @@ export default [
   // ------------------------------------------------------------ what may be launched
   defineRule({
     id: 'studio.launch.placeFileRules', title: 'Only plain .rbxl/.rbxlx paths', group,
+    fixed: true,
     type: t.list('string'), default: ['.rbxl', '.rbxlx'], safetyRail: true,
     why: 'A place file must be an absolute Windows or POSIX path with one of these endings and no quotes or control characters, so it can never smuggle a command.',
     learnedFrom: { ref: '72de798' },
@@ -134,6 +145,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.refuseUnknownUniverse', title: 'Refuse when the universe can\'t be looked up', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Studio needs the universe id to open a published place; if Roblox can\'t be asked, the agent must pass it.',
     learnedFrom: { ref: '72de798' },
@@ -144,6 +156,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.universeLookupUrl', title: 'Universe lookup address', group,
+    fixed: true,
     type: t.text(), default: 'https://apis.roblox.com/universes/v1/places/{placeId}/universe',
     why: 'Where the gateway asks Roblox which universe a place belongs to.',
     applies: 'immediately', level: 'platform',
@@ -153,7 +166,8 @@ export default [
   // ------------------------------------------------------------ how Studio is started
   defineRule({
     id: 'studio.launch.inBackground', title: 'Open Studio in the background', group,
-    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true,
+    fixed: true,
+    type: t.switch(), default: true, safetyRail: true,
     why: 'New windows never take the front from the person working on that machine (Mac: open -g).',
     learnedFrom: { ref: '9b94652' },
     applies: 'next-launch', level: 'essential',
@@ -162,7 +176,8 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.windowsViaWmi', title: 'Start Studio outside the gateway (Windows)', group,
-    type: t.switch(), default: true, scopes: ['machine'],
+    fixed: true,
+    type: t.switch(), default: true,
     why: 'Studio started through WMI is not the gateway\'s child, so it survives gateway restarts and shows on its own in Task Manager.',
     learnedFrom: { ref: '9c90cb1' },
     applies: 'next-launch', level: 'platform',
@@ -170,7 +185,8 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.remoteWindowsViaTask', title: 'Launch on remote Windows through a scheduled task', group,
-    type: t.switch(), default: true, scopes: ['machine'],
+    fixed: true,
+    type: t.switch(), default: true,
     why: 'SSH sessions on Windows have no desktop, so Studio is started as the logged-on user through a one-off scheduled task, and only if someone is logged on.',
     learnedFrom: { ref: '72de798' },
     applies: 'next-launch', level: 'platform',
@@ -178,6 +194,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.protocolTemplate', title: 'Published-place launch string', group,
+    fixed: true,
     type: t.text(), default: 'roblox-studio:1+launchmode:edit+task:EditPlace+placeId:{placeId}+universeId:{universeId}',
     why: 'Studio opens published places from this roblox-studio: link.',
     applies: 'next-launch', level: 'platform',
@@ -185,6 +202,7 @@ export default [
   }),
   defineRule({
     id: 'studio.launch.macFileViaBinary', title: 'Open Mac place files with the Studio binary', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Opening a file through the protocol stub exits after 120 s on Mac Studio, so files are opened with -task EditFile instead.',
     applies: 'next-launch', level: 'platform',
@@ -192,20 +210,23 @@ export default [
   }),
   defineRule({
     id: 'studio.paths.macStudio', title: 'Studio app on a Mac', group,
-    type: t.text(), default: '/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio', scopes: ['machine'],
+    fixed: true,
+    type: t.text(), default: '/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio',
     why: 'Where Studio is on a Mac when it is not next to the configured StudioMCP.',
     applies: 'next-launch', level: 'platform',
     v2: 'lib/place-hosts.js:100-104',
   }),
   defineRule({
     id: 'studio.paths.windowsStudioRegistryKey', title: 'Where Windows records Studio', group,
-    type: t.text(), default: 'HKCU\\Software\\Classes\\roblox-studio\\shell\\open\\command', scopes: ['machine'],
+    fixed: true,
+    type: t.text(), default: 'HKCU\\Software\\Classes\\roblox-studio\\shell\\open\\command',
     why: 'The installed Studio is found through the roblox-studio: link handler in the registry.',
     applies: 'next-launch', level: 'platform',
     v2: 'lib/place-hosts.js:154-155; lib/studio-mcp-path.js:17-24',
   }),
   defineRule({
     id: 'studio.process.names', title: 'Studio process names', group,
+    fixed: true,
     type: t.list('string'), default: ['RobloxStudioBeta', '/RobloxStudio.app/Contents/MacOS/RobloxStudio'],
     why: 'How Studio processes are recognised on Windows and on a Mac, to list, match and close them.',
     applies: 'immediately', level: 'platform',
@@ -213,6 +234,7 @@ export default [
   }),
   defineRule({
     id: 'studio.process.windowTitle', title: 'Studio window title format', group,
+    fixed: true,
     type: t.text(), default: '{name} - Roblox Studio',
     why: 'Windows Studio titles name the place or file, which ties a process to a listed Studio without asking it.',
     applies: 'immediately', level: 'platform',
@@ -222,6 +244,7 @@ export default [
   // ------------------------------------------------------------ undo baseline
   defineRule({
     id: 'studio.undoBaseline.waitMs', title: 'Wait for the undo baseline', group,
+    fixed: true,
     type: t.duration('ms', { min: 0 }), default: 15000,
     why: 'open_place answers only after the window\'s starting undo history is recorded, so an agent\'s first edit is never mistaken for load-time history.',
     learnedFrom: { ref: '8185413' },
@@ -231,6 +254,7 @@ export default [
   }),
   defineRule({
     id: 'studio.undoBaseline.extraReads', title: 'Extra reads until the undo history settles', group,
+    fixed: true,
     type: t.number({ min: 0 }), default: 3,
     why: 'Studio\'s first script run leaves a load-time undo step, so the baseline is read again until two reads agree.',
     learnedFrom: { ref: '8185413' },
@@ -239,6 +263,7 @@ export default [
   }),
   defineRule({
     id: 'studio.undoBaseline.ignoreHousekeeping', title: 'Gateway housekeeping is not an edit', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'The relay check and copy-out leave undo steps of their own, so the baseline moves past them and they never count as the user\'s edits.',
     learnedFrom: { ref: '8185413' },
@@ -250,6 +275,7 @@ export default [
   // ------------------------------------------------------------ close_studio
   defineRule({
     id: 'studio.close.gatewayOpenedOnly', title: 'Close only windows the gateway opened', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'The user\'s own Studio is left alone unless the agent passes user_studio: true because the user asked.',
     learnedFrom: { ref: '8185413' },
@@ -260,6 +286,7 @@ export default [
   }),
   defineRule({
     id: 'studio.close.notDuringPlaytest', title: 'Never close during a playtest', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'A window with a held playtest turn or not in Edit mode is running a test, so it is not closed.',
     learnedFrom: { ref: '8185413' },
@@ -279,6 +306,7 @@ export default [
   }),
   defineRule({
     id: 'studio.close.teamCreateIsSaved', title: 'Team Create edits count as saved', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Team Create sends edits to Roblox as they are made, so closing such a window loses none of them.',
     applies: 'immediately', level: 'advanced',
@@ -287,6 +315,7 @@ export default [
   }),
   defineRule({
     id: 'studio.close.exactProcessOnly', title: 'Close only the matching process', group,
+    fixed: true,
     type: t.switch(), default: true, safetyRail: true,
     why: 'The recorded process is closed only if it still has the same place and age; otherwise one unique match, and several matches are refused.',
     applies: 'immediately', level: 'advanced',
@@ -295,7 +324,8 @@ export default [
   }),
   defineRule({
     id: 'studio.close.macKillGraceMs', title: 'Wait before force-killing on a Mac', group,
-    type: t.duration('ms', { min: 0 }), default: 3000, scopes: ['machine'],
+    fixed: true,
+    type: t.duration('ms', { min: 0 }), default: 3000,
     why: 'Studio on a Mac ignores SIGTERM, so it gets SIGKILL after this; on Windows the close is always Stop-Process -Force.',
     applies: 'immediately', level: 'platform',
     appliesTo: ['close_studio'],
@@ -303,6 +333,7 @@ export default [
   }),
   defineRule({
     id: 'studio.close.testCopyAlias', title: 'Keep the close_test_copy alias', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Older agents still call close_test_copy, which closes test copies only.',
     learnedFrom: { ref: '8185413' },

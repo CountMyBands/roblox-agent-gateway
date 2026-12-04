@@ -42,6 +42,7 @@ export default [
   }),
   defineRule({
     id: 'machines.namePattern', title: 'Allowed machine names', group,
+    fixed: true,
     type: t.text(), default: '^[A-Za-z0-9-]+$',
     why: 'A machine name is the part of target_studio_id before the colon, so it can only use letters, digits and hyphens; paired devices are named after their machine, so the same pattern applies to them.',
     applies: 'immediately', level: 'platform',
@@ -76,6 +77,7 @@ export default [
   }),
   defineRule({
     id: 'machines.lenientToolSchemas', title: 'Accept malformed Studio tool schemas', group,
+    fixed: true,
     type: t.switch(), default: true,
     why: 'Some Studio MCP builds put junk keys such as __hidden_json_table into tool schemas, which strict MCP validation would reject.',
     learnedFrom: { date: '2026-08' },
@@ -85,6 +87,7 @@ export default [
   }),
   defineRule({
     id: 'machines.lenientToolSchemas.stripKeys', title: 'Junk keys removed from Studio tool schemas', group,
+    fixed: true,
     type: t.list('string'), default: ['__hidden_json_table'],
     why: 'Keys that Studio\'s Lua JSON encoder leaks into tool schemas; they are removed at any depth so agents\' MCP clients accept the tools.',
     learnedFrom: { date: '2026-08' },
@@ -94,7 +97,8 @@ export default [
   }),
   defineRule({
     id: 'machines.followStudioUpdates', title: 'Follow Studio updates', group,
-    type: t.switch(), default: true, scopes: ['machine'],
+    fixed: true,
+    type: t.switch(), default: true,
     why: 'Studio updates move StudioMCP.exe to a new version folder, and a pinned old path keeps running an outdated MCP server.',
     learnedFrom: { ref: '4d204a8' },
     applies: 'machine-reconnect', level: 'platform',

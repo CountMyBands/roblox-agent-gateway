@@ -6,6 +6,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision } from '../src/rules/decision.js';
 import { pickPlaytestMachines } from '../src/core/playtestPick.js';
 import { purposeFrom } from '../src/core/testCopy.js';
+import { unfixedRegistry } from './helpers.mjs';
 
 const up = (id, extra = {}) => ({ id, label: `${id} label`, enabled: true, state: 'connected', ...extra });
 const MACHINES = [up('win'), up('agent'), up('igloo'), up('mac2')];
@@ -118,6 +119,7 @@ test("a test copy's purpose: explicit purpose or label, else the intent, one lin
   const max = r.get('testCopies.purposeMaxChars');
   const long = purposeFrom({ intent: 'word '.repeat(60) }, r);
   assert.ok(long.length <= max && long.endsWith('…'), long);
-  const short = rules({ global: { 'testCopies.purposeMaxChars': 10 } });
+  const short = unfixedRegistry(['testCopies.purposeMaxChars']);
+  short.useValues({ global: { 'testCopies.purposeMaxChars': 10 } });
   assert.equal(purposeFrom({ intent: 'Check the door opens' }, short), 'Check the…');
 });
