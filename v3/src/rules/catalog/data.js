@@ -74,14 +74,6 @@ export default [
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'server.js:1539-1546',
   }),
-  defineRule({
-    id: 'data.logs.deviceLines', title: 'Log lines kept per device', group,
-    type: t.number({ min: 10 }), default: 300,
-    why: 'Each paired device keeps its newest log lines in memory, and its log file is cut back to them past 512 KB.',
-    learnedFrom: { ref: '3c6e053' },
-    applies: 'immediately', level: 'advanced',
-    v2: 'lib/devices.js:32, 150, 155 (devices.maxLogLines; logs/devices/<name>.log rewritten past 512 KB)',
-  }),
 
   // ------------------------------------------------------------ recordings and images
   defineRule({
@@ -91,18 +83,19 @@ export default [
     learnedFrom: { ref: '4d204a8' },
     applies: 'immediately', level: 'essential',
     appliesTo: ['video_capture'],
-    v2: 'server.js:833 (recording.keepDays); lib/video-capture.js:22-24',
+    v2: 'server.js:827-836 (recording.keepDays); lib/video-capture.js:22-24, 129-130',
   }),
   defineRule({
     id: 'data.recordings.sweepMs', title: 'Look for old recordings every', group,
     type: t.duration('ms', { min: 60000 }), default: 3600000,
-    why: 'How often the recordings folder is swept.',
+    why: 'How often the recordings folder on the hub is swept for old videos.',
     applies: 'immediately', level: 'advanced',
+    appliesTo: ['video_capture'],
     v2: 'lib/video-capture.js:29',
   }),
   defineRule({
     id: 'data.images.keepDays', title: 'Keep saved images for', group,
-    type: t.duration('days', { min: 0 }), default: 7,
+    type: t.duration('days', { min: 1 }), default: 7,
     why: 'Screenshots and other images tools return are saved on the hub and deleted after this many days.',
     learnedFrom: { ref: '81d3625' },
     applies: 'immediately', level: 'essential',
@@ -116,15 +109,6 @@ export default [
     why: 'Old images are pruned when a new one is saved, but no more often than this.',
     applies: 'immediately', level: 'advanced',
     v2: 'lib/saved-images.js:24',
-  }),
-  defineRule({
-    id: 'data.images.remembered', title: 'Recent images save_image can find by tool', group,
-    type: t.number({ min: 1 }), default: 200,
-    why: 'save_image\'s from_tool picks among this many of the newest saved images.',
-    learnedFrom: { ref: '81d3625' },
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['save_image'],
-    v2: 'lib/saved-images.js:15',
   }),
 
   // ------------------------------------------------------------ launch records

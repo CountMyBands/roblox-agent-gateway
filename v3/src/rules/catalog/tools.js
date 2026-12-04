@@ -30,14 +30,6 @@ export default [
     v2: 'server.js:3166-3173',
   }),
   defineRule({
-    id: 'tools.disabled.refuseQueuedPlay', title: 'Turning Play off refuses queued agents', group,
-    type: t.switch(), default: true, level: 'advanced',
-    why: 'Agents waiting for a playtest turn on a machine where Play was just turned off are told at once.',
-    appliesTo: ['wait_for_playtest'],
-    learnedFrom: { ref: '28bec85' },
-    v2: 'server.js:3174',
-  }),
-  defineRule({
     id: 'tools.shadowed', title: "Studio tools replaced by the gateway's", group,
     type: t.list('string'), default: ['upload_image'], safetyRail: true,
     why: "Roblox's own upload_image uploads from a URL as the Studio's user with no approval, so it is turned off once in favour of upload_images; the user can turn it back on.",

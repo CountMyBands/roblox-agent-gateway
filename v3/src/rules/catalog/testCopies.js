@@ -158,14 +158,6 @@ export default [
     appliesTo: [...tools, 'close_studio'], v2: 'lib/test-copies.js:221 vs lib/place-hosts.js:55',
   }),
   defineRule({
-    id: 'testCopies.agentNote', title: 'What agents are told about a copy', group,
-    type: t.text(), level: 'advanced',
-    default: 'A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done.',
-    why: 'Agents may playtest in their own copy without asking, and must close it afterwards.',
-    learnedFrom: { ref: '8185413' },
-    appliesTo: ['list_roblox_studios'], v2: 'server.js:2023',
-  }),
-  defineRule({
     id: 'testCopies.nextStepText', title: 'Next step given with a new copy', group,
     type: t.text(), level: 'advanced',
     default: 'This Studio is yours: playtest in {target} (wait_for_playtest with that target_studio_id, then start_stop_play), and call close_studio with it as soon as you are done. It is a local file (PlaceId 0), so DataStores, teleports and uploads do not work there.',

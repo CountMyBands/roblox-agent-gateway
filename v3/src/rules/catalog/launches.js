@@ -219,38 +219,6 @@ export default [
     v2: 'lib/place-launcher.js:154-155; lib/studio-identity.js:25-29, 39, 81; server.js:1957 (title match); "(placeId: N)" parsing server.js:868, 1912, 1995',
   }),
 
-  // ------------------------------------------------------------ focus guard (Mac)
-  defineRule({
-    id: 'studio.focusGuard.enabled', title: 'Give the front window back (Mac)', group,
-    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true,
-    why: 'When a test copy\'s Studio takes the front by itself, the app the person was using gets it back.',
-    learnedFrom: { ref: '9b94652' },
-    applies: 'app-restart', level: 'advanced',
-    v2: 'electron/mac-access.cjs:203-249 (rag-mac-control keep-back for the app\'s lifetime); lib/recorder/mac-control.swift:103-112 (test copy = argument containing /.rag/places/)',
-  }),
-  defineRule({
-    id: 'studio.focusGuard.userPickMs', title: 'A recent click or key means the user picked Studio', group,
-    type: t.duration('ms', { min: 0 }), default: 1500, scopes: ['machine'],
-    why: 'If the person clicked or typed into Studio just now, Studio keeps the front; only a self-raised window is sent back.',
-    learnedFrom: { ref: '9b94652' },
-    applies: 'app-restart', level: 'advanced',
-    v2: 'lib/recorder/mac-control.swift:128-138 (Cmd held, or flagsChanged < 0.4 s + keyDown < 1.5 s, or a click < 1.5 s on its window or the Dock)',
-  }),
-  defineRule({
-    id: 'studio.focusGuard.secondHandBackMs', title: 'Hand the front back again after', group,
-    type: t.duration('ms', { min: 0 }), default: 500,
-    why: 'Studio grabs the front again as it finishes opening, so the guard hands it back a second time.',
-    applies: 'app-restart', level: 'advanced',
-    v2: 'lib/recorder/mac-control.swift:165-167',
-  }),
-  defineRule({
-    id: 'studio.focusGuard.restartMaxMs', title: 'Focus guard restart backoff cap', group,
-    type: t.duration('ms', { min: 0 }), default: 300000,
-    why: 'A focus guard that keeps exiting is restarted from 2 s, doubling up to this, so it never spins.',
-    applies: 'app-restart', level: 'advanced',
-    v2: 'electron/mac-access.cjs:237-238 (2 s x 2^n, reset after 60 s up)',
-  }),
-
   // ------------------------------------------------------------ undo baseline
   defineRule({
     id: 'studio.undoBaseline.waitMs', title: 'Wait for the undo baseline', group,

@@ -193,14 +193,6 @@ export default [
     learnedFrom: { ref: '4d204a8' },
     appliesTo: [...play, 'video_capture'], v2: 'server.js:2487-2490; lib/video-capture.js:106-126',
   }),
-  defineRule({
-    id: 'playtests.stopPlay.remindToCloseCopy', title: 'Remind agents to close their copy', group,
-    type: t.switch(), default: true, level: 'advanced',
-    why: 'Agents forget copies; stopping Play in one is the natural moment to close it.',
-    learnedFrom: { ref: '8185413' },
-    agentText: "This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '{target}' }.",
-    appliesTo: play, v2: 'server.js:2521-2523',
-  }),
 
   // ---------------------------------------------------------------- run_playtest
   defineRule({

@@ -46,6 +46,20 @@ test('every rule the mapping tables name is declared in the catalog', () => {
   assert.deepEqual(ids.filter((id) => !registry.rules.has(id)), []);
 });
 
+test('each v2 setting carries onto one rule, not a duplicate pair', () => {
+  // transfer.tailscale is the one v2 key that drives two behaviours (the relay and the device port).
+  const multi = [];
+  const collect = (table, prefix) => {
+    for (const [k, e] of Object.entries(table)) {
+      const rules = typeof e === 'string' || Array.isArray(e) ? [e].flat() : e.rules ? [e.rules].flat() : [];
+      if (rules.length > 1) multi.push(`${prefix}${k}`);
+      if (e.nested) collect(e.nested, `${prefix}${k}.`);
+    }
+  };
+  collect(TABLES.TOP, '');
+  assert.deepEqual(multi, ['transfer.tailscale']);
+});
+
 test('the committed example config imports cleanly', () => {
   const r = run(EXAMPLE);
   assert.deepEqual(r.machines.map((m) => [m.id, m.transport.kind, m.enabled]), [['win', 'local', true], ['mac', 'ssh', false]]);
@@ -78,7 +92,6 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(g['studio.launch.gapMs'], 20000);
   assert.equal(g['network.doorway.holdMs'], 90000);
   assert.equal(g['devices.allowLan'], false);
-  assert.equal(g['network.lan.allow'], false);
   assert.equal(g['tools.shadowed'], undefined, 'upload_image is off on every machine: still shadowed');
 
   const m = r.values.machines;

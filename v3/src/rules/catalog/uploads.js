@@ -227,12 +227,6 @@ export default [
     v2: 'lib/assets/requests.js:281-299',
   }),
   defineRule({
-    id: 'uploads.placeMaxAgeMs', title: 'Re-read the place before an upload if older than', group,
-    type: t.duration('ms', { min: 0 }), default: 600000, safetyRail: true, level: 'advanced',
-    why: 'Which universe and creator an upload lands under must come from a fresh read of the Studio.',
-    v2: 'server.js:166,901,925-927',
-  }),
-  defineRule({
     id: 'uploads.place.requirePublished', title: 'Refuse uploads from an unpublished place', group,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: 'The owner (user or group) comes from the published place; without it the asset would land somewhere unknown.',

@@ -13,12 +13,12 @@ export default [
   // ---------------------------------------------------------------- no OS input
   defineRule({
     id: 'osInput.blocked', title: "Agents never use a machine's real mouse or keyboard", group,
-    type: t.switch(), default: true, safetyRail: true, level: 'essential', enforcement: 'enforced',
+    type: t.switch(), default: true, scopes: ['machine'], safetyRail: true, level: 'essential', enforcement: 'enforced',
     why: 'People work on these machines; agents click and type inside Studio with its own tools instead.',
     learnedFrom: { ref: '9b94652 (machine_input removed)' },
     agentText: "Drive a playtest only from inside Studio: user_mouse_input, user_keyboard_input, set_emulated_device and execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front.",
-    appliesTo: ['machine_screenshot', 'user_mouse_input', 'user_keyboard_input', 'set_emulated_device'],
-    v2: 'lib/machine-control.js:8-11; lib/recorder/mac-control.swift:19-20; server.js instructions (S-161)',
+    appliesTo: ['instructions', 'machine_screenshot', 'user_mouse_input', 'user_keyboard_input', 'set_emulated_device'],
+    v2: 'lib/machine-control.js:8-11 (machine_input removed); lib/recorder/mac-control.swift:19-20; server.js:2711 instructions (S-161)',
   }),
 
   // ---------------------------------------------------------------- recordings
@@ -35,18 +35,6 @@ export default [
     why: "When a recording stops, its files are copied from the Studio's machine to the hub and the answer gives hub paths.",
     learnedFrom: { ref: '4d204a8' },
     appliesTo: ['video_capture'], v2: 'lib/video-capture.js:70-100',
-  }),
-  defineRule({
-    id: 'recordings.keepDays', title: 'Keep copied recordings for', group,
-    type: t.duration('days', { min: 0 }), default: 7, level: 'advanced',
-    why: 'Videos are large; old ones are deleted from the hub (0 keeps them forever).',
-    appliesTo: ['video_capture'], v2: 'lib/video-capture.js:24 (recording.keepDays); server.js:827',
-  }),
-  defineRule({
-    id: 'recordings.sweepMs', title: 'Delete old recordings every', group,
-    type: t.duration('ms', { min: 60000 }), default: 3600000, level: 'advanced',
-    why: 'How often old recordings are looked for.',
-    appliesTo: ['video_capture'], v2: 'lib/video-capture.js:29',
   }),
   defineRule({
     id: 'recordings.captureFolder.windows', title: "Studio's capture folder on Windows", group,
@@ -116,16 +104,10 @@ export default [
     appliesTo: ['save_image', 'machine_screenshot', 'screen_capture'], v2: 'server.js:3031; lib/saved-images.js:40-74',
   }),
   defineRule({
-    id: 'images.keepDays', title: 'Keep saved images for', group,
-    type: t.duration('days', { min: 1 }), default: 7, level: 'advanced',
-    why: 'Saved images and screenshots are deleted from the hub after this.',
-    agentText: 'Images older than {keepDays} days are removed.',
-    appliesTo: ['save_image', 'machine_screenshot'], v2: 'lib/saved-images.js:14,24-33,110',
-  }),
-  defineRule({
     id: 'images.recentLimit', title: 'Recent images save_image can find by tool', group,
     type: t.number({ min: 0 }), default: 200, level: 'advanced',
-    why: "save_image's from_tool looks back this many images.",
+    why: "save_image's from_tool picks among this many of the newest saved images.",
+    learnedFrom: { ref: '81d3625' },
     appliesTo: ['save_image'], v2: 'lib/saved-images.js:15',
   }),
   defineRule({
@@ -183,10 +165,10 @@ export default [
   // ---------------------------------------------------------------- Mac focus guard
   defineRule({
     id: 'focusGuard.enabled', title: 'Give the front window back on Macs', group,
-    type: t.switch(), default: true, scopes: ['machine'], setupSpecific: true, level: 'essential',
+    type: t.switch(), default: true, scopes: ['machine'], setupSpecific: true, safetyRail: true, applies: 'app-restart', level: 'essential',
     why: "When a test copy's Studio takes the front by itself, the Mac app hands it back to what the person was using.",
     learnedFrom: { ref: '9b94652' },
-    appliesTo: ['open_test_copy', 'start_stop_play'], v2: 'electron/mac-access.cjs:203-249',
+    appliesTo: ['open_test_copy', 'start_stop_play'], v2: 'electron/mac-access.cjs:203-249 (rag-mac-control keep-back for the app\'s lifetime); lib/recorder/mac-control.swift:103-112',
   }),
   defineRule({
     id: 'focusGuard.testCopyMatch', title: 'Windows the focus guard watches', group,
@@ -196,9 +178,10 @@ export default [
   }),
   defineRule({
     id: 'focusGuard.userPickMs', title: 'A click or key this recent means the user chose it', group,
-    type: t.duration('ms', { min: 0 }), default: 1500, scopes: ['machine'], level: 'advanced',
-    why: 'A Studio the person just clicked (or Cmd-Tabbed to) keeps the front.',
-    appliesTo: ['open_test_copy'], v2: 'lib/recorder/mac-control.swift:128-138',
+    type: t.duration('ms', { min: 0 }), default: 1500, scopes: ['machine'], applies: 'app-restart', level: 'advanced',
+    why: 'A Studio the person just clicked, typed into or Cmd-Tabbed to keeps the front; only a self-raised window is sent back.',
+    learnedFrom: { ref: '9b94652' },
+    appliesTo: ['open_test_copy'], v2: 'lib/recorder/mac-control.swift:128-138 (Cmd held, or flagsChanged < 0.4 s + keyDown < 1.5 s, or a click < 1.5 s on its window or the Dock)',
   }),
   defineRule({
     id: 'focusGuard.modifierMs', title: 'Modifier key counts as a choice within', group,
@@ -208,8 +191,8 @@ export default [
   }),
   defineRule({
     id: 'focusGuard.secondHandBackMs', title: 'Hand the front back again after', group,
-    type: t.duration('ms', { min: 0 }), default: 500, level: 'advanced',
-    why: 'Studio grabs the front a second time as it finishes opening.',
+    type: t.duration('ms', { min: 0 }), default: 500, applies: 'app-restart', level: 'advanced',
+    why: 'Studio grabs the front a second time as it finishes opening, so the guard hands it back again.',
     appliesTo: ['open_test_copy'], v2: 'lib/recorder/mac-control.swift:165-167',
   }),
   defineRule({
@@ -220,9 +203,9 @@ export default [
   }),
   defineRule({
     id: 'focusGuard.restartMaxMs', title: 'Longest gap between focus guard restarts', group,
-    type: t.duration('ms', { min: 1000 }), default: 300000, level: 'advanced',
-    why: 'A helper that keeps failing is retried at most every 5 minutes; a minute of running resets the gap.',
-    appliesTo: ['open_test_copy'], v2: 'electron/mac-access.cjs:237-238',
+    type: t.duration('ms', { min: 1000 }), default: 300000, applies: 'app-restart', level: 'advanced',
+    why: 'A helper that keeps failing is retried at most every 5 minutes, so it never spins; a minute of running resets the gap.',
+    appliesTo: ['open_test_copy'], v2: 'electron/mac-access.cjs:237-238 (2 s x 2^n, reset after 60 s up)',
   }),
 
   // ---------------------------------------------------------------- Mac permissions helper

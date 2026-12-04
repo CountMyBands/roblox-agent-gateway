@@ -187,7 +187,7 @@ export default [
     learnedFrom: { ref: '72de798' },
     applies: 'immediately', level: 'advanced',
     appliesTo: ['upload_images', 'upload_animations', 'insert_asset'],
-    v2: 'server.js:167 (PLACE_MAX_AGE_MS), 902, 926-928',
+    v2: 'server.js:166-167 (PLACE_MAX_AGE_MS), 901-902, 925-928',
   }),
   defineRule({
     id: 'health.places.firstListWaitMs', title: 'First list waits for place reads', group,

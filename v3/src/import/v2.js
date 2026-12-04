@@ -135,23 +135,23 @@ const ROJO = {
 // "updates" (lib/updates.js DEFAULT_UPDATES_CONFIG; enabled at server.js:2979)
 /** @type {Table} */
 const UPDATES = {
-  enabled: { rules: ['updates.enabled', 'devices.updates.hubFetch'], convert: on },
-  repo: ['updates.repo', 'devices.updates.repo'],
-  checkMinutes: ['updates.checkMinutes', 'devices.updates.hubCheckMinutes'],
-  keepVersions: ['updates.keepVersions', 'devices.updates.keepVersions'],
+  enabled: { rules: 'updates.enabled', convert: on },
+  repo: 'updates.repo',
+  checkMinutes: 'updates.checkMinutes',
+  keepVersions: 'updates.keepVersions',
 };
 
 // "devices" in config.json (lib/devices.js DEFAULT_DEVICES_CONFIG; tailscale at server.js:2947)
 /** @type {Table} */
 const DEVICES_BLOCK = {
-  port: ['devices.port', 'network.devicePort'],
+  port: 'devices.port',
   heartbeatMs: 'devices.heartbeatMs',
   requestTimeoutMs: 'devices.requestTimeoutMs',
   restartMinMs: 'devices.localClient.restartMinMs',
   restartMaxMs: 'devices.localClient.restartMaxMs',
-  maxLogLines: ['devices.maxLogLines', 'data.logs.deviceLines'],
+  maxLogLines: 'devices.maxLogLines',
   allowLan: { special: true }, // devices.json's allowLan wins over it
-  tailscale: { rules: ['devices.tailscale.publish', 'network.tailscale.publishDevicePort'], convert: on },
+  tailscale: { rules: 'devices.tailscale.publish', convert: on },
 };
 
 // "doorway" (electron/main.cjs:124-133)
@@ -169,7 +169,7 @@ const TRANSFER = {
   port: 'transfer.relay.port',
   token: { secret: 'Transfer relay token' },
   publicUrl: 'transfer.publicUrl',
-  tailscale: { rules: ['transfer.tailscale.publish', 'devices.tailscale.publish', 'network.tailscale.publishDevicePort'], convert: on, note: 'v2 transfer.tailscale: false also stops publishing the device port' },
+  tailscale: { rules: ['transfer.tailscale.publish', 'devices.tailscale.publish'], convert: on, note: 'v2 transfer.tailscale: false also stops publishing the device port' },
 };
 
 // "insertInstance" (server.js:1415-1419)
@@ -225,7 +225,7 @@ const TOP = {
   health: { nested: HEALTH },
   testCopies: { nested: TEST_COPIES },
   scriptedPlaytests: { nested: SCRIPTED },
-  recording: { nested: { keepDays: ['recordings.keepDays', 'data.recordings.keepDays'] } },
+  recording: { nested: { keepDays: 'data.recordings.keepDays' } },
   rojo: { nested: ROJO },
   history: { nested: { limit: 'data.history.limit', maxFileBytes: 'data.history.maxFileBytes' } },
   updates: { nested: UPDATES },
@@ -461,7 +461,7 @@ export function importV2(dir, registry) {
   const lanFrom = 'allowLan' in dev ? 'devices.json allowLan' : cfg.devices && 'allowLan' in cfg.devices ? 'devices.allowLan' : null;
   if (lanFrom) {
     const lan = Boolean('allowLan' in dev ? dev.allowLan : cfg.devices.allowLan);
-    for (const r of ['devices.allowLan', 'network.lan.allow']) put(r, lan, { from: lanFrom });
+    put('devices.allowLan', lan, { from: lanFrom });
   }
   const thisPcName = backends.find((b) => !remote(b))?.name;
   for (const [k, v] of Object.entries(dev)) if (k !== 'allowLan' && k !== 'devices') unmapped(`devices.json ${k}`, v, 'v2 does not read this key and no v3 rule matches it');

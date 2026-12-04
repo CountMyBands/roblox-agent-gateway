@@ -16,21 +16,21 @@ export default [
     type: t.number({ min: 1, max: 65535 }), default: 4760, applies: 'app-restart', level: 'advanced',
     why: 'Companion apps and remote dashboards reach the hub on this port.',
     learnedFrom: { ref: '3c6e053' },
-    appliesTo: views, v2: 'lib/devices.js:26 (devices.port); server.js:2935-2937',
+    appliesTo: [...views, 'machine_screenshot', 'dashboard'], v2: 'lib/devices.js:26-27 (devices.port); server.js:2935-2943 (env STUDIO_GATEWAY_DEVICE_PORT)',
   }),
   defineRule({
     id: 'devices.allowLan', title: 'Devices may connect over the LAN', group,
-    type: t.switch(), default: true, setupSpecific: true, applies: 'app-restart', level: 'essential',
+    type: t.switch(), default: true, setupSpecific: true, applies: 'immediately', level: 'essential',
     why: 'Fastest at home, but it opens the device port to the local network (a token is still needed).',
     learnedFrom: { ref: '8b1bb59' },
-    appliesTo: views, v2: 'lib/devices.js:33 (allowLan; devices.json; dashboard toggle)',
+    appliesTo: [...views, 'dashboard'], v2: 'lib/devices.js:33-34, 581-584, 700-706 (allowLan; devices.json wins; dashboard toggle re-listens at once)',
   }),
   defineRule({
     id: 'devices.tailscale.publish', title: 'Publish the device port on your tailnet', group,
     type: t.switch(), default: true, setupSpecific: true, applies: 'app-restart', level: 'essential',
     why: "Runs 'tailscale serve' at start so devices can reach the hub away from home; it changes this PC's Tailscale settings.",
     learnedFrom: { ref: '3c6e053' },
-    appliesTo: views, v2: 'lib/devices.js:705-718; server.js:2938,2953-2957 (devices.tailscale / transfer.tailscale)',
+    appliesTo: [...views, 'dashboard'], v2: 'lib/devices.js:705-718, 749; server.js:2938, 2944, 2953-2966 (devices.tailscale / transfer.tailscale: off when either is false)',
   }),
   defineRule({
     id: 'devices.tailscale.unpublishOnQuitOnly', title: 'Keep the device port published across restarts', group,
@@ -80,8 +80,9 @@ export default [
     id: 'devices.pairOnlyFromHub', title: 'Pair devices only from the hub PC', group,
     type: t.switch(), default: true, safetyRail: true, level: 'essential',
     why: 'A paired device cannot mint tokens for other devices.',
+    learnedFrom: { ref: '3c6e053' },
     agentText: 'Pair a device from the hub PC itself.',
-    appliesTo: views, v2: 'lib/devices.js:789; lib/request-guard.js:38',
+    appliesTo: views, v2: 'lib/devices.js:789, 795; lib/request-guard.js:38',
   }),
   defineRule({
     id: 'devices.pairNeedsRoute', title: 'Refuse pairing with no way in', group,
@@ -105,19 +106,14 @@ export default [
     id: 'devices.maxTokensPerDevice', title: 'Tokens kept per device', group,
     type: t.number({ min: 1 }), default: 8, level: 'advanced',
     why: 'Re-pairing adds a token; the oldest are dropped beyond this (one per label).',
-    appliesTo: views, v2: 'lib/devices.js:38,162-172',
+    learnedFrom: { ref: '3c6e053' },
+    appliesTo: views, v2: 'lib/devices.js:38-39,162-172',
   }),
   defineRule({
     id: 'devices.localClient.autoTrusted', title: "Trust this PC's own client without pairing", group,
     type: t.switch(), default: true, level: 'advanced',
     why: 'The hub starts its own client itself, so it is given a token directly.',
     appliesTo: views, v2: 'lib/devices.js:427-429',
-  }),
-  defineRule({
-    id: 'devices.namePattern', title: 'Device name characters', group,
-    type: t.text(), default: '^[A-Za-z0-9-]+$', level: 'platform',
-    why: 'Device names match machine names, which may use only letters, digits and hyphens.',
-    appliesTo: views, v2: 'lib/devices.js:37',
   }),
   defineRule({
     id: 'devices.unpairKeepsLocal', title: "Unpairing never cuts this PC's own client", group,
@@ -131,15 +127,17 @@ export default [
     id: 'devices.hubOnlyActions', title: 'Only the hub PC may', group,
     type: t.list(), safetyRail: true, level: 'essential',
     default: ['revealSecrets', 'changeAccounts', 'changeUploadSettings', 'addEditRemoveMachines', 'deviceSettings', 'pairUnpairDevices', 'deviceRoutes', 'deviceApprovals', 'addRojoProjects', 'installRojoPlugin', 'quit'],
-    why: "The hub's secrets and the commands it runs stay with the hub; devices are refused these whatever their token.",
+    why: "A paired device can run agents and view the dashboard, but the hub's secrets and the commands it runs stay with the hub; devices are refused these whatever their token.",
+    learnedFrom: { ref: 'e95f30d, 3c6e053' },
     agentText: 'Only the hub PC itself can do this.',
-    appliesTo: views, v2: 'lib/request-guard.js:27-42 (HUB_ONLY)',
+    appliesTo: [...views, 'dashboard'], v2: 'lib/request-guard.js:27-42, 88-90 (HUB_ONLY)',
   }),
   defineRule({
     id: 'devices.changesNeedBearer', title: 'Changes need the token header', group,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
     why: 'A cookie rides along on any web page\'s form post, so a device changes things only with its Authorization header.',
-    appliesTo: views, v2: 'lib/request-guard.js:97; lib/devices.js:519-523',
+    learnedFrom: { ref: '3c6e053' },
+    appliesTo: views, v2: 'lib/request-guard.js:91, 97; lib/devices.js:519-523',
   }),
   defineRule({
     id: 'devices.canApprove', title: 'Can approve uploads', group,
@@ -245,8 +243,9 @@ export default [
   defineRule({
     id: 'devices.maxLogLines', title: 'Device log lines kept', group,
     type: t.number({ min: 0 }), default: 300, level: 'advanced',
-    why: "Each device's recent log is kept for the Devices page.",
-    appliesTo: ['Devices'], v2: 'lib/devices.js:31 (devices.maxLogLines)',
+    why: "Each device's newest log lines are kept in memory for the Devices page, and its log file is cut back to them past the size limit.",
+    learnedFrom: { ref: '3c6e053' },
+    appliesTo: ['Devices'], v2: 'lib/devices.js:31-32, 150, 155 (devices.maxLogLines; logs/devices/<name>.log)',
   }),
   defineRule({
     id: 'devices.maxLogKB', title: 'Device log file size', group,
@@ -303,14 +302,14 @@ export default [
   defineRule({
     id: 'devices.updates.firstCheckMs', title: 'First update check after start', group,
     type: t.duration('ms', { min: 0 }), default: 60000, scopes: ['machine'], level: 'advanced',
-    why: 'Devices check soon after starting, once the hub is reachable.',
-    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:174-177',
+    why: 'Devices check soon after starting, once the hub is reachable and the app has settled (it may quit to update).',
+    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:172-177',
   }),
   defineRule({
     id: 'devices.updates.checkMinutes', title: 'Devices check for updates every', group,
     type: t.duration('min', { min: 1 }), default: 15, scopes: ['machine'], level: 'advanced',
-    why: 'Keeps devices on the same version as the hub without constant polling.',
-    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:174-177',
+    why: "Keeps devices on the same version as the hub without constant polling; the hub's Update now button makes them check at once.",
+    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:172-177; electron/main.cjs:776',
   }),
   defineRule({
     id: 'devices.updates.source', title: 'Where devices get updates', group,
@@ -321,8 +320,8 @@ export default [
   defineRule({
     id: 'devices.updates.autoInstall', title: 'Install device updates without asking', group,
     type: t.switch(), default: true, scopes: ['machine'], level: 'essential',
-    why: 'A newer version is downloaded, verified and installed, and the app restarts by itself.',
-    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:121-162',
+    why: 'Keeps every device on the same version as the hub: a newer version is downloaded, verified and installed, and the app restarts by itself.',
+    appliesTo: ['Devices', 'Updates'], v2: 'electron/updater.cjs:118-162',
   }),
   defineRule({
     id: 'devices.updates.checkWhenHubAsksMs', title: 'Check after the hub says "update now" within', group,
@@ -333,7 +332,7 @@ export default [
   defineRule({
     id: 'devices.updates.verifySha256', title: 'Verify downloads against the release checksum', group,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
-    why: 'A corrupted or swapped download is never installed.',
+    why: 'A corrupted or swapped download is never installed (this checks integrity, not who built it).',
     appliesTo: ['Updates'], v2: 'electron/updater.cjs:137-143; lib/updates.js:116-119',
   }),
   defineRule({
@@ -357,7 +356,7 @@ export default [
   defineRule({
     id: 'devices.updates.macRollback', title: 'Roll back a failed Mac update', group,
     type: t.switch(), default: true, safetyRail: true, level: 'advanced',
-    why: 'The old app is kept aside and put back if the new one fails to install.',
+    why: 'The old app bundle is kept aside and put back if the new one fails to install.',
     appliesTo: ['Updates'], v2: 'electron/updater.cjs:68-88',
   }),
   defineRule({
@@ -368,37 +367,6 @@ export default [
   }),
 
   // ---------------------------------------------------------------- releases the hub relays to devices
-  defineRule({
-    id: 'devices.updates.hubFetch', title: 'Hub fetches releases for devices', group,
-    type: t.switch(), default: true, setupSpecific: true, applies: 'app-restart', level: 'advanced',
-    why: 'The hub downloads new app releases so devices can update from it.',
-    learnedFrom: { ref: '3c6e053' },
-    appliesTo: ['Updates'], v2: 'server.js:2965-2971 (updates.enabled)',
-  }),
-  defineRule({
-    id: 'devices.updates.repo', title: 'Release repository', group,
-    type: t.text(), default: 'CountMyBands/roblox-agent-gateway', setupSpecific: true, level: 'advanced',
-    why: 'Where the hub looks for new app releases (through the GitHub CLI login on the hub).',
-    appliesTo: ['Updates'], v2: 'lib/updates.js:17 (updates.repo)',
-  }),
-  defineRule({
-    id: 'devices.updates.hubCheckMinutes', title: 'Hub checks for releases every', group,
-    type: t.duration('min', { min: 1 }), default: 10, level: 'advanced',
-    why: 'New releases reach the hub, and then devices, within minutes.',
-    appliesTo: ['Updates'], v2: 'lib/updates.js:18 (updates.checkMinutes)',
-  }),
-  defineRule({
-    id: 'devices.updates.keepVersions', title: 'Release versions kept on the hub', group,
-    type: t.number({ min: 1 }), default: 2, level: 'advanced',
-    why: 'The current and previous release stay available; older downloads are deleted.',
-    appliesTo: ['Updates'], v2: 'lib/updates.js:19,127-128 (updates.keepVersions)',
-  }),
-  defineRule({
-    id: 'devices.updates.ghTimeoutMs', title: 'GitHub CLI time limit', group,
-    type: t.duration('ms', { min: 1000 }), default: 600000, level: 'advanced',
-    why: 'Release downloads through gh may be large, but a hung gh must end.',
-    appliesTo: ['Updates'], v2: 'lib/updates.js:49',
-  }),
   defineRule({
     id: 'devices.updates.ghPath', title: 'GitHub CLI program', group,
     type: { ...t.text(), nullable: true }, default: null, level: 'platform',

@@ -312,8 +312,9 @@ Rules that protect the account, machines or games are marked as **safety rails**
 | 2 | Code location | **This repo, replacing v2.** `v3/` until a one-commit cut-over; `v2-final` tag for rollback |
 | 3 | Defaults | **Exactly today's behaviour**, all visible and editable |
 | 4 | Licence | **FSL-1.1, converting to Apache-2.0 after 2 years** |
-| 5 | Home | **One column per machine** (Studios, test copies and Rojo projects in their machine's column; links drawn between columns) |
-| 6 | Rules | **Library**, with **per-machine values** for launch and playtest rules |
-| 7 | Tabs | Pending: one line and a thumbnail per tab sent to the user |
+| 5 | Home → **Devices** | One full-size column per device (Studios, test copies, Rojo projects), on a pan/zoom canvas. The gateway node is centred on top, with curved arrows labelled with their link (This PC / Tailscale / LAN / SSH). Rojo → Studio lines run between columns. No banners, and no settings on device cards or panels |
+| 6 | Rules → **Settings** | One scrolling page holding every setting, app ones included. General (single-value) settings come first, then a separate **Per machine** part with one column per machine (permissions, launch and playtest values). The two kinds never share a section |
+| 7 | Tabs | **Devices · Uploads · Activity · Settings**, with Connect an agent in the footer. Playtests (test copies, queue, test runs) live under Activity's feed. Add a machine is one window with Code / SSH tabs |
 | 8 | Live security gap | Fixed in v2 by a separate thread; carried into v3 (§3.3) |
+| 10 | Imported approvals | Second PC keeps upload approval, as today (2026-12-04). The licensor in `v3/LICENSE` stays "CountMyBands" |
 | 9 | Stack | Plain ESM JavaScript with JSDoc types, checked by `tsc --noEmit` (no build step, same as v2), Node 24 / Electron 43 |

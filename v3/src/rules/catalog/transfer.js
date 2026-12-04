@@ -23,12 +23,6 @@ export default [
     appliesTo: tools, v2: 'server.js:754 (24 random bytes), 3085-3091 (X-Transfer-Token)',
   }),
   defineRule({
-    id: 'transfer.relay.listenAddress', title: 'Relay listens on', group,
-    type: t.text(), default: '127.0.0.1', safetyRail: true, applies: 'app-restart', level: 'advanced',
-    why: 'Loopback only: remote Studios reach it through an SSH forward or Tailscale, never the open LAN.',
-    appliesTo: tools, v2: 'server.js:3119',
-  }),
-  defineRule({
     id: 'transfer.relay.maxMB', title: 'Largest copy', group,
     type: t.number({ unit: 'MB', min: 1 }), default: 256, level: 'advanced',
     why: 'Bounds what one copy may park on the hub.',

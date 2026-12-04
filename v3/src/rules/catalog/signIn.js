@@ -82,14 +82,6 @@ export default [
     applies: 'immediately', level: 'advanced',
     v2: 'server.js:806 (enabled and connected)',
   }),
-  defineRule({
-    id: 'signIn.notify', title: 'Notify when a machine signs out', group,
-    type: t.switch(), default: true,
-    why: 'A sign-out stops every launch on that machine, so the app shows a "Sign in needed" notification, tray item and badge.',
-    applies: 'immediately', level: 'advanced',
-    appliesTo: ['tray', 'notifications'],
-    v2: 'electron/main.cjs:404, 420-432, 438-439 (signed-out badge beats pending approvals)',
-  }),
 
   // ------------------------------------------------------------ cadence
   defineRule({

@@ -160,10 +160,11 @@ export default [
     v2: 'electron/main.cjs:612-615',
   }),
   defineRule({
-    id: 'app.notify.signIn', title: 'Notify when a Studio signs out', group,
+    id: 'app.notify.signIn', title: 'Notify when a machine signs out', group,
     type: t.switch(), default: true, level: 'advanced',
-    why: 'A signed-out machine refuses every launch until someone signs in by hand.',
-    v2: 'electron/main.cjs:421-436',
+    why: 'A signed-out machine refuses every launch until someone signs in by hand, so the app shows a "Sign in needed" notification, tray item and badge.',
+    appliesTo: ['tray', 'notifications'],
+    v2: 'electron/main.cjs:404, 420-439 (signed-out badge beats pending approvals)',
   }),
   defineRule({
     id: 'app.notify.updating', title: 'Notify when a device updates itself', group,
@@ -175,15 +176,16 @@ export default [
   // --------------------------------------------------------------- updates
   defineRule({
     id: 'updates.enabled', title: 'Fetch app updates', group,
-    type: t.switch(), default: true, applies: 'app-restart',
+    type: t.switch(), default: true, setupSpecific: true, applies: 'app-restart',
     why: 'The hub fetches new releases so every paired device can update from it.',
+    learnedFrom: { ref: '3c6e053' },
     appliesTo: ['Updates'],
-    v2: 'server.js:2972-2977 (updates.enabled)',
+    v2: 'server.js:2965-2977 (updates.enabled)',
   }),
   defineRule({
     id: 'updates.repo', title: 'Release repository', group,
     type: t.text(), default: 'CountMyBands/roblox-agent-gateway', setupSpecific: true, applies: 'app-restart',
-    why: 'Where releases come from; it is a private GitHub repository.',
+    why: 'Where the hub looks for new app releases, through its own GitHub CLI login; it is a private GitHub repository.',
     appliesTo: ['Updates'],
     v2: 'lib/updates.js:17 (updates.repo)',
   }),
@@ -202,19 +204,22 @@ export default [
   defineRule({
     id: 'updates.checkMinutes', title: 'Hub checks for releases every', group,
     type: t.duration('min', { min: 1 }), default: 10, level: 'advanced',
-    why: 'New releases reach the hub within this long.',
+    why: 'New releases reach the hub, and then devices, within this long.',
+    appliesTo: ['Updates'],
     v2: 'lib/updates.js:18 (updates.checkMinutes)',
   }),
   defineRule({
     id: 'updates.keepVersions', title: 'Releases kept on the hub', group,
     type: t.number({ min: 1 }), default: 2, level: 'advanced',
     why: 'The current and previous release stay available to devices; older ones are deleted.',
+    appliesTo: ['Updates'],
     v2: 'lib/updates.js:19,127-128 (updates.keepVersions)',
   }),
   defineRule({
     id: 'updates.fetchTimeoutMs', title: 'Release download timeout', group,
     type: t.duration('ms', { min: 1000 }), default: 600000, level: 'advanced',
-    why: 'A hung GitHub CLI call is stopped after this.',
+    why: 'Release downloads through the GitHub CLI may be large, but a hung call is stopped after this.',
+    appliesTo: ['Updates'],
     v2: 'lib/updates.js:48-53',
   }),
   defineRule({
@@ -222,37 +227,6 @@ export default [
     type: t.switch(), default: false, level: 'advanced', setupSpecific: true,
     why: 'The hub runs from a development checkout and is updated by hand (npm run update), never automatically.',
     v2: 'docs/DEVICES.md:118-122; scripts/update.mjs',
-  }),
-  defineRule({
-    id: 'updates.devices.autoInstall', title: 'Devices install updates without asking', group,
-    type: t.switch(), default: true, scopes: ['machine'],
-    why: 'Keeps every device on the same version as the hub; the app downloads, quits, swaps itself and restarts.',
-    appliesTo: ['Updates'],
-    v2: 'electron/updater.cjs:118-162',
-  }),
-  defineRule({
-    id: 'updates.devices.firstCheckMs', title: 'First device update check after start', group,
-    type: t.duration('ms', { min: 0 }), default: 60000, level: 'advanced', scopes: ['machine'],
-    why: 'Lets the app settle before it may quit to update.',
-    v2: 'electron/updater.cjs:172-177',
-  }),
-  defineRule({
-    id: 'updates.devices.checkMinutes', title: 'Devices check for updates every', group,
-    type: t.duration('min', { min: 1 }), default: 15, level: 'advanced', scopes: ['machine'],
-    why: "The hub's Update now button checks at once; otherwise devices poll the hub this often.",
-    v2: 'electron/updater.cjs:172-177; electron/main.cjs:776',
-  }),
-  defineRule({
-    id: 'updates.devices.verifySha256', title: 'Check each download against its hash', group,
-    type: t.switch(), default: true, safetyRail: true, level: 'platform',
-    why: 'A corrupt or swapped download is never installed (this checks integrity, not who built it).',
-    v2: 'electron/updater.cjs:136-143; lib/updates.js:116-119',
-  }),
-  defineRule({
-    id: 'updates.devices.macRollback', title: 'Roll back a failed Mac update', group,
-    type: t.switch(), default: true, safetyRail: true, level: 'advanced',
-    why: 'The old app bundle is kept aside and put back if the new one cannot be installed (Windows has no rollback in v2).',
-    v2: 'electron/updater.cjs:68-97',
   }),
 
   // ---------------------------------------------------------- Mac signing
