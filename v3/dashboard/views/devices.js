@@ -337,7 +337,7 @@ export async function mount(ctx) {
     const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
     const el = h('div', { class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}${r.from ? ' from' : ''}`, 'data-row': `studio:${r.id}` },
       r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
-      r.from ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from' }, r.from)) : h('span', { class: 'nm' }, r.name),
+      r.from ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: r.from }, r.from)) : h('span', { class: 'nm' }, r.name),
       h('span', { class: 'r' }, word));
     return el;
   }
