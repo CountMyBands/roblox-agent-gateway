@@ -33,16 +33,34 @@ Tailscale serve and the LAN, where the address proves nothing. The port listens 
 `Authorization` header (a cookie rides along on any site's form post), and some things
 stay with the hub PC: revealing or changing Roblox accounts (Open Cloud keys and the
 cookie), screening settings, adding or editing backends, pairing, unpairing, routes,
-the LAN switch, adding Rojo projects and quitting (`lib/request-guard.js`).
+each device's **Can approve uploads** switch, the LAN switch, adding Rojo projects and
+quitting (`lib/request-guard.js`).
+
+**Can approve uploads** (Settings > Devices > the device > Status) decides whether a
+device's dashboard may make changes at all. On, it can approve or decline every upload
+(not only those of its own agents) and restart machines. Off, the dashboard only looks;
+the device's agents still reach MCP and the relay. Only the hub's own window can flip it.
+New devices start with it off and so does a device paired again after **Unpair**; devices
+paired before the switch existed kept it on. The hub PC's own client (the `local` route)
+keeps its token in `~/.rag/client.json`, which any program on the hub can read, so that
+token never opens the dashboard on the device port.
+
+On the hub PC itself, a request with no Origin is any program, agents included. So every
+change through `/api` (approve, decline, settings, accounts, pairing, restarts...) and
+every key or cookie reveal also needs the dashboard window's per-launch token
+(`lib/dashboard-auth.js`), which the desktop app adds to its own window's requests. Only
+`/mcp` and `/transfer` (its own token) stay open to programs.
 
 A machine in another tailnet that the hub is shared into reaches only the ports your
 tailnet's access rules give the share; 4760 has to be among them.
 
 ## Pairing
 
-`npm run install:device -- <machine>` on the hub PC asks the running hub for a token
-(`POST /api/devices/<name>/pair`, refused from the device port), and writes it with
-the hub's address into the device's `device.json`. The hub keeps only token hashes,
+A token is handed out only to the hub's own window: **Pair** on the Devices page
+(`POST /api/devices/<name>/pair`, refused to every other program and to the device port)
+saves `device.json` with the token and the hub's address. `npm run install:device --
+<machine> --pairing <device.json>` installs it on the device and deletes the file.
+The hub keeps only token hashes,
 in `devices.json` in its data folder (never committed); a device may hold several
 (the app, the local client), each label keeping its newest. **Unpair** on the Devices
 page revokes them all.
@@ -85,8 +103,8 @@ working. New tools add a handler to the client's `METHODS` and call
 
 ## Installing on a machine
 
-`npm run install:device -- <machine>` from the hub PC, over the machine's SSH settings
-in `config.json`:
+`npm run install:device -- <machine> --pairing <device.json>` from the hub PC (the file
+from **Pair** on the Devices page), over the machine's SSH settings in `config.json`:
 
 - **Mac:** copies the source to `~/.rag/build`, builds the app there (`npm ci`, the Mac tools
   from `lib/recorder/build-mac-tools.sh`, and `electron-builder --mac --dir --arm64`; a
@@ -99,9 +117,8 @@ in `config.json`:
 - `--no-pair` keeps the device's current token.
 
 To install by hand instead: unzip the app from the latest GitHub release (or a build),
-then put a `device.json` from `POST http://127.0.0.1:4747/api/devices/<name>/pair`
-(run on the hub PC) into the data folder above as
-`{ "hubUrl", "device", "token", "routes" }`.
+then put the `device.json` that **Pair** on the hub's Devices page saves into the data
+folder above (`{ "hubUrl", "device", "token", "routes" }`).
 
 ## Updates
 

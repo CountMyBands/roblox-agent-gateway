@@ -406,6 +406,19 @@ window.Settings = (() => {
     clientRow.row.appendChild(client.label);
     body.appendChild(clientRow.row);
 
+    // Whether this device's dashboard may approve uploads (any of them) or
+    // only look. Only the hub's own window can flip it.
+    const approveRow = row("Can approve uploads");
+    const approve = toggle(async (on) => {
+      try {
+        await api(`/api/devices/${enc}/approvals`, "POST", { allow: on });
+        toast(on ? `${name} can approve uploads` : `${name} is view only`);
+      } catch (e) { toast(e.message, true); approve.box.checked = !on; }
+      await refreshStatus();
+    });
+    approveRow.row.appendChild(approve.label);
+    body.appendChild(approveRow.row);
+
     const systemRow = row("System");
     const systemVal = el("div", "val dim");
     systemRow.v.appendChild(systemVal);
@@ -426,7 +439,7 @@ window.Settings = (() => {
     body.replaceChildren(
       ...group("Connection", [rowOf("label"), rowOf("name"), rowOf("command"), rowOf("args"), envRow.row, bar]),
       ...group("Playtests", [copiesRow.row]),
-      ...group("Status", [machineRow.row, clientRow.row, systemRow.row]),
+      ...group("Status", [machineRow.row, clientRow.row, approveRow.row, systemRow.row]),
       ...routesGroup,
       ...group("Danger zone", [foot]),
     );
@@ -508,6 +521,10 @@ window.Settings = (() => {
       clientRow.row.hidden = !d;
       systemRow.row.hidden = !d;
       for (const node of routesGroup) node.hidden = !d;
+      approveRow.row.hidden = !d || d.local || !d.paired;
+      approve.box.disabled = Boolean(state.viewer);
+      approve.label.title = state.viewer ? "Only the hub PC's own window can change this" : "";
+      if (d) setChecked(approve.box, d.canApprove);
       if (d) {
         setChecked(client.box, d.enabled);
         clientVal.textContent = deviceLine(d);

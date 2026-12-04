@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -54,7 +55,7 @@ test("a Studio with Play turned off for agents refuses playtests at once, drops 
   }, null, 2));
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
+    env: { ...process.env, ...DASHBOARD_ENV, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -72,7 +73,7 @@ test("a Studio with Play turned off for agents refuses playtests at once, drops 
   const status = async () => JSON.parse(textOf(await call("gateway_status", {})));
   const baseUrl = `http://127.0.0.1:${port}`;
   const setDisabled = async (disabled) => {
-    const response = await fetch(`${baseUrl}/api/tools/enabled`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ disabled }) });
+    const response = await fetch(`${baseUrl}/api/tools/enabled`, { method: "POST", headers: { "content-type": "application/json", ...DASHBOARD_HEADERS }, body: JSON.stringify({ disabled }) });
     assert.equal(response.status, 200);
   };
   const assertRefused = (reply, target) => {

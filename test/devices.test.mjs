@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { clientVersionOf, createDevices, lanAddress } from "../lib/devices.js";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(TEST_DIR);
@@ -103,6 +104,16 @@ test("a paired client dials in over WebSocket with its token; a bad token is ref
     devices.addRoute("win", url);
     const configPath = path.join(dataRoot, "client-home", "client.json");
     await until(async () => JSON.parse(await readFile(configPath, "utf8")).routes?.some((route) => route.url === url), 5000, "the routes to reach the client");
+    // This PC's own client keeps its token in a plain file any program here
+    // can read, so that token does not open the dashboard on the device port.
+    const localToken = JSON.parse(await readFile(configPath, "utf8")).token;
+    assert.ok(localToken);
+    for (const headers of [{ authorization: `Bearer ${localToken}` }, { cookie: `rag_token=${localToken}` }]) {
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/assets/requests/1/approve`, { method: "POST", headers })).status, 403);
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/status`, { headers })).status, 403);
+    }
+    assert.equal(devices.describe("win").canApprove, false, "this PC is not a device that approves; its own window does");
+    assert.throws(() => devices.setCanApprove("win", true), /this PC/);
 
     // The client on its own takes over from the local route.
     runner = spawn(process.execPath, [CLIENT, "run"], { env: { ...process.env, RAG_CLIENT_HOME: path.join(dataRoot, "client-home") }, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
@@ -148,6 +159,11 @@ test("a paired device app sees the dashboard with its token and connects its cli
     const paired = devices.pair("agent");
     assert.deepEqual(paired.routes, [{ kind: "manual", url: `ws://127.0.0.1:${port}/devices` }]);
     assert.equal(devices.describe("agent").state, "disconnected");
+    // A newly paired device only looks until the hub's window lets it approve.
+    assert.equal(devices.describe("agent").canApprove, false);
+    assert.equal(devices.canApprove("agent"), false);
+    assert.equal(devices.setCanApprove("agent", true).canApprove, true);
+    assert.throws(() => devices.setCanApprove("agent", "yes"), /allow: true or false/);
 
     // The dashboard on the device port needs the token.
     const base = `http://127.0.0.1:${port}`;
@@ -173,8 +189,15 @@ test("a paired device app sees the dashboard with its token and connects its cli
     assert.equal(updateAsked, 1);
     assert.ok(states.includes("connected"));
 
-    // Unpaired, the app is refused everywhere.
+    // A new pairing file is a token sitting on disk: it starts view only.
+    assert.equal(devices.describe("agent").canApprove, true);
+    const again = devices.pair("agent");
+    assert.notEqual(again.token, paired.token);
+    assert.equal(devices.describe("agent").canApprove, false, "pairing again turns approvals off");
+
+    // Unpaired, the app is refused everywhere, and paired again it starts over.
     devices.unpair("agent");
+    assert.equal(devices.describe("agent").canApprove, false);
     await until(() => devices.describe("agent").state === "not_installed", 5000, "the unpair");
     assert.equal((await fetch(`${base}/`, { headers: { authorization: `Bearer ${paired.token}` } })).status, 401);
     await until(() => states.includes("rejected"), 10000, "the client to be refused");
@@ -183,6 +206,27 @@ test("a paired device app sees the dashboard with its token and connects its cli
     await devices.shutdown();
     await rm(dataRoot, { recursive: true, force: true });
     await rm(appHome, { recursive: true, force: true });
+  }
+});
+
+test("devices paired before the approval switch keep approving; unpaired ones do not", async () => {
+  const dataRoot = await mkdtemp(path.join(os.tmpdir(), "rag-devices-migrate-"));
+  try {
+    await writeFile(path.join(dataRoot, "devices.json"), JSON.stringify({ allowLan: false, devices: {
+      agent: { enabled: true, manualRoutes: [], tokens: [{ hash: "0".repeat(64), label: "app", at: "2026-11-01T00:00:00.000Z" }], pairedAt: "2026-11-01T00:00:00.000Z" },
+      spare: { enabled: true, manualRoutes: [], tokens: [] },
+    } }));
+    const machines = [{ name: "win", remote: false, os: "windows" }, { name: "agent", remote: true, os: "mac" }, { name: "spare", remote: true, os: "windows" }, { name: "fresh", remote: true, os: "windows" }];
+    const devices = hubFor(dataRoot, machines, { autoStart: false });
+    assert.equal(devices.describe("agent").canApprove, true, "the Mac keeps approving, as it did");
+    assert.equal(devices.describe("spare").canApprove, false);
+    assert.equal(devices.describe("fresh").canApprove, false, "a new device starts view only");
+    const saved = JSON.parse(await readFile(path.join(dataRoot, "devices.json"), "utf8"));
+    assert.equal(saved.devices.agent.canApprove, true, "written down once");
+    assert.equal(saved.devices.spare.canApprove, false);
+    await devices.shutdown();
+  } finally {
+    await rm(dataRoot, { recursive: true, force: true });
   }
 });
 
@@ -207,7 +251,7 @@ test("a throwaway gateway serves /api/devices and list_devices", { timeout: 30_0
   }, null, 2));
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1", STUDIO_GATEWAY_DEVICES: "1", STUDIO_GATEWAY_NO_ROJO: "1" },
+    env: { ...process.env, ...DASHBOARD_ENV, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1", STUDIO_GATEWAY_DEVICES: "1", STUDIO_GATEWAY_NO_ROJO: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -228,7 +272,10 @@ test("a throwaway gateway serves /api/devices and list_devices", { timeout: 30_0
     assert.equal(body.tailscale.state, "disabled");
     assert.ok(body.listening.local);
 
-    const ping = await (await fetch(`${base}/api/devices/win/ping`, { method: "POST" })).json();
+    // A change through the dashboard API needs the window's token.
+    assert.equal((await fetch(`${base}/api/devices/win/ping`, { method: "POST" })).status, 403);
+    assert.equal((await fetch(`${base}/api/devices/agent/pair`, { method: "POST" })).status, 403, "no program mints a device token");
+    const ping = await (await fetch(`${base}/api/devices/win/ping`, { method: "POST", headers: DASHBOARD_HEADERS })).json();
     assert.equal(ping.result.pong, true);
 
     const mcp = await fetch(`${base}/mcp`, {
@@ -240,7 +287,7 @@ test("a throwaway gateway serves /api/devices and list_devices", { timeout: 30_0
     assert.match(text, /\\"state\\":\\"connected\\"/);
 
     // Other sites and DNS-rebinding pages are refused on this PC's port.
-    assert.equal((await fetch(`${base}/api/devices/win/ping`, { method: "POST", headers: { origin: "https://evil.example" } })).status, 403);
+    assert.equal((await fetch(`${base}/api/devices/win/ping`, { method: "POST", headers: { ...DASHBOARD_HEADERS, origin: "https://evil.example" } })).status, 403);
     const rebound = await new Promise((resolve, reject) => {
       http.get({ host: "127.0.0.1", port, path: "/api/status", headers: { host: `evil.example:${port}` } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject);
     });

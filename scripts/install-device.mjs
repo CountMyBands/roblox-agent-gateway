@@ -3,13 +3,17 @@
 // The app there runs in device mode: it shows this hub's dashboard and keeps
 // the machine's RAG client connected. See docs/DEVICES.md.
 //
-//   npm run install:device -- <machine> [--no-build] [--no-pair]
+//   npm run install:device -- <machine> --pairing <device.json> [--no-build]
+//   npm run install:device -- <machine> --no-pair [--no-build]
 //
 // Windows machines get dist/win-unpacked (from `npm run update` or `npm run
 // pack`) in %LOCALAPPDATA%\Programs\Roblox Agent Gateway, with Start menu and
 // Startup shortcuts. Macs build the app themselves (a Mac app cannot be built
 // on Windows) into /Applications, with a login item (LaunchAgent).
 // --no-build reuses the Mac's last build; --no-pair keeps the device's token.
+// Pairing hands out a device token, so only the hub's own window can do it
+// (lib/request-guard.js): Settings > Devices > <machine> > Pair saves the
+// device.json that --pairing takes. The file is deleted once it is installed.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,11 +28,17 @@ const LAUNCH_LABEL = "com.robloxagentgateway.app";
 const SOURCES = ["package.json", "package-lock.json", "electron", "public", "server.js", "config.json", "lib", "client", "reference"];
 
 const args = process.argv.slice(2);
-const name = args.find((arg) => !arg.startsWith("--"));
 const noBuild = args.includes("--no-build");
 const noPair = args.includes("--no-pair");
-if (!name) {
-  console.error("Usage: npm run install:device -- <machine> [--no-build] [--no-pair]");
+const pairingAt = args.indexOf("--pairing");
+const pairingFile = pairingAt >= 0 ? args[pairingAt + 1] : null;
+const name = args.find((arg, at) => !arg.startsWith("--") && args[at - 1] !== "--pairing");
+if (!name || (pairingAt >= 0 && !pairingFile) || (!noPair && !pairingFile)) {
+  console.error([
+    "Usage: npm run install:device -- <machine> --pairing <device.json> [--no-build]",
+    "       npm run install:device -- <machine> --no-pair [--no-build]",
+    "Pair the device in the gateway window (Settings > Devices > <machine> > Pair), which saves device.json.",
+  ].join("\n"));
   process.exit(1);
 }
 
@@ -75,11 +85,12 @@ function tarStream(cwd, entries) {
 const powershell = (script) => `powershell -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
 const psString = (text) => `'${String(text).replace(/'/g, "''")}'`;
 
-async function pair(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/api/devices/${encodeURIComponent(name)}/pair`, { method: "POST" }).catch((e) => { throw new Error(`the hub is not answering on port ${port} (${e.message}); start it (npm run update) first.`); });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || `pairing failed (HTTP ${response.status})`);
-  return body;
+// The pairing file the gateway window saved for this machine.
+function pairingFromFile(file) {
+  const paired = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (paired.device !== name) throw new Error(`${file} pairs '${paired.device}', not '${name}'.`);
+  if (!paired.token || !paired.hubUrl || !Array.isArray(paired.routes)) throw new Error(`${file} is not a pairing file from the gateway window.`);
+  return paired;
 }
 
 // ------------------------------------------------------------------ Windows
@@ -187,12 +198,14 @@ try {
   let deviceJson = null;
   if (!noPair) {
     step(`Pairing ${name} with the hub`);
-    const paired = await pair(Number(config.port) || 4747);
+    const paired = pairingFromFile(pairingFile);
     deviceJson = { hubUrl: paired.hubUrl, device: name, token: paired.token, routes: paired.routes };
     console.log(`hub: ${paired.hubUrl}; routes: ${paired.routes.map((route) => route.kind).join(", ")}`);
   }
   if (os === "windows") await installWindows(machine, deviceJson);
   else await installMac(machine, deviceJson);
+  // The token now lives on the device; leave no copy of it here.
+  if (pairingFile) { try { fs.rmSync(pairingFile); } catch {} }
 
   step("Waiting for it to connect");
   const port = Number(config.port) || 4747;

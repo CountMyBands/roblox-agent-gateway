@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
@@ -68,7 +69,7 @@ test("wait_for_playtest without a target picks an eligible Studio with the short
   }, null, 2));
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
+    env: { ...process.env, ...DASHBOARD_ENV, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -162,7 +163,7 @@ test("wait_for_playtest without a target picks an eligible Studio with the short
     assert.match(firstMoved.notes.join(" "), /no longer open/);
 
     // --- Play turned off on a picked Studio: its agent is moved, not refused.
-    await fetch(`${baseUrl}/api/tools/enabled`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ disabled: ["locked:start_stop_play", "b:start_stop_play"] }) });
+    await fetch(`${baseUrl}/api/tools/enabled`, { method: "POST", headers: { "content-type": "application/json", ...DASHBOARD_HEADERS }, body: JSON.stringify({ disabled: ["locked:start_stop_play", "b:start_stop_play"] }) });
     const third2 = await wait({ ticket: third.ticket, wait_seconds: 0 });
     assert.equal(third2.isError, false, JSON.stringify(third2));
     assert.equal(third2.target_studio_id, "a:s2");

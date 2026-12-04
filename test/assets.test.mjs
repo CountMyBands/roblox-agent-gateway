@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { decode, encode } from "../lib/assets/png.js";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +45,7 @@ fs.writeFileSync(path.join(LEFTOVER_STAGE, "tile.png"), "stale");
 process.env.STUDIO_GATEWAY_DATA_DIR = DATA_DIR;
 process.env.STUDIO_GATEWAY_EMBEDDED = "1";
 process.env.STUDIO_GATEWAY_SKIP_IMPORT = "1";
+Object.assign(process.env, DASHBOARD_ENV);
 
 const networkFetch = globalThis.fetch;
 const outbound = [];
@@ -78,9 +80,10 @@ const { gateway, assets } = server;
 after(async () => { await server.shutdown(false); fs.rmSync(DATA_DIR, { recursive: true, force: true }); });
 
 const origin = `http://127.0.0.1:${PORT}`;
-const post = (pathname, body) => fetch(`${origin}${pathname}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
+// What the dashboard window sends (the desktop app adds the token header).
+const post = (pathname, body, headers = DASHBOARD_HEADERS) => fetch(`${origin}${pathname}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body || {}) })
   .then(async (response) => ({ status: response.status, body: await response.json() }));
-const getJson = (pathname) => fetch(`${origin}${pathname}`).then((r) => r.json());
+const getJson = (pathname) => fetch(`${origin}${pathname}`, { headers: DASHBOARD_HEADERS }).then((r) => r.json());
 const structured = (result) => result.structuredContent ?? JSON.parse(result.content[0].text);
 
 for (let attempt = 0; attempt < 200 && gateway.status().backends[0].state !== "connected"; attempt++) {
@@ -204,6 +207,101 @@ test("asset_context resolves the place, the creator and the credential state for
 
   const group = structured(await assets.handleTool("asset_context", { target_studio_id: "test:beta" }));
   assert.deepEqual({ type: group.creator.type, id: group.creator.id }, { type: "group", id: "2000000002" });
+});
+
+test("approving, declining and reading a secret need the dashboard window's token; a program with no Origin gets 403", async () => {
+  const state = await getJson("/api/assets/state");
+  const account = state.activeAccount.id;
+  const keyReveal = `/api/assets/accounts/${account}/keys/${state.activeAccount.keys[0].id}/reveal`;
+  const cookieReveal = `/api/assets/accounts/${account}/cookie/reveal`;
+  const pending = structured(await assets.handleTool("upload_images", { target_studio_id: "test:alpha", images: [{ file: png("token-check.png", 40) }], model: MODEL }));
+  const id = pending.request_id;
+  const before = outbound.filter((entry) => entry.url.endsWith("/assets/v1/assets")).length;
+
+  // An agent's own HTTP client: no Origin header, and no token or a guessed one.
+  const refusals = [
+    ["no token", {}],
+    ["a wrong token", { "x-rag-dashboard": "not-the-token" }],
+    ["a token one character short", { "x-rag-dashboard": DASHBOARD_HEADERS["x-rag-dashboard"].slice(0, -1) }],
+    ["the token as a cookie of another name", { cookie: `rag_token=${DASHBOARD_HEADERS["x-rag-dashboard"]}` }],
+  ];
+  for (const [why, headers] of refusals) {
+    for (const action of ["approve", "deny"]) {
+      const refused = await post(`/api/assets/requests/${id}/${action}`, {}, headers);
+      assert.equal(refused.status, 403, `${action} with ${why}`);
+      assert.match(refused.body.error, /only the Roblox Agent Gateway window/);
+    }
+    for (const reveal of [keyReveal, cookieReveal, `${cookieReveal}/`, cookieReveal.toUpperCase().replace(account.toUpperCase(), account)]) {
+      const response = await fetch(`${origin}${reveal}`, { headers });
+      assert.equal(response.status, 403, `${reveal} with ${why}`);
+      const text = await response.text();
+      assert.equal(text.includes("key-eleven") || text.includes("cookie-eleven"), false, "no secret in a refusal");
+    }
+    // Other changes only the window makes are refused the same way.
+    assert.equal((await post("/api/assets/accounts", { label: "Agent's own account" }, headers)).status, 403, `new account with ${why}`);
+    assert.equal((await post("/api/assets/config", { uploadsLocked: false }, headers)).status, 403, `settings with ${why}`);
+    assert.equal((await post("/api/backends/restart-all", {}, headers)).status, 403, `restart with ${why}`);
+  }
+  // Slipping past the route pattern does not help: Express reads `#` and `\`
+  // differently from the guard, so those are refused before routing.
+  assert.equal((await fetch(`${origin}//api/assets/requests/${id}/approve`, { method: "POST" })).status, 403);
+  const raw = (method, pathname) => new Promise((resolve, reject) => {
+    const socket = net.connect(PORT, "127.0.0.1", () => socket.end(`${method} ${pathname} HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`));
+    let text = "";
+    socket.on("data", (chunk) => { text += chunk; });
+    socket.on("end", () => resolve(text));
+    socket.on("error", reject);
+  });
+  for (const [method, pathname] of [["GET", `${cookieReveal}#`], ["GET", `${keyReveal}#x`], ["GET", cookieReveal.replaceAll("/", "\\")], ["GET", `/api\\assets/accounts/${account}/cookie/reveal`], ["POST", `/api/assets/requests/${id}/approve#`], ["POST", `/api/assets/requests/${id}\\approve`]]) {
+    const reply = await raw(method, pathname);
+    assert.match(reply, /^HTTP\/1\.1 (403|400|404)/, `${method} ${pathname}`);
+    assert.equal(reply.includes("key-eleven") || reply.includes("cookie-eleven"), false, `${method} ${pathname} leaked a secret`);
+  }
+  assert.equal(assets.queue.get(id).state, "pending", "nothing above decided the request");
+  assert.equal(outbound.filter((entry) => entry.url.endsWith("/assets/v1/assets")).length, before, "and nothing was uploaded");
+
+  // An agent still reads what the dashboard shows, and MCP is untouched.
+  assert.equal((await fetch(`${origin}/api/assets/state`)).status, 200);
+  assert.equal((await fetch(`${origin}/api/status`)).status, 200);
+
+  // The window's token, with no Origin (the app's own requests) or its own.
+  assert.equal((await getJson(keyReveal)).value, "key-eleven");
+  assert.equal((await fetch(`${origin}${cookieReveal}`, { headers: { ...DASHBOARD_HEADERS, origin } }).then((r) => r.json())).value, "cookie-eleven");
+  const approved = await post(`/api/assets/requests/${id}/approve`, {});
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  assert.equal(approved.body.request.state, "completed", JSON.stringify(approved.body));
+  // Another site's page is refused whatever it sends.
+  assert.equal((await post(`/api/assets/requests/${id}/deny`, {}, { ...DASHBOARD_HEADERS, origin: "https://evil.example" })).status, 403);
+});
+
+test("a gateway run without the app hands its token to one browser through a one-time link", async () => {
+  const { createDashboardAuth, DASHBOARD_COOKIE } = await import("../lib/dashboard-auth.js");
+  const env = { STUDIO_GATEWAY_DASHBOARD_TOKEN: "fixed-for-this-test" };
+  const auth = createDashboardAuth({ env });
+  assert.equal(env.STUDIO_GATEWAY_DASHBOARD_TOKEN, undefined, "children never inherit the token");
+  assert.equal(auth.token, "fixed-for-this-test");
+  assert.equal(createDashboardAuth({ env: {} }).token.length, 64, "a random token by default");
+  assert.notEqual(createDashboardAuth({ env: {} }).token, createDashboardAuth({ env: {} }).token);
+  const code = new URL(auth.loginUrl("http://127.0.0.1:4747")).searchParams.get("code");
+  const reply = () => { const out = { cookies: [] }; return Object.assign(out, { status(code) { out.code = code; return out; }, type() { return out; }, send(body) { out.body = body; return out; }, set() { return out; }, cookie(name, value, options) { out.cookies.push({ name, value, options }); return out; }, redirect(code, to) { out.code = code; out.to = to; return out; } }); };
+  const first = reply();
+  auth.login({ query: { code } }, first);
+  assert.deepEqual([first.code, first.to], [302, "/"]);
+  assert.deepEqual(first.cookies, [{ name: DASHBOARD_COOKIE, value: "fixed-for-this-test", options: { httpOnly: true, sameSite: "strict", path: "/" } }]);
+  const second = reply();
+  auth.login({ query: { code } }, second);
+  assert.equal(second.code, 403, "each link works once");
+  const cookie = `a=b; ${DASHBOARD_COOKIE}=fixed-for-this-test`;
+  assert.equal(auth.verify({ cookie }), true, "a read with the cookie");
+  assert.equal(auth.verify({ cookie: `${DASHBOARD_COOKIE}=nope` }), false);
+  // The cookie also goes to every other port of 127.0.0.1, so a change with it
+  // must come from this exact origin.
+  const host = "127.0.0.1:4747";
+  assert.equal(auth.verify({ cookie, host, origin: "http://127.0.0.1:4747" }, "POST"), true);
+  assert.equal(auth.verify({ cookie, host, origin: "http://127.0.0.1:9999" }, "POST"), false, "another local port");
+  assert.equal(auth.verify({ cookie, host }, "POST"), false, "no Origin");
+  assert.equal(auth.verify({ "x-rag-dashboard": "fixed-for-this-test" }, "POST"), true, "the app's header needs no Origin");
+  assert.equal(auth.verify({}), false);
 });
 
 // ---------------------------------------------------------- media batches
@@ -998,7 +1096,7 @@ test("the dashboard API serves asset state, previews from the snapshot, and neve
   const keyId = state.activeAccount.keys[0].id;
   assert.equal((await getJson(`/api/assets/accounts/${state.activeAccount.id}/keys/${keyId}/reveal`)).value, "key-eleven");
   assert.equal((await getJson(`/api/assets/accounts/${state.activeAccount.id}/cookie/reveal`)).value, "cookie-eleven");
-  assert.equal((await fetch(`${origin}/api/assets/accounts/${state.activeAccount.id}/keys/nope/reveal`)).status, 404);
+  assert.equal((await fetch(`${origin}/api/assets/accounts/${state.activeAccount.id}/keys/nope/reveal`, { headers: DASHBOARD_HEADERS })).status, 404);
 
   const file = png("snapshot-original.png", 50, 2);
   const original = fs.readFileSync(file);

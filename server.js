@@ -33,10 +33,19 @@ import { LUAU_EDIT_STATE, createStudioCloser, undoStep } from "./lib/studio-clos
 import { createRelayForward } from "./lib/relay-forward.js";
 import { createDevices } from "./lib/devices.js";
 import { createUpdates } from "./lib/updates.js";
-import { guardRequests } from "./lib/request-guard.js";
+import { createRequestGuard, guardRequests } from "./lib/request-guard.js";
+import { DASHBOARD_LOGIN_PATH, createDashboardAuth } from "./lib/dashboard-auth.js";
+import { osSecretProtector } from "./lib/secret-protector.js";
 import { claimsProcess, describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from "./lib/studio-identity.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+// The dashboard window's per-launch token, made before anything is spawned so
+// no child inherits a fixed one from the environment (lib/dashboard-auth.js).
+const dashboardAuth = createDashboardAuth();
+// For the desktop app, which adds it to its own window's requests: only once
+// this gateway holds its port, so a program that took the port first never
+// receives it.
+export const dashboardToken = () => (httpServer?.listening ? dashboardAuth.token : null);
 // A packaged desktop app is installed in a read-only location. Keep mutable
 // state in Electron's userData directory; `npm run server` from a checkout
 // keeps it in data/ (gitignored), never in the tracked config.json, which is
@@ -2675,6 +2684,8 @@ gateway.assets = createAssetService({
   endpoint: `http://127.0.0.1:${gateway.config.port}/mcp`,
   // Tests and throwaway data directories must never pull the real accounts in.
   importLegacy: process.env.STUDIO_GATEWAY_SKIP_IMPORT !== "1",
+  // The desktop app seals keys and cookies with the OS keychain; plain node cannot.
+  protector: await osSecretProtector(),
 });
 
 // Rojo projects (formerly the Rojo Multiplex app). The bundled rojo.exe is
@@ -2877,7 +2888,8 @@ function trackRequests(req, res, next) {
 
 const app = express();
 app.use(trackRequests);
-app.use(guardRequests);
+app.use(createRequestGuard({ dashboard: (headers, method) => dashboardAuth.verify(headers, method) }));
+app.get(DASHBOARD_LOGIN_PATH, (req, res) => dashboardAuth.login(req, res));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(ROOT, "public")));
 app.use("/api/assets", gateway.assets.router);
@@ -3143,7 +3155,9 @@ app.post("/api/quit", (_req, res) => {
 
 const httpServer = app.listen(LISTEN_PORT, "127.0.0.1", () => {
   gateway.log({ type: "gateway", message: `listening on http://127.0.0.1:${LISTEN_PORT}${LISTEN_PORT !== gateway.config.port ? ` behind the doorway at http://127.0.0.1:${gateway.config.port}` : ""}` });
-  if (!EMBEDDED) console.log(`Dashboard: http://127.0.0.1:${gateway.config.port}/`);
+  // Without the desktop app, a browser gets the dashboard's token from this
+  // one-time link; the plain address shows the dashboard but cannot change anything.
+  if (!EMBEDDED) console.log(`Dashboard: ${dashboardAuth.loginUrl(`http://127.0.0.1:${gateway.config.port}`)}`);
 });
 export { gateway };
 export const assets = gateway.assets;

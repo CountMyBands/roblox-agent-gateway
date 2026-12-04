@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createDoorway } from "../lib/doorway.mjs";
@@ -244,7 +245,7 @@ test("a gateway restart behind the doorway: calls in flight finish, calls during
   const startGateway = () => {
     const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
       cwd: ROOT,
-      env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1", STUDIO_GATEWAY_LISTEN_PORT: String(gatewayPort), STUDIO_GATEWAY_RELAY_LISTEN_PORT: String(relayUpstreamPort) },
+      env: { ...process.env, ...DASHBOARD_ENV, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1", STUDIO_GATEWAY_LISTEN_PORT: String(gatewayPort), STUDIO_GATEWAY_RELAY_LISTEN_PORT: String(relayUpstreamPort) },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -269,7 +270,7 @@ test("a gateway restart behind the doorway: calls in flight finish, calls during
     const inFlight = echo("in-flight", 1500);
     await sleep(300);
     const exited = new Promise((resolve) => first.once("exit", resolve));
-    await fetch(`http://127.0.0.1:${gatewayPort}/api/quit`, { method: "POST" });
+    await fetch(`http://127.0.0.1:${gatewayPort}/api/quit`, { method: "POST", headers: DASHBOARD_HEADERS });
 
     // While the old one drains and exits, a new call arrives. Wait until it
     // really turns new work away (a slow machine may not have started yet).

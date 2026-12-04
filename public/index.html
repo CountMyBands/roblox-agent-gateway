@@ -636,9 +636,9 @@
     </div>
   </form>
   <div id="a-connect" hidden>
-    <div class="k" title="Installs the app over SSH and pairs it. Run it in the hub repo.">Install command</div>
+    <div class="k" title="Installs the app over SSH with the pairing file. Run it in the hub repo.">Install command</div>
     <div class="cmd-line"><code id="a-install"></code><button type="button" id="a-copy-install" class="small">Copy</button></div>
-    <div class="hint" style="margin-top:10px">Or put device.json in the app's data folder on that machine.</div>
+    <div class="hint" style="margin-top:10px">Download the pairing file first.</div>
     <div class="form-actions">
       <button type="button" id="a-pair">Download pairing file</button>
       <button type="button" id="a-done" class="white">Done</button>
@@ -826,8 +826,8 @@ function renderAlerts() {
     }
     for (const b of state.status.backends) {
       if (!b.enabled) continue;
-      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is down: ${b.lastError || "no error recorded"}` });
-      else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, html: `<b>${b.name}</b> (${b.label}) is connecting…` });
+      if (b.state === "down") alerts.push({ kind: "err", backend: b.name, html: `<b>${escHtml(b.name)}</b> (${escHtml(b.label)}) is down: ${escHtml(b.lastError || "no error recorded")}` });
+      else if (b.state === "connecting") alerts.push({ kind: "warn", backend: b.name, html: `<b>${escHtml(b.name)}</b> (${escHtml(b.label)}) is connecting…` });
     }
   }
   const key = JSON.stringify(alerts);
@@ -1329,6 +1329,9 @@ async function refreshProjects() {
 const DEVICE_LABEL = { connected: "Connected", connecting: "Connecting", disconnected: "Reconnecting", error: "Error", off: "Off", not_installed: "Not installed" };
 const DEVICE_DOT = { connected: "connected", connecting: "connecting", disconnected: "connecting", error: "down", off: "disabled", not_installed: "disabled" };
 const ROUTE_NAME = { local: "local", ssh: "SSH", tailscale: "Tailscale", lan: "LAN", manual: "a manual route" };
+// Text that goes into innerHTML. The window's requests carry the dashboard's
+// token, so nothing a machine or an agent wrote may become markup here.
+const escHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const deviceFor = (name) => state.status?.devices?.devices?.find((d) => d.name === name) || null;
 function fmtBytes(bytes) {
   if (!bytes) return "?";
@@ -1369,7 +1372,7 @@ function deviceActions(d) {
   return out;
 }
 // How to put the app on a machine that does not have it yet.
-const installHint = (d) => `Not installed · npm run install:device -- ${d.name}`;
+const installHint = (d) => `Not installed · pair it, then npm run install:device -- ${d.name} --pairing device.json`;
 
 async function deviceAction(d, action) {
   try {
@@ -2020,7 +2023,7 @@ $("add-form").addEventListener("submit", async (event) => {
     $("add-form").hidden = true;
     $("a-connect").hidden = false;
     $("a-title").textContent = `Connect the app on ${name}`;
-    $("a-install").textContent = `npm run install:device -- ${name}`;
+    $("a-install").textContent = `npm run install:device -- ${name} --pairing device.json`;
   } catch (e) { toast(e.message, true); }
   finally { submit.disabled = false; submit.textContent = "Add device"; }
 });

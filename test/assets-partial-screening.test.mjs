@@ -12,6 +12,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { encode } from "../lib/assets/png.js";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -51,6 +52,7 @@ fs.writeFileSync(path.join(DATA_DIR, "config.json"), JSON.stringify({
 process.env.STUDIO_GATEWAY_DATA_DIR = DATA_DIR;
 process.env.STUDIO_GATEWAY_EMBEDDED = "1";
 process.env.STUDIO_GATEWAY_SKIP_IMPORT = "1";
+Object.assign(process.env, DASHBOARD_ENV);
 
 const networkFetch = globalThis.fetch;
 const outbound = [];
@@ -69,7 +71,7 @@ const { gateway, assets } = server;
 after(async () => { await server.shutdown(false); fs.rmSync(DATA_DIR, { recursive: true, force: true }); });
 
 const origin = `http://127.0.0.1:${PORT}`;
-const post = (pathname, body) => fetch(`${origin}${pathname}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
+const post = (pathname, body) => fetch(`${origin}${pathname}`, { method: "POST", headers: { "content-type": "application/json", ...DASHBOARD_HEADERS }, body: JSON.stringify(body || {}) })
   .then(async (response) => ({ status: response.status, body: await response.json() }));
 const structured = (result) => result.structuredContent ?? JSON.parse(result.content[0].text);
 

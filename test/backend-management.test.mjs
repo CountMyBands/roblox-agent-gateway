@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { DASHBOARD_ENV, DASHBOARD_HEADERS } from "./dashboard-token.mjs";
 
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(TEST_DIR);
@@ -19,8 +20,9 @@ const reservePort = () => new Promise((resolve, reject) => {
   });
 });
 
-async function request(baseUrl, route, options) {
-  const response = await fetch(`${baseUrl}${route}`, options);
+// As the dashboard window sends it, token and all.
+async function request(baseUrl, route, options = {}) {
+  const response = await fetch(`${baseUrl}${route}`, { ...options, headers: { ...options.headers, ...DASHBOARD_HEADERS } });
   const body = await response.json();
   return { response, body };
 }
@@ -56,7 +58,7 @@ test("adds machines and safely renames their configuration, cache, and tool rule
 
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
+    env: { ...process.env, ...DASHBOARD_ENV, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });

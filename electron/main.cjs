@@ -252,13 +252,29 @@ async function request(pathname, options = {}) {
     const response = await fetch(`${gatewayOrigin}${pathname}`, {
       ...options,
       signal: controller.signal,
-      headers: { "content-type": "application/json", ...(device ? { authorization: `Bearer ${device.token}` } : {}), ...(options.headers || {}) },
+      headers: { "content-type": "application/json", ...(device ? { authorization: `Bearer ${device.token}` } : {}), ...dashboardHeaders(), ...(options.headers || {}) },
     });
     if (!response.ok) throw new Error(`Gateway returned HTTP ${response.status}`);
     return await response.json();
   } finally {
     clearTimeout(timer);
   }
+}
+
+// The gateway's per-launch dashboard token (lib/dashboard-auth.js), when this
+// app runs the gateway. Only this process and its window's requests carry it:
+// it is added on the way out, so the page's scripts never see it.
+const DASHBOARD_HEADER = "X-RAG-Dashboard";
+const dashboardToken = () => (ownsGateway && typeof gatewayModule?.dashboardToken === "function" ? gatewayModule.dashboardToken() : null);
+const dashboardHeaders = () => { const token = dashboardToken(); return token ? { [DASHBOARD_HEADER]: token } : {}; };
+
+function signDashboardRequests() {
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["*://*/*"] }, (details, callback) => {
+    const token = dashboardToken();
+    if (token && details.url.startsWith(`${windowOrigin}/`)) details.requestHeaders[DASHBOARD_HEADER] = token;
+    callback({ requestHeaders: details.requestHeaders });
+  });
+  if (!dashboardToken()) appendDesktopLog("This app did not start the gateway (another one holds the port), so the window can look but not approve or change anything.");
 }
 
 async function readStatus() {
@@ -778,6 +794,7 @@ if (hasLock) {
     doorway.active = await ensureDoorway();
     if (doorway.active) gatewayOrigin = `http://127.0.0.1:${doorway.gatewayPort}`;
     await ensureGateway();
+    signDashboardRequests();
     windowAllowed = true;
     if (!hiddenAtLaunch) createWindow({ showWhenReady: true });
     createTray();

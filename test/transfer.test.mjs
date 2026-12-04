@@ -69,7 +69,7 @@ async function startGateway(mockEnv, attempt = 0, extra = () => ({})) {
   }, null, 2));
   const child = spawn(process.execPath, [path.join(ROOT, "server.js")], {
     cwd: ROOT,
-    env: { ...process.env, STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
+    env: { ...process.env, STUDIO_GATEWAY_DASHBOARD_TOKEN: dashboardToken(), STUDIO_GATEWAY_DATA_DIR: dataRoot, STUDIO_GATEWAY_SKIP_IMPORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -210,6 +210,10 @@ test("copy_instance/paste_instance relay opaque payloads over HTTP without expos
   }
 });
 
+// The dashboard window's token (lib/dashboard-auth.js) for these gateways;
+// a declaration, so startGateway above can use it before this line runs.
+function dashboardToken() { return "test-dashboard-token-transfer"; }
+
 test("falls back to base64 chunks through execute_luau when a Studio has no Network capability", { timeout: 30_000 }, async () => {
   // 300 KB of payload forces several 90k-character copy chunks and two 200k
   // paste chunks, so the reassembly paths are really exercised.
@@ -225,10 +229,10 @@ test("falls back to base64 chunks through execute_luau when a Studio has no Netw
     const flagged = (await fetch(`${gw.baseUrl}/api/status`).then((r) => r.json())).backends.find((b) => b.name === "test").relay;
     assert.equal(flagged.mode, "inline");
     assert.match(flagged.reason, /no Network capability/);
-    const recheck = await fetch(`${gw.baseUrl}/api/backends/test/relay-check`, { method: "POST" }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    const recheck = await fetch(`${gw.baseUrl}/api/backends/test/relay-check`, { method: "POST", headers: { "x-rag-dashboard": dashboardToken() } }).then(async (r) => ({ status: r.status, body: await r.json() }));
     assert.equal(recheck.status, 200, JSON.stringify(recheck.body));
     assert.equal(recheck.body.relay.mode, "inline");
-    assert.equal((await fetch(`${gw.baseUrl}/api/backends/nope/relay-check`, { method: "POST" })).status, 404);
+    assert.equal((await fetch(`${gw.baseUrl}/api/backends/nope/relay-check`, { method: "POST", headers: { "x-rag-dashboard": dashboardToken() } })).status, 404);
 
     const copied = jsonText(await client.callTool({ name: "copy_instance", arguments: { target_studio_id: "test:alpha", instance_paths: ["game.Workspace.BigModel"], label: "big" } }));
     assert.equal(copied.ok, true, JSON.stringify(copied));
@@ -290,11 +294,11 @@ test("each Studio's relay reach is checked on its own, with the cause and fix of
     assert.equal(check.mode, "inline");
     assert.equal(check.check.cause, "allowlist");
     // Re-check one Studio from its row.
-    const recheck = await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:beta")}/relay-check`, { method: "POST" }).then(async (r) => ({ status: r.status, body: await r.json() }));
+    const recheck = await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:beta")}/relay-check`, { method: "POST", headers: { "x-rag-dashboard": dashboardToken() } }).then(async (r) => ({ status: r.status, body: await r.json() }));
     assert.equal(recheck.status, 200, JSON.stringify(recheck.body));
     assert.equal(recheck.body.relay.mode, "inline");
     assert.equal(recheck.body.relay.cause, "allowlist");
-    assert.equal((await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:nope")}/relay-check`, { method: "POST" })).status, 404);
+    assert.equal((await fetch(`${baseUrl}/api/studios/${encodeURIComponent("test:nope")}/relay-check`, { method: "POST", headers: { "x-rag-dashboard": dashboardToken() } })).status, 404);
   } catch (error) {
     error.message += `\nGateway output:\n${gw.output()}`;
     throw error;
