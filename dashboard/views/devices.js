@@ -47,6 +47,68 @@ export function minutesLeft(closesAt, now) {
   return Number.isFinite(t) ? Math.max(1, Math.ceil((t - now) / 60000)) : null;
 }
 
+/** Raw machine-prefixed Studio id (e.g. "agent:84261289-..."), never shown as a window title. */
+const RAW_TARGET_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
+const GENERIC_DATAMODEL_NAME = /^(?:place\d*|game)$/i;
+
+/**
+ * Whether a studio row is a Studio the user genuinely opened himself (only those
+ * get tagged "Yours"). Legacy fixtures without owner/kind keep 'user'.
+ * @param {*} studio
+ */
+export function isUserOwned(studio) {
+  if (!studio) return false;
+  if (studio.owner) return studio.owner === 'user';
+  if (studio.kind && studio.kind !== 'user') return false;
+  return true;
+}
+
+/**
+ * Plain human-readable name for a Studio window, never a raw agent:<uuid> id.
+ * @param {*} studio @param {string} id @returns {string}
+ */
+export function readableStudioName(studio, id) {
+  const usable = (/** @type {*} */ v) => typeof v === 'string' && v.trim() && v.trim() !== id && !RAW_TARGET_ID.test(v.trim());
+  const place = usable(studio?.place?.name) ? String(studio.place.name).trim() : null;
+  const own = usable(studio?.name) ? String(studio.name).trim() : null;
+  if (place && !GENERIC_DATAMODEL_NAME.test(place)) return place;
+  if (own && !GENERIC_DATAMODEL_NAME.test(own)) return own;
+  if (place) return place;
+  if (own) return own;
+  const owner = studio?.owner ?? studio?.kind ?? null;
+  if (owner === 'startPage' || studio?.noPlaceOpen) return 'Studio Start Page';
+  if (owner === 'playSession' || studio?.playSession) {
+    const role = studio?.playSession?.role;
+    const num = studio?.playSession?.playerNumber;
+    if (role === 'server') return 'Playtest server';
+    if (role === 'client') return num ? `Playtest player ${num}` : 'Playtest client';
+    return 'Playtest window';
+  }
+  return 'Studio window';
+}
+
+/**
+ * Quiet note for play-session windows folded into a test copy or Studio row
+ * (e.g. "+2 players"), with their names and PIDs on hover.
+ * @param {*[]|null|undefined} sessions @returns {null|{text: string, tip: string, summary: string}}
+ */
+export function playSessionNote(sessions) {
+  if (!Array.isArray(sessions) || !sessions.length) return null;
+  const clients = sessions.filter((s) => s.role === 'client');
+  const servers = sessions.filter((s) => s.role === 'server');
+  const labelOf = (/** @type {*} */ s) => (s.role === 'server' ? 'Server' : s.role === 'client' ? (s.playerNumber ? `Player ${s.playerNumber}` : 'Client') : 'Playtest');
+  const ordered = [
+    ...servers,
+    ...[...clients].sort((a, b) => (a.playerNumber ?? 999) - (b.playerNumber ?? 999)),
+    ...sessions.filter((s) => s.role !== 'server' && s.role !== 'client'),
+  ];
+  const summary = ordered.map(labelOf).join(', ');
+  const tip = `Playtest windows: ${ordered.map((s) => `${labelOf(s)}${s.pid ? ` (pid ${s.pid})` : ''}`).join(', ')}`;
+  if (clients.length > 0) return { text: `+${plural(clients.length, 'player')}`, tip, summary };
+  if (servers.length > 0) return { text: '+Server', tip, summary };
+  return { text: `+${plural(sessions.length, 'window')}`, tip, summary };
+}
+
 /**
  * The status word, its tooltip and its tone for one window.
  * tone: 'use' (an agent works in it), 'crit' (broken), 'idle', 'plain'.
@@ -62,7 +124,7 @@ export function windowStatus(studio, { copy = null, now }) {
     const min = minutesLeft(copy.closesAt, now);
     return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
   }
-  if (studio && !studio.lastAgentCallAt) return { ...STATUS.yours, tone: 'plain' };
+  if (studio && !studio.lastAgentCallAt && isUserOwned(studio)) return { ...STATUS.yours, tone: 'plain' };
   return { ...STATUS.idle, tone: 'idle' };
 }
 
@@ -125,6 +187,26 @@ export function buildModel(map, now = Date.now()) {
       const g = groups.find((x) => keys.includes(String(x.key))) ?? groupFor(r.project, r.name);
       rojoGroup.set(r, g);
     }
+    // Belt-and-suspenders: play-session children linked to a copy or Studio on this
+    // machine fold into their parent row and never appear under Studio windows.
+    /** @type {Set<string>} */
+    const folded = new Set();
+    /** @type {Map<string, *[]>} */
+    const extraSessions = new Map();
+    const copyTargets = new Set((map.testCopies ?? []).map((/** @type {*} */ c) => c.target).filter(Boolean));
+    for (const s of studios.values()) {
+      if (s.machine !== m.id) continue;
+      const parentId = s.playSession?.parentTestCopy || s.playSession?.parentStudioId || null;
+      if (!s.playSession || !parentId || (!studios.has(parentId) && !copyTargets.has(parentId))) continue;
+      folded.add(s.id);
+      if (!extraSessions.has(parentId)) extraSessions.set(parentId, []);
+      extraSessions.get(parentId)?.push({ id: s.id, role: s.playSession.role, playerNumber: s.playSession.playerNumber ?? null, name: s.name, pid: s.pid ?? null, status: s.status, inUse: s.inUse });
+    }
+    const sessionsFor = (/** @type {string} */ id, /** @type {*} */ c, /** @type {*} */ s) => {
+      const base = c?.playSessions ?? s?.playSessions ?? [];
+      if (base.length) return base;
+      return extraSessions.get(id) ?? [];
+    };
     let studioCount = 0;
     let copyCount = 0;
     const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
@@ -133,9 +215,10 @@ export function buildModel(map, now = Date.now()) {
       const studioRow = (/** @type {string} */ id) => {
         const s = studios.get(id);
         const holds = rojo.filter((r) => holderOf(r) === id).map((r) => r.project);
+        const sessionNote = playSessionNote(sessionsFor(id, null, s));
         placed.add(id);
         studioCount += 1;
-        return { kind: 'studio', id, name: s?.place?.name || s?.name || id, status: windowStatus(s, { now }), holds, studio: s ?? null };
+        return { kind: 'studio', id, name: readableStudioName(s, id), status: windowStatus(s, { now }), holds, sessionNote, studio: s ?? null };
       };
       for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
         const holder = holderOf(r);
@@ -146,7 +229,7 @@ export function buildModel(map, now = Date.now()) {
         g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, status, holder, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studios.get(holder)?.place?.name || studios.get(holder)?.name || r.syncing?.name || holder}` : null });
         if (holder) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
-        if (holder && (g.source.studios ?? []).includes(holder)) {
+        if (holder && (g.source.studios ?? []).includes(holder) && !folded.has(holder)) {
           g.rows.at(-1).inlineHolder = true;
           g.rows.push(studioRow(holder));
         }
@@ -155,11 +238,13 @@ export function buildModel(map, now = Date.now()) {
         // closesAt comes with the full copy record in map.testCopies.
         const c = { ...(map.testCopies ?? []).find((x) => x.target === entry.target && entry.target), ...entry };
         const s = studios.get(c.target);
+        const sessions = sessionsFor(c.target, c, s);
+        const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
         copyCount += 1;
         placed.add(c.target);
-        return { kind: 'copy', id: c.target, name: c.purpose || s?.name || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status: windowStatus(s, { copy: c, now }), studio: s ?? null };
+        return { kind: 'copy', id: c.target, name: c.purpose || readableStudioName(s, c.target) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status: windowStatus(studioForStatus, { copy: c, now }), sessionNote: playSessionNote(sessions), studio: s ?? null };
       });
-      for (const id of g.source.studios ?? []) if (!placed.has(id)) g.rows.push(studioRow(id));
+      for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
       // 2026-12-04), saying which place it was copied from and where that
       // place is open: this machine first, else wherever it is.
@@ -244,11 +329,12 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
   if (!s && !c) return null;
   const machineId = String(id).slice(0, Math.max(0, String(id).indexOf(':')));
   const status = windowStatus(s, { copy: c, now });
-  const pid = proc?.pid ?? c?.pid ?? null;
+  const pid = proc?.pid ?? s?.pid ?? c?.pid ?? null;
   const age = Number.isFinite(proc?.age) ? proc.age + Math.max(0, (now - (proc.at ?? now)) / 1000) : null;
   const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
   const up = uptimeText(age ?? (Number.isFinite(opened) ? (now - opened) / 1000 : null));
   const placeId = s?.place?.id ?? c?.placeId ?? null;
+  const sessionNote = playSessionNote(c?.playSessions ?? s?.playSessions);
   const rojo = [...new Set([
     ...(map.rojo ?? []).filter((/** @type {*} */ r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === id).map((/** @type {*} */ r) => r.project),
     ...(s?.rojo ?? []),
@@ -256,14 +342,16 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
   const facts = [
     { k: 'State', v: status.word, tip: status.tip, crit: status.tone === 'crit' },
     c && from ? { k: 'From', v: from.replace(/^from /, '') } : null,
+    sessionNote ? { k: 'Playtest', v: sessionNote.summary, tip: sessionNote.tip } : null,
     { k: 'PID', v: pid ? String(pid) : proc ? 'Not found' : '…', mono: Boolean(pid), tip: !pid && proc?.problem ? String(proc.problem) : null },
     { k: 'Up', v: up ?? '—' },
     { k: 'Machine', v: (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label || machineId },
-    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || 'Place', sub: placeId ? String(placeId) : null } : null,
+    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : 'Place'), sub: placeId ? String(placeId) : null } : null,
     c?.file ? { k: 'File', v: c.file, mono: true, wrap: true } : null,
     rojo.length ? { k: 'Rojo', v: `Syncing ${rojo.join(', ')}` } : null,
   ].filter(Boolean);
-  return { copy: Boolean(c), title: c ? (c.purpose || s?.name || 'Playtest copy') : (s?.place?.name || s?.name || id), facts: /** @type {*} */ (facts) };
+  const startPage = Boolean(s?.owner === 'startPage' || s?.noPlaceOpen);
+  return { copy: Boolean(c), startPage, title: c ? (c.purpose || readableStudioName(s, id)) : readableStudioName(s, id), facts: /** @type {*} */ (facts) };
 }
 
 /**
@@ -293,14 +381,15 @@ export function windowActions(map, id, { hub, now, publish }) {
           : playing ? 'A playtest is running: stop it first'
             : null;
   const stuck = status.tone === 'crit' ? 'Studio is not answering' : null;
-  const name = c ? (c.purpose || s?.name || 'this copy') : (s?.place?.name || s?.name || id);
+  const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
+  const name = c ? (c.purpose || readableStudioName(s, id)) : readableStudioName(s, id);
   return {
     copy: Boolean(c), name,
     actions: [
-      { key: 'save', label: 'Save', off: all ?? stuck, confirm: false },
+      { key: 'save', label: 'Save', off: all ?? noPlace ?? stuck, confirm: false },
       // Publish saves first, so a window that can't save can't publish.
-      ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: all ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
-      { key: 'restart', label: 'Restart', off: all, confirm: !c },
+      ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: all ?? noPlace ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
+      { key: 'restart', label: 'Restart', off: all ?? noPlace, confirm: !c },
       { key: 'stop', label: 'Close', off: all, confirm: !c },
     ],
   };
@@ -448,7 +537,7 @@ export async function mount(ctx) {
   function draw() {
     const now = Date.now();
     const model = data ? buildModel(data, now) : null;
-    const sig = JSON.stringify([mode, error, model && model.columns.map((c) => [c.id, c.label, c.state, c.link?.state, c.groups.map((g) => [g.name, g.rows.map((r) => [r.kind, r.id, r.name, r.status?.word, r.port, r.holder, r.nested])])]), model?.gateway, panelSig()]);
+    const sig = JSON.stringify([mode, error, model && model.columns.map((c) => [c.id, c.label, c.state, c.link?.state, c.groups.map((g) => [g.name, g.rows.map((r) => [r.kind, r.id, r.name, r.status?.word, r.sessionNote?.text ?? null, r.port, r.holder, r.nested])])]), model?.gateway, panelSig()]);
     if (sig === lastSig) return;
     lastSig = sig;
     root.classList.toggle('list-mode', mode === 'list');
@@ -514,8 +603,14 @@ export async function mount(ctx) {
       'aria-label': `${r.kind === 'copy' ? 'Playtest copy' : 'Studio'} ${r.name}: details`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openPanel(/** @type {*} */ (rowTarget(r))); },
     },
       r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
-      r.from ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: r.from }, r.from)) : h('span', { class: 'nm' }, r.name),
-      h('span', { class: 'r' }, updateTag(r.studio), word));
+      r.from ? h('span', { class: 'nm2' },
+        h('span', { class: 'nm' }, r.name),
+        h('span', { class: 'from', title: r.sessionNote ? `${r.from} · ${r.sessionNote.text}` : r.from },
+          r.from,
+          r.sessionNote ? h('span', { class: 'sep' }, ' · ') : null,
+          r.sessionNote ? h('span', { class: 'sess', 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null))
+        : h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'r' }, !r.from && r.sessionNote ? h('span', { class: 'tag sess', tabindex: 0, 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null, updateTag(r.studio), word));
     return el;
   }
 
@@ -600,6 +695,7 @@ export async function mount(ctx) {
             : h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
           h('span', { class: 'r' },
             r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
+            r.kind === 'rojo' ? null : r.sessionNote ? h('span', { class: 'muted', 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null,
             r.kind === 'rojo' ? null : updateTag(r.studio),
             r.status?.word ? h('span', { class: r.status.tone === 'crit' ? 'crit' : null, 'data-tip': r.status.tip }, r.status.word) : null)))))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios' : 'No Studio open')))));
   }
@@ -798,7 +894,7 @@ export async function mount(ctx) {
         return;
       }
       render(panelEl,
-        head(f.copy ? icon('flask') : icon('studio'), f.title, f.copy ? 'Playtest copy' : 'Studio window'),
+        head(f.copy ? icon('flask') : icon('studio'), f.title, f.copy ? 'Playtest copy' : f.startPage ? 'No place open' : 'Studio window'),
         h('div', { class: 'dv-pbody' },
           h('dl', { class: 'dv-kv dv-win' }, f.facts.flatMap((x) => [
             h('dt', null, x.k),

@@ -34,6 +34,11 @@ import {
  * @property {{info: PlaceInfo, checkedAt: number}|null} [lastGood]  kept, marked stale, while the Studio does not answer
  * @property {string|null} [reportedName]  the DataModel's name
  * @property {boolean} [unpublished]       PlaceId 0
+ * @property {boolean} [noPlaceOpen]       Studio answered "Place is not open" (Start Page)
+ * @property {'Edit'|'Server'|'Client'|null} [probedDatamodel]  which DataModel answered the last read
+ * @property {'edit'|'server'|'client'|null} [runContext]       the DataModel's run context
+ * @property {boolean} [hadEdit]           this Studio ever answered on Edit (rules out standalone StartServer/StartClient)
+ * @property {string|null} [localPlayer]   Players.LocalPlayer.Name on a Client DataModel (e.g. "Player1")
  * @property {Promise<PlaceEntry>} [probing]
  *
  * @typedef {(fullId: string, code: string, datamodel: string, timeoutMs: number) => Promise<{text: string}|{error: string}>} RunLuau
@@ -48,15 +53,30 @@ local okType, creatorType = pcall(function() return game.CreatorType.Name end)
 local okPlace, placeId = pcall(function() return game.PlaceId end)
 local okGame, gameId = pcall(function() return game.GameId end)
 local okCreator, creatorId = pcall(function() return game.CreatorId end)
+local okRun, RunService = pcall(function() return game:GetService("RunService") end)
+local isEdit = okRun and RunService:IsEdit() or false
+local isServer = okRun and RunService:IsServer() or false
+local isClient = okRun and RunService:IsClient() or false
+local isRunning = okRun and RunService:IsRunning() or false
+local okPlayer, localPlayer = pcall(function()
+	local lp = game:GetService("Players").LocalPlayer
+	return lp and lp.Name or nil
+end)
 return HttpService:JSONEncode({
 	placeId = okPlace and placeId or -1,
 	universeId = okGame and gameId or -1,
 	creatorId = okCreator and creatorId or -1,
 	creatorType = okType and creatorType or "Unknown",
 	name = game.Name,
+	isEdit = isEdit,
+	isServer = isServer,
+	isClient = isClient,
+	isRunning = isRunning,
+	localPlayer = okPlayer and localPlayer or nil,
 })
 `;
 const ERROR_PREFIX = 'PLACE_ERROR:';
+const NO_PLACE_OPEN = /\bplace is not open\b/i;
 
 /**
  * Refuses anything that could not own an upload.
@@ -104,11 +124,20 @@ export function createPlaces({ activity, health, runLuau, probeTimeoutMs, clock,
       const timeoutMs = probeTimeoutMs(fullId);
       /** @type {{report: *}|{error: string}} */
       let run = { error: 'not read' };
+      /** @type {'Edit'|'Server'|'Client'|null} */
+      let probedDatamodel = null;
+      let noPlaceOpen = false;
       for (const datamodel of HEALTH_PLACES_PROBE_DATAMODELS) {
         const answer = await runLuau(fullId, LUAU_PLACE_INFO, datamodel, timeoutMs);
+        if ('error' in answer && NO_PLACE_OPEN.test(answer.error)) {
+          noPlaceOpen = true;
+          run = { error: `execute_luau on '${fullId}' failed: ${answer.error}` };
+          break;
+        }
         run = 'error' in answer ? { error: `execute_luau on '${fullId}' failed: ${answer.error}` } : parseReport(fullId, answer.text);
+        if (!('error' in run)) { probedDatamodel = datamodel; break; }
         // A Studio that did not answer will not answer for the other datamodel either.
-        if (!('error' in run) || health.unresponsive(fullId)) break;
+        if (health.unresponsive(fullId)) break;
       }
       const checkedAt = clock.now();
       const lastGood = previous?.lastGood || null;
@@ -117,14 +146,34 @@ export function createPlaces({ activity, health, runLuau, probeTimeoutMs, clock,
       if ('error' in run) {
         // Could not ask right now. A still-recent good answer stays usable; a
         // bad one never becomes good by being unreachable.
-        const keep = Boolean(previous?.info) && checkedAt - (previous?.checkedAt ?? 0) < HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS;
-        entry = { info: keep ? previous?.info ?? null : null, problem: `could not read the place from ${fullId}: ${run.error}`, checkedAt: keep ? previous?.checkedAt ?? checkedAt : checkedAt, probedAt: checkedAt, lastGood, reportedName: previous?.reportedName || null, unpublished: Boolean(previous?.unpublished) };
+        const keep = !noPlaceOpen && Boolean(previous?.info) && checkedAt - (previous?.checkedAt ?? 0) < HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS;
+        entry = {
+          info: keep ? previous?.info ?? null : null,
+          problem: `could not read the place from ${fullId}: ${run.error}`,
+          checkedAt: keep ? previous?.checkedAt ?? checkedAt : checkedAt,
+          probedAt: checkedAt,
+          lastGood: noPlaceOpen ? null : lastGood,
+          reportedName: noPlaceOpen ? null : previous?.reportedName || null,
+          unpublished: noPlaceOpen ? false : Boolean(previous?.unpublished),
+          noPlaceOpen,
+          probedDatamodel: noPlaceOpen ? null : previous?.probedDatamodel ?? null,
+          runContext: noPlaceOpen ? null : previous?.runContext ?? null,
+          hadEdit: Boolean(previous?.hadEdit),
+          localPlayer: noPlaceOpen ? null : previous?.localPlayer ?? null,
+        };
       } else {
         const checked = validatePlaceReport(run.report);
         const reportedName = typeof run.report?.name === 'string' && run.report.name.trim() ? run.report.name.trim() : null;
+        const localPlayer = typeof run.report?.localPlayer === 'string' && run.report.localPlayer.trim() ? run.report.localPlayer.trim() : null;
+        /** @type {'edit'|'server'|'client'|null} */
+        const runContext = probedDatamodel === 'Client' || (run.report?.isClient === true && run.report?.isServer !== true && run.report?.isEdit !== true) ? 'client'
+          : probedDatamodel === 'Server' || (run.report?.isServer === true && run.report?.isEdit !== true) ? 'server'
+            : probedDatamodel === 'Edit' || run.report?.isEdit === true ? 'edit' : null;
+        const hadEdit = Boolean(previous?.hadEdit) || probedDatamodel === 'Edit' || run.report?.isEdit === true;
+        const meta = { noPlaceOpen: false, probedDatamodel, runContext, hadEdit, localPlayer };
         entry = checked.info
-          ? { info: { ...checked.info, checkedAt: new Date(checkedAt).toISOString() }, problem: null, checkedAt, probedAt: checkedAt, lastGood: { info: checked.info, checkedAt }, reportedName }
-          : { info: null, problem: `${fullId}: ${checked.problem}`, checkedAt, probedAt: checkedAt, lastGood: null, reportedName, unpublished: run.report?.placeId === 0 };
+          ? { info: { ...checked.info, checkedAt: new Date(checkedAt).toISOString() }, problem: null, checkedAt, probedAt: checkedAt, lastGood: { info: checked.info, checkedAt }, reportedName, ...meta }
+          : { info: null, problem: `${fullId}: ${checked.problem}`, checkedAt, probedAt: checkedAt, lastGood: null, reportedName, unpublished: run.report?.placeId === 0, ...meta };
         const machine = machineOf(fullId);
         if (!checked.info && previous?.info) activity.event({ type: 'place', machine, studio: fullId, message: `place no longer valid: ${checked.problem}` });
         else if (checked.info && (previous?.info?.placeId !== checked.info.placeId || previous?.info?.creatorId !== checked.info.creatorId)) {

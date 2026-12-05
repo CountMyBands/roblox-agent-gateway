@@ -272,5 +272,6 @@ button.dv-row { width: 100%; font: inherit; text-align: left; }
 .hr-row .nm { color: var(--ink); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hr-row .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hr-none { padding: 12px 10px; font-size: 13px; color: var(--muted); }
-/* A window still on an older Studio plugin: a quiet grey tag (devices.js updateTag). */
-.dv-row .tag.upd { height: 18px; font-weight: 400; color: var(--muted); }
+/* A window still on an older Studio plugin or hosting playtest windows: a quiet grey tag. */
+.dv-row .tag.upd, .dv-row .tag.sess { height: 18px; font-weight: 400; color: var(--muted); }
+.dv-row .from .sess { color: var(--muted); }

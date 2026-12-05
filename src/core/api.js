@@ -169,6 +169,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   };
 
   function devicesMap() {
+    studios.studios.refreshInBackground?.();
     const hub = router.hub();
     const listed = studios.studios.snapshot();
     // Each copy's idle-close time (TEST_COPIES_IDLE_CLOSE_MINUTES after its last call), for "Closes in N min".
@@ -185,19 +186,51 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       if (e.kind === 'event' && e.type === 'call' && e.studio) agentCalls.set(e.studio, e.at);
       if (e.kind === 'decision' && e.constant === 'health.HEALTH_RECONNECT_INITIAL_MS' && e.machine) downAt.set(e.machine, e.at);
     }
+    const listedIds = new Set(listed.map((s) => s.target_studio_id));
+    const copyTargets = new Set(copies.map((c) => c.target).filter(Boolean));
+    /** @type {Map<string, {id: string, role: string, playerNumber: number|null, name: string, pid: number|null, status: string, inUse: boolean}[]>} */
+    const sessionsByParent = new Map();
+    /** @type {Set<string>} play-session windows folded into their parent copy or Studio */
+    const foldedIds = new Set();
+    for (const s of listed) {
+      const ps = s.playSession;
+      const parentId = ps?.parentTestCopy || ps?.parentStudioId || null;
+      if (!ps || !parentId || (!listedIds.has(parentId) && !copyTargets.has(parentId))) continue;
+      foldedIds.add(s.target_studio_id);
+      if (!sessionsByParent.has(parentId)) sessionsByParent.set(parentId, []);
+      sessionsByParent.get(parentId)?.push({
+        id: s.target_studio_id,
+        role: ps.role,
+        playerNumber: ps.playerNumber ?? null,
+        name: s.name || 'Playtest window',
+        pid: s.pid ?? null,
+        status: s.status,
+        inUse: s.inUse,
+      });
+    }
     const rows = listed.map((s) => {
       const copy = testCopies.copies.testCopyOf(s.target_studio_id);
       const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
+      const owner = copy ? 'testCopy' : (s.owner ?? 'user');
+      const playSessions = sessionsByParent.get(s.target_studio_id) ?? [];
       return {
-        id: s.target_studio_id, machine: s.machine, name: s.name,
+        id: s.target_studio_id, machine: s.machine, name: s.displayName || s.name,
         place: s.place ? { id: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null,
         project: projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
-        kind: copy ? 'testCopy' : 'user', ...(copy ? { purpose: copy.purpose ?? null } : {}),
-        status: s.status, inUse: s.inUse, heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
+        kind: owner, owner, ...(copy ? { purpose: copy.purpose ?? null } : {}),
+        ...(s.pid ? { pid: s.pid } : {}),
+        ...(s.noPlaceOpen ? { noPlaceOpen: true } : {}),
+        ...(s.playSession ? { playSession: s.playSession } : {}),
+        ...(playSessions.length ? { playSessions } : {}),
+        status: s.status, inUse: s.inUse || playSessions.some((p) => p.inUse), heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
         lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
         // Still on an older Studio plugin than the one on its machine: Devices shows "Restart Studio to finish the update".
         ...(rojo?.api.pluginRestart?.(s.target_studio_id) ? { pluginRestart: true } : {}),
       };
+    });
+    const enrichedCopies = copies.map((c) => {
+      const playSessions = c.target ? sessionsByParent.get(c.target) : null;
+      return playSessions?.length ? { ...c, playSessions } : c;
     });
     const machines = [...router.backends.values()].map((b) => {
       const mine = rows.filter((s) => s.machine === b.id);
@@ -210,12 +243,12 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         g.name ||= name;
         return g;
       };
-      for (const s of mine.filter((x) => x.kind === 'user')) {
+      for (const s of mine.filter((x) => x.kind !== 'testCopy' && !foldedIds.has(x.id))) {
         const g = group(s.project, s.place?.name ?? null);
         g.studios.push(s.id);
         for (const p of s.rojo ?? []) if (!g.rojo.includes(p)) g.rojo.push(p);
       }
-      for (const c of copies.filter((x) => x.machine === b.id)) {
+      for (const c of enrichedCopies.filter((x) => x.machine === b.id)) {
         group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state });
       }
       const via = b.remote ? reachVia(b) : null;
@@ -237,7 +270,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return {
       gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
       hub, machines, links, studios: rows,
-      testCopies: copies,
+      testCopies: enrichedCopies,
       // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
       rojo: rojo ? rojo.api.map().map((e) => ({ ...e, placeIds: rojo.api.list().find((p) => p.id === e.project)?.placeIds ?? null })) : leases.list(),
     };

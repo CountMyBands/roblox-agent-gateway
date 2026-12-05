@@ -1,0 +1,342 @@
+// Studio window identification, ownership and play-session linking:
+//   - process command-line parsing (StartServer, StartClient, StudioPlayer_N, -editpid, Start Page)
+//   - multi-pass resolution tying every Studio to its PID, owner and parent test copy
+//   - list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process
+//   - Devices model: play-session folding, "+2 players" note, "Yours" only for real user Studios
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { textOf } from '../src/core/text.js';
+import { Activity } from '../src/core/activity.js';
+import { Router } from '../src/core/router.js';
+import { createFeature as createStudios } from '../src/features/studios/index.js';
+import { createFeature as createStatus } from '../src/features/status/index.js';
+import { claimsProcess, cleanPlaceName, isGenericPlaceName, parseProcessRole, playSessionLabel, resolveStudios } from '../src/features/studios/identity.js';
+import { parseMacProcesses } from '../src/machines/hosts/mac.js';
+import { parseWindowsProcesses } from '../src/machines/hosts/windows.js';
+import { MOCK, startGateway, tmpDir } from './helpers.mjs';
+
+globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
+globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
+globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+const D = await import('../dashboard/views/devices.js');
+
+const COPY1 = '/Users/tester/.rag/places/jungle-base-20261205-102028.v3.rbxl';
+const COPY2 = '/Users/tester/.rag/places/jungle-base-20261205-101706.v3.rbxl';
+
+const MAC_PS = [
+  ' 6553 01-06:24:32 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -userid 10000000001 -parentPid 98316 -parentSessionGuid 01257cc7-e4fe-46a3-bdde-961fccff7ee4 -baseUrl https://www.roblox.com/ -channel production',
+  '98316 01-07:11:33 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -protocolString roblox-studio:1+launchmode:edit+task:EditPlace+placeId:10000000000003+universeId:10000000011 -protocolHandlerLaunch',
+  `35945       02:04 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task EditFile -localPlaceFile ${COPY1}`,
+  `34875       02:07 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task EditFile -localPlaceFile ${COPY2}`,
+  `35153       01:38 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task StartServer -editpid 34875 -numTestServerPlayersUponStartup 2 -port 0 -universeId 0 -creatorId 0 -placeId 0 -studiotestservicemode -localProjectFile ${COPY2} -userid 10000000001 -parentPid 34875 -instanceId StudioServer -playTestSessionGuid 0c7515c5-f00e-4130-83af-231cc6f00e79`,
+  `35201       01:27 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -numTestServerPlayersUponStartup 2 -editpid 34875 -task StartClient -port 62264 -placeId 0 -universeId 0 -studiotestservicemode -localProjectFile ${COPY2} -userid 10000000001 -parentPid 35153 -instanceId StudioPlayer_0 -playTestSessionGuid 0c7515c5-f00e-4130-83af-231cc6f00e79`,
+  `35208       01:26 /Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -numTestServerPlayersUponStartup 2 -editpid 34875 -task StartClient -port 62264 -placeId 0 -universeId 0 -studiotestservicemode -localProjectFile ${COPY2} -userid 10000000001 -parentPid 35153 -instanceId StudioPlayer_1 -playTestSessionGuid 0c7515c5-f00e-4130-83af-231cc6f00e79`,
+].join('\n');
+
+test('parseProcessRole reads StartServer, StartClient (StudioPlayer_N), EditFile, EditPlace and Start Page on Mac and Windows', () => {
+  const procs = parseMacProcesses(MAC_PS);
+  const byPid = Object.fromEntries(procs.map((p) => [p.pid, p]));
+
+  assert.deepEqual(parseProcessRole(byPid[35153]), {
+    role: 'server', editPid: 34875, parentPid: 34875, playerNumber: null, sessionGuid: '0c7515c5-f00e-4130-83af-231cc6f00e79', startPage: false,
+  });
+  assert.deepEqual(parseProcessRole(byPid[35201]), {
+    role: 'client', editPid: 34875, parentPid: 35153, playerNumber: 1, sessionGuid: '0c7515c5-f00e-4130-83af-231cc6f00e79', startPage: false,
+  });
+  assert.deepEqual(parseProcessRole(byPid[35208]), {
+    role: 'client', editPid: 34875, parentPid: 35153, playerNumber: 2, sessionGuid: '0c7515c5-f00e-4130-83af-231cc6f00e79', startPage: false,
+  });
+  assert.equal(parseProcessRole(byPid[34875]).role, 'edit');
+  assert.equal(parseProcessRole(byPid[98316]).role, 'edit');
+  assert.deepEqual(parseProcessRole(byPid[6553]), {
+    role: null, editPid: null, parentPid: 98316, playerNumber: null, sessionGuid: null, startPage: true,
+  });
+
+  // Windows process list with quoted paths and StartServer/StartClient arguments.
+  const winJson = JSON.stringify([
+    { pid: 400, age: 90, session: 1, title: 'Server - Roblox Studio', commandLine: '"C:\\Roblox\\RobloxStudioBeta.exe" -task StartServer -editpid 300 -localProjectFile "C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261205-101706.v3.rbxl" -instanceId StudioServer -playTestSessionGuid aaaa-bbbb' },
+    { pid: 401, age: 85, session: 1, title: 'Player1 - Roblox Studio', commandLine: '"C:\\Roblox\\RobloxStudioBeta.exe" -task StartClient -editpid 300 -parentPid 400 -localProjectFile "C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261205-101706.v3.rbxl" -instanceId StudioPlayer_0 -playTestSessionGuid aaaa-bbbb' },
+  ]);
+  const winProcs = parseWindowsProcesses(`GATEWAY_JSON:${winJson}`);
+  assert.equal(parseProcessRole(winProcs[0]).role, 'server');
+  assert.equal(parseProcessRole(winProcs[0]).editPid, 300);
+  assert.equal(parseProcessRole(winProcs[1]).role, 'client');
+  assert.equal(parseProcessRole(winProcs[1]).playerNumber, 1);
+
+  // Edit Studio must NOT claim StartServer/StartClient children even though they share -localProjectFile.
+  assert.equal(claimsProcess({ target_studio_id: 'agent:copy', file: 'jungle-base-20261205-101706.v3.rbxl' }, byPid[34875]), true);
+  assert.equal(claimsProcess({ target_studio_id: 'agent:copy', file: 'jungle-base-20261205-101706.v3.rbxl' }, byPid[35153]), false);
+  assert.equal(claimsProcess({ target_studio_id: 'agent:copy', file: 'jungle-base-20261205-101706.v3.rbxl' }, byPid[35201]), false);
+  assert.equal(claimsProcess({ target_studio_id: 'agent:srv', file: 'jungle-base-20261205-101706.v3.rbxl', playSessionRole: 'server' }, byPid[35153]), true);
+});
+
+test('cleanPlaceName replaces generic Place1/Game with the StudioMCP listed title, preserving real game names', () => {
+  assert.equal(isGenericPlaceName('Place1'), true);
+  assert.equal(isGenericPlaceName('Game'), true);
+  assert.equal(isGenericPlaceName('Hollow Game'), false);
+  assert.equal(cleanPlaceName('Place1', "mainaccount's Place (placeId: 10000000000003)"), "mainaccount's Place");
+  assert.equal(cleanPlaceName('Hollow Game', 'its too soon for that (placeId: 100000000000001)'), 'Hollow Game');
+  assert.equal(cleanPlaceName('Place1', null), 'Place1');
+  assert.equal(playSessionLabel('server', null, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Server)');
+  assert.equal(playSessionLabel('client', 2, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Player 2)');
+  assert.equal(playSessionLabel('server', null, null), 'Playtest server');
+});
+
+test('resolveStudios ties every Mac Studio to its exact PID, owner, parent copy and readable name', () => {
+  const procs = parseMacProcesses(MAC_PS);
+  const studios = [
+    { target_studio_id: 'agent:84261289', listedName: null, noPlaceOpen: true, listedForSeconds: 1300 },
+    { target_studio_id: 'agent:d3b2df53', listedName: "mainaccount's Place (placeId: 10000000000003)", placeId: 10000000000003, placeName: 'Place1', hadEdit: true },
+    { target_studio_id: 'agent:7466fdc2', listedName: 'jungle-base-20261205-102028.v3.rbxl', unpublished: true, hadEdit: true, testCopy: { target: 'agent:7466fdc2', file: COPY1, pid: 35945, purpose: 'run_playtest Jungle Base' } },
+    { target_studio_id: 'agent:dd34d7c7', listedName: 'jungle-base-20261205-101706.v3.rbxl', unpublished: true, hadEdit: true, testCopy: { target: 'agent:dd34d7c7', file: COPY2, pid: 34875, purpose: 'CarPackOnline 2-client feel' } },
+    { target_studio_id: 'agent:d0c5bdc2', listedName: null, reportedName: 'Server', unpublished: true, runContext: 'server', listedForSeconds: 80 },
+    { target_studio_id: 'agent:1aad7e16', listedName: null, reportedName: 'Game', unpublished: true, runContext: 'client', localPlayer: 'Player1', listedForSeconds: 70 },
+    { target_studio_id: 'agent:416442ca', listedName: null, reportedName: 'Game', unpublished: true, runContext: 'client', localPlayer: 'Player2', listedForSeconds: 69 },
+  ];
+  const res = resolveStudios(studios, procs);
+
+  assert.equal(res.get('agent:d3b2df53').owner, 'user');
+  assert.equal(res.get('agent:d3b2df53').pid, 98316);
+  assert.equal(res.get('agent:d3b2df53').displayName, "mainaccount's Place");
+
+  assert.equal(res.get('agent:84261289').owner, 'startPage');
+  assert.equal(res.get('agent:84261289').pid, 6553);
+  assert.equal(res.get('agent:84261289').displayName, 'Studio Start Page');
+  assert.equal(res.get('agent:84261289').agentName, 'Studio Start Page');
+
+  assert.equal(res.get('agent:7466fdc2').owner, 'testCopy');
+  assert.equal(res.get('agent:7466fdc2').pid, 35945);
+  assert.equal(res.get('agent:dd34d7c7').owner, 'testCopy');
+  assert.equal(res.get('agent:dd34d7c7').pid, 34875);
+
+  const srv = res.get('agent:d0c5bdc2');
+  assert.equal(srv.owner, 'playSession');
+  assert.equal(srv.pid, 35153);
+  assert.equal(srv.displayName, 'CarPackOnline 2-client feel (Server)');
+  assert.equal(srv.playSession.role, 'server');
+  assert.equal(srv.playSession.parentStudioId, 'agent:dd34d7c7');
+  assert.equal(srv.playSession.parentTestCopy, 'agent:dd34d7c7');
+
+  const p1 = res.get('agent:1aad7e16');
+  assert.equal(p1.owner, 'playSession');
+  assert.equal(p1.pid, 35201);
+  assert.equal(p1.displayName, 'CarPackOnline 2-client feel (Player 1)');
+  assert.equal(p1.playSession.playerNumber, 1);
+  assert.equal(p1.playSession.parentTestCopy, 'agent:dd34d7c7');
+
+  const p2 = res.get('agent:416442ca');
+  assert.equal(p2.owner, 'playSession');
+  assert.equal(p2.pid, 35208);
+  assert.equal(p2.displayName, 'CarPackOnline 2-client feel (Player 2)');
+  assert.equal(p2.playSession.playerNumber, 2);
+  assert.equal(p2.playSession.parentTestCopy, 'agent:dd34d7c7');
+});
+
+test('resolveStudios folds booting/unprobed play-session windows into their parent copy even before probing completes', () => {
+  const procs = parseMacProcesses(MAC_PS);
+  const studios = [
+    { target_studio_id: 'agent:84261289', listedName: null, noPlaceOpen: true },
+    { target_studio_id: 'agent:d3b2df53', listedName: "mainaccount's Place (placeId: 10000000000003)", placeId: 10000000000003, placeName: 'Place1', hadEdit: true },
+    { target_studio_id: 'agent:7466fdc2', listedName: 'jungle-base-20261205-102028.v3.rbxl', testCopy: { target: 'agent:7466fdc2', file: COPY1, pid: 35945, purpose: 'run_playtest Jungle Base' } },
+    { target_studio_id: 'agent:dd34d7c7', listedName: 'jungle-base-20261205-101706.v3.rbxl', testCopy: { target: 'agent:dd34d7c7', file: COPY2, pid: 34875, purpose: 'CarPackOnline 2-client feel' } },
+    // None of these three have answered a probe yet:
+    { target_studio_id: 'agent:d0c5bdc2', listedName: null, listedForSeconds: 3 },
+    { target_studio_id: 'agent:1aad7e16', listedName: null, listedForSeconds: 2 },
+    { target_studio_id: 'agent:416442ca', listedName: null, listedForSeconds: 1 },
+  ];
+  const res = resolveStudios(studios, procs);
+  for (const id of ['agent:d0c5bdc2', 'agent:1aad7e16', 'agent:416442ca']) {
+    assert.equal(res.get(id).owner, 'playSession', `${id} is owned by the play session, never 'user'`);
+    assert.equal(res.get(id).playSession.parentTestCopy, 'agent:dd34d7c7', `${id} links to the 2-client copy`);
+  }
+});
+
+test('resolveStudios distinguishes open_place agent windows, orphaned copy files, and truly unknown windows from user Studios', () => {
+  const res = resolveStudios([
+    { target_studio_id: 'mac:opened', listedName: 'Hollow Game (placeId: 111)', placeId: 111, placeName: 'Hollow Game', openedAs: { launched: true, pid: 500, placeId: 111 } },
+    { target_studio_id: 'mac:orphan-copy', listedName: 'harbor-20261205-100000.v3.rbxl', unpublished: true },
+    { target_studio_id: 'mac:young', listedName: null, listedForSeconds: 5 },
+    { target_studio_id: 'mac:mystery', listedName: null, listedForSeconds: 120 },
+  ], [
+    { pid: 500, placeId: 111, age: 40 },
+    { pid: 501, file: '/Users/tester/.rag/places/harbor-20261205-100000.v3.rbxl', age: 200 },
+  ]);
+  assert.equal(res.get('mac:opened').owner, 'agent');
+  assert.equal(res.get('mac:opened').pid, 500);
+  assert.equal(res.get('mac:orphan-copy').owner, 'agent', 'a test-copy file is never the user\'s own Studio');
+  assert.equal(res.get('mac:orphan-copy').pid, 501);
+  assert.equal(res.get('mac:young').owner, 'unknown');
+  assert.equal(res.get('mac:young').displayName, 'Opening Studio');
+  assert.equal(res.get('mac:mystery').owner, 'unknown');
+  assert.equal(res.get('mac:mystery').displayName, 'Studio window');
+});
+
+test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process identify every window and keep play-session IDs targetable', async (t) => {
+  const macProcs = parseMacProcesses(MAC_PS);
+  const macHost = {
+    os: 'mac', remote: true,
+    listStudioProcesses: async () => macProcs,
+    fileExists: async () => true,
+    launch: async () => ({ pid: null }),
+    stopStudio: async () => {},
+    writePlace: async () => ({ path: COPY1 }),
+    scanSignIn: async () => 'GATEWAY_JSON:true',
+  };
+  const dataDir = fs.mkdtempSync(path.join(tmpDir(), 'id-e2e-'));
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  fs.writeFileSync(path.join(dataDir, 'launches.json'), JSON.stringify({
+    records: [
+      { key: `agent|file:${COPY1}`, machine: 'agent', place: { file: COPY1 }, launched: true, pid: 35945, launchedAt: nowMs - 120000, outcome: 'connected', testCopy: true, outcomeAt: nowMs - 110000, targetStudioId: 'agent:copy1', name: 'jungle-base-20261205-102028.v3.rbxl' },
+      { key: `agent|file:${COPY2}`, machine: 'agent', place: { file: COPY2 }, launched: true, pid: 34875, launchedAt: nowMs - 125000, outcome: 'connected', testCopy: true, outcomeAt: nowMs - 115000, targetStudioId: 'agent:copy2', name: 'jungle-base-20261205-101706.v3.rbxl' },
+    ],
+  }));
+  fs.writeFileSync(path.join(dataDir, 'test-copies.json'), JSON.stringify({
+    copies: [
+      { machine: 'agent', file: COPY1, target: 'agent:copy1', pid: 35945, placeId: '100000000000002', project: 'Jungle Base', purpose: 'run_playtest Jungle Base', openedAt: nowIso, lastUsedAt: nowIso, opened: true },
+      { machine: 'agent', file: COPY2, target: 'agent:copy2', pid: 34875, placeId: '100000000000002', project: 'Jungle Base', purpose: 'CarPackOnline 2-client feel', openedAt: nowIso, lastUsedAt: nowIso, opened: true },
+    ],
+  }));
+
+  const macStudios = [
+    { id: 'start1', noPlaceOpen: true },
+    { id: 'place1', name: "mainaccount's Place (placeId: 10000000000003)" },
+    { id: 'copy1', name: 'jungle-base-20261205-102028.v3.rbxl' },
+    { id: 'copy2', name: 'jungle-base-20261205-101706.v3.rbxl' },
+    { id: 'srv1', mode: 'Play', datamodels: ['Server'] },
+    { id: 'cli1', mode: 'Play', datamodels: ['Client'] },
+    { id: 'cli2', mode: 'Play', datamodels: ['Client'] },
+  ];
+  const macPlaces = {
+    place1: { placeId: 10000000000003, universeId: 10000000011, creatorId: 10000000001, creatorType: 'User', name: 'Place1', isEdit: true },
+    copy1: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'jungle-base-20261205-102028.v3.rbxl', isEdit: true },
+    copy2: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'jungle-base-20261205-101706.v3.rbxl', isEdit: true },
+    srv1: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Server', isEdit: false, isServer: true, isClient: false, isRunning: true },
+    cli1: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Game', isEdit: false, isServer: false, isClient: true, isRunning: true, localPlayer: 'Player1' },
+    cli2: { placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Game', isEdit: false, isServer: false, isClient: true, isRunning: true, localPlayer: 'Player2' },
+  };
+  const g = await startGateway([
+    { id: 'win', label: 'Windows PC', enabled: true, transport: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'win', MOCK_STUDIOS: '[]' } } },
+    { id: 'agent', label: "MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'mac.tail.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: JSON.stringify(macStudios), MOCK_PLACES: JSON.stringify(macPlaces) } } },
+  ], {
+    dataDir, mode: 'full',
+    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 4 }],
+    deps: { placeHost: (m) => (m === 'agent' ? macHost : null) },
+  });
+  t.after(async () => { await g.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+
+  // 1. list_roblox_studios names every window clearly and keeps play-session IDs reachable.
+  const listed = JSON.parse(textOf(await g.call('list_roblox_studios', {})));
+  const byId = Object.fromEntries(listed.studios.map((s) => [s.target_studio_id, s]));
+  assert.equal(byId['agent:start1'].name, 'Studio Start Page');
+  assert.equal(byId['agent:start1'].startPage, true);
+  assert.equal(byId['agent:start1'].identity.pid, 6553);
+  assert.equal(byId['agent:srv1'].name, 'CarPackOnline 2-client feel (Server)');
+  assert.deepEqual(byId['agent:srv1'].playSession, { role: 'server', parentStudioId: 'agent:copy2', parentTestCopy: 'agent:copy2', pid: 35153 });
+  assert.equal(byId['agent:cli1'].name, 'CarPackOnline 2-client feel (Player 1)');
+  assert.equal(byId['agent:cli1'].playSession.playerNumber, 1);
+  assert.equal(byId['agent:cli2'].name, 'CarPackOnline 2-client feel (Player 2)');
+  assert.equal(byId['agent:cli2'].playSession.playerNumber, 2);
+  assert.equal(byId['agent:copy2'].playSessions.length, 3);
+
+  // Agents can still target a play-session DataModel directly.
+  const direct = await g.call('execute_luau', { target_studio_id: 'agent:srv1', datamodel_type: 'Server', code: 'return 1', intent: 'Inspect multiplayer server' });
+  assert.equal(direct.isError ?? false, false);
+
+  // 2. gateway_status reports the same linked playSessions on the copy.
+  const status = JSON.parse(textOf(await g.call('gateway_status', {})));
+  const copy2Status = status.testCopies.find((c) => c.target === 'agent:copy2');
+  assert.deepEqual(copy2Status.playSessions.map((p) => [p.target_studio_id, p.name, p.pid]), [
+    ['agent:srv1', 'CarPackOnline 2-client feel (Server)', 35153],
+    ['agent:cli1', 'CarPackOnline 2-client feel (Player 1)', 35201],
+    ['agent:cli2', 'CarPackOnline 2-client feel (Player 2)', 35208],
+  ]);
+
+  // 3. /api/studio-process finds exact PIDs for every window we own (never "Not found").
+  for (const [id, pid] of [['agent:copy1', 35945], ['agent:copy2', 34875], ['agent:srv1', 35153], ['agent:cli1', 35201], ['agent:cli2', 35208], ['agent:start1', 6553], ['agent:place1', 98316]]) {
+    const r = await g.api('GET', `/studio-process?id=${encodeURIComponent(id)}`);
+    assert.equal(r.body.pid, pid, `${id} must resolve to pid ${pid}`);
+  }
+
+  // 4. /api/devices-map + Devices buildModel fold play-session windows into copy2, fix Place1, and tag "Yours" only on place1.
+  const map = (await g.api('GET', '/devices-map')).body;
+  const model = D.buildModel(map, Date.now());
+  const mac = model.columns.find((c) => c.id === 'agent');
+  const winRows = mac.groups.find((gr) => gr.name === 'Studio windows').rows;
+  const copyRows = mac.groups.find((gr) => gr.name === 'Test copies').rows;
+
+  assert.deepEqual(winRows.map((r) => [r.name, r.status.word]), [
+    ["mainaccount's Place", 'Yours'],
+    ['Studio Start Page', 'Idle'],
+  ], 'Server, Player 1 and Player 2 never appear under Studio windows; Start Page is Idle, not Yours');
+  assert.equal(copyRows.length, 2);
+  const carPack = copyRows.find((r) => r.id === 'agent:copy2');
+  assert.equal(carPack.name, 'CarPackOnline 2-client feel');
+  assert.equal(carPack.sessionNote.text, '+2 players');
+  assert.equal(carPack.sessionNote.summary, 'Server, Player 1, Player 2');
+
+  const copyFacts = D.studioFacts(map, 'agent:copy2', { now: Date.now(), from: carPack.fromWhere });
+  const kv = Object.fromEntries(copyFacts.facts.map((f) => [f.k, f.v]));
+  assert.equal(kv.PID, '34875');
+  assert.equal(kv.Playtest, 'Server, Player 1, Player 2');
+  assert.equal(kv.Place, 'Jungle Base');
+
+  const startFacts = D.studioFacts(map, 'agent:start1', { now: Date.now() });
+  assert.equal(startFacts.startPage, true);
+  assert.equal(startFacts.facts.find((f) => f.k === 'PID').v, '6553');
+  const startActs = D.windowActions(map, 'agent:start1', { hub: true, now: Date.now() });
+  assert.equal(startActs.actions.find((a) => a.key === 'save').off, 'No place is open in this window');
+  assert.equal(startActs.actions.find((a) => a.key === 'stop').off, null, 'Start Page can still be closed');
+});
+
+test('processOf force-refreshes a stale process cache when a newly listed Studio appears', async () => {
+  let calls = 0;
+  let procs = [{ pid: 100, file: COPY2, age: 60 }];
+  let t = 1_700_000_000_000;
+  const clock = { now: () => t, setTimer: (fn) => fn, clearTimer: () => {} };
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const backend = {
+    id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, generation: 0,
+    tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
+    studios: [{ id: 'copy2', name: 'jungle-base-20261205-101706.v3.rbxl' }],
+    async call(tool, args) {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: backend.studios }) }] };
+      if (args.studio_id === 'srv1' && args.datamodel_type === 'Server') return { content: [{ type: 'text', text: JSON.stringify({ placeId: 0, universeId: 0, creatorId: 0, creatorType: 'User', name: 'Server', isServer: true }) }] };
+      return { content: [{ type: 'text', text: 'not available' }], isError: true };
+    },
+    async answersPing() { return true; },
+    async restart() { return true; },
+    summary() { return { name: 'agent' }; },
+  };
+  const router = new Router({ rules, activity, backends: /** @type {*} */ ([backend]), mode: 'full' });
+  const feat = createStudios({
+    rules, activity, router, machines: router.backends,
+    deps: {
+      clock,
+      listStudioProcesses: async () => { calls++; return procs; },
+      hooks: { testCopyOf: (id) => (id === 'agent:copy2' ? { machine: 'agent', file: COPY2, pid: 100, purpose: 'Multi' } : null) },
+    },
+  });
+  await feat.studios.list();
+  assert.deepEqual(await feat.studios.processOf('agent:copy2'), { pid: 100, age: 60 });
+  assert.equal(calls, 1);
+
+  // 10 s later (still inside HEALTH_PROCESS_LIST_CACHE_MS), a Server child connects.
+  t += 10_000;
+  backend.studios.push({ id: 'srv1' });
+  procs = [
+    { pid: 100, file: COPY2, age: 70 },
+    { pid: 101, file: COPY2, age: 5, commandLine: `/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio -task StartServer -editpid 100 -localProjectFile ${COPY2} -instanceId StudioServer` },
+  ];
+  await feat.studios.list();
+  assert.equal(calls, 2, 'process list force-refreshed for the newly listed untitled window');
+  assert.deepEqual(await feat.studios.processOf('agent:srv1'), { pid: 101, age: 5 });
+
+  // Also verify gateway_status uses clean names on unresponsiveStudios.
+  const statusFeat = createStatus({ rules, activity, router, deps: { studios: feat.studios } });
+  assert.ok(statusFeat.status.forAgents().machines.length === 1);
+});

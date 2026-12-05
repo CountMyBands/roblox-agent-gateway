@@ -22,12 +22,12 @@ import { NotConnected, errorText, isServerError, isTimeout } from '../../machine
 import { fill, textOf, textResult } from '../../core/text.js';
 import { createHealth, realClock } from './health.js';
 import { createPlaces } from './places.js';
-import { claimsProcess, describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from './identity.js';
+import { cleanPlaceName, describeUnknownStudio, isGenericPlaceName, resolveStudios } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
   HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
-  HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
+  HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
 } from '../../constants/health.js';
 import { PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
@@ -410,11 +410,16 @@ export function createFeature(ctx) {
     for (const fullId of places.ids()) if (fullId.startsWith(`${machine}:`) && !current.has(fullId)) places.forget(fullId);
   }
 
-  /** A machine's Studio processes, cached for HEALTH_PROCESS_LIST_CACHE_MS; never through a Studio. @param {string} machine */
-  function studioProcesses(machine) {
+  /**
+   * A machine's Studio processes, cached for HEALTH_PROCESS_LIST_CACHE_MS; never through a Studio.
+   * force: bypasses the cache once HEALTH_PROCESS_LIST_RETRY_MS has passed (for newly listed windows).
+   * @param {string} machine @param {{force?: boolean}} [o]
+   */
+  function studioProcesses(machine, { force = false } = {}) {
     const entry = processCache.get(machine) || { list: null, at: 0, loading: null, error: null };
     if (entry.loading) return entry.loading;
-    if (entry.at && clock.now() - entry.at < HEALTH_PROCESS_LIST_CACHE_MS) return Promise.resolve(entry.list);
+    const ttl = force ? HEALTH_PROCESS_LIST_RETRY_MS : HEALTH_PROCESS_LIST_CACHE_MS;
+    if (entry.at && clock.now() - entry.at < ttl) return Promise.resolve(entry.list);
     const load = deps.listStudioProcesses?.(machine);
     if (!load) return Promise.resolve(null);
     entry.loading = Promise.resolve(load)
@@ -425,13 +430,71 @@ export function createFeature(ctx) {
     return entry.loading;
   }
 
-  /** What is known about a listed Studio without asking it, for matching it to processes. @param {string} fullId @param {string|null} listedName */
-  function identityOf(fullId, listedName) {
-    const entry = places.get(fullId);
-    const place = entry?.info || entry?.lastGood?.info || null;
-    const fromName = placeFromListedName(listedName);
-    const titleName = listedName && !fromName.file ? listedName.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '') : null;
-    return { target_studio_id: fullId, placeId: place?.placeId || fromName.placeId, file: fromName.file, names: [place?.name, entry?.reportedName, titleName] };
+  /**
+   * Resolves every listed Studio on one machine against its cached or given OS
+   * processes: process/PID, owner, play-session parent link, and clean name.
+   * @param {string} machine
+   * @param {{target_studio_id: string, listedName: string|null, firstSeenAt?: number|null}[]} rows
+   * @param {StudioProcess[]|null|undefined} processes
+   */
+  function resolveMachine(machine, rows, processes) {
+    const resolvable = rows.map((row) => {
+      const fullId = row.target_studio_id;
+      const entry = places.get(fullId);
+      const place = entry?.info || entry?.lastGood?.info || null;
+      const opened = hooks.openedAs?.(fullId);
+      const copy = hooks.testCopyOf?.(fullId);
+      const firstSeenAt = row.firstSeenAt ?? listed.get(machine)?.get(fullId)?.firstSeenAt ?? null;
+      return {
+        target_studio_id: fullId,
+        listedName: row.listedName,
+        placeId: place?.placeId ?? null,
+        placeName: place?.name ?? null,
+        reportedName: entry?.reportedName ?? null,
+        unpublished: Boolean(entry?.unpublished),
+        noPlaceOpen: Boolean(entry?.noPlaceOpen),
+        runContext: entry?.runContext ?? null,
+        hadEdit: Boolean(entry?.hadEdit),
+        localPlayer: entry?.localPlayer ?? null,
+        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null } : null,
+        openedAs: opened ? { launched: Boolean(opened.launched), pid: opened.pid ?? null, file: /** @type {*} */ (opened).place?.file ?? null, placeId: /** @type {*} */ (opened).place?.place_id ?? null } : null,
+        listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null,
+        unresponsive: health.state(fullId).state !== 'ok',
+      };
+    });
+    return resolveStudios(resolvable, processes);
+  }
+
+  /** Whether a machine has a Studio that needs OS process matching. @param {string} fullId @param {string|null} listedName */
+  function needsProcessMatch(fullId, listedName) {
+    const e = places.get(fullId);
+    if (!listedName) return true;
+    if (e?.unpublished || e?.noPlaceOpen || e?.runContext === 'server' || e?.runContext === 'client') return true;
+    return false;
+  }
+
+  /** Kicks off non-blocking place probes and process refreshes for newly listed/unidentified Studios (used by /api/devices-map). */
+  function refreshInBackground() {
+    for (const [machine, seen] of listed) {
+      let needProcs = false;
+      let forceProcs = false;
+      const cacheAt = processCache.get(machine)?.at ?? 0;
+      for (const [fullId, s] of seen) {
+        const entry = places.get(fullId);
+        if (mayProbe(machine) && !health.blocked(fullId) && !(HEALTH_PLACES_SKIP_BUSY_STUDIOS && busy(fullId)) && !entry?.probing) {
+          if (!entry || clock.now() - (entry.probedAt || entry.checkedAt || 0) > HEALTH_PLACES_REFRESH_MS) {
+            void places.probe(fullId).catch(() => {});
+          }
+        }
+        if (needsProcessMatch(fullId, s.name)) {
+          needProcs = true;
+          if (!s.name && s.firstSeenAt > cacheAt) forceProcs = true;
+        }
+      }
+      if (needProcs && (forceProcs || !processCache.get(machine)?.list)) {
+        void studioProcesses(machine, { force: forceProcs }).catch(() => {});
+      }
+    }
   }
 
   /**
@@ -470,32 +533,51 @@ export function createFeature(ctx) {
       const probe = places.probe(fullId).catch(() => {});
       if (!entry) firstReads.push(probe);
     }
-    // A Studio with no title and no place known may need naming from its
-    // machine's processes; an unpublished place is only "Game" to its DataModel.
-    const known = (/** @type {StudioRow} */ s) => { const e = places.get(s.target_studio_id); return Boolean(e?.info || e?.lastGood || e?.reportedName); };
-    const unpublished = (/** @type {StudioRow} */ s) => Boolean(places.get(s.target_studio_id)?.unpublished);
-    const needProcesses = new Set(studios.filter((s) => (!s.listedName && !known(s)) || unpublished(s)).map((s) => s.machine));
+    // A Studio with no title, an unpublished place, a Start Page, or a play-session
+    // DataModel needs the machine's Studio processes to tie it to its PID and parent.
+    const needProcesses = new Set(studios.filter((s) => needsProcessMatch(s.target_studio_id, s.listedName)).map((s) => s.machine));
     for (const machine of needProcesses) {
-      const load = studioProcesses(machine);
-      if (!processCache.get(machine)?.list) firstReads.push(load);
+      const cache = processCache.get(machine);
+      const cacheAt = cache?.at ?? 0;
+      const newerUntitled = studios.some((s) => s.machine === machine && !s.listedName && (listed.get(machine)?.get(s.target_studio_id)?.firstSeenAt ?? 0) > cacheAt);
+      const load = studioProcesses(machine, { force: newerUntitled });
+      if (!cache?.list || newerUntitled) firstReads.push(load);
     }
     if (firstReads.length) await Promise.race([Promise.allSettled(firstReads), sleep(HEALTH_PLACES_FIRST_LIST_WAIT_MS)]);
 
-    /** @type {Map<string, Identity>} */
-    const identities = new Map();
-    /** @type {Map<string, string>} */
-    const fileNames = new Map();
-    for (const machine of needProcesses) {
-      const processes = processCache.get(machine)?.list;
-      if (!processes) continue;
-      const onMachine = studios.filter((s) => s.machine === machine).map((s) => ({ ...identityOf(s.target_studio_id, s.listedName), unpublished: unpublished(s) }));
-      for (const [fullId, identity] of identifyStudios(onMachine, processes)) identities.set(fullId, identity);
-      for (const [fullId, name] of nameUnpublishedStudios(onMachine, processes)) fileNames.set(fullId, name);
+    /** @type {Map<string, import('./identity.js').ResolvedStudio>} */
+    const resolved = new Map();
+    const allMachines = new Set(studios.map((s) => s.machine));
+    for (const machine of allMachines) {
+      const onMachine = studios.filter((s) => s.machine === machine).map((s) => ({
+        target_studio_id: s.target_studio_id,
+        listedName: s.listedName,
+        firstSeenAt: listed.get(machine)?.get(s.target_studio_id)?.firstSeenAt ?? null,
+      }));
+      const procs = processCache.get(machine)?.list ?? null;
+      for (const [fullId, r] of resolveMachine(machine, onMachine, procs)) resolved.set(fullId, r);
+    }
+
+    /** @type {Map<string, {target_studio_id: string, role: string, name: string, pid: number|null, playerNumber: number|null}[]>} */
+    const childrenByParent = new Map();
+    for (const s of studios) {
+      const r = resolved.get(s.target_studio_id);
+      const parentId = r?.playSession?.parentStudioId;
+      if (!r?.playSession || !parentId) continue;
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId)?.push({
+        target_studio_id: s.target_studio_id,
+        role: r.playSession.role,
+        name: r.displayName,
+        pid: r.pid,
+        playerNumber: r.playSession.playerNumber,
+      });
     }
 
     for (const s of studios) {
       const fullId = s.target_studio_id;
       const entry = places.get(fullId);
+      const res = resolved.get(fullId);
       const h = health.state(fullId);
       s.state = h.state;
       if (h.state !== 'ok') {
@@ -507,12 +589,23 @@ export function createFeature(ctx) {
       } else {
         Object.assign(s, places.summary(fullId));
       }
+      if (s.place && isGenericPlaceName(s.place.name)) {
+        const clean = cleanPlaceName(s.place.name, s.listedName);
+        if (clean) s.place = { ...s.place, name: clean };
+      }
       s.agentPlay = agentPlay(rules, s.machine);
       const firstSeenAt = listed.get(s.machine)?.get(fullId)?.firstSeenAt;
       s.listedSince = firstSeenAt ? new Date(firstSeenAt).toISOString() : null;
-      const identity = identities.get(fullId);
+      const identity = res?.identity ?? null;
       if (identity) s.identity = identity;
-      if (fileNames.has(fullId)) s.name = /** @type {string} */ (fileNames.get(fullId));
+      if (res) {
+        s.owner = res.owner;
+        if (res.pid) s.pid = res.pid;
+        if (res.playSession) s.playSession = res.playSession;
+      }
+      const kids = childrenByParent.get(fullId);
+      if (kids?.length) s.playSessions = kids;
+      if (res?.agentName) s.name = res.agentName;
       s.name ||= s.place?.name || entry?.reportedName
         || describeUnknownStudio({ unresponsive: h.state !== 'ok', identity, listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null });
       delete s.listedName;
@@ -529,12 +622,22 @@ export function createFeature(ctx) {
   async function listTool(args = {}) {
     const payload = await list();
     const studios = payload.studios.map((s) => {
-      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine } = s;
+      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions } = s;
+      const compactSession = playSession ? {
+        role: playSession.role,
+        ...(playSession.parentStudioId ? { parentStudioId: playSession.parentStudioId } : {}),
+        ...(playSession.parentTestCopy ? { parentTestCopy: playSession.parentTestCopy } : {}),
+        ...(playSession.playerNumber ? { playerNumber: playSession.playerNumber } : {}),
+        ...(playSession.pid ? { pid: playSession.pid } : {}),
+      } : null;
       return {
         target_studio_id, name, state, agentPlay: play,
         ...(play ? {} : { agentPlayNote: agentPlayNote(rules, machine) }),
         // A test copy is its agent's own, whatever its machine's autoPick.
         ...(testCopy ? { testCopy: true, testCopyNote: AGENT_TEXT_NOTES_TEST_COPY } : autoPick(machine) ? {} : { autoPick: false, autoPickNote: AGENT_TEXT_NOTES_AUTO_PICK_OFF }),
+        ...(compactSession ? { playSession: compactSession } : {}),
+        ...(owner === 'startPage' ? { startPage: true } : {}),
+        ...(playSessions?.length ? { playSessions } : {}),
         place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
         ...(placeProblem ? { placeProblem } : {}),
         ...(state !== 'ok' ? { since, lastError, ...(quarantinedUntil ? { quarantinedUntil } : {}), listedSince, note: AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO } : {}),
@@ -554,7 +657,7 @@ export function createFeature(ctx) {
     const problems = payload.problems.length ? { problems: payload.problems } : {};
     if (args.compact === true) {
       const rows = /** @type {Record<string, *>[]} */ (studios).map((s) => [s.target_studio_id, s.name, s.place?.placeId ?? null,
-        [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy'].filter(Boolean).join(',')]);
+        [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy', s.playSession && 'playSession', s.startPage && 'startPage'].filter(Boolean).join(',')]);
       const machines = payload.machines.map((m) => `${m.name}:${m.state}${m.hub ? ',hub' : ''}${m.autoPick === false ? ',noAutoPick' : ''}`);
       return textResult(JSON.stringify({ machines, columns: ['target_studio_id', 'name', 'placeId', 'flags'], studios: rows, ...problems }));
     }
@@ -575,25 +678,40 @@ export function createFeature(ctx) {
   }
 
   /**
-   * A listed Studio's OS process, for its Devices panel: the one open_place launched, else the one process its
-   * place, file or window title points to. {pid, age} (age: seconds it has run, null when the OS did not say) or {problem}.
+   * A listed Studio's OS process, for its Devices panel: uses the full
+   * per-machine resolver (pinned testCopy/open_place PID, file/place/title
+   * match, play-session role + player number, Start Page, or elimination).
+   * {pid, age} (age: seconds it has run, null when the OS did not say) or {problem}.
    * @param {string} fullId @returns {Promise<{pid: number, age: number|null}|{problem: string}>}
    */
   async function processOf(fullId) {
     const machine = machineOf(fullId);
     if (!machine || !isListed(fullId)) return { problem: 'that Studio is not open' };
-    const procs = await studioProcesses(machine);
+    const seen = listed.get(machine);
+    const firstSeenAt = seen?.get(fullId)?.firstSeenAt ?? 0;
+    const cacheAt = processCache.get(machine)?.at ?? 0;
+    let forced = firstSeenAt > cacheAt;
+    let procs = await studioProcesses(machine, { force: forced });
     if (!procs) return { problem: `the gateway cannot list the Studios on '${machine}'` };
+    const rows = [...(seen?.entries() ?? [])].map(([id, s]) => ({ target_studio_id: id, listedName: s.name, firstSeenAt: s.firstSeenAt }));
+    let res = resolveMachine(machine, rows, procs).get(fullId);
+    if (!res?.process && !forced) {
+      forced = true;
+      const fresh = await studioProcesses(machine, { force: true });
+      if (fresh) {
+        procs = fresh;
+        res = resolveMachine(machine, rows, procs).get(fullId);
+      }
+    }
     // The list may be up to HEALTH_PROCESS_LIST_CACHE_MS old: its ages move on by that much.
     const late = Math.max(0, (clock.now() - (processCache.get(machine)?.at || clock.now())) / 1000);
     const found = (/** @type {StudioProcess} */ p) => ({ pid: p.pid, age: Number.isFinite(p.age) ? Math.round(Number(p.age) + late) : null });
-    const launched = hooks.openedAs?.(fullId)?.pid;
-    const own = launched ? procs.find((p) => p.pid === launched) : null;
+    if (res?.process) return found(res.process);
+    const pinned = hooks.testCopyOf?.(fullId)?.pid ?? hooks.openedAs?.(fullId)?.pid;
+    const own = pinned ? procs.find((p) => p.pid === pinned) : null;
     if (own) return found(own);
-    const identity = identityOf(fullId, listed.get(machine)?.get(fullId)?.name ?? null);
-    const matches = procs.filter((p) => claimsProcess(/** @type {*} */ (identity), p));
-    if (matches.length === 1) return found(matches[0]);
-    return { problem: matches.length ? `${matches.length} Studio processes on '${machine}' match it` : `no Studio process on '${machine}' matches it` };
+    const candidates = res?.identity && 'candidates' in res.identity ? res.identity.candidates.length : 0;
+    return { problem: candidates ? `${candidates} Studio processes on '${machine}' match it` : `no Studio process on '${machine}' matches it` };
   }
 
   /** A call is running on it, or an agent holds its playtest turn. @param {string} fullId */
@@ -636,23 +754,39 @@ export function createFeature(ctx) {
 
   /** The dashboard's view: every listed Studio from what is already known (no Studio is asked). */
   function snapshot() {
-    return [...listed].flatMap(([machine, seen]) => [...seen].map(([fullId, s]) => {
-      const entry = places.get(fullId);
-      const opened = windowOpenedAt(fullId);
-      return {
-        target_studio_id: fullId, machine, name: s.name || entry?.info?.name || entry?.reportedName || null,
-        status: status(fullId), health: health.state(fullId), busy: busy(fullId), inUse: inUse(fullId),
-        lastCallAt: lastCall.has(fullId) ? new Date(/** @type {number} */ (lastCall.get(fullId))).toISOString() : null,
-        listedSince: new Date(s.firstSeenAt).toISOString(), openedAt: opened.at ? new Date(opened.at).toISOString() : null,
-        ...places.summary(fullId), agentPlay: agentPlay(rules, machine), autoPick: autoPick(machine),
-        testCopy: Boolean(hooks.testCopyOf?.(fullId)), rojo: hooks.rojoProjectsOf?.(fullId) ?? [],
-        playtestHolder: hooks.playtestHolder?.(fullId) ?? null,
-      };
-    }));
+    return [...listed].flatMap(([machine, seen]) => {
+      const rows = [...seen].map(([fullId, s]) => ({ target_studio_id: fullId, listedName: s.name, firstSeenAt: s.firstSeenAt }));
+      const resolved = resolveMachine(machine, rows, processCache.get(machine)?.list ?? null);
+      return [...seen].map(([fullId, s]) => {
+        const entry = places.get(fullId);
+        const res = resolved.get(fullId);
+        const opened = windowOpenedAt(fullId);
+        const placeSummary = places.summary(fullId);
+        if (placeSummary.place && isGenericPlaceName(placeSummary.place.name)) {
+          const clean = cleanPlaceName(placeSummary.place.name, s.name);
+          if (clean) placeSummary.place = { ...placeSummary.place, name: clean };
+        }
+        return {
+          target_studio_id: fullId, machine,
+          name: res?.agentName || s.name || res?.displayName || placeSummary.place?.name || entry?.reportedName || null,
+          displayName: res?.displayName || null,
+          owner: res?.owner ?? 'unknown',
+          pid: res?.pid ?? null,
+          playSession: res?.playSession ?? null,
+          noPlaceOpen: Boolean(entry?.noPlaceOpen),
+          status: status(fullId), health: health.state(fullId), busy: busy(fullId), inUse: inUse(fullId),
+          lastCallAt: lastCall.has(fullId) ? new Date(/** @type {number} */ (lastCall.get(fullId))).toISOString() : null,
+          listedSince: new Date(s.firstSeenAt).toISOString(), openedAt: opened.at ? new Date(opened.at).toISOString() : null,
+          ...placeSummary, agentPlay: agentPlay(rules, machine), autoPick: autoPick(machine),
+          testCopy: Boolean(hooks.testCopyOf?.(fullId)), rojo: hooks.rojoProjectsOf?.(fullId) ?? [],
+          playtestHolder: hooks.playtestHolder?.(fullId) ?? null,
+        };
+      });
+    });
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf, refreshInBackground,
     guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

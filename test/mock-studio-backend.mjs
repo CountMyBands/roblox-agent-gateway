@@ -105,11 +105,18 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   if (DELAYS[params.name]) await sleep(DELAYS[params.name]);
   switch (params.name) {
     case 'get_studio_state': {
-      const s = stateOf(args.studio_id);
+      if (target.noPlaceOpen) return text('Place is not open', true);
+      const s = states.get(args.studio_id) || { mode: target.mode || 'Edit', available: target.datamodels || ['Edit'] };
       return text(`- Current Studio Mode: ${s.mode}\n- Available DataModels: ${s.available.join(', ')}\n- Machine: ${NAME}\n- Studio: ${args.studio_id}`);
     }
     case 'execute_luau':
-      if (String(args.code).includes('gateway:place-info') && PLACES[args.studio_id]) return text(PLACES[args.studio_id]);
+      if (String(args.code).includes('gateway:place-info')) {
+        if (target.noPlaceOpen) return text('Place is not open', true);
+        if (Array.isArray(target.datamodels) && !target.datamodels.includes(args.datamodel_type)) {
+          return text(`Target is not reachable (the ${args.datamodel_type} datamodel is not available)`, true);
+        }
+        if (PLACES[args.studio_id]) return text(PLACES[args.studio_id]);
+      }
       if (process.env.MOCK_HARNESS === '1') { const answer = harness(args); if (answer) return answer; }
       if (process.env.MOCK_ROJO === '1') { const answer = rojoPlugin(args); if (answer) return answer; }
       return text({ machine: NAME, studio: args.studio_id, ran: String(args.code) });

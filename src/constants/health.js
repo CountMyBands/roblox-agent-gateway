@@ -321,12 +321,28 @@ export const HEALTH_CREATOR_NAME_MISS_CACHE_MS = 600_000;
 /**
  * Datamodels a place read tries, in order.
  *
- * Why: A Studio in Play has no Edit datamodel; its Server datamodel carries the same place identity.
+ * Why: A Studio in Play has no Edit datamodel; its Server datamodel carries the same place identity, and a multi-client player window only exposes Client (where LocalPlayer identifies Player1, Player2, ...).
  * v2: server.js:892-896 (probePlace)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: list_roblox_studios
  */
-export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server']);
+export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server', 'Client']);
+
+/**
+ * Shortest wait before re-reading a machine's process list for a newly listed or unmatched Studio (ms).
+ *
+ * Why: A newly opened Studio or multi-client play-session child can connect seconds after the last cached process list, so the gateway refreshes once instead of waiting out HEALTH_PROCESS_LIST_CACHE_MS, while throttling bursts.
+ * Applies to: list_roblox_studios, Devices
+ */
+export const HEALTH_PROCESS_LIST_RETRY_MS = 5000;
+
+/**
+ * How long a newly connected unnamed Studio is described as "Opening Studio" on Devices (seconds).
+ *
+ * Why: A Studio still booting its place has no title yet; naming it plainly until its first place read finishes avoids raw target ids and "Unidentified" noise.
+ * Applies to: Devices
+ */
+export const HEALTH_STARTING_WINDOW_SECONDS = 30;
 
 /**
  * Process candidates shown for a Studio that cannot be named.

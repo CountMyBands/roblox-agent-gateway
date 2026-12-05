@@ -72,6 +72,7 @@ export function createFeature(ctx) {
         ...entry,
         agentPlay: agentPlay(rules, machine),
         name: row?.name ?? null,
+        ...(row?.playSession ? { playSession: row.playSession } : {}),
         listedSince: row?.listedSince ?? null,
         lastPlace: row?.place ?? null,
       };
@@ -131,7 +132,27 @@ export function createFeature(ctx) {
     const signIn = part(() => deps.signIn?.summary());
     if (signIn !== undefined) out.signIn = signIn;
     const copies = part(() => deps.testCopies?.list());
-    if (copies !== undefined) out.testCopies = copies;
+    if (copies !== undefined) {
+      const snap = part(() => deps.studios?.snapshot?.()) ?? [];
+      /** @type {Map<string, {target_studio_id: string, role: string, name: string, pid: number|null, playerNumber: number|null}[]>} */
+      const sessionsByCopy = new Map();
+      for (const s of snap) {
+        const parent = s.playSession?.parentTestCopy || s.playSession?.parentStudioId;
+        if (!s.playSession || !parent) continue;
+        if (!sessionsByCopy.has(parent)) sessionsByCopy.set(parent, []);
+        sessionsByCopy.get(parent)?.push({
+          target_studio_id: s.target_studio_id,
+          role: s.playSession.role,
+          name: s.name,
+          pid: s.pid ?? null,
+          playerNumber: s.playSession.playerNumber ?? null,
+        });
+      }
+      out.testCopies = copies.map((c) => {
+        const sessions = c.target ? sessionsByCopy.get(c.target) : null;
+        return sessions?.length ? { ...c, playSessions: sessions } : c;
+      });
+    }
     const runPlaytest = part(() => deps.scripted?.summary());
     if (runPlaytest !== undefined) out.runPlaytest = runPlaytest;
     return out;
