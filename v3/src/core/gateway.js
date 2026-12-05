@@ -290,6 +290,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       uploadAccount: () => U.service.accounts.active()?.label ?? null,
       transfer,
       scripted,
+      // Every agent call in flight, not only Studio calls (v2: status().activeCalls).
+      activeCalls: () => router.activeCalls(),
       ...fd.status,
     },
   });
@@ -307,8 +309,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     beforePlayStop: (fullId) => images.recordings.beforePlayStop({ fullId, machine: machineOf(fullId) },
       () => router.forward('video_capture', { target_studio_id: fullId, is_start: false, datamodel_type: 'Client' }, { capture: false })),
   });
-  // A window gone from its machine's list frees its Rojo projects after the grace period (each a Decision).
-  const unsubscribe = S.onGone((fullId) => { rojo.onStudioGone(fullId); });
+  // A window gone from its machine's list frees its Rojo projects after the grace period (each a Decision),
+  // and a test copy's slot at once (it crashed or was closed by hand).
+  const unsubscribe = S.onGone((fullId) => { rojo.onStudioGone(fullId); testCopies.copies.windowGone(fullId); });
 
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, scripted, status];
   router.use({

@@ -31,7 +31,7 @@ import {
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
-  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT,
+  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -188,7 +188,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       }
     }
     const tried = failures.length ? ` (${failures.join('; ')})` : ' (the active account has neither an Open Cloud key nor a cookie)';
-    throw new Error(`Could not download place ${placeId}${tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the gateway's Settings > Accounts tab, or a .ROBLOSECURITY cookie on the active account. Or pass place_file: a .rbxl saved on the hub PC.`);
+    throw new Error(`Could not download place ${placeId}${tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.`);
   }
 
   /** @param {number} placeId @param {number} reuseSeconds */
@@ -212,10 +212,21 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return pending;
   }
 
-  function prune() {
+  /**
+   * Keeps the newest TEST_COPIES_KEEP_ON_HUB copies on the hub. Never the one
+   * just made (keep), and never the file of a copy still open from the hub's
+   * folder (its Studio has it open).
+   * @param {string} [keep]
+   */
+  function prune(keep) {
     /** @type {string[]} */
     let files;
     try { files = fs.readdirSync(copyDir).filter((n) => isPlaceFile(n)); } catch { return; }
+    const inUse = (/** @type {string} */ n) => {
+      const file = path.join(copyDir, n);
+      return (keep && sameFile(file, keep)) || [...registry.values()].some((r) => sameFile(r.file, file)) || [...starting].some((s) => s.file && sameFile(s.file, file));
+    };
+    files = files.filter((n) => !inUse(n));
     const mtime = (/** @type {string} */ n) => { try { return fs.statSync(path.join(copyDir, n)).mtimeMs; } catch { return 0; } };
     const stale = files.map((name) => ({ name, mtime: mtime(name) })).sort((a, b) => b.mtime - a.mtime).slice(TEST_COPIES_KEEP_ON_HUB);
     for (const { name } of stale) fs.rmSync(path.join(copyDir, name), { force: true });
@@ -239,7 +250,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (/\.rbxlx$/i.test(source.file)) name = name.replace(/\.rbxl$/i, '.rbxlx');
     const out = path.join(copyDir, name);
     fs.copyFileSync(source.file, out);
-    prune();
+    // The copy keeps its source's time (CopyFileW); an old place_file must not count as the oldest copy.
+    const made = new Date(t);
+    fs.utimesSync(out, made, made);
+    prune(out);
     return { file: out, name, source };
   }
 
@@ -293,6 +307,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     wakers.add(done);
     try { await sleep(ms, ac.signal); } finally { wakers.delete(done); }
   };
+  /** @type {Set<string>} machines whose sign-in check ran past TEST_COPIES_PICK_SIGN_IN_WAIT_MS and is still running */
+  const slowSignIn = new Set();
   /** @param {string} machine */
   const startingOn = (machine) => [...starting].filter((s) => s.machine === machine);
 
@@ -312,7 +328,21 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const state = {};
     await Promise.all(ids.map(async (/** @type {string} */ id) => {
       const out = state[id] = { copies: openOn(id), queue: deps.queueLength?.(id) ?? 0 };
-      if (signIn) Object.assign(out, { signIn: (await signIn.problemNow(id).catch(() => null)) ? 'signed_out' : signIn.stateOf(id) });
+      if (signIn) {
+        // One slow machine must not hold every pick (TEST_COPIES_PICK_SIGN_IN_WAIT_MS): past the wait, what is known so far.
+        const slow = Symbol('slow');
+        /** @type {NodeJS.Timeout|undefined} */
+        let timer;
+        // A check that already ran past the wait is not waited for again by the picks behind it.
+        const late = new Promise((resolve) => { timer = setTimeout(() => resolve(slow), slowSignIn.has(id) ? 0 : TEST_COPIES_PICK_SIGN_IN_WAIT_MS); });
+        const checking = signIn.problemNow(id).catch(() => null);
+        const problem = await Promise.race([checking, late]).finally(() => clearTimeout(timer));
+        if (problem === slow && !slowSignIn.has(id)) {
+          slowSignIn.add(id);
+          void checking.finally(() => slowSignIn.delete(id));
+        }
+        Object.assign(out, { signIn: problem === slow ? (signIn.problem(id) ? 'signed_out' : signIn.stateOf(id)) : problem ? 'signed_out' : signIn.stateOf(id) });
+      }
     }));
     const pick = router.pickPlaytestMachines({ asked, state });
     /** @type {{machine: string, open: number, limit: number}[]} */
@@ -533,8 +563,39 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { machine: opened.machine, file: f, pid: opened.pid, purpose: registry.get(keyOf(opened.machine, f))?.purpose ?? null };
   }
 
-  /** @param {string} machine @param {string} file */
-  const forget = (machine, file) => { if (registry.delete(keyOf(machine, file))) saveRegistry(); };
+  /** @param {string} machine @param {string} file @returns {boolean} it was listed */
+  const forget = (machine, file) => {
+    if (!registry.delete(keyOf(machine, file))) return false;
+    saveRegistry();
+    return true;
+  };
+
+  /**
+   * A test copy's window left its machine's Studio list (it crashed, or
+   * someone closed it by hand): its launch settles 'closed', it leaves the
+   * list and its slot under testCopies.maxPerMachine frees at once. The
+   * integrator calls this from the studios feature's onGone. A process still
+   * running behind it is still counted by the live check in pickMachine, and
+   * the stray sweep closes it.
+   * @param {string} targetStudioId
+   * @returns {boolean} it was a test copy
+   */
+  function windowGone(targetStudioId) {
+    const id = String(targetStudioId || '');
+    const copy = testCopyOf(id);
+    if (!copy) return false;
+    launcher.markClosed(id, 'test copy window gone');
+    lastUsed.delete(id);
+    spared.delete(id);
+    if (forget(copy.machine, copy.file)) {
+      activity.event({ type: 'test-copy', machine: copy.machine, studio: id, message: `${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} left the Studio list (crashed or closed by hand); its slot is free` });
+    }
+    wake();
+    return true;
+  }
+
+  /** The copy is still being built, delivered or launched (its slot is held). @param {CopyRecord} r */
+  const making = (r) => [...starting].some((s) => s.machine === r.machine && s.file && sameFile(s.file, r.file));
 
   /**
    * Ends a test copy's Studio and deletes its file. close_studio calls this
@@ -589,10 +650,23 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * processes no listed Studio accounts for (TEST_COPIES_STRAY_CLOSE_MINUTES).
    * Only ever test copies, and never one that is active.
    * @param {{target_studio_id: string}[]} listedStudios every listed Studio
-   * @param {{machines?: string[], listedMachines?: Set<string>|null, unresponsive?: {targetStudioId: string, since: string, quarantined: boolean}[], isActive?: (id: string) => boolean}} [o]
+   * @param {{machines?: string[], listedMachines?: Set<string>|null, listedAt?: number, unresponsive?: {targetStudioId: string, since: string, quarantined: boolean}[], isActive?: (id: string) => boolean}} [o]
+   *   listedMachines: the machines whose list worked; listedAt: when the list was asked for (default now)
    */
-  async function closeIdle(listedStudios, { machines = [], listedMachines = null, unresponsive = [], isActive = () => false } = {}) {
+  async function closeIdle(listedStudios, { machines = [], listedMachines = null, listedAt, unresponsive = [], isActive = () => false } = {}) {
     const t = now();
+    // A copy that connected before this list and is missing from its machine's
+    // list has ended while nothing watched it (a crash while the gateway was
+    // down): its slot frees, as windowGone frees it when the list shows it leave.
+    if (listedMachines) {
+      const present = new Set((listedStudios || []).map((s) => s.target_studio_id));
+      const asked = listedAt ?? t;
+      for (const c of list()) {
+        if (c.state !== 'open' || !c.target || present.has(c.target) || !listedMachines.has(c.machine)) continue;
+        const connectedAt = launcher.openedAs(c.target)?.connectedAt;
+        if (connectedAt != null && connectedAt <= asked) windowGone(c.target);
+      }
+    }
     const active = (/** @type {string} */ id) => TEST_COPIES_NEVER_CLOSE_ACTIVE && isActive(id);
     /** @type {Record<string, *>[]} */
     const closed = [];
@@ -682,10 +756,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   async function sweep() {
     const machinesNow = router.enabled().map((/** @type {*} */ b) => b.id);
     const withStrays = sweeps++ % TEST_COPIES_STRAY_SWEEP_EVERY === 0;
+    const listedAt = now();
     const { studios: listedStudios, listedMachines } = await studios.listAll(machinesNow);
     return closeIdle(listedStudios, {
       machines: withStrays ? router.enabled().filter((/** @type {*} */ b) => b.state === 'connected').map((/** @type {*} */ b) => b.id) : [],
-      listedMachines,
+      listedMachines, listedAt,
       unresponsive: deps.unresponsive?.() ?? [],
       isActive: (id) => deps.isActive?.(id) ?? false,
     });
@@ -694,7 +769,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Every test copy the gateway knows of, oldest first, each with its purpose.
    * This is what the Devices map draws (see README.md). Copies whose window
-   * has closed or never connected drop out.
+   * has closed or never connected drop out, and so do opened copies whose
+   * launch record is gone (pruned, or the launch never started) once they
+   * are no longer being made: they would otherwise show 'starting' and hold
+   * a slot for good.
    * @returns {ListedCopy[]}
    */
   function list() {
@@ -704,7 +782,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let changed = false;
     for (const [key, r] of registry) {
       const launch = launcher.stateOf(r.machine, r.file);
-      const ended = launch && ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome);
+      const ended = launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened && !making(r);
       const stale = !r.opened && t - Date.parse(r.openedAt) > TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY;
       if (ended || stale) { registry.delete(key); changed = true; continue; }
       const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
@@ -723,7 +801,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** One copy by its window, or null. @param {string} targetStudioId */
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
-  return { open, build, saveLatest, testCopyOf, closeCopy, touch, closeIdle, sweep, list, byTarget };
+  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget };
 }
 
 /** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

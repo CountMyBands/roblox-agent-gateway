@@ -108,3 +108,16 @@ test('copies older than data.recordings.keepDays are swept, as a Decision; 0 kee
   assert.deepEqual(fs.readdirSync(dir), ['new']);
   assert.ok(activity.list().some((e) => e.kind === 'decision' && e.rule === 'data.recordings.keepDays'));
 });
+
+test('G16: a recording id of dots (".", "..", "../..") never names a folder outside recordings/', async () => {
+  for (const id of ['..', '.', '../../..', '...']) {
+    const { rec, dataDir } = fixture({ now: () => 1234 });
+    const target = { fullId: 'agent:s1', machine: 'agent' };
+    const result = await rec.collect(target, stopResult({ video: '/Users/x/Library/Roblox/tmp-capture-storage/clip.mp4' }, { recording_id: id }));
+    const value = JSON.parse(result.content[0].text);
+    const recordings = path.join(dataDir, 'recordings');
+    assert.equal(value.artifacts.video, path.join(recordings, 'capture-1234', 'clip.mp4'), `recording_id ${JSON.stringify(id)}`);
+    assert.equal(fs.existsSync(path.join(dataDir, 'clip.mp4')), false, 'nothing written into the data folder itself');
+    assert.equal(fs.existsSync(path.join(path.dirname(dataDir), 'clip.mp4')), false);
+  }
+});

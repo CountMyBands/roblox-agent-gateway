@@ -42,13 +42,21 @@ export const PAGES = {
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled'] },
   { title: 'Permissions', rows: ['devices.canApprove', 'machines.allowOpenPlace', 'playtests.agentPlay', 'recordings.allowed'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as every machine', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
 ];
+/**
+ * Rules kept in the catalog but not shown until something reads them, each
+ * with why. app.launchAtLogin: v3 has no app shell yet, so a switch would save
+ * and do nothing (bug hunt G13); show it on the machine page's Connection
+ * section once the shell reads it.
+ */
+export const NOT_SHOWN_YET = new Map([['app.launchAtLogin', 'nothing reads it until the desktop app shell is in v3']]);
+
 /** Rows the hub's own page leaves out: the hub is always on and always approves. */
 const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);
 
@@ -151,7 +159,7 @@ export function placeRules(rules) {
   const otherGlobal = []; const otherMachine = [];
   for (const r of rules) {
     if (r.scopes.includes('global') && !onPages.has(r.id)) otherGlobal.push(r.id);
-    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id)) otherMachine.push(r.id);
+    if (r.scopes.includes('machine') && !r.scopes.includes('global') && !onMachine.has(r.id) && !NOT_SHOWN_YET.has(r.id)) otherMachine.push(r.id);
   }
   return { global: onPages, machine: onMachine, otherGlobal, otherMachine };
 }
@@ -191,6 +199,25 @@ export function overrideLine(rule, nameOf) {
   const byValue = new Map();
   for (const [m, e] of diff) { const w = words(rule.type, e.value); byValue.set(w, [...(byValue.get(w) ?? []), nameOf(m)]); }
   return [...byValue].map(([w, ms]) => (rule.type.kind === 'switch' ? `${w === 'on' ? 'On for' : 'Off on'} ${joinNames(ms)}.` : `${w} on ${joinNames(ms)}.`)).join(' ');
+}
+
+/** The tip on a machine's switch for a tool turned off for every machine. */
+export const TOOL_OFF_EVERYWHERE_TIP = 'Off for every machine (Settings › Agents)';
+
+/**
+ * What a tools grid shows, as the router refuses (router.toolsOff, sent by GET
+ * /api/tools as off): on a machine page a tool off everywhere is off and
+ * locked (a machine can turn more tools off, never one back on); the rest
+ * follow the value the grid edits.
+ * @param {'global'|'machine'} scope @param {string[]} own the value the grid edits
+ * @param {{everywhere?: string[], machines?: Record<string, string[]>}|null|undefined} off GET /api/tools off
+ * @param {string} [machine] @param {string[]} [globalValue] the global value, when the API did not send off
+ * @returns {{off: Set<string>, locked: Set<string>}}
+ */
+export function toolsOffFor(scope, own, off, machine, globalValue = []) {
+  if (scope !== 'machine') return { off: new Set(own), locked: new Set() };
+  const locked = new Set(off?.everywhere ?? globalValue);
+  return { off: new Set([...locked, ...own, ...(machine ? off?.machines?.[machine] ?? [] : [])]), locked };
 }
 
 /** Tool names grouped for a grid: off ones first, then by purpose. @param {string[]} names @param {string[]} off @param {string} [filter] */
@@ -334,6 +361,7 @@ export async function mount(ctx) {
     cache.settings = await get('/settings');
     cache.history = await get('/settings/history').then((x) => x?.changes ?? [], () => cache.history);
     if (rule === 'machines.hub' || rule === 'machines.label') cache.status = await get('/status').catch(() => cache.status);
+    if (rule === 'tools.disabled') cache.tools = await get('/tools').catch(() => cache.tools);
   }
 
   /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean}} body */
@@ -520,12 +548,13 @@ export async function mount(ctx) {
       ? cache.tools?.machines?.[m.id] ?? []
       : [...new Set([...(cache.tools?.gateway ?? []), ...Object.values(cache.tools?.machines ?? {}).flat()])].sort();
     const names = scope === 'machine' ? [...all].sort() : all;
-    const off = new Set(eff.value ?? []);
+    const own = eff.value ?? [];
+    const { off, locked } = toolsOffFor(scope, own, cache.tools?.off, m?.id, rule.global?.value ?? []);
     const onCount = names.filter((n) => !off.has(n)).length;
     const target = scope === 'machine' ? m.id : undefined;
     const fk = `tools.disabled|${target ?? ''}`;
     const owns = eff.from === (scope === 'machine' ? 'machine' : 'user');
-    const set = (name, on) => write('tools.disabled', { scope, target, value: on ? [...off].filter((x) => x !== name) : [...off, name] });
+    const set = (name, on) => write('tools.disabled', { scope, target, value: on ? own.filter((x) => x !== name) : [...own, name] });
     const groups = toolGroups(names, [...off], st.toolFilter);
     const body = !cache.tools
       ? h('div', { class: 'set-empty' }, 'The tool list is not available.')
@@ -537,7 +566,9 @@ export async function mount(ctx) {
             h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length))),
             h('div', { class: 'tool-grid' }, g.tools.map((n) => h('div', { class: 'tool' },
               h('span', { class: 'mono' }, n),
-              sw(!off.has(n), (v) => set(n, v), n, `${fk}:${n}`))))));
+              locked.has(n)
+                ? h('span', { 'data-tip': TOOL_OFF_EVERYWHERE_TIP }, h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `${n}: ${TOOL_OFF_EVERYWHERE_TIP}`, 'data-fk': `${fk}:${n}`, disabled: true }))
+                : sw(!off.has(n), (v) => set(n, v), n, `${fk}:${n}`))))));
     return h('section', { class: 'set-sec' },
       h('div', { class: 'set-sec-h' },
         h('h3', null, 'Tools', scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),

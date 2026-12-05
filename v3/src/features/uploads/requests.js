@@ -15,7 +15,7 @@ import {
 
 /**
  * @typedef {'pending'|'approved'|'running'|'completed'|'failed'|'denied'|'expired'|'cancelled'} RequestState
- * @typedef {Record<string, *> & {id: number, state: RequestState, createdAt: string, files: string[], fileHashes: string[]}} UploadRequest
+ * @typedef {Record<string, *> & {id: number, state: RequestState, createdAt: string, files: string[], fileHashes: string[], fileLabels?: string[]}} UploadRequest
  * @typedef {(request: UploadRequest, progress: (text: string) => void, media: Buffer[]) => Promise<*>} Runner
  */
 
@@ -103,7 +103,7 @@ export class RequestQueue extends EventEmitter {
    * @returns {UploadRequest}
    */
   create(record, runner) {
-    const media = this.snapshots.capture(record.files || [], record.fileHashes || []);
+    const media = this.snapshots.capture(record.files || [], record.fileHashes || [], record.fileLabels || []);
     /** @type {UploadRequest} */
     const request = {
       id: this.nextId++,

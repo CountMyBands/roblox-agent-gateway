@@ -234,3 +234,98 @@ test('a copy on the hub (no machine allows playtests) is built and opened in the
   await s.close(r.opened.target_studio_id);
   assert.equal(fs.existsSync(r.file), false, 'the hub copy is deleted on close');
 });
+
+test('G3: an opened copy whose launch record is gone (pruned, or the launch never started) leaves the list and frees its slot', async () => {
+  const s = await setup(CAP(1));
+  const file = '/Users/tester/.rag/places/hollow-game-20261203-100000.rbxl';
+  fs.writeFileSync(path.join(s.dataDir, 'test-copies.json'), JSON.stringify({ copies: [{ machine: 'agent', file, target: 'agent:gone', pid: 42, placeId: '555', project: 'Hollow Game', purpose: 'old run', openedAt: '2026-12-03T10:00:00.000Z', opened: true }] }));
+  const again = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, signIn: null, projects: { find: () => ({ project: { id: 'harbor', name: 'Hollow Game' } }) }, fetch: s.roblox.fetch, credentials: () => ({ apiKey: 'KEY' }), sleep: async () => { throw new Error('waited for room'); } } });
+  assert.deepEqual(again.copies.list(), [], 'not shown as starting for good');
+  const r = await again.copies.open({ project: 'harbor', place_id: PLACE });
+  assert.equal(r.ok, true, JSON.stringify(r));
+});
+
+test('G3: a copy that ended while nothing watched (gone from its machine\'s list) is freed by the next sweep', async () => {
+  const s = await setup(CAP(1));
+  const a = await s.open({ project: 'harbor' });
+  assert.equal(a.ok, true);
+  const host = s.hosts.get('agent');
+  for (const [pid, p] of host.processes) if (p.file === a.file) host.processes.delete(pid);
+  s.studios.remove(a.opened.target_studio_id);
+  s.clock.advance(1000);
+  assert.equal(s.tc.copies.list().length, 1, 'still counted until a list shows it gone');
+  await s.tc.copies.sweep();
+  assert.deepEqual(s.tc.copies.list(), []);
+  assert.equal(s.launch.launcher.openedAs(a.opened.target_studio_id).outcome, 'closed');
+  const b = await s.open({ project: 'harbor' });
+  assert.equal(b.ok, true, JSON.stringify(b));
+  assert.ok(!s.decisions().some((d) => d.rule === 'testCopies.maxPerMachine'), 'no wait for room');
+});
+
+test('G3: windowGone on a copy still open in Studio only frees the registry slot; the live process check still counts it', async () => {
+  const s = await setup(CAP(1));
+  const a = await s.open({ project: 'harbor' });
+  assert.equal(s.tc.copies.windowGone(a.opened.target_studio_id), true);
+  assert.equal(s.tc.copies.windowGone('agent:not-a-copy'), false);
+  assert.deepEqual(s.tc.copies.list(), []);
+  const b = await s.open({ project: 'harbor' });
+  assert.equal(b.ok, false, 'its process still holds the slot');
+  assert.match(b.error, /'agent' already has 1 test copies open/);
+});
+
+test('G11: a copy of an old place_file is not pruned at once, and a hub copy still open keeps its file', async () => {
+  const { TEST_COPIES_KEEP_ON_HUB } = await import('../src/constants/testCopies.js');
+  const s = await setup();
+  const copyDir = path.join(s.dataDir, 'places', 'copies');
+  fs.mkdirSync(copyDir, { recursive: true });
+  const fresh = new Date(s.clock.now() - 60_000);
+  for (let i = 0; i < TEST_COPIES_KEEP_ON_HUB + 2; i++) {
+    const f = path.join(copyDir, `other-${i}-20261204-115900.rbxl`);
+    fs.writeFileSync(f, 'x');
+    fs.utimesSync(f, fresh, fresh);
+  }
+  const src = path.join(s.dataDir, 'Old.rbxl');
+  fs.writeFileSync(src, '<roblox place>');
+  const old = new Date('2025-01-01T00:00:00Z');
+  fs.utimesSync(src, old, old);
+  const r = await s.open({ project: 'harbor', place_file: src, open: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(s.hosts.get('agent').files.has(r.file), 'delivered: the hub copy was still there to read');
+  const kept = fs.readdirSync(copyDir);
+  assert.equal(kept.length, TEST_COPIES_KEEP_ON_HUB + 1, 'pruned to the limit, plus the built copy the registry still lists');
+
+  // A copy open on the hub keeps its file however many newer copies are made.
+  const hub = await setup({ values: {} });
+  const open = await hub.open({ project: 'harbor', place_file: src });
+  assert.equal(open.machine, 'win');
+  const hubDir = path.join(hub.dataDir, 'places', 'copies');
+  const later = new Date(hub.clock.now() + 60_000);
+  for (let i = 0; i < TEST_COPIES_KEEP_ON_HUB + 2; i++) {
+    const f = path.join(hubDir, `other-${i}-20261204-120100.rbxl`);
+    fs.writeFileSync(f, 'x');
+    fs.utimesSync(f, later, later);
+  }
+  hub.clock.advance(120_000);
+  await hub.open({ project: 'harbor', place_file: src, open: false });
+  assert.ok(fs.existsSync(open.file), 'the open copy\'s file is never pruned');
+});
+
+test('N2: a machine whose sign-in check hangs does not hold a copy on another machine past TEST_COPIES_PICK_SIGN_IN_WAIT_MS (once, not per pick)', { timeout: 20_000 }, async () => {
+  const { TEST_COPIES_PICK_SIGN_IN_WAIT_MS } = await import('../src/constants/testCopies.js');
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'slowmac', os: 'mac', remote: true }],
+    values: { machines: { agent: { 'playtests.allowed': true }, slowmac: { 'playtests.allowed': true } } },
+  });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = s.hosts.get('slowmac');
+  const scan = slow.scanSignIn.bind(slow);
+  slow.scanSignIn = async () => { await gate; return scan(); };
+  try {
+    const t0 = Date.now();
+    const results = await Promise.all([1, 2, 3].map((n) => s.open({ project: 'harbor', machine: 'agent', purpose: `run ${n}` })));
+    const ms = Date.now() - t0;
+    assert.deepEqual(results.map((r) => r.ok), [true, true, true], JSON.stringify(results.map((r) => r.error)));
+    assert.ok(ms < TEST_COPIES_PICK_SIGN_IN_WAIT_MS * 2, `three picks took ${ms} ms: the hung check was waited out once`);
+  } finally { release(); }
+});

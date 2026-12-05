@@ -47,4 +47,4 @@ const status = createStatus({
 
 Then add `status` to the `features` list (it has no `start`/`stop`) and to `features: {...}`. Sources can also be filled in later with `status.status.setHooks({...})`; they are read at call time. `status.status.forAgents()` gives the same object without a tool call, for the dashboard if it wants it.
 
-Optional: if the router starts keeping a list of running calls, pass `activeCalls: () => [...]` and it replaces the per-Studio counts.
+The gateway passes `activeCalls: () => router.activeCalls()` (every agent call in flight, gateway tools included, as v2's `status().activeCalls`); without it the per-Studio counts are the fallback.

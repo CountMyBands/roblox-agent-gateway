@@ -388,12 +388,12 @@ export const SCREENING_CLAUDE_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NOD
 /**
  * Characters that may not reach cmd.exe when a program is only an npm .cmd shim.
  *
- * Why: Windows runs a .cmd shim through cmd.exe, which would act on these instead of passing them on; an argument holding one is refused before anything starts (install the program's own .exe instead).
+ * Why: Windows runs a .cmd shim through cmd.exe, which would act on these (and on line breaks and other control characters) instead of passing them on; an argument holding one is refused before anything starts (install the program's own .exe instead). Nothing an agent names reaches that line: staged images are named by position only (bug hunt G1), and a model name must match SCREENING_MODEL_NAME_PATTERN.
  * v2: lib/assets/review.js:195-207 (v2 passed only plain model names through cmd.exe)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Platform fact (Studio, Roblox or the OS).
  */
-export const SCREENING_CMD_UNSAFE_PATTERN = '[&|<>^%!\\r\\n]';
+export const SCREENING_CMD_UNSAFE_PATTERN = '[&|<>^%!\\x00-\\x1f]';
 
 // ------------------------------------------------- added by the uploads feature (v3 build)
 

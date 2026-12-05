@@ -527,7 +527,7 @@ export function importV2(dir, registry) {
   put('tools.disabled', globalList, { from: 'disabledTools' });
   for (const [machine, set] of machineOff) {
     if (!set.size) continue;
-    // A machine value replaces the global one in v3, so it holds both lists.
+    // A tool off globally is off on every machine (router.toolsOff adds the global list); the machine value holds both lists as v2 showed them.
     put('tools.disabled', [...new Set([...globalList, ...set])].sort(), { scope: 'machine', target: machine, from: `disabledTools[${machine}:*]`, note: 'includes the tools turned off everywhere' });
   }
 

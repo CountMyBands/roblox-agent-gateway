@@ -289,3 +289,63 @@ test('the service screens with the chosen engine, falls back to the other, and h
   assert.ok(decision, 'a Decision naming the setting');
   assert.equal(gone.feature.api.list().screening.found, false);
 });
+
+// ------------------------------------------- G1: nothing an agent names reaches cmd.exe
+
+/** A Codex that is only an npm .cmd shim (so it runs through cmd.exe), answering clear for every image. */
+function codexShim() {
+  const shimDir = installed('codex.cmd');
+  const { spawn, starts } = fakeSpawn((child, start) => {
+    const line = start.args[3];
+    const out = /\s-o\s("[^"]*"|\S+)/.exec(line)[1].replace(/^"|"$/g, '');
+    const count = (line.match(/\s-i\s/g) || []).length;
+    fs.writeFileSync(out, JSON.stringify({ ...VERDICT, images: Array.from({ length: count }, (_x, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) }));
+    child.emit('close', 0);
+  });
+  const env = { PATH: shimDir, PATHEXT: '.EXE;.CMD', ComSpec: 'C:\Windows\cmd.exe' };
+  return { spawn, starts, provider: createCodexProvider({ spawn, env, platform: 'win32', now: () => 0 }) };
+}
+
+test('G1: hostile file names reach the cmd.exe line only as their position (0.png, 1.png); people and the model still see the names', async () => {
+  const { starts, provider } = codexShim();
+  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  const names = ['a&calc.png', '%PATH%.png', 'x^y!z.png'];
+  // A transparent one too, so the backdrop copy (screening.js) is made and named.
+  const images = names.map((name, i) => ({ file: writePng(u.dataDir, name, 4, 4, () => [200, 40, 40, i === 2 ? 0 : 255]) }));
+  const made = await u.call('upload_images', { target_studio_id: TARGET, images, model: MODEL });
+  assert.equal(made.data.state, 'pending', JSON.stringify(made.data));
+  await u.feature.service.settled();
+  const request = u.feature.api.get(1);
+  assert.equal(request.review.state, 'done', JSON.stringify(request.review));
+  assert.equal(starts.length, 1, 'Codex ran once, through cmd.exe');
+  const [start] = starts;
+  assert.equal(start.file, 'C:\Windows\cmd.exe');
+  assert.equal(start.options.windowsVerbatimArguments, true);
+  const line = start.args[3];
+  for (const bad of ['calc', '%PATH%', '&', '^', '!']) assert.ok(!line.includes(bad), `${bad} never reaches the command line: ${line}`);
+  const shown = [...line.matchAll(/\s-i\s("[^"]*"|\S+)/g)].map((m) => path.basename(m[1].replace(/^"|"$/g, '')));
+  assert.deepEqual(shown, ['0.png', '1.png', 'backdrop-3.png']);
+  assert.deepEqual(request.files.map((f) => path.basename(f)), ['0.png', '1.png', '2.png'], 'snapshots are named by position');
+  assert.deepEqual(request.fileLabels, names, 'the names are kept apart');
+  assert.deepEqual(request.batch.map((row) => row.fileName), names, 'the card shows the real names, bled PNGs included');
+  for (const name of names) assert.ok(start.stdin.includes(`: ${name}`), `the prompt (stdin) names ${name}`);
+  assert.deepEqual(request.review.images.map((e) => e.label), names);
+});
+
+test('G1: a hostile model setting is refused with a clear reason and never run; a shim argument cmd.exe would act on is refused', async () => {
+  const { starts, provider } = codexShim();
+  await assert.rejects(provider.judge(call([], { model: 'gpt&calc' })), /'gpt&calc' is not a plain model name .*Settings > Uploads & screening/);
+  await assert.rejects(provider.judge(call([], { model: '%COMSPEC%' })), /not a plain model name/);
+  assert.equal(starts.length, 0, 'nothing started');
+  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'screening.model': 'x" & calc', 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  await u.feature.service.settled();
+  const held = u.feature.api.get(1);
+  assert.equal(held.state, 'pending', 'held for a person');
+  assert.match(held.review.error, /is not a plain model name/);
+  assert.equal(starts.length, 0, 'never run');
+  const shim = { command: 'C:\npm\codex.cmd', viaShell: true };
+  for (const bad of ['x"^|y.png', 'a&b', '%PATH%', 'line\nbreak', 'tab\x1bescape', 'bang!']) assert.throws(() => launchLine(shim, ['-i', bad], {}), /cmd\.exe would act on/, JSON.stringify(bad));
+});

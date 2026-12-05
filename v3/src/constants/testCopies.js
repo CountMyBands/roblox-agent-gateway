@@ -530,6 +530,15 @@ export const TEST_COPIES_ROOM_WAIT_MS = 60_000;
 export const TEST_COPIES_ROOM_POLL_MS = 5_000;
 
 /**
+ * How long picking a machine for a test copy waits for each machine's sign-in check (ms).
+ *
+ * Why: Picks run one at a time and check every enabled machine's sign-in. A machine whose sign-in is not known to be fine is read over SSH, and one slow machine (a swap-saturated Mac) held every agent's open_test_copy for as long as its read took: 10 s per pick, measured with fakes (bug hunt N2). Past this wait the pick uses what is known so far (unknown) and the check finishes in the background; the launch still checks sign-in before it opens anything (SIGN_IN_CHECK_BEFORE_LAUNCH).
+ * Learned from: 2026-12-04 bug hunt N2
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_PICK_SIGN_IN_WAIT_MS = 2_000;
+
+/**
  * What agents are told when TEST_COPIES_ROOM_WAIT_MS runs out; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, its limit, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';

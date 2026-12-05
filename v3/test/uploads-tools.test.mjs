@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { makeUploads, addAccount, writePng, writeWav, fakeProvider, fakeRoblox, verdictsByLabel, TARGET, MODEL } from './uploads-fakes.mjs';
 import { UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from '../src/constants/uploads.js';
 
@@ -389,4 +390,29 @@ test('a request with every entry failing reports a failure with each item\'s err
   assert.equal(r.data.state, 'failed');
   assert.match(r.data.error, /^All 1 failed\. First error: HTTP 400 from \/assets\/v1\/assets: moderation rejected Nope/);
   assert.equal(r.data.items[0].ok, false);
+});
+
+test('G10: declining the rest through the API when the screening already left the others out declines the request (not a failed upload)', async () => {
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'bad.png': 'violation' }, 'depicts a weapon')), values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  await addAccount(u);
+  const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'bad.png', 'ok.png'), model: MODEL });
+  await u.feature.service.settled();
+  const id = r.data.request_id;
+  const before = u.feature.api.get(id);
+  assert.equal(before.state, 'pending', JSON.stringify(r.data));
+  assert.deepEqual((before.screenedOut || []).map((e) => e.index), [0], 'the screening left the flagged one out');
+  const done = await u.feature.api.approve(id, { ...u.hub, declineImages: [1], reason: 'not this one either' });
+  assert.equal(done.state, 'denied', `${done.state}: ${done.error ?? ''}`);
+  assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 0, 'nothing sent');
+});
+
+test('G12: no text points at a Settings page that does not exist (no Accounts page yet), and the bleed banner offers no switch it lacks', () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const files = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== 'build') walk(p); } else if (/\.(m?js)$/.test(e.name)) files.push(p); } };
+  walk(path.join(root, 'src'));
+  walk(path.join(root, 'dashboard'));
+  const stale = [/Settings\s*[>›]\s*Accounts/, /Accounts tab/, /Turn this off in Settings\s*[>›]\s*Uploads/];
+  const hits = files.flatMap((f) => fs.readFileSync(f, 'utf8').split(/\r?\n/).map((line, i) => ({ f, i, line })).filter(({ line }) => stale.some((re) => re.test(line))));
+  assert.deepEqual(hits.map(({ f, i }) => `${path.relative(root, f)}:${i + 1}`), [], 'when the Accounts page is built, point these texts at it and drop that pattern here');
 });

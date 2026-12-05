@@ -369,11 +369,13 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // Every tool name, for the Settings Tools grids: each machine's Studio tools
   // (its live or cached list) and the gateway's own listed tools. Read-only.
+  // off: what the router refuses (router.toolsOff), so a machine's grid shows a tool off everywhere as locked off.
   api.get('/tools', need('any'), route(() => {
     const never = new Set([...TOOLS_LEGACY_HIDDEN, ...TOOLS_SHADOWED]);
     const machines = Object.fromEntries([...router.backends.values()].map((b) => [b.id, b.tools.map((t) => t.name).filter((n) => !never.has(n))]));
     const gateway = [...router.features.values()].filter((f) => !f.hidden).map((f) => f.name);
-    return { gateway, machines };
+    const off = { everywhere: router.toolsOff().everywhere, machines: Object.fromEntries([...router.backends.keys()].map((id) => [id, router.toolsOff(id).here])) };
+    return { gateway, machines, off };
   }));
 
   // ------------------------------------------------------------ accounts (no secret ever leaves)

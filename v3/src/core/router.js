@@ -70,6 +70,8 @@ import {
  * @property {number} [timeoutMs]    this call's own time limit instead of the tool's usual one, capped at HEALTH_FORWARD_TIMEOUT_MAX_MS
  *   (run_playtest's unit run, rojo_connect's timeout_seconds + ROJO_CONNECT_CALL_MARGIN_SECONDS)
  * @property {string} [timeoutRule]  what sets that limit, for the Decision if it runs out (a rule id or 'area.NAME'); default: the calling tool's own limit
+ * @property {boolean} [internal]    the gateway's own housekeeping script, not on an agent's behalf (copy_instance's and
+ *   insert_instance's Luau): tools.disabled, which turns tools off for agents, does not apply to it
  *
  * @typedef {{fullId: string, machine: string}} StudioRef
  * @typedef {object} RouterHooks  what features add to every Studio-bound call (all optional)
@@ -226,9 +228,23 @@ export class Router {
 
   // ------------------------------------------------------------------ the tool catalog
 
-  /** Tools turned off on one machine (its value replaces the global one). @param {string} machine @returns {Set<string>} */
+  /**
+   * The tools agents may not call, as the router and the Settings tools grid
+   * (GET /api/tools) both read them: everywhere is the global value (a tool
+   * turned off there is off on every machine, as in v2); here adds what the
+   * machine's own value turns off. A machine can turn more tools off, never
+   * one back on.
+   * @param {string} [machine] @returns {{everywhere: string[], here: string[]}}
+   */
+  toolsOff(machine) {
+    const everywhere = /** @type {string[]} */ (this.rules.get('tools.disabled'));
+    const own = machine ? /** @type {string[]} */ (this.rules.get('tools.disabled', { machine })) : [];
+    return { everywhere: [...everywhere], here: [...new Set([...everywhere, ...own])] };
+  }
+
+  /** Tools turned off on one machine: off everywhere, or by its own value (toolsOff). @param {string} machine @returns {Set<string>} */
   #offOn(machine) {
-    return new Set(this.rules.get('tools.disabled', { machine }));
+    return new Set(this.toolsOff(machine).here);
   }
 
   /** Every machine's tools merged into the one catalog agents see. @returns {Tool[]} */
@@ -402,9 +418,9 @@ export class Router {
    * @param {ForwardOptions} [o] capture: false skips the recording hooks; timeoutMs: this call's own limit (capped)
    * @returns {Promise<ToolResult>}
    */
-  async forward(name, args, { capture = true, timeoutMs, timeoutRule } = {}) {
+  async forward(name, args, { capture = true, timeoutMs, timeoutRule, internal = false } = {}) {
     try {
-      return await this.#forward(name, args, { capture, ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(timeoutRule ? { timeoutRule } : {}) });
+      return await this.#forward(name, args, { capture, internal, ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(timeoutRule ? { timeoutRule } : {}) });
     } catch (e) {
       if (e instanceof RuleRefusal) return textResult(e.message, true);
       return textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
@@ -441,9 +457,9 @@ export class Router {
 
   /**
    * A Studio tool on the Studio its target_studio_id names.
-   * @param {string} name @param {Record<string, *>} args @param {{capture: boolean, timeoutMs?: number, timeoutRule?: string}} o @returns {Promise<ToolResult>}
+   * @param {string} name @param {Record<string, *>} args @param {{capture: boolean, internal?: boolean, timeoutMs?: number, timeoutRule?: string}} o @returns {Promise<ToolResult>}
    */
-  async #forward(name, args, { capture, timeoutMs, timeoutRule }) {
+  async #forward(name, args, { capture, internal = false, timeoutMs, timeoutRule }) {
     const tool = name;
     const target = this.target(args.target_studio_id, name);
     const { backend } = target;
@@ -451,7 +467,7 @@ export class Router {
     if (!backend.tools.some((x) => x.name === name)) {
       this.#refuse({ constant: 'agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE', ...where, summary: `Refused '${name}': machine '${target.machine}' does not offer it`, agentText: AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE, detail: { tool, machine: target.machine, label: backend.label } });
     }
-    if (this.#offOn(target.machine).has(name)) {
+    if (!internal && this.#offOn(target.machine).has(name)) {
       this.#refuse({ rule: 'tools.disabled', ...where, summary: `Refused '${name}': turned off on '${target.machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine: target.machine, label: backend.label } });
     }
     const { target_studio_id: _t, ...rest } = args;

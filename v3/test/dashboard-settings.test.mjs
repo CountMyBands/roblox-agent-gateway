@@ -24,8 +24,19 @@ test('every rule has a place: global ones on a page, machine-only ones on each m
   assert.deepEqual(placed.otherMachine, [], 'machine rules no machine section shows');
   for (const d of defs) {
     if (d.scopes.includes('global')) assert.ok(placed.global.has(d.id), `${d.id} on a global page`);
-    if (d.scopes.includes('machine')) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
+    if (d.scopes.includes('machine') && !S.NOT_SHOWN_YET.has(d.id)) assert.ok(placed.machine.has(d.id), `${d.id} on the machine page`);
   }
+});
+
+test('G13: Start at login (app.launchAtLogin) stays in the catalog but is not shown until the app shell reads it', () => {
+  assert.ok(ids.has('app.launchAtLogin'), 'still a rule');
+  assert.ok(S.NOT_SHOWN_YET.has('app.launchAtLogin'));
+  const rows = [...Object.values(S.PAGES).flatMap((p) => p.sections), ...S.MACHINE_SECTIONS].flatMap((s) => s.rows);
+  assert.ok(!rows.includes('app.launchAtLogin'), 'on no page and no machine section');
+  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
+  assert.ok(!placed.machine.has('app.launchAtLogin'));
+  assert.ok(!placed.otherMachine.includes('app.launchAtLogin'), 'not under Other either');
+  for (const id of S.NOT_SHOWN_YET.keys()) assert.ok(ids.has(id), `${id} is a rule`);
 });
 
 test('the layout names only real rules, and each in a scope it has', () => {
@@ -150,5 +161,41 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     const reset = await g.api('POST', '/settings', { rule: 'studio.launch.gapMs', scope: 'machine', target: 'agent', value: 30000 });
     assert.equal(reset.status, 200);
     assert.equal((await g.api('POST', '/settings', { rule: 'studio.launch.gapMs', scope: 'machine', target: 'agent', reset: true })).body.effective.from, 'default');
+  } finally { await g.close(); }
+});
+
+test('G5: a tool off globally is off on every machine: the machine grid shows it locked off, the call is refused naming the rule, tools/list leaves it out', async () => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')], {
+    mode: 'full',
+    values: [
+      { rule: 'tools.disabled', scope: 'global', value: ['execute_luau'] },
+      { rule: 'tools.disabled', scope: 'machine', target: 'win', value: [] },
+      { rule: 'tools.disabled', scope: 'machine', target: 'agent', value: ['echo'] },
+    ],
+  });
+  try {
+    const tools = (await g.api('GET', '/tools')).body;
+    assert.deepEqual(tools.off.everywhere, ['execute_luau']);
+    assert.deepEqual(tools.off.machines.win, ['execute_luau'], 'the router\'s list for win');
+    assert.deepEqual(tools.off.machines.agent.sort(), ['echo', 'execute_luau']);
+    const rule = (await g.api('GET', '/settings')).body.rules.find((r) => r.id === 'tools.disabled');
+    assert.deepEqual([rule.machines.win.value, rule.machines.win.from], [[], 'machine'], 'win\'s own value is empty');
+    const win = S.toolsOffFor('machine', rule.machines.win.value, tools.off, 'win', rule.global.value);
+    assert.ok(win.locked.has('execute_luau') && win.off.has('execute_luau'), 'locked off, not an "on" switch');
+    assert.ok(!win.off.has('echo'));
+    const agent = S.toolsOffFor('machine', rule.machines.agent.value, tools.off, 'agent', rule.global.value);
+    assert.ok(agent.off.has('echo') && !agent.locked.has('echo'), 'a machine\'s own off is a normal switch');
+    // Without the API's list (an older hub) the global value still locks it.
+    assert.ok(S.toolsOffFor('machine', [], null, 'win', ['execute_luau']).locked.has('execute_luau'));
+    assert.equal(S.toolsOffFor('global', ['execute_luau'], tools.off).locked.size, 0, 'the global grid edits it');
+    assert.match(S.TOOL_OFF_EVERYWHERE_TIP, /^Off for every machine \(Settings › Agents\)$/);
+
+    const call = await g.call('execute_luau', { target_studio_id: 'win:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Try' });
+    assert.equal(call.isError, true);
+    assert.match(call.content[0].text, /\(rule: Tools turned off\)/);
+    const listed = (await g.client.listTools()).tools.map((t) => t.name);
+    assert.ok(!listed.includes('execute_luau'), 'tools/list agrees');
+    assert.ok(listed.includes('echo'), 'off on one machine only: still listed (TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE)');
+    assert.deepEqual(g.gw.router.toolsOff('win'), { everywhere: ['execute_luau'], here: ['execute_luau'] });
   } finally { await g.close(); }
 });

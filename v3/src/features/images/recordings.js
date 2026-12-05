@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
+import { isInside } from '../transfer/insert.js';
 import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
 import {
   RECORDINGS_CAPTURE_FOLDER_MAC, RECORDINGS_CAPTURE_FOLDER_WINDOWS, RECORDINGS_CAPTURE_ROOT, RECORDINGS_COPY_TO_HUB, RECORDINGS_FOLDER,
@@ -124,8 +125,11 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
     const local = {};
     const folderFrom = captureRelativePath(parsed.artifacts.video || Object.values(parsed.artifacts)[0]);
     // The recording's own folder (the segment above the file), else its id.
-    const folderName = folderFrom && folderFrom.length > 1 ? folderFrom[folderFrom.length - 2] : String(parsed.recording_id ?? '').replace(/[^\w.-]/g, '') || `capture-${now()}`;
+    // A name that is only dots ('.', '..') would leave the recordings folder (bug hunt G16).
+    const fromId = String(parsed.recording_id ?? '').replace(/[^\w.-]/g, '');
+    const folderName = folderFrom && folderFrom.length > 1 ? folderFrom[folderFrom.length - 2] : (/^\.*$/.test(fromId) ? '' : fromId) || `capture-${now()}`;
     const folder = path.join(dir, folderName);
+    if (!isInside(dir, folder)) return { ...result, content: [{ type: 'text', text: JSON.stringify({ ...parsed, gateway_warnings: [`not copied to the hub: the recording's folder name '${folderName}' is not a plain name; the files are on '${target.machine}'.`] }) }] };
     for (const [kind, file] of Object.entries(parsed.artifacts)) {
       if (typeof file !== 'string' || !file) continue;
       const segments = RECORDINGS_ONLY_FROM_CAPTURE_FOLDER ? captureRelativePath(file) : null;

@@ -232,8 +232,11 @@ export function createFeature(ctx) {
     }
   }
 
+  // The gateway's own scripts, not agent calls: forwarded as the router forwards Studio tools (the target's
+  // checks, the time limit, the breaker), but never logged as an agent's call, never touching a test copy's
+  // idle clock, and never refused because agents may not use execute_luau (tools.disabled, bug hunt G14).
   /** @param {string} fullId @param {string} code @returns {Promise<ToolResult>} */
-  const runLuau = (fullId, code) => (deps.runLuau ? deps.runLuau(fullId, code) : router.call(EXECUTE_LUAU, { target_studio_id: fullId, datamodel_type: DATAMODEL, code }));
+  const runLuau = (fullId, code) => (deps.runLuau ? deps.runLuau(fullId, code) : router.forward(EXECUTE_LUAU, { target_studio_id: fullId, datamodel_type: DATAMODEL, code }, { capture: false, internal: true }));
 
   /**
    * Runs a script and parses the small JSON report it returns. A line with

@@ -40,20 +40,22 @@ export function claudeArgs({ model, effort, schema }) {
 /**
  * The one stream-json line on stdin: for each image its label and the image,
  * then the prompt. Throws (not a local failure: the other engine may take it)
- * for an image Claude would refuse.
- * @param {string} prompt @param {string[]} images
+ * for an image Claude would refuse. labels: each image's name (the files
+ * themselves are named by position only).
+ * @param {string} prompt @param {string[]} images @param {string[]} [labels]
  */
-export function claudeInput(prompt, images) {
+export function claudeInput(prompt, images, labels = []) {
   /** @type {*[]} */
   const content = [];
   for (const [index, file] of images.entries()) {
+    const label = labels[index] || imageLabel(file);
     const type = /** @type {Record<string, string>} */ (SCREENING_CLAUDE_MEDIA_TYPES)[path.extname(file).toLowerCase()];
-    if (!type) throw new Error(`Claude Code is not shown ${imageLabel(file)}: not an image type it takes.`);
+    if (!type) throw new Error(`Claude Code is not shown ${label}: not an image type it takes.`);
     const data = fs.readFileSync(file);
     if (data.length > SCREENING_CLAUDE_MAX_IMAGE_BYTES) {
-      throw new Error(`Claude Code is not shown ${imageLabel(file)}: ${(data.length / 1e6).toFixed(1)} MB, over the ${SCREENING_CLAUDE_MAX_IMAGE_BYTES / 1e6} MB an image may be.`); // not-a-rule: bytes to MB for the message
+      throw new Error(`Claude Code is not shown ${label}: ${(data.length / 1e6).toFixed(1)} MB, over the ${SCREENING_CLAUDE_MAX_IMAGE_BYTES / 1e6} MB an image may be.`); // not-a-rule: bytes to MB for the message
     }
-    content.push({ type: 'text', text: `Image ${index + 1}: ${imageLabel(file)}` });
+    content.push({ type: 'text', text: `Image ${index + 1}: ${label}` });
     content.push({ type: 'image', source: { type: 'base64', media_type: type, data: data.toString('base64') } });
   }
   content.push({ type: 'text', text: prompt });
@@ -120,11 +122,11 @@ export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, pla
     label: SCREENING_ENGINE_LABELS.claude,
     command,
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
-    async judge({ prompt, images, model, effort, schema, timeoutMs, workDir }) {
-      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name.`);
+    async judge({ prompt, images, labels, model, effort, schema, timeoutMs, workDir }) {
+      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings > Uploads & screening.`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
-      const input = claudeInput(prompt, images);
+      const input = claudeInput(prompt, images, labels);
       const args = claudeArgs({ model, effort, schema });
       return new Promise((resolve, reject) => {
         const started = now();

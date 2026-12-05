@@ -25,12 +25,14 @@ import {
   SCREENING_REQUIRE_PROMPT, SCREENING_REQUIRE_PROMPT_TEXT, SCREENING_STANDARDS_FILE, SCREENING_TIMEOUT_MS, SCREENING_VIEWABLE_EXTENSIONS,
 } from '../../constants/screening.js';
 import { fill } from '../../core/text.js';
+import { stagedName } from './snapshots.js';
 
 /**
  * What a provider is asked for one call.
  * @typedef {object} ScreeningCall
  * @property {string} prompt        the full instructions, standards and media list
- * @property {string[]} images      image files to show, in the prompt's order (backdrop copies where needed)
+ * @property {string[]} images      image files to show, in the prompt's order (backdrop copies where needed); named by position only
+ * @property {string[]} [labels]    each image's name to show the model (never on a command line), in the same order
  * @property {string} model
  * @property {string} effort
  * @property {string} schema        SCREENING_OUTPUT_SCHEMA (JSON Schema text) the answer must follow
@@ -121,28 +123,39 @@ export function loadStandards() {
 
 // ------------------------------------------------------------------- the prompt
 
-/** Snapshot files are named "<index>-<original name>"; the model sees the original. @param {string} file */
+/** A file's own name; snapshots from before the G1 fix were named "<index>-<original name>". @param {string} file */
 export const imageLabel = (file) => path.basename(file).replace(/^\d+-/, '');
 
-/** @param {string[]} images */
-function mediaNote(images) {
+/**
+ * The name to show for one of a request's files: its fileLabels entry (the
+ * agent's file name; the snapshot itself is named by position only), else the
+ * file's own name.
+ * @param {{files?: string[], fileLabels?: string[]}} request @param {string} file
+ */
+export function labelFor(request, file) {
+  const index = (request.files || []).indexOf(file);
+  return (index >= 0 && request.fileLabels?.[index]) || imageLabel(file);
+}
+
+/** @param {string[]} images @param {string[]} [labels] */
+function mediaNote(images, labels = []) {
   if (!images.length) return SCREENING_PROMPT_NO_IMAGES;
-  return `${images.length} image(s), attached to this message in this order:\n${images.map((file, index) => `  Image ${index + 1}: ${imageLabel(file)}`).join('\n')}`;
+  return `${images.length} image(s), attached to this message in this order:\n${images.map((file, index) => `  Image ${index + 1}: ${labels[index] || imageLabel(file)}`).join('\n')}`;
 }
 
 /**
  * The prompt for one call: the instructions (SCREENING_PROMPT)
  * with {{STANDARDS}}, {{KIND}} and {{MEDIA}} filled in, then the fixed
  * look-only line.
- * @param {{template: string, standards: string, kind: string, images: string[]}} o
+ * @param {{template: string, standards: string, kind: string, images: string[], labels?: string[]}} o
  */
-export function buildPrompt({ template, standards, kind, images }) {
+export function buildPrompt({ template, standards, kind, images, labels = [] }) {
   if (SCREENING_REQUIRE_PROMPT && !String(template || '').trim()) {
     throw new PromptError(fill(SCREENING_REQUIRE_PROMPT_TEXT, { path: 'the Screening instructions setting' }));
   }
   if (SCREENING_REQUIRE_PROMPT && !standards) throw new PromptError(`No Community Standards at ${SCREENING_STANDARDS_FILE}. Restore the screening resources.`);
   /** @type {Record<string, string>} */
-  const values = { STANDARDS: standards, KIND: kind, MEDIA: mediaNote(images) };
+  const values = { STANDARDS: standards, KIND: kind, MEDIA: mediaNote(images, labels) };
   return `${String(template).replace(/^\s*<!--[\s\S]*?-->\s*/, '').replace(/\{\{(\w+)\}\}/g, (whole, key) => (key in values ? values[key] : whole))}\n\n${SCREENING_PROMPT_LOOK_ONLY}`;
 }
 
@@ -179,7 +192,8 @@ export function backdropFor(image) {
 
 /**
  * Transparent PNGs flattened onto a contrasting grey, so light art does not
- * reach the model looking empty. The upload always uses the originals.
+ * reach the model looking empty. The upload always uses the originals. A
+ * copy is named by its position only (it reaches the command line).
  * @param {string[]} images @param {string} workDir
  */
 export async function screeningCopies(images, workDir) {
@@ -190,7 +204,7 @@ export async function screeningCopies(images, workDir) {
       try {
         const image = decode(await fs.promises.readFile(file));
         if (hasTransparency(image)) {
-          copy = path.join(workDir, `${index + 1}-${imageLabel(file)}`);
+          copy = path.join(workDir, `backdrop-${stagedName(index + 1, file)}`);
           await fs.promises.writeFile(copy, encode(flatten(image, backdropFor(image)), { level: SCREENING_COPY_DEFLATE_LEVEL }));
         }
       } catch {
@@ -230,7 +244,7 @@ export function chunkImageVerdicts(part, count) {
 /**
  * Several calls' answers merged into one verdict: the worst decides, every
  * concern survives, per-image verdicts are renumbered to file indexes.
- * @param {{files?: string[]}} request @param {string[][]} chunks @param {RawVerdict[]} parts
+ * @param {{files?: string[], fileLabels?: string[]}} request @param {string[][]} chunks @param {RawVerdict[]} parts
  */
 export function mergeChunks(request, chunks, parts) {
   const files = request.files || [];
@@ -239,7 +253,7 @@ export function mergeChunks(request, chunks, parts) {
   for (const [index, part] of parts.entries()) {
     const verdicts = chunkImageVerdicts(part, chunks[index].length);
     if (!verdicts) { perImage = null; break; }
-    for (const [position, file] of chunks[index].entries()) perImage.push({ index: files.indexOf(file), label: imageLabel(file), ...verdicts[position] });
+    for (const [position, file] of chunks[index].entries()) perImage.push({ index: files.indexOf(file), label: labelFor(request, file), ...verdicts[position] });
   }
   const verdict = [...parts.map((part) => part.verdict), ...(perImage || []).map((entry) => entry.verdict)].reduce(worse, 'clear');
   const worstCases = parts.map((part) => part.worstCase).filter((text) => text && !/^\s*none found\.?\s*$/i.test(text));
@@ -282,11 +296,12 @@ async function runAll(request, { provider, template, standards, model, effort, e
   const started = now();
   const parts = [];
   for (const chunk of chunks) {
-    const prompt = buildPrompt({ template, standards, kind: request.type, images: chunk });
+    const labels = chunk.map((file) => labelFor(request, file));
+    const prompt = buildPrompt({ template, standards, kind: request.type, images: chunk, labels });
     const workDir = fs.mkdtempSync(path.join(tmpDir, 'agent-gateway-screening-'));
     try {
       const shown = await screeningCopies(chunk, workDir);
-      const answer = await provider.judge({ prompt, images: shown, model, effort, schema: SCREENING_OUTPUT_SCHEMA, timeoutMs: SCREENING_TIMEOUT_MS, workDir });
+      const answer = await provider.judge({ prompt, images: shown, labels, model, effort, schema: SCREENING_OUTPUT_SCHEMA, timeoutMs: SCREENING_TIMEOUT_MS, workDir });
       parts.push({ ...answer, worstCase: answer.worstCase || '', concerns: Array.isArray(answer.concerns) ? answer.concerns : [], images: Array.isArray(answer.images) ? answer.images : null });
     } finally {
       fs.rm(workDir, { recursive: true, force: true }, () => {});

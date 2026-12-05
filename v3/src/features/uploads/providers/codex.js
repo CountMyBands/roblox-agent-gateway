@@ -48,7 +48,7 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
     command,
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
     async judge({ prompt, images, model, effort, schema, timeoutMs, workDir }) {
-      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name.`);
+      if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name (letters, digits and . _ : / - only). Fix the screening model in Settings > Uploads & screening.`);
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
       const schemaPath = path.join(workDir, 'schema.json');

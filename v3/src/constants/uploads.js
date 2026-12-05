@@ -698,13 +698,13 @@ export const UPLOADS_TEXT_FAILED_AFTER_APPROVAL = 'Approved, but the upload fail
 export const UPLOADS_TEXT_BADGE_QUOTA = 'Badges can never be deleted, so prefer recycling retired ones with update_badges. 5 per universe per UTC day are free; past that the request is blocked unless paid is set. Icons need a .ROBLOSECURITY cookie on the active account.';
 
 /**
- * Where to fix missing keys.
+ * What to fix when keys are missing.
  *
- * Why: Points the user at the screen that fixes the credential problem.
+ * Why: Says what fixes the credential problem. v3 has no Accounts page yet, so it names no screen (bug hunt G12).
  * v2: lib/assets/service.js:213
  * Was the fixed rule uploads.text.credentialFix.
  */
-export const UPLOADS_TEXT_CREDENTIAL_FIX = 'Cannot upload: {problems}. Fix it on the Settings > Accounts tab and approve again.';
+export const UPLOADS_TEXT_CREDENTIAL_FIX = "Cannot upload: {problems}. Fix the upload account's key or cookie, then approve again.";
 
 /**
  * Card note: images.

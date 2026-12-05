@@ -461,3 +461,24 @@ test('insert_instance refuses paths outside the allowed folders, odd paths and n
     assert.equal(r.refusal.decision.rule, 'transfer.insert.allowedFolders', 'an empty list allows nothing');
   } finally { await none.close(); }
 });
+
+test('G14: the transfer scripts are the gateway\'s own, not agent calls: no History entry, no idle-clock touch, and they run with execute_luau turned off for agents', async () => {
+  const f = await fixture({ values: { global: { 'tools.disabled': ['execute_luau'] }, machines: { test: { 'tools.disabled': ['execute_luau'] } } } });
+  const touched = [];
+  f.router.hooks.touch = (id) => { touched.push(id); };
+  try {
+    const copied = jsonText(await f.call('copy_instance', { target_studio_id: 'test:alpha', instance_paths: ['game.Workspace.House'] }));
+    assert.equal(copied.ok, true, JSON.stringify(copied));
+    const pasted = jsonText(await f.call('paste_instance', { target_studio_id: 'test:beta', destination_parent: 'game.ServerStorage' }));
+    assert.equal(pasted.ok, true, JSON.stringify(pasted));
+    assert.ok(f.fake.runs.length >= 3, 'the scripts ran in Studio');
+    assert.deepEqual(f.activity.list().filter((e) => e.type === 'call'), [], 'no agent call in History');
+    assert.deepEqual(touched, [], 'no test copy idle clock touched');
+    assert.deepEqual(f.router.activeCalls(), []);
+    assert.equal(f.decisions({ rule: 'tools.disabled' }).length, 0, 'never refused for execute_luau being off for agents');
+    // Agents themselves still may not run execute_luau.
+    const own = await f.router.call('execute_luau', { target_studio_id: 'test:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Try' });
+    assert.equal(own.isError, true);
+    assert.match(own.content[0].text, /\(rule: Tools turned off\)/);
+  } finally { await f.close(); }
+});

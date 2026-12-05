@@ -48,7 +48,7 @@ export class OsKeychainStore {
   #os() {
     const s = this.safeStorage;
     if (!s || !s.isEncryptionAvailable()) {
-      throw new SecretsUnavailable('The OS keychain is not available to this process (run the gateway from the desktop app), so no key or cookie can be stored or read. Settings > Accounts explains the choices.');
+      throw new SecretsUnavailable('The OS keychain is not available to this process (run the gateway from the desktop app), so no key or cookie can be stored or read.');
     }
     return s;
   }

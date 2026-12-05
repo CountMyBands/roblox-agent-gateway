@@ -1,0 +1,110 @@
+// Through the whole gateway (real router, studios feature, test copies and
+// the dashboard API; mock Studio MCP servers, fake place hosts and windows):
+// a test copy whose window goes away without close_studio (it crashed, or
+// someone closed it by hand) frees its slot at once (bug hunt G3), and
+// gateway_status lists every call in flight, not only Studio calls (G17).
+// Nothing reaches a real machine, Studio, Roblox or the network.
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mockMachine, startGateway, textOf, tmpDir, waitFor } from './helpers.mjs';
+import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
+
+/** @type {Awaited<ReturnType<typeof startGateway>>} */
+let g;
+let windows;
+let hosts;
+let placeFile;
+/** gitState blocks while this is set, so a call can be caught in flight. */
+let hold = null;
+let held = null;
+
+before(async () => {
+  const files = tmpDir();
+  const repo = fs.mkdtempSync(path.join(files, 'repo-'));
+  fs.writeFileSync(path.join(repo, 'default.project.json'), JSON.stringify({ name: 'Hollow Game' }));
+  placeFile = path.join(files, 'Hollow.rbxl');
+  fs.writeFileSync(placeFile, '<roblox place: enough bytes to be a place>');
+  const projects = { find: (p) => (p === 'harbor' ? { project: { id: 'harbor', name: 'Hollow Game', projectPath: path.join(repo, 'default.project.json') } } : { error: `No Rojo project '${p}'.` }) };
+
+  const clock = new FakeClock();
+  windows = new FakeStudios();
+  hosts = new Map([
+    ['win', new FakePlaceHost({ machine: 'win', clock, studios: windows, disk: true })],
+    ['agent', new FakePlaceHost({ machine: 'agent', os: 'mac', clock, studios: windows })],
+  ]);
+  g = await startGateway([
+    mockMachine('win', { MOCK_STUDIOS: '[]' }),
+    mockMachine('agent', { MOCK_STUDIOS: '[]' }),
+  ], {
+    mode: 'full',
+    values: [
+      { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true },
+      { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 1 },
+    ],
+    deps: {
+      placeHost: (machine) => hosts.get(machine) ?? null,
+      projects,
+      features: {
+        launch: { studios: windows, sleep: clock.sleep, findUniverse: async (id) => id },
+        testCopies: {
+          gitState: async () => { if (hold) { held?.(); await hold; } return null; },
+          // Waiting for room would mean the dead copy still held the slot.
+          sleep: async () => { throw new Error('waited for room: the slot was never freed'); },
+        },
+      },
+    },
+  });
+});
+after(async () => { await g?.close(); });
+
+const json = (result) => JSON.parse(textOf(result));
+
+test('G3: a test copy that crashes (or is closed by hand) frees its slot at once: the next copy opens without waiting, and the map drops it', async () => {
+  const S = g.gw.features.studios.studios;
+  const first = json(await g.call('open_test_copy', { project: 'harbor', place_file: placeFile, intent: 'First run' }));
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const target = first.opened.target_studio_id;
+  assert.match(target, /^agent:/);
+  // The agent machine's Studio list shows the window (as the router's list does)...
+  S.noteListed('agent', [{ id: target.slice('agent:'.length), name: path.basename(first.file) }]);
+  assert.deepEqual((await g.api('GET', '/devices-map')).body.testCopies.map((c) => [c.target, c.state]), [[target, 'open']]);
+
+  // ...then Studio dies without close_studio: the process ends and the window leaves the list.
+  const host = hosts.get('agent');
+  for (const [pid, p] of host.processes) if (p.file === first.file) host.processes.delete(pid);
+  windows.remove(target);
+  await g.call('list_roblox_studios', {}); // the mock lists nothing on 'agent': the studios feature sees the window go
+
+  assert.deepEqual((await g.api('GET', '/devices-map')).body.testCopies, [], 'not left as starting or open');
+  assert.equal(g.gw.features.launch.launcher.openedAs(target).outcome, 'closed');
+  assert.ok((await g.activity()).some((e) => e.type === 'test-copy' && /left the Studio list .*slot is free/.test(e.message)));
+
+  const second = json(await g.call('open_test_copy', { project: 'harbor', place_file: placeFile, intent: 'Second run' }));
+  assert.equal(second.ok, true, JSON.stringify(second));
+  assert.equal(second.machine, 'agent');
+  assert.ok(!(await g.activity()).some((e) => e.kind === 'decision' && e.rule === 'testCopies.maxPerMachine'), 'never held or refused for room');
+  await g.call('close_studio', { target_studio_id: second.opened.target_studio_id, intent: 'Done' });
+});
+
+test('G17: gateway_status lists every call in flight, a gateway tool (open_test_copy) included, not only Studio calls', async () => {
+  let release;
+  hold = new Promise((resolve) => { release = resolve; });
+  const reached = new Promise((resolve) => { held = resolve; });
+  const pending = g.call('open_test_copy', { project: 'harbor', place_file: placeFile, intent: 'Slow build' });
+  await Promise.race([reached, pending]);
+  try {
+    const status = json(await g.call('gateway_status', { intent: 'What is running' }));
+    const tools = status.activeCalls.map((c) => c.tool);
+    assert.ok(tools.includes('open_test_copy'), JSON.stringify(status.activeCalls));
+    assert.equal(status.activeCalls.find((c) => c.tool === 'open_test_copy').intent, 'Slow build');
+  } finally {
+    hold = null;
+    release();
+  }
+  const done = json(await pending);
+  assert.equal(done.ok, true, JSON.stringify(done));
+  await g.call('close_studio', { target_studio_id: done.opened.target_studio_id, intent: 'Done' });
+  await waitFor(async () => !json(await g.call('gateway_status', {})).activeCalls.some((c) => c.tool === 'open_test_copy'), 5000, 'the call to end');
+});

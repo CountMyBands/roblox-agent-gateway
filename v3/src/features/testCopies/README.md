@@ -28,7 +28,7 @@ testCopies.copies.testCopyOf('agent:1a2b'); // {machine, file, pid, purpose} for
 | `lastUsedAt` | ISO time of the last tool call on it (the idle clock) |
 | `state` | `built` (made with `open: false`), `starting` (launched, not listed yet), `open` (listed and connected) |
 
-Copies whose window closed, or never connected, drop out of the list. The list persists in `<data>/test-copies.json`, so purposes survive a restart. There is no push event of its own: every copy made or closed writes an Activity entry (`type: 'test-copy'`, or a Decision naming `TEST_COPIES_IDLE_CLOSE_MINUTES` or a `testCopies.*` constant), which the dashboard's event stream can use as its cue to read the list again.
+Copies whose window closed, or never connected, drop out of the list, and so does an opened copy whose launch record is gone (pruned, or the launch never started) once it is no longer being made. A copy whose window leaves its machine's Studio list without close_studio (it crashed, or someone closed it by hand) ends at once: the integrator calls `testCopies.copies.windowGone(target_studio_id)` from the studios feature's `onGone`, which settles its launch 'closed', drops it from the list and frees its `testCopies.maxPerMachine` slot. A copy that ended while nothing watched (the gateway was down) is caught by the next sweep. A process still running behind a gone window still counts in the live check, and the stray sweep closes it. The list persists in `<data>/test-copies.json`, so purposes survive a restart. There is no push event of its own: every copy made or closed writes an Activity entry (`type: 'test-copy'`, or a Decision naming `TEST_COPIES_IDLE_CLOSE_MINUTES` or a `testCopies.*` constant), which the dashboard's event stream can use as its cue to read the list again.
 
 ## Wiring
 
@@ -51,4 +51,6 @@ const testCopies = createTestCopies({ ...ctx, deps: { ...deps, launch, signIn: s
 | `isActive(targetStudioId)` | a playtest is held or a call is running there (playtests + router) | never active |
 | `unresponsive()` | the health feature's quarantined Studios `[{targetStudioId, since, quarantined}]` | none |
 
-The integrator also calls `testCopies.copies.touch(target_studio_id)` before and after every tool call that names a Studio (`TEST_COPIES_TOUCH_ON_EVERY_CALL`), and `start()` / `stop()` for the sweep timers.
+Picking a machine waits at most `TEST_COPIES_PICK_SIGN_IN_WAIT_MS` for each machine's sign-in check, and a check already past that wait is not waited for again, so one slow machine does not hold every copy. On the hub, the copies folder keeps `TEST_COPIES_KEEP_ON_HUB` files; a new copy gets the current time (an old `place_file` keeps its own otherwise) and is never pruned, nor is the file of a copy still listed.
+
+The integrator also calls `testCopies.copies.windowGone(target_studio_id)` when a window leaves its machine's list (`studios.onGone`), and `testCopies.copies.touch(target_studio_id)` before and after every tool call that names a Studio (`TEST_COPIES_TOUCH_ON_EVERY_CALL`), and `start()` / `stop()` for the sweep timers.

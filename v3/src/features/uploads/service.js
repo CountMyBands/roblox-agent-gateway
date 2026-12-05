@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ASSET_LIMITS, formatBytes, probeFile } from './media.js';
 import { Ledger, RequestQueue, cancelRefusal } from './requests.js';
+import { stagedName } from './snapshots.js';
 import { AttributionError, withAttribution } from './attribution.js';
 import { AccountStore } from './accounts.js';
 import { bleedPng } from './bleed.js';
@@ -328,6 +329,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const directories = [];
     /** @type {string[]} */
     const skipped = [];
+    /** @type {Map<string, string>} staged copy -> the name of the file it was made from */
+    const names = new Map();
     let seen = 0;
     let bled = 0;
     return {
@@ -351,14 +354,18 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         const directory = path.join(stagingRoot, crypto.randomUUID());
         fs.mkdirSync(directory, { recursive: true });
         directories.push(directory);
-        const target = path.join(directory, path.basename(resolved));
+        // Named by position only, never the agent's name (bug hunt G1); nameOf keeps the name to show.
+        const target = path.join(directory, stagedName(bled, resolved));
         fs.writeFileSync(target, output);
+        names.set(target, path.basename(resolved));
         bled += 1;
         return target;
       },
+      /** The name to show for a file prepare() returned: the original's, for a staged copy. @param {string} file */
+      nameOf(file) { return names.get(file) ?? path.basename(file); },
       banners() {
         const banners = [];
-        if (bled) banners.push({ level: 'info', text: `Transparent edges were bled on ${bled} of ${seen} PNG${seen === 1 ? '' : 's'} (chipng), so they will not go dark when Roblox scales them. The preview is exactly what uploads. Turn this off in Settings > Uploads.` });
+        if (bled) banners.push({ level: 'info', text: `Transparent edges were bled on ${bled} of ${seen} PNG${seen === 1 ? '' : 's'} (chipng), so they will not go dark when Roblox scales them. The preview is exactly what uploads.` });
         if (skipped.length) banners.push({ level: 'warn', text: `Could not bleed the edges of ${skipped.join(', ')} - uploading as-is.` });
         return banners;
       },
@@ -492,11 +499,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ],
         banners,
         files: jobs.map((job) => job.probe.path),
+        fileLabels: jobs.map((job) => stage.nameOf(job.probe.path)),
         fileHashes: jobs.map((job) => job.probe.hash),
         ...blockedFields(blockers),
         batchKind: 'media',
         batch: jobs.map((job, index) => ({
-          index, name: job.name, asset: job.asset, fileName: path.basename(job.probe.path), kind: previewKind(job.probe), mimeType: job.probe.mimeType,
+          index, name: job.name, asset: job.asset, fileName: stage.nameOf(job.probe.path), kind: previewKind(job.probe), mimeType: job.probe.mimeType,
           dimensions: job.probe.width ? `${job.probe.width} x ${job.probe.height}` : '', duration: job.probe.durationLabel || '',
           bytesLabel: job.probe.bytesLabel, description: job.description, url: null,
         })),
@@ -601,6 +609,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ],
         banners,
         files: files.map((file) => file.path),
+        fileLabels: files.map((file) => stage.nameOf(file.path)),
         fileHashes: files.map((file) => file.hash),
         ...blockedFields(blockers),
         batchKind: 'monetization',
@@ -620,7 +629,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             const iconArgs = at >= 0 ? { iconPath: approved.files[at], iconContent: media[at] } : {};
             const fields = { apiKey: nowCreds.apiKey, universeId: place.universeId, name: job.name, description: job.description, price: job.price, ...iconArgs };
             const id = isPass ? await roblox.createGamePass(fields) : await roblox.createDeveloperProduct(fields);
-            results.push({ name: job.name, ok: true, id, price: job.price, icon: job.icon ? path.basename(job.icon.path) : null });
+            results.push({ name: job.name, ok: true, id, price: job.price, icon: job.icon ? stage.nameOf(job.icon.path) : null });
           } catch (error) {
             results.push({ name: job.name, ok: false, error: errorText(error) });
           }
@@ -694,6 +703,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ],
         banners,
         files: files.map((file) => file.path),
+        fileLabels: files.map((file) => stage.nameOf(file.path)),
         fileHashes: files.map((file) => file.hash),
         blocked: unauthorised || blockedFields(blockers).blocked,
         blockedReason: unauthorised ? `Not enough free badge quota (${Math.max(0, quota)} left, ${jobs.length} requested) and no payment source was authorised.` : blockers[0] || null,
@@ -858,6 +868,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         fields: [{ label: isPass ? 'Gamepasses' : 'Products', value: String(jobs.length), strong: true }, ...context.fields],
         banners,
         files: files.map((file) => file.path),
+        fileLabels: files.map((file) => stage.nameOf(file.path)),
         fileHashes: files.map((file) => file.hash),
         ...blockedFields(blockers),
         batchKind: 'monetization-edits',
@@ -889,7 +900,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
               description: after?.description ?? job.description ?? job.current?.description ?? null,
               price: priceOf(after) ?? job.price ?? priceOf(job.current),
               is_for_sale: after?.isForSale ?? job.isForSale ?? job.current?.isForSale ?? null,
-              icon: job.icon ? path.basename(job.icon.path) : null,
+              icon: job.icon ? stage.nameOf(job.icon.path) : null,
             });
           } catch (error) {
             results.push({ asset: job.id, [idKey]: job.id, ok: false, error: errorText(error) });
@@ -1178,7 +1189,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       ok: true,
       place: { placeId: place.placeId, universeId: place.universeId, game: game?.name || null },
       creator: { type: creator.type, id: creator.id, label: creatorLabel || `${creator.type} ${creator.id}` },
-      uploadsAs: described?.label || 'no account selected - add one on the Settings > Accounts tab',
+      uploadsAs: described?.label || 'no upload account set up yet',
       accountUserId: described?.userId || null,
       openCloudKeys: keys,
       robloSecurityCookie: !cookieAllowed ? 'not allowed in Settings (badge icons will not work)' : described?.hasCookie ? 'present (needed only for badge icons)' : 'missing (badge icons will not work)',
@@ -1318,6 +1329,13 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const bad = left.filter((i) => !Number.isInteger(i) || i < 0 || i >= files);
       if (bad.length) throw new Error(`Request ${id} has no file ${bad.join(', ')} (it has ${files}).`);
       if (left.length && left.length === files) return api.decline(id, { caller, reason });
+      // The screening already left the others out: declining the rest leaves nothing to upload, so it declines the request.
+      if (left.length) {
+        const out = new Set([...(request.screenedOut || []).map((/** @type {*} */ e) => Number(e?.index)), ...left]);
+        const rows = Array.isArray(request.batch) ? request.batch.filter(Boolean) : [];
+        const nothingLeft = rows.length ? rows.every((/** @type {*} */ row) => out.has(rowFile(row))) : Array.from({ length: files }, (_x, i) => i).every((i) => out.has(i));
+        if (nothingLeft) return api.decline(id, { caller, reason });
+      }
       if (left.length) {
         if (request.state !== 'pending') throw new Error(`Request ${id} is already ${request.state}.`);
         const why = String(reason || '').trim() || 'the user declined this one and approved the rest';
