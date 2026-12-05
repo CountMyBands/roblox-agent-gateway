@@ -61,6 +61,12 @@ export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
 /** @param {string[]} argv @returns {'--restart'|'--stop'|'--quit'|null} */
 export const lifecycleFlag = (argv) => /** @type {*} */ (LIFECYCLE.find((flag) => argv.includes(flag)) ?? null);
 /**
+ * npm run update's hold (APP_UPDATE_WAITS_FOR_PLAYTESTS), sent to the running copy like a lifecycle flag:
+ * --hold-for-update turns new playtests away while the running ones end; --release-update-hold lets them start again.
+ * @param {string[]} argv @returns {'hold'|'release'|null}
+ */
+export const updateHoldFlag = (argv) => (argv.includes('--hold-for-update') ? 'hold' : argv.includes('--release-update-hold') ? 'release' : null);
+/**
  * `--repair-device=<machine>` or `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null.
  * Chromium moves a second start's plain arguments after the switches it adds, so the name is the first non-switch after the flag.
  * @param {string[]} argv
@@ -188,7 +194,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {
       const flag = lifecycleFlag(other);
       const repair = repairTarget(other);
-      if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
+      const hold = updateHoldFlag(other);
+      if (hold) {
+        if (!gw?.router) { log(`npm run update asked to ${hold} an update hold, but no gateway runs here`); return; }
+        if (hold === 'hold') gw.router.holdForUpdate('npm run update');
+        else gw.router.releaseUpdateHold();
+        log(hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
+      } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
       else if (repair) void repairDevice(repair);
       else showWindow();
     });
@@ -213,6 +225,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       // Asked to stop a copy that is not running. --stop has nothing to do. --quit still closes a doorway
       // left on the public ports (it outlives the app, after a crash too), so a rollback to v2 finds them free.
       const flag = lifecycleFlag(argv);
+      if (updateHoldFlag(argv) && !flag) { log('npm run update asked for an update hold, but the app was not running'); shutdownComplete = true; app.quit(); return; }
       if (flag === '--stop' || flag === '--quit') {
         if (flag === '--quit' && deps.doorwayControl) await closeLeftDoorway();
         shutdownComplete = true; app.quit(); return;

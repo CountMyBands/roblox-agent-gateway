@@ -126,6 +126,34 @@ export const APP_WINDOW_CONSOLE_ERROR_MAX_CHARS = 2000;
 export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
 
 /**
+ * npm run update waits, after packing, until no playtest is running before it stops the app; meanwhile the gateway
+ * starts no new playtest (APP_UPDATE_HOLDS_TOOLS) and tells agents to retry.
+ *
+ * Why: Agents kept starting playtests back to back, so a deploy waited over an hour for a quiet moment, and a deploy
+ * that stopped the app anyway would have cut runs off. With an update pending, the runs already going finish, new
+ * ones are turned away for a couple of minutes, and the update goes as soon as the last one ends. Other calls are
+ * short: the stop's own drain (NETWORK_GATEWAY_DRAIN_MS) lets them finish and the doorway holds new ones.
+ * Applies to: npm run update, run_playtest, open_test_copy, wait_for_playtest
+ * Learned from: 2026-12-05, a deploy held from 10:27 past 11:40 by back-to-back Jungle Base runs (orchestrator: "a deploy drain")
+ */
+export const APP_UPDATE_WAITS_FOR_PLAYTESTS = true;
+
+/** The tools that start a playtest (or a copy to play in), which an update pending turns away (APP_UPDATE_WAITS_FOR_PLAYTESTS) and waits for. */
+export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_copy', 'wait_for_playtest']);
+
+/** What an agent is told when an update pending turns its call away (APP_UPDATE_WAITS_FOR_PLAYTESTS); {tool}. */
+export const APP_UPDATE_HOLDS_TOOLS_TEXT = 'The gateway is updating, so {tool} was turned away and nothing started. Retry in about 2 minutes.';
+
+/** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. */
+export const APP_UPDATE_WAIT_MAX_MS = 2_700_000;
+
+/** How often npm run update asks whether playtests are still running (ms). */
+export const APP_UPDATE_WAIT_POLL_MS = 5000;
+
+/** A pending update the gateway forgets on its own after this long (ms), so an update that died while waiting never keeps playtests turned away. */
+export const APP_UPDATE_PENDING_TTL_MS = 3_000_000;
+
+/**
  * Open web links in the browser.
  *
  * Why: The app window never opens other sites; http(s) links go to the default browser.

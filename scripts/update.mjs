@@ -5,9 +5,12 @@
 // (scripts/dist-swap.mjs); the new app is started; the doorway delivers what it
 // held. A build another program holds open is never half-emptied: the new one
 // runs from dist/win-unpacked-<commit> instead, until a later update can move it in.
+// Before the stop it waits for the playtests going to end, while the gateway turns
+// new ones away (APP_UPDATE_WAITS_FOR_PLAYTESTS), so a deploy never cuts a run off.
 //
 //   npm run update                         the normal path: ships HEAD, as committed
-//   npm run update -- --force              kill the old app if it will not stop by itself
+//   npm run update -- --force              kill the old app if it will not stop by itself, and stop it even when
+//                                          playtests are still going after APP_UPDATE_WAIT_MAX_MS
 //   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
@@ -29,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
+import { APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { createRegistry } from "../src/rules/catalog/index.js";
 import { RuleStore } from "../src/rules/store.js";
 
@@ -104,6 +108,38 @@ async function json(url) {
 }
 
 const origin = `http://127.0.0.1:${port()}`;
+
+/**
+ * APP_UPDATE_WAITS_FOR_PLAYTESTS: the new build is packed; the app is stopped only once no playtest is going.
+ * The running app is told through its exe (--hold-for-update, like --stop) to turn new playtests away meanwhile;
+ * its /api/status says what it still waits for. An app too old to know the hold is stopped as before.
+ * @param {string} exe the running app's exe
+ */
+async function waitForPlaytests(exe) {
+  const first = await json(`${origin}/api/status`);
+  if (!first || !("updatePending" in first)) { say("the running app does not know the update hold; stopping it as before"); return; }
+  const tell = (flag) => spawn(exe, [flag], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+  tell("--hold-for-update");
+  const giveUp = () => tell("--release-update-hold");
+  process.once("SIGINT", () => { giveUp(); process.exit(1); });
+  const until = Date.now() + APP_UPDATE_WAIT_MAX_MS;
+  let quiet = 0;
+  let said = "";
+  while (Date.now() < until) {
+    await sleep(APP_UPDATE_WAIT_POLL_MS);
+    const hold = (await json(`${origin}/api/status`))?.updatePending;
+    if (hold === undefined) continue; // no answer this time
+    if (hold === null) { tell("--hold-for-update"); continue; } // the app forgot it (APP_UPDATE_PENDING_TTL_MS, or it restarted)
+    if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
+    quiet = 0;
+    const now = hold.waitingFor.join(", ");
+    if (now !== said) { say(`waiting for ${hold.waitingFor.length} playtest(s) to end; new ones are turned away meanwhile: ${now}`); said = now; }
+  }
+  if (FORCE) { say("playtests are still going; --force: stopping the app anyway (its drain lets other calls finish)"); return; }
+  giveUp();
+  console.error("[update] playtests were still going when the wait ran out. The app keeps running and playtests can start again; re-run later, or with --force.");
+  process.exit(1);
+}
 const before = await json(`${origin}/__doorway`);
 say(before ? `doorway ${before.version} is up (pid ${before.pid}); agents will wait through the update` : "no doorway is running; agents will be refused while the app is down");
 
@@ -161,6 +197,7 @@ if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {
 for (const folder of removeOldBuilds(LIVE)) say(`an earlier build is still held open, left at ${folder}`);
 
 const stopper = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
+if (stopper && APP_UPDATE_WAITS_FOR_PLAYTESTS) await waitForPlaytests(stopper);
 if (stopper) {
   say(`asking the app to finish calls in progress and stop${path.dirname(stopper).toLowerCase() === path.dirname(EXE).toLowerCase() ? "" : ` (it runs from ${stopper})`}...`);
   spawn(stopper, ["--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();

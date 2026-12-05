@@ -32,6 +32,7 @@ import {
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
 import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
+import { APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from '../constants/app.js';
 import {
   AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_INVALID_TARGET,
   AGENT_TEXT_REFUSALS_TOOL_DISABLED, AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE,
@@ -85,6 +86,7 @@ import {
  * @property {(targetStudioId: string) => void} [touch]  test copies' idle clock
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null}} [recordings]
+ * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
@@ -96,11 +98,14 @@ const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 
 export class Router {
   /**
-   * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full', clients?: Clients}} o
+   * @param {{rules: Registry, activity: Activity, backends: Backend[], mode?: 'observe'|'full', clients?: Clients, now?: () => number}} o
    *   mode: what the gateway may do; GATEWAY_MODE (observe until the cut-over) unless a test or dev run passes its own
    *   clients: the connected MCP clients and their calls in flight (clients.js); a fresh list unless given
    */
-  constructor({ rules, activity, backends, mode = GATEWAY_MODE, clients = new Clients() }) {
+  constructor({ rules, activity, backends, mode = GATEWAY_MODE, clients = new Clients(), now = Date.now }) {
+    this.now = now;
+    /** @type {{by: string, since: number}|null} an update waiting for playtests to end (APP_UPDATE_WAITS_FOR_PLAYTESTS) */
+    this.pendingUpdate = null;
     this.rules = rules;
     this.activity = activity;
     /** @type {Clients} who is connected, and every call in flight (activeCalls) */
@@ -174,6 +179,36 @@ export class Router {
   pickPlaytestMachines({ asked, state = {} } = {}) {
     const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
+  }
+
+  // ------------------------------------------------------------ a pending update
+
+  /**
+   * An update is waiting to stop the app (npm run update, APP_UPDATE_WAITS_FOR_PLAYTESTS): new playtests are turned
+   * away until it goes, it is cancelled, or APP_UPDATE_PENDING_TTL_MS passes. by: who asked, for Activity.
+   * @param {string} by
+   */
+  holdForUpdate(by) {
+    this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now() };
+    this.activity.event({ type: 'update', message: `An update is waiting for playtests to end; new ones are turned away until it goes (${this.pendingUpdate.by})` });
+    return this.updateHold();
+  }
+
+  /** The update stopped waiting without stopping the app (gave up, or failed): playtests may start again. */
+  releaseUpdateHold() {
+    const was = this.updateHold();
+    this.pendingUpdate = null;
+    if (was) this.activity.event({ type: 'update', message: `The update stopped waiting; playtests can start again (${was.by})` });
+    return null;
+  }
+
+  /** The update waiting now, with what it waits for (playtest calls in flight and playtests going; empty: it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). @returns {{by: string, since: string, waitingFor: string[]}|null} */
+  updateHold() {
+    const p = this.pendingUpdate;
+    if (!p || !APP_UPDATE_WAITS_FOR_PLAYTESTS) return null;
+    if (this.now() - p.since > APP_UPDATE_PENDING_TTL_MS) { this.pendingUpdate = null; return null; }
+    const waitingFor = [...this.activeCalls().map((c) => c.tool).filter((tool) => APP_UPDATE_HOLDS_TOOLS.includes(tool)), ...(this.hooks.playtestsRunning?.() ?? [])];
+    return { by: p.by, since: new Date(p.since).toISOString(), waitingFor };
   }
 
   // ------------------------------------------------------------------ refusals
@@ -465,6 +500,10 @@ export class Router {
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
+    if (APP_UPDATE_HOLDS_TOOLS.includes(name)) {
+      const hold = this.updateHold();
+      if (hold) this.#refuse({ constant: 'app.APP_UPDATE_WAITS_FOR_PLAYTESTS', machine, studio, summary: `Turned away '${name}': an update is waiting for playtests to end`, agentText: fill(APP_UPDATE_HOLDS_TOOLS_TEXT, { tool: name }), detail: { tool, by: hold.by } });
+    }
     const feature = this.features.get(name);
     const readOnly = feature ? feature.readOnly === true : GATEWAY_READ_ONLY_TOOLS.includes(name);
     if (this.mode !== 'full' && !readOnly) {
@@ -680,6 +719,6 @@ export class Router {
 
   /** For status views. */
   status() {
-    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()), gatewayTools: [...this.features.keys()] };
+    return { hub: this.hub(), mode: this.mode, machines: [...this.backends.values()].map((b) => b.summary()), gatewayTools: [...this.features.keys()], updatePending: this.updateHold() };
   }
 }
