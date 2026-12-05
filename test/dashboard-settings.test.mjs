@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startGateway, mockMachine } from './helpers.mjs';
 import { createRegistry } from '../src/rules/catalog/index.js';
+import { TOOLS_PLAIN_NAMES } from '../src/constants/tools.js';
 
 // The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:4747', port: '4747' });
@@ -128,6 +129,25 @@ test('tools group off ones first, then by purpose, with a filter', () => {
   assert.deepEqual(S.toolGroups(names, [], 'nothing'), []);
 });
 
+test('each tool reads as plain English with its id under it: one documented map (TOOLS_PLAIN_NAMES), and the filter finds either (the user, 2026-12-04)', () => {
+  assert.equal(S.toolName('start_stop_play', TOOLS_PLAIN_NAMES), 'Start or stop Play');
+  assert.equal(S.toolName('open_place', TOOLS_PLAIN_NAMES), 'Open a place');
+  assert.equal(S.toolName('open_test_copy', TOOLS_PLAIN_NAMES), 'Open a test copy');
+  assert.equal(S.toolName('video_capture', TOOLS_PLAIN_NAMES), 'Record video');
+  assert.equal(S.toolName('mock_call_counts', TOOLS_PLAIN_NAMES), 'Mock call counts', 'a tool with no name: its id with spaces');
+  assert.equal(S.toolName('start_stop_play'), 'Start stop play', 'no names sent: the same fallback');
+  // Every tool the grid sorts by name has a plain name.
+  const listed = ['open_place', 'open_test_copy', 'close_studio', 'close_test_copy', 'save_place', 'list_roblox_studios', 'get_studio_state', 'list_devices', 'gateway_status', 'gateway_restart',
+    'start_stop_play', 'wait_for_playtest', 'run_playtest', 'user_mouse_input', 'user_keyboard_input', 'character_navigation', 'get_console_output', 'set_emulated_device', 'video_capture', 'screen_capture', 'machine_screenshot',
+    'search_game_tree', 'inspect_instance', 'script_read', 'script_search', 'script_grep', 'list_plugin_actions', 'execute_luau', 'multi_edit', 'insert_asset', 'insert_instance', 'copy_instance', 'paste_instance', 'open_plugin', 'search_asset',
+    'save_image', 'store_image', 'http_get', 'subagent', 'submit_feedback', 'open_cloud_invoke', 'asset_request_status', 'cancel_asset_request', 'asset_context'];
+  assert.deepEqual(listed.filter((n) => !TOOLS_PLAIN_NAMES[n]), [], 'every named tool has a plain name');
+  const names = ['start_stop_play', 'execute_luau', 'video_capture'];
+  assert.deepEqual(S.toolGroups(names, [], 'record', TOOLS_PLAIN_NAMES).flatMap((x) => x.tools), ['video_capture'], 'by plain name');
+  assert.deepEqual(S.toolGroups(names, [], 'stop_play', TOOLS_PLAIN_NAMES).flatMap((x) => x.tools), ['start_stop_play'], 'by id');
+  assert.equal(S.toolMatches('execute_luau', '  ', TOOLS_PLAIN_NAMES), true, 'an empty filter matches all');
+});
+
 test('search and routes', () => {
   assert.ok(S.matches('gap launch', 'Gap between Studio launches'));
   assert.ok(!S.matches('gap rojo', 'Gap between Studio launches'));
@@ -155,6 +175,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.ok(tools.body.machines.win.includes('execute_luau'), 'a machine\'s Studio tools');
     assert.ok(Array.isArray(tools.body.machines.agent));
     assert.ok(tools.body.gateway.includes('open_test_copy'), 'the gateway\'s own tools');
+    assert.equal(tools.body.names.open_test_copy, 'Open a test copy', 'the plain names Settings shows (TOOLS_PLAIN_NAMES)');
     assert.equal((await g.api('GET', '/tools', undefined, { as: null })).status, 401, 'needs a token');
     const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');

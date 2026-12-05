@@ -105,9 +105,13 @@
 .tool-group.off .tool-head { color: var(--ink); font-weight: 600; }
 .tool-head .n { margin-left: 6px; color: var(--muted); font-weight: 400; }
 .tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 22px; }
-.tool { display: flex; align-items: center; gap: 8px; height: 32px; min-width: 0; }
-.tool .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
-.tool-group.off .tool .mono { color: var(--muted); }
+/* A tool: its plain-English name, and under it the id agents call in small grey monospace (TOOLS_PLAIN_NAMES). */
+.tool { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 3px 0; min-width: 0; }
+.tool-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.tool-txt > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-name { font-size: 13px; color: var(--ink); }
+.tool .mono { font-size: 11px; color: var(--muted); }
+.tool-group.off .tool-name { color: var(--ink-2); }
 
 /* Uploads & screening › Approval: one row per asset type (the user, 2026-12-04) */
 .appr { display: flex; flex-direction: column; }

@@ -233,11 +233,28 @@ export function toolsOffFor(scope, own, off, machine, globalValue = []) {
   return { off: new Set([...locked, ...own, ...(machine ? off?.machines?.[machine] ?? [] : [])]), locked };
 }
 
-/** Tool names grouped for a grid: off ones first, then by purpose. @param {string[]} names @param {string[]} off @param {string} [filter] */
-export function toolGroups(names, off, filter = '') {
+/**
+ * A tool's plain-English name (GET /api/tools names, from TOOLS_PLAIN_NAMES in src/constants/tools.js),
+ * else its id with spaces: "mock_call_counts" → "Mock call counts".
+ * @param {string} id @param {Record<string, string>} [names]
+ */
+export function toolName(id, names) {
+  const own = names?.[id];
+  if (own) return own;
+  const words = id.replace(/_/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Whether a tool matches the filter, by its id or its plain name. @param {string} id @param {string} filter @param {Record<string, string>} [plain] */
+export function toolMatches(id, filter, plain) {
   const q = filter.trim().toLowerCase();
+  return !q || id.toLowerCase().includes(q) || toolName(id, plain).toLowerCase().includes(q);
+}
+
+/** Tool names grouped for a grid: off ones first, then by purpose. The filter matches the plain name or the id. @param {string[]} names @param {string[]} off @param {string} [filter] @param {Record<string, string>} [plain] */
+export function toolGroups(names, off, filter = '', plain) {
   const offSet = new Set(off);
-  const list = [...new Set(names)].filter((n) => !q || n.toLowerCase().includes(q));
+  const list = [...new Set(names)].filter((n) => toolMatches(n, filter, plain));
   const groups = [{ title: 'Off', off: true, tools: list.filter((n) => offSet.has(n)) }];
   const rest = list.filter((n) => !offSet.has(n));
   const used = new Set();
@@ -563,6 +580,7 @@ export async function mount(ctx) {
       ? cache.tools?.machines?.[m.id] ?? []
       : [...new Set([...(cache.tools?.gateway ?? []), ...Object.values(cache.tools?.machines ?? {}).flat()])].sort();
     const names = scope === 'machine' ? [...all].sort() : all;
+    const plain = cache.tools?.names;
     const own = eff.value ?? [];
     const { off, locked } = toolsOffFor(scope, own, cache.tools?.off, m?.id, rule.global?.value ?? []);
     const onCount = names.filter((n) => !off.has(n)).length;
@@ -572,8 +590,8 @@ export async function mount(ctx) {
     const set = (name, on) => write('tools.disabled', { scope, target, value: on ? own.filter((x) => x !== name) : [...own, name] });
     // A machine with only a few tools of its own shows them in one list, not a category each.
     const groups = scope === 'machine' && names.length <= 12 && !off.size
-      ? [{ title: 'On this machine', off: false, tools: names.filter((n) => !st.toolFilter || n.toLowerCase().includes(st.toolFilter.trim().toLowerCase())) }].filter((g) => g.tools.length)
-      : toolGroups(names, [...off], st.toolFilter);
+      ? [{ title: 'On this machine', off: false, tools: names.filter((n) => toolMatches(n, st.toolFilter, plain)) }].filter((g) => g.tools.length)
+      : toolGroups(names, [...off], st.toolFilter, plain);
     /** Turns a whole category on or off at once (the tools a machine cannot change are left alone). */
     const setGroup = (tools, on) => {
       const free = tools.filter((n) => !locked.has(n));
@@ -591,10 +609,11 @@ export async function mount(ctx) {
               g.tools.some((n) => !locked.has(n)) ? h('span', { class: 'tool-all', 'data-tip': g.off ? 'Turn these back on' : `Turn every ${g.title} tool off` },
                 sw(!g.off, (v) => setGroup(g.tools, v), `${g.off ? 'Off' : g.title}: all on or off`, `${fk}:group:${g.title}`)) : null),
             h('div', { class: 'tool-grid' }, g.tools.map((n) => h('div', { class: 'tool' },
-              h('span', { class: 'mono' }, n),
+              // The plain-English name on top, the id agents call under it (TOOLS_PLAIN_NAMES).
+              h('span', { class: 'tool-txt' }, h('span', { class: 'tool-name' }, toolName(n, plain)), h('span', { class: 'mono' }, n)),
               locked.has(n)
-                ? h('span', { 'data-tip': TOOL_OFF_EVERYWHERE_TIP }, h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `${n}: ${TOOL_OFF_EVERYWHERE_TIP}`, 'data-fk': `${fk}:${n}`, disabled: true }))
-                : sw(!off.has(n), (v) => set(n, v), n, `${fk}:${n}`))))));
+                ? h('span', { 'data-tip': TOOL_OFF_EVERYWHERE_TIP }, h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': 'false', 'aria-label': `${toolName(n, plain)}: ${TOOL_OFF_EVERYWHERE_TIP}`, 'data-fk': `${fk}:${n}`, disabled: true }))
+                : sw(!off.has(n), (v) => set(n, v), toolName(n, plain), `${fk}:${n}`))))));
     return h('section', { class: 'set-sec' },
       h('div', { class: 'set-sec-h' },
         h('h3', null, 'Tools', scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
