@@ -18,36 +18,46 @@ export const PAGES = {
   general: { title: 'General', icon: 'sliders', sections: [{ title: 'Gateway', rows: ['@hub'] }] },
   agents: {
     title: 'Agents', group: 'Rules', icon: 'chat', sections: [
-      { title: 'Playtests', rows: ['playtests.agentPlay', 'playtests.scripted.reportDir'] },
+      { title: 'Release checks', rows: ['playtests.scripted.reportDir'] },
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
-      { title: 'Tools', rows: ['@tools'] },
     ],
   },
+  // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the table by asset type.
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
-      { title: 'Approval', rows: ['uploads.locked', 'uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval'] },
       { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
-    ],
-  },
-  studio: {
-    title: 'Studio', group: 'Rules', icon: 'studio', sections: [
-      { title: 'Opening Studio', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds'] },
-      { title: 'Stuck Studios', rows: ['health.callTimeoutMs', 'health.probeTimeoutMs'] },
+      { title: 'Approval', rows: ['uploads.locked', '@approval'] },
     ],
   },
   rojo: { title: 'Rojo', group: 'Rules', icon: 'rojo', sections: [{ title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] }] },
   network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan'] }] },
   storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
+  // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
+  // starts from, in the machine page's own order; each machine page can set its own (grey = the same as here).
+  all: {
+    title: 'All machines', group: 'Machines', icon: 'devices', sections: [
+      { title: 'Permissions', rows: ['playtests.agentPlay'] },
+      { title: 'Tools', rows: ['@tools'] },
+      { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
+    ],
+  },
 };
+
+/** The rows of the Approval table, by asset type (the user, 2026-12-04): what uploads without asking, and whether the screening can see it. */
+export const APPROVAL_TYPES = [
+  { title: 'Images', line: 'Also badge, pass and product icons', screened: true, rule: 'uploads.autoDecide.approveClear', when: 'When the screening calls every image clear' },
+  { title: 'Audio, video, meshes and models', line: 'And passes or products with no icon', screened: false, rule: 'uploads.autoDecide.approveWithoutImages', when: 'Always: nothing to screen' },
+  { title: 'Animations', line: 'Uploaded from inside Studio', screened: false, rule: 'uploads.animations.requireApproval', invert: true, when: 'Always: nothing to screen' },
+];
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled'] },
   { title: 'Permissions', rows: ['devices.canApprove', 'machines.allowOpenPlace', 'playtests.agentPlay', 'recordings.allowed'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
-  { title: 'Tools', rows: ['@tools'] },
-  { title: 'Studio timings', note: 'Grey = same as every machine', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
+  { title: 'Tools', rows: ['@tools'] },
+  { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
 ];
 /**
  * Rules kept in the catalog but not shown until something reads them, each
@@ -98,7 +108,7 @@ const LINK_KINDS = [
   { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project.' },
   { id: 'sshTunnel', title: 'SSH tunnel', line: 'Through the gateway\'s own connection to a machine.' },
   { id: 'tailscale', title: 'Tailscale', line: 'To machines in your gateway, over your tailnet.' },
-  { id: 'lan', title: 'LAN', line: 'To machines in your gateway, over your local network.' },
+  { id: 'lan', title: 'LAN', line: 'To machines in your gateway, encrypted over your local network.' },
 ];
 
 /** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
@@ -108,13 +118,16 @@ const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackMod
 export const MODEL_OF_ENGINE = { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' };
 
 /**
- * A screening model box's greyed text and whether it can be typed in: the
- * engine's own default model, or no fallback at all.
- * @param {string} engine the engine setting's value @returns {{placeholder: string, off: boolean}}
+ * A screening model box's first option and whether it can be picked: the
+ * model an empty setting judges with, by name (the user, 2026-12-04: not "Codex
+ * default"), or no fallback at all.
+ * @param {string} engine the engine setting's value @param {Record<string, string>} [defaults] the rule's suggest.defaults (SCREENING_ENGINE_DEFAULT_MODEL)
+ * @returns {{placeholder: string, off: boolean, model?: string}}
  */
-export function modelHint(engine) {
+export function modelHint(engine, defaults) {
   if (engine === 'none') return { placeholder: 'No fallback', off: true };
-  return { placeholder: `${CHOICE_LABEL[engine] ?? engine} default`, off: false };
+  const model = defaults?.[engine];
+  return model ? { placeholder: `${model} (default)`, off: false, model } : { placeholder: `${CHOICE_LABEL[engine] ?? engine} default`, off: false };
 }
 
 /** The dropdown value that opens a text box for a name the list doesn't offer. */
@@ -153,7 +166,8 @@ export function placeRules(rules) {
   const onPages = new Map();
   for (const [page, p] of Object.entries(PAGES)) for (const s of p.sections) for (const r of s.rows) if (!r.startsWith('@')) onPages.set(r, page);
   onPages.set('machines.hub', 'general');
-  onPages.set('tools.disabled', 'agents');
+  onPages.set('tools.disabled', 'all');
+  for (const t of APPROVAL_TYPES) onPages.set(t.rule, 'uploads');
   const onMachine = new Set(MACHINE_SECTIONS.flatMap((s) => s.rows).filter((r) => !r.startsWith('@')));
   onMachine.add('tools.disabled');
   const otherGlobal = []; const otherMachine = [];
@@ -202,7 +216,7 @@ export function overrideLine(rule, nameOf) {
 }
 
 /** The tip on a machine's switch for a tool turned off for every machine. */
-export const TOOL_OFF_EVERYWHERE_TIP = 'Off for every machine (Settings › Agents)';
+export const TOOL_OFF_EVERYWHERE_TIP = 'Off for every machine (Settings › All machines)';
 
 /**
  * What a tools grid shows, as the router refuses (router.toolsOff, sent by GET
@@ -420,10 +434,11 @@ export async function mount(ctx) {
           (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
       case 'text': case 'machines': {
         const engine = MODEL_OF_ENGINE[rule.id] ? rules().get(MODEL_OF_ENGINE[rule.id])?.global?.value : undefined;
-        const hint = engine === undefined ? null : modelHint(engine);
+        const hint = engine === undefined ? null : modelHint(engine, t.suggest?.defaults);
         // Suggested values (e.g. models for the chosen engine, SCREENING_MODEL_SUGGESTIONS):
         // a dropdown with "<Engine> default" first and "Other…" last; Other opens a text box.
-        const listed = t.suggest && !hint?.off ? (t.suggest.values?.[rules().get(t.suggest.by)?.global?.value] ?? []) : [];
+        // The default model is the first option already, so the list leaves it out.
+        const listed = t.suggest && !hint?.off ? (t.suggest.values?.[rules().get(t.suggest.by)?.global?.value] ?? []).filter((m) => m !== hint?.model) : [];
         if (listed.length) {
           const cur = typeof v === 'string' ? v : '';
           // A saved name the list doesn't carry (e.g. one imported from v2) is offered too, selected.
@@ -556,7 +571,16 @@ export async function mount(ctx) {
     const fk = `tools.disabled|${target ?? ''}`;
     const owns = eff.from === (scope === 'machine' ? 'machine' : 'user');
     const set = (name, on) => write('tools.disabled', { scope, target, value: on ? own.filter((x) => x !== name) : [...own, name] });
-    const groups = toolGroups(names, [...off], st.toolFilter);
+    // A machine with only a few tools of its own shows them in one list, not a category each.
+    const groups = scope === 'machine' && names.length <= 12 && !off.size
+      ? [{ title: 'On this machine', off: false, tools: names.filter((n) => !st.toolFilter || n.toLowerCase().includes(st.toolFilter.trim().toLowerCase())) }].filter((g) => g.tools.length)
+      : toolGroups(names, [...off], st.toolFilter);
+    /** Turns a whole category on or off at once (the tools a machine cannot change are left alone). */
+    const setGroup = (tools, on) => {
+      const free = tools.filter((n) => !locked.has(n));
+      const next = on ? own.filter((x) => !free.includes(x)) : [...new Set([...own, ...free])];
+      return write('tools.disabled', { scope, target, value: next });
+    };
     const body = !cache.tools
       ? h('div', { class: 'set-empty' }, 'The tool list is not available.')
       : !names.length
@@ -564,7 +588,9 @@ export async function mount(ctx) {
         : !groups.length
           ? h('div', { class: 'set-empty' }, 'No tool matches the filter.')
           : groups.map((g) => h('div', { class: `tool-group${g.off ? ' off' : ''}` },
-            h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length))),
+            h('div', { class: 'tool-head' }, g.off ? (scope === 'machine' ? 'Off on this machine' : 'Off everywhere') : g.title, h('span', { class: 'n' }, String(g.tools.length)),
+              g.tools.some((n) => !locked.has(n)) ? h('span', { class: 'tool-all', 'data-tip': g.off ? 'Turn these back on' : `Turn every ${g.title} tool off` },
+                sw(!g.off, (v) => setGroup(g.tools, v), `${g.off ? 'Off' : g.title}: all on or off`, `${fk}:group:${g.title}`)) : null),
             h('div', { class: 'tool-grid' }, g.tools.map((n) => h('div', { class: 'tool' },
               h('span', { class: 'mono' }, n),
               locked.has(n)
@@ -583,6 +609,42 @@ export async function mount(ctx) {
           })))),
       errLine(fk),
       h('div', { class: 'card set-card tools-card' }, body));
+  }
+
+  /**
+   * The Approval table: one row per asset type, whether the screening can see
+   * it (a dashed line where it cannot) and whether it uploads without asking,
+   * with one switch for all of them. Each row is today's rule for that type;
+   * Animations' rule is "wait for approval", so its switch shows the opposite.
+   */
+  function approvalTable() {
+    const R = rules();
+    const screeningOn = R.get('screening.enabled')?.global?.value === true;
+    const rows = APPROVAL_TYPES.map((t) => ({ t, rule: R.get(t.rule) })).filter((x) => x.rule?.global);
+    if (!rows.length) return null;
+    const onOf = (x) => (x.t.invert ? x.rule.global.value !== true : x.rule.global.value === true);
+    const setOn = (x, on) => write(x.rule.id, { scope: 'global', value: x.t.invert ? !on : on });
+    const allOn = rows.every(onOf);
+    const setAll = async (on) => { for (const x of rows) if (onOf(x) !== on) await setOn(x, on); };
+    return h('div', { class: 'appr' },
+      h('div', { class: 'appr-row appr-head' },
+        h('span', null, 'Asset type'), h('span', null, 'Screening'),
+        h('span', { class: 'appr-sw' }, 'Upload without asking', sw(allOn, setAll, 'Every type uploads without asking', 'appr|all'))),
+      rows.map((x) => {
+        const fk = `${x.rule.id}|`;
+        const canReset = x.rule.global.from === 'user' && x.rule.global.changed;
+        return h('div', { class: 'appr-row', 'data-rule': x.rule.id },
+          h('div', { class: 'set-txt' },
+            h('div', { class: 'set-name', title: x.rule.why }, x.t.title, x.rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: protects your account, machines or games' }, sicon('shield')) : null),
+            h('div', { class: 'set-desc' }, x.t.line), errLine(fk)),
+          x.t.screened
+            ? h('span', { class: `appr-scr${screeningOn ? '' : ' off'}` }, screeningOn ? 'Screened by AI' : 'Screening is off')
+            : h('span', { class: 'appr-scr none', 'data-tip': 'Only images can be screened' }, "Can't be screened"),
+          h('div', { class: 'appr-sw' },
+            canReset ? resetBtn(() => write(x.rule.id, { scope: 'global', reset: true }), `${fk}:reset`) : null,
+            h('span', { class: 'appr-when' }, onOf(x) ? (x.t.screened ? 'When clear' : 'Always') : 'Asks you'),
+            sw(onOf(x), (v) => setOn(x, v), `${x.t.title}: upload without asking`, fk)));
+      }));
   }
 
   /** The hub row on General: "Hub machine · Windows PC" and Change hub… */
@@ -650,7 +712,7 @@ export async function mount(ctx) {
     const R = rules(); const p = PAGES[pageId]; const placed = placeRules(cache.settings.rules);
     const out = p.sections.map((s) => {
       if (s.rows[0] === '@tools') return toolsSection('global');
-      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
+      return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
     });
     if (pageId === 'general' && placed.otherGlobal.length) out.push(section('Other', null, placed.otherGlobal.map((id) => ruleRow(R.get(id), 'global'))));
     return out;
@@ -697,7 +759,7 @@ export async function mount(ctx) {
     for (const [pageId, p] of Object.entries(PAGES)) {
       const rows = [];
       for (const s of p.sections) for (const id of s.rows) {
-        if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
+        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title, t.line)) || matches(q, 'approval')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
       }
       out.push(section(p.title, null, rows));
     }
@@ -783,8 +845,8 @@ export async function mount(ctx) {
     const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, !q && r.page === id);
     return h('nav', { class: 'set-nav', 'aria-label': 'Settings pages' },
       page('general'),
-      h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('studio'), page('rojo'),
-      h('div', { class: 'set-nav-h' }, 'Machines'),
+      h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
+      h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
       ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
         m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       isHub() ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null, // only the hub pairs machines

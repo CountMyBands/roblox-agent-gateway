@@ -53,6 +53,21 @@ test('the layout names only real rules, and each in a scope it has', () => {
   assert.equal(defs.length, 36, 'the window is built for the 36 editable settings');
 });
 
+test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
+  assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'all'], 'no Studio page: its timings are on All machines');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Permissions', 'Tools', 'Studio timings']);
+  assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
+  assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings']);
+  assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
+  assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval']);
+  assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.rule, t.screened, Boolean(t.invert)]), [
+    ['uploads.autoDecide.approveClear', true, false], ['uploads.autoDecide.approveWithoutImages', false, false], ['uploads.animations.requireApproval', false, true],
+  ]);
+  const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
+  for (const t of S.APPROVAL_TYPES) assert.equal(placed.global.get(t.rule), 'uploads');
+  assert.equal(placed.global.get('tools.disabled'), 'all');
+});
+
 test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
   const screening = S.PAGES.uploads.sections.find((s) => s.title === 'Screening');
   assert.deepEqual(screening.rows, ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
@@ -66,6 +81,9 @@ test('Screening: engine and model for the screening and its fallback, all under 
   assert.equal(def('playtests.scripted.reportDir').level, 'advanced');
   assert.deepEqual(S.MODEL_OF_ENGINE, { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' });
   assert.deepEqual(S.modelHint('claude'), { placeholder: 'Claude Code default', off: false });
+  const defaults = { claude: 'claude-haiku-5-5', codex: 'gpt-6.2-sol' };
+  assert.deepEqual(S.modelHint('claude', defaults), { placeholder: 'claude-haiku-5-5 (default)', off: false, model: 'claude-haiku-5-5' }, 'the default is named (the user: not "Codex default"; Haiku for Claude Code)');
+  assert.deepEqual(S.modelHint('codex', defaults), { placeholder: 'gpt-6.2-sol (default)', off: false, model: 'gpt-6.2-sol' });
   assert.deepEqual(S.modelHint('codex'), { placeholder: 'Codex default', off: false });
   assert.deepEqual(S.modelHint('none'), { placeholder: 'No fallback', off: true });
   assert.equal(S.words({ kind: 'choice' }, 'claude'), 'Claude Code');
@@ -188,7 +206,7 @@ test('G5: a tool off globally is off on every machine: the machine grid shows it
     // Without the API's list (an older hub) the global value still locks it.
     assert.ok(S.toolsOffFor('machine', [], null, 'win', ['execute_luau']).locked.has('execute_luau'));
     assert.equal(S.toolsOffFor('global', ['execute_luau'], tools.off).locked.size, 0, 'the global grid edits it');
-    assert.match(S.TOOL_OFF_EVERYWHERE_TIP, /^Off for every machine \(Settings › Agents\)$/);
+    assert.match(S.TOOL_OFF_EVERYWHERE_TIP, /^Off for every machine \(Settings › All machines\)$/);
 
     const call = await g.call('execute_luau', { target_studio_id: 'win:alpha', datamodel_type: 'Edit', code: 'return 1', intent: 'Try' });
     assert.equal(call.isError, true);

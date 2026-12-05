@@ -100,10 +100,22 @@
 .set-filter input::-webkit-search-cancel-button { display: none; }
 .tool-group { padding: 12px 16px 10px; border-top: 1px solid var(--hair); }
 .tools-card > .tool-group:first-child { border-top: 0; }
-.tool-head { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.tool-head { display: flex; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 6px; min-height: 24px; }
+.tool-all { margin-left: auto; display: inline-flex; }
 .tool-group.off .tool-head { color: var(--ink); font-weight: 600; }
 .tool-head .n { margin-left: 6px; color: var(--muted); font-weight: 400; }
 .tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 22px; }
 .tool { display: flex; align-items: center; gap: 8px; height: 32px; min-width: 0; }
 .tool .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .tool-group.off .tool .mono { color: var(--muted); }
+
+/* Uploads & screening › Approval: one row per asset type (the user, 2026-12-04) */
+.appr { display: flex; flex-direction: column; }
+.appr-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(140px, .8fr) 250px; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hair); }
+.appr-head { padding-top: 10px; padding-bottom: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.appr-sw { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.appr-when { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.appr-scr { justify-self: start; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.appr-scr.off { color: var(--muted); }
+/* "Can't be screened": a dashed line, no colour (nothing to act on) */
+.appr-scr.none { padding: 2px 10px; border: 1px dashed var(--line-2); border-radius: 999px; color: var(--muted); }
