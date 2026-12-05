@@ -155,7 +155,7 @@ test('Studios on machines that may not sync are refused by rule; across machines
   const x = await linked.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
   assert.equal(x.isError, false, x.text);
   assert.equal(linked.feature.leases.holderOf(linked.id).link, 'sshTunnel');
-  const noLink = await harbor({ values: { machines: { agent: { 'rojo.maySync': 'yes' } } } });
+  const noLink = await harbor({ values: { global: { 'rojo.links.allowed': ['thisPC'] }, machines: { agent: { 'rojo.maySync': 'yes' } } } });
   assert.match((await noLink.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).text, /rule: Ways a project may reach another machine/);
 });
 

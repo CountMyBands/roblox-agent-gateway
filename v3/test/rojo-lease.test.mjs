@@ -121,7 +121,7 @@ test("the defaults are today's behaviour: the hub hosts, only hub Studios sync, 
 
 test('per-machine rules let any machine sync, but across machines only over an allowed link', () => {
   const machines = ['win', 'agent', 'igloo'];
-  const r = rules({ machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.mayHost': 'yes' }, win: { 'rojo.maySync': 'no' } } });
+  const r = rules({ global: { 'rojo.links.allowed': ['thisPC'] }, machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.mayHost': 'yes' }, win: { 'rojo.maySync': 'no' } } });
   assert.deepEqual(machines.filter((m) => maySync(r, m, 'win')), ['agent', 'igloo']);
   const winRefused = syncRefusal({ rules: r, machines, hub: 'win', machine: 'win', host: 'win', project: 'p' });
   assert.equal(winRefused.rule, 'rojo.maySync');

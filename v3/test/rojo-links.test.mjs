@@ -189,7 +189,7 @@ test('the SSH tunnel wins when both it and Tailscale are allowed; LAN carries a 
   assert.deepEqual(pick({ ssh: false, tailscale: null }), { link: 'lan', address: LAN_IP });
   assert.equal(pick({ ssh: false, tailscale: null, lan: null }).refusal.constant, 'rojo.ROJO_LINKS_PREFERENCE');
   assert.deepEqual(chooseLink({ rules: r, host: 'win', machine: 'win', project: 'p', order: ROJO_LINKS_PREFERENCE, reach }), { link: 'thisPC' });
-  assert.deepEqual(createRegistry().get('rojo.links.allowed'), ['thisPC'], 'the default stays thisPC only');
+  assert.deepEqual(createRegistry().get('rojo.links.allowed'), ['thisPC', 'sshTunnel'], 'the SSH tunnel is on by default (the user, 2026-12-04)');
   assert.match(createRegistry().def('rojo.links.allowed').why, /lan .*warning: everyone on your local network can then read your source tree/);
 });
 
