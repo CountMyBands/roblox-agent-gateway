@@ -61,6 +61,7 @@
     flex: none;
     display: block;
   }
+  .app-icon[hidden] { display: none; }
   .head-text { min-width: 0; }
   .head h1 {
     margin: 0;
@@ -253,18 +254,7 @@
 </head>
 <body>
   <header class="head">
-    <svg class="app-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" aria-hidden="true">
-      <defs>
-        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26282f"/><stop offset="1" stop-color="#121215"/></linearGradient>
-        <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dffb0"/><stop offset="1" stop-color="#18a84f"/></linearGradient>
-      </defs>
-      <rect width="128" height="128" rx="22" fill="url(#tile)"/>
-      <rect x=".75" y=".75" width="126.5" height="126.5" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
-      <g fill="url(#mark)" transform="translate(64 64) rotate(15)">
-        <path d="M-32.5 -32.5 H32.5 V-9.25 H-9.25 V1.75 H-32.5 Z"/>
-        <path d="M32.5 32.5 H-32.5 V9.25 H9.25 V-1.75 H32.5 Z"/>
-      </g>
-    </svg>
+    <img class="app-icon" id="app-icon" alt="" hidden>
     <div class="head-text">
       <h1>Roblox Agent Gateway</h1>
       <p class="summary">
@@ -416,6 +406,8 @@
   relaunchBtn.addEventListener("click", () => api?.relaunch?.());
   closeBtn.addEventListener("click", () => api?.close?.());
 
+  // The app's own icon.svg from its assets (app/macAccess.js), never a copy kept in this file.
+  api?.icon?.().then((src) => { if (src) { const img = document.getElementById("app-icon"); img.src = src; img.hidden = false; } }).catch(() => {});
   if (api?.onChanged) api.onChanged(refresh);
   window.addEventListener("focus", refresh);
   void refresh();

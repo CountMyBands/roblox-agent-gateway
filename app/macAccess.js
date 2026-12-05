@@ -157,6 +157,10 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
       app.exit(0);
     });
     ipcMain.handle('rag-permissions:close', () => { if (window && !window.isDestroyed()) window.close(); });
+    // The app's own mark (assets/icon.svg beside the window icon), so the window always shows the current logo.
+    ipcMain.handle('rag-permissions:icon', () => {
+      try { return icon ? `data:image/svg+xml;base64,${fs.readFileSync(path.join(path.dirname(icon), 'icon.svg')).toString('base64')}` : null; } catch { return null; }
+    });
   }
 
   /** Every start until both are on: the window (MAC_PERMISSIONS_PROMPT_AT_START). */
