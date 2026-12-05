@@ -23,6 +23,7 @@ import {
   DEVICES_UPDATES_META_TIMEOUT_MS, DEVICES_UPDATES_PACKAGED_ONLY, DEVICES_UPDATES_SOURCE, DEVICES_UPDATES_UNPACK_TIMEOUT_MS, DEVICES_UPDATES_VERIFY_SHA256,
   DEVICES_UPDATES_WINDOWS_ROLLBACK,
 } from '../src/constants/devices.js';
+import { UPDATES_DEVICES_MATCH_HUB } from '../src/constants/app.js';
 
 const MINUTE = 60 * 1000; // not-a-rule: ms per minute
 const EXECUTABLE = 0o755; // not-a-rule: POSIX file mode (the swap script runs)
@@ -193,7 +194,8 @@ export function createUpdater({ isPackaged, version, hubOrigin, token, dataDir, 
       const response = await doFetch(`${base}/api/updates`, { headers: await headers(), signal: AbortSignal.timeout(DEVICES_UPDATES_META_TIMEOUT_MS) });
       if (!response.ok) return null;
       const latest = /** @type {*} */ (await response.json()).latest;
-      if (!latest || compareVersions(latest.version, version) <= 0) return null;
+      // UPDATES_DEVICES_MATCH_HUB: whatever the hub offers, when it is not this version (older too: the hub's own version is the one to run).
+      if (!latest || (UPDATES_DEVICES_MATCH_HUB ? latest.version === version : compareVersions(latest.version, version) <= 0)) return null;
       const asset = (latest.assets ?? []).find((/** @type {*} */ entry) => entry.platform === platformKey(platform, arch));
       if (!asset) return null;
       const target = installTarget(execPath, platform);

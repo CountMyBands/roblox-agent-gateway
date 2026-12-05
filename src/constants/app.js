@@ -328,6 +328,18 @@ export const UPDATES_CHECK_MINUTES = 10;
 export const UPDATES_KEEP_VERSIONS = 2;
 
 /**
+ * Paired devices run exactly the hub's version. The hub offers them only the CI release tagged with its own version (v<version>, the tag
+ * `npm run update` stamped it from), never a newer one CI built since; a device installs whatever the hub offers when it differs from its own, older or newer.
+ *
+ * Why: CI builds a release for every push to main and the hub served the newest, so the user's Mac ran 3.0.104, 3.0.105 and then 3.0.119
+ * (pushed commits nobody had deployed) while the hub itself ran 3.0.102. The hub is updated by hand, in batches; its devices now move with it.
+ * A hub with no release of its own version (a dev run) offers none.
+ * Applies to: Updates (app/releases.js on the hub, app/updater.js on devices)
+ * Learned from: 2026-12-05, the Mac on 3.0.105 under a 3.0.102 hub (orchestrator)
+ */
+export const UPDATES_DEVICES_MATCH_HUB = true;
+
+/**
  * Release download timeout (ms).
  *
  * Why: Release downloads through the GitHub CLI may be large, but a hung call is stopped after this.

@@ -66,7 +66,8 @@ function fakeSource(releases) {
   return {
     next() { current = Math.min(current + 1, releases.length - 1); },
     async latest() { const r = releases[current]; return { tag: `v${r.version}`, manifest: r.manifest }; },
-    async download(_tag, name, dir) { fs.writeFileSync(path.join(dir, name), releases[current].files[name]); },
+    async release(tag) { const r = releases.find((x) => `v${x.version}` === tag); if (!r) throw new Error(`release not found: ${tag}`); return { tag, manifest: r.manifest }; },
+    async download(tag, name, dir) { fs.writeFileSync(path.join(dir, name), (releases.find((x) => `v${x.version}` === tag) ?? releases[current]).files[name]); },
   };
 }
 function release(version, { badHash = false } = {}) {
@@ -95,6 +96,27 @@ test('releases: downloads and checks the newest release, keeps a few, refuses a 
   assert.equal(assetFor(s.latest, 'win32-x64').name, 'Roblox-Agent-Gateway-3.0.4-win32-x64.zip');
   // A restart picks up what is already downloaded.
   assert.equal(createReleases({ dataDir, releases: null, run: null }).summary().latest.version, '3.0.4');
+});
+
+test('UPDATES_DEVICES_MATCH_HUB: the hub offers only the release of its own version, never a newer one CI built since, and keeps it across a restart', async () => {
+  const dataDir = temp();
+  const source = fakeSource(['3.0.2', '3.0.3', '3.0.4'].map((v) => release(v)));
+  source.next(); source.next(); // the newest on GitHub is 3.0.4
+  const rel = createReleases({ dataDir, releases: source, hubVersion: '3.0.2' });
+  let s = await rel.check();
+  assert.equal(s.latest.version, '3.0.2', "the hub's own version, not the newest");
+  assert.equal(s.lastError, null);
+  s = await rel.check();
+  assert.equal(s.latest.version, '3.0.2');
+  // A folder of a newer release left from before the pin is never picked on a restart.
+  fs.mkdirSync(path.join(dataDir, 'updates', '3.0.9'));
+  fs.writeFileSync(path.join(dataDir, 'updates', '3.0.9', 'latest.json'), JSON.stringify(release('3.0.9').manifest));
+  assert.equal(createReleases({ dataDir, releases: null, run: null, hubVersion: '3.0.2' }).summary().latest.version, '3.0.2');
+  // A hub whose version has no release (a dev run) offers nothing.
+  const none = createReleases({ dataDir: temp(), releases: source, hubVersion: '3.0.7' });
+  s = await none.check();
+  assert.equal(s.latest, null);
+  assert.match(s.lastError, /not found/);
 });
 
 test('DEVICES_UPDATES_HOLD_BELOW: a device is offered nothing older than its minimum and cannot download it; others still are', async () => {
@@ -194,7 +216,16 @@ test('updater: a newer release from the hub is downloaded, checked, unpacked and
   const script = fs.readFileSync(path.join(dataDir, 'updates', 'swap.ps1'), 'utf8');
   assert.match(script, /Get-Process -Id 4321/);
 
-  // Not newer, or a dev run: nothing happens.
+  // UPDATES_DEVICES_MATCH_HUB: an older release is installed too when it is the hub's (the Mac on 3.0.105 under a 3.0.102 hub).
+  quit = 0;
+  const newer = createUpdater({
+    isPackaged: true, version: '3.3.0', hubOrigin: () => hub, token: async () => 'fake-device-token', dataDir, run, quit: () => { quit++; },
+    fetch: fakeFetch, execPath: path.join('C:', 'Apps', 'RAG', 'Roblox Agent Gateway.exe'), platform: 'win32', arch: 'x64', pid: 4321,
+  });
+  assert.equal(await newer.check(), version, "moved back to the hub's version");
+  assert.equal(quit, 1);
+
+  // The same version, or a dev run: nothing happens.
   const same = createUpdater({ isPackaged: true, version, hubOrigin: hub, token: () => null, dataDir, run, quit: () => { quit++; }, fetch: fakeFetch, platform: 'win32', arch: 'x64' });
   assert.equal(await same.check(), null);
   const dev = createUpdater({ isPackaged: false, version: '0.0.1', hubOrigin: hub, token: () => null, dataDir, run, quit: () => { quit++; }, fetch: fakeFetch, platform: 'win32', arch: 'x64' });

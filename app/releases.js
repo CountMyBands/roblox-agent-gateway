@@ -23,7 +23,7 @@ import path from 'node:path';
 import express from 'express';
 import { compareVersions, sha256File } from './updater.js';
 import {
-  UPDATES_CHANNEL, UPDATES_CHECK_MINUTES, UPDATES_ENABLED, UPDATES_FETCH_TIMEOUT_MS, UPDATES_KEEP_VERSIONS, UPDATES_RENAME_DELAY_MS, UPDATES_RENAME_TRIES, UPDATES_REPO, UPDATES_SOURCE,
+  UPDATES_CHANNEL, UPDATES_CHECK_MINUTES, UPDATES_DEVICES_MATCH_HUB, UPDATES_ENABLED, UPDATES_FETCH_TIMEOUT_MS, UPDATES_KEEP_VERSIONS, UPDATES_RENAME_DELAY_MS, UPDATES_RENAME_TRIES, UPDATES_REPO, UPDATES_SOURCE,
 } from '../src/constants/app.js';
 import { DEVICES_UPDATES_ASSET_NAME_PATTERN, DEVICES_UPDATES_GH_PATH } from '../src/constants/devices.js';
 
@@ -59,17 +59,22 @@ export function ghReleases(repo, run) {
     if (r.code !== 0 || r.problem) throw new Error(String(r.problem || r.stderr || `gh exited ${r.code}`).trim().split(/\r?\n/).slice(-2).join(' ')); // not-a-rule: the last two lines of gh's error
     return String(r.stdout);
   };
+  /** One release's manifest. @param {string} tag */
+  const release = async (tag) => {
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'rag-release-'));
+    try {
+      await gh(['release', 'download', tag, '-R', repo, '-p', 'latest.json', '-D', dir, '--clobber']);
+      return { tag, manifest: JSON.parse(fs.readFileSync(path.join(dir, 'latest.json'), 'utf8')) };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
   return {
     async latest() {
-      const tag = (await gh(['release', 'view', '-R', repo, '--json', 'tagName', '--jq', '.tagName'])).trim();
-      const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'rag-release-'));
-      try {
-        await gh(['release', 'download', tag, '-R', repo, '-p', 'latest.json', '-D', dir, '--clobber']);
-        return { tag, manifest: JSON.parse(fs.readFileSync(path.join(dir, 'latest.json'), 'utf8')) };
-      } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
-      }
+      return release((await gh(['release', 'view', '-R', repo, '--json', 'tagName', '--jq', '.tagName'])).trim());
     },
+    /** The release with this tag (UPDATES_DEVICES_MATCH_HUB: the hub's own version). */
+    release,
     /** @param {string} tag @param {string} name @param {string} dir */
     download: (tag, name, dir) => gh(['release', 'download', tag, '-R', repo, '-p', name, '-D', dir, '--clobber']),
   };
@@ -99,7 +104,7 @@ export async function renameWhenFree(from, to, { tries = UPDATES_RENAME_TRIES, d
  *   releases: a ghReleases-like source (tests); default: ghReleases(UPDATES_REPO, run) when a runner is given;
  *   enabled: default UPDATES_ENABLED (and a source to fetch from)
  */
-export function createReleases({ dataDir, run = null, releases = null, enabled = UPDATES_ENABLED, log = () => {} }) {
+export function createReleases({ dataDir, run = null, releases = null, enabled = UPDATES_ENABLED, log = () => {}, hubVersion = null }) {
   if (UPDATES_SOURCE !== 'ghCli') throw new Error(`releases come from '${UPDATES_SOURCE}', which the hub does not know`);
   const source = releases ?? (run ? ghReleases(UPDATES_REPO, run) : null);
   const on = Boolean(enabled && source);
@@ -115,19 +120,24 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
   /** @type {NodeJS.Timeout|null} */
   let timer = null;
   const safeName = new RegExp(DEVICES_UPDATES_ASSET_NAME_PATTERN);
+  // UPDATES_DEVICES_MATCH_HUB: devices get the release of the hub's own version, and only it.
+  const pinned = UPDATES_DEVICES_MATCH_HUB && hubVersion && safeName.test(String(hubVersion)) ? String(hubVersion) : null;
 
-  // Pick up what an earlier run already downloaded.
+  // Pick up what an earlier run already downloaded (pinned: only the hub's own version).
   try {
     const versions = fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, 'latest.json'))).sort(compareVersions);
-    const newest = versions.at(-1);
-    if (newest) ready = { dir: path.join(root, newest), manifest: JSON.parse(fs.readFileSync(path.join(root, newest, 'latest.json'), 'utf8')) };
+    const pick = pinned ? (versions.includes(pinned) ? pinned : null) : versions.at(-1);
+    if (pick) ready = { dir: path.join(root, pick), manifest: JSON.parse(fs.readFileSync(path.join(root, pick, 'latest.json'), 'utf8')) };
   } catch { /* nothing yet */ }
 
   async function fetchLatest() {
     if (!source) return;
-    const { tag, manifest } = await source.latest();
+    if (pinned && ready?.manifest.version === pinned) return;
+    if (pinned && !source.release) throw new Error(`cannot fetch release v${pinned}, the hub's own version`);
+    const { tag, manifest } = pinned ? await /** @type {*} */ (source).release(`v${pinned}`) : await source.latest();
     if (!manifest?.version || !Array.isArray(manifest.assets)) throw new Error(`release ${tag} has no usable latest.json`);
-    if (ready && compareVersions(manifest.version, ready.manifest.version) <= 0) return;
+    if (pinned && manifest.version !== pinned) throw new Error(`release ${tag} says it is ${manifest.version}, not the hub's ${pinned}`);
+    if (!pinned && ready && compareVersions(manifest.version, ready.manifest.version) <= 0) return;
     if (!safeName.test(String(manifest.version))) throw new Error(`release ${tag} has an unsafe version name`);
     const dir = path.join(root, manifest.version);
     const partial = `${dir}.partial`;
@@ -144,8 +154,9 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
     await renameWhenFree(partial, dir);
     ready = { dir, manifest };
     log({ type: 'updates', message: `release ${manifest.version} is ready for devices (${manifest.assets.map((/** @type {*} */ a) => a.platform).join(', ')})` });
-    const versions = fs.readdirSync(root).filter((name) => !name.endsWith('.partial')).sort(compareVersions);
-    for (const old of versions.slice(0, Math.max(0, versions.length - UPDATES_KEEP_VERSIONS))) fs.rmSync(path.join(root, old), { recursive: true, force: true });
+    // The newest UPDATES_KEEP_VERSIONS stay, and always the one just made ready (pinned, it may be older than ones left from before).
+    const versions = fs.readdirSync(root).filter((name) => !name.endsWith('.partial') && name !== manifest.version).sort(compareVersions);
+    for (const old of versions.slice(0, Math.max(0, versions.length - (UPDATES_KEEP_VERSIONS - 1)))) fs.rmSync(path.join(root, old), { recursive: true, force: true });
   }
 
   function summary() {
