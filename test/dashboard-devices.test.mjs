@@ -119,14 +119,14 @@ test('the model: hub first; groups by project; the Rojo project sits with its pl
   assert.equal(mac.laptop, true);
   assert.equal(mac.state.sub, 'Playtest copies · 2 of 3');
   // Every copy sits in the machine's one "Test copies" group, last, never
-  // nested under its place, with a line saying where its place is open
-  // (this machine first) (the user, 2026-12-04).
+  // nested under its place, its second line just the game it was copied
+  // from (the user, 2026-12-04, 2026-12-05).
   assert.deepEqual(mac.groups.map((g) => g.name), ['Hollow Game', 'Test copies']);
   const [harborGroup, copiesGroup] = mac.groups;
   assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Yours']]);
   assert.deepEqual(copiesGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), r.from]), [
-    ['copy', 'Alley combat loop', 'Agent working', false, "from Hollow Game · MacBook"],
-    ['copy', 'Wave 3 check', 'Closes in 6 min', false, "from Prairie Fort · Second PC"],
+    ['copy', 'Alley combat loop', 'Agent working', false, 'Hollow Game'],
+    ['copy', 'Wave 3 check', 'Closes in 6 min', false, 'Prairie Fort'],
   ]);
   assert.ok(!JSON.stringify(m).includes('"Test copy"'), 'a copy is named by its purpose, never "Test copy"');
 
@@ -208,7 +208,8 @@ test("a Studio window's panel (the user): state, PID, uptime, machine, place and
   assert.equal(kv(D.studioFacts(map, 'win:harbor', { now: NOW + 3 * 60000, proc: { pid: 18244, age: 60, at: NOW } })).Up, '4 min', 'the uptime ticks on from when it was read');
 
   const copyRow = model.columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:wave3');
-  const wave = D.studioFacts(map, 'agent:wave3', { now: NOW, proc: null, from: copyRow?.from });
+  assert.equal(copyRow?.from, 'Prairie Fort', 'the row says just the game (the user)');
+  const wave = D.studioFacts(map, 'agent:wave3', { now: NOW, proc: null, from: copyRow?.fromWhere });
   assert.equal(wave?.copy, true);
   assert.equal(wave?.title, 'Wave 3 check', "a copy's title is its purpose");
   assert.deepEqual(kv(wave), { State: 'Closes in 6 min', From: "Prairie Fort · Second PC", PID: '1001', Up: '12 min', Machine: "MacBook", Place: 'Prairie Fort 6630003', File: '/Users/tester/.rag/places/orchard-copy.rbxl' },

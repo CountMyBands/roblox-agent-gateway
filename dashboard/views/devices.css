@@ -193,7 +193,6 @@ button.dv-row { width: 100%; font: inherit; text-align: left; }
 .dv-pbody h3 { margin: 16px 0 8px; font-size: 13px; font-weight: 600; color: var(--ink); }
 .dv-psec { display: flex; align-items: baseline; justify-content: space-between; }
 .dv-psec .muted { font-size: 12px; }
-.dv-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .dv-kv { display: grid; grid-template-columns: 76px 1fr; gap: 8px 12px; margin: 0; font-size: 13px; }
 .dv-kv dt { color: var(--muted); }
 .dv-kv dd { margin: 0; color: var(--ink-2); }

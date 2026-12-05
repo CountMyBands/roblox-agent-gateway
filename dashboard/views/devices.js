@@ -165,7 +165,8 @@ export function buildModel(map, now = Date.now()) {
         const opens = [...studios.values()].filter((s) => g.key && s.project === g.key && !s.testCopy && !copyIds.has(s.id));
         const open = opens.find((s) => String(s.id).startsWith(`${m.id}:`)) ?? opens[0];
         const where = open ? ` · ${labelOf(String(open.id).slice(0, String(open.id).indexOf(':')))}` : '';
-        for (const c of copies) testCopies.rows.push({ ...c, nested: false, solo: false, from: `from ${g.name}${where}` });
+        // The row's second line is just the game (the user, 2026-12-05); the panel's From also says where it is open.
+        for (const c of copies) testCopies.rows.push({ ...c, nested: false, solo: false, from: g.name, fromWhere: `${g.name}${where}` });
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
       }
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
@@ -209,7 +210,7 @@ export function uptimeText(seconds) {
 /**
  * A Studio window's or test copy's side panel: a short key/value list (a copy's title is its purpose).
  * proc: GET /api/studio-process's answer ({pid, age} or {problem}) plus at
- * (when it was read), null while it loads. from: the copy row's "from <place> · <machine>".
+ * (when it was read), null while it loads. from: the copy row's "<place> · <machine>" (its fromWhere).
  * @param {*} map the /api/devices-map answer @param {string} id @param {{now: number, proc?: *, from?: string|null}} o
  * @returns {null|{copy: boolean, title: string, facts: {k: string, v: string, sub?: string|null, mono?: boolean, wrap?: boolean, tip?: string|null, crit?: boolean}[]}}
  */
@@ -580,12 +581,6 @@ export async function mount(ctx) {
       const c = model.columns.find((x) => x.id === panel.id);
       if (!c) { render(panelEl); return; }
       const m = c.machine;
-      const what = [
-        c.hub ? 'The hub: your Studio and repos live here' : null,
-        m.roles?.includes('playtests') ? `Agents playtest here${Number.isFinite(m.testCopiesMax) ? ` · up to ${m.testCopiesMax} copies` : ''}` : null,
-        m.roles?.includes('rojoHost') ? 'Hosts your Rojo projects' : null,
-      ].filter(Boolean);
-      if (!what.length) what.push('Agents can work in its Studios');
       const signWord = m.signIn === 'signed_out' ? 'Signed out' : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked yet';
       const rows = c.groups.flatMap((g) => g.rows.map((r) => ({ ...r, group: g.name })));
       const host = hostAction(c, { hub: isHub() });
@@ -593,8 +588,6 @@ export async function mount(ctx) {
       render(panelEl,
         head(icon(c.laptop ? 'laptop' : 'monitor'), c.label, c.hub ? 'Hub · This PC' : linkText(m.reach)),
         h('div', { class: 'dv-pbody' },
-          h('h3', null, 'What it is'),
-          h('ul', { class: 'dv-facts' }, what.map((w) => h('li', null, w))),
           h('h3', null, 'How it connects'),
           h('dl', { class: 'dv-kv' },
             h('dt', null, 'Link'), h('dd', null, linkText(m.reach)),
@@ -617,7 +610,7 @@ export async function mount(ctx) {
       // A Studio window or test copy: the basics, grey labels (the user, 2026-12-04).
       const id = panel.id;
       const r = model.columns.flatMap((c) => c.groups.flatMap((g) => g.rows)).find((x) => x.id === id && x.kind !== 'rojo');
-      const f = studioFacts(data ?? {}, id, { now: Date.now(), proc: panel.proc, from: r?.from ?? null });
+      const f = studioFacts(data ?? {}, id, { now: Date.now(), proc: panel.proc, from: r?.fromWhere ?? null });
       if (!f) {
         render(panelEl, head(icon('studio'), 'Closed', 'Studio window'), h('div', { class: 'dv-pbody' }, h('p', { class: 'muted' }, 'This window is closed.')));
         return;
