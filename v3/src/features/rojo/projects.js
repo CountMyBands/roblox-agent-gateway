@@ -49,8 +49,9 @@ import {
  * @property {number} [checkedAt]     when a remote server was last checked
  * @property {boolean} [unreachable]  the last remote check could not reach its host
  * @property {string|null} [remoteLast]  the last log line read from a remote server's log
- * @property {string|null} address    what its server listens on when not loopback: a Tailscale or LAN address while
- *                                    a sync over that link holds it (links.js); null = ROJO_SERVE_ADDRESS
+ * @property {string|null} address    where the plugin connects when not localhost: a Tailscale or LAN address while
+ *                                    a sync over that link holds it, where the gateway's relay listens (links.js,
+ *                                    relay.js); Rojo itself always listens on ROJO_SERVE_ADDRESS
  * @property {boolean} desiredRunning
  * @property {number|null} pid
  * @property {'stopped'|'starting'|'running'|'error'} state
@@ -62,7 +63,6 @@ import {
  * @property {boolean} [external]     answering, but not started by the gateway
  * @property {boolean} [timedOutNoted]
  * @property {string|null} [hostRefused]  the last host refusal's summary (decided once)
- * @property {Promise<void>} [moving]       a restart on another serve address in progress (serveAt)
  * @property {string} logPath
  *
  * @typedef {ReturnType<typeof createProjects>} Projects
@@ -297,7 +297,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       project.detail = `The project file is gone: ${project.projectPath}`;
       return;
     }
-    const args = ['serve', project.projectPath, '--address', project.address ?? ROJO_SERVE_ADDRESS, '--port', String(project.port)];
+    // Always loopback: a Tailscale or LAN sync reaches it through the gateway's relay (relay.js), never Rojo directly.
+    const args = ['serve', project.projectPath, '--address', ROJO_SERVE_ADDRESS, '--port', String(project.port)];
     const program = procs.remote ? ROJO_REMOTE_COMMAND : command();
     note(project, 'gateway', `Starting${procs.remote ? ` on '${project.host}'` : ''}: ${program} ${args.join(' ')}`);
     const child = procs.spawn({ command: program, args, cwd: project.folderPath, logPath: project.logPath });
@@ -342,7 +343,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   async function readServer(project) {
     const procs = procsFor(project);
     if (!procs.remote || !procs.check) {
-      return { server: await procs.probe(project.port, project.address ?? ROJO_SERVE_ADDRESS), alive: procs.alive(project.pid) };
+      return { server: await procs.probe(project.port, ROJO_SERVE_ADDRESS), alive: procs.alive(project.pid) };
     }
     if (project.launching) return null;
     const recent = Boolean(project.checkedAt) && now() - /** @type {number} */ (project.checkedAt) < ROJO_REMOTE_CHECK_MS;
@@ -658,30 +659,17 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   /**
-   * Serves the project on `address` (a Tailscale or LAN address) or, with
-   * null, on loopback (ROJO_SERVE_ADDRESS). A running server is restarted on
-   * the new address; one that is not running starts there next time.
+   * Offers the project on `address` (a Tailscale or LAN address: the
+   * project list's `host`, where the gateway's relay listens, links.js) or,
+   * with null, on localhost again. Rojo itself stays on loopback
+   * (ROJO_SERVE_ADDRESS) either way, so nothing restarts.
    * @param {Project} project @param {string|null} address @returns {Promise<boolean>} whether it changed
    */
   async function serveAt(project, address) {
-    if ((project.address ?? null) === (address ?? null)) {
-      await project.moving; // a caller asking for the same address waits for the restart already under way
-      return false;
-    }
-    const from = project.address ?? ROJO_SERVE_ADDRESS;
+    if ((project.address ?? null) === (address ?? null)) return false;
     project.address = address ?? null;
-    note(project, 'gateway', `Serving on ${project.address ?? ROJO_SERVE_ADDRESS} instead of ${from}`);
+    note(project, 'gateway', project.address ? `Offered on ${project.address}:${project.port} through the gateway's relay (Rojo stays on ${ROJO_SERVE_ADDRESS})` : 'Offered on localhost only again');
     save();
-    if (!project.pid) return true;
-    const moving = (async () => {
-      await stop(project, { keepDesired: true });
-      if (project.desiredRunning) {
-        launch(project);
-        if (started) schedule(ROJO_POLL_MS);
-      }
-    })();
-    project.moving = moving;
-    try { await moving; } finally { if (project.moving === moving) delete project.moving; }
     return true;
   }
 

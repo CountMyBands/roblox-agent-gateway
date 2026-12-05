@@ -215,7 +215,9 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   hub?: {name: string, version: string},
  *   timing?: Timing,
  *   now?: () => number,
+ *   lanAt?: () => string|null,
  * }} o
+ *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
  *   pairing: the code exchange POST /api/pair answers on the device port;
  *   agents: answers a device's agents' MCP requests (agentEndpoint.js handleLink, as that device); without it they are refused;
@@ -223,7 +225,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress() }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -709,8 +711,14 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     return new Promise((resolve) => {
       const server = http.createServer(app);
       server.on('upgrade', (req, socket, head) => { void handleUpgrade(req, socket, head); });
-      server.once('error', (error) => resolve({ server: null, error }));
-      server.listen(port, host, () => resolve({ server, error: null }));
+      const failed = (/** @type {*} */ error) => resolve({ server: null, error });
+      server.once('error', failed);
+      server.listen(port, host, () => {
+        server.off('error', failed);
+        // Errors after it listens (accept failing with EMFILE, say) are logged, never thrown at the process.
+        server.on('error', (e) => { activity.event({ type: 'device', message: `device port on ${host}:${port}: ${errorText(e)}` }); });
+        resolve({ server, error: null });
+      });
     });
   }
 
@@ -731,8 +739,14 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         activity.event({ type: 'device', message: `device port ${listening.port} is busy (${error?.code ?? errorText(error)}); trying again` });
       }
     }
-    const lan = wantLan && servers.local ? lanAddress() : null;
-    if (servers.lan && listening.lan !== lan) { servers.lan.close(); servers.lan = null; listening.lan = null; }
+    const lan = wantLan && servers.local ? lanAt() : null;
+    if (servers.lan && listening.lan !== lan) {
+      servers.lan.close();
+      servers.lan.closeAllConnections?.();
+      servers.lan = null;
+      activity.event({ type: 'device', message: `device port closed to the LAN on ${listening.lan}:${listening.port}` });
+      listening.lan = null;
+    }
     if (lan && !servers.lan) {
       const { server, error } = await listenOn(/** @type {number} */ (listening.port), lan);
       if (server) {
@@ -761,6 +775,19 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     wantLan = lan && port > 0;
     await listenAll();
     if (servers.local) await publish().catch((e) => { tailnet.state = `failed: ${errorText(e)}`; });
+    return { ...listening };
+  }
+
+  /**
+   * devices.allowLan changed: opens or closes the LAN listener at once, as v2's
+   * dashboard toggle did; this PC's port and the tailnet are left alone.
+   * @param {boolean} lan
+   */
+  async function setLan(lan) {
+    const want = lan && (listening.port ?? 0) > 0;
+    if (want === wantLan) return { ...listening };
+    wantLan = want;
+    await listenAll();
     return { ...listening };
   }
 
@@ -890,7 +917,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, close, transport, placeHost, call, drop, status, routes, hubUrl,
+    listen, setLan, close, transport, placeHost, call, drop, status, routes, hubUrl,
     /** The device port on the tailnet: {state, host}. */
     get tailnet() { return { ...tailnet }; },
     /** Whether a machine's app is connected now. @param {string} machine */

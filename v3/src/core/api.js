@@ -278,8 +278,11 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const rojoRoute = (fn) => route(async (req, res) => { send(res, await fn(req)); });
     api.get('/rojo/projects', need('any'), route(() => ({ projects: R.list(), summary: R.summary() })));
     /**
-     * full() only when the action reaches another machine: a project hosted
-     * there (Rojo runs on it over its SSH link). On this PC it is not needed.
+     * full() only when the action reaches beyond the gateway's own records:
+     * another machine (a project hosted there, Rojo run over its SSH link), or
+     * a Rojo server (starting one serves files; removing a running one stops
+     * it, an adopted v2 server included). Adding or removing a stopped project
+     * on this PC only edits the list, so it is not gated.
      * @param {string} what @param {(req: import('express').Request) => boolean} reaches
      */
     const fullWhen = (what, reaches) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
@@ -295,7 +298,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     for (const action of /** @type {const} */ (['start', 'stop', 'restart'])) {
       api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), full(`${action} Rojo servers`), rojoRoute((req) => R.act(req.params.id, action)));
     }
-    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), fullWhen('stop Rojo on another machine', (req) => Boolean(R.remoteHost(req.params.id))), rojoRoute((req) => R.remove(req.params.id)));
+    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), fullWhen('remove a running Rojo project or one on another machine', (req) => Boolean(R.remoteHost(req.params.id)) || R.serving(req.params.id)), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
     api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {

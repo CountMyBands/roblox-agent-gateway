@@ -41,7 +41,7 @@ import { studioMcpTransport, errorText } from '../machines/backend.js';
 import { fill } from '../core/text.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
-  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB,
+  DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
 
@@ -184,10 +184,19 @@ export function createDeviceClient({
 
   /** @type {{channel: number, transport: import('@modelcontextprotocol/sdk/client/stdio.js').StdioClientTransport, closing: boolean}|null} */
   let mcp = null;
-  /** @type {Map<string, Buffer[]>} place files arriving in pieces */
+  /** @type {Map<string, {parts: Buffer[], at: number}>} place files arriving in pieces; at = the last piece */
   const uploads = new Map();
-  /** @type {Map<string, Buffer>} captures leaving in pieces */
+  /** @type {Map<string, {bytes: Buffer, at: number}>} captures leaving in pieces; at = the last piece */
   const reads = new Map();
+  /** Drops transfers the hub gave up on (DEVICES_LINK_PIECES_ABANDONED_MS); run as each piece arrives, so no timer. */
+  function dropAbandoned() {
+    const cutoff = now() - DEVICES_LINK_PIECES_ABANDONED_MS;
+    for (const pieces of [uploads, reads]) for (const [id, t] of pieces) if (t.at < cutoff) pieces.delete(id);
+  }
+  /** Opens and closes of this machine's StudioMCP, one at a time, so two opens can't start two processes. */
+  let mcpTurn = Promise.resolve();
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  const inTurn = (fn) => { const run = mcpTurn.then(fn); mcpTurn = run.catch(() => {}); return run; };
   /** @type {((message: *) => void)|null} sends on the current connection */
   let sendNow = null;
   /** Whether the hub's welcome said it takes agent calls. */
@@ -294,24 +303,26 @@ export function createDeviceClient({
   const METHODS = {
     ping: () => ({ pong: true, at: now() }),
     info: () => systemInfo(),
-    'mcp.open': (p) => openMcp(int(p.channel)),
-    'mcp.close': async (p) => { if (mcp && mcp.channel === int(p.channel)) await closeMcp(); return {}; },
+    'mcp.open': (p) => { const channel = int(p.channel); return inTurn(() => openMcp(channel)); },
+    'mcp.close': (p) => { const channel = int(p.channel); return inTurn(async () => { if (mcp && mcp.channel === channel) await closeMcp(); return {}; }); },
     'host.listStudioProcesses': () => host().listStudioProcesses(),
     'host.fileExists': (p) => host().fileExists(String(p.file ?? '')),
     'host.launch': (p) => host().launch(p.spec ?? {}, { background: p.background === true }),
     'host.stopStudio': async (p) => { await host().stopStudio(p.pid, { file: p.file ?? null }); return {}; },
     'host.scanSignIn': () => host().scanSignIn(),
     'host.writePlaceChunk': (p) => {
+      dropAbandoned();
       const id = String(p.upload ?? '');
-      const parts = uploads.get(id) ?? [];
-      if (int(p.index) !== parts.length) throw new Error(`place piece ${p.index} came out of order`);
+      const parts = uploads.get(id)?.parts ?? [];
+      // A piece out of order means the hub's upload went wrong: drop what came, it won't be finished.
+      if (int(p.index) !== parts.length) { uploads.delete(id); throw new Error(`place piece ${p.index} came out of order`); }
       parts.push(Buffer.from(String(p.data ?? ''), 'base64'));
-      uploads.set(id, parts);
+      uploads.set(id, { parts, at: now() });
       return {};
     },
     'host.writePlace': async (p) => {
       const id = String(p.upload ?? '');
-      const parts = uploads.get(id) ?? [];
+      const parts = uploads.get(id)?.parts ?? [];
       uploads.delete(id);
       const bytes = Buffer.concat(parts);
       if (parts.length !== int(p.pieces) || bytes.length !== int(p.size)) throw new Error(`the place arrived with ${bytes.length} bytes in ${parts.length} pieces, not ${p.size} in ${p.pieces}`);
@@ -320,15 +331,21 @@ export function createDeviceClient({
     'host.readCapture': async (p) => {
       const read = host().readCapture;
       if (!read) throw new Error('this place host cannot read capture files');
+      dropAbandoned();
       const bytes = await read(p.relative);
       const id = crypto.randomBytes(ID_BYTES).toString('hex');
-      reads.set(id, bytes);
-      return { id, size: bytes.length, pieces: Math.ceil(bytes.length / DEVICES_LINK_CHUNK_BYTES) };
+      const pieces = Math.ceil(bytes.length / DEVICES_LINK_CHUNK_BYTES);
+      // An empty file has no pieces for the hub to ask for, so nothing to keep.
+      if (pieces > 0) reads.set(id, { bytes, at: now() });
+      return { id, size: bytes.length, pieces };
     },
     'host.readChunk': (p) => {
+      dropAbandoned();
       const id = String(p.id ?? '');
-      const bytes = reads.get(id);
-      if (!bytes) throw new Error('no such capture read');
+      const read = reads.get(id);
+      if (!read) throw new Error('no such capture read');
+      const { bytes } = read;
+      read.at = now();
       const index = int(p.index);
       const piece = bytes.subarray(index * DEVICES_LINK_CHUNK_BYTES, (index + 1) * DEVICES_LINK_CHUNK_BYTES);
       if ((index + 1) * DEVICES_LINK_CHUNK_BYTES >= bytes.length) reads.delete(id);

@@ -93,3 +93,10 @@ test('/api/activity and /api/history mark read-only calls; /api/playtests says w
     await g.close();
   }
 });
+
+test('G18: a playtest machine paired by code is tagged App, as on the Devices map; SSH and this PC as before', () => {
+  assert.equal(A.reachTag({ kind: 'device' }), 'App');
+  assert.equal(A.reachTag({ kind: 'ssh', via: 'lan' }), 'SSH');
+  assert.equal(A.reachTag({ kind: 'thisPC' }), 'This PC');
+  assert.equal(A.reachTag(undefined), 'This PC');
+});

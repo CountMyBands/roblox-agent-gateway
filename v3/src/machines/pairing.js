@@ -142,8 +142,15 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     // The code is used up before anything else can run (DEVICES_PAIR_CODE_SINGLE_USE).
     pending = null;
     const id = registry.freeName(nameFromHost(hostname) || (os === 'mac' ? 'mac' : 'pc'));
-    registry.add({ id, label: hostname, enabled: true, os, transport: { kind: 'device', command: '', args: [], env: {} } }, { how: `by code (${os === 'mac' ? 'Mac' : 'Windows'})` });
-    const token = await auth.issueDeviceToken(id);
+    // The token first, then the machine: a secret store that fails leaves no
+    // machine that can never sign in, and an add that fails takes its token back.
+    const token = await auth.issueDeviceToken(id, { newMachine: true });
+    try {
+      registry.add({ id, label: hostname, enabled: true, os, transport: { kind: 'device', command: '', args: [], env: {} } }, { how: `by code (${os === 'mac' ? 'Mac' : 'Windows'})` });
+    } catch (e) {
+      await auth.revokeDeviceTokens(id).catch(() => {});
+      throw e;
+    }
     const at = new Date(now()).toISOString();
     last = { ...last, state: 'paired', machine: { id, label: hostname, os }, at };
     activity.decide({

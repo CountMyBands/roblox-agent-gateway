@@ -495,6 +495,16 @@ export const DEVICES_HUB_DRIVEN_ONLY_TEXT = 'The hub takes no requests over the 
 export const DEVICES_LINK_CHUNK_BYTES = 4 * 1024 * 1024;
 
 /**
+ * How long (ms) the device's app keeps a place or capture that is part-way across the link with no new piece before dropping it.
+ *
+ * Why: The hub asks for pieces one after another, each within DEVICES_REQUEST_TIMEOUT_MS, so a transfer quiet for two of those has been given up (a piece timed out, the hub moved on). Its pieces would otherwise sit in the app's memory until the link drops; on a long-lived link, several 100 MB places add up. Swept when the next transfer arrives, so no timer runs.
+ * v2: none: new in v3 (v2 wrote places over SSH stdin, with nothing held between calls)
+ * Learned from: review G15 (abandoned chunk buffers were only dropped when the link closed)
+ * Applies to: Devices, open_test_copy, video_capture
+ */
+export const DEVICES_LINK_PIECES_ABANDONED_MS = 60_000;
+
+/**
  * Where the device's app keeps its pairing (hub address, machine name, token) in its secret store.
  *
  * Why: The token signs the device in, so it lives only in the secret store (SECRETS_STORE), never in a plain file as v2's ~/.rag/client.json did.

@@ -76,10 +76,13 @@ export function createAuth({ secrets, adminToken, machines }) {
   /**
    * A new scoped token for a machine's dashboard, shown once. Only its hash
    * is kept; beyond DEVICES_MAX_TOKENS_PER_DEVICE the oldest are dropped.
-   * @param {string} machine @returns {Promise<string>}
+   * newMachine: pairing issues the token just before it adds the machine, so
+   * a secret store that fails leaves no machine behind (callerOf still
+   * accepts the token only once the machine exists).
+   * @param {string} machine @param {{newMachine?: boolean}} [o] @returns {Promise<string>}
    */
-  async function issueDeviceToken(machine) {
-    if (!machines().includes(machine)) throw new Error(`No machine is named '${machine}'.`);
+  async function issueDeviceToken(machine, { newMachine = false } = {}) {
+    if (!newMachine && !machines().includes(machine)) throw new Error(`No machine is named '${machine}'.`);
     const token = crypto.randomBytes(DEVICES_TOKEN_BYTES).toString('hex');
     const prefix = `${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`;
     await secrets.set(`${prefix}${sha256(token)}`, machine);

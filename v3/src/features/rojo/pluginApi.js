@@ -75,8 +75,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     };
     const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
     if (stamped && listed(stamped) && (!machine || machineOf(stamped) === machine)) return found(stamped);
+    // A session matched before counts only on the same machine: a known session id can't name another machine's window.
     const before = session ? sessions.get(session) : undefined;
-    if (before && listed(before)) return found(before);
+    if (before && listed(before) && (!machine || machineOf(before) === machine)) return found(before);
     if (!machine) return { why: 'the plugin did not say which machine it is on' };
     const mine = rows.filter((r) => r.machine === machine);
     if (!mine.length) return { why: 'no Studio window is listed there' };

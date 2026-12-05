@@ -318,7 +318,7 @@ export const ROJO_LINKS_FORWARD_MANAGER_PORT = true;
 /**
  * Which allowed link a cross-machine sync uses, best first.
  *
- * Why: The SSH tunnel keeps the project's server on loopback and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale exposes the source tree to the tailnet, and LAN to everyone on the network, so they come after.
+ * Why: The SSH tunnel keeps everything on loopback, encrypted, and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale and LAN reach Rojo through the gateway's relay on that network's address (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY), and LAN traffic is not encrypted, so they come after.
  * v2: new in v3
  * Applies to: rojo_connect, Map
  * Agents are told: ROJO_LINKS_PREFERENCE_TEXT.
@@ -329,6 +329,17 @@ export const ROJO_LINKS_PREFERENCE = Object.freeze(['sshTunnel', 'tailscale', 'l
  * What agents are told when no allowed link can reach the machine; {placeholders} are filled in at runtime.
  */
 export const ROJO_LINKS_PREFERENCE_TEXT = "Rojo project '{project}' is hosted on '{host}', and none of the links allowed for it can reach '{machine}' now ({why}). Use a Studio on '{host}', or ask the user to allow another link (Settings, Rojo).";
+
+/**
+ * Tailscale and LAN syncs go through a relay that lets in only the machine holding the sync.
+ *
+ * Why: the user: a LAN sync "should only allow devices added to the rag network", the data still going straight over the LAN. Rojo itself stays on loopback (ROJO_SERVE_ADDRESS); for a Tailscale or LAN lease the gateway runs a small relay (features/rojo/relay.js) on this PC's tailnet or LAN address, on the project's port, that passes HTTP and WebSocket traffic to it. Only a request carrying a plugin secret (ROJO_PLUGIN_SECRET_HEADER) of a machine in the gateway gets in (else 401), and only that of the machine whose window holds the project's lease (else 403); Rojo never sees the rest. One Decision per project and kind of refusal. One relay per project while such a lease holds it; nothing polls.
+ * v2: none (v2 synced only on the hub)
+ * Learned from: 2026-12-04 the user: LAN sync open only to machines added to RAG, over the LAN
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects, Map
+ */
+export const ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY = true;
 
 /**
  * The SSH tunnel's ssh arguments, before the machine's own.
@@ -421,8 +432,8 @@ export const ROJO_PORTS_FIRST = 34900;
 /**
  * Rojo servers listen on.
  *
- * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project. The one exception: while a project syncs to another machine over a Tailscale or LAN link (rojo.links.allowed, both off by default), its server listens on that network's address instead, and goes back to loopback when that sync ends.
- * Same for everyone: a Rojo server hands out your source tree, so it listens on loopback unless the user turned on a Tailscale or LAN link.
+ * Why: A Rojo server hands out your source tree; loopback keeps it on the machine that hosts the project, always. A sync to another machine over a Tailscale or LAN link (rojo.links.allowed, both off by default) reaches it through the gateway's relay on that network's address, which lets in only the machine holding the sync (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY); an SSH tunnel reaches it on loopback at the other end.
+ * Same for everyone: a Rojo server hands out your source tree, so it listens on loopback only.
  * v2: lib/rojo-projects.js:270
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_projects, rojo_project, rojo_connect
@@ -733,7 +744,7 @@ export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 3;
 /**
  * The header every request from the gateway's plugin carries its machine secret in.
  *
- * Why: Each machine's plugin copy holds a random secret of its own (written at install, kept by the gateway only as a hash, ROJO_PLUGIN_SECRET_PREFIX). It goes on every request: to the plugin API, and to the Rojo server address the gateway hands out, so a relay in front of `rojo serve` can let in only known machines. The plugin's one place for it is plugin/src/GatewayAuth.lua.
+ * Why: Each machine's plugin copy holds a random secret of its own (written at install, kept by the gateway only as a hash, ROJO_PLUGIN_SECRET_PREFIX). It goes on every request: to the plugin API, and to the Rojo server address the gateway hands out, so the Tailscale/LAN relay in front of `rojo serve` lets in only the machine holding the sync (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY). The plugin's one place for it is plugin/src/GatewayAuth.lua.
  * v2: none (v2's plugin port had no token)
  * Learned from: 2026-12-04 the user: LAN sync open only to machines added to RAG
  * Platform fact (Studio, Roblox or the OS).
@@ -778,6 +789,17 @@ export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
  * Applies to: rojo_connect, Projects
  */
 export const ROJO_PLUGIN_API_REQUIRES_SECRET = true;
+
+/**
+ * Another machine's plugin gets only the panel's routes on the plugin API.
+ *
+ * Why: The plugin API's port is forwarded over SSH to every machine whose Studios may sync, so anything on that machine with its plugin's secret reaches it (review finding G2). It gets what the panel needs: the project list, report, Sync, Disconnect, and starting a project its own window holds (rojo_connect's start). Adding, stopping and removing projects and installing plugins stay with the hub (its own plugin, or the dashboard behind the admin token); anything else is refused (403, one Decision per machine and kind of request).
+ * v2: none (v2 forwarded no plugin port)
+ * Learned from: 2026-12-04 review G2: the tunnel exposed the whole plugin API
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects
+ */
+export const ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY = true;
 
 /**
  * How often the gateway's plugin reports to the gateway (s).

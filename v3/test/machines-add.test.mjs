@@ -445,3 +445,29 @@ test('the window\'s helpers: minutes left and the SSH check marks', async () => 
   assert.equal(A.shortKey(FINGERPRINT), 'SHA256:Zx3f9Qm2…');
   assert.equal(A.shortKey(null), '');
 });
+
+test('G15: a secret store that fails while pairing leaves no machine behind that could never sign in', async () => {
+  const { MemorySecretStore } = await import('../src/secrets/index.js');
+  const { DEVICES_TOKEN_SECRET_PREFIX } = await import('../src/constants/devices.js');
+  class LockedKeychain extends MemorySecretStore {
+    /** @param {string} name @param {string} value */
+    async set(name, value) {
+      if (name.startsWith(DEVICES_TOKEN_SECRET_PREFIX)) throw new Error('the keychain is locked');
+      return super.set(name, value);
+    }
+  }
+  const dir = tmpDir();
+  const file = path.join(dir, 'machines.json');
+  fs.writeFileSync(file, JSON.stringify({ machines: [mockMachine('win')] }, null, 2));
+  const g = await startGateway([mockMachine('win')], { machinesFile: file, deps: { secrets: new LockedKeychain(), addMachines: { start: () => {}, randomCode: () => CODE } } });
+  try {
+    assert.equal((await g.api('POST', '/devices/pairing')).status, 201);
+    const r = await g.api('POST', '/pair', { code: CODE, hostname: 'Studio-Mac', os: 'mac' }, { as: null });
+    assert.ok(r.status >= 400, r.text);
+    assert.equal(g.gw.backends.get('studio-mac'), undefined, 'no machine was added');
+    assert.ok(!(await g.api('GET', '/settings')).body.machines.includes('studio-mac'));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).machines.map((m) => m.id), ['win'], 'nor saved');
+  } finally {
+    await g.close();
+  }
+});

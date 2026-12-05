@@ -38,6 +38,7 @@ import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
 import { createAgentEndpoint } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
+import { createRulesApplier } from './rulesApplied.js';
 import { DEVICES_V3_DEV_PORT } from '../constants/devices.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
@@ -362,11 +363,14 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   pairingRef = adding.pairing;
   /** @type {number|null} */
   let listening = null;
+  const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted },
     info: () => ({ version: VERSION, port: listening }),
-    onRulesChanged: () => playtests.playtests.rulesChanged(),
+    // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
+    // machines turned on or off, and Rojo leases the rules now refuse.
+    onRulesChanged: () => { void applyRules(); },
   });
   apiRef = api;
   endpointRef = createAgentEndpoint({ rules, router, version: VERSION });

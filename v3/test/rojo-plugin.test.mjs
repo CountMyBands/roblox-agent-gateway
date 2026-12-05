@@ -320,6 +320,88 @@ test('every plugin request needs a machine secret and is pinned to that machine'
   assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel');
 });
 
+/** Any plugin API request with a machine's secret (or none). @param {number} port @param {string} method @param {string} route @param {object|undefined} body @param {string|null} secret */
+function send(port, method, route, body, secret) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body);
+    const headers = { ...(data ? { 'content-type': 'application/json' } : {}), ...(secret ? { [ROJO_PLUGIN_SECRET_HEADER]: secret } : {}) };
+    const req = http.request({ host: '127.0.0.1', port, method, path: `/api${route}`, headers }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ } resolve({ status: res.statusCode, body: json }); });
+    });
+    req.on('error', reject);
+    req.end(data ?? undefined);
+  });
+}
+
+test('G2: another machine\'s plugin (through its tunnel) gets only the panel\'s routes; it starts only a project its own window holds', async (t) => {
+  const w = await world(t);
+  const mac = (method, route, body) => send(w.port, method, route, body, w.secrets.agent);
+  const id = encodeURIComponent(w.harbor.id);
+  // The panel's routes answer.
+  assert.equal((await mac('GET', '/projects')).status, 200);
+  assert.equal((await mac('GET', '/status')).status, 200);
+  assert.equal((await mac('POST', '/plugin/projects', w.plugin('s-mac', { machine: 'agent', placeId: 999 }))).status, 200);
+  // Nothing that adds, stops, removes, reads logs or installs.
+  const before = w.feature.api.list().length;
+  for (const [method, route, body] of [
+    ['POST', '/projects', { projectPath: w.project('evil', { name: 'Evil' }), start: true }],
+    ['POST', `/projects/${id}/stop`, {}], ['POST', `/projects/${id}/restart`, {}], ['DELETE', `/projects/${id}`, undefined],
+    ['GET', `/projects/${id}/logs`, undefined], ['DELETE', `/projects/${id}/logs`, undefined], ['POST', '/plugin/install', {}],
+    ['POST', `/projects/${id}/start`, {}],
+  ]) {
+    const r = await mac(method, route, body);
+    assert.equal(r.status, 403, `${method} ${route}`);
+    assert.match(r.body.error, /Only the hub manages Rojo projects/);
+  }
+  assert.equal(w.feature.api.list().length, before, 'no project added');
+  assert.equal(w.procs.spawned.length, 0, 'no server started');
+  const refused = w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY');
+  assert.ok(refused.length >= 1 && refused.every((d) => d.machine === 'agent' && d.action === 'refuse'));
+  await mac('POST', `/projects/${id}/stop`, {});
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY').length, refused.length, 'one Decision per kind, not per request');
+  // Once its own window holds Hollow Game (rojo_connect's start = true), it may start it.
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' })).isError, false);
+  const started = await mac('POST', `/projects/${id}/start`, {});
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  // The hub's own plugin keeps every route (v2's manager port).
+  assert.equal((await send(w.port, 'POST', `/projects/${id}/stop`, {}, w.secrets.win)).status, 200);
+});
+
+test('N1: a session id the hub\'s window used can\'t name it from another machine\'s plugin', async (t) => {
+  const w = await world(t);
+  const synced = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id }));
+  assert.equal(synced.body.ok, true, JSON.stringify(synced.body));
+  // The Mac's secret with the hub window's session (and no stamp): it is the Mac's own window, and the hub's lease stays.
+  const off = await w.post('disconnect', { session: 's-harbor', placeId: 555, pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION }, 'agent');
+  assert.deepEqual(off.body, { ok: true, released: [] });
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
+  const report = await w.post('report', { session: 's-harbor', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION }, 'agent');
+  assert.equal(report.body.studioId, 'agent:mac');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor', 'a "not connected" report from the Mac frees nothing on the hub');
+});
+
+test('G2: watching only (observe mode), the plugin port starts, stops and removes no server and installs nothing (409)', async (t) => {
+  const w = await world(t, { mode: 'observe' });
+  const hub = (method, route, body) => send(w.port, method, route, body, w.secrets.win);
+  const id = encodeURIComponent(w.harbor.id);
+  for (const [method, route, body] of [
+    ['POST', `/projects/${id}/start`, {}], ['POST', `/projects/${id}/restart`, {}], ['POST', `/projects/${id}/stop`, {}],
+    ['POST', '/projects', { projectPath: w.project('sim', { name: 'Sim' }), start: true }], ['POST', '/plugin/install', {}],
+  ]) {
+    const r = await hub(method, route, body);
+    assert.equal(r.status, 409, `${method} ${route}: ${JSON.stringify(r.body)}`);
+    assert.match(r.body.error, /GATEWAY_MODE/);
+  }
+  assert.equal(w.procs.spawned.length, 0);
+  assert.equal(w.feature.api.list().some((p) => p.name === 'Sim'), false);
+  // Reading, and adding or removing a stopped project (only the list), still work.
+  assert.equal((await hub('GET', '/projects')).status, 200);
+  assert.equal((await hub('POST', '/projects', { projectPath: w.project('sim', { name: 'Sim' }) })).status, 201);
+  assert.equal((await hub('DELETE', `/projects/${id}`)).status, 200);
+});
+
 test('Sync from the panel takes the lease and answers the address; a second window is refused; Move here only when allowed', async (t) => {
   const w = await world(t);
   const ok = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', project: w.harbor.id }));

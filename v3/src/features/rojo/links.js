@@ -9,9 +9,13 @@
 //              on loopback. For a project hosted on another machine the
 //              forward runs the other way (`ssh -N -L` over the host's link),
 //              to a Studio on the hub only (ROJO_REMOTE_HOST_LINKS).
-//   tailscale  the server listens on this PC's tailnet address and the
-//   lan        plugin is pointed at it (the project list's `host`); LAN
-//              exposes the source tree to the whole network.
+//   tailscale  Rojo stays on loopback; the gateway's relay (relay.js) listens
+//   lan        on this PC's tailnet or LAN address, on the project's port, and
+//              the plugin is pointed at it (the project list's `host`). The
+//              relay lets in only the plugin secret of the machine whose
+//              window holds the lease (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY),
+//              so nobody else on the network can read the source tree. The
+//              data goes straight over that network to this PC.
 //
 // Which link is used: core/rojoAccess.js chooseLink (rojo.links.allowed, in
 // ROJO_LINKS_PREFERENCE order). The gateway's plugin reads its project list
@@ -21,14 +25,18 @@
 // there needs it), so the plugin can always ask.
 //
 // The leases (core/rojoLease.js) say what is needed: reconcile() starts the
-// tunnels and sets the serve addresses the current leases need, and stops
-// the rest, so a tunnel goes when no lease on its machine needs it.
+// tunnels and relays and sets the addresses the current leases need, and
+// stops the rest, so a tunnel or relay goes when no lease needs it.
 import { chooseLink, maySync } from '../../core/rojoAccess.js';
 import { createTunnel } from './tunnel.js';
+import { createRelay } from './relay.js';
 import {
-  ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_PREFERENCE, ROJO_MANAGER_PORT, ROJO_PLUGIN_MANAGED, ROJO_REMOTE_HOST_LINKS, ROJO_TUNNEL_UP_WAIT_MS,
-  ROJO_WAIT_RUNNING_POLL_MS,
+  ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT, ROJO_PLUGIN_MANAGED,
+  ROJO_REMOTE_HOST_LINKS, ROJO_TUNNEL_UP_WAIT_MS, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
+
+const UNAUTHORIZED = 401; // not-a-rule: HTTP status
+const FORBIDDEN = 403; // not-a-rule: HTTP status
 
 const SSH = /(^|[\\/])ssh(\.exe)?$/i;
 const MIN_SSH_ARGS = 2; // not-a-rule: a destination plus the remote command
@@ -57,12 +65,57 @@ const SECOND = 1000;
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity,
  *   router: {backends: Map<string, *>, hub?: () => string|null, enabled?: () => {id: string}[]}, projects: Projects, now: () => number, sleep: (ms: number) => Promise<void>,
  *   managerPort: number|null, spawn?: import('./tunnel.js').Spawn, addresses: () => HubAddresses,
- * }} o  managerPort: this PC's plugin API port (null: none, so no manager tunnel)
+ *   machineOf?: (secret: unknown) => Promise<string|null>, holderOf?: (project: string) => string|null,
+ *   relay?: (o: import('./relay.js').RelayOptions) => import('./relay.js').Relay,
+ * }} o  managerPort: this PC's plugin API port (null: none, so no manager tunnel); machineOf: the machine a plugin
+ *   secret names (pluginSecrets.js); holderOf: the machine whose window holds a project's lease now; relay: makes the
+ *   Tailscale/LAN relays (default relay.js; tests pass fakes or a loopback one)
  */
-export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses }) {
+export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, relay = createRelay }) {
   /** @type {Map<string, {key: string, tunnel: Tunnel, spec: TunnelSpec}>} machine|remotePort → the tunnel */
   const tunnels = new Map();
+  /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → its relay */
+  const relays = new Map();
   let stopped = false;
+
+  /**
+   * Who a project's relay lets through: a plugin secret naming a machine in
+   * the gateway (else unauthorized), and that machine's window must hold the lease (else forbidden).
+   * @param {string} project @returns {import('./relay.js').Check}
+   */
+  const relayCheck = (project) => async (secret) => {
+    if (!ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY) return { ok: true };
+    const machine = machineOf ? await machineOf(secret) : null;
+    if (!machine) return { ok: false, status: UNAUTHORIZED, why: secret ? 'Unknown plugin secret: install the gateway\'s plugin on this machine again.' : 'No plugin secret: only the gateway\'s plugin on a machine in the gateway may sync.' };
+    const holder = holderOf?.(project) ?? null;
+    if (holder !== machine) return { ok: false, status: FORBIDDEN, why: `'${machine}' does not hold this project's sync${holder ? ` ('${holder}' does)` : ''}.` };
+    return { ok: true };
+  };
+
+  /** The relay for a project's Tailscale or LAN lease. @param {Project} p @param {string} address @param {string} link */
+  function startRelay(p, address, link) {
+    /** @type {Set<string>} */
+    const refused = new Set();
+    const r = relay({
+      address, port: p.port, targetPort: p.port, check: relayCheck(p.id),
+      log: (message) => activity.event({ type: 'rojo', message: `${p.name}: ${message}` }),
+      onRefuse: ({ status, why, method, path, websocket }) => {
+        const kind = `${status}|${websocket}`;
+        if (refused.has(kind)) return;
+        refused.add(kind);
+        activity.decide({
+          constant: 'rojo.ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY', action: 'refuse',
+          summary: `Refused a ${websocket ? 'WebSocket' : 'request'} to ${p.name} on ${address}:${p.port} (${link}): ${why}`,
+          detail: { project: p.id, link, status, request: `${method} ${path}` },
+        });
+      },
+    });
+    const ready = r.start();
+    void ready.then((out) => {
+      activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s ${link} relay: ${out.error}` : `${p.name} offered on ${address}:${p.port} (${link}) through the gateway's relay, to the machine syncing it only` });
+    });
+    return { relay: r, ready, refused };
+  }
 
   /** The machine's ssh transport, when it is reached over SSH. @param {string} machine */
   function sshOf(machine) {
@@ -184,18 +237,41 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       tunnels.delete(key);
       activity.event({ type: 'rojo', machine: spec.machine, message: `Rojo tunnel for ${spec.what} to '${spec.machine}' stopped: no sync there needs it` });
     }
-    // Serve addresses: a Tailscale or LAN holder's address, else loopback.
+    // Offered addresses: a Tailscale or LAN holder's address, through a relay to the loopback Rojo; else localhost.
     const a = hub();
+    const hubId = router.hub?.() ?? null;
     const holders = new Map(entries.map((e) => [e.project, e.holder]));
-    return Promise.all(projects.ids().map(async (id) => {
+    /** @type {Set<string>} */
+    const relayed = new Set();
+    const done = Promise.all(projects.ids().map(async (id) => {
       const found = projects.find(id);
       if (!found.project) return;
       const link = holders.get(id)?.link;
       const address = link === 'tailscale' || link === 'lan' ? a[link] : null;
       // A Tailscale or LAN holder whose address is gone keeps the last one; the sync fails visibly instead.
-      if ((link === 'tailscale' || link === 'lan') && !address) return;
+      if ((link === 'tailscale' || link === 'lan') && !address) { if (relays.has(id)) relayed.add(id); return; }
+      const hosted = projects.hostOf(found.project);
+      if (address && link && (!hosted || hosted === hubId)) {
+        relayed.add(id);
+        const key = `${address}|${found.project.port}`;
+        const current = relays.get(id);
+        // A relay that could not listen (the port taken on that address) is tried again on the next pass or connect.
+        if (current?.key !== key || current.relay.state() === 'failed') {
+          if (current) void current.relay.close();
+          relays.set(id, { key, ...startRelay(found.project, address, link) });
+        }
+        await relays.get(id)?.ready;
+      }
       await projects.serveAt(found.project, address);
-    })).then(() => {}, (e) => { activity.event({ type: 'rojo', message: `could not set a Rojo serve address: ${e instanceof Error ? e.message : e}` }); });
+    })).then(() => {}, (e) => { activity.event({ type: 'rojo', message: `could not set a Rojo address: ${e instanceof Error ? e.message : e}` }); });
+    // Relays no Tailscale or LAN lease needs any more go.
+    for (const [id, { relay: r }] of relays) {
+      if (relayed.has(id)) continue;
+      relays.delete(id);
+      void r.close();
+      activity.event({ type: 'rojo', message: `Rojo relay for ${projects.find(id).project?.name ?? id} closed: no sync over Tailscale or LAN needs it` });
+    }
+    return done;
   }
 
   /**
@@ -208,6 +284,11 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
   async function prepare({ project, machine, choice, entries }) {
     await reconcile(entries);
     if (choice.link === 'thisPC') return {};
+    if (choice.link === 'tailscale' || choice.link === 'lan') {
+      const r = relays.get(project.id);
+      const out = r ? await r.ready : { error: `this PC has no ${choice.link === 'lan' ? 'LAN' : 'tailnet'} address now` };
+      return out.error ? { error: `The gateway could not offer ${project.name} over ${choice.link === 'lan' ? 'the LAN' : 'Tailscale'}: ${out.error}.` } : {};
+    }
     const need = [...wanted(entries).entries()].filter(([, s]) => s.holder === machine && (s.projectPort === project.port || s.projectPort === null));
     const deadline = now() + ROJO_TUNNEL_UP_WAIT_MS;
     for (;;) {
@@ -235,11 +316,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     choose, reconcile, prepare, tunnelState,
     /** Every tunnel, for diagnostics and tests. */
     list: () => [...tunnels.values()].map(({ tunnel, spec }) => ({ machine: spec.machine, what: spec.what, ...tunnel.summary() })),
-    /** The gateway is stopping: every tunnel goes (the next gateway starts what its leases need). */
+    /** Every Tailscale/LAN relay: project, where it listens, its state. */
+    relays: () => [...relays].map(([project, { key, relay: r }]) => ({ project, at: key.replace('|', ':'), state: r.state() })),
+    /** The gateway is stopping: every tunnel and relay goes (the next gateway starts what its leases need). */
     stop() {
       stopped = true;
       for (const { tunnel } of tunnels.values()) tunnel.stop();
       tunnels.clear();
+      for (const { relay: r } of relays.values()) void r.close();
+      relays.clear();
     },
     start() { stopped = false; },
   };

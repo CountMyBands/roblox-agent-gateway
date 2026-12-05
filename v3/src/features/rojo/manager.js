@@ -8,7 +8,13 @@
 // Every request must carry a machine's plugin secret in
 // ROJO_PLUGIN_SECRET_HEADER (ROJO_PLUGIN_API_REQUIRES_SECRET, while
 // ROJO_PLUGIN_MANAGED): the secret names the machine, and the plugin's
-// requests are pinned to it, whatever machine or window they name.
+// requests are pinned to it, whatever machine or window they name. Another
+// machine (its plugin reaches this port through its SSH tunnel) gets only the
+// panel's routes: the list, report, Sync, Disconnect, and starting a project
+// its own window holds (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY); adding,
+// stopping and removing projects and installing plugins stay with the hub.
+// Starting, stopping or removing a server and the install are refused while
+// the gateway only watches (GATEWAY_MODE, 409), as on the dashboard.
 //
 // It answers only to a loopback Host (NETWORK_GUARD_LOOPBACK_HOST) and takes
 // changes only without an Origin or from a loopback one
@@ -20,7 +26,8 @@
 import http from 'node:http';
 import express from 'express';
 import {
-  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_SECRET_HEADER,
+  ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS, ROJO_PLUGIN_MANAGED,
+  ROJO_PLUGIN_SECRET_HEADER,
 } from '../../constants/rojo.js';
 
 // HTTP status codes (protocol, not policy).
@@ -31,6 +38,7 @@ const BAD = 400; // not-a-rule: HTTP status
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
+const CONFLICT = 409; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -53,6 +61,25 @@ export function statusOf(body, ok = OK) {
   return body.status ?? (body.notFound ? NOT_FOUND : body.refused ? FORBIDDEN : BAD);
 }
 
+const PANEL_ROUTES = new Set(['GET /projects', 'HEAD /projects', 'GET /status', 'HEAD /status', 'POST /plugin/projects', 'POST /plugin/report', 'POST /plugin/connect', 'POST /plugin/disconnect']);
+const START_ROUTE = /^\/projects\/([^/]+)\/start$/;
+
+/**
+ * A route another machine's plugin may use: the panel's list, report, Sync
+ * and Disconnect, and starting a project its own window holds the lease on
+ * (rojo_connect's start = true).
+ * @param {import('express').Request} req @param {string} machine
+ * @param {{holderMachine?: (id: string) => string|null}} api
+ */
+function panelRoute(req, machine, api) {
+  if (PANEL_ROUTES.has(`${req.method} ${req.path}`)) return true;
+  const start = req.method === 'POST' ? START_ROUTE.exec(req.path) : null;
+  if (!start) return false;
+  let id = start[1];
+  try { id = decodeURIComponent(id); } catch { return false; }
+  return api.holderMachine?.(id) === machine;
+}
+
 /** @param {*} body */
 const clean = (body) => {
   if (!body || typeof body !== 'object') return body;
@@ -71,6 +98,11 @@ const clean = (body) => {
  * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
  * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *, projects: (body: *) => *}} [plugin]  the gateway's own plugin (pluginApi.js)
  * @property {{machineOf: (secret: unknown) => Promise<string|null>}} [pluginSecrets]  the machines' plugin secrets (pluginSecrets.js)
+ * @property {() => string|null} [hub]                 the hub's machine id: other machines' plugins get the panel's routes only
+ * @property {(id: string) => string|null} [holderMachine]  the machine whose window holds a project's lease
+ * @property {() => string} [mode]                     GATEWAY_MODE: 'observe' refuses starting, stopping and removing servers (conflict)
+ * @property {(id: string) => boolean} [serving]       a project's server runs or is wanted
+ * @property {(id: string) => string|null} [remoteHost] the machine a project's server runs on when not this PC
  */
 
 /**
@@ -118,10 +150,39 @@ export function pluginRouter({ api, activity }) {
     }
     res.status(UNAUTHORIZED).json({ error: "This plugin is not one the gateway installed on this machine. Install the gateway's plugin from its Projects page, then restart Studio." });
   });
+  // Another machine's plugin reaches this port only through its SSH tunnel: it gets the panel's routes, nothing that
+  // adds, stops or removes projects or installs plugins (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY).
+  router.use((req, res, next) => {
+    const machine = /** @type {*} */ (req).pluginMachine;
+    const hub = api.hub?.() ?? null;
+    if (!machine || !hub || machine === hub || !ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY || panelRoute(req, machine, api)) return next();
+    const kind = `${machine} ${req.method} ${req.path.split('/').slice(0, 2).join('/')}`;
+    if (!refusedKinds.has(kind)) {
+      refusedKinds.add(kind);
+      activity.decide({
+        constant: 'rojo.ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY', action: 'refuse', machine,
+        summary: `Refused ${req.method} ${req.path} on the Rojo plugin port from '${machine}': another machine's plugin may only list, sync and report`,
+        detail: { machine, request: `${req.method} ${req.path}` },
+      });
+    }
+    res.status(FORBIDDEN).json({ error: "Only the hub manages Rojo projects. Use the gateway's dashboard on the hub." });
+  });
+  /**
+   * Starting, stopping or removing a server, or installing the plugin, while
+   * the gateway only watches (GATEWAY_MODE): refused with CONFLICT, as on the dashboard.
+   * @param {import('express').Request} req @param {import('express').Response} res @param {string} what @returns {boolean} refused
+   */
+  const watching = (req, res, what) => {
+    if ((api.mode?.() ?? 'full') === 'full') return false;
+    const d = activity.decide({ constant: 'tools.GATEWAY_MODE', action: 'refuse', summary: `Refused ${req.method} ${req.path} on the Rojo plugin port: watching only, so it may not ${what}`, detail: { path: req.path } });
+    res.status(CONFLICT).json({ error: d.forAgent() });
+    return true;
+  };
   router.options(/.*/, (_req, res) => { res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS').set('Access-Control-Allow-Headers', 'content-type').sendStatus(NO_CONTENT); });
   router.get('/projects', (_req, res) => { res.json({ version: 1, projects: api.list() }); });
   router.get('/status', (_req, res) => { res.json({ ok: true, projects: api.list() }); });
   router.post('/projects', express.json(), async (req, res) => {
+    if (req.body?.start === true && watching(req, res, 'start a Rojo server')) return;
     try {
       // The plugin adds projects on this PC only: a project on another machine is added from the dashboard.
       const out = await api.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
@@ -144,7 +205,8 @@ export function pluginRouter({ api, activity }) {
       }
     });
   }
-  router.post('/plugin/install', async (_req, res) => {
+  router.post('/plugin/install', async (req, res) => {
+    if (watching(req, res, 'install the Rojo plugin')) return;
     try {
       const out = await api.installPlugin();
       res.status(out.error ? FAILED : OK).json(clean(out));
@@ -154,6 +216,9 @@ export function pluginRouter({ api, activity }) {
   });
   router.all('/projects/:id/:action?', async (req, res) => {
     const { id, action } = /** @type {{id: string, action?: string}} */ (req.params);
+    const serverAction = req.method === 'POST' && (action === 'start' || action === 'stop' || action === 'restart');
+    const removing = req.method === 'DELETE' && !action && (api.serving?.(id) || Boolean(api.remoteHost?.(id)));
+    if ((serverAction || removing) && watching(req, res, serverAction ? `${action} a Rojo server` : 'remove a running Rojo project')) return;
     try {
       /** @type {*} */
       let out = null;

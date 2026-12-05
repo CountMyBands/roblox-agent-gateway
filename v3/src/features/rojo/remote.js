@@ -13,7 +13,7 @@
 //   start  cd to the project's folder, start `rojo serve` detached with its
 //          output in ROJO_REMOTE_LOGS_FOLDER, answer its pid
 //   check  one trip per polling pass: is the pid alive and Rojo, does the port
-//          answer /api/rojo (its body, base64), the log's last line
+//          answer /api/rojo (its body, base64), the log's last line (base64)
 //   isrojo / kill  as on this PC (ROJO_KILL_ONLY_REAL_ROJO is checked by projects.js)
 import path from 'node:path';
 import { MARK, extractResult, shQuote, sshVia } from '../../machines/hosts/common.js';
@@ -76,7 +76,8 @@ export const scripts = {
     `d=${LOGS_SH}`,
     pid ? `c=$(ps -p ${int(pid)} -o comm= 2>/dev/null | tr -d '\\n"\\\\')` : 'c=',
     `b=$(curl -s -f -m 2 http://127.0.0.1:${int(port)}/api/rojo 2>/dev/null | base64 | tr -d '\\n')`, // not-a-rule: curl's own seconds for one loopback answer
-    `l=$(tail -n 1 "$d"/${shQuote(log)} 2>/dev/null | tr -d '"\\\\' | cut -c1-300)`, // not-a-rule: a log line's width
+    // The log's last line as base64, like the body: an ANSI colour code or other control character can't break the JSON answer.
+    `l=$(tail -n 1 "$d"/${shQuote(log)} 2>/dev/null | cut -c1-300 | base64 | tr -d '\\n')`, // not-a-rule: a log line's width
     answer({ comm: '\\"$c\\"', body: '\\"$b\\"', last: '\\"$l\\"' }),
   ].join('; '),
   /** @param {number} pid */
@@ -124,7 +125,8 @@ export function createRemoteProcesses({ machine, run }) {
     const out = await call(scripts.check({ pid, port, log }));
     const alive = Boolean(pid) && Boolean(out.comm);
     if (pid) known.set(pid, alive);
-    return { alive, server: serverInfo(String(out.body ?? '')), last: out.last ? String(out.last) : null };
+    const last = Buffer.from(String(out.last ?? ''), 'base64').toString('utf8').replace(/\s+$/, '');
+    return { alive, server: serverInfo(String(out.body ?? '')), last: last || null };
   }
 
   return {

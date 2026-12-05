@@ -3,8 +3,9 @@
 // and get killed on command (no process is ever started, no port opened), and
 // Studio machines whose Rojo Multiplex plugin answers rojo_connect's script
 // (no Studio is ever touched), ssh for the SSH tunnels (FakeSsh: no ssh is
-// ever run), and a Mac that hosts Rojo projects over SSH (FakeRemoteHost: its
-// files and processes are in memory). Used by test/rojo-*.test.mjs.
+// ever run), the Tailscale/LAN relays (FakeRelays: no socket opened), and a
+// Mac that hosts Rojo projects over SSH (FakeRemoteHost: its files and
+// processes are in memory). Used by test/rojo-*.test.mjs.
 import { EventEmitter } from 'node:events';
 import { STUDIO_HOST_RESULT_MARK } from '../../constants/launches.js';
 
@@ -133,6 +134,38 @@ export class FakeSsh {
 }
 
 /**
+ * The Tailscale/LAN relays (relay.js) without a socket: each records where it
+ * would listen and what it checks (o.check), and says it listens (or fails,
+ * while fail is set). live() lists the open ones.
+ */
+export class FakeRelays {
+  constructor() {
+    /** @type {{o: import('./relay.js').RelayOptions, state: 'starting'|'listening'|'failed'|'closed'}[]} */
+    this.made = [];
+    /** @type {string|null} while set, every start fails with this (the port taken on that address, say) */
+    this.fail = null;
+    /** @param {import('./relay.js').RelayOptions} o @returns {import('./relay.js').Relay} */
+    this.relay = (o) => {
+      /** @type {{o: import('./relay.js').RelayOptions, state: 'starting'|'listening'|'failed'|'closed'}} */
+      const entry = { o, state: 'starting' };
+      this.made.push(entry);
+      /** @type {string|null} */
+      let error = null;
+      return {
+        start: async () => { error = this.fail; entry.state = error ? 'failed' : 'listening'; return error ? { error } : {}; },
+        close: async () => { entry.state = 'closed'; },
+        state: () => entry.state,
+        error: () => error,
+        address: () => ({ address: o.address, port: o.port }),
+      };
+    };
+  }
+
+  /** The open relays, as 'address:port'. */
+  live() { return this.made.filter((r) => r.state === 'listening').map((r) => `${r.o.address}:${r.o.port}`); }
+}
+
+/**
  * A Mac reached over SSH that hosts Rojo projects: a process runner (the
  * `run` place hosts and the Rojo feature get) that answers remote.js's sh
  * commands from memory. Its project files are `files`; its Rojo servers are a
@@ -144,6 +177,8 @@ export class FakeRemoteHost {
   constructor({ machine = 'agent' } = {}) {
     this.machine = machine;
     this.reachable = true;
+    /** @type {string|null} the servers' log's last line (default: Rojo's "listening" line) */
+    this.lastLine = null;
     /** @type {Map<string, string>} path → text */
     this.files = new Map();
     this.procs = new FakeRojoProcesses({ firstPid: 7000 }); // not-a-rule: fake pids
@@ -175,7 +210,12 @@ export class FakeRemoteHost {
         const pid = num('pid');
         const proc = pid ? this.procs.procs.get(pid) : null;
         const info = await this.procs.probe(num('port'));
-        return mark({ comm: proc?.alive ? (proc.rojo ? '/Users/tester/.rokit/bin/rojo' : 'node') : '', body: info ? Buffer.from(JSON.stringify(info)).toString('base64') : '', last: proc?.alive ? `Rojo server listening on port ${num('port')}` : '' });
+        const comm = proc?.alive ? (proc.rojo ? '/Users/tester/.rokit/bin/rojo' : 'node') : '';
+        const body = info ? Buffer.from(JSON.stringify(info)).toString('base64') : '';
+        const line = proc?.alive ? (this.lastLine ?? `Rojo server listening on port ${num('port')}`).slice(0, 300) : ''; // not-a-rule: the script's cut -c1-300
+        // As sh fills the script's printf: the values go in raw, so the script's own escaping is all there is.
+        const l = /l=\$\([^)]*\| base64/.test(script) ? (line ? Buffer.from(`${line}\n`).toString('base64') : '') : line.replace(/["\\]/g, '');
+        return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}{"comm":"${comm}","body":"${body}","last":"${l}"}\n`, stderr: '' };
       }
       if (op === 'isrojo') {
         const proc = this.procs.procs.get(num('pid'));
@@ -294,6 +334,7 @@ export async function createRojoWorld(o = {}) {
   const procs = o.procs ?? new FakeRojoProcesses({ serveOnSpawn: o.serveOnSpawn ?? true });
   const ssh = o.ssh ?? new FakeSsh();
   const addresses = o.addresses ?? { tailscale: null, lan: null };
+  const relays = new FakeRelays();
   const router = new Router({ rules, activity, backends: /** @type {*} */ (machines.map((m) => studios.backend(m.id, m))), mode: o.mode ?? 'full' });
   const dataDir = o.dataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-rojo-'));
   let t = Date.parse('2026-12-04T10:00:00Z');
@@ -309,7 +350,7 @@ export async function createRojoWorld(o = {}) {
       legacyPluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
-      spawn: ssh.spawn, addresses: () => addresses,
+      spawn: ssh.spawn, addresses: () => addresses, relay: relays.relay,
       ...(o.remote ? { run: o.remote.run } : {}),
       ...o.deps,
     },
@@ -317,7 +358,7 @@ export async function createRojoWorld(o = {}) {
   router.use({ tools: /** @type {*} */ (feature.tools) });
   const reposDir = path.join(dataDir, 'repos');
   return {
-    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows, secrets, remote: o.remote ?? null,
+    rules, activity, router, studios, procs, ssh, relays, dataDir, clock, feature, gatewayWindows, secrets, remote: o.remote ?? null,
     /** @param {string} name @param {Record<string, *>} [args] */
     call: async (name, args = {}) => {
       const r = await router.call(name, { intent: 'test', ...args });

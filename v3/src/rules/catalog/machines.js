@@ -32,8 +32,8 @@ export default [
   defineRule({
     id: 'machines.enabled', title: 'Machine enabled', group,
     type: t.switch(), default: true, scopes: ['machine'],
-    why: 'A turned-off machine is left out of routing, the Studio list, the tool list and the agent instructions.',
-    applies: 'machine-reconnect', level: 'essential',
+    why: 'A turned-off machine is left out of routing, the Studio list, the tool list and the agent instructions, and its link is closed at once; turning it on connects it.',
+    applies: 'immediately', level: 'essential',
     agentText: "Machine '{machine}' is not enabled in the gateway.",
     appliesTo: ['list_roblox_studios', 'instructions', 'tools'],
     v2: 'server.js:1500, 1510, 2106 (enabled: false)',

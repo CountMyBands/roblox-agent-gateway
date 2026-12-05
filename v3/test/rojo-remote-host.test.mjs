@@ -193,3 +193,17 @@ test('watching only (observe mode): adding a project on another machine is refus
   const local = await g.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' });
   assert.equal(local.status, 400, 'the hub add answers for itself');
 });
+
+test('G9: a remote log line with ANSI colours or control characters comes back intact (base64) and never marks the host unreachable', async () => {
+  const w = await world();
+  w.remote.lastLine = '\u001b[32mRojo server listening\u001b[0m\ton "port"\\ \u0007done';
+  const p = (await w.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent', start: true })).project;
+  await new Promise((r) => setImmediate(r)); // the pid comes back over SSH
+  await w.feature.servers.refresh();
+  const project = w.feature.servers.find(p.id).project;
+  assert.equal(project.unreachable, false, project.detail ?? '');
+  assert.equal(w.feature.api.list()[0].state, 'running');
+  assert.match(w.remote.calls.find((c) => c.op === 'check').script, /l=\$\(tail -n 1 "\$d"\/'[^']+' 2>\/dev\/null \| cut -c1-300 \| base64 \| tr -d '\\n'\)/);
+  const copied = w.feature.servers.logLines(project).find((l) => l.includes('[rojo]'));
+  assert.match(copied, /\[rojo\] Rojo server listening\ton "port"\\ \u0007done$/, 'colours stripped, the rest kept as written');
+});

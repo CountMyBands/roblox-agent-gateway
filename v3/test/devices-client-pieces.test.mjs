@@ -1,0 +1,119 @@
+// The device app's side of the hub's requests (src/devices/client.js, review
+// finding G15 #3): two StudioMCP opens can't leave two processes running, and
+// place or capture pieces the hub gave up on don't stay in the app's memory.
+// The hub is a fake socket handed to the real client (its connect option); the
+// "StudioMCP" is a small script in a temp folder that only notes its pid.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createDeviceClient } from '../src/devices/client.js';
+import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PIECES_ABANDONED_MS } from '../src/constants/devices.js';
+import { tmpDir, waitFor } from './helpers.mjs';
+
+/** A hub that welcomes the app and asks it things, over a fake socket. */
+class FakeHubSocket extends EventEmitter {
+  OPEN = 1;
+  readyState = 1;
+  nextId = 1;
+  /** @type {Map<number, (m: *) => void>} */
+  waiting = new Map();
+  constructor() { super(); setImmediate(() => this.emit('open')); }
+  /** @param {string} text */
+  send(text) {
+    const m = JSON.parse(text);
+    if (m.type === 'hello') setImmediate(() => this.emit('message', JSON.stringify({ type: 'welcome', machine: m.machine, heartbeatMs: 60_000 })));
+    if (m.type === 'response') { this.waiting.get(m.id)?.(m); this.waiting.delete(m.id); }
+  }
+  /** One request from the hub; resolves with its result, rejects with its error. @param {string} method @param {*} [params] */
+  ask(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, (m) => (m.error ? reject(new Error(m.error.message)) : resolve(m.result)));
+      this.emit('message', JSON.stringify({ type: 'request', id, method, params }));
+    });
+  }
+  close() { this.terminate(); }
+  terminate() { if (this.readyState === 3) return; this.readyState = 3; this.emit('close'); }
+}
+
+/** A paired app connected to a fake hub; clock moves its now(). */
+async function app(t) {
+  const dir = tmpDir();
+  const script = path.join(dir, 'studio-mcp.mjs');
+  const pids = path.join(dir, 'pids.txt');
+  fs.writeFileSync(script, "import fs from 'node:fs';\nfs.appendFileSync(process.argv[2], `${process.pid}\\n`);\nprocess.stdin.on('end', () => process.exit(0));\nprocess.stdin.resume();\nsetInterval(() => {}, 1 << 30);\n", 'utf8');
+  const secrets = new MemorySecretStore();
+  await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: 'http://hub.invalid:1', machine: 'mac', token: 'x'.repeat(64) }));
+  const host = /** @type {*} */ (new FakePlaceHost({ machine: 'mac', os: 'mac', remote: false, clock: new FakeClock() }));
+  host.captures = new Map();
+  host.readCapture = async (/** @type {string} */ rel) => host.captures.get(String(rel)) ?? Buffer.alloc(0);
+  const clock = { at: Date.now() };
+  /** @type {FakeHubSocket|null} */
+  let hub = null;
+  const client = createDeviceClient({
+    secrets, placeHost: host, version: '3.0.0-test', hostname: 'mac', platform: 'darwin', now: () => clock.at,
+    studioMcp: { kind: 'local', command: process.execPath, args: [script, pids] },
+    connect: () => { hub = new FakeHubSocket(); return /** @type {*} */ (hub); },
+  });
+  client.start();
+  await waitFor(() => client.state.state === 'connected', 5000, 'the app to connect');
+  const alive = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [])
+    .filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  t.after(async () => {
+    await client.stop();
+    for (const pid of alive()) { try { process.kill(pid); } catch { /* gone */ } }
+  });
+  return { client, host, clock, hub: /** @type {FakeHubSocket} */ (/** @type {*} */ (hub)), alive, pids };
+}
+
+test('G15: two StudioMCP opens at once leave one process running, not two', async (t) => {
+  const a = await app(t);
+  const opened = await Promise.allSettled([a.hub.ask('mcp.open', { channel: 1 }), a.hub.ask('mcp.open', { channel: 2 })]);
+  assert.deepEqual(opened.map((o) => o.status), ['fulfilled', 'fulfilled']);
+  await waitFor(() => fs.existsSync(a.pids) && fs.readFileSync(a.pids, 'utf8').split('\n').filter(Boolean).length === 2, 10000, 'both starts to note their pid');
+  await waitFor(() => a.alive().length === 1, 5000, 'the first StudioMCP to be closed by the second open');
+  // The one left is channel 2's: closing channel 1 leaves it, closing 2 ends it.
+  await a.hub.ask('mcp.close', { channel: 1 });
+  assert.equal(a.alive().length, 1);
+  await a.hub.ask('mcp.close', { channel: 2 });
+  await waitFor(() => a.alive().length === 0, 5000, 'the StudioMCP to end');
+});
+
+test('G15: a place upload that goes wrong, or that the hub abandons, is dropped from the app\'s memory', async (t) => {
+  const a = await app(t);
+  const piece = Buffer.from('abc').toString('base64');
+  // Out of order: what came is dropped at once, so the upload can't be finished from half its pieces.
+  await a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 0, data: piece });
+  await assert.rejects(a.hub.ask('host.writePlaceChunk', { upload: 'u1', index: 2, data: piece }), /came out of order/);
+  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'u1', name: 'x.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes in 0 pieces/);
+
+  // A quiet upload is swept when the next transfer arrives; a busy one is kept.
+  await a.hub.ask('host.writePlaceChunk', { upload: 'quiet', index: 0, data: piece });
+  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS - 1000;
+  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 0, data: piece });
+  a.clock.at += 2000;
+  await a.hub.ask('host.writePlaceChunk', { upload: 'busy', index: 1, data: piece });
+  await assert.rejects(a.hub.ask('host.writePlace', { upload: 'quiet', name: 'q.rbxl', size: 3, pieces: 1 }), /arrived with 0 bytes/);
+  const done = await a.hub.ask('host.writePlace', { upload: 'busy', name: 'b.rbxl', size: 6, pieces: 2 });
+  assert.ok(done, 'the busy upload finishes');
+});
+
+test('G15: a capture read the hub abandons is dropped; an empty one is never kept', async (t) => {
+  const a = await app(t);
+  a.host.captures.set('clip', Buffer.from('hello'));
+  a.host.captures.set('empty', Buffer.alloc(0));
+  const empty = await a.hub.ask('host.readCapture', { relative: 'empty' });
+  assert.equal(empty.pieces, 0);
+  await assert.rejects(a.hub.ask('host.readChunk', { id: empty.id, index: 0 }), /no such capture read/, 'nothing was kept for it');
+
+  const quiet = await a.hub.ask('host.readCapture', { relative: 'clip' });
+  a.clock.at += DEVICES_LINK_PIECES_ABANDONED_MS + 1;
+  await assert.rejects(a.hub.ask('host.readChunk', { id: quiet.id, index: 0 }), /no such capture read/);
+  const read = await a.hub.ask('host.readCapture', { relative: 'clip' });
+  const got = await a.hub.ask('host.readChunk', { id: read.id, index: 0 });
+  assert.equal(Buffer.from(got.data, 'base64').toString(), 'hello');
+});

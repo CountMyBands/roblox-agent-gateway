@@ -20,7 +20,8 @@ v2: `lib/rojo-projects.js`, `lib/rojo-tools.js`, `server.js:2789-2829, 3024, 329
 | `plugin/build/` | The built plugin, checked in: `RobloxAgentGateway.rbxmx` and `build.json` (its sources' and its own hash). `npm run build:plugin` rebuilds it |
 | `plugin/model.js` | The source hash, and one machine's copy: the built file with its `GatewayConfig` module written in |
 | `sync.js` | Exclusive leases (`core/rojoLease.js`), the plugin script through `execute_luau`, the picker and the map |
-| `links.js` | How a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN): picks the link, keeps the tunnels and serve addresses in line with the leases |
+| `links.js` | How a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN): picks the link, keeps the tunnels, relays and advertised addresses in line with the leases |
+| `relay.js` | The Tailscale/LAN relay: one listener on this PC's tailnet or LAN address that forwards HTTP and WebSocket to the project's loopback Rojo, only for the lease holder's plugin secret |
 | `tunnel.js` | One `ssh -N -R` forward, retried on its own with a doubling gap (modelled on `features/transfer/forward.js`) |
 | `manager.js` | The plugin API (loopback only) |
 | `adapters.js` | Real processes, the probe, the Rojo program, the plugin files, this PC's tailnet and LAN addresses |
@@ -49,6 +50,7 @@ All `deps` are optional. Defaults:
 - `pluginsDir`: this PC's plugins folder: `ROJO_PLUGIN_INSTALL_FOLDER` on Windows, `ROJO_PLUGIN_INSTALL_FOLDER_MAC` on a Mac.
 - `spawn`: starts the SSH tunnels' `ssh` (real `child_process.spawn`). Tests pass `FakeSsh`'s, or one that throws (`test/helpers.mjs`).
 - `addresses`: this PC's `{tailscale, lan}` IPv4 addresses, read from its network interfaces (no program run).
+- `relay`: makes the Tailscale/LAN relays (`relay.js createRelay`). Tests pass `FakeRelays`'s `relay` (no port opened), or a real one moved to 127.0.0.1.
 - `run`: the process runner (`machines/hosts/run.js`), for installing the plugin on a Mac and running a project's Rojo on another machine, both over SSH. `gateway.js` passes `deps.run`; without it a remote install or a remote project says so. Tests pass `FakeRemoteHost`'s `run`.
 
 Without `isGatewayWindow`, only windows the snapshot marks `testCopy` count as gateway-opened, so agents can never take over from an `open_place` window. Always wire it.
@@ -82,13 +84,13 @@ Done (2026-12-04): all eight steps below are in `src/core/gateway.js`, `src/core
 |---|---|---|---|
 | `GET /api/rojo/projects` | any | `api.list()`, `api.summary()` | `{projects, summary: {running, configured, rojo, managerPort, machines}}` |
 | `POST /api/rojo/projects` | hub; `full()` with a `machine` or `start: true` | `api.add({projectPath, start, machine?})` | `{project, existing?}` (201 when new). `machine`: a project whose folder is on that machine, served there. Devices' "Host a Rojo project here" sends `{machine, projectPath, start: true}` |
-| `POST /api/rojo/projects/:id/start\|stop\|restart` | hub | `await api.act(id, action)` | `{project}` |
-| `DELETE /api/rojo/projects/:id` | hub; `full()` for a remote project | `await api.remove(id)` | `{removed}`, or `{error}` when a remote server could not be stopped (the project stays) |
+| `POST /api/rojo/projects/:id/start\|stop\|restart` | hub; `full()` | `await api.act(id, action)` | `{project}` |
+| `DELETE /api/rojo/projects/:id` | hub; `full()` for a remote project or one whose server runs | `await api.remove(id)` | `{removed}`, or `{error}` when a remote server could not be stopped (the project stays) |
 | `GET /api/rojo/projects/:id/logs` | any | `api.logs(id)` | `{project, lines, logPath}` |
 | `DELETE /api/rojo/projects/:id/logs` | hub | `api.clearLogs(id)` | `{ok, lines: []}` |
 | `POST /api/rojo/plugin/install` | hub; `full()` | `api.installPlugin({machine?})` | `{installed, removed, machine}` (`removed`: the old plugin files it deleted) or `{error}` (500); 409 in observe mode |
 | `GET /api/rojo/projects/:id/windows` | any | `api.windows(id)` | the picker (below) |
-| `POST /api/rojo/projects/:id/sync` | hub | `await api.pick(id, {action, target_studio_id?})` | `{ok, action, holder, previous?, released?}` or `{ok: false, error, refused?, reason?}` |
+| `POST /api/rojo/projects/:id/sync` | hub; `full()` | `await api.pick(id, {action, target_studio_id?})` | `{ok, action, holder, previous?, released?}` or `{ok: false, error, refused?, reason?}` |
 
 **Picker** (`windows`). It returns `{project, holder, windows}`:
 - `holder` is `{target_studio_id, machine, name, since, by, gone, userStudio}` or `null`.
@@ -107,7 +109,9 @@ Done (2026-12-04): all eight steps below are in `src/core/gateway.js`, `src/core
 ### The plugin API (`ROJO_MANAGER_PORT`, served by the feature itself)
 
 The routes are the same as v2's: `GET /api/projects` `{version: 1, projects}`, `GET /api/status`, `POST /api/projects` (this PC only), `POST /api/plugin/install`, `GET|DELETE /api/projects/:id/logs`, `POST /api/projects/:id/start|stop|restart`, and `DELETE /api/projects/:id`. The gateway's plugin adds `POST /api/plugin/projects`, `/api/plugin/report`, `/api/plugin/connect` and `/api/plugin/disconnect` (below).
-- Every request must carry a machine's plugin secret in the `ROJO_PLUGIN_SECRET_HEADER` header (`ROJO_PLUGIN_API_REQUIRES_SECRET`, while `ROJO_PLUGIN_MANAGED`). Without it: 401, and one Decision per kind of refusal. The plugin routes are pinned to the secret's machine, whatever `machine` the body names.
+- Every request must carry a machine's plugin secret in the `ROJO_PLUGIN_SECRET_HEADER` header (`ROJO_PLUGIN_API_REQUIRES_SECRET`, while `ROJO_PLUGIN_MANAGED`). Without it: 401, and one Decision per kind of refusal. The plugin routes are pinned to the secret's machine, whatever `machine` the body names, and a session id another machine's window used never names a window here.
+- Another machine's plugin (its secret, through the forwarded port) gets only the panel's routes (`ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY`): the project list, status, `/api/plugin/*`, and start of a project whose lease its machine holds. Adding, stopping, deleting and installing answer 403 "Only the hub manages Rojo projects", one Decision per machine and kind.
+- Watching only (`GATEWAY_MODE` observe) answers 409 to what the dashboard also gates: install, start/stop/restart, an add with `start`, and deleting a running or remote project.
 - It answers only to a loopback Host.
 - It takes changes only with no Origin or a loopback one.
 - It sends CORS `*` (`ROJO_PLUGIN_CORS_ORIGINS`).
@@ -148,9 +152,10 @@ Design: `docs/rebuild/rojo-plugin.md`; panel: Fable's r18 layout. One plugin, "G
   - `rojo.maySync` is checked on connect, disconnect, status and picker moves.
   - `rojo.links.allowed` is checked across machines.
   - All three come through `core/rojoAccess.js`.
+  - A settings change re-checks every lease at once (`revalidateLeases()`, from `core/rulesApplied.js`): one these rules now refuse, or whose link `rojo.links.allowed` no longer allows, is released with a Decision naming the rule, and its tunnel or relay goes with it. A link that merely can't reach right now keeps its lease.
 - **Across machines** (`links.js`, `core/rojoAccess.js chooseLink`): a Studio on the host gets `thisPC`. Elsewhere the first link in `ROJO_LINKS_PREFERENCE` (sshTunnel, tailscale, lan) that `rojo.links.allowed` allows and that can reach the machine is used. None allowed: refused by the rule. Allowed but none can reach (no SSH, no tailnet or LAN address): refused by `ROJO_LINKS_PREFERENCE`, saying why for each.
   - **sshTunnel**: an `ssh -N -R` forward of the project's port (`ROJO_TUNNEL_SSH_ARGS`) over the machine's own ssh arguments. The plugin there connects to `localhost:<port>`, and the server stays on loopback. rojo_connect waits up to `ROJO_TUNNEL_UP_WAIT_MS` for it, else fails with why and frees the lease. A dropped tunnel retries on its own (`ROJO_TUNNEL_RETRY_*`, each a Decision); the lease stays.
-  - **tailscale / lan**: the server is restarted on this PC's tailnet or LAN address (`rojo serve --address <ip>`) and the project list's `host` points the plugin there. When that sync ends the server goes back to loopback (`ROJO_SERVE_ADDRESS`).
+  - **tailscale / lan**: Rojo stays on loopback (`ROJO_SERVE_ADDRESS`), always. A relay (`relay.js`) listens on this PC's tailnet or LAN address at the project's port and forwards HTTP and the WebSocket to it, only for a request carrying the plugin secret of the machine that holds the project's lease (`ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY`): no or an unknown secret gets 401, another machine's 403, one Decision per kind, and nothing reaches Rojo. The secret header is not forwarded. The project list's `host` points the plugin at the relay. It starts with the lease (a relay that can't listen fails the connect with why and frees the lease) and closes when the last such lease goes; nothing polls. LAN traffic is not encrypted (Tailscale's is).
   - The plugin reads its project list only at its own `localhost:ROJO_MANAGER_PORT`, so that port is forwarded to this PC's plugin API on every SSH machine whose Studios may sync (`ROJO_LINKS_FORWARD_MANAGER_PORT`).
   - Each lease records its link. A tunnel exists while a lease on its machine needs it: it starts when the sync starts and stops when the last such lease is released, taken over or freed. After a restart, the kept leases' tunnels are started again.
   - The map's rojo entries carry `link` (RojoSync.link) and, for an SSH tunnel, `syncing.tunnel: {state, error?}`.
@@ -172,6 +177,7 @@ Design: `docs/rebuild/rojo-plugin.md`; panel: Fable's r18 layout. One plugin, "G
 - **Adding a remote project from the dashboard's screens.** The API takes `machine`; no view asks for it yet (agents' `rojo_project add` stays on the hub).
 - **The plugin rewriting itself.** An older plugin is told to restart Studio; the gateway does not reinstall it by itself on a version change, and does not show "restart to update" on Devices. Stock Rojo connected to a managed project ("unmanaged sync" in the design note) is not detected.
 - **Tailscale and LAN need the project list over SSH.** The gateway's plugin reads it only at its own localhost, so those links work for machines reached over SSH (the plugin API's port is forwarded). A machine reached any other way can't find the list.
+- **LAN is plain HTTP.** The relay lets in only the lease holder's secret, but on the LAN the secret and the synced source cross unencrypted; someone on that network who captures the secret could use it while that machine holds the lease. Tailscale encrypts.
 - **A kept lease and a slow first Studio list.** After a restart, a kept lease whose window is not listed within `ROJO_CONNECT_RELEASE_AFTER_GONE_MS` is freed (a Decision says so). The plugin keeps syncing in Studio; only the gateway's record goes.
 - **Installing the plugin on a remote Windows machine** over SSH is not built (Macs only); it says so.
 - **The plugin's Luau is untested in Studio.** The tests check the build (its scripts, its config module, no test code), the API and the install; the panel and the Rojo client changes have not been run in a real Studio yet.

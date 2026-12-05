@@ -7,6 +7,7 @@
 //   sync.js      who syncs what (exclusive leases), the Studio side, the picker, the map
 //   links.js     how a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN)
 //   tunnel.js    one ssh -R forward, retried on its own
+//   relay.js     the Tailscale/LAN relay in front of the loopback Rojo (the lease holder's secret only)
 //   manager.js   the plugin API (HTTP, loopback only)
 //   pluginApi.js the gateway's own plugin's side of it (plugin/: the vendored plugin, model.js)
 //   pluginSecrets.js each machine's plugin secret (kept hashed in the secret store)
@@ -54,6 +55,7 @@ import {
  * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
  * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
  * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
+ * @property {(o: import('./relay.js').RelayOptions) => import('./relay.js').Relay} [relay]  makes the Tailscale/LAN relays; default relay.js (tests: fakes, or one on loopback)
  * @property {NodeJS.ProcessEnv} [env]
  * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
  * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
@@ -116,6 +118,10 @@ export function createFeature(ctx) {
   const links = createLinks({
     rules, activity, router, projects, now, sleep, managerPort, ...(deps.spawn ? { spawn: deps.spawn } : {}),
     addresses: deps.addresses ?? (() => hubAddresses()),
+    // The Tailscale/LAN relays let in only the plugin secret of the machine holding the lease.
+    machineOf: (secret) => pluginSecrets.machineOf(secret),
+    holderOf: (id) => leases.holderOf(id)?.machine ?? null,
+    ...(deps.relay ? { relay: deps.relay } : {}),
   });
 
   // ------------------------------------------------------------ the leases on disk (ROJO_LEASES_FILE)
@@ -298,6 +304,17 @@ export function createFeature(ctx) {
       const project = byId(id);
       return project && projects.isRemote(project) ? project.host : null;
     },
+    /** Whether a project's server runs or is wanted (removing it stops a server). @param {string} id */
+    serving(id) {
+      const project = byId(id);
+      return Boolean(project && (project.pid || project.desiredRunning || project.state !== 'stopped'));
+    },
+    /** The gateway's mode (GATEWAY_MODE): the plugin API refuses starting servers while it only watches. */
+    mode: () => /** @type {string} */ (router.mode ?? 'full'),
+    /** The hub's machine id: the plugin API serves other machines' plugins only the panel's routes. */
+    hub: () => /** @type {string|null} */ (router.hub?.() ?? null),
+    /** The machine whose window holds a project's lease, or null. @param {string} id */
+    holderMachine: (id) => leases.holderOf(id)?.machine ?? null,
     /** The gateway's own plugin (pluginApi.js). */
     plugin,
     /** The machines' plugin secrets: the plugin API checks every request's (manager.js). */
@@ -502,6 +519,42 @@ export function createFeature(ctx) {
     },
   ];
 
+  /**
+   * The rules changed (Settings): every lease the rules would now refuse goes,
+   * each a Decision naming the rule: Studios on its machine may no longer sync
+   * (rojo.maySync), its host may no longer host (rojo.mayHost), or its link is
+   * no longer allowed (rojo.links.allowed). The plugin in that window is told
+   * to disconnect at its next report; the tunnels and relays go with the lease.
+   * A link that merely can't reach now (no tailnet address, say) is not a rule
+   * change and keeps its lease. @returns {string[]} the projects freed
+   */
+  function revalidateLeases() {
+    const allowed = /** @type {string[]} */ (rules.get('rojo.links.allowed'));
+    /** @type {string[]} */
+    const freed = [];
+    for (const { project: id, holder } of leases.list()) {
+      if (!holder) continue;
+      const project = projects.find(id).project;
+      if (!project || project.id !== id) continue;
+      const target = { fullId: holder.studioId, machine: holder.machine };
+      const no = sync.accessRefusal(project, target);
+      const link = holder.link ?? 'thisPC';
+      /** @type {import('../../rules/decision.js').DecisionInit|null} */
+      const why = no?.rule ? no : link !== 'thisPC' && !allowed.includes(link)
+        ? { rule: 'rojo.links.allowed', action: 'refuse', machine: holder.machine, summary: `its link '${link}' is no longer allowed`, detail: { link, links: allowed.join(', ') || 'none' } }
+        : null;
+      if (!why || !leases.release(id, holder.studioId)) continue;
+      freed.push(id);
+      activity.decide({
+        ...why, action: 'refuse', machine: holder.machine, studio: holder.studioId,
+        summary: `Stopped the Rojo sync of '${project.name}' in ${holder.label ?? holder.studioId} on '${holder.machine}' after a settings change: ${no?.rule ? no.summary : why.summary}`,
+        detail: { ...(why.detail ?? {}), project: id, link },
+      });
+    }
+    if (freed.length) leasesChanged();
+    return freed;
+  }
+
   /** @param {{quit?: boolean}} [o] */
   async function shutdown({ quit = false } = {}) {
     saveLeases();
@@ -535,6 +588,7 @@ export function createFeature(ctx) {
     manager,
     /** Frees leases whose windows have been gone too long (also every polling pass). */
     sweepLeases: () => sync.sweep(),
+    revalidateLeases,
     /** A Studio left its machine's list (studios.onGone): its projects are freed after the grace period, each a Decision. */
     onStudioGone: (/** @type {string} */ fullId) => sync.onStudioGone(fullId),
     /** The Studios feature's rojoProjectsOf hook. */

@@ -196,6 +196,9 @@ export function took(s) {
   return rest ? `${m} min ${rest} s` : `${m} min`;
 }
 
+/** A playtest machine's link tag, as the Devices map words it: SSH, App (paired by code) or This PC. @param {{kind?: string}|undefined} reach */
+export const reachTag = (reach) => (reach?.kind === 'ssh' ? 'SSH' : reach?.kind === 'device' ? 'App' : 'This PC');
+
 // ------------------------------------------------------------------ the view
 
 /** @param {*} ctx */
@@ -328,7 +331,7 @@ export async function mount(ctx) {
       h('div', { class: 'act-mc-head' },
         icon(m?.remote ? 'laptop' : 'monitor', 'act-mc-ic'),
         h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id),
-        m ? h('span', { class: 'tag' }, m.reach?.kind === 'ssh' ? 'SSH' : 'This PC') : null,
+        m ? h('span', { class: 'tag' }, reachTag(m.reach)) : null,
         h('span', { class: 'act-mc-r' },
           h('span', { class: 'act-slots', 'aria-hidden': 'true' }, Array.from({ length: Math.max(max, copies.length) }, (_, i) => h('i', { class: i < copies.length ? 'on' : null }))),
           h('span', null, h('b', null, `${copies.length} / ${max}`), ' test copies'),
