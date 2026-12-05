@@ -37,9 +37,10 @@ After the cut-over, a dev run next to the live gateway takes `node bin/dev.mjs -
 1. **Parity gate green:** P1 (Studio updates), P2 (observe mode never closes, deletes or launches) and P3 (the import writes) committed, and the parity probe (`node v3/scripts/parity-probe.mjs`) matches v2 on the user's machines. There is no shadow week (dropped 2026-12-04): the probe plus the one-step rollback stand in for it.
 2. **The app shell is in v3** (`--plan` lists what is missing): `package.json` has `main`, `electron` and `electron-builder`, and `build` with v2's `appId` (`com.robloxagentgateway.app`) and `productName` (`Roblox Agent Gateway`), so the install, the Mac's privacy permissions and `npm run update`'s exe carry over. `build.files` packs `src/`, `dashboard/` and `reference/`. The app sets its data folder to `DATA_FOLDER_NAME`, and its doorway takes 4747 over from v2's doorway (which keeps holding 4747 after v2's app stops).
 3. **The import reviewed:** `node v3/scripts/import-v2.mjs --from "$APPDATA/roblox-agent-gateway"` (dry run, reads only) shows what the first run will carry; the user has seen the diff.
-4. **Nothing in flight:** `gateway_status` idle, no playtests or test copies, no uploads waiting for approval.
+4. **Nothing in flight:** `gateway_status` idle, no playtests, no uploads waiting for approval, and **no test copies open** (close them with `close_studio`). v3 can't see a v2 copy, so it would never sweep it, count it or close it (parity N2).
 5. **Clean tree** on `main`, everything pushed, and the tag `v2-final` exists.
 6. **the user's go** (given 2026-12-04).
+7. **a second user knows:** on its first start, v3 installs its Studio plugin on his PC too (Q14 b, parity N5).
 
 ## Rehearse (any time, on a copy)
 
@@ -64,7 +65,7 @@ From the repo root, in Git Bash. v2's app keeps serving agents from `dist/win-un
 4. `npm ci`, then `npm run check`: all green.
 5. `git add -A`, then `git status`: v2's files deleted, v3's renamed to the root, nothing else. Commit "Cut-over: v3 replaces v2". Do not push yet: a push builds the 3.0.N release, which paired machines install.
 6. `npm run update`: v2's app drains and stops, v3's is packed and started.
-7. **First start:** the app calls `migrateFromV2OnFirstRun()` (`src/import/firstRun.js`), which runs `applyImport()` (`src/import/apply.js`) from `%APPDATA%/roblox-agent-gateway` into `%APPDATA%/agent-gateway-v3`: a backup first, every value "Migrated from v2" in the rules history, and `migrated-from-v2.txt` with the diff. In full mode the gateway then installs its Studio plugin on every enabled machine by itself: Activity shows one plugin install per machine (win, agent, igloo). Test copies and idle agent windows restart on their own; the user's own windows show "Restart Studio to finish the update".
+7. **First start:** the app calls `migrateFromV2OnFirstRun()` (`src/import/firstRun.js`), which runs `applyImport()` (`src/import/apply.js`) from `%APPDATA%/roblox-agent-gateway` into `%APPDATA%/agent-gateway-v3`: a backup first, every value "Migrated from v2" in the rules history, and `migrated-from-v2.txt` with the diff. v2's Open Cloud keys open through DPAPI; this worked in the 2026-12-04 rehearsal on a copy. If antivirus blocks it (parity N1), the report lists both keys under "waiting" with what to re-enter in Settings › Uploads. The app's doorway stops v2's doorway with v2's own token and takes 4747/4750 (parity N4). In full mode the gateway then installs its Studio plugin on every enabled machine by itself: Activity shows one plugin install per machine (win, agent, igloo). Test copies and idle agent windows restart on their own; the user's own windows show "Restart Studio to finish the update".
 8. **Verify** (dashboard, or an agent on `http://127.0.0.1:4747/mcp`):
    - win, agent and igloo connected and signed in;
    - `rojo_projects` lists his projects;
