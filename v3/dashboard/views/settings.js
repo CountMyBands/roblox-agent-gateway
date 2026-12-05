@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, rojoMark } from '../ui.js';
+import { h, render, icon, svg, ago } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -299,7 +299,8 @@ const PATHS = {
 /** @param {string} name @param {string} [cls] */
 export function sicon(name, cls) {
   // Rojo is always Rojo's own R mark (the user), never a drawn letter.
-  if (name === 'rojo') { const r = rojoMark(16); if (cls) r.classList.add(cls); return r; }
+  // Rojo's real R mark, drawn in the text colour like the other icons (the user: not red here; red is only Devices' Syncing pill).
+  if (name === 'rojo') return h('span', { class: `set-rojo${cls ? ` ${cls}` : ''}`, 'aria-hidden': 'true' });
   if (!PATHS[name]) return icon(/** @type {*} */ (name), cls);
   return svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
 }
