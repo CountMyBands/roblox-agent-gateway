@@ -15,6 +15,7 @@
 import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
 import { createRestarter } from './restart.js';
+import { createUserActions } from './userActions.js';
 import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
@@ -36,6 +37,7 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
+ * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  *
  * @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, hidden?: boolean, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}} FeatureTool
  */
@@ -73,6 +75,8 @@ export function createFeature(ctx) {
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine });
   // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
+  // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
+  const userActions = createUserActions({ activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName });
 
   /** @type {FeatureTool[]} */
   const tools = [
@@ -142,6 +146,7 @@ export function createFeature(ctx) {
     tools,
     launcher,
     closer,
+    userActions,
     baselines,
     studios,
     hostFor,

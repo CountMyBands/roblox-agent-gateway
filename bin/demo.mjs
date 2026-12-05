@@ -92,7 +92,7 @@ function machine(id, label, { kind = 'ssh', host, studios = [], env = {}, comman
     id, label, enabled: true,
     transport: {
       kind, command: command ?? process.execPath, args: command ? [host ?? ''] : [MOCK, ...(host ? [host] : [])],
-      env: { MOCK_NAME: id, MOCK_STUDIOS: JSON.stringify(studios.map(({ id: sid, name }) => ({ id: sid, name }))), MOCK_PLACES: JSON.stringify(places), ...env },
+      env: { MOCK_NAME: id, MOCK_SAVE: '1', MOCK_STUDIOS: JSON.stringify(studios.map(({ id: sid, name }) => ({ id: sid, name }))), MOCK_PLACES: JSON.stringify(places), ...env },
     },
   };
 }

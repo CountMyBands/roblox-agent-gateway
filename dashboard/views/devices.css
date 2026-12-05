@@ -82,6 +82,15 @@ button.dv-row { cursor: pointer; }
 button.dv-row:hover { background: var(--surface-3); }
 button.dv-row { width: 100%; font: inherit; text-align: left; }
 .dv-row.on { border-color: var(--muted); }
+/* A window panel's Save / Restart / Close (devices.js windowActions): plain buttons, a confirm in their place, one line of answer. */
+.dv-acts { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dv-act-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.dv-act-off { display: inline-flex; border-radius: var(--radius-sm); }
+.dv-ask p { margin: 0 0 10px; font-size: 13px; color: var(--ink-2); }
+.dv-ask p b { color: var(--ink); font-weight: 600; }
+.dv-ask-b { display: flex; gap: 8px; flex-wrap: wrap; }
+.dv-said { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+.dv-said.bad { color: var(--critical); }
 /* A Studio window's panel (devices.js studioFacts): the key/value list, a long file path wraps. */
 .dv-win dd.wrap { overflow-wrap: anywhere; font-size: 12px; }
 .dv-row.pj.use { border-color: color-mix(in srgb, var(--ink-2) 48%, var(--line-2)); font-weight: 600; color: var(--ink); }

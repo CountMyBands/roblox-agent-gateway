@@ -12,6 +12,7 @@
 //   MOCK_DESC          prefix for every tool description (to tell machines apart)
 //   MOCK_JUNK_SCHEMA=1 leak "__hidden_json_table" keys and a nameless tool, as some Studio builds do
 //   MOCK_LEGACY=1      also offer the legacy set_active_studio pointer tool
+//   MOCK_SAVE=1        also offer save_place (answers Saved), for the demo's window Save button
 //   MOCK_PLACES        JSON {studioId: {placeId, universeId, creatorId, creatorType, name}}: the
 //                      gateway's place-info script answers with that Studio's place
 //   MOCK_HARNESS=1     execute_luau answers run_playtest's harness protocol (inject, units in
@@ -77,6 +78,8 @@ const tools = [
   { name: 'generate_mesh', description: 'Mock long-running job.', inputSchema: { type: 'object', properties: { prompt: { type: 'string' }, delay_ms: { type: 'number' }, ...studio }, additionalProperties: false } },
   { name: 'list_roblox_skills', description: 'A very long always-loaded description.', inputSchema: { type: 'object', properties: { ...studio } }, _meta: { 'anthropic/alwaysLoad': true } },
   { name: 'mock_call_counts', description: 'Test hook: how often each tool was called.', inputSchema: { type: 'object', properties: {} } },
+  // MOCK_SAVE=1: save_place answers as Studio's does (the demo's window Save button).
+  ...(process.env.MOCK_SAVE === '1' ? [{ name: 'save_place', description: 'Mock save.', inputSchema: { type: 'object', properties: { ...studio }, additionalProperties: false } }] : []),
   ...(process.env.MOCK_LEGACY === '1' ? [{ name: 'set_active_studio', description: 'Legacy pointer.', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }] : []),
 ].map((t) => ({ ...t, description: `${DESC}${t.description}` }));
 
@@ -119,6 +122,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       return text({ machine: NAME, studio: args.studio_id, marker: args.marker ?? args.prompt ?? null });
     case 'list_roblox_skills':
       return text({ skills: [] });
+    case 'save_place':
+      return text({ status: 'Saved', message: 'Saved.' });
     default:
       return text(`unknown tool ${params.name}`, true);
   }

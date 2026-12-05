@@ -31,6 +31,7 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
  * @typedef {object} ApiFeatures  the feature modules the API reads (src/core/gateway.js)
  * @property {ReturnType<typeof import('../features/studios/index.js').createFeature>} studios
  * @property {ReturnType<typeof import('../features/playtests/index.js').createFeature>} playtests
+ * @property {ReturnType<typeof import('../features/launch/index.js').createFeature>} [launch]  the window panel's buttons (POST /studio-action)
  * @property {ReturnType<typeof import('../features/signIn/index.js').createFeature>} signIn
  * @property {ReturnType<typeof import('../features/testCopies/index.js').createFeature>} testCopies
  * @property {ReturnType<typeof import('../features/uploads/index.js').createFeature>} uploads
@@ -264,6 +265,13 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     }
     res.status(out?.ok ? OK : needsConfirm ? CONFLICT : out?.reason === 'bad_target' ? BAD_REQUEST : out?.status === 'refused' ? CONFLICT : FAILED)
       .json({ ...out, ...(needsConfirm ? { needsConfirm: true, window } : {}) });
+  }));
+  // The window panel's buttons: the user's own Save / Restart / Stop (launch/userActions.js), recorded in Activity as theirs.
+  api.post('/studio-action', need('hub', 'save, restart or stop Studio windows'), full('save, restart or stop Studio windows'), route(async (req) => {
+    if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
+    const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
+    if (!out.ok) throw Object.assign(new Error(out.error ?? 'failed'), { status: CONFLICT });
+    return out;
   }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).

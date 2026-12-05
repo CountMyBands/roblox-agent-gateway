@@ -1,0 +1,136 @@
+// @ts-check
+// The user's own buttons on a Studio window or test copy (the dashboard's
+// window panel: Save, Restart, Stop). These are the user's clicks, not agent
+// tools: the dashboard calls POST /api/studio-action with its token, and each
+// one is recorded in Activity as the user's ('studio-action', by: 'you').
+//
+//   save     save_place on that window: a published place saves to Roblox, a
+//            file (a test copy's included) saves to its file.
+//   stop     ends the window through close_studio's own checks (closer.js), as
+//            the user: their own windows too (user_studio), and the dashboard
+//            confirms first, so unsaved edits are thrown away (discard_unsaved).
+//            A test copy closes as close_studio closes it (its file goes).
+//   restart  ends it and opens the same place or file on the same machine
+//            through the normal launch path (launcher.open: the launch gap,
+//            sign-in checks and warm-up hold as for any launch). A test copy
+//            restarts through restart.js and keeps its file, purpose and name.
+// Never during a playtest: close_studio and restart.js refuse that already.
+import { fill } from '../../core/text.js';
+import { baseName } from '../../machines/placeHost.js';
+import { STUDIO_USER_ACTION_TEXTS } from '../../constants/launches.js';
+
+/**
+ * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string}} ActionResult
+ * @typedef {'save'|'stop'|'restart'} Action
+ */
+
+/** The actions, as the API takes them. */
+export const USER_ACTIONS = /** @type {const} */ (['save', 'stop', 'restart']);
+
+/**
+ * @param {object} o
+ * @param {import('../../core/activity.js').Activity} o.activity
+ * @param {import('./studios.js').StudioAccess} o.studios
+ * @param {import('./launcher.js').Launcher} o.launcher
+ * @param {ReturnType<typeof import('./closer.js').createCloser>} o.closer
+ * @param {ReturnType<typeof import('./restart.js').createRestarter>} o.restarter
+ * @param {() => import('./closer.js').TestCopiesForClose|null} o.testCopies
+ * @param {(fullId: string) => string|null} [o.windowName] the window's place name, as Devices shows it
+ */
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null }) {
+  /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
+  const nameOf = (id) => {
+    const copy = testCopies()?.testCopyOf(id);
+    if (copy) return copy.purpose || baseName(copy.file);
+    const known = studios.identityOf(id);
+    return windowName(id) || known.names[0] || (known.file ? baseName(known.file) : known.placeId ? `place ${known.placeId}` : id);
+  };
+  /** Records what the user did, as theirs. @param {string} id @param {string} message @param {boolean} ok */
+  const record = (id, message, ok) => {
+    activity.event({ type: 'studio-action', by: 'you', machine: id.slice(0, id.indexOf(':')), studio: id, message, ...(ok ? {} : { failed: true }) });
+  };
+  /** The window's name, read once before it closes. @type {Map<string, string>} */
+  const named = new Map();
+  /** @param {string} text @param {string} id @param {Record<string, *>} [vars] */
+  const say = (text, id, vars = {}) => fill(text, { name: named.get(id) ?? nameOf(id), ...vars });
+
+  /** The place or file a window shows, to open it again. @param {string} id @returns {{place_id: number}|{file: string}|null} */
+  function placeOf(id) {
+    const opened = launcher.openedAs(id);
+    if (opened?.place?.file) return { file: opened.place.file };
+    if (opened?.place?.place_id) return { place_id: opened.place.place_id };
+    const known = studios.identityOf(id);
+    if (known.placeId) return { place_id: known.placeId };
+    if (known.file) return { file: known.file };
+    return null;
+  }
+
+  /** @param {string} id @returns {Promise<ActionResult>} */
+  async function save(id) {
+    const r = await studios.save(id);
+    const ok = r.status === 'Saved' || r.status === 'NotNeeded';
+    const message = ok ? say(STUDIO_USER_ACTION_TEXTS.saved, id)
+      : r.status === 'NeedsUserAction' ? say(STUDIO_USER_ACTION_TEXTS.saveNeedsUser, id)
+        : r.status === 'Busy' ? say(STUDIO_USER_ACTION_TEXTS.saveBusy, id)
+          : say(STUDIO_USER_ACTION_TEXTS.saveFailed, id, { error: r.error || r.status });
+    record(id, message, ok);
+    return ok ? { ok, message } : { ok, error: message };
+  }
+
+  /** @param {string} id @returns {Promise<ActionResult>} */
+  async function stop(id) {
+    const r = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.stopped, id) : say(STUDIO_USER_ACTION_TEXTS.stopFailed, id, { error: r.error || r.message || 'it could not be closed' });
+    record(id, message, Boolean(r.ok));
+    return r.ok ? { ok: true, message, ...(r.unsaved_work ? { unsaved_work: r.unsaved_work } : {}) } : { ok: false, error: message };
+  }
+
+  /** @param {string} id @returns {Promise<ActionResult>} */
+  async function restart(id) {
+    if (testCopies()?.testCopyOf(id)) {
+      // restart.js keeps the copy's file, so it reopens with its purpose and name; the user's click throws its edits away.
+      const r = await restarter.restart(id, { why: 'by you', discardUnsaved: true });
+      const reason = r.reason === 'playtest' || r.reason === 'playing' ? STUDIO_USER_ACTION_TEXTS.restartPlaying : null;
+      const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id)
+        : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.error || r.reason || 'it could not be restarted' });
+      record(id, message, r.ok);
+      return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message };
+    }
+    const place = placeOf(id);
+    if (!place) {
+      const message = say(STUDIO_USER_ACTION_TEXTS.restartUnknownPlace, id);
+      record(id, message, false);
+      return { ok: false, error: message };
+    }
+    const machine = id.slice(0, id.indexOf(':'));
+    const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    if (!closed.ok) {
+      const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.error || closed.message || 'it could not be closed' });
+      record(id, message, false);
+      return { ok: false, error: message };
+    }
+    // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Not waited for.
+    const again = await launcher.open({ machine, ...place, wait_seconds: 0 });
+    const ok = Boolean(again.ok) || again.status === 'starting';
+    const message = ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id) : say(STUDIO_USER_ACTION_TEXTS.reopenFailed, id, { error: String(again.message ?? again.status ?? 'it could not be opened') });
+    record(id, message, ok);
+    return ok ? { ok: true, message, target_studio_id: /** @type {*} */ (again).target_studio_id ?? null } : { ok: false, error: message };
+  }
+
+  return {
+    /**
+     * Runs one of the user's buttons on a window.
+     * @param {string} id the window's target_studio_id @param {string} action
+     * @returns {Promise<ActionResult>}
+     */
+    async run(id, action) {
+      const target = String(id ?? '').trim();
+      if (!target.includes(':')) return { ok: false, error: `Not a Studio window: '${target}'.` };
+      named.set(target, nameOf(target));
+      if (action === 'save') return save(target);
+      if (action === 'stop') return stop(target);
+      if (action === 'restart') return restart(target);
+      return { ok: false, error: `Unknown action '${action}': ${USER_ACTIONS.join(', ')}.` };
+    },
+  };
+}

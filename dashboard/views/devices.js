@@ -243,6 +243,42 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
 }
 
 /**
+ * A window panel's buttons: Save and Restart (POST /api/studio-action) and
+ * Close (POST /api/studios/close, close_studio's own checks), each with the
+ * one-line reason it can't be used now (null when it can). the user's own windows
+ * confirm before Close and Restart (unsaved edits are thrown away); test
+ * copies the gateway opened close and restart at once.
+ * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number}} o
+ * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
+ */
+export function windowActions(map, id, { hub, now }) {
+  const s = (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null;
+  const c = (map.testCopies ?? []).find((/** @type {*} */ x) => x.target === id) ?? null;
+  if (!s && !c) return null;
+  const machineId = String(id).slice(0, Math.max(0, String(id).indexOf(':')));
+  const machine = (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId);
+  const status = windowStatus(s, { copy: c, now });
+  const playing = Boolean(s?.heldBy);
+  /** Why none of them can run, or null. */
+  const all = !hub ? 'Only the hub PC can do this'
+    : map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
+      : machine && machine.state !== 'connected' ? `${machine.label || machineId} is not connected`
+        : c && (c.state === 'starting' || c.state === 'built') ? 'Still opening'
+          : playing ? 'A playtest is running: stop it first'
+            : null;
+  const stuck = status.tone === 'crit' ? 'Studio is not answering' : null;
+  const name = c ? (c.purpose || s?.name || 'this copy') : (s?.place?.name || s?.name || id);
+  return {
+    copy: Boolean(c), name,
+    actions: [
+      { key: 'save', label: 'Save', off: all ?? stuck, confirm: false },
+      { key: 'restart', label: 'Restart', off: all, confirm: !c },
+      { key: 'stop', label: 'Close', off: all, confirm: !c },
+    ],
+  };
+}
+
+/**
  * The "Host a Rojo project here" row in a machine's side panel. Only the hub
  * adds projects, so a paired device sees nothing; a machine that may host
  * (rojo.mayHost: the map's 'rojoHost' role) gets the button; any other a quiet
@@ -515,17 +551,48 @@ export async function mount(ctx) {
             r.status?.word ? h('span', { class: r.status.tone === 'crit' ? 'crit' : null, 'data-tip': r.status.tip }, r.status.word) : null)))))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios' : 'No Studio open')))));
   }
 
+  /** The window's Save / Restart / Close row, the confirm that replaces it, and the last answer. @param {string} id */
+  function actionsRow(id) {
+    const a = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now() });
+    if (!a || panel?.kind !== 'studio') return null;
+    const p = panel;
+    const busyWord = { save: 'Saving…', restart: 'Restarting…', stop: 'Closing…' };
+    const said = p.said ? h('p', { class: `dv-said${p.said.ok ? '' : ' bad'}` }, p.said.text) : null;
+    const asking = p.ask ? a.actions.find((x) => x.key === p.ask) : null;
+    if (asking) {
+      const verb = asking.key === 'stop' ? 'Close' : 'Restart';
+      return h('div', { class: 'dv-acts' },
+        h('div', { class: 'dv-ask' },
+          h('p', null, h('b', null, `${verb} ${a.name}?`), ' Unsaved changes are lost.'),
+          h('div', { class: 'dv-ask-b' },
+            h('button', { class: 'btn', disabled: Boolean(a.actions[0].off), 'data-tip': a.actions[0].off || null, onclick: () => act(id, asking.key, { saveFirst: true, confirmed: true }) }, 'Save first'),
+            h('button', { class: 'btn', onclick: () => act(id, asking.key, { confirmed: true }) }, `${verb} anyway`),
+            h('button', { class: 'btn', onclick: () => { p.ask = null; draw(); } }, 'Cancel'))));
+    }
+    return h('div', { class: 'dv-acts' },
+      h('div', { class: 'dv-act-b' }, a.actions.map((x) => {
+        const button = h('button', {
+          class: 'btn', disabled: Boolean(x.off || p.busy),
+          onclick: () => { if (x.confirm) { p.ask = x.key; p.said = null; draw(); } else void act(id, x.key); },
+        }, p.busy === x.key ? busyWord[x.key] : x.label);
+        // The reason sits on a wrapper: a disabled button gets no hover.
+        return x.off ? h('span', { class: 'dv-act-off', tabindex: 0, 'data-tip': x.off }, button) : button;
+      })),
+      a.actions.every((x) => x.off && x.off === a.actions[0].off) ? h('p', { class: 'dv-said muted' }, a.actions[0].off) : null,
+      said);
+  }
+
   // ---------------------------------------------------------- the side panel
   function panelSig() {
     if (!panel) return null;
     if (panel.kind === 'project') return [panel.kind, panel.id, panel.error, panel.busy, JSON.stringify(panel.picker)];
     // A window's panel: its process, its file and the minute (the uptime ticks).
-    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null)];
+    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
     return [panel.kind, panel.id];
   }
   /** @param {*} p */
   function openPanel(p) {
-    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null } : p;
+    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null } : p;
     lastSig = '';
     draw();
     if (!moved) requestAnimationFrame(fit);
@@ -540,6 +607,38 @@ export async function mount(ctx) {
     if (panel?.kind !== 'studio' || panel.id !== id) return;
     panel.proc = { ...proc, at: Date.now() };
     draw();
+  }
+  /**
+   * Runs one of the window's buttons. Save first: save, then the confirmed action. Close goes through
+   * POST /api/studios/close (the rebuild's route, close_studio's checks): confirm: true once the user said yes;
+   * a window it still wants confirmed (409 needsConfirm: his own, or unsaved edits) asks here first.
+   * @param {string} id @param {'save'|'restart'|'stop'} action @param {{saveFirst?: boolean, confirmed?: boolean}} [o]
+   */
+  async function act(id, action, { saveFirst = false, confirmed = false } = {}) {
+    if (panel?.kind !== 'studio' || panel.id !== id) return;
+    panel.ask = null; panel.said = null;
+    const steps = saveFirst ? /** @type {const} */ (['save', action]) : [action];
+    for (const step of steps) {
+      panel.busy = step; draw();
+      try {
+        const name = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now() })?.name ?? 'the window';
+        const out = step === 'stop'
+          ? await post('/studios/close', { target_studio_id: id, ...(confirmed ? { confirm: true } : {}) })
+          : await post('/studio-action', { id, action: step });
+        if (panel?.kind !== 'studio' || panel.id !== id) return;
+        panel.said = { ok: true, text: step === 'stop' ? `Closed ${name}` : out.message ?? 'Done' };
+        // A restarted window comes back under a new id: follow it once it shows.
+        if (step === 'restart' && out.target_studio_id) panel.id = out.target_studio_id;
+      } catch (e) {
+        if (panel?.kind !== 'studio' || panel.id !== id) return;
+        // The close route wants a yes first (the user's own window, or unsaved edits in a copy): ask, as for his windows.
+        if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) { panel.ask = 'stop'; break; }
+        panel.said = { ok: false, text: e?.message ?? 'It did not work' };
+        break;
+      }
+    }
+    panel.busy = null; draw();
+    void refresh();
   }
   function closePanel() { panel = null; lastSig = ''; draw(); if (!moved) requestAnimationFrame(fit); }
   const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !['settings', 'add-machine', 'connect', 'host-rojo'].some((o) => location.hash.includes(o))) closePanel(); };
@@ -612,7 +711,8 @@ export async function mount(ctx) {
       const r = model.columns.flatMap((c) => c.groups.flatMap((g) => g.rows)).find((x) => x.id === id && x.kind !== 'rojo');
       const f = studioFacts(data ?? {}, id, { now: Date.now(), proc: panel.proc, from: r?.fromWhere ?? null });
       if (!f) {
-        render(panelEl, head(icon('studio'), 'Closed', 'Studio window'), h('div', { class: 'dv-pbody' }, h('p', { class: 'muted' }, 'This window is closed.')));
+        // After Close or Restart: what was done (a restarted window shows again once it connects).
+        render(panelEl, head(icon('studio'), 'Closed', 'Studio window'), h('div', { class: 'dv-pbody' }, h('p', { class: 'muted' }, panel.said?.ok ? `${panel.said.text}.` : 'This window is closed.')));
         return;
       }
       render(panelEl,
@@ -623,7 +723,8 @@ export async function mount(ctx) {
             h('dd', { class: x.wrap ? 'wrap' : null },
               h('span', { class: `${x.mono ? 'mono' : ''}${x.crit ? ' crit' : ''}`.trim() || null, tabindex: x.tip ? 0 : null, 'data-tip': x.tip || null }, x.crit ? h('span', { class: 'dot bad' }) : null, x.v),
               x.sub ? h('span', { class: 'mono muted' }, ` ${x.sub}`) : null),
-          ]))));
+          ])),
+          actionsRow(id)));
       return;
     }
     // A Rojo project: which window it syncs into.

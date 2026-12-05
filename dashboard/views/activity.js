@@ -71,7 +71,7 @@ function whoCell(r) {
     r.kind === 'decision' ? shield(`act-shield${r.refused ? ' refused' : ''}`) : null,
     device ? [h('span', { class: 'act-who-n' }, name), h('span', { class: 'act-who-d' }, device)] : name);
 }
-const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest']);
+const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest', 'studio-action']);
 
 /** Counts for the filter chips. @param {*[]} entries */
 export function feedCounts(entries) {
@@ -104,12 +104,13 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
     const place = e.studio ? labels.studios.get(e.studio) ?? '' : '';
     const row = {
       key: `${n}:${e.at}`, n, kind: e.kind === 'decision' ? 'decision' : call ? 'call' : 'event',
-      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : 'Gateway',
+      // by: 'you': the user's own click in the dashboard (a window's Save / Restart / Stop).
+      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : e.by === 'you' ? 'You' : 'Gateway',
       where: [machineLabel, place].filter(Boolean),
       text: e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message,
       mono: call && !e.intent,
       chip: e.kind === 'decision' ? reasonChip(e) : null,
-      failed: Boolean(call && e.isError),
+      failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed),
       refused: e.kind === 'decision' && e.action === 'refuse',
       at: e.at, entry: e,
     };

@@ -100,3 +100,12 @@ test('G18: a playtest machine paired by code is tagged App, as on the Devices ma
   assert.equal(A.reachTag({ kind: 'thisPC' }), 'This PC');
   assert.equal(A.reachTag(undefined), 'This PC');
 });
+
+test("the user's own window buttons show as You, among the changes; a failed one is marked failed", () => {
+  const entries = [
+    { kind: 'event', type: 'studio-action', by: 'you', machine: 'win', studio: 'win:harbor', message: 'Saved Hollow Game', at: '2026-12-05T10:00:00.000Z' },
+    { kind: 'event', type: 'studio-action', by: 'you', machine: 'win', studio: 'win:harbor', message: 'Could not stop Hollow Game: a playtest', failed: true, at: '2026-12-05T10:01:00.000Z' },
+  ];
+  const rows = A.feedRows(entries, { filter: 'changes' }, { machines: new Map([['win', 'Windows PC']]), studios: new Map([['win:harbor', 'Hollow Game']]) });
+  assert.deepEqual(rows.map((r) => [r.who, r.text, r.failed]), [['You', 'Could not stop Hollow Game: a playtest', true], ['You', 'Saved Hollow Game', false]]);
+});

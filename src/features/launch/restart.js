@@ -7,7 +7,8 @@
 //      user's own Studio;
 //   2. no playtest turn and not in Play (Edit mode, read from the window);
 //   3. no unsaved changes against its undo baseline (unsaved.js): a window
-//      with edits, or one it can't judge, is left alone;
+//      with edits, or one it can't judge, is left alone (unless the user
+//      asked: discardUnsaved, the dashboard's Restart button);
 //   4. the caller's stillIdle() (no agent call in flight) right before it ends.
 // A test copy's file is kept (it is reopened, not thrown away). The reopened
 // window gets a new target_studio_id; the old one settles "closed", so
@@ -33,10 +34,10 @@ import { sameFile } from '../../machines/placeHost.js';
 export function createRestarter({ activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null }) {
   /**
    * @param {string} id the window's target_studio_id
-   * @param {{stillIdle?: () => boolean, why?: string}} [o]
+   * @param {{stillIdle?: () => boolean, why?: string, discardUnsaved?: boolean}} [o] discardUnsaved: the user asked (the dashboard's Restart), so unsaved edits do not stop it
    * @returns {Promise<RestartResult>}
    */
-  async function restart(id, { stillIdle = () => true, why = '' } = {}) {
+  async function restart(id, { stillIdle = () => true, why = '', discardUnsaved = false } = {}) {
     const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : '';
     if (!machine) return { ok: false, reason: 'bad_target', error: `not a target_studio_id: '${id}'` };
     if (guard.blocked('close', { machine, studio: id, summary: `Did not restart ${id}: observe mode` })) return { ok: false, reason: 'observe_mode' };
@@ -52,7 +53,7 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     if (state.mode !== 'Edit') return { ok: false, wait: true, reason: 'playing' };
     // 3. Unsaved work.
     const assessed = assessUnsaved(await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })), opened.undoBaseline ?? null);
-    if (assessed.unsaved !== 'none' && assessed.unsaved !== 'team_create') return { ok: false, reason: 'unsaved_changes', error: assessed.why };
+    if (!discardUnsaved && assessed.unsaved !== 'none' && assessed.unsaved !== 'team_create') return { ok: false, reason: 'unsaved_changes', error: assessed.why };
     // The process.
     const reach = hostFor(machine);
     if ('problem' in reach) return { ok: false, wait: true, reason: 'unreachable', error: reach.problem.summary };

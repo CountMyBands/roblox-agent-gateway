@@ -792,3 +792,26 @@ export const STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not insta
  * v2: lib/place-hosts.js:371
  */
 export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh arguments to reuse.";
+
+/**
+ * What the dashboard's window buttons (Save, Restart, Stop) say back, and what Activity records as the user's.
+ *
+ * Why: these are the user's own clicks on a Studio window or test copy (userActions.js), so the answer names the window and says plainly what happened or why not; {name} is the window, {error} the reason.
+ * Same for everyone: wording, not a preference.
+ * v2: none: v2's dashboard had no window buttons
+ * Learned from: the user, 2026-12-04: "give me buttons on studio windows and playtest copies to stop, publish, save, and relaunch"
+ * Applies to: POST /api/studio-action
+ */
+export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
+  saved: 'Saved {name}',
+  saveNeedsUser: 'Could not save {name}: Studio is waiting for someone at that machine (a dialog is open)',
+  saveBusy: 'Could not save {name}: Studio is busy, try again in a moment',
+  saveFailed: 'Could not save {name}: {error}',
+  stopped: 'Stopped {name}',
+  stopFailed: 'Could not stop {name}: {error}',
+  restarted: 'Restarting {name}',
+  restartPlaying: 'Could not restart {name}: a playtest is running there; stop it first',
+  restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open',
+  restartFailed: 'Could not restart {name}: {error}',
+  reopenFailed: 'Stopped {name} but could not open it again: {error}',
+});

@@ -339,3 +339,25 @@ test('N2: a machine whose sign-in check hangs does not hold a copy on another ma
     assert.ok(ms < TEST_COPIES_PICK_SIGN_IN_WAIT_MS * 2, `three picks took ${ms} ms: the hung check was waited out once`);
   } finally { release(); }
 });
+
+test("the user's Restart on a copy keeps its file and purpose (even with edits); Stop closes it at once and its file goes", async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const r = await s.open({ project: 'harbor' }, { intent: 'Verify the edge cleanup fix' });
+  const id = r.opened.target_studio_id;
+  s.studios.get(id).undo = 'Move';
+  const restarted = await s.launch.userActions.run(id, 'restart');
+  assert.equal(restarted.ok, true, restarted.error);
+  assert.equal(restarted.message, 'Restarting Verify the edge cleanup fix');
+  const launches = s.hosts.get('agent').launches;
+  assert.equal(launches.length, 2);
+  assert.equal(launches[1].spec.file, r.file, 'the same file reopened');
+  assert.ok(s.hosts.get('agent').files.has(r.file), 'the file is kept');
+  assert.deepEqual(s.tc.copies.list().map((c) => c.purpose), ['Verify the edge cleanup fix']);
+
+  const again = s.tc.copies.list()[0].target;
+  const stopped = await s.launch.userActions.run(again, 'stop');
+  assert.equal(stopped.ok, true, stopped.error);
+  assert.equal(stopped.unsaved_work, 'test_copy');
+  assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
+});

@@ -379,3 +379,34 @@ test('a project hosted on the Mac, end to end: added through the API, served the
   assert.equal(hub.status, 409, 'starting a server on the hub is refused too');
   assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });
+
+test("a window panel's buttons (the user): Save, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {
+  const map = sampleMap();
+  const by = (a) => Object.fromEntries(a.actions.map((x) => [x.key, [x.off, x.confirm]]));
+  const harbor = D.windowActions(map, 'win:harbor', { hub: true, now: NOW });
+  assert.equal(harbor?.name, 'Hollow Game');
+  assert.deepEqual(by(harbor), { save: [null, false], restart: [null, true], stop: [null, true] }, 'his own window: Close and Restart confirm (unsaved changes are lost)');
+  assert.deepEqual(harbor.actions.map((x) => x.label), ['Save', 'Restart', 'Close'], 'Close is the rebuild\'s close route (POST /api/studios/close); no Publish yet');
+  const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
+  assert.equal(copy?.copy, true);
+  assert.equal(copy?.name, 'Wave 3 check');
+  assert.deepEqual(by(copy), { save: [null, false], restart: [null, false], stop: [null, false] }, 'a copy the gateway opened goes at once');
+
+  assert.equal(D.windowActions(map, 'win:harbor', { hub: false, now: NOW })?.actions[2].off, 'Only the hub PC can do this');
+  const down = sampleMap();
+  down.machines.find((m) => m.id === 'win').state = 'down';
+  assert.equal(D.windowActions(down, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'Windows PC is not connected');
+  const stuck = sampleMap();
+  stuck.studios.find((s) => s.id === 'win:harbor').status = 'unresponsive';
+  assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { hub: true, now: NOW })), { save: ['Studio is not answering', false], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted');
+  const playing = sampleMap();
+  playing.studios.find((s) => s.id === 'win:harbor').heldBy = { label: 'tester', state: 'playing' };
+  assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW })?.actions[2].off, 'A playtest is running: stop it first');
+  const opening = sampleMap();
+  opening.testCopies[0].state = 'starting';
+  assert.equal(D.windowActions(opening, 'agent:wave3', { hub: true, now: NOW })?.actions[1].off, 'Still opening');
+  const watching = sampleMap();
+  watching.gateway.mode = 'observe';
+  assert.equal(D.windowActions(watching, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'The gateway is only watching for now');
+  assert.equal(D.windowActions(map, 'win:gone', { hub: true, now: NOW }), null);
+});

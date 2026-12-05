@@ -219,6 +219,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     deps: {
       ...shared, placeHost, signIn: signIn.watch,
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
+      // The window buttons' answers name the window as Devices does: its place's name.
+      windowName: (fullId) => S.place(fullId)?.place?.name ?? null,
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
       ...fd.launch,
     },
@@ -391,7 +393,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L },
     info: () => ({ version: VERSION, port: listening }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
