@@ -514,6 +514,20 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
 const HIDDEN_STATUS_WORDS = new Set(['Idle', 'Yours']);
 const visibleWord = (w) => (w && !HIDDEN_STATUS_WORDS.has(w) ? w : '');
 
+/** Small grey (or coloured when broken/needs-you) status icon for map and list rows; full wording in tooltip. */
+function statusBadge(status) {
+  const w = visibleWord(status?.word);
+  if (!w) return null;
+  const tone = status?.tone ?? 'plain';
+  const tip = status?.tip && status.tip !== w ? `${w} — ${status.tip}` : w;
+  let ic = 'timer';
+  if (tone === 'crit' || tone === 'warn') ic = 'warn';
+  else if (tone === 'use' || /agent working/i.test(w)) ic = 'bot';
+  else if (/^stopped$|^not opened$/i.test(w)) ic = 'stop';
+  const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
+  return h('span', { class: cls, 'data-tip': w, title: tip, 'aria-label': w }, icon(ic, 'dv-stic'));
+}
+
 /** @param {*} ctx */
 export async function mount(ctx) {
   ctx.setTitle('Devices');
@@ -742,7 +756,10 @@ export async function mount(ctx) {
           sel.ask = { kind: 'stop', win: e.body.window ?? null };
           break;
         }
-        sel.said = { ok: false, text: step === 'stop' ? closeErrorText(e) : humanError(e, 'That did not work.') };
+        // Roblox busy (a publish): calm grey, Try again (the confirm again, never by itself), its words under Technical.
+        sel.said = e?.body?.busy
+          ? { ok: false, calm: true, retry: step, tech: e.body.technical ?? null, text: humanError(e) }
+          : { ok: false, text: step === 'stop' ? closeErrorText(e) : humanError(e, 'That did not work.') };
         break;
       }
     }
@@ -831,18 +848,14 @@ export async function mount(ctx) {
   function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
     const isSel = sel && ((r.kind === 'rojo' && sel.kind === 'rojo' && sel.id === r.id) || (r.kind === 'studio' && sel.kind === 'studio' && sel.id === r.id) || (r.kind === 'copy' && sel.kind === 'copy' && sel.id === r.id));
-    const showWord = Boolean(visibleWord(r.status?.word));
-    const word = showWord
-      ? h('span', { class: `st${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`, 'data-tip': r.status.tip },
-        tone === 'crit' ? h('span', { class: 'dot bad' }) : tone === 'warn' ? h('span', { class: 'dot warn' }) : null, r.status.word)
-      : null;
+    const badge = statusBadge(r.status);
 
     if (r.kind === 'rojo') {
       const btn = h('button', {
         class: `dv-row pj ${tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : r.holder ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
         'data-row': `rojo:${r.id}`,
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', r.id); },
-      }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, word));
+      }, icon('folder'), h('span', { class: 'nm' }, r.name), badge ? h('span', { class: 'r' }, badge) : null);
       return h('div', { class: 'dv-row-wrap' }, btn,
         h('button', {
           class: 'dv-qbtn', type: 'button', title: 'Open in Projects', 'aria-label': `Open ${r.name} in Projects`,
@@ -853,6 +866,7 @@ export async function mount(ctx) {
     const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
     const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
+    const rightIcon = badge ?? updateTag(r.studio);
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': `studio:${r.id}`,
@@ -860,7 +874,7 @@ export async function mount(ctx) {
     },
     r.kind === 'copy' ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),
-    h('span', { class: 'r' }, updateTag(r.studio), word));
+    rightIcon ? h('span', { class: 'r' }, rightIcon) : null);
 
     return h('div', { class: 'dv-row-wrap' }, btn,
       tone === 'use' || r.kind === 'copy' ? h('button', {
@@ -970,7 +984,7 @@ export async function mount(ctx) {
               return h('li', null, h('button', { class: 'dv-open-b', onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }) },
                 r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
                 h('span', { class: 'nm' }, r.name),
-                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : visibleWord(r.status?.word))));
+                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
             })),
           ] : null));
       return;
@@ -1156,7 +1170,11 @@ export async function mount(ctx) {
         h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
       h('div', { class: 'dv-pbody' },
         sel.ask ? askBox() : null,
-        sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
+        sel.said?.calm ? h('div', { class: 'dv-said-calm' },
+          h('p', { class: 'dv-said' }, sel.said.text),
+          h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again'),
+          sel.said.tech ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono dv-said-tech' }, sel.said.tech)) : null)
+          : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
           h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),
           h('div', null,
