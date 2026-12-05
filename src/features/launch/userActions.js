@@ -14,18 +14,23 @@
 //            through the normal launch path (launcher.open: the launch gap,
 //            sign-in checks and warm-up hold as for any launch). A test copy
 //            restarts through restart.js and keeps its file, purpose and name.
-// Never during a playtest: close_studio and restart.js refuse that already.
+//   publish  a published place only (never a test copy or a file): saves it,
+//            then publish.js downloads that saved version and posts it to
+//            Open Cloud as the live version. The dashboard confirms first
+//            ("This updates the live game"); check() gives the button's reason.
+// Never during a playtest: close_studio and restart.js refuse that already;
+// publish checks it here.
 import { fill } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
 import { STUDIO_USER_ACTION_TEXTS } from '../../constants/launches.js';
 
 /**
- * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string}} ActionResult
- * @typedef {'save'|'stop'|'restart'} Action
+ * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null}} ActionResult
+ * @typedef {'save'|'publish'|'stop'|'restart'} Action
  */
 
 /** The actions, as the API takes them. */
-export const USER_ACTIONS = /** @type {const} */ (['save', 'stop', 'restart']);
+export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'restart']);
 
 /**
  * @param {object} o
@@ -36,8 +41,12 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'stop', 'restart']);
  * @param {ReturnType<typeof import('./restart.js').createRestarter>} o.restarter
  * @param {() => import('./closer.js').TestCopiesForClose|null} o.testCopies
  * @param {(fullId: string) => string|null} [o.windowName] the window's place name, as Devices shows it
+ * @param {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [o.placeInfo] the studios feature's place for a window
+ * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
+ * @param {import('./publish.js').Publisher|null} [o.publisher]
+ * @param {(fullId: string) => *} [o.playtestHolder]
  */
-export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null }) {
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null }) {
   /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
   const nameOf = (id) => {
     const copy = testCopies()?.testCopyOf(id);
@@ -75,6 +84,47 @@ export function createUserActions({ activity, studios, launcher, closer, restart
           : say(STUDIO_USER_ACTION_TEXTS.saveFailed, id, { error: r.error || r.status });
     record(id, message, ok);
     return ok ? { ok, message } : { ok, error: message };
+  }
+
+  /**
+   * The published place a window shows, or why it can't be published.
+   * @param {string} id @returns {{placeId: number, universeId: number|null}|{why: string}}
+   */
+  function publishable(id) {
+    if (testCopies()?.testCopyOf(id)) return { why: STUDIO_USER_ACTION_TEXTS.publishCopy };
+    const known = studios.identityOf(id);
+    const opened = launcher.openedAs(id);
+    if (known.file || opened?.place?.file) return { why: STUDIO_USER_ACTION_TEXTS.publishFile };
+    const info = placeInfo(id);
+    const placeId = Number(info?.placeId || known.placeId || opened?.place?.place_id || 0);
+    if (!placeId) return { why: STUDIO_USER_ACTION_TEXTS.publishNoPlace };
+    return { placeId, universeId: Number(info?.universeId || opened?.place?.universe_id || 0) || null };
+  }
+
+  /** @param {string} id @returns {Promise<ActionResult>} */
+  async function publish(id) {
+    const fail = (/** @type {string} */ message) => { record(id, message, false); return { ok: false, error: message }; };
+    const target = publishable(id);
+    if ('why' in target) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: target.why }));
+    if (!publisher) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: STUDIO_USER_ACTION_TEXTS.publishNotSetUp }));
+    if (playtestHolder(id)) return fail(say(STUDIO_USER_ACTION_TEXTS.publishPlaying, id));
+    let universeId = target.universeId;
+    if (!universeId) { try { universeId = await findUniverse(target.placeId); } catch { universeId = null; } }
+    if (!universeId) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: `the universe of place ${target.placeId} could not be looked up` }));
+    const why = await publisher.whyNot(universeId);
+    if (why) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: why }));
+    // Saved first, so Roblox's latest saved version is what the window shows.
+    const saved = await studios.save(id);
+    if (saved.status !== 'Saved' && saved.status !== 'NotNeeded') {
+      const reason = saved.status === 'NeedsUserAction' ? 'Studio is waiting for someone at that machine (a dialog is open)'
+        : saved.status === 'Busy' ? 'Studio is busy, try again in a moment' : `it could not be saved first (${saved.error || saved.status})`;
+      return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: reason }));
+    }
+    const out = await publisher.publish({ placeId: target.placeId, universeId });
+    if (!out.ok) return fail(say(STUDIO_USER_ACTION_TEXTS.publishFailed, id, { error: out.error }));
+    const message = say(STUDIO_USER_ACTION_TEXTS.published, id, { version: out.version ? ` (version ${out.version})` : '' });
+    record(id, message, true);
+    return { ok: true, message, version: out.version };
   }
 
   /** @param {string} id @returns {Promise<ActionResult>} */
@@ -119,6 +169,21 @@ export function createUserActions({ activity, studios, launcher, closer, restart
 
   return {
     /**
+     * Why each button that needs asking can't be used now (null when it can):
+     * Publish, for the panel (GET /api/studio-action/check). The rest the
+     * dashboard knows from the map.
+     * @param {string} id @returns {Promise<{publish: {off: string|null}}>}
+     */
+    async check(id) {
+      const target = publishable(String(id ?? '').trim());
+      if ('why' in target) return { publish: { off: target.why } };
+      if (!publisher) return { publish: { off: STUDIO_USER_ACTION_TEXTS.publishNotSetUp } };
+      let universeId = target.universeId;
+      if (!universeId) { try { universeId = await findUniverse(target.placeId); } catch { universeId = null; } }
+      return { publish: { off: await publisher.whyNot(universeId) } };
+    },
+
+    /**
      * Runs one of the user's buttons on a window.
      * @param {string} id the window's target_studio_id @param {string} action
      * @returns {Promise<ActionResult>}
@@ -128,6 +193,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       if (!target.includes(':')) return { ok: false, error: `Not a Studio window: '${target}'.` };
       named.set(target, nameOf(target));
       if (action === 'save') return save(target);
+      if (action === 'publish') return publish(target);
       if (action === 'stop') return stop(target);
       if (action === 'restart') return restart(target);
       return { ok: false, error: `Unknown action '${action}': ${USER_ACTIONS.join(', ')}.` };

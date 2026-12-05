@@ -814,4 +814,74 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open',
   restartFailed: 'Could not restart {name}: {error}',
   reopenFailed: 'Stopped {name} but could not open it again: {error}',
+  published: 'Published {name}{version}',
+  publishFailed: 'Could not publish {name}: {error}',
+  publishPlaying: 'Could not publish {name}: a playtest is running there; stop it first',
+  // The button's one-line reasons when Publish can't be used (and the refusals behind them).
+  publishCopy: 'A test copy is never published',
+  publishFile: 'Opened from a file, not from Roblox',
+  publishNoPlace: 'The gateway does not know which place this is',
+  publishNoKey: 'No Open Cloud key on the active upload account',
+  publishNeedsScope: 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys',
+  publishNotThisGame: "The key's universe-places Write does not include this game: add it at create.roblox.com › Open Cloud › API Keys",
+  publishKeyOff: 'The Open Cloud key is turned off or expired: turn it on at create.roblox.com › Open Cloud › API Keys',
+  publishNotSetUp: 'Publishing is not set up on this gateway',
 });
+
+/**
+ * Open Cloud Place Publishing: where a place file becomes the place's live version.
+ *
+ * Why: Studio has no publish tool and the plugin can't publish, so the window panel's Publish posts the saved place here (versionType=Published updates the live game).
+ * v2: none: v2 could not publish
+ * Platform fact (Studio, Roblox or the OS).
+ * Learned from: the user, 2026-12-05: "yes, build it" (Publish on the window panel)
+ * Applies to: POST /api/studio-action (publish)
+ */
+export const STUDIO_PUBLISH_URL = 'https://apis.roblox.com/universes/v1/{universeId}/places/{placeId}/versions?versionType=Published';
+
+/**
+ * Open Cloud key introspection: what an API key may do.
+ *
+ * Why: Publish is disabled, with the reason, when the active account's key lacks universe-places Write, instead of failing after the save and download.
+ * v2: none: v2 could not publish
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: GET /api/studio-action/check, POST /api/studio-action (publish)
+ */
+export const STUDIO_PUBLISH_KEY_CHECK_URL = 'https://apis.roblox.com/api-keys/v1/introspect';
+
+/**
+ * The key permission publishing needs.
+ *
+ * Why: Open Cloud Place Publishing accepts only keys with the universe-places API system's Write operation.
+ * v2: none: v2 could not publish
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: GET /api/studio-action/check
+ */
+export const STUDIO_PUBLISH_SCOPE = Object.freeze({ name: 'universe-places', operation: 'write' });
+
+/**
+ * How long a key's answer to "may it publish?" is kept (ms).
+ *
+ * Why: The panel asks each time a window is opened in it; a key's permissions rarely change, and five minutes lets a newly added permission show soon.
+ * v2: none: v2 could not publish
+ * Applies to: GET /api/studio-action/check
+ */
+export const STUDIO_PUBLISH_KEY_CHECK_CACHE_MS = 5 * 60_000;
+
+/**
+ * Longest wait for each Open Cloud call while publishing (ms).
+ *
+ * Why: A place file can be tens of MB; two minutes covers the upload on a slow line without leaving the button spinning forever.
+ * v2: none: v2 could not publish
+ * Applies to: POST /api/studio-action (publish)
+ */
+export const STUDIO_PUBLISH_TIMEOUT_MS = 120_000;
+
+/**
+ * Longest Roblox error detail kept in a publish failure (characters).
+ *
+ * Why: Enough of Roblox's answer to say what went wrong, without pasting an HTML page into the panel.
+ * v2: none: v2 could not publish
+ * Applies to: POST /api/studio-action (publish)
+ */
+export const STUDIO_PUBLISH_ERROR_CHARS = 200;

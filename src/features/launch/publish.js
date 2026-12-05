@@ -1,0 +1,145 @@
+// @ts-check
+// Publishing a place from the dashboard (the window panel's Publish button,
+// launch/userActions.js). Studio has no publish tool and the plugin can't
+// publish, so the gateway does it the way Open Cloud allows:
+//
+//   1. the window is saved first (save_place, in userActions.js), so Roblox's
+//      latest saved version is what the window shows;
+//   2. that version is downloaded (the test copies' download: the active
+//      upload account's place key, else its cookie);
+//   3. it is posted to Open Cloud Place Publishing as a Published version,
+//      signed with the active account's place key (universe-places:write).
+//
+// Before the button is offered, the key is asked what it may do (Open Cloud's
+// key introspection); a key without universe-places:write disables Publish
+// with the reason. A key that can't be asked (offline, Roblox down) leaves
+// the button on: Roblox's own refusal is the answer then.
+import crypto from 'node:crypto';
+import { fill } from '../../core/text.js';
+import {
+  STUDIO_PUBLISH_URL, STUDIO_PUBLISH_KEY_CHECK_URL, STUDIO_PUBLISH_SCOPE, STUDIO_PUBLISH_KEY_CHECK_CACHE_MS,
+  STUDIO_PUBLISH_TIMEOUT_MS, STUDIO_PUBLISH_ERROR_CHARS, STUDIO_USER_ACTION_TEXTS,
+} from '../../constants/launches.js';
+
+const UNAUTHORIZED = 401; // not-a-rule: HTTP status
+const FORBIDDEN = 403; // not-a-rule: HTTP status
+/** Enough of a place file's start to tell binary from XML. */
+const HEAD_BYTES = 16; // not-a-rule: file format
+
+/**
+ * What an introspected key may do about publishing (STUDIO_PUBLISH_SCOPE):
+ * 'yes', 'no' (no universe-places Write at all), 'notThisGame' (Write limited
+ * to other games: the scope's universeIds, where '*' means every game), or
+ * 'off' (the key is disabled or expired). Roblox omits universeIds on scopes
+ * that are not limited. Scopes may come as objects ({name, operations}) or as
+ * 'name:operation' strings.
+ * @param {*} body the introspection answer @param {number|string|null} [universeId] the game to publish; unknown checks the permission only
+ * @returns {'yes'|'no'|'notThisGame'|'off'}
+ */
+export function keyMayPublish(body, universeId = null) {
+  if (body?.enabled === false || body?.expired === true) return 'off';
+  const scopes = Array.isArray(body?.scopes) ? body.scopes : [];
+  const { name, operation } = STUDIO_PUBLISH_SCOPE;
+  const writes = scopes.filter((/** @type {*} */ s) => (typeof s === 'string'
+    ? s === `${name}:${operation}`
+    : s?.name === name && (Array.isArray(s.operations) ? s.operations.includes(operation) : s.operation === operation)));
+  if (!writes.length) return 'no';
+  if (universeId == null) return 'yes';
+  const covers = (/** @type {*} */ s) => typeof s === 'string' || !Array.isArray(s.universeIds) || s.universeIds.some((/** @type {*} */ u) => u === '*' || String(u) === String(universeId));
+  return writes.some(covers) ? 'yes' : 'notThisGame';
+}
+
+/** Roblox's error detail, short. @param {Response} response */
+async function errorOf(response) {
+  const text = await response.text().catch(() => '');
+  let detail = text.slice(0, STUDIO_PUBLISH_ERROR_CHARS);
+  try { const json = JSON.parse(text); detail = json.errors?.[0]?.message || json.message || detail; } catch { /* not JSON */ }
+  return `HTTP ${response.status}${detail ? `: ${detail}` : ''}`;
+}
+
+/**
+ * @param {object} o
+ * @param {typeof fetch} [o.fetch]
+ * @param {() => Promise<string>} o.key the active upload account's place key ('' when none)
+ * @param {(placeId: number) => Promise<{bytes: Buffer}>} o.download Roblox's latest saved version of a place
+ * @param {() => number} [o.now]
+ */
+export function createPublisher({ fetch: doFetch = globalThis.fetch, key, download, now = Date.now }) {
+  /** Each key's introspection answer (its scopes, never the key), by the key's hash. @type {Map<string, {at: number, body: *}>} */
+  const asked = new Map();
+
+  /** keyMayPublish's answer from Open Cloud, null when it could not be asked. @param {string} apiKey @param {number|null} universeId */
+  async function mayPublish(apiKey, universeId) {
+    const id = crypto.createHash('sha256').update(apiKey).digest('hex');
+    const hit = asked.get(id);
+    if (hit && now() - hit.at < STUDIO_PUBLISH_KEY_CHECK_CACHE_MS) return keyMayPublish(hit.body, universeId);
+    try {
+      const response = await doFetch(STUDIO_PUBLISH_KEY_CHECK_URL, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apiKey }),
+        signal: AbortSignal.timeout(STUDIO_PUBLISH_TIMEOUT_MS),
+      });
+      if (!response.ok) return null;
+      const answer = await response.json();
+      const body = { enabled: answer?.enabled, expired: answer?.expired, scopes: answer?.scopes };
+      asked.set(id, { at: now(), body });
+      return keyMayPublish(body, universeId);
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    /**
+     * Why Publish can't be used on a game now, or null. Asks Open Cloud at
+     * most once per key per STUDIO_PUBLISH_KEY_CHECK_CACHE_MS.
+     * @param {number|null} [universeId] @returns {Promise<string|null>}
+     */
+    async whyNot(universeId = null) {
+      const apiKey = await key();
+      if (!apiKey) return STUDIO_USER_ACTION_TEXTS.publishNoKey;
+      const may = await mayPublish(apiKey, universeId);
+      return may === 'no' ? STUDIO_USER_ACTION_TEXTS.publishNeedsScope
+        : may === 'notThisGame' ? STUDIO_USER_ACTION_TEXTS.publishNotThisGame
+          : may === 'off' ? STUDIO_USER_ACTION_TEXTS.publishKeyOff
+            : null;
+    },
+
+    /**
+     * Downloads the place's latest saved version and publishes it.
+     * @param {{placeId: number, universeId: number}} o
+     * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string}>}
+     */
+    async publish({ placeId, universeId }) {
+      const apiKey = await key();
+      if (!apiKey) return { ok: false, error: STUDIO_USER_ACTION_TEXTS.publishNoKey };
+      /** @type {Buffer} */
+      let bytes;
+      try {
+        ({ bytes } = await download(placeId));
+      } catch (e) {
+        return { ok: false, error: `its saved version could not be downloaded (${e instanceof Error ? e.message : String(e)})` };
+      }
+      // A place file is binary (.rbxl, starts "<roblox!") unless it is XML (.rbxlx, "<roblox " or "<roblox xmlns").
+      const head = bytes.subarray(0, HEAD_BYTES).toString('latin1').trimStart();
+      const xml = head.startsWith('<roblox') && !head.startsWith('<roblox!');
+      try {
+        const response = await doFetch(fill(STUDIO_PUBLISH_URL, { universeId, placeId }), {
+          method: 'POST',
+          headers: { 'x-api-key': apiKey, 'content-type': xml ? 'application/xml' : 'application/octet-stream' },
+          body: new Uint8Array(bytes),
+          signal: AbortSignal.timeout(STUDIO_PUBLISH_TIMEOUT_MS),
+        });
+        if (!response.ok) {
+          const error = await errorOf(response);
+          return { ok: false, error: response.status === UNAUTHORIZED || response.status === FORBIDDEN ? `${error} (${STUDIO_USER_ACTION_TEXTS.publishNeedsScope})` : error };
+        }
+        const body = await response.json().catch(() => ({}));
+        return { ok: true, version: Number.isInteger(body?.versionNumber) ? body.versionNumber : null, bytes: bytes.length };
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : String(e) };
+      }
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createPublisher>} Publisher */

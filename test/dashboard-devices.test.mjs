@@ -380,17 +380,20 @@ test('a project hosted on the Mac, end to end: added through the API, served the
   assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });
 
-test("a window panel's buttons (the user): Save, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {
+test("a window panel's buttons (the user): Save, Publish, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {
   const map = sampleMap();
   const by = (a) => Object.fromEntries(a.actions.map((x) => [x.key, [x.off, x.confirm]]));
-  const harbor = D.windowActions(map, 'win:harbor', { hub: true, now: NOW });
+  const harbor = D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null } });
   assert.equal(harbor?.name, 'Hollow Game');
-  assert.deepEqual(by(harbor), { save: [null, false], restart: [null, true], stop: [null, true] }, 'his own window: Close and Restart confirm (unsaved changes are lost)');
-  assert.deepEqual(harbor.actions.map((x) => x.label), ['Save', 'Restart', 'Close'], 'Close is the rebuild\'s close route (POST /api/studios/close); no Publish yet');
+  assert.deepEqual(by(harbor), { save: [null, false], publish: [null, true], restart: [null, true], stop: [null, true] }, 'his own window: Publish, Close and Restart confirm');
+  assert.deepEqual(harbor.actions.map((x) => x.label), ['Save', 'Publish', 'Restart', 'Close'], 'Close is the rebuild\'s close route (POST /api/studios/close)');
+  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW })).publish[0], 'Checking the upload key…', 'while the server is asked');
+  const noScope = 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys';
+  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: noScope } })).publish[0], noScope, "the server's reason, as is");
   const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
   assert.equal(copy?.copy, true);
   assert.equal(copy?.name, 'Wave 3 check');
-  assert.deepEqual(by(copy), { save: [null, false], restart: [null, false], stop: [null, false] }, 'a copy the gateway opened goes at once');
+  assert.deepEqual(by(copy), { save: [null, false], restart: [null, false], stop: [null, false] }, 'a copy the gateway opened goes at once, and is never published');
 
   assert.equal(D.windowActions(map, 'win:harbor', { hub: false, now: NOW })?.actions[2].off, 'Only the hub PC can do this');
   const down = sampleMap();
@@ -398,10 +401,11 @@ test("a window panel's buttons (the user): Save, Restart, Close; the user's own 
   assert.equal(D.windowActions(down, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'Windows PC is not connected');
   const stuck = sampleMap();
   stuck.studios.find((s) => s.id === 'win:harbor').status = 'unresponsive';
-  assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { hub: true, now: NOW })), { save: ['Studio is not answering', false], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted');
+  assert.deepEqual(by(D.windowActions(stuck, 'win:harbor', { hub: true, now: NOW, publish: { off: null } })), { save: ['Studio is not answering', false], publish: ['Studio is not answering', true], restart: [null, true], stop: [null, true] }, 'a stuck Studio can still be stopped or restarted, not saved or published');
   const playing = sampleMap();
   playing.studios.find((s) => s.id === 'win:harbor').heldBy = { label: 'tester', state: 'playing' };
   assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW })?.actions[2].off, 'A playtest is running: stop it first');
+  assert.equal(D.windowActions(playing, 'win:harbor', { hub: true, now: NOW, publish: { off: null } })?.actions[1].off, 'A playtest is running: stop it first', 'Publish too');
   const opening = sampleMap();
   opening.testCopies[0].state = 'starting';
   assert.equal(D.windowActions(opening, 'agent:wave3', { hub: true, now: NOW })?.actions[1].off, 'Still opening');

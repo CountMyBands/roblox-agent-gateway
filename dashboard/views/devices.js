@@ -243,15 +243,17 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
 }
 
 /**
- * A window panel's buttons: Save and Restart (POST /api/studio-action) and
- * Close (POST /api/studios/close, close_studio's own checks), each with the
+ * A window panel's buttons: Save, Publish and Restart (POST /api/studio-action)
+ * and Close (POST /api/studios/close, close_studio's own checks), each with the
  * one-line reason it can't be used now (null when it can). the user's own windows
- * confirm before Close and Restart (unsaved edits are thrown away); test
- * copies the gateway opened close and restart at once.
- * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number}} o
- * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
+ * confirm before Close and Restart (unsaved edits are thrown away) and before
+ * Publish (it updates the live game); test copies the gateway opened close and
+ * restart at once and are never published. publish: the server's answer for
+ * this window (GET /api/studio-action/check), undefined while it is being asked.
+ * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number, publish?: {off: string|null}}} o
+ * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
  */
-export function windowActions(map, id, { hub, now }) {
+export function windowActions(map, id, { hub, now, publish }) {
   const s = (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null;
   const c = (map.testCopies ?? []).find((/** @type {*} */ x) => x.target === id) ?? null;
   if (!s && !c) return null;
@@ -272,6 +274,8 @@ export function windowActions(map, id, { hub, now }) {
     copy: Boolean(c), name,
     actions: [
       { key: 'save', label: 'Save', off: all ?? stuck, confirm: false },
+      // Publish saves first, so a window that can't save can't publish.
+      ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: all ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
       { key: 'restart', label: 'Restart', off: all, confirm: !c },
       { key: 'stop', label: 'Close', off: all, confirm: !c },
     ],
@@ -553,12 +557,21 @@ export async function mount(ctx) {
 
   /** The window's Save / Restart / Close row, the confirm that replaces it, and the last answer. @param {string} id */
   function actionsRow(id) {
-    const a = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now() });
+    const a = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now(), publish: panel?.kind === 'studio' ? panel.publish : undefined });
     if (!a || panel?.kind !== 'studio') return null;
     const p = panel;
-    const busyWord = { save: 'Saving…', restart: 'Restarting…', stop: 'Closing…' };
+    const busyWord = { save: 'Saving…', publish: 'Publishing…', restart: 'Restarting…', stop: 'Closing…' };
     const said = p.said ? h('p', { class: `dv-said${p.said.ok ? '' : ' bad'}` }, p.said.text) : null;
     const asking = p.ask ? a.actions.find((x) => x.key === p.ask) : null;
+    if (asking?.key === 'publish') {
+      // Publish saves first on its own, so there is no "Save first" here.
+      return h('div', { class: 'dv-acts' },
+        h('div', { class: 'dv-ask' },
+          h('p', null, h('b', null, `Publish ${a.name}?`), ' This updates the live game.'),
+          h('div', { class: 'dv-ask-b' },
+            h('button', { class: 'btn', onclick: () => act(id, 'publish') }, 'Publish'),
+            h('button', { class: 'btn', onclick: () => { p.ask = null; draw(); } }, 'Cancel'))));
+    }
     if (asking) {
       const verb = asking.key === 'stop' ? 'Close' : 'Restart';
       return h('div', { class: 'dv-acts' },
@@ -578,7 +591,8 @@ export async function mount(ctx) {
         // The reason sits on a wrapper: a disabled button gets no hover.
         return x.off ? h('span', { class: 'dv-act-off', tabindex: 0, 'data-tip': x.off }, button) : button;
       })),
-      a.actions.every((x) => x.off && x.off === a.actions[0].off) ? h('p', { class: 'dv-said muted' }, a.actions[0].off) : null,
+      // Each reason once, as a quiet line (a hover tip alone gets cut off at the panel's edge); not the brief 'Checking…'.
+      [...new Set(a.actions.map((x) => x.off).filter((x) => x && !x.endsWith('…')))].map((why) => h('p', { class: 'dv-said muted' }, why)),
       said);
   }
 
@@ -587,17 +601,17 @@ export async function mount(ctx) {
     if (!panel) return null;
     if (panel.kind === 'project') return [panel.kind, panel.id, panel.error, panel.busy, JSON.stringify(panel.picker)];
     // A window's panel: its process, its file and the minute (the uptime ticks).
-    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
+    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), JSON.stringify(panel.publish), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
     return [panel.kind, panel.id];
   }
   /** @param {*} p */
   function openPanel(p) {
-    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null } : p;
+    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null, publish: undefined } : p;
     lastSig = '';
     draw();
     if (!moved) requestAnimationFrame(fit);
     if (panel.kind === 'project') void loadPicker(panel.id);
-    if (panel.kind === 'studio') void loadProcess(panel.id);
+    if (panel.kind === 'studio') { void loadProcess(panel.id); if (isHub()) void loadPublish(panel.id); }
   }
 
   /** The window's OS process (PID and how long it has run), read once when its panel opens. @param {string} id */
@@ -608,11 +622,20 @@ export async function mount(ctx) {
     panel.proc = { ...proc, at: Date.now() };
     draw();
   }
+  /** Asks whether Publish can be used on the window (GET /api/studio-action/check). @param {string} id */
+  async function loadPublish(id) {
+    let out;
+    try { out = (await get(`/studio-action/check?id=${encodeURIComponent(id)}`))?.publish ?? { off: null }; } catch (e) { out = { off: e?.message ?? 'Could not check the upload key' }; }
+    if (panel?.kind !== 'studio' || panel.id !== id) return;
+    panel.publish = out;
+    draw();
+  }
   /**
-   * Runs one of the window's buttons. Save first: save, then the confirmed action. Close goes through
-   * POST /api/studios/close (the rebuild's route, close_studio's checks): confirm: true once the user said yes;
-   * a window it still wants confirmed (409 needsConfirm: his own, or unsaved edits) asks here first.
-   * @param {string} id @param {'save'|'restart'|'stop'} action @param {{saveFirst?: boolean, confirmed?: boolean}} [o]
+   * Runs one of the window's buttons. Save first: save, then the confirmed action. Save, Publish and Restart go
+   * through POST /api/studio-action; Close through POST /api/studios/close (the rebuild's route, close_studio's
+   * checks): confirm: true once the user said yes; a window it still wants confirmed (409 needsConfirm: his own, or
+   * unsaved edits) asks here first.
+   * @param {string} id @param {'save'|'publish'|'restart'|'stop'} action @param {{saveFirst?: boolean, confirmed?: boolean}} [o]
    */
   async function act(id, action, { saveFirst = false, confirmed = false } = {}) {
     if (panel?.kind !== 'studio' || panel.id !== id) return;

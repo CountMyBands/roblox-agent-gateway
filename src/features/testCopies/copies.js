@@ -823,7 +823,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** One copy by its window, or null. @param {string} targetStudioId */
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
-  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget };
+  // downloadPlace: a place's latest saved version, for the window panel's Publish (launch/publish.js).
+  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget, downloadPlace: download };
 }
 
 /** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

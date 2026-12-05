@@ -221,6 +221,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // The window buttons' answers name the window as Devices does: its place's name.
       windowName: (fullId) => S.place(fullId)?.place?.name ?? null,
+      // Publish: the window's place and universe, and the active upload account's place key.
+      placeInfo: (fullId) => S.place(fullId)?.place ?? null,
+      publishKey: async () => {
+        const accounts = uploads?.service.accounts;
+        const account = accounts?.active() ?? null;
+        return accounts && account ? accounts.keyFor(account, 'place') : '';
+      },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
       ...fd.launch,
     },

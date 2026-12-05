@@ -173,6 +173,19 @@ roblox.routes.places = (/** @type {*} */ call) => {
   return undefined;
 };
 
+// Publish (the window panel): the demo key may publish unless DEMO_KEY_NO_PUBLISH=1 (to see the disabled button's reason).
+// Place Publishing answers a new version number; nothing reaches Roblox.
+let demoVersion = 17;
+roblox.routes.publish = (/** @type {*} */ call) => {
+  if (call.host !== 'apis.roblox.com') return undefined;
+  const reply = (/** @type {*} */ body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  if (call.path === '/api-keys/v1/introspect') {
+    return reply({ name: 'Demo key', enabled: true, expired: false, scopes: [{ name: 'asset', operations: ['read', 'write'] }, ...(process.env.DEMO_KEY_NO_PUBLISH === '1' ? [] : [{ name: 'universe-places', operations: ['write'] }])] });
+  }
+  if (/^\/universes\/v1\/\d+\/places\/\d+\/versions$/.test(call.path) && call.method === 'POST') return reply({ versionNumber: ++demoVersion });
+  return undefined;
+};
+
 // The screening calls every image clear except those named here (a judgement call: a person decides).
 const CAUTION = new Set(['skull_badge', 'blood_drop', 'knife_icon', 'bomb_icon', 'warning_sign', 'graffiti_tag', 'skull_rock', 'mine_bomb', 'rust_dagger', 'blood_spatter', 'warn_post', 'wall_tag_01', 'scope_mark', 'red_splash', 'cave_skull', 'blade_decal', 'hazard_spray', 'blast_mark']);
 const REASONS = { skull: 'A skull may read as gore at small sizes', blood: 'Red splatter may trip Roblox\'s gore moderation', knife: 'A blade on its own can read as a weapon ad', bomb: 'Explosives imagery is a judgement call', tag: 'Graffiti text needs a look for hidden words' };

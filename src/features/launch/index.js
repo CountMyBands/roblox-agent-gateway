@@ -16,6 +16,7 @@ import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
 import { createRestarter } from './restart.js';
 import { createUserActions } from './userActions.js';
+import { createPublisher } from './publish.js';
 import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
@@ -38,6 +39,9 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
+ * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
+ * @property {() => Promise<string>} [publishKey]  the active upload account's place key, '' when none (Publish)
+ * @property {import('./publish.js').Publisher|null} [publisher]  replaces the Open Cloud publisher (tests)
  *
  * @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, hidden?: boolean, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}} FeatureTool
  */
@@ -65,9 +69,10 @@ export function createFeature(ctx) {
 
   /** @type {ReturnType<typeof createBaselines>|null} */
   let baselines = null;
+  const findUniverse = deps.findUniverse ?? universeLookup(deps.fetch ?? fetch);
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
-    findUniverse: deps.findUniverse ?? universeLookup(deps.fetch ?? fetch),
+    findUniverse,
     onConnected: (fullId) => { void baselines?.capture(fullId); },
     exampleMachine,
   });
@@ -76,7 +81,18 @@ export function createFeature(ctx) {
   // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
-  const userActions = createUserActions({ activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName });
+  // Publish (publish.js): the active upload account's place key, and the test copies' download of a place's latest saved version.
+  const publisher = deps.publisher !== undefined ? deps.publisher : deps.publishKey ? createPublisher({
+    fetch: deps.fetch ?? fetch, key: deps.publishKey, now,
+    download: async (placeId) => {
+      if (!testCopies?.downloadPlace) throw new Error('the test copies feature is not running');
+      return testCopies.downloadPlace(placeId);
+    },
+  }) : null;
+  const userActions = createUserActions({
+    activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName,
+    placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder,
+  });
 
   /** @type {FeatureTool[]} */
   const tools = [

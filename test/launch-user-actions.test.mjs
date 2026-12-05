@@ -75,7 +75,7 @@ test('Restart on a window whose place is unknown says so and changes nothing', a
 
 test('an unknown action or target is refused', async () => {
   const s = await setup();
-  assert.match((await s.run('win:mine', 'publish')).error, /Unknown action 'publish': save, stop, restart/);
+  assert.match((await s.run('win:mine', 'explode')).error, /Unknown action 'explode': save, publish, stop, restart/);
   assert.match((await s.run('nothing', 'save')).error, /Not a Studio window/);
 });
 
@@ -87,9 +87,14 @@ test('POST /api/studio-action: hub only, refused in observe mode, a failure is a
     g.gw.router.mode = 'full';
     const token = (await g.api('POST', '/devices/agent/tokens')).body.token;
     assert.equal((await g.api('POST', '/studio-action', { id: 'win:alpha', action: 'stop' }, { as: token })).status, 403, 'a device may not');
-    const bad = await g.api('POST', '/studio-action', { id: 'win:alpha', action: 'publish' });
+    const bad = await g.api('POST', '/studio-action', { id: 'win:alpha', action: 'explode' });
     assert.equal(bad.status, 409);
-    assert.match(bad.body.error, /Unknown action 'publish'/);
+    assert.match(bad.body.error, /Unknown action 'explode'/);
+    // The panel's Publish check: hub only, one reason or null.
+    assert.equal((await g.api('GET', '/studio-action/check?id=win:alpha', undefined, { as: token })).status, 403, 'a device may not');
+    const check = await g.api('GET', '/studio-action/check?id=win:alpha');
+    assert.equal(check.status, 200);
+    assert.ok('off' in check.body.publish, JSON.stringify(check.body));
   } finally {
     await g.close();
   }
