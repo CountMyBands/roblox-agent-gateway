@@ -130,13 +130,21 @@ try {
   const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "electron", "package.json"), "utf8")).version;
   localElectron = fs.readFileSync(path.join(electronDist, "version"), "utf8").trim() === wanted && fs.existsSync(path.join(electronDist, "electron.exe"));
 } catch {}
+// The version: the newest release tag CI made at or before HEAD (release.yml tags v3.0.<run number>), so the hub
+// says the same number as the Mac and paired devices. package.json's own version (3.0.0) is only the base CI
+// stamps from. Ahead of the tag, buildCommit still says exactly what runs. Only shown on the hub: its app never
+// self-updates (app/updater.js runs on paired devices).
+spawnSync("git", ["fetch", "--quiet", "--tags"], { cwd: ROOT, windowsHide: true, timeout: 20_000 });
+const releaseTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD").stdout.trim();
+const releaseVersion = /^v\d+\.\d+\.\d+$/.test(releaseTag) ? releaseTag.slice(1) : null;
 const packFlags = [
   ...(commit ? [`-c.extraMetadata.buildCommit=${commit}`, `-c.extraMetadata.buildDirty=${dirty}`] : []),
+  ...(releaseVersion ? [`-c.extraMetadata.version=${releaseVersion}`] : []),
   ...(localElectron ? [`-c.electronDist=${electronDist}`] : []),
   `-c.directories.output=${NEXT_OUT}`,
 ];
 const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`).join(" ")}` : "";
-say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
+say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}${releaseVersion ? ` as ${releaseVersion}` : ""}...`);
 try { fs.rmSync(NEXT_OUT, { recursive: true, force: true }); }
 catch (error) { console.error(`[update] ${heldMessage(NEXT_OUT, error.code)} The running app was not touched.`); process.exit(1); }
 const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: packRoot, stdio: "inherit", shell: true, env: cleanEnv() });
