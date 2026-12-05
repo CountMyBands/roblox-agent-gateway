@@ -438,6 +438,45 @@ export function hostAction(column, { hub }) {
   return { enabled: false, tip: `Allow it in Settings › ${column.label} › Machine may host Rojo projects` };
 }
 
+/** A gateway id for a Studio nobody could identify: "agent:84261289-fca0-…" (a machine, then a long hex id). */
+const RAW_STUDIO_ID = /^[\w.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
+
+/**
+ * A Studio window's human name, never a raw id (the user, 2026-12-05): a copy's
+ * purpose, else its place, else its window name; "Unidentified Studio" when
+ * all the gateway has is an id.
+ * @param {{target_studio_id?: string, name?: string, kind?: string}} w @param {*} [s] its /api/devices-map studio row
+ */
+export function studioName(w, s) {
+  const id = String(w.target_studio_id ?? s?.id ?? '');
+  if (w.kind === 'testCopy' && s?.purpose && s.purpose !== id && !RAW_STUDIO_ID.test(String(s.purpose))) return String(s.purpose);
+  // One naming rule (readableStudioName); its plain last resort reads "Unidentified Studio" here (the user, via the orchestrator).
+  const name = readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
+  return name === 'Studio window' ? 'Unidentified Studio' : name;
+}
+
+/**
+ * The "Synced window" picker's rows (Devices' project panel and Projects):
+ * the window it syncs into, then the ones it may move to (the place's own
+ * first), each named for a person; the windows it can't sync to folded apart
+ * ("N others can't sync", the user 2026-12-05).
+ * @param {*} picker GET /api/rojo/projects/:id/windows @param {*} map /api/devices-map @param {(machine: string) => string} labelOf
+ * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, kind: string, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
+ */
+export function syncChoices(picker, map, labelOf) {
+  const studioOf = (/** @type {string} */ id) => (map?.studios ?? []).find((/** @type {*} */ s) => s.id === id);
+  const choices = []; const refused = [];
+  for (const w of picker?.windows ?? []) {
+    const s = studioOf(w.target_studio_id);
+    const title = `${labelOf(w.machine)} · ${studioName(w, s)}`;
+    if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
+    const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Your Studio';
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
+  }
+  choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
+  return { choices, refused };
+}
+
 // ------------------------------------------------------------ the view
 
 /** @param {*} ctx */
@@ -921,37 +960,40 @@ export async function mount(ctx) {
     const picker = panel.picker;
     const hub = isHub();
     const labelOf = (/** @type {string} */ id) => model.columns.find((c) => c.id === id)?.label ?? id;
-    const studioOf = (/** @type {string} */ id) => (data?.studios ?? []).find((s) => s.id === id);
     const disabled = panel.busy || !hub;
     const onlyHub = hub ? null : 'Only the hub PC can move a sync';
     const choice = (/** @type {*} */ o) => h('div', { class: `dv-choice${o.on ? ' on' : ''}${o.refused ? ' refused' : ''}` },
       h('span', { class: `radio${o.on ? ' on' : ''}`, 'aria-hidden': 'true' }),
       h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, o.title), h('div', { class: 'csub', 'data-tip': o.tip || null }, o.sub)),
       o.button);
-    const windows = picker?.windows ?? [];
     const holderId = picker?.holder?.target_studio_id ?? null;
+    const { choices, refused } = syncChoices(picker, data, labelOf);
+    const pid = panel.id;
     render(panelEl,
-      head(icon('folder'), h('span', null, entry?.name ?? panel.id, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null), h('span', { class: 'rojo-sub', 'data-tip': hostLabel ? `Its folder and Rojo server are on ${hostLabel}` : null }, rojoMark(12), hostLabel ? `Rojo project · on ${hostLabel}` : 'Rojo project')),
+      h('div', { class: 'dv-phead' },
+        h('div', { class: 'pic' }, icon('folder')),
+        h('div', { class: 'pt' },
+          h('div', { class: 'ptitle' }, h('span', null, entry?.name ?? pid, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null)),
+          h('div', { class: 'psub' }, h('span', { class: 'rojo-sub', 'data-tip': hostLabel ? `Its folder and Rojo server are on ${hostLabel}` : null }, rojoMark(12), hostLabel ? `Rojo project · on ${hostLabel}` : 'Rojo project')),
+          // the user, 2026-12-05: "this should have a button on it, say 'View in Projects'": Projects opens with it expanded.
+          h('div', { class: 'dv-phead-acts' },
+            h('button', { class: 'btn small dv-pview', 'data-tip': 'Start, stop, logs and details on the Projects page', onclick: () => ctx.navigate(`#/projects/${encodeURIComponent(pid)}`) }, 'View in Projects ↗'))),
+        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: closePanel }, icon('close'))),
       h('div', { class: 'dv-pbody' },
         h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted' }, '1 at a time')),
         !picker && !panel.error ? h('p', { class: 'muted' }, 'Loading…') : null,
         picker ? h('div', { class: 'dv-choices' },
-          windows.map((w) => {
-            const s = studioOf(w.target_studio_id);
-            const name = w.kind === 'testCopy' ? (s?.purpose || w.name) : (s?.place?.name || w.name || w.target_studio_id);
-            const title = `${labelOf(w.machine)} · ${name}`;
-            if (w.holds) {
-              return choice({ on: true, title, sub: `Syncing${picker.holder?.userStudio ? ' · your Studio' : ''}`,
-                button: h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'disconnect' }) }, 'Disconnect') });
-            }
-            if (!w.allowed) return choice({ refused: true, title, sub: 'Can\'t sync here', tip: w.why });
-            const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Your Studio';
-            const st = s ? windowStatus(s, { now: Date.now() }) : null;
-            return choice({ title, sub: `${kind}${st?.tone === 'use' ? ' · agent working' : ''}`,
-              button: h('button', { class: `btn small${w.placeMatches ? ' primary' : ''}`, disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'move', target_studio_id: w.target_studio_id }) }, 'Move here') });
-          }),
+          choices.map((c) => (c.holds
+            ? choice({ on: true, title: c.title, sub: `Syncing${picker.holder?.userStudio ? ' · your Studio' : ''}`,
+              button: h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'disconnect' }) }, 'Disconnect') })
+            : choice({ title: c.title, sub: `${c.kind}${c.working ? ' · agent working' : ''}`,
+              button: h('button', { class: `btn small${c.placeMatches ? ' primary' : ''}`, disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'move', target_studio_id: c.id }) }, 'Move here') }))),
           choice({ on: !holderId, title: 'None', sub: 'Keep serving, sync no window',
-            button: holderId ? h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(panel.id, { action: 'none' }) }, 'Choose') : null })) : null,
+            button: holderId ? h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'none' }) }, 'Choose') : null })) : null,
+        // The windows it can't sync to, folded: one quiet line, each reason on hover once open.
+        picker && refused.length ? h('details', { class: 'dv-refused' },
+          h('summary', null, `${refused.length} other${refused.length === 1 ? '' : 's'} can't sync`),
+          h('ul', null, refused.map((r) => h('li', { 'data-tip': r.why, tabindex: 0 }, r.title)))) : null,
         panel.error ? h('div', { class: 'dv-err', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', null, panel.error)) : null));
   }
 

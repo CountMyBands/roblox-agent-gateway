@@ -18,7 +18,6 @@ globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: ()
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const D = await import('../dashboard/views/devices.js');
 const H = await import('../dashboard/views/hostRojo.js');
-const P = await import('../dashboard/views/projects.js');
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const HARBOR = { id: 4417301, universeId: 1, name: 'Hollow Game' };
@@ -176,19 +175,6 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   map.rojo.at(-1).state = 'stopped'; map.rojo.at(-1).holder = null; map.rojo.at(-1).syncing = null;
   const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).find((r) => r.kind === 'rojo');
   assert.equal(stopped.status.word, 'Stopped');
-});
-
-test('the Projects page (the user): every Rojo project by machine, hub first; syncing ones first with their window, the inactive ones after, marked quiet; Host under each machine that may', () => {
-  const map = sampleMap();
-  map.rojo.push({ project: 'lobby-ui', name: 'lobby-ui', host: 'win', port: 34874, state: 'stopped', holder: null, also: [], syncing: null, placeIds: [999] });
-  map.machines[0].roles = ['playtests', 'rojoHost'];
-  const ms = P.projectsModel(map, { hub: true, now: NOW });
-  assert.deepEqual(ms.map((m) => [m.id, m.projects.map((p) => [p.id, p.active, p.holderLabel ?? null])]), [
-    ['win', [['hollow-game', true, 'Windows PC · Hollow Game'], ['diamond-dig', true, null], ['lobby-ui', false, null]]],
-    ['agent', []],
-  ], "a machine with no projects shows when it may host; igloo and the mini may not, so they're left off");
-  assert.deepEqual(ms.map((m) => m.host?.href), ['#/host-rojo/win', '#/host-rojo/agent']);
-  assert.deepEqual(P.projectsModel(map, { hub: false, now: NOW }).map((m) => [m.id, m.host]), [['win', null]], 'a paired device sees the projects, never Host');
 });
 
 test('the side panel: "Host a Rojo project here" only on the hub\'s dashboard; a button where the machine may host, else a quiet disabled row saying where to allow it', () => {
@@ -467,4 +453,33 @@ test("a run_playtest copy: titled with the agent's words, its second line the ga
   map.testCopies.at(-1).project = null;
   const bare = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:jb');
   assert.ok(!String(bare?.from).includes('.rbxl'), bare?.from);
+});
+
+test('Studio names are for people: never a raw id, "Unidentified Studio" when the id is all there is (the user, 2026-12-05)', () => {
+  assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0-4c1e-9d2b-1f0e3a7b6c55' }, null), 'Unidentified Studio');
+  assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }, { id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }), 'Unidentified Studio');
+  assert.equal(D.studioName({ target_studio_id: 'win:harbor', name: 'harbor.rbxl' }, { place: { name: 'Hollow Game' } }), 'Hollow Game');
+  assert.equal(D.studioName({ target_studio_id: 'agent:a1', kind: 'testCopy' }, { purpose: 'Alley combat loop', place: { name: 'Hollow Game' } }), 'Alley combat loop');
+  // A name the gateway gave (e.g. its best guess by process) is kept.
+  assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0', name: 'Unidentified Studio (one of: pid 6553, 98316)' }, null), 'Unidentified Studio (one of: pid 6553, 98316)');
+});
+
+test('the Synced window picker: only windows it can sync to, the holder first and the place\'s own next; the rest folded with their reasons', () => {
+  const map = sampleMap();
+  const labelOf = (id) => map.machines.find((m) => m.id === id)?.label ?? id;
+  const picker = {
+    holder: { target_studio_id: 'win:harbor' },
+    windows: [
+      { target_studio_id: 'win:dig', machine: 'win', name: 'Diamond Dig', kind: 'user', allowed: true, placeMatches: false },
+      { target_studio_id: 'agent:alley', machine: 'agent', name: 'hollow-game-copy.rbxl', kind: 'testCopy', allowed: false, why: 'Test copies do not sync' },
+      { target_studio_id: 'agent:harbor', machine: 'agent', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
+      { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, holds: true, placeMatches: true },
+      { target_studio_id: 'igloo:84261289-fca0-4c1e', machine: 'igloo', name: 'igloo:84261289-fca0-4c1e', kind: 'user', allowed: false, why: 'Rojo serves the hub\'s files to the hub and the playtest Mac only' },
+    ],
+  };
+  const { choices, refused } = D.syncChoices(picker, map, labelOf);
+  assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["MacBook · Hollow Game", false], ['Windows PC · Diamond Dig', false]]);
+  assert.deepEqual(refused.map((r) => r.title), ["MacBook · Alley combat loop", "Second PC · Unidentified Studio"]);
+  assert.equal(refused[1].why, 'Rojo serves the hub\'s files to the hub and the playtest Mac only');
+  assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
 });

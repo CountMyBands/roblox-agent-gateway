@@ -279,3 +279,18 @@ button.dv-row { width: 100%; font: inherit; text-align: left; }
 /* A window still on an older Studio plugin or hosting playtest windows: a quiet grey tag. */
 .dv-row .tag.upd, .dv-row .tag.sess { height: 18px; font-weight: 400; color: var(--muted); }
 .dv-row .from .sess { color: var(--muted); }
+/* A project panel's "View in Projects" (the user, 2026-12-05) and the windows it can't sync to, folded to one quiet line. */
+.dv-phead-acts { margin-top: 10px; display: flex; align-items: center; gap: 8px; }
+.dv-pview { flex: none; }
+.dv-phead-acts .dv-pview[data-tip]::after { left: 0; transform: none; }
+.dv-refused { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.dv-refused summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border-radius: 4px; }
+.dv-refused summary::-webkit-details-marker { display: none; }
+.dv-refused summary::before { content: "›"; display: inline-block; transition: transform .1s; }
+.dv-refused[open] summary::before { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .dv-refused summary::before { transition: none; } }
+.dv-refused summary:hover { color: var(--ink-2); }
+.dv-refused summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dv-refused ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.dv-refused li { padding: 5px 0 5px 14px; border-top: 1px solid var(--hair); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-refused li[data-tip]::after { white-space: normal; width: 260px; left: 0; transform: none; }

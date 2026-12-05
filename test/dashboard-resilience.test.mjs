@@ -29,6 +29,8 @@ const ROUTES = [
   { hash: '#/uploads', title: 'Uploads', nav: 'Uploads', file: 'views/uploads.js' },
   { hash: '#/uploads/history', title: 'Uploads', nav: 'Uploads', file: 'views/uploads.js' },
   { hash: '#/activity', title: 'Activity', nav: 'Activity', file: 'views/activity.js' },
+  // A project opened in place (Devices' View in Projects); with no such project, the overview (after the routes the restart test counts by index).
+  { hash: '#/projects/hollow-game', title: 'Projects', nav: 'Projects', file: 'views/projects.js' },
   { hash: '#/settings', overlay: 'settings', file: 'views/settings.js' },
   { hash: '#/connect', overlay: 'connect', file: 'views/connect.js' },
 ];

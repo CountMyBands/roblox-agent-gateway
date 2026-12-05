@@ -1,0 +1,144 @@
+// The Projects page (dashboard/views/projects.js), re-laid out for the user on
+// 2026-12-05 ("I need to be able to start/stop projects like before"; a click
+// opens a project in place, never Devices): its model from /api/rojo/projects
+// and /api/devices-map, the buttons each state has, and, in a real browser on
+// a real gateway with a mock Rojo, Start / Stop / Restart / Remove done from
+// the page, plus #/projects/<id> opening that project.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mockMachine, startGateway, tmpDir, waitFor } from './helpers.mjs';
+import { openBrowser, chromePath } from './browser.mjs';
+import { startDashboardServer } from './dashboard-server.mjs';
+
+globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
+globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
+globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+const P = await import('../dashboard/views/projects.js');
+const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_CHROME)';
+
+const proj = (id, machine, state, extra = {}) => ({
+  id, name: id, machine, port: 34000 + id.length, state, detail: null, pid: state === 'running' ? 4000 : null,
+  folderPath: `C:\\Users\\user\\Games\\${id}`, projectPath: `C:\\Users\\user\\Games\\${id}\\default.project.json`, host: 'localhost',
+  server: state === 'running' ? { serverVersion: '7.7.0' } : null, ...extra,
+});
+const MAP = {
+  hub: 'win',
+  machines: [
+    { id: 'agent', label: "MacBook", state: 'connected', roles: ['playtests', 'rojoHost'], reach: { kind: 'ssh', via: 'tailscale' } },
+    { id: 'win', label: 'Windows PC', state: 'connected', roles: ['hub', 'rojoHost'], reach: { kind: 'thisPC' } },
+    { id: 'igloo', label: "Second PC", state: 'connected', roles: [], reach: { kind: 'ssh' } },
+  ],
+  studios: [
+    { id: 'win:harbor', machine: 'win', name: 'Hollow Game', place: { name: 'Hollow Game' } },
+    { id: 'agent:84261289-fca0-4c1e', machine: 'agent', name: 'agent:84261289-fca0-4c1e', place: null },
+  ],
+  rojo: [
+    { project: 'hollow-game', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game' } },
+    { project: 'mac-ui', host: 'agent', syncing: { target_studio_id: 'agent:84261289-fca0-4c1e' } },
+  ],
+};
+
+test('the model: hub first; syncing, running, starting, failed, then stopped; the window each syncs into, named for a person', () => {
+  const list = [
+    proj('zed-stopped', 'win', 'stopped'), proj('box-fight', 'win', 'error', { detail: 'Port 34909 is already in use' }),
+    proj('dig', 'win', 'running'), proj('hollow-game', 'win', 'running'), proj('lobby', 'win', 'starting'),
+    proj('mac-ui', 'agent', 'running'), proj('animal', 'agent', 'stopped'),
+  ];
+  const m = P.projectsModel({ list, map: MAP, hub: true });
+  assert.deepEqual(m.machines.map((x) => x.id), ['win', 'agent'], "the hub first; Second PC hosts none and may not host, so it is left off");
+  const win = m.machines[0];
+  assert.deepEqual(win.projects.map((p) => [p.id, p.state]), [['hollow-game', 'syncing'], ['dig', 'running'], ['lobby', 'starting'], ['box-fight', 'error'], ['zed-stopped', 'stopped']]);
+  assert.equal(win.projects[0].holder.name, 'Hollow Game');
+  assert.equal(win.projects[0].folder, '~\\Games\\hollow-game', 'the home folder shortened');
+  assert.equal(win.projects[0].file, 'default.project.json');
+  assert.equal(P.machineSummary(win.counts), '1 syncing · 1 running · 1 starting');
+  assert.equal(win.counts.error, 1);
+  assert.equal(m.machines[1].projects[0].holder.name, 'Unidentified Studio', 'never a raw id');
+  assert.deepEqual(m.stats, { total: 7, syncing: 2, running: 3, failed: 1, version: '7.7.0' });
+  assert.equal(win.host.href, '#/host-rojo/win');
+  assert.equal(P.projectsModel({ list, map: MAP, hub: false }).machines[0].host, null, 'a paired device never gets Host');
+  assert.equal(P.machineSummary({ syncing: 0, running: 0, starting: 0, error: 0, stopped: 3 }), '3 stopped');
+  // A machine that may host but has none still shows (with Host project).
+  assert.deepEqual(P.projectsModel({ list: [], map: MAP, hub: true }).machines.map((x) => [x.id, x.projects.length]), [['win', 0], ['agent', 0]]);
+});
+
+test('each state\'s buttons: Start when stopped, Retry when failed, Stop while starting, Restart + Stop when live; Stop asks first only while it syncs', () => {
+  assert.deepEqual(P.lifecycle({ state: 'stopped' }), { main: ['start'], stopAsks: false });
+  assert.deepEqual(P.lifecycle({ state: 'error' }), { main: ['retry'], stopAsks: false });
+  assert.deepEqual(P.lifecycle({ state: 'starting' }), { main: ['stop'], stopAsks: false });
+  assert.deepEqual(P.lifecycle({ state: 'running' }), { main: ['restart', 'stop'], stopAsks: false });
+  assert.deepEqual(P.lifecycle({ state: 'syncing' }), { main: ['restart', 'stop'], stopAsks: true });
+  assert.deepEqual(P.logLine('[2026-12-05T03:10:04.511Z] [gateway] Started Rojo'), { time: '03:10:04', text: '[gateway] Started Rojo', bad: false });
+  assert.equal(P.logLine('[2026-12-05T03:10:04.511Z] error: port in use').bad, true);
+  assert.equal(P.shortPath('/Users/tester/Games/x'), '~/Games/x');
+});
+
+// ------------------------------------------------------------ in a browser, on a real gateway
+
+/** @type {*} */ let g; /** @type {*} */ let srv; /** @type {*} */ let b;
+/** @type {string} */ let projectId;
+const ROW = (id) => `document.querySelector('[data-project="${id}"]')`;
+
+before(async () => {
+  if (NO_CHROME) return;
+  g = await startGateway([mockMachine('win', { MOCK_STUDIOS: JSON.stringify([{ id: 'alex', name: 'Game' }]), MOCK_ROJO: '1' }, { label: 'Windows PC' })], { mode: 'full' });
+  const root = fs.mkdtempSync(path.join(tmpDir(), 'proj-'));
+  const file = path.join(root, 'default.project.json');
+  fs.writeFileSync(file, JSON.stringify({ name: 'Game', servePlaceIds: [555], tree: { $className: 'DataModel' } }));
+  const added = await g.api('POST', '/rojo/projects', { projectPath: file, start: true });
+  assert.equal(added.status, 201, added.text);
+  projectId = added.body.project.id;
+  await waitFor(async () => (await g.api('GET', '/rojo/projects')).body.projects[0]?.state === 'running', 15000, 'the project to run');
+  srv = await startDashboardServer({ upstream: { base: g.base, token: g.gw.adminToken() } });
+  b = await openBrowser();
+});
+after(async () => { await b?.close(); await srv?.close(); await g?.close(); });
+
+const stateOf = async () => (await g.api('GET', '/rojo/projects')).body.projects.find((p) => p.id === projectId)?.state;
+
+test('#/projects/<id> opens that project in place; Stop, Start and Restart work from the page; Remove asks first', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=1#/projects/${encodeURIComponent(projectId)}&admin=test`);
+  await b.waitFor(`${ROW(projectId)}?.classList.contains('open') && !!${ROW(projectId)}.querySelector('.pj-drawer')`, 15000, 'the project open in place');
+  assert.equal(await b.eval('document.querySelector("#title").textContent'), 'Projects', 'never Devices');
+  assert.equal(await b.eval(`location.hash`), `#/projects/${encodeURIComponent(projectId)}`);
+  const click = (label) => b.eval(`(() => { const x = [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((y) => y.textContent.trim() === ${JSON.stringify(label)}); if (!x) return 'missing'; x.click(); return 'clicked'; })()`);
+
+  assert.notEqual(await click('Stop'), 'missing');
+  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop to stop the server');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-status')?.textContent.trim() === 'Stopped'`, 10000, 'the row to say Stopped');
+
+  assert.notEqual(await click('Start'), 'missing');
+  await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start to start it again');
+  await b.waitFor(`/Running/.test(${ROW(projectId)}.querySelector('.pj-status')?.textContent ?? '')`, 10000, 'the row to say Running');
+
+  assert.notEqual(await click('Restart'), 'missing');
+  await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');
+
+  // The drawer's buttons are off while an action runs: wait for the Restart to finish drawing.
+  await b.waitFor(`!${ROW(projectId)}.querySelector('.pj-drawer .pj-wait') && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Remove' && !y.disabled)`, 15000, 'the Restart to finish');
+
+  // Remove asks in place; Cancel keeps it.
+  assert.notEqual(await click('Remove'), 'missing');
+  await b.waitFor(`/from RAG\\? Its files on disk are not touched/.test(${ROW(projectId)}.querySelector('.pj-ask')?.textContent ?? '')`, 5000, 'the Remove confirm');
+  assert.notEqual(await click('Cancel'), 'missing');
+  assert.ok(await stateOf(), 'Cancel removed nothing (the project is still listed; it may still be finishing its restart)');
+
+  // A click on the row closes it; the URL follows.
+  await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
+  await b.waitFor(`!${ROW(projectId)}.classList.contains('open') && location.hash === '#/projects'`, 5000, 'the row to close');
+  assert.deepEqual(b.errors, []);
+});
+
+test('the row\'s quick Stop (on hover) works without opening it', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=2#/projects&admin=test`);
+  await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-qacts button')`, 15000, 'the row and its quick actions');
+  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].find((x) => x.textContent.trim() === 'Stop').click()`);
+  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'the quick Stop');
+  assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'it stayed closed');
+  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].some((x) => x.textContent.trim() === 'Start')`, 10000, 'the row to offer Start');
+  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].find((x) => x.textContent.trim() === 'Start').click()`);
+  await waitFor(async () => (await stateOf()) === 'running', 15000, 'the quick Start');
+  assert.deepEqual(b.errors, []);
+});
