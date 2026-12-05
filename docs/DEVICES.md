@@ -152,12 +152,15 @@ On a Mac the app keeps its pairing (hub address, machine name, token) in `pairin
 (mode 0600) in its data folder, not the keychain (`DEVICES_MAC_PAIRING_IN_FILE`, the user
 2026-12-05): a self-signed app has no Apple Team ID, so the keychain would ask again after
 every update. The token only lets that Mac reach the hub as itself; the hub's own secrets
-stay in the keychain. A pairing still in the keychain moves to the file the first time it
-is read, which is the last prompt.
+stay in the keychain. A pairing still sealed in the keychain is never read (that would be a
+prompt): the hub re-pairs such a Mac over SSH (`DEVICES_REPAIR_OVER_SSH`), run on the hub PC
+as `"Roblox Agent Gateway.exe" --repair-device <machine>`. It issues a new token, writes the
+pairing into the Mac's `pairing.json` on stdin over the machine's own SSH link, then revokes
+the machine's other tokens; the token never leaves the hub's process but on that stdin.
 
-A machine in `DEVICES_UPDATES_HELD_MACHINES` (the Mac, `agent`, for now) is offered no
-release: `/api/updates` answers `latest: null, held: true` and its downloads 404, so its
-app stays on the build it has. A self-signed Mac app has no Apple Team ID, so the keychain
+A machine in `DEVICES_UPDATES_HOLD_BELOW` (the Mac, `agent`) is offered no release older
+than its minimum: `/api/updates` answers `latest: null, held: true` and its downloads 404,
+so its app stays on the build it has until a release with the pairing file is ready. A self-signed Mac app has no Apple Team ID, so the keychain
 trusts each build rather than the signer, and every new build would ask for keychain
 access again.
 

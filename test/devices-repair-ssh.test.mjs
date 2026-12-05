@@ -1,0 +1,76 @@
+// DEVICES_REPAIR_OVER_SSH: the hub re-pairs a Mac without the Mac ever
+// reading its keychain: a new token, written with the hub's address and pin
+// into the Mac's pairing.json on stdin over the machine's own SSH command,
+// then the machine's other tokens revoked. A fake runner stands in for ssh;
+// the secret store is in memory.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createAuth } from '../src/core/auth.js';
+import { createPairing } from '../src/machines/pairing.js';
+import { repairTarget } from '../app/shell.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_PAIRING_FILE } from '../src/constants/devices.js';
+
+const mac = { id: 'agent', label: 'MacBook', os: 'mac', transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@mac.example', 'placeholder'] } };
+const activity = { decide: (d) => ({ ...d, forAgent: () => d.summary }), event: () => {} };
+const bearer = (token) => ({ headers: { authorization: `Bearer ${token}` } });
+
+function setup({ answer = { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }, machine = mac } = {}) {
+  const secrets = new MemorySecretStore();
+  const auth = createAuth({ secrets, adminToken: 'admin', machines: () => ['agent', 'win'] });
+  const runs = [];
+  const run = async (command, args, o) => { runs.push({ command, args, input: o?.input }); return answer; };
+  const pairing = createPairing({
+    auth, registry: /** @type {*} */ ({}), activity: /** @type {*} */ (activity),
+    hubAddress: () => ({ kind: 'tailscale', url: 'http://hub.tail.ts.net:4760' }), hubPin: async () => 'ab'.repeat(32),
+    machineOf: (id) => (id === machine.id ? machine : null), run,
+  });
+  return { auth, pairing, runs };
+}
+
+test('re-pair over SSH: a fresh token goes into the Mac\'s pairing file on stdin, and only then are the old tokens revoked', async () => {
+  const s = setup();
+  const old = await s.auth.issueDeviceToken('agent');
+  assert.deepEqual(await s.auth.callerOf(bearer(old)), { device: 'agent' });
+
+  const done = await s.pairing.repairOverSsh('agent');
+  assert.equal(done.revoked, 1);
+  assert.match(done.file, new RegExp(`${DEVICES_MAC_PAIRING_FILE}$`));
+  assert.equal(s.runs.length, 1);
+  const [{ command, args, input }] = s.runs;
+  assert.equal(command, 'ssh');
+  assert.deepEqual(args.slice(0, 2), ['-T', 'me@mac.example'], "the machine's own ssh, its remote command swapped");
+  const script = args.at(-1);
+  assert.match(script, /umask 077/);
+  assert.match(script, /chmod 600/);
+  assert.match(script, /Library\/Application Support\/agent-gateway-v3/);
+  assert.doesNotMatch(script, /[0-9a-f]{40}/, 'the token is never on the command line');
+
+  const written = JSON.parse(input.toString('utf8'));
+  const p = JSON.parse(written[DEVICES_CLIENT_PAIRING_SECRET_NAME].value);
+  assert.equal(p.machine, 'agent');
+  assert.equal(p.hubUrl, 'http://hub.tail.ts.net:4760');
+  assert.equal(p.hubPin, 'ab'.repeat(32));
+  assert.equal(p.hubTls, true);
+  assert.deepEqual(await s.auth.callerOf(bearer(p.token)), { device: 'agent' }, 'the new token works');
+  assert.equal(await s.auth.callerOf(bearer(old)), null, 'the old one is revoked');
+});
+
+test('re-pair over SSH: a write that fails revokes only the new token and keeps the old one', async () => {
+  const s = setup({ answer: { code: 255, stdout: '', stderr: 'Connection refused' } });
+  const old = await s.auth.issueDeviceToken('agent');
+  await assert.rejects(s.pairing.repairOverSsh('agent'), /Connection refused/);
+  const p = JSON.parse(JSON.parse(s.runs[0].input.toString('utf8'))[DEVICES_CLIENT_PAIRING_SECRET_NAME].value);
+  assert.equal(await s.auth.callerOf(bearer(p.token)), null, 'the unused new token is gone');
+  assert.deepEqual(await s.auth.callerOf(bearer(old)), { device: 'agent' }, 'the Mac keeps working on its old token');
+});
+
+test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag parses safely', async () => {
+  const pc = setup({ machine: { ...mac, os: 'windows' } });
+  await assert.rejects(pc.pairing.repairOverSsh('agent'), /not a Mac/);
+  await assert.rejects(pc.pairing.repairOverSsh('nope'), /No machine/);
+  assert.equal(pc.runs.length, 0);
+  assert.equal(repairTarget(['app.exe', '--repair-device', 'agent']), 'agent');
+  assert.equal(repairTarget(['app.exe', '--repair-device', 'a;rm -rf /']), null);
+  assert.equal(repairTarget(['app.exe', '--hidden']), null);
+});

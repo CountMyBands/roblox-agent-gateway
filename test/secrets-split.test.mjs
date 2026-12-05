@@ -1,6 +1,6 @@
 // DEVICES_MAC_PAIRING_IN_FILE: on a Mac the device pairing lives in an
 // owner-only file and everything else in the OS store; a pairing still sealed
-// in the keychain moves over on its first read (the last keychain prompt).
+// in the keychain is never read (that is a prompt): the hub re-pairs the Mac.
 // A fake safeStorage counts how often the "keychain" is opened.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,27 +26,26 @@ function countingSeal() {
 }
 const pairing = JSON.stringify({ hubUrl: 'ws://hub.lan:4760', machine: 'agent', token: 't'.repeat(40) });
 
-test('on a Mac the pairing moves out of the keychain on its first read, then never opens it again', async () => {
+test('on a Mac a pairing sealed in the keychain is never read (no prompt), yet still counts as held', async () => {
   const dataDir = temp();
   const seal = countingSeal();
   await new OsKeychainStore(dataDir, { safeStorage: seal }).set(PAIRING, pairing); // as 3.0.66 kept it
   seal.opens = 0; // the seeding's own check-read
   const store = createSecretStore({ kind: 'osKeychain', dataDir, deps: { safeStorage: seal, platform: 'darwin' } });
   assert.ok(store instanceof SplitSecretStore);
-  assert.equal(await store.has(PAIRING), true, 'has() answers without opening the keychain');
-  assert.equal(seal.opens, 0);
-  assert.equal(await store.get(PAIRING), pairing);
-  assert.equal(seal.opens, 1, 'one last keychain read');
-  assert.equal(await store.get(PAIRING), pairing);
-  assert.equal(seal.opens, 1, 'later reads come from the file');
-  const sealed = JSON.parse(fs.readFileSync(path.join(dataDir, 'keychain.json'), 'utf8'));
-  assert.equal(Object.hasOwn(sealed, PAIRING), false, 'no stale sealed copy is left');
+  assert.equal(await store.has(PAIRING), true, 'still a device: never starts as a hub');
+  assert.equal(await store.get(PAIRING), null, 'waits for the hub to re-pair it');
+  assert.equal(seal.opens, 0, 'the keychain was never opened');
+  // The hub re-pairs it over SSH: the file appears; the app reads it, still without the keychain.
   const file = path.join(dataDir, DEVICES_MAC_PAIRING_FILE);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[PAIRING].value, pairing);
+  fs.writeFileSync(file, JSON.stringify({ [PAIRING]: { value: pairing, setAt: new Date().toISOString() } }), { mode: 0o600 });
+  assert.equal(await store.get(PAIRING), pairing);
+  // Keeping the pin or routes writes the file and drops the sealed copy, never opening the keychain.
+  await store.set(PAIRING, pairing.replace('agent', 'agent'));
+  const sealed = JSON.parse(fs.readFileSync(path.join(dataDir, 'keychain.json'), 'utf8'));
+  assert.equal(Object.hasOwn(sealed, PAIRING), false);
+  assert.equal(seal.opens, 0);
   if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600, 'owner-only');
-  // A fresh start (a new build) reads it with no keychain at all.
-  const next = createSecretStore({ kind: 'osKeychain', dataDir, deps: { safeStorage: countingSeal(), platform: 'darwin' } });
-  assert.equal(await next.get(PAIRING), pairing);
 });
 
 test('on a Mac only the pairing goes to the file; other secrets stay sealed; set and delete keep one copy', async () => {
@@ -65,16 +64,6 @@ test('on a Mac only the pairing goes to the file; other secrets stay sealed; set
   assert.equal(await store.delete(PAIRING), true);
   assert.equal(await store.has(PAIRING), false);
   assert.equal(await store.get(PAIRING), null);
-});
-
-test('a pairing the keychain will not open stays where it is (the app keeps waiting, nothing is lost)', async () => {
-  const dataDir = temp();
-  await new OsKeychainStore(dataDir, { safeStorage: countingSeal() }).set(PAIRING, pairing);
-  const denied = { isEncryptionAvailable: () => true, encryptString: (t) => Buffer.from(t), decryptString: () => { throw new Error('user denied'); } };
-  const store = createSecretStore({ kind: 'osKeychain', dataDir, deps: { safeStorage: denied, platform: 'darwin' } });
-  await assert.rejects(store.get(PAIRING), /denied/);
-  assert.equal(await store.has(PAIRING), true, 'still held, so the app stays a device');
-  assert.equal(fs.existsSync(path.join(dataDir, DEVICES_MAC_PAIRING_FILE)), false);
 });
 
 test('Windows and Linux keep everything in the OS store', () => {

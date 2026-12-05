@@ -93,14 +93,21 @@ export function createAuth({ secrets, adminToken, machines }) {
     return token;
   }
 
-  /** Revokes every token of a machine. @param {string} machine @returns {Promise<number>} how many */
-  async function revokeDeviceTokens(machine) {
+  /**
+   * Revokes every token of a machine, or every one but keep (a token just issued: a re-pair).
+   * @param {string} machine @param {{keep?: string}} [o] @returns {Promise<number>} how many
+   */
+  async function revokeDeviceTokens(machine, { keep } = {}) {
+    const kept = keep ? `${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(keep)}` : null;
     let n = 0;
-    for (const name of await secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`)) if (await secrets.delete(name)) n++;
+    for (const name of await secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`)) if (name !== kept && await secrets.delete(name)) n++;
     return n;
   }
 
-  return { callerOf, issueDeviceToken, revokeDeviceTokens, header: NETWORK_ADMIN_TOKEN_HEADER };
+  /** Revokes one token of a machine. @param {string} machine @param {string} token @returns {Promise<boolean>} */
+  const revokeDeviceToken = (machine, token) => secrets.delete(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(token)}`);
+
+  return { callerOf, issueDeviceToken, revokeDeviceTokens, revokeDeviceToken, header: NETWORK_ADMIN_TOKEN_HEADER };
 }
 
 /** @typedef {ReturnType<typeof createAuth>} Auth */

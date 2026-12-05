@@ -21,7 +21,9 @@ import { MACHINES_ADD_LABEL_PATTERN, MACHINES_ADD_OS, MACHINES_ADD_OS_TEXT } fro
 import {
   DEVICES_PAIR_CODE_DIGITS, DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT,
   DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_TLS, DEVICES_MAC_DATA_DIR, DEVICES_MAC_PAIRING_FILE, DEVICES_REPAIR_OVER_SSH,
 } from '../constants/devices.js';
+import { sshVia } from './hosts/common.js';
 import { nameFromHost, plainError } from './registry.js';
 
 /**
@@ -47,12 +49,13 @@ export function osFromReport(os) {
 }
 
 /**
- * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubPin?: () => Promise<string|null>|string|null}} o
+ * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubPin?: () => Promise<string|null>|string|null, machineOf?: (id: string) => (import('./backend.js').Machine|null), run?: import('./hosts/common.js').Run|null}} o
  *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
  *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC;
  *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (its LAN sync waits for the link's welcome)
+ *   machineOf, run: a machine's config and the process runner, for repairOverSsh (DEVICES_REPAIR_OVER_SSH)
  */
-export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null }) {
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null, machineOf = () => null, run = null }) {
   const key = crypto.randomBytes(KEY_BYTES);
   /** @param {string} code */
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
@@ -167,7 +170,50 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     return { machine: id, label: hostname, os, token, ...(pin ? { hubCert: { sha256: pin } } : {}) };
   }
 
-  return { issue, status, cancel, exchange };
+  /**
+   * Re-pairs a Mac over its SSH link (DEVICES_REPAIR_OVER_SSH): a new token,
+   * written with the hub's address and pin into the Mac's pairing file
+   * (DEVICES_MAC_PAIRING_FILE, 0600) on stdin, then every other token of the
+   * machine revoked. The token never leaves this process but on that stdin.
+   * A write that fails revokes the new token and leaves the old ones.
+   * @param {string} id @returns {Promise<{machine: string, revoked: number, file: string}>}
+   */
+  async function repairOverSsh(id) {
+    if (!DEVICES_REPAIR_OVER_SSH) throw new Error('Re-pairing over SSH is turned off (DEVICES_REPAIR_OVER_SSH).');
+    const machine = machineOf(id);
+    if (!machine) throw new Error(`No machine is named '${id}'.`);
+    if (machine.os !== 'mac') throw new Error(`'${id}' is not a Mac; only a Mac keeps its pairing in a file.`);
+    if (!run) throw new Error('The hub has no process runner, so it cannot reach the machine over SSH.');
+    const address = hubAddress();
+    if (!address) throw new Error('The hub has no address a device can dial (no LAN or tailnet open).');
+    /** @type {string|null} */
+    let pin = null;
+    try { pin = await hubPin(); } catch { pin = null; }
+    const token = await auth.issueDeviceToken(id);
+    const pairing = { hubUrl: address.url, machine: id, token, routes: [], hubPin: pin, ...(pin && DEVICES_LINK_TLS ? { hubTls: true } : {}) };
+    const file = { [DEVICES_CLIENT_PAIRING_SECRET_NAME]: { value: JSON.stringify(pairing), setAt: new Date(now()).toISOString() } };
+    const dir = DEVICES_MAC_DATA_DIR.replace(/'/g, `'\\''`);
+    const name = DEVICES_MAC_PAIRING_FILE.replace(/'/g, `'\\''`);
+    const script = `umask 077 && d="$HOME"/'${dir}' && mkdir -p "$d" && t="$d"/'.${name}'.$$ && { cat > "$t" && chmod 600 "$t" && mv -f "$t" "$d"/'${name}' || { rm -f "$t"; false; }; } && echo REPAIRtrue`;
+    try {
+      const [command, args] = sshVia(machine)(script);
+      const r = await run(command, args, { input: Buffer.from(`${JSON.stringify(file, null, 2)}\n`), timeoutMs: 30_000 }); // not-a-rule: one small file over SSH
+      const out = Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? '');
+      if (!out.includes('REPAIRtrue')) throw new Error(r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`));
+    } catch (e) {
+      await auth.revokeDeviceToken(id, token).catch(() => {});
+      throw e;
+    }
+    const revoked = await auth.revokeDeviceTokens(id, { keep: token });
+    activity.decide({
+      constant: 'devices.DEVICES_REPAIR_OVER_SSH', action: 'approve', machine: id,
+      summary: `Re-paired '${id}' over SSH: a new token in its ${DEVICES_MAC_PAIRING_FILE}; revoked ${revoked} old token(s)`,
+      detail: { machine: id, revoked },
+    });
+    return { machine: id, revoked, file: `~/${DEVICES_MAC_DATA_DIR}/${DEVICES_MAC_PAIRING_FILE}` };
+  }
+
+  return { issue, status, cancel, exchange, repairOverSsh };
 }
 
 /** @typedef {ReturnType<typeof createPairing>} Pairing */

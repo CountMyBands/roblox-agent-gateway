@@ -596,7 +596,7 @@ export const DEVICES_CLIENT_PAIRING_SECRET_NAME = 'device.pairing';
 /**
  * On a Mac, the device pairing lives in an owner-only file, not the keychain.
  *
- * Why: A self-signed Mac app has no Apple Team ID, so the login keychain trusts each build rather than the signer, and every update asked for keychain access again (and the app waits on the dialog). The pairing only lets this Mac connect to the hub as itself; the hub's secrets (Open Cloud keys, the cookie) stay in the keychain. A pairing still in the keychain moves to the file the first time it is read: one last prompt.
+ * Why: A self-signed Mac app has no Apple Team ID, so the login keychain trusts each build rather than the signer, and every update asked for keychain access again (and the app waits on the dialog). The pairing only lets this Mac connect to the hub as itself; the hub's secrets (Open Cloud keys, the cookie) stay in the keychain. A pairing still sealed in the keychain is never read (no prompt): the hub re-pairs such a Mac over SSH (DEVICES_REPAIR_OVER_SSH).
  * v2: client/rag-client.mjs:22-36 (~/.rag/client.json, mode 0600)
  * Applies to: Devices
  * Learned from: the user, 2026-12-05 (keychain prompts on every Mac update; the Mac-permissions worker's finding)
@@ -605,6 +605,24 @@ export const DEVICES_MAC_PAIRING_IN_FILE = true;
 
 /** The Mac's pairing file in the app's data folder (DEVICES_MAC_PAIRING_IN_FILE), mode 0600. */
 export const DEVICES_MAC_PAIRING_FILE = 'pairing.json';
+
+/**
+ * The app's data folder on a Mac, below the home folder (where DEVICES_MAC_PAIRING_FILE goes).
+ *
+ * Why: The hub writes a re-paired Mac's pairing there over SSH (DEVICES_REPAIR_OVER_SSH); Electron keeps userData in Application Support under the data folder's name (DATA_FOLDER_NAME).
+ * Applies to: Devices
+ */
+export const DEVICES_MAC_DATA_DIR = 'Library/Application Support/agent-gateway-v3';
+
+/**
+ * The hub may re-pair a Mac it reaches over SSH, writing a fresh pairing straight into its pairing file.
+ *
+ * Why: A Mac whose pairing is sealed in its keychain can only read it through a keychain prompt, which kept coming back for the user. The hub issues a new token, writes {hubUrl, machine, token, hubPin} into the Mac's DEVICES_MAC_PAIRING_FILE (0600) on stdin over the machine's own SSH link, and only then revokes the machine's other tokens, so the app never reads the keychain. Run from the hub PC: the app's --repair-device <machine> (only the hub's own process holds the token store).
+ * v2: scripts/install-device.mjs (the token travelled in device.json over SSH)
+ * Applies to: Devices
+ * Learned from: the user, 2026-12-05 ("the keychain prompt keeps coming back")
+ */
+export const DEVICES_REPAIR_OVER_SSH = true;
 
 /**
  * Adopt v2's pairing on the app's first start on a paired machine.
@@ -844,14 +862,14 @@ export const DEVICES_UPDATES_FIRST_CHECK_MS = 60_000;
 export const DEVICES_UPDATES_CHECK_MINUTES = 15;
 
 /**
- * Machines whose app is offered no newer build.
+ * The oldest app version a machine may be offered; older releases are held back.
  *
- * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asks the user for keychain access again, and every push to main makes a build. The Mac stays on the build it has until the user picks where its pairing lives.
+ * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked the user for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain; the Mac is held back until it runs one (installed by hand after the hub re-pairs it over SSH), then lowered to that build.
  * v2: none (v2 devices always took the newest release)
  * Applies to: Devices, Updates
  * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66).
  */
-export const DEVICES_UPDATES_HELD_MACHINES = Object.freeze(['agent']);
+export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ agent: '9999.0.0' })); // every release, until the Mac runs a build with its pairing file
 
 /**
  * Where devices get updates.

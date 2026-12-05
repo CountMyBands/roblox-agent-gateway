@@ -60,6 +60,12 @@ import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
 /** @param {string[]} argv @returns {'--restart'|'--stop'|'--quit'|null} */
 export const lifecycleFlag = (argv) => /** @type {*} */ (LIFECYCLE.find((flag) => argv.includes(flag)) ?? null);
+/** `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null. @param {string[]} argv */
+export const repairTarget = (argv) => {
+  const at = argv.indexOf('--repair-device');
+  const name = at >= 0 ? String(argv[at + 1] ?? '') : '';
+  return /^[\w-]+$/.test(name) ? name : null;
+};
 /** @param {string[]} argv @param {string} name */
 const argOf = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
 
@@ -154,7 +160,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (APP_SINGLE_INSTANCE && !app.requestSingleInstanceLock()) { shutdownComplete = true; app.quit(); return false; }
     app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {
       const flag = lifecycleFlag(other);
+      const repair = repairTarget(other);
       if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
+      else if (repair) void repairDevice(repair);
       else showWindow();
     });
     app.on('activate', showWindow);
@@ -196,6 +204,21 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   }
 
   const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
+
+  /**
+   * Another start asked the hub to re-pair a Mac over SSH (DEVICES_REPAIR_OVER_SSH): only this
+   * process holds the token store, so the work happens here; the outcome goes to the log and Activity.
+   * @param {string} machine
+   */
+  async function repairDevice(machine) {
+    if (mode !== 'hub' || !gw) { log(`--repair-device ${machine}: only the running hub can re-pair a machine`); return; }
+    try {
+      const done = await gw.adding.pairing.repairOverSsh(machine);
+      log(`re-paired '${done.machine}' over SSH: a new token in ${done.file}; revoked ${done.revoked} old token(s)`);
+    } catch (e) {
+      log(`--repair-device ${machine} failed: ${/** @type {Error} */ (e).message}`);
+    }
+  }
 
   /** @returns {Promise<{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}|null>} */
   async function readPairing() {

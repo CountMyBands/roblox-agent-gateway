@@ -18,7 +18,7 @@ import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
-import { DEVICES_UPDATES_HELD_MACHINES } from '../constants/devices.js';
+import { DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -143,10 +143,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
-  // DEVICES_UPDATES_HELD_MACHINES: a device whose updates are held is offered no release.
+  // DEVICES_UPDATES_HOLD_BELOW: a device is offered no release older than its minimum.
   const updatesHeld = (/** @type {import('express').Response} */ res) => {
     const caller = callerOf(res);
-    return Boolean(caller && !caller.hub && caller.device && DEVICES_UPDATES_HELD_MACHINES.includes(caller.device));
+    return caller && !caller.hub && caller.device && Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, caller.device) ? DEVICES_UPDATES_HOLD_BELOW[caller.device] : null;
   };
   if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }, updatesHeld));
 

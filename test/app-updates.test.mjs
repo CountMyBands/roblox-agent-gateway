@@ -97,14 +97,15 @@ test('releases: downloads and checks the newest release, keeps a few, refuses a 
   assert.equal(createReleases({ dataDir, releases: null, run: null }).summary().latest.version, '3.0.4');
 });
 
-test('DEVICES_UPDATES_HELD_MACHINES: a held device is offered no release and cannot download one; others still are', async () => {
+test('DEVICES_UPDATES_HOLD_BELOW: a device is offered nothing older than its minimum and cannot download it; others still are', async () => {
   const dataDir = temp();
-  const rel = createReleases({ dataDir, releases: fakeSource([release('3.2.0')]) });
+  const source = fakeSource([release('3.2.0'), release('3.2.1')]);
+  const rel = createReleases({ dataDir, releases: source });
   await rel.check();
-  const heldMachines = new Set(['agent']);
+  const heldMachines = new Map([['agent', '3.2.1']]);
   const pass = (req, res, next) => { res.locals.device = req.get('x-device'); next(); };
   const app = express();
-  app.use('/api/updates', rel.router({ any: pass, hub: pass }, (res) => heldMachines.has(res.locals.device)));
+  app.use('/api/updates', rel.router({ any: pass, hub: pass }, (res) => heldMachines.get(res.locals.device) ?? null));
   const server = app.listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}/api/updates`;
@@ -118,8 +119,13 @@ test('DEVICES_UPDATES_HELD_MACHINES: a held device is offered no release and can
     const name = encodeURIComponent(free.latest.assets[0].name);
     assert.equal((await fetch(`${base}/download/${name}`, as('agent'))).status, 404, 'a held device cannot fetch the file either');
     assert.equal((await fetch(`${base}/download/${name}`, as('igloo'))).status, 200);
+    source.next();
+    await rel.check();
+    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.1', 'offered once the newest release reaches its minimum');
+    heldMachines.set('agent', '9.9.9');
+    assert.equal((await (await fetch(base, as('agent'))).json()).latest, null);
     heldMachines.delete('agent');
-    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.0', 'released at once when the hold is off');
+    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.1', 'no minimum, no hold');
   } finally {
     await new Promise((r) => server.close(r));
   }

@@ -393,7 +393,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
-    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => router.backends.get(id)?.machine ?? null, run: am.run ?? deps.run ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;

@@ -179,12 +179,16 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
 
   /**
    * The routes under /api/updates. The API mounts them behind its own token check (need('any'); /check need('hub')).
-   * held(res) is true when the asking device's updates are held (devices.holdUpdates): it is
-   * offered no release, so its app stays on the build it has.
+   * holdBelow(res) is the oldest version the asking device may be offered (DEVICES_UPDATES_HOLD_BELOW),
+   * or null: while the newest release is older, it is offered none and its app stays on the build it has.
    * @param {{any: import('express').RequestHandler, hub: import('express').RequestHandler}} guard
-   * @param {(res: import('express').Response) => boolean} [held]
+   * @param {(res: import('express').Response) => (string|null)} [holdBelow]
    */
-  function router(guard, held = () => false) {
+  function router(guard, holdBelow = () => null) {
+    const held = (/** @type {import('express').Response} */ res) => {
+      const min = holdBelow(res);
+      return Boolean(min) && (!ready || compareVersions(ready.manifest.version, /** @type {string} */ (min)) < 0);
+    };
     const r = express.Router();
     r.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
     r.get('/', guard.any, (_req, res) => { res.json(held(res) ? { ...summary(), latest: null, held: true } : summary()); });

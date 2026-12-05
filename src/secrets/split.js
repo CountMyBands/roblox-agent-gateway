@@ -7,9 +7,13 @@
 // it lives in pairing.json (mode 0600) instead; everything else stays in the
 // OS store.
 //
-// A pairing still sealed in the OS store (keychain.json) moves to the file the
-// first time it is read: that read is the last keychain prompt. has() and
-// names() never open the keychain (keychain.json lists names unsealed).
+// A pairing still sealed in the OS store (keychain.json) is never read: that
+// read is a keychain prompt, and the user's kept coming back. Such a Mac is
+// re-paired by the hub over SSH instead (DEVICES_REPAIR_OVER_SSH), which writes
+// the file; until then get() answers null and the app waits, locked, with no
+// prompt. has() still counts the sealed copy, so the Mac stays a device and
+// never starts as a hub; has() and names() never open the keychain
+// (keychain.json lists names unsealed). Setting the pairing drops the sealed copy.
 import { PlaintextFileStore } from './file.js';
 
 /** @typedef {import('./index.js').SecretStore} SecretStore */
@@ -29,14 +33,8 @@ export class SplitSecretStore {
   /** @param {string} name */
   async get(name) {
     if (!this.inFile.has(name)) return this.rest.get(name);
-    const kept = await this.file.get(name);
-    if (kept !== null) return kept;
-    if (!(await this.rest.has(name))) return null;
-    const value = await this.rest.get(name); // the one keychain read: it moves to the file
-    if (value === null) return null;
-    await this.file.set(name, value);
-    await this.rest.delete(name);
-    return value;
+    // Never the OS store for these names: reading it is a keychain prompt.
+    return this.file.get(name);
   }
 
   /** @param {string} name @param {string} value */
