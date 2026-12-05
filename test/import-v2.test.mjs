@@ -145,7 +145,9 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(line(r, 'tools.TOOLS_SHADOWED').value[0], 'upload_image', 'upload_image is off on every machine: still shadowed, as fixed in code');
 
   const m = r.values.machines;
-  assert.equal(m.win['playtests.autoPick'], false);
+  // autoPick: false merged into "Playtests here" (2026-12-04): off on win, which it already is (agent plays).
+  assert.equal(m.win['playtests.autoPick'], undefined, 'never the retired rule');
+  assert.ok(r.report.some((x) => x.rule === 'playtests.allowed' && x.target === 'win' && x.value === false && x.from === 'backends[win].autoPick'));
   // Play off stays the start_stop_play tool switch, as in v2 (playtests.agentPlay was retired 2026-12-04).
   assert.ok(m.win['tools.disabled'].includes('start_stop_play'));
   assert.ok(m.igloo['tools.disabled'].includes('start_stop_play'));
@@ -325,4 +327,15 @@ test("the user's own values arrive through the import: his config's screening mo
   reg.useValues(r.values);
   assert.equal(reg.get('screening.fallbackModel'), 'gpt-reserve');
   assert.deepEqual(['screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel'].map((id) => reg.get(id)), ['codex', 'gpt-5.6-luna', 'codex', 'gpt-reserve'], 'engine Codex, model gpt-5.6-luna, fallback Codex gpt-reserve');
+});
+
+test('autoPick: false merges into "Playtests here": the playtest machine is turned off; the hub with nothing allowed is reported', () => {
+  const two = (over) => ({ ...BASE, backends: [{ name: 'win', command: 'StudioMCP.exe', args: [], ...over.win }, { name: 'lap', command: 'ssh', args: ['lap'], ...over.lap }] });
+  const kept = run(tmpFolder({ ...two({ lap: { autoPick: false } }), playtestMachine: 'lap' }));
+  assert.equal(kept.values.machines.lap?.['playtests.allowed'], undefined, 'off: the default, so not stored');
+  assert.match(line(kept, 'playtests.allowed', 'lap').note, /autoPick: false: "Playtests here" is off there/);
+  const hub = run(tmpFolder(two({ win: { autoPick: false } })));
+  assert.match(hub.unmapped.find((u) => u.key === 'backends[win].autoPick').reason, /the hub still plays/);
+  const open = run(tmpFolder({ ...two({ win: { openPlace: false } }) }));
+  assert.deepEqual(open.values.machines.win['tools.disabled'], ['open_place', 'open_test_copy'], 'openPlace: false = both tools off on win');
 });

@@ -88,7 +88,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'b', name: 'Obby', place: place(222, 'Obby') }]);
   const mac = fakeBackend('mac', [{ id: 'c', name: 'Copy', place: place(111, 'Hollow Game') }, { id: 'd', name: 'Mine', place: place(111) }], { remote: true });
   const s = setup([pc, mac], {
-    values: { machines: { pc: { 'tools.disabled': ['start_stop_play'], 'playtests.autoPick': false } } },
+    values: { machines: { pc: { 'tools.disabled': ['start_stop_play'] }, mac: { 'playtests.allowed': true } } },
     deps: { hooks: { testCopyOf: (id) => (id === 'mac:c' ? { purpose: 'test' } : null) } },
   });
   const out = await s.list();

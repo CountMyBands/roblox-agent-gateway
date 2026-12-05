@@ -135,10 +135,10 @@ test('agent Play off (start_stop_play turned off): wait_for_playtest and start_s
   assert.match(told.note, /was dropped: Play was turned off/);
 });
 
-test('autoPick: with no Studio named the gateway picks the shortest wait, skips machines kept out, and refuses to guess the game', async (t) => {
+test('auto-pick: with no Studio named the gateway picks the shortest wait, only where playtests are on ("Playtests here"), and refuses to guess the game', async (t) => {
   const pc = fakeBackend('pc', [{ id: 'own', name: 'Mine', place: place(1, 'Hollow') }]);
   const mac = fakeBackend('mac', [{ id: 'x', name: 'X', place: place(1, 'Hollow') }, { id: 'y', name: 'Y', place: place(1, 'Hollow'), mode: 'Play' }], { remote: true });
-  const s = setup([pc, mac], { values: { machines: { pc: { 'playtests.autoPick': false } } } });
+  const s = setup([pc, mac], { values: { machines: { mac: { 'playtests.allowed': true } } } });
   t.after(s.stop);
   const picked = await s.json('wait_for_playtest', { wait_seconds: 0, label: 'auto' });
   assert.equal(picked.status, 'granted');
@@ -161,7 +161,7 @@ test('autoPick: with no Studio named the gateway picks the shortest wait, skips 
   const none = JSON.parse(textOf(await s.call('wait_for_playtest', { wait_seconds: 0, place_id: 99 })));
   assert.equal(none.reason, 'no_studio');
   const own = none.studios.find((x) => x.target_studio_id === 'pc:own');
-  assert.match(own.excluded, /^Kept out of automatic picks: machine 'pc' has autoPick off/);
+  assert.match(own.excluded, /^Kept out of automatic picks: playtests are off on machine 'pc'/);
   assert.equal(none.studios.find((x) => x.target_studio_id === 'mac:x').excluded, 'holds another place than the one asked for');
 });
 

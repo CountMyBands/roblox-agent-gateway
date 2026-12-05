@@ -136,7 +136,7 @@ export function createFeature(ctx) {
   /** @param {string} fullId */
   const probeTimeoutMs = (fullId) => /** @type {number} */ (rules.get('health.probeTimeoutMs', { machine: machineOf(fullId) ?? undefined }));
   /** @param {string} machine */
-  const autoPick = (machine) => rules.get('playtests.autoPick', { machine }) !== false;
+  const autoPick = (machine) => router.playtestsHere(machine);
 
   /**
    * A target_studio_id as the gateway can use it, or the problem in v2's words.

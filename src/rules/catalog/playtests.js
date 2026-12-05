@@ -25,13 +25,13 @@ export default [
   // src/core/playtestPick.js applies these (the user, 2026-12-04: playtests may
   // run on several machines).
   defineRule({
-    id: 'playtests.allowed', title: 'Agents may open test copies here', group,
+    id: 'playtests.allowed', title: 'Playtests here', group,
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "Agents' test copies open only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role.",
-    learnedFrom: { date: '2026-12-04', ref: '8185413, 9c90cb1; the user: playtests on several machines' },
+    why: "Agents' test copies open, and wait_for_playtest picks Studios, only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role.",
+    learnedFrom: { date: '2026-12-04', ref: "8185413, 9c90cb1, e53bfad; the user: playtests on several machines; autoPick merged in (Q2 B)" },
     agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",
-    appliesTo: [...copies, 'instructions'],
-    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26)',
+    appliesTo: [...copies, ...queue, 'instructions'],
+    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',
   }),
 
   // ---------------------------------------------------------------- who may play where
@@ -39,14 +39,9 @@ export default [
   // everywhere or per machine), as in v2. Its own rule, playtests.agentPlay, was retired
   // 2026-12-04 (the user: remove it); store.js migrates a stored "off" onto the switch and
   // src/features/playtests/agentPlay.js reads the switch.
-  defineRule({
-    id: 'playtests.autoPick', title: 'Gateway may pick this machine for playtests', group,
-    type: t.switch(), default: true, scopes: ['machine'], level: 'essential',
-    why: "Keeps a person's own Studios out of the gateway's automatic picks; agents then playtest there only by naming one.",
-    learnedFrom: { ref: 'e53bfad' },
-    agentText: "Kept out of automatic picks: machine '{machine}' has autoPick off. Do not playtest here unless the user asked you to.",
-    appliesTo: queue, v2: 'server.js:2383-2385,2393',
-  }),
+  // Whether the gateway may pick a machine's Studios for wait_for_playtest is
+  // "Playtests here" too: playtests.autoPick was merged into playtests.allowed
+  // 2026-12-04 (the user, Q2 B); store.js migrates a stored "off" onto it.
 
   // ---------------------------------------------------------------- run_playtest's release checks
   defineRule({

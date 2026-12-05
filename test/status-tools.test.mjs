@@ -80,7 +80,7 @@ test('gateway_status: machines as v2 showed them, never how they are reached', a
   assert.equal(win.signIn, 'signed_in');
   assert.deepEqual(win.relay, { ok: true });
   assert.equal(win.agentPlay, true);
-  assert.equal(win.autoPick, true);
+  assert.equal(win.autoPick, false, 'playtests are on for mac only ("Playtests here" merged autoPick)');
   assert.equal(win.maxTestCopies, null);
   assert.equal(mac.state, 'down');
   assert.equal(mac.lastError, 'spawn failed');
@@ -88,6 +88,7 @@ test('gateway_status: machines as v2 showed them, never how they are reached', a
   assert.equal(mac.signIn, 'signed_out');
   assert.equal(mac.agentPlay, false);
   assert.equal(mac.playtestsAllowed, true);
+  assert.equal(mac.autoPick, true);
   assert.equal(mac.maxTestCopies, 2);
   assert.equal(old.enabled, false);
   assert.equal(old.signIn, 'unknown');

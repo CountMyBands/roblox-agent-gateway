@@ -128,6 +128,17 @@ export const PLAYTESTS_TOOLS_CHANGE_REFUSES_QUEUED = true;
 export const PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE = true;
 
 /**
+ * Why wait_for_playtest passes over a Studio on a machine without "Playtests here".
+ *
+ * Why: The gateway picks Studios only where agents playtest (playtests.allowed, or the hub with it off everywhere); the rest hold Studios people are using.
+ * v2: server.js:2383-2385,2393 (backend autoPick: false)
+ * Learned from: the user, 2026-12-04 (Q2 B): autoPick merged into one "Playtests here" switch per machine
+ * Applies to: wait_for_playtest
+ * Was the agentText of the rule playtests.autoPick.
+ */
+export const PLAYTESTS_AUTO_PICK_NOT_HERE_TEXT = "Kept out of automatic picks: playtests are off on machine '{machine}'. Do not playtest here unless the user asked you to.";
+
+/**
  * Never pick a Studio whose game is unknown.
  *
  * Why: The gateway must know which game a Studio holds before handing it to an agent testing a game.

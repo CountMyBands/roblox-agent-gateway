@@ -393,7 +393,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     const criteriaOut = { ...(criteria.placeId ? { place_id: criteria.placeId } : {}), ...(criteria.universeId ? { universe_id: criteria.universeId } : {}) };
     if (!ready.length) {
       const text = fill(PLAYTESTS_QUEUE_NO_STUDIO_TEXT, { asked: asked ? `has ${asked} open` : 'is open' });
-      const d = decide({ rule: 'playtests.autoPick', action: 'refuse', summary: `Refused a playtest pick: no Studio the gateway may pick ${asked ? `has ${asked} open` : 'is open'} and ready`, agentText: text, detail: { studios: studios.length, ...criteriaOut } });
+      const d = decide({ rule: 'playtests.allowed', action: 'refuse', summary: `Refused a playtest pick: no Studio the gateway may pick ${asked ? `has ${asked} open` : 'is open'} and ready`, agentText: text, detail: { studios: studios.length, ...criteriaOut } });
       return { refusal: { ok: false, status: 'refused', reason: 'no_studio', ...criteriaOut, studios, error: d.forAgent() } };
     }
     if (!criteria.placeId && !criteria.universeId && PLAYTESTS_AUTO_PICK_REFUSE_AMBIGUOUS_PLACE) {
@@ -424,7 +424,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     const why = best.ahead === 0
       ? `idle in Edit mode with nobody queued${of}`
       : `${best.queued} queued ahead${best.outside ? `, and in ${best.state?.mode} mode outside the queue` : ''}${of}`;
-    decide({ rule: 'playtests.autoPick', action: 'other', machine: machineOf(best.target_studio_id), studio: best.target_studio_id, summary: `Picked ${best.target_studio_id} for a playtest: ${why}`, agentText: why, detail: { candidates: ready.length, ...criteriaOut } });
+    decide({ rule: 'playtests.allowed', action: 'other', machine: machineOf(best.target_studio_id), studio: best.target_studio_id, summary: `Picked ${best.target_studio_id} for a playtest: ${why}`, agentText: why, detail: { candidates: ready.length, ...criteriaOut } });
     return { fullId: best.target_studio_id, pick: { ...criteria, name: best.name, place: /** @type {CandidatePlace} */ (best.place), why } };
   }
 

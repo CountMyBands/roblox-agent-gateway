@@ -136,8 +136,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind)).map(withReadOnly);
     res.json({ entries });
   });
-  // version: the sidebar's label (it was a fixed 'v3.0.0').
-  api.get('/status', (_req, res) => { res.json({ ...router.status(), version: info().version, ...(desktop ? { desktop: desktop() } : {}) }); });
+  api.get('/status', (_req, res) => { res.json(desktop ? { ...router.status(), desktop: desktop() } : router.status()); });
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.

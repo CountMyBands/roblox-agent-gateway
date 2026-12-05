@@ -92,7 +92,7 @@ export function createFeature(ctx) {
         enabled: b.enabled !== false,
         ...(machine === hub ? { hub: true } : {}),
         agentPlay: agentPlay(rules, machine),
-        autoPick: rules.get('playtests.autoPick', { machine }) !== false,
+        autoPick: router.playtestsHere(machine),
         playtestsAllowed: rules.get('playtests.allowed', { machine }) === true,
         maxTestCopies: rules.get('testCopies.maxPerMachine', { machine }) ?? null,
         uptimeMs: s.connectedAt ? Math.max(0, now() - Date.parse(s.connectedAt)) : null,

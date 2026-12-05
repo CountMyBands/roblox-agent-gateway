@@ -80,7 +80,7 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `studioClosed(fullId)` *(asks the machine)* | true once its machine no longer lists it |
 | `list()` *(asks)* | the full rows behind `list_roblox_studios`, plus `testCopy`, `autoPick`, `inUse`, `rojo` |
 | `snapshot()` | the dashboard's rows from caches only |
-| `agentPlay(machine)`, `autoPick(machine)` | the rules, per machine |
+| `agentPlay(machine)`, `autoPick(machine)` | per machine: the start_stop_play switch, and "Playtests here" (`router.playtestsHere`, which playtests.autoPick merged into) |
 | `callStudio(fullId, tool, args, ms)` *(asks)* | the gateway's own guarded call, never throws: `{text}` or `{error}` |
 | `rawCall`, `busyWhile` | unguarded call / mark busy around work (Play readiness polls) |
 | `onGone(fn)` | `fn(fullId)` when a Studio leaves its machine's list; returns unsubscribe |

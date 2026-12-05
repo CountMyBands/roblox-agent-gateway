@@ -7,7 +7,7 @@
 //
 //   Some machine allows playtests (playtests.allowed, per machine):
 //     a named machine must be one of them; with none named, every allowed
-//     machine that is connected, has autoPick on, is signed in and has room
+//     machine that is connected, is signed in and has room
 //     under testCopies.maxPerMachine is a candidate, fewest open copies first,
 //     then shortest playtest queue. If none can take it, the copy is refused:
 //     it never falls back to the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
@@ -95,7 +95,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
 
   /**
    * Why a machine can't take the copy now, or null.
-   * @param {PickMachine} m @param {{connected: boolean, autoPick: boolean}} checks @returns {Skipped|null}
+   * @param {PickMachine} m @param {{connected: boolean}} checks @returns {Skipped|null}
    */
   const unavailable = (m, checks) => {
     const ctx = { machine: m.id };
@@ -105,7 +105,6 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     // TOOLS_MACHINE_ARGUMENT: a machine whose tool switches turn open_test_copy off never takes a copy.
     if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
     if (checks.connected && m.state !== 'connected') return skip({ constant: 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN' }, `'${m.id}' is not connected`, { state: m.state });
-    if (checks.autoPick && rules.get('playtests.autoPick', ctx) === false) return skip({ rule: 'playtests.autoPick' }, `'${m.id}' has autoPick off`, {});
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;
@@ -113,9 +112,9 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     return null;
   };
 
-  // v2 checks the playtest machine's connection, not the hub's; autoPick
-  // keeps a machine out of automatic picks only, never out of a named one.
-  const checks = { connected: mode === 'allowed', autoPick: mode === 'allowed' && !name };
+  // v2 checks the playtest machine's connection, not the hub's. (playtests.autoPick, which
+  // kept a machine out of automatic picks only, was merged into playtests.allowed 2026-12-04.)
+  const checks = { connected: mode === 'allowed' };
   /** @type {PickMachine[]} */
   const ok = [];
   for (const m of pool) {

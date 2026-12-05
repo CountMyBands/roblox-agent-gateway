@@ -92,7 +92,7 @@ test('schema 2: "Agents may start Play" and "Agents may record video here" (reti
   assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
   assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4]]);
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
   const r = s.registry;
   assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
@@ -113,8 +113,29 @@ test('schema 3: "Agents may open places" (retired) becomes open_place and open_t
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.pc, { 'tools.disabled': ['open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.win, {}, 'an "on" is just dropped');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4]]);
   assert.equal(s.registry.list().some((x) => x.id === 'machines.allowOpenPlace'), false, 'the rule is gone from the catalog');
+});
+
+test('schema 4: "Gateway may pick this machine" (autoPick) merges into "Playtests here": where it was off, playtests are off', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 3, migrations: [], values: {
+    machines: {
+      win: { 'playtests.autoPick': false },
+      agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 },
+      lap: { 'playtests.allowed': true, 'playtests.autoPick': false },
+      pc: { 'playtests.autoPick': true },
+    },
+  } }));
+  const s = new RuleStore(dir, createRegistry());
+  const v = s.data.values;
+  assert.deepEqual(v.machines.win, {}, 'off and not allowed: nothing left');
+  assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 }, 'untouched');
+  assert.deepEqual(v.machines.lap, { 'playtests.allowed': false }, 'allowed but kept out of picks: playtests off');
+  assert.deepEqual(v.machines.pc, {});
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4]]);
+  assert.equal(s.registry.list().some((x) => x.id === 'playtests.autoPick'), false, 'the rule is gone from the catalog');
+  assert.equal(s.registry.def('playtests.allowed').title, 'Playtests here');
 });
 
 test('decisions name their rule and fill the agent text', () => {

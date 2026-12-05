@@ -13,7 +13,7 @@ import { createPlay } from './play.js';
 import { CONSOLE_FILTER_PROPERTIES, createConsole } from './console.js';
 import { playRefusal, playSetting } from './agentPlay.js';
 import { createEmulatedDevice } from './device.js';
-import { PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE, PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE, PLAYTESTS_TRANSITION_TOOLS } from '../../constants/playtests.js';
+import { PLAYTESTS_AUTO_PICK_NOT_HERE_TEXT, PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE, PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE, PLAYTESTS_TRANSITION_TOOLS } from '../../constants/playtests.js';
 import { TOOLS_CONSOLE_FILTERS, TOOLS_START_STOP_PLAY_DESCRIPTION_SUFFIX } from '../../constants/tools.js';
 import { AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE, AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT } from '../../constants/agentText.js';
 
@@ -62,7 +62,7 @@ export function createFeature(ctx) {
     const { studios: rows } = await studios.list();
     return rows.map((s) => {
       const place = s.place && !s.placeStale ? { placeId: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null;
-      const excluded = !studios.autoPick(s.machine) ? fill(/** @type {string} */ (rules.def('playtests.autoPick').agentText), { machine: s.machine })
+      const excluded = !studios.autoPick(s.machine) ? fill(PLAYTESTS_AUTO_PICK_NOT_HERE_TEXT, { machine: s.machine })
         : PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE && s.state !== 'ok' ? 'connected but not answering'
         : !s.agentPlay ? `Play is turned off for agents here (${playSetting(rules, s.machine)})`
         : PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE && !place ? `its place is not known (${s.placeProblem || 'unpublished, or not read yet'})`

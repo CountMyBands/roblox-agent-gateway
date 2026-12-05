@@ -151,6 +151,18 @@ export class Router {
   }
 
   /**
+   * Whether agents playtest on this machine ("Playtests here", playtests.allowed, which
+   * playtests.autoPick was merged into): with it on somewhere, only there; off
+   * everywhere, the hub (PLAYTESTS_HUB_WHEN_NONE_ALLOWED). wait_for_playtest picks
+   * Studios only here, and list_roblox_studios marks the rest autoPick: false.
+   * @param {string} machine
+   */
+  playtestsHere(machine) {
+    const on = this.playtestMachines();
+    return on.length ? on.includes(machine) : machine === this.hub();
+  }
+
+  /**
    * Where a test copy may go, best first (see playtestPick.js). The caller
    * supplies what the router does not track: open copies, queue lengths and
    * sign-in state per machine.
@@ -638,7 +650,7 @@ export class Router {
     }));
     const hub = this.hub();
     return {
-      machines: backends.map((b) => ({ name: b.id, label: b.label, state: b.state, autoPick: this.rules.get('playtests.autoPick', { machine: b.id }), ...(b.id === hub ? { hub: /** @type {const} */ (true) } : {}) })),
+      machines: backends.map((b) => ({ name: b.id, label: b.label, state: b.state, autoPick: this.playtestsHere(b.id), ...(b.id === hub ? { hub: /** @type {const} */ (true) } : {}) })),
       studios: per.flatMap((p) => p.studios ?? []),
       problems: per.flatMap((p) => (p.problem ? [p.problem] : [])),
     };

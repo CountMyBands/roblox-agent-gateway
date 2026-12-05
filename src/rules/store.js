@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -95,6 +95,16 @@ const MIGRATIONS = [
   retiring(2, ['playtests.agentPlay', 'recordings.allowed']),
   // 2 → 3: machines.allowOpenPlace off becomes open_place and open_test_copy off on that machine.
   retiring(3, ['machines.allowOpenPlace']),
+  // 3 → 4: playtests.autoPick merged into playtests.allowed ("Playtests here"): where it was off, playtests are off.
+  (f) => {
+    const values = f.values ?? {};
+    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) {
+      if (!map || !('playtests.autoPick' in map)) continue;
+      if (map['playtests.autoPick'] === false && map['playtests.allowed'] === true) map['playtests.allowed'] = false;
+      delete map['playtests.autoPick'];
+    }
+    return { ...f, schemaVersion: 4, values };
+  },
 ];
 
 export class RuleStore {

@@ -55,7 +55,7 @@ export const APPROVAL_TYPES = [
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
@@ -76,8 +76,7 @@ const LINE = {
   'machines.hub': 'Where the gateway runs, and where edits and Rojo happen.',
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
-  'playtests.allowed': 'Throwaway copies of a place, for agents to playtest in.',
-  'playtests.autoPick': 'Off: only when an agent names it.',
+  'playtests.allowed': "Agents' test copies and playtests go here.",
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'uploads.autoDecide.approveClear': 'Only when the screening calls every image clear.',
   'uploads.autoDecide.approveWithoutImages': 'Audio, meshes and models have nothing to screen.',

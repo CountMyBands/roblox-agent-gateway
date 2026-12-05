@@ -47,7 +47,8 @@ test('list_roblox_studios merges every enabled machine, machine-prefixed, and co
   assert.deepEqual(full.machines.map((m) => [m.name, m.state, m.hub ?? false]), [['main-pc', 'connected', true], ['test-mac', 'connected', false]]);
   assert.equal(full.problems, undefined);
   const compact = JSON.parse(textOf(await g.call('list_roblox_studios', { compact: true })));
-  assert.deepEqual(compact.machines, ['main-pc:connected,hub', 'test-mac:connected']);
+  // Playtests are off everywhere, so the hub plays and the other machine is kept out of picks ("Playtests here" merged autoPick).
+  assert.deepEqual(compact.machines, ['main-pc:connected,hub', 'test-mac:connected,noAutoPick']);
   assert.deepEqual(compact.studios[0], ['main-pc:alpha', 'Alpha', null, '']);
 });
 
