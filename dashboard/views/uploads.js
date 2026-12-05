@@ -481,6 +481,8 @@ export async function mount(ctx) {
       ask ? h('div', { class: 'up-note bad' }, h('b', null, request.ownerReview?.confirm ?? 'Upload anyway?'),
         h('button', { class: 'btn small', onclick: () => { S.ask = null; stagedOf(request.id).clear(); draw(); } }, 'Cancel'),
         h('button', { class: 'btn small up-danger', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway')) : null,
+      // An alt's key: approving also grants the game Use of it, which can't be undone (KEYS_AUTO_GRANT_DEFAULT, UPLOADS_ALT_KEY_TEXT.granted).
+      request.grant?.auto && request.grant.text ? h('div', { class: 'up-note' }, h('span', null, request.grant.text)) : null,
       request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), request.blockedReason || 'This request cannot be uploaded.') : null,
       failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), failure) : null,
     ];

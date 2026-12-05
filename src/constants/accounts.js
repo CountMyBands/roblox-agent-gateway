@@ -248,10 +248,42 @@ export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = true;
 export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';
 
 /**
- * Whether an approved upload an alt's key made is granted "Use" in the place's experience automatically, until the user flips the Keys tab's switch.
+ * The Keys slot picker's value for "Studio's sign-in" (POST /api/keys/slots/:use {keyId: 'studio'}; GET /api/keys slots[].studio).
  *
- * Why: The grant can't be undone, so it is off until the user turns it on (he has not answered yet); off, the card says the owner must grant it by hand (UPLOADS_ALT_KEY_TEXT).
- * Learned from: 2026-12-05, alt-account keys (orchestrator: "auto-grant OFF")
+ * Why: the user's rule (2026-12-05): never use the Roblox Studio MCP's own upload tools unless that asset type's slot is set to Studio's sign-in;
+ * a slot with a key uses the key, a slot with nothing refuses. Only the uses in KEYS_STUDIO_SIGN_IN_USES may take it, since Studio has no
+ * upload tool for the rest; an agent calling Studio's own upload_image is refused whatever the slots say (TOOLS_SHADOWED), so the approval gate stays on.
+ * Learned from: 2026-12-05, the user's answer 3 (orchestrator)
+ * Applies to: Keys, upload_animations, upload_image
+ */
+export const KEYS_STUDIO_SIGN_IN = 'studio';
+
+/** What the Keys slot picker calls Studio's sign-in (KEYS_STUDIO_SIGN_IN). */
+export const KEYS_STUDIO_SIGN_IN_LABEL = "Studio's sign-in";
+
+/**
+ * The upload uses that go only through Studio's sign-in: their slot shows KEYS_STUDIO_SIGN_IN, fixed, and takes no key.
+ *
+ * Why: upload_animations turns KeyframeSequences that live in the Studio into Animation assets with AssetService:CreateAssetAsync, as the
+ * Studio's signed-in user (or a group); no key ever signed them, though the slot used to take one.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Keys, upload_animations
+ */
+export const KEYS_STUDIO_SIGN_IN_USES = Object.freeze(['animation']);
+
+/** Why a key can't go in a Studio-only slot (KEYS_STUDIO_SIGN_IN_USES), or Studio's sign-in in a key slot; {label} is the use's. */
+export const KEYS_STUDIO_SIGN_IN_TEXT = Object.freeze({
+  onlyStudio: "{label} upload only through Studio's sign-in: the gateway makes them inside the Studio, so no key signs them.",
+  noStudio: "Studio has no upload tool for {label}, so its slot takes a key, or nothing (uploads are then refused).",
+});
+
+/**
+ * Whether an approved upload an alt's key made is granted "Use" in the place's experience automatically, until the Keys tab's switch is used.
+ *
+ * Why: the user chose it on (his answer 4 = A): an alt's audio, video, animation or model is useless in his game until it is granted. The grant
+ * can't be undone, so the approval card says so ("Grants <game> use (can't be undone)", UPLOADS_ALT_KEY_TEXT.granted). A switch someone
+ * used keeps its choice (keys.json options.autoGrantChosen); one never used follows this default, so the flip reaches a hub with no token or decryption.
+ * Learned from: 2026-12-05, alt-account keys (orchestrator: "auto-grant OFF"; then the user's answer 4 = A, on)
  * Applies to: Keys (POST /api/keys/options), uploads
  */
-export const KEYS_AUTO_GRANT_DEFAULT = false;
+export const KEYS_AUTO_GRANT_DEFAULT = true;

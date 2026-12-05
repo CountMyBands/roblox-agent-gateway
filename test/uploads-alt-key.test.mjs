@@ -9,6 +9,7 @@
 // Fakes only: no key, Studio or Roblox call is real.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys } from '../src/features/keys/index.js';
 import { KEYS_AUTO_GRANT_DEFAULT, KEYS_INTROSPECT_URL } from '../src/constants/accounts.js';
@@ -64,9 +65,9 @@ test('an alt key in a slot signs; its asset is created as the alt; open-use kind
   assert.equal(done.grant ?? null, null);
 });
 
-test('audio by an alt: with automatic grants off (the default) the card warns and nothing is granted', async () => {
-  assert.equal(KEYS_AUTO_GRANT_DEFAULT, false);
-  const { u, card, grants } = await setup();
+test('audio by an alt: with automatic grants turned off the card warns and nothing is granted', async () => {
+  const { u, keys, card, grants } = await setup();
+  await keys.setOptions({ autoGrant: false }, u.hub.caller);
   await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await card(1);
   assert.deepEqual(c.grant, { needed: true, universeId: '2', experienceName: 'Fake Game', assetType: 'Audios', auto: false });
@@ -79,17 +80,17 @@ test('audio by an alt: with automatic grants off (the default) the card warns an
 
 test('audio by an alt with automatic grants on: a key without asset-permissions:write warns; one with it grants the game Use at approval', async () => {
   const without = await setup();
-  await without.keys.setOptions({ autoGrant: true }, without.u.hub.caller);
   await without.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(without.u.dataDir, 'boom.wav') }], model: MODEL });
   assert.match((await without.card(1)).warning, /\(its key lacks asset-permissions:write\)\.$/);
 
   const s = await setup({ altScopes: [...ASSETS, GRANTS] });
-  assert.equal((await s.keys.list()).options.autoGrant, false);
-  assert.equal((await s.keys.setOptions({ autoGrant: true }, s.u.hub.caller)).options.autoGrant, true);
+  assert.equal(KEYS_AUTO_GRANT_DEFAULT, true, "the user's answer 4 = A");
+  assert.equal((await s.keys.list()).options.autoGrant, true, 'on by default');
   await assert.rejects(s.keys.setOptions({ autoGrant: 'yes' }, s.u.hub.caller), /true or false/);
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await s.card(1);
   assert.equal(c.grant.auto, true);
+  assert.equal(c.grant.text, "Grants Fake Game use (can't be undone)", 'the card says what approving does');
   assert.equal(c.warning, null);
   await s.u.feature.api.approve(1, s.u.hub);
   const [grant] = s.grants();
@@ -101,11 +102,18 @@ test('audio by an alt with automatic grants on: a key without asset-permissions:
   assert.equal(done.result.items[0].grant.ok, true);
 });
 
-test('the switch is kept with the keys across a restart', async () => {
-  const s = await setup();
-  await s.keys.setOptions({ autoGrant: true }, s.u.hub.caller);
-  const again = createKeys({ uploads: s.u.feature, secrets: s.u.secrets, dataDir: path.join(s.u.dataDir, 'uploads'), activity: s.u.activity, fetch: introspection() });
-  assert.equal(again.autoGrant(), true);
+test('a switch someone used is kept across a restart; one never used follows the default, even if a key check wrote it off', async () => {
+  // Each on its own hub: a restarted copy writes keys.json too, so two in one folder would race.
+  const restart = (s) => createKeys({ uploads: s.u.feature, secrets: s.u.secrets, dataDir: path.join(s.u.dataDir, 'uploads'), activity: s.u.activity, fetch: introspection() });
+  // Before: keys.json kept autoGrant false beside every key check, though nobody chose it.
+  const never = await setup();
+  fs.writeFileSync(path.join(never.u.dataDir, 'uploads', 'keys.json'), JSON.stringify({ checks: {}, options: { autoGrant: false } }));
+  assert.equal(restart(never).autoGrant(), KEYS_AUTO_GRANT_DEFAULT, 'never chosen: the default');
+  for (const choice of [false, true]) {
+    const s = await setup();
+    await s.keys.setOptions({ autoGrant: choice }, s.u.hub.caller);
+    assert.equal(restart(s).autoGrant(), choice, `chosen ${choice ? 'on' : 'off'}: kept`);
+  }
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {

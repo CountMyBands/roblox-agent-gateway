@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys, permissionChips, keyStatus } from '../src/features/keys/index.js';
-import { KEYS_INTROSPECT_URL } from '../src/constants/accounts.js';
+import { KEYS_INTROSPECT_URL, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL } from '../src/constants/accounts.js';
 import { makeUploads } from './uploads-fakes.mjs';
 import { startGateway } from './helpers.mjs';
 
@@ -234,6 +234,25 @@ test('slots (the user: "drag and drop a key in for each situation"): one key per
 
   await assert.rejects(keys.assign('teleport', null, u.hub.caller), /No such use/);
   await assert.rejects(keys.assign('image', 'nope', u.hub.caller), /No such key/);
+});
+
+test("Studio's sign-in (the user's rule, answer 3): Animations go only through it, fixed, and take no key; a key slot never takes it; the empty Generic slot is it", async () => {
+  const { u, keys } = await setup({ [SECRET]: { body: GOOD } });
+  let view = await keys.add({ label: 'main', value: SECRET, uses: ['image'] }, u.hub.caller);
+  const id = view.keys[0].id;
+  const slot = (v, use) => v.slots.find((s) => s.use === use);
+  assert.deepEqual(
+    ['status', 'studio', 'studioOnly', 'keyId', 'keyLabel'].map((k) => slot(view, 'animation')[k]),
+    ['studio', true, true, null, KEYS_STUDIO_SIGN_IN_LABEL], 'Animations: Studio\'s sign-in, fixed');
+  assert.match(slot(view, 'animation').why, /^Animations upload only through Studio's sign-in/);
+  assert.deepEqual([slot(view, 'image').studio, slot(view, 'image').studioOnly], [false, false]);
+  await assert.rejects(keys.assign('animation', id, u.hub.caller), /Animations upload only through Studio's sign-in/);
+  view = await keys.assign('animation', KEYS_STUDIO_SIGN_IN, u.hub.caller);
+  assert.equal(slot(view, 'animation').status, 'studio', 'picking it again changes nothing');
+  await assert.rejects(keys.assign('image', KEYS_STUDIO_SIGN_IN, u.hub.caller), /^Error: Studio has no upload tool for Images/);
+  assert.equal(slot(await keys.list(), 'image').keyLabel, 'main', 'the key stays');
+  view = await keys.assign('openCloud', KEYS_STUDIO_SIGN_IN, u.hub.caller);
+  assert.deepEqual([slot(view, 'openCloud').status, slot(view, 'openCloud').studio], ['studio', true]);
 });
 
 test('/api/keys/uses/:use pins and unpins a key; no token, no change', async () => {

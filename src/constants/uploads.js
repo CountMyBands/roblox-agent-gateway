@@ -1327,6 +1327,7 @@ export const UPLOADS_ALT_KEY_WARN_EXPERIENCE = true;
 export const UPLOADS_ALT_KEY_TEXT = Object.freeze({
   ungranted: "{owner} will own it, so {experience} can't use it until {owner} grants it on Creator Hub ({why}).",
   grantOff: 'automatic grants are off in Keys',
+  granted: "Grants {experience} use (can't be undone)",
   grantScope: 'its key lacks asset-permissions:write',
   experience: "The key's owner, {owner}, is not {creator}, who owns {experience}: Roblox refuses this unless {owner} has rights in that experience.",
 });

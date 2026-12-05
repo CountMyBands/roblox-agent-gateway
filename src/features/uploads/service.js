@@ -304,7 +304,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const auto = on && keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
       return {
         creator,
-        grant: { needed: true, universeId: String(place.universeId), experienceName: experience, assetType: kind, auto },
+        grant: { needed: true, universeId: String(place.universeId), experienceName: experience, assetType: kind, auto, ...(auto ? { text: fill(UPLOADS_ALT_KEY_TEXT.granted, { experience }) } : {}) },
         warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: on ? UPLOADS_ALT_KEY_TEXT.grantScope : UPLOADS_ALT_KEY_TEXT.grantOff }),
       };
     }

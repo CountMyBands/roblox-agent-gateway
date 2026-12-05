@@ -20,7 +20,8 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES } from '../../constants/accounts.js';
+import { fill } from '../../core/text.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
@@ -110,12 +111,15 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
   let checks = {};
-  /** The Keys tab's switches, kept with the checks: autoGrant (KEYS_AUTO_GRANT_DEFAULT until the user flips it). */
-  let options = { autoGrant: KEYS_AUTO_GRANT_DEFAULT };
+  /**
+   * The Keys tab's switches, kept with the checks: autoGrant is KEYS_AUTO_GRANT_DEFAULT until the switch is used
+   * (autoGrantChosen). A saved autoGrant without that mark was only written beside a key check, never chosen, so it follows the default.
+   */
+  let options = { autoGrant: KEYS_AUTO_GRANT_DEFAULT, autoGrantChosen: false };
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     checks = saved.checks ?? {};
-    if (typeof saved.options?.autoGrant === 'boolean') options = { ...options, autoGrant: saved.options.autoGrant };
+    if (typeof saved.options?.autoGrant === 'boolean' && saved.options.autoGrantChosen === true) options = { autoGrant: saved.options.autoGrant, autoGrantChosen: true };
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -202,6 +206,14 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     const active = A.active();
     const out = [];
     for (const use of SLOT_USES) {
+      // Studio-only uses (KEYS_STUDIO_SIGN_IN_USES): Studio's sign-in, fixed; never a key.
+      if (KEYS_STUDIO_SIGN_IN_USES.includes(use)) {
+        out.push({
+          use, label: useLabel(use), generic: false, keyId: null, keyLabel: KEYS_STUDIO_SIGN_IN_LABEL, fallback: false, fallbackFrom: null,
+          why: fill(KEYS_STUDIO_SIGN_IN_TEXT.onlyStudio, { label: useLabel(use) }), needs: [], missing: [], status: 'studio', studio: true, studioOnly: true,
+        });
+        continue;
+      }
       /** @type {*} */ let pinned = null;
       for (const a of A.accounts) { pinned = (a.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(use)) ?? null; if (pinned) break; }
       const generic = use === KEYS_GENERIC_USE;
@@ -216,6 +228,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
         why: !key && !generic && active ? await A.whyNoKey(active, use) : null,
         needs: need.map(([n, op]) => ({ name: n, operation: op })), missing,
         status: !key ? (generic ? 'studio' : 'none') : !check ? 'unchecked' : !check.ok ? 'failed' : missing.length ? 'missing' : 'ok',
+        // studio: Studio's sign-in acts for this slot now (the empty Generic slot: agents' Open Cloud calls); studioOnly: it can be nothing else.
+        studio: !key && generic, studioOnly: false,
       });
     }
     return out;
@@ -230,6 +244,14 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    */
   async function assign(use, keyId, caller) {
     if (!SLOT_USES.includes(use)) throw Object.assign(new Error(`No such use: ${use}.`), { status: BAD_REQUEST });
+    // Studio's sign-in (KEYS_STUDIO_SIGN_IN): fixed on the Studio-only uses; the empty Generic slot is it already; nowhere else.
+    const studioOnly = KEYS_STUDIO_SIGN_IN_USES.includes(use);
+    if (keyId === KEYS_STUDIO_SIGN_IN) {
+      if (studioOnly) return list();
+      if (use === KEYS_GENERIC_USE) keyId = null;
+      else throw Object.assign(new Error(fill(KEYS_STUDIO_SIGN_IN_TEXT.noStudio, { label: useLabel(use) })), { status: BAD_REQUEST });
+    }
+    if (studioOnly && keyId) throw Object.assign(new Error(fill(KEYS_STUDIO_SIGN_IN_TEXT.onlyStudio, { label: useLabel(use) })), { status: BAD_REQUEST });
     if (keyId) find(keyId);
     for (const account of store().accounts) {
       for (const key of account.keys ?? []) {
@@ -392,8 +414,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   async function setOptions(input, _caller) {
     if (input?.autoGrant !== undefined) {
       if (typeof input.autoGrant !== 'boolean') throw Object.assign(new Error('autoGrant is true or false.'), { status: BAD_REQUEST });
-      if (input.autoGrant !== options.autoGrant) {
-        options = { ...options, autoGrant: input.autoGrant };
+      if (input.autoGrant !== options.autoGrant || !options.autoGrantChosen) {
+        options = { autoGrant: input.autoGrant, autoGrantChosen: true };
         saveChecks();
         activity.event({ type: 'keys', message: input.autoGrant ? "Automatic grants on: an alt's approved audio, video, animation or model upload is granted Use in the game (can't be undone)" : 'Automatic grants off' });
       }
