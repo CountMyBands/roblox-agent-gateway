@@ -249,14 +249,8 @@ export async function mount(ctx) {
               h('button', { class: 'btn small warn', onclick: () => void toggleAutoGrant(true) }, 'Turn on auto-grant'),
               h('button', { class: 'btn small', onclick: () => { askAutoGrant = false; draw(); } }, 'Keep off'))) : null)),
 
-      // 3. LOWER QUIET SECTIONS (Roblox cookie, collapsed Gateway secrets)
-      cookieSection(),
-      (data.gateway ?? []).length ? h('details', { class: 'card ky-fold' },
-        h('summary', null, h('span', null, '▸'), icon('lock'), h('span', null, 'Gateway secrets'), h('span', { class: 'r' }, `${data.gateway.length} internal tokens · read-only`)),
-        h('div', null, data.gateway.map((g) => h('div', { class: 'ky-row' },
-          h('span', null, g.what),
-          g.tokens > 1 ? h('span', { class: 'muted' }, `· ${g.tokens} tokens`) : null,
-          h('span', { class: 'r' }, g.setAt ? `Set ${new Date(g.setAt).toLocaleDateString([], { day: 'numeric', month: 'short' })}` : ''))))) : null);
+      // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
+      cookieSection());
   }
 
   function keyCard(k, allKeys, slots) {

@@ -105,12 +105,10 @@
 .ky-opt-row .t { font-size: 13px; font-weight: 600; color: var(--ink); }
 .ky-opt-row .s { margin-top: 2px; font-size: 12px; color: var(--muted); }
 
-/* Lower quiet sections */
+/* Lower quiet section (Roblox cookie) */
 .ky-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 16px; border-top: 1px solid var(--hair); font-size: 13px; }
-.ky-row > svg, .ky-fold summary > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.ky-row > svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .ky-row:first-child { border-top: 0; }
 .ky-row.crit { box-shadow: inset 2px 0 0 var(--critical); background: color-mix(in srgb, var(--critical) 5%, var(--panel)); }
 .ky-row .r { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
 .ky-row .r.crit { color: var(--critical); font-weight: 500; }
-.ky-fold summary { display: flex; align-items: center; gap: 9px; padding: 11px 16px; cursor: pointer; font-size: 13px; color: var(--ink-2); user-select: none; }
-.ky-fold summary .r { margin-left: auto; font-size: 12px; color: var(--muted); }
