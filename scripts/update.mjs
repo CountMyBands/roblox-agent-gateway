@@ -1,7 +1,10 @@
 // npm run update - rebuild the packaged app and swap it in without agents
-// noticing. The running app is asked to drain and stop (--stop), which leaves
-// the doorway holding every request; the package is rebuilt; the new app is
-// started; the doorway delivers what it held.
+// noticing. The new build is packed into dist/next while the running app keeps
+// serving; then the app is asked to drain and stop (--stop), which leaves the
+// doorway holding every request; dist/win-unpacked is swapped by renames only
+// (scripts/dist-swap.mjs); the new app is started; the doorway delivers what it
+// held. A build another program holds open is never half-emptied: the update
+// refuses and the old app starts again from where it ran.
 //
 //   npm run update            the normal path
 //   npm run update -- --force kill the old app if it will not stop by itself
@@ -13,10 +16,14 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { heldMessage, moveAside, removeOldBuilds } from "./dist-swap.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
-const EXE = path.join(ROOT, "dist", "win-unpacked", EXE_NAME);
+const LIVE = path.join(ROOT, "dist", "win-unpacked");
+const EXE = path.join(LIVE, EXE_NAME);
+const NEXT_OUT = path.join(ROOT, "dist", "next");
+const NEXT = path.join(NEXT_OUT, "win-unpacked");
 const FORCE = process.argv.includes("--force");
 
 if (process.platform !== "win32") {
@@ -68,7 +75,46 @@ const origin = `http://127.0.0.1:${port()}`;
 const before = await json(`${origin}/__doorway`);
 say(before ? `doorway ${before.version} is up (pid ${before.pid}); agents will wait through the update` : "no doorway is running; agents will be refused while the app is down");
 
-const stopper = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
+// The commit the hub runs, for its Updates page (package.json's buildCommit
+// and buildDirty in the packed app).
+const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });
+const commit = /^[0-9a-f]{40}$/.test(git("rev-parse", "HEAD").stdout.trim()) ? git("rev-parse", "HEAD").stdout.trim() : null;
+const dirty = commit ? git("status", "--porcelain").stdout.trim() !== "" : false;
+// The Electron npm installed (node_modules/electron/dist) when it is the
+// version package.json names, so packing never waits on GitHub's release
+// downloads (electron-builder fetches its checksums from there every time).
+const electronDist = path.join(ROOT, "node_modules", "electron", "dist");
+let localElectron = false;
+try {
+  const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "electron", "package.json"), "utf8")).version;
+  localElectron = fs.readFileSync(path.join(electronDist, "version"), "utf8").trim() === wanted && fs.existsSync(path.join(electronDist, "electron.exe"));
+} catch {}
+const packFlags = [
+  ...(commit ? [`-c.extraMetadata.buildCommit=${commit}`, `-c.extraMetadata.buildDirty=${dirty}`] : []),
+  ...(localElectron ? [`-c.electronDist=${electronDist}`] : []),
+  "-c.directories.output=dist/next",
+];
+const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`).join(" ")}` : "";
+say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
+try { fs.rmSync(NEXT_OUT, { recursive: true, force: true }); }
+catch (error) { console.error(`[update] ${heldMessage(NEXT_OUT, error.code)} The running app was not touched.`); process.exit(1); }
+const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
+if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {
+  console.error(`[update] npm run pack failed (exit ${pack.status}). The running app was not touched.`);
+  process.exit(1);
+}
+for (const folder of removeOldBuilds(LIVE)) say(`an earlier build is still held open, left at ${folder}`);
+
+// A build the running app doesn't run from is checked before anything stops.
+const insideLive = (exe) => path.dirname(exe).toLowerCase() === LIVE.toLowerCase();
+let moved = null;
+const stopperNow = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
+if (!stopperNow || !insideLive(stopperNow)) {
+  moved = await moveAside(LIVE);
+  if (!moved.ok) { console.error(`[update] ${heldMessage(LIVE, moved.code)} The running app was not touched.`); process.exit(1); }
+}
+
+const stopper = stopperNow;
 if (stopper) {
   say(`asking the app to finish calls in progress and stop${path.dirname(stopper).toLowerCase() === path.dirname(EXE).toLowerCase() ? "" : ` (it runs from ${stopper})`}...`);
   spawn(stopper, ["--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
@@ -77,6 +123,7 @@ if (stopper) {
   if (running()) {
     if (!FORCE) {
       console.error("[update] the app did not stop within 150s. Re-run with --force to kill it (calls in progress will be cut off).");
+      if (moved?.aside) fs.renameSync(moved.aside, LIVE);
       process.exit(1);
     }
     say("killing it (--force)");
@@ -98,31 +145,23 @@ if (fromDist.length) {
   for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
-// The commit the hub runs, for its Updates page (package.json's buildCommit
-// and buildDirty in the packed app).
-const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });
-const commit = /^[0-9a-f]{40}$/.test(git("rev-parse", "HEAD").stdout.trim()) ? git("rev-parse", "HEAD").stdout.trim() : null;
-const dirty = commit ? git("status", "--porcelain").stdout.trim() !== "" : false;
-// The Electron npm installed (node_modules/electron/dist) when it is the
-// version package.json names, so packing never waits on GitHub's release
-// downloads (electron-builder fetches its checksums from there every time).
-const electronDist = path.join(ROOT, "node_modules", "electron", "dist");
-let localElectron = false;
-try {
-  const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "electron", "package.json"), "utf8")).version;
-  localElectron = fs.readFileSync(path.join(electronDist, "version"), "utf8").trim() === wanted && fs.existsSync(path.join(electronDist, "electron.exe"));
-} catch {}
-const packFlags = [
-  ...(commit ? [`-c.extraMetadata.buildCommit=${commit}`, `-c.extraMetadata.buildDirty=${dirty}`] : []),
-  ...(localElectron ? [`-c.electronDist=${electronDist}`] : []),
-];
-const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`).join(" ")}` : "";
-say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
-const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
-if (pack.status !== 0) {
-  console.error(`[update] npm run pack failed (exit ${pack.status}).${fs.existsSync(EXE) ? " Starting whatever is in dist so agents are not left waiting." : ""}`);
+const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+if (!moved) {
+  moved = await moveAside(LIVE);
+  if (!moved.ok) {
+    console.error(`[update] ${heldMessage(LIVE, moved.code)}${stopper ? " Starting the old app again." : ""}`);
+    if (stopper) startApp(stopper);
+    process.exit(1);
+  }
 }
-if (!fs.existsSync(EXE)) process.exit(1);
+try { fs.renameSync(NEXT, LIVE); }
+catch (error) {
+  console.error(`[update] could not move the new build into place (${error.code}). Putting the old one back.`);
+  if (moved.aside) fs.renameSync(moved.aside, LIVE);
+  if (stopper) startApp(stopper);
+  process.exit(1);
+}
+if (moved.aside) for (const folder of removeOldBuilds(LIVE)) say(`the old build is still held open, left at ${folder}`);
 
 say("starting the new app...");
 spawn(EXE, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
