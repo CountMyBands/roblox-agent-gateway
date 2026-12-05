@@ -42,6 +42,13 @@ function keyHasScopes(key, use) {
   return { state: missing.length ? 'warn' : 'ok', missing };
 }
 
+function downloadFallbackKey(keys, excludeId) {
+  return (keys ?? []).find((x) => x.id !== excludeId
+    && x.status !== 'moderated' && !x.held
+    && x.check?.ok
+    && (x.permissions?.granted ?? []).some((s) => s.name === 'legacy-asset' && (s.operations ?? []).includes('manage'))) ?? null;
+}
+
 /** @param {*} ctx */
 export async function mount(ctx) {
   ctx.setTitle('Keys');
@@ -238,13 +245,16 @@ export async function mount(ctx) {
 
   function keyCard(k, allKeys, slots) {
     const isOpen = openKey === k.id;
-    const isCrit = ['expired', 'off', 'bad', 'failed', 'missing'].includes(k.status);
-    const isWarn = k.status === 'short';
+    const isHeld = k.status === 'moderated' || Boolean(k.held);
+    const isCrit = isHeld || ['expired', 'off', 'bad', 'failed', 'missing'].includes(k.status);
+    const isWarn = !isHeld && k.status === 'short';
     const pinned = slots.filter((s) => !s.fallback && s.keyId === k.id);
     const owner = ownerTag(k);
     const summaryText = pinned.length
       ? `Fills ${pinned.slice(0, 3).map((s) => s.label).join(', ')}${pinned.length > 3 ? ` +${pinned.length - 3}` : ''}`
       : 'Not pinned to any slot';
+    const clearBusy = busyId === `clear:${k.id}`;
+    const heldWhen = k.held?.at ? (ago(k.held.at) === 'now' ? 'just now' : `${ago(k.held.at)} ago`) : '';
 
     const card = h('div', {
       class: `ky-key-card${isCrit ? ' crit' : ''}${draggingKeyId === k.id ? ' dragging-src' : ''}`,
@@ -268,8 +278,22 @@ export async function mount(ctx) {
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
         isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
-        k.status === 'ok' ? 'Scopes OK' : isWarn ? 'Missing scope' : k.status === 'unchecked' ? 'Unchecked' : k.status)),
+        isHeld ? 'Held' : k.status === 'ok' ? 'Scopes OK' : isWarn ? 'Missing scope' : k.status === 'unchecked' ? 'Unchecked' : k.status)),
     h('div', { class: 'ky-key-sub' }, `${summaryText}${k.check?.at ? ` · Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : ''}`),
+    isHeld ? h('div', { class: 'ky-held-box' },
+      h('div', { class: 'ky-held-txt' }, k.held?.text || 'Roblox moderated this account. Nothing signs with this key until the hold is cleared.',
+        heldWhen ? h('span', { class: 'muted' }, ` · Held ${heldWhen}`) : null),
+      hub ? h('div', { class: 'ky-held-acts' },
+        h('button', {
+          class: 'btn small', disabled: clearBusy,
+          onclick: async () => {
+            busyId = `clear:${k.id}`; draw();
+            try { data = await post(`/keys/${encodeURIComponent(k.id)}/clear-hold`, {}); showToast(`Cleared hold on ${k.label}`); }
+            catch (e) { showToast(humanError(e, 'Could not clear hold.')); }
+            busyId = null; notifyShell(); draw();
+          },
+        }, clearBusy ? 'Clearing…' : 'Clear hold'),
+        h('span', { class: 'ky-held-cap' }, 'Only once its ban is over')) : null) : null,
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will fall back.` : ' No slots pinned.'),
@@ -289,11 +313,13 @@ export async function mount(ctx) {
     const isGeneric = slot.use === GENERIC;
     const isStudioOnly = Boolean(slot.studioOnly);
     const k = slot.keyId ? keyById.get(slot.keyId) : null;
-    const isWarn = !isStudioOnly && slot.status === 'missing';
-    const isCrit = !isStudioOnly && slot.status === 'failed';
+    const isModerated = !isStudioOnly && (slot.status === 'moderated' || Boolean(k?.held));
+    const isWarn = !isStudioOnly && !isModerated && slot.status === 'missing';
+    const isCrit = !isStudioOnly && (slot.status === 'failed' || isModerated);
     const isFocused = focusSlot === slot.use;
     const isMenu = !isStudioOnly && openMenuSlot === slot.use;
     const owner = ownerTag(k);
+    const placeFallback = slot.use === 'place' && isModerated ? downloadFallbackKey(keys, slot.keyId) : null;
 
     const dropEl = isStudioOnly
       ? h('div', {
@@ -333,9 +359,9 @@ export async function mount(ctx) {
         : !slot.keyId
           ? h('span', { class: 'ky-slot-note' }, 'No key')
           : slot.fallback
-            ? h('span', { class: 'ky-slot-note' }, `Uses ${slot.keyLabel} (Generic)`)
-            : h('span', { class: `ky-kchip ${slot.status === 'missing' ? 'warn' : slot.status === 'failed' ? 'crit' : 'ok'}` },
-              slot.status === 'missing' ? h('span', { class: 'dot warn' }) : slot.status === 'failed' ? h('span', { class: 'dot bad' }) : null,
+            ? h('span', { class: `ky-slot-note${isModerated ? ' crit' : ''}` }, isModerated ? [h('span', { class: 'dot bad' }), ` ${slot.keyLabel} (held)`] : `Uses ${slot.keyLabel} (Generic)`)
+            : h('span', { class: `ky-kchip ${isCrit ? 'crit' : isWarn ? 'warn' : 'ok'}` },
+              isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
               h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
               owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       slot.keyId && !slot.fallback && hub ? h('button', {
@@ -344,16 +370,24 @@ export async function mount(ctx) {
       }, '×') : null,
       h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
-    const slotWhy = !isStudioOnly && !slot.fallback && slot.status === 'missing' && slot.missing?.length
-      ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
-      : !isStudioOnly && !slot.fallback && slot.status === 'failed'
-        ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
+    const slotWhy = isModerated
+      ? h('span', { class: 'ky-slot-why crit' }, 'held · moderated')
+      : !isStudioOnly && !slot.fallback && slot.status === 'missing' && slot.missing?.length
+        ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
+        : !isStudioOnly && !slot.fallback && slot.status === 'failed'
+          ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
+          : null;
+
+    const slotQual = isGeneric
+      ? "Agents' Open Cloud calls & empty slots"
+      : slot.use === 'place'
+        ? (placeFallback ? `Test copies download with ${placeFallback.label} meanwhile` : 'download + publish')
         : null;
 
     return h('li', { class: `ky-slot-row${isGeneric ? ' generic' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
-      h('div', { class: 'ky-slot-l', 'data-tip': isGeneric ? GENERIC_TIP : isStudioOnly ? slot.why : null },
+      h('div', { class: 'ky-slot-l', 'data-tip': isGeneric ? GENERIC_TIP : isStudioOnly ? slot.why : isModerated ? k?.held?.text : null },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
-        isGeneric ? h('span', { class: 'ky-slot-qual' }, "Agents' Open Cloud calls & empty slots") : slot.use === 'place' ? h('span', { class: 'ky-slot-qual' }, 'download + publish') : null),
+        slotQual ? h('span', { class: 'ky-slot-qual' }, slotQual) : null),
       slotWhy,
       dropEl,
       isMenu ? slotMenu(slot, keys) : null);
@@ -368,6 +402,7 @@ export async function mount(ctx) {
       }, isGeneric ? STUDIO_LABEL : 'Use fallback (Generic)'),
       h('div', { class: 'ky-menu-sep' }),
       keys.map((k) => {
+        const isHeld = k.status === 'moderated' || Boolean(k.held);
         const chk = keyHasScopes(k, slot.use);
         const on = !slot.fallback && slot.keyId === k.id;
         const owner = ownerTag(k);
@@ -376,7 +411,7 @@ export async function mount(ctx) {
           onclick: () => void assignSlot(slot.use, k.id),
         },
         h('span', null, k.label, owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'muted', style: { fontSize: '11.5px', marginLeft: '5px' } }, owner) : null),
-        h('span', { class: `r ${chk.state === 'warn' ? 'warn' : ''}` }, chk.state === 'ok' ? '✓' : chk.state === 'warn' ? 'missing scope' : 'unchecked'));
+        h('span', { class: `r ${isHeld ? 'crit' : chk.state === 'warn' ? 'warn' : ''}` }, isHeld ? 'held' : chk.state === 'ok' ? '✓' : chk.state === 'warn' ? 'missing scope' : 'unchecked'));
       }),
       hub ? [h('div', { class: 'ky-menu-sep' }),
         h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => { openMenuSlot = null; openDialog('add', null, slot.use); } }, '+ Add new key…')] : null);

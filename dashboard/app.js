@@ -133,6 +133,16 @@ function needsYouItems() {
   if (uploadsWaiting > 0) {
     items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
   }
+  const heldKeys = (shellData.keys?.keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
+  for (const k of heldKeys) {
+    items.push({
+      sev: 'crit',
+      label: `Key ${k.label || k.id} is held: Roblox moderated its account`,
+      sub: 'Keys',
+      hash: `#/keys?key=${encodeURIComponent(k.id)}`,
+      icon: 'key',
+    });
+  }
   const slots = shellData.keys?.slots ?? [];
   const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
   if (badSlots.length === 1) {
@@ -493,11 +503,12 @@ async function refreshShell() {
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
       devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out').length
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
+      const heldKeys = (keys?.keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
       const slots = keys?.slots ?? [];
       const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
-      keysAlerts = badSlots.length + (badCookie ? 1 : 0);
-      keysCritical = badCookie || badSlots.some((s) => s.status === 'failed');
+      keysAlerts = heldKeys.length + badSlots.length + (badCookie ? 1 : 0);
+      keysCritical = badCookie || heldKeys.length > 0 || badSlots.some((s) => s.status === 'failed');
     }
   } catch {
     if (downSince === null) downSince = Date.now();
