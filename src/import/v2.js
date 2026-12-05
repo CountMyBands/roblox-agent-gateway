@@ -216,10 +216,11 @@ const ASSETS = {
   notify: { nested: { sound: 'uploads.UPLOADS_NOTIFY_SOUND', bringToFront: 'uploads.UPLOADS_NOTIFY_BRING_TO_FRONT' } },
   autoDecide: {
     nested: {
-      approveClear: 'uploads.autoDecide.approveClear',
+      // v2's screened switch covered images and icons; v3 has one per type.
+      approveClear: ['uploads.autoUpload.images', 'uploads.autoUpload.icons'],
       denyViolations: 'uploads.UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS',
-      approveWithoutImages: 'uploads.autoDecide.approveWithoutImages',
-      approveUnreviewable: { special: true }, // merged into approveWithoutImages
+      approveWithoutImages: { special: true }, // with approveUnreviewable, onto the unscreened types
+      approveUnreviewable: { special: true },
     },
   },
   review: {
@@ -453,28 +454,29 @@ export function importV2(dir, registry) {
     const from = [devTs !== null && 'devices.tailscale', relayTs !== null && 'transfer.tailscale'].filter(Boolean).join(' + ');
     put(PUBLISH, device, { from, note: relayTs === false && devTs !== false ? 'v2 transfer.tailscale: false also stopped publishing the device port' : undefined });
   }
-  // assets.autoDecide.approveUnreviewable (no image, audio or video) only
-  // mattered with approveWithoutImages off; v3 keeps the wider switch alone.
-  // v2 always had it (DEFAULT_AUTO_DECIDE: true, lib/assets/service.js:34),
-  // so it is reported whether or not the config names it.
-  const WIDE = 'uploads.autoDecide.approveWithoutImages';
+  // v2's two unscreened switches land on v3's per-type ones (uploads.autoUpload.<type>):
+  // approveWithoutImages covered every request with no image; approveUnreviewable
+  // (no image, audio or video: meshes, models, pass/product edits) only mattered
+  // with it off. v2 always had both on (DEFAULT_AUTO_DECIDE: true,
+  // lib/assets/service.js:34), so the narrow one is reported whether or not the
+  // config names it. Every combination now carries exactly.
+  const WIDE = 'assets.autoDecide.approveWithoutImages';
   const UNREVIEWABLE = 'assets.autoDecide.approveUnreviewable';
+  const PLAYABLE_TYPES = ['uploads.autoUpload.audio', 'uploads.autoUpload.video'];
+  const UNREVIEWABLE_TYPES = ['uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits'];
   const autoDecide = isObject(cfg.assets?.autoDecide) ? cfg.assets.autoDecide : {};
   {
+    const wideGiven = 'approveWithoutImages' in autoDecide;
+    const wide = wideGiven ? autoDecide.approveWithoutImages !== false : true; // not-a-rule: v2's built-in value
+    if (wideGiven) for (const rule of PLAYABLE_TYPES) put(rule, wide, { from: WIDE });
     const given = 'approveUnreviewable' in autoDecide;
-    const narrow = given ? autoDecide.approveUnreviewable : true; // not-a-rule: v2's built-in value
+    const narrow = given ? autoDecide.approveUnreviewable !== false : true; // not-a-rule: v2's built-in value
     const from = given ? UNREVIEWABLE : `${UNREVIEWABLE} (not set: v2's built-in default)`;
-    const wideDef = registry.def(WIDE);
-    const wide = 'approveWithoutImages' in autoDecide ? autoDecide.approveWithoutImages !== false : wideDef.default;
-    const merged = `merged into ${wideDef.title} (${WIDE})`;
-    if (!wide && narrow !== false) {
-      unmapped(from, narrow, `${merged}, which is off here: v3 now asks about requests with nothing to see or play too`);
-    } else {
-      out.report.push({
-        rule: WIDE, title: wideDef.title, scope: 'global', value: wide, default: wideDef.default, changed: false, from, v2: narrow,
-        note: wide ? `${merged}, which is on and covers it` : `${merged}; both off, so v3 asks about these as v2 did`,
-      });
-    }
+    const said = `v2 ${UNREVIEWABLE}${given ? '' : ' (not set: on)'}`;
+    const note = wide ? `${said}; ${WIDE} is on and covers it`
+      : narrow ? `${said}, ${WIDE} off: these still go up on their own, audio and video wait`
+        : `${said}: both off, so these wait for you as in v2`;
+    for (const rule of UNREVIEWABLE_TYPES) put(rule, wide || narrow, { from: wide && wideGiven ? `${WIDE} + ${from}` : from, note });
   }
 
   // ------------------------------------------------------------ machines

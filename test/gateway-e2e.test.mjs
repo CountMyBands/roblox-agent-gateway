@@ -53,7 +53,7 @@ before(async () => {
     mode: 'full',
     values: [
       { rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true },
-      { rule: 'uploads.autoDecide.approveClear', value: false },
+      { rule: 'uploads.autoUpload.images', value: false },
     ],
     deps: {
       fetch: roblox.fetch,
@@ -112,7 +112,7 @@ test('settings: written through the API, read back with where each value comes f
   assert.deepEqual(w.body.effective, { value: 2, from: 'machine', changed: true });
   const read = await g.api('GET', '/settings');
   assert.equal(read.status, 200);
-  assert.equal(read.body.rules.length, 32, 'every rule, and only rules');
+  assert.equal(read.body.rules.length, 37, 'every rule, and only rules');
   const max = read.body.rules.find((r) => r.id === 'testCopies.maxPerMachine');
   assert.deepEqual(max.machines.agent, { value: 2, from: 'machine', changed: true });
   assert.equal(max.machines.win.from, 'default');

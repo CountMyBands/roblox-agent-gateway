@@ -38,7 +38,7 @@ test('clear images upload at once, the caution one waits, and the call answers e
   assert.match(r.data.note, /Choose: wait for the person \(call asset_request_status with request_id 1;.*cancel_asset_request 1 so the person sees no duplicates/);
   assert.equal(posts(u), 2, 'only the clear ones went up');
   const d = u.decisions().find((x) => x.action === 'approve');
-  assert.equal(d.rule, 'uploads.autoDecide.approveClear');
+  assert.equal(d.rule, 'uploads.autoUpload.images');
   assert.match(d.summary, /Uploaded 2 of 3 from request #1 without asking.*1 waits for a person/);
   assert.equal(u.feature.api.needsYouCount(), 1, 'the rest still needs the user');
 
@@ -85,7 +85,7 @@ test('a violation is left out for good, a caution waits, clear goes; declining t
 });
 
 test('with clear-approval off nothing goes early, but the agent still hears what was flagged', async () => {
-  const u = await makeUploads({ provider: mixed, values: { global: { 'uploads.autoDecide.approveClear': false } }, deps: { approvalWaitMs: 60_000 } });
+  const u = await makeUploads({ provider: mixed, values: { global: { 'uploads.autoUpload.images': false } }, deps: { approvalWaitMs: 60_000 } });
   await addAccount(u);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'good1.png', 'iffy.png'), model: MODEL });
   assert.deepEqual(r.data.items.map((i) => [i.status, i.why ?? null]), [['waiting', 'a person approves it'], ['flagged', null]]);

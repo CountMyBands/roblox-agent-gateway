@@ -51,7 +51,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 32, 'the window is built for the 32 editable settings');
+  assert.equal(defs.length, 37, 'the window is built for the 37 editable settings');
 });
 
 test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
@@ -61,12 +61,34 @@ test("the user's annotation (2026-12-04): All machines holds Tools and the timin
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
   assert.deepEqual(S.PAGES.uploads.sections[1].rows, ['uploads.locked', '@approval']);
-  assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.rule, t.screened, Boolean(t.invert)]), [
-    ['uploads.autoDecide.approveClear', true, false], ['uploads.autoDecide.approveWithoutImages', false, false], ['uploads.animations.requireApproval', false, true],
+  assert.deepEqual(S.APPROVAL_TYPES.map((t) => [t.title, t.screened]), [
+    ['Images', true], ['Badge, pass & product icons', true], ['Audio', false], ['Video', false],
+    ['Meshes', false], ['Models', false], ['Animations', false], ['Pass & product edits', false],
   ]);
+  for (const t of S.APPROVAL_TYPES) assert.ok(defs.some((d) => d.id === t.rule && d.type.kind === 'switch'), `${t.rule} is a switch in the catalog`);
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
   for (const t of S.APPROVAL_TYPES) assert.equal(placed.global.get(t.rule), 'uploads');
   assert.equal(placed.global.get('tools.disabled'), 'all');
+});
+
+test("Approval's two lists (the user, 2026-12-05): where a type sits is its switch; flagged images pinned on Waits while any screened type goes up", () => {
+  const R = (values) => ({ get: (id) => (id in values ? { id, global: { value: values[id] } } : S.APPROVAL_TYPES.some((t) => t.rule === id) ? { id, global: { value: true } } : null) });
+  const keys = (list) => [...list.screened, ...list.other].map((t) => t.key);
+  const all = S.approvalLists(R({}));
+  assert.deepEqual(keys(all.up), ['images', 'icons', 'audio', 'video', 'meshes', 'models', 'animations', 'passEdits'], 'the defaults: everything goes up');
+  assert.deepEqual(keys(all.wait), []);
+  assert.equal(all.flagged, true, 'flagged images still wait');
+  assert.equal(all.all, 'up', 'only "All wait" shows');
+  const mixed = S.approvalLists(R({ 'uploads.autoUpload.audio': false, 'uploads.autoUpload.icons': false }));
+  assert.deepEqual(mixed.up.screened.map((t) => t.key), ['images']);
+  assert.deepEqual(keys(mixed.wait), ['icons', 'audio']);
+  assert.deepEqual(mixed.wait.other.map((t) => t.key), ['audio'], 'audio under "Can\'t be screened" on the Waits side');
+  assert.equal(mixed.all, null, 'both buttons show');
+  const none = S.approvalLists(R(Object.fromEntries(S.APPROVAL_TYPES.map((t) => [t.rule, false]))));
+  assert.deepEqual(keys(none.up), []);
+  assert.equal(none.flagged, false, 'nothing screened goes up: no separate flagged pill');
+  assert.equal(none.all, 'wait');
+  assert.equal(S.approvalLists({ get: () => null }), null, 'no rules known yet: nothing drawn');
 });
 
 test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
@@ -182,7 +204,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 32);
+    assert.equal(settings.rules.length, 37);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 

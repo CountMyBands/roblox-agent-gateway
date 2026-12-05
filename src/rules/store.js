@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -88,6 +88,18 @@ const retiring = (to, ids) => (/** @type {any} */ f) => {
 
 /** Ordered migrations: index n upgrades schemaVersion n to n+1. */
 /** @type {((f: any) => any)[]} */
+/**
+ * Schema 5: the three approval rules split into one "goes up on its own"
+ * switch per asset type (catalog/uploads.js UPLOAD_TYPES). Each old value
+ * carries to every type it covered; invert: the old rule said "wait", the
+ * new one says "goes up".
+ */
+export const SPLIT_TO_UPLOAD_TYPES = Object.freeze({
+  'uploads.autoDecide.approveClear': { to: ['uploads.autoUpload.images', 'uploads.autoUpload.icons'], invert: false },
+  'uploads.autoDecide.approveWithoutImages': { to: ['uploads.autoUpload.audio', 'uploads.autoUpload.video', 'uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits'], invert: false },
+  'uploads.animations.requireApproval': { to: ['uploads.autoUpload.animations'], invert: true },
+});
+
 const MIGRATIONS = [
   // 0 → 1: files written before schemaVersion existed.
   (f) => ({ schemaVersion: 1, values: f.values ?? {}, migrations: f.migrations ?? [] }),
@@ -104,6 +116,19 @@ const MIGRATIONS = [
       delete map['playtests.autoPick'];
     }
     return { ...f, schemaVersion: 4, values };
+  },
+  // 4 → 5: the three approval rules become one per asset type (SPLIT_TO_UPLOAD_TYPES), same behaviour.
+  (f) => {
+    const values = f.values ?? {};
+    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) {
+      if (!map) continue;
+      for (const [old, { to, invert }] of Object.entries(SPLIT_TO_UPLOAD_TYPES)) {
+        if (!(old in map)) continue;
+        if (typeof map[old] === 'boolean') for (const id of to) if (!(id in map)) map[id] = invert ? !map[old] : map[old];
+        delete map[old];
+      }
+    }
+    return { ...f, schemaVersion: 5, values };
   },
 ];
 

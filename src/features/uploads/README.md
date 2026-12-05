@@ -33,13 +33,13 @@ uploads.stop();  // stops it and answers every long-poll at once (before a resta
 
 `upload_images`, `upload_audios`, `upload_videos`, `upload_models`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges`, `asset_request_status` (read-only), `cancel_asset_request`, `asset_context` (read-only), `upload_animations`.
 
-Schemas and result shapes are v2's. Each tool is `{name, description, inputSchema, readOnly, handler(args)}`; `description` is a getter, so a changed rule (e.g. `uploads.animations.requireApproval`) shows in the next tool list. Handlers never throw: refusals and bad arguments come back as `{ok: false, error}` with `isError: true`, as in v2. They expect `target_studio_id` in the arguments as the agent sent it (the router must not strip it) and no `intent`.
+Schemas and result shapes are v2's. Each tool is `{name, description, inputSchema, readOnly, handler(args)}`; `description` is a getter, so a changed rule (e.g. `uploads.autoUpload.animations`) shows in the next tool list. Handlers never throw: refusals and bad arguments come back as `{ok: false, error}` with `isError: true`, as in v2. They expect `target_studio_id` in the arguments as the agent sent it (the router must not strip it) and no `intent`.
 
 ## Partial upload and what the agent hears
 
 the user (batch 8, 2026-12-05): pass ones go, the rest stay queued (`UPLOADS_UPLOAD_CLEAR_AT_ONCE`).
 
-- Once the screening has spoken, the images it called clear **one by one** upload at once (`queue.runPart`, under `uploads.autoDecide.approveClear`, a Decision in Activity); the request stays `pending` with the rest. Image batches only; a pass, product or badge waits whole.
+- Once the screening has spoken, the images it called clear **one by one** upload at once (`queue.runPart`, under `uploads.autoUpload.images`, a Decision in Activity); the request stays `pending` with the rest. Image batches only; a pass, product or badge waits whole.
 - A violation is still left out for good (`UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`); caution and unscreened images wait for a person.
 - What went up is kept in `request.partial.byIndex`; when the rest is approved the runner hands those entries back instead of sending them again. Decline, cancel, expiry or a failure keep them in the result (`UPLOADS_TEXT_EARLY_KEPT`).
 - The upload call answers as soon as there is news (`hasNews`: something uploaded early or flagged), instead of after the whole wait. `items[].status` per image: `uploaded` (id, reference), `flagged` (verdict, severity, category, reason; `left_out` for a violation), `waiting` (why) or `failed`. The note gives the two choices (`UPLOADS_TEXT_HELD_CHOICES`): wait with `asset_request_status`, or fix the flagged ones, upload them as a new request and `cancel_asset_request` the old one. A poll that already had that news long-polls as before.
@@ -75,7 +75,7 @@ There is no reveal: v2's eye icon is gone (rebuild plan §3.3, `ACCOUNTS_SECRETS
 
 ## Rules it reads
 
-Settings: `uploads.locked`, `uploads.autoDecide.approveClear`, `uploads.autoDecide.approveWithoutImages`, `uploads.animations.requireApproval`, `screening.enabled`, `screening.engine`, `screening.model`, `screening.fallbackEngine`, `screening.fallbackModel`, `screening.effort`, `devices.canApprove` (read only).
+Settings: `uploads.locked`, `uploads.autoUpload.<type>` (one per asset type: images, icons, audio, video, meshes, models, animations, passEdits; on = goes up without asking), `screening.enabled`, `screening.engine`, `screening.model`, `screening.fallbackEngine`, `screening.fallbackModel`, `screening.effort`, `devices.canApprove` (read only).
 
 Fixed in code (`src/constants/`): `UPLOADS_APPROVAL_TTL_HOURS`, `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_ATTRIBUTION_ENABLED`, `UPLOADS_ON_DECLINE_AGENT_ACTION`, `SCREENING_FALLBACK_ON`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
 

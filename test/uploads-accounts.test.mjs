@@ -16,7 +16,7 @@ const pending = async (u) => {
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
   await u.feature.service.settled();
 };
-const WAITS = { global: { 'uploads.autoDecide.approveClear': false } };
+const WAITS = { global: { 'uploads.autoUpload.images': false } };
 
 test('keys and cookies are stored only in the secret store; accounts.json and every view hold none', async () => {
   let now = Date.parse('2026-12-04T12:00:00Z');

@@ -29,6 +29,7 @@ import { createScreeningProviders } from './providers/index.js';
 import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
 import { RuleRefusal } from '../../rules/decision.js';
+import { uploadTypeOf } from '../../rules/catalog/uploads.js';
 import { fill } from '../../core/text.js';
 import {
   UPLOADS_APPROVAL_ANSWER_INLINE, UPLOADS_APPROVAL_SWEEP_MS, UPLOADS_APPROVAL_WAIT_MS, UPLOADS_APPROVE_NEEDS_CALLER, UPLOADS_APPROVE_NEEDS_CALLER_TEXT,
@@ -197,12 +198,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   const willScreen = (/** @type {*} */ request) => Boolean(rules.get('screening.enabled')) && worthScreening(request);
   const hasImages = (/** @type {*} */ request) => (request.files || []).some(isImageFile);
+  /** The request's "goes up on its own" switch (uploads.autoUpload.<type>), or null when it has none. @param {*} request */
+  const typeRule = (request) => uploadTypeOf(request.tool, hasImages(request))?.rule ?? null;
+  /** Whether the request's type may go up without a person. @param {*} request */
+  const typeGoesUp = (request) => { const rule = typeRule(request); return rule !== null && Boolean(rules.get(rule)); };
   // An image always needs the screening's verdict or a person's eyes. A
-  // request without one has nothing to wait for while
-  // uploads.autoDecide.approveWithoutImages is on.
+  // request without one has nothing to wait for while its type's switch is on.
   const autoApproveReason = (/** @type {*} */ request) => {
     if (request.noAutoDecide || hasImages(request) || willScreen(request)) return null;
-    return rules.get('uploads.autoDecide.approveWithoutImages') ? 'no-images' : null;
+    return typeGoesUp(request) ? 'no-images' : null;
   };
   const willAutoApprove = (/** @type {*} */ request) => autoApproveReason(request) !== null;
   const notify = () => ({ sound: UPLOADS_NOTIFY_SOUND, bringToFront: UPLOADS_NOTIFY_BRING_TO_FRONT });
@@ -928,8 +932,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /**
    * upload_animations: KeyframeSequences become Animation assets through
    * AssetService:CreateAssetAsync inside the target Studio, under its
-   * signed-in user or group_id. With uploads.animations.requireApproval off
-   * (today) it runs at once; on, it waits on the approval card like the rest.
+   * signed-in user or group_id. With uploads.autoUpload.animations on (the
+   * default) it runs at once; off, it waits on the approval card like the rest.
    * @param {*} args
    */
   async function animationsTool(args) {
@@ -956,7 +960,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       return { report };
     };
 
-    if (!rules.get('uploads.animations.requireApproval')) {
+    if (rules.get('uploads.autoUpload.animations')) {
       const outcome = await run();
       if (outcome.error) return result({ ok: false, stage: 'upload', error: outcome.error }, true);
       const report = outcome.report;
@@ -1165,17 +1169,17 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     queue.deny(request.id, reason, { decidedBy: 'screening' });
   }
 
-  /** Nothing to look at: approve now (uploads.autoDecide.approveWithoutImages). @param {UploadRequest} request */
+  /** Nothing to look at: approve now (its type's uploads.autoUpload.<type>). @param {UploadRequest} request */
   async function approveIfNothingToReview(request) {
     if (request.state !== 'pending' || request.blocked) return;
     if (!autoApproveReason(request)) return;
-    await autoApprove(request, 'uploads.autoDecide.approveWithoutImages', 'no-images', 'it carries no image to screen');
+    await autoApprove(request, /** @type {string} */ (typeRule(request)), 'no-images', 'it carries no image to screen');
   }
 
   /** What a clear or caution verdict may decide. @param {UploadRequest} request @param {string} verdict @param {string} [note] */
   async function applyVerdict(request, verdict, note = '') {
-    if (verdict === 'clear' && rules.get('uploads.autoDecide.approveClear') && coverageOk(request)) {
-      await autoApprove(request, 'uploads.autoDecide.approveClear', 'screening', `the screening called every image clear${note}`);
+    if (verdict === 'clear' && typeGoesUp(request) && coverageOk(request)) {
+      await autoApprove(request, /** @type {string} */ (typeRule(request)), 'screening', `the screening called every image clear${note}`);
       return;
     }
     // A caution verdict always goes to a person (UPLOADS_AUTO_DECIDE_CAUTION),
@@ -1185,13 +1189,13 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   /**
    * Partial upload (UPLOADS_UPLOAD_CLEAR_AT_ONCE): the images the screening
-   * called clear one by one go up now, under uploads.autoDecide.approveClear;
+   * called clear one by one go up now, under uploads.autoUpload.images;
    * the flagged and unscreened ones stay pending for a person. Image batches
    * only: a pass, product or badge waits whole.
    * @param {UploadRequest} request
    */
   async function uploadClearOnes(request) {
-    if (!UPLOADS_UPLOAD_CLEAR_AT_ONCE || !rules.get('uploads.autoDecide.approveClear')) return;
+    if (!UPLOADS_UPLOAD_CLEAR_AT_ONCE || !typeGoesUp(request)) return;
     if (request.state !== 'pending' || request.blocked || request.noAutoDecide || request.batchKind !== 'media') return;
     const review = request.review;
     if (review?.state !== 'done' || !Array.isArray(review.images)) return;
@@ -1202,7 +1206,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (!clear.length || clear.length === rows.length) return;
     const held = rows.length - clear.length;
     activity.decide({
-      rule: 'uploads.autoDecide.approveClear', action: 'approve', machine: request.project?.machine,
+      rule: /** @type {string} */ (typeRule(request)), action: 'approve', machine: request.project?.machine,
       summary: `Uploaded ${clear.length} of ${rowsOf(request).length} from request #${request.id} without asking: the screening called them clear; ${held} wait${held === 1 ? 's' : ''} for a person`,
       detail: { id: request.id, tool: request.tool, uploaded: clear, held },
     });
@@ -1730,7 +1734,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       required: ['target_studio_id'],
       additionalProperties: false,
     }, true),
-    tool('upload_animations', () => (rules.get('uploads.animations.requireApproval') ? fill(UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, { contract: APPROVAL }) : UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL), {
+    tool('upload_animations', () => (!rules.get('uploads.autoUpload.animations') ? fill(UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, { contract: APPROVAL }) : UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL), {
       type: 'object',
       properties: {
         target_studio_id: { type: 'string', description: 'The Studio holding the KeyframeSequences, machine-prefixed.' },

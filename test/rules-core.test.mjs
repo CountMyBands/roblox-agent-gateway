@@ -92,7 +92,7 @@ test('schema 2: "Agents may start Play" and "Agents may record video here" (reti
   assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
   assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4], [4, 5]]);
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
   const r = s.registry;
   assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
@@ -113,7 +113,7 @@ test('schema 3: "Agents may open places" (retired) becomes open_place and open_t
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.pc, { 'tools.disabled': ['open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.win, {}, 'an "on" is just dropped');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4], [4, 5]]);
   assert.equal(s.registry.list().some((x) => x.id === 'machines.allowOpenPlace'), false, 'the rule is gone from the catalog');
 });
 
@@ -133,9 +133,41 @@ test('schema 4: "Gateway may pick this machine" (autoPick) merges into "Playtest
   assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 }, 'untouched');
   assert.deepEqual(v.machines.lap, { 'playtests.allowed': false }, 'allowed but kept out of picks: playtests off');
   assert.deepEqual(v.machines.pc, {});
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4], [4, 5]]);
   assert.equal(s.registry.list().some((x) => x.id === 'playtests.autoPick'), false, 'the rule is gone from the catalog');
   assert.equal(s.registry.def('playtests.allowed').title, 'Playtests here');
+});
+
+test('schema 5: the three approval switches split into one per asset type, so nothing behaves differently', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 4, migrations: [], values: {
+    global: { 'uploads.autoDecide.approveClear': false, 'uploads.animations.requireApproval': true, 'uploads.locked': false },
+  } }));
+  const s = new RuleStore(dir, createRegistry());
+  const v = s.data.values;
+  assert.deepEqual(v.global, {
+    'uploads.locked': false,
+    'uploads.autoUpload.images': false, 'uploads.autoUpload.icons': false,
+    'uploads.autoUpload.animations': false,
+  }, 'clear-approval off: images and icons wait; animations needing approval: they wait');
+  const dir3 = tmp();
+  fs.writeFileSync(path.join(dir3, 'rules.json'), JSON.stringify({ schemaVersion: 4, migrations: [], values: { global: { 'uploads.autoDecide.approveWithoutImages': false } } }));
+  assert.deepEqual(new RuleStore(dir3, createRegistry()).data.values.global, {
+    'uploads.autoUpload.audio': false, 'uploads.autoUpload.video': false, 'uploads.autoUpload.meshes': false,
+    'uploads.autoUpload.models': false, 'uploads.autoUpload.passEdits': false,
+  }, 'every type the no-image switch covered');
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[4, 5]]);
+  const ids = s.registry.list().map((x) => x.id);
+  for (const gone of ['uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval']) assert.ok(!ids.includes(gone), `${gone} is gone from the catalog`);
+  assert.equal(s.registry.get('uploads.autoUpload.animations'), false);
+  assert.equal(s.registry.get('uploads.autoUpload.images'), false);
+
+  // Untouched old values (all on, the defaults) leave the new switches at their default: everything goes up.
+  const dir2 = tmp();
+  fs.writeFileSync(path.join(dir2, 'rules.json'), JSON.stringify({ schemaVersion: 4, migrations: [], values: { global: { 'uploads.autoDecide.approveClear': true } } }));
+  const s2 = new RuleStore(dir2, createRegistry());
+  assert.equal(s2.registry.get('uploads.autoUpload.images'), true);
+  assert.equal(s2.registry.get('uploads.autoUpload.animations'), true);
 });
 
 test('decisions name their rule and fill the agent text', () => {

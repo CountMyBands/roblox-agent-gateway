@@ -55,11 +55,13 @@ test('every target the mapping tables name is a declared rule or an existing con
 });
 
 test('each v2 setting carries onto one rule, not a duplicate pair', () => {
+  // Except v2's approval switches, split on purpose onto one rule per asset type (uploads.autoUpload.<type>).
+  const split = (/** @type {string} */ key) => key.startsWith('assets.autoDecide.approve');
   const multi = [];
   const collect = (table, prefix) => {
     for (const [k, e] of Object.entries(table)) {
       const rules = typeof e === 'string' || Array.isArray(e) ? [e].flat() : e.rules ? [e.rules].flat() : [];
-      if (rules.length > 1) multi.push(`${prefix}${k}`);
+      if (rules.length > 1 && !split(`${prefix}${k}`)) multi.push(`${prefix}${k}`);
       if (e.nested) collect(e.nested, `${prefix}${k}.`);
     }
   };
@@ -78,7 +80,7 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
     const rulesByKey = new Map();
     for (const l of run(dir).report) {
       const target = l.rule ?? l.constant;
-      if (derived[l.from] === target) continue;
+      if (derived[l.from] === target || split(l.from)) continue;
       if (!rulesByKey.has(l.from)) rulesByKey.set(l.from, new Set());
       rulesByKey.get(l.from).add(target);
     }
@@ -135,9 +137,8 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.deepEqual(g['tools.disabled'], ['upload_models', 'upload_videos']);
   assert.ok(!g['tools.disabled'].includes('start_stop_play'), 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
-  assert.equal(g['uploads.autoDecide.approveWithoutImages'], false);
-  assert.equal(line(r, 'uploads.autoDecide.approveUnreviewable'), undefined, 'merged into approveWithoutImages; both off loses nothing');
-  assert.equal(g['uploads.autoDecide.approveClear'], undefined, 'same as the default, so not stored');
+  for (const type of ['audio', 'video', 'meshes', 'models', 'passEdits']) assert.equal(g[`uploads.autoUpload.${type}`], false, `${type}: both v2 switches off, so it waits`);
+  for (const type of ['images', 'icons', 'animations']) assert.equal(g[`uploads.autoUpload.${type}`], undefined, `${type}: same as the default, so not stored`);
   assert.equal(g['playtests.warmupSeconds'], 45);
   assert.equal(g['studio.launch.gapMs'], 20000);
   assert.equal(r.unmapped.find((u) => u.key === 'doorway.holdSeconds').reason, 'fixed in code (constants/network.js NETWORK_DOORWAY_HOLD_MS)', 'a value fixed in code is never carried');
@@ -179,6 +180,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(r.machines.find((x) => x.id === 'igloo').transport.env.SSH_AUTH_TOKEN, undefined);
   // approveUnreviewable is reported (both off here: nothing lost).
   assert.match(r.report.find((x) => x.from === 'assets.autoDecide.approveUnreviewable').note, /both off/);
+  assert.deepEqual(r.report.filter((x) => x.from === 'assets.autoDecide.approveClear').map((x) => x.rule), ['uploads.autoUpload.images', 'uploads.autoUpload.icons']);
   // Each secret names where v3 keeps it.
   assert.deepEqual(r.secrets.map((x) => x.name), [
     'transfer:relayToken', 'machines.igloo.env.SSH_AUTH_TOKEN', 'devices.token.win.', 'devices.token.agent.',
@@ -269,21 +271,33 @@ test('devices.tailscale and transfer.tailscale: v3 always publishes on the tailn
   assert.deepEqual(publish(false, undefined).unmapped, [['devices.tailscale', fixed]]);
 });
 
-test('approveUnreviewable merges into approveWithoutImages; only the combination v3 cannot hold is unmapped', () => {
+test("v2's approval switches land on the per-type rules; every combination carries exactly", () => {
   const ad = (autoDecide) => run(tmpFolder({ ...BASE, assets: { ...BASE.assets, autoDecide } }));
-  for (const autoDecide of [{ approveUnreviewable: true }, { approveWithoutImages: true, approveUnreviewable: false }, { approveWithoutImages: false, approveUnreviewable: false }]) {
-    assert.deepEqual(ad(autoDecide).unmapped, [], JSON.stringify(autoDecide));
+  /** Which unscreened types wait after the import. */
+  const waiting = (r) => ['audio', 'video', 'meshes', 'models', 'passEdits'].filter((t) => r.values.global[`uploads.autoUpload.${t}`] === false);
+  const cases = [
+    [{}, []],
+    [{ approveUnreviewable: true }, []],
+    [{ approveWithoutImages: true, approveUnreviewable: false }, []],
+    [{ approveWithoutImages: false, approveUnreviewable: false }, ['audio', 'video', 'meshes', 'models', 'passEdits']],
+    // Not representable before the split: only audio and video wait.
+    [{ approveWithoutImages: false, approveUnreviewable: true }, ['audio', 'video']],
+    // v2 always had approveUnreviewable on, so leaving it out is the same.
+    [{ approveWithoutImages: false }, ['audio', 'video']],
+  ];
+  for (const [autoDecide, waits] of cases) {
+    const r = ad(autoDecide);
+    assert.deepEqual(r.unmapped, [], JSON.stringify(autoDecide));
+    assert.deepEqual(waiting(r), waits, JSON.stringify(autoDecide));
   }
-  const lost = ad({ approveWithoutImages: false, approveUnreviewable: true });
-  assert.equal(lost.values.global['uploads.autoDecide.approveWithoutImages'], false);
-  assert.deepEqual(lost.unmapped.map((u) => u.key), ['assets.autoDecide.approveUnreviewable']);
-  assert.match(lost.unmapped[0].reason, /merged into .*approveWithoutImages/);
-  // v2 always had it (on by default), so it is reported even when the config leaves it out.
-  const silent = ad({ approveWithoutImages: false });
-  assert.deepEqual(silent.unmapped.map((u) => [u.key, u.value]), [["assets.autoDecide.approveUnreviewable (not set: v2's built-in default)", true]]);
+  const silent = ad({ approveWithoutImages: false }).report.find((x) => x.rule === 'uploads.autoUpload.meshes');
+  assert.equal(silent.from, "assets.autoDecide.approveUnreviewable (not set: v2's built-in default)");
+  assert.match(silent.note, /audio and video wait/);
   const covered = ad({}).report.find((x) => x.from.startsWith('assets.autoDecide.approveUnreviewable'));
-  assert.deepEqual([covered.rule, covered.v2, covered.changed], ['uploads.autoDecide.approveWithoutImages', true, false]);
-  assert.match(covered.note, /which is on and covers it/);
+  assert.deepEqual([covered.rule, covered.value, covered.changed], ['uploads.autoUpload.meshes', true, false]);
+  assert.match(covered.note, /is on and covers it/);
+  const clearOff = ad({ approveClear: false }).values.global;
+  assert.deepEqual([clearOff['uploads.autoUpload.images'], clearOff['uploads.autoUpload.icons'], clearOff['uploads.autoUpload.audio']], [false, false, undefined]);
 });
 
 test('a device paired before canApprove existed keeps approving', () => {

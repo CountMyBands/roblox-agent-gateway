@@ -257,7 +257,7 @@ test('the service screens with the chosen engine, falls back to the other, and h
   const codex = engine('codex', (c) => ({ ...VERDICT, images: c.images.map((_f, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) }));
   const u = await makeUploads({
     deps: { screeningProviders: { claude: spent, codex } },
-    values: { global: { 'screening.engine': 'claude', 'screening.model': 'opus', 'screening.fallbackEngine': 'codex', 'screening.fallbackModel': 'gpt-reserve', 'uploads.autoDecide.approveClear': false } },
+    values: { global: { 'screening.engine': 'claude', 'screening.model': 'opus', 'screening.fallbackEngine': 'codex', 'screening.fallbackModel': 'gpt-reserve', 'uploads.autoUpload.images': false } },
   });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
@@ -308,7 +308,7 @@ function codexShim() {
 
 test('G1: hostile file names reach the cmd.exe line only as their position (0.png, 1.png); people and the model still see the names', async () => {
   const { starts, provider } = codexShim();
-  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const names = ['a&calc.png', '%PATH%.png', 'x^y!z.png'];
   // A transparent one too, so the backdrop copy (screening.js) is made and named.
@@ -338,7 +338,7 @@ test('G1: a hostile model setting is refused with a clear reason and never run; 
   await assert.rejects(provider.judge(call([], { model: 'gpt&calc' })), /'gpt&calc' is not a plain model name .*Settings > Uploads & screening/);
   await assert.rejects(provider.judge(call([], { model: '%COMSPEC%' })), /not a plain model name/);
   assert.equal(starts.length, 0, 'nothing started');
-  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'screening.model': 'x" & calc', 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ deps: { screeningProviders: { codex: provider, claude: provider } }, values: { global: { 'screening.model': 'x" & calc', 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
   await u.feature.service.settled();

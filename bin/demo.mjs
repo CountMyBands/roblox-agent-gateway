@@ -312,7 +312,7 @@ try {
   await waitFor(() => connected.every((id) => gw.backends.get(id)?.state === 'connected'), 30000, 'the mock machines to connect');
   gw.store.set({ by: 'demo', rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true });
   gw.store.set({ by: 'demo', rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 });
-  gw.store.set({ by: 'demo', rule: 'uploads.autoDecide.approveClear', value: true });
+  gw.store.set({ by: 'demo', rule: 'uploads.autoUpload.images', value: true });
 
   // Sign-in, read from each machine's (fake) Studio logs: Second PC shows the login dialog.
   for (const id of connected) hosts.get(id)?.logSignIn(id === 'igloo' ? 'dialog' : 'success', Date.now() - (id === 'igloo' ? 12 : 90) * MINUTE);

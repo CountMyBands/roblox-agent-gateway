@@ -23,7 +23,7 @@ test('the tool list: every v2 upload tool plus upload_animations, read-only flag
   assert.match(u.feature.tools.find((t) => t.name === 'upload_videos').description, /max 5 min, 4096x2160, 20 MB each/);
   const anim = u.feature.tools.find((t) => t.name === 'upload_animations');
   assert.equal(anim.description, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL);
-  u.rules.useValues({ global: { 'uploads.animations.requireApproval': true } });
+  u.rules.useValues({ global: { 'uploads.autoUpload.animations': false } });
   assert.match(anim.description, /once the user approves.*Opens ONE approval request/);
 });
 
@@ -45,11 +45,11 @@ test('a batch of images is one request, screened clear, uploaded at once under t
   assert.equal(u.provider.calls.length, 1, 'one screening call for two images');
   assert.ok(u.provider.calls[0].prompt.includes('THE STANDARDS'));
   const d = u.decisions().find((x) => x.action === 'approve');
-  assert.equal(d.rule, 'uploads.autoDecide.approveClear');
+  assert.equal(d.rule, 'uploads.autoUpload.images');
 });
 
 test('with clear-approval off it waits: STILL PENDING, then the dashboard approves and the agent polls the result', async () => {
-  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
   assert.equal(r.data.state, 'pending');
@@ -105,7 +105,7 @@ test('a batch is checked before it is queued: folders, names, duplicates, extens
 });
 
 test('an image over a limit Roblox enforces blocks the request for everyone', async () => {
-  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const big = writePng(u.dataDir, 'huge.png', 8001, 1, () => [1, 2, 3, 255]);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: big }], model: MODEL });
@@ -123,9 +123,9 @@ test('audio carries no image, so it goes straight through; with that rule off it
   assert.equal(r.data.state, 'completed');
   assert.equal(r.data.decided_by, 'no-images');
   assert.equal(u.provider.calls.length, 0, 'audio is never screened');
-  assert.equal(u.decisions().at(-1).rule, 'uploads.autoDecide.approveWithoutImages');
+  assert.equal(u.decisions().at(-1).rule, 'uploads.autoUpload.audio');
 
-  const off = await makeUploads({ values: { global: { 'uploads.autoDecide.approveWithoutImages': false } } });
+  const off = await makeUploads({ values: { global: { 'uploads.autoUpload.audio': false } } });
   await addAccount(off);
   const waits = await off.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(off.dataDir, 'boom.wav') }], model: MODEL });
   assert.equal(waits.data.state, 'pending');
@@ -143,7 +143,7 @@ test('a few flagged images are left out and the rest upload; the result says PAR
   assert.equal(bad.error, `${UPLOADS_SCREENED_OUT_PREFIX}depicts a weapon`);
   assert.match(r.data.note, /^PARTLY UPLOADED: 1 left out because the screening flagged them.*Every other entry went through and is permanent\./);
   assert.equal(u.roblox.calls.filter((c) => c.path === '/assets/v1/assets').length, 2);
-  assert.deepEqual(u.decisions().map((d) => d.rule ?? d.constant), ['uploads.UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS', 'uploads.autoDecide.approveClear']);
+  assert.deepEqual(u.decisions().map((d) => d.rule ?? d.constant), ['uploads.UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS', 'uploads.autoUpload.images']);
 });
 
 test('every image flagged: the whole request is declined with each item\'s reason', async () => {
@@ -189,7 +189,7 @@ test('the lock: an approval is recorded but nothing reaches Roblox; the launch f
 });
 
 test('cancel_asset_request withdraws a pending request with a reason; anything else is refused', async () => {
-  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
   assert.match((await u.call('cancel_asset_request', { request_id: 1 })).data.error, /needs a reason/);
@@ -207,7 +207,7 @@ test('cancel_asset_request withdraws a pending request with a reason; anything e
 
 test('undecided requests expire after UPLOADS_APPROVAL_TTL_HOURS, as a Decision', async () => {
   let now = Date.parse('2026-12-04T00:00:00Z');
-  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ now: () => now, values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
   now += 23 * 3600_000;
@@ -256,7 +256,7 @@ test('gamepasses: created on sale in the place\'s universe; icons wait for the s
   const dup = await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'A', price: 1 }, { name: 'a', price: 2 }], model: MODEL });
   assert.match(dup.data.error, /"a" appears twice in this batch/);
 
-  const withIcon = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const withIcon = await makeUploads({ values: { global: { 'uploads.autoUpload.icons': false } } });
   await addAccount(withIcon);
   withIcon.roblox.state.passes.push({ gamePassId: 1, name: 'VIP', price: 5 });
   const waits = await withIcon.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 10, icon: writePng(withIcon.dataDir, 'vip.png') }], model: MODEL });
@@ -283,7 +283,7 @@ test('developer products need a price each and go straight through without icons
 });
 
 test('badges: counted against the free daily quota, blocked past it unless paid is set; icons use the cookie', async () => {
-  const u = await makeUploads({ roblox: fakeRoblox({ quota: 1, price: 100 }), values: { global: { 'uploads.autoDecide.approveClear': true } } });
+  const u = await makeUploads({ roblox: fakeRoblox({ quota: 1, price: 100 }), values: { global: { 'uploads.autoUpload.icons': true } } });
   await addAccount(u, { cookie: 'GOOD-COOKIE' });
   const blocked = await u.call('upload_badges', { target_studio_id: TARGET, badges: [{ name: 'One' }, { name: 'Two' }], model: MODEL });
   assert.equal(blocked.data.state, 'pending');
@@ -323,7 +323,7 @@ test('a user-owned place refuses to upload as a different user, at approval time
 
 test('PNG edges are always bled before the request is made (UPLOADS_IMAGES_BLEED_ALPHA)', async () => {
   const transparent = (x) => (x ? [0, 0, 0, 0] : [255, 0, 0, 255]);
-  const u = await makeUploads({ values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const file = writePng(u.dataDir, 'edge.png', 2, 1, transparent);
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
@@ -337,7 +337,7 @@ test('a second upload of the same file warns on the card, never blocks (UPLOADS_
   await addAccount(u);
   const file = writePng(u.dataDir, 'same.png');
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
-  u.rules.useValues({ global: { 'uploads.autoDecide.approveClear': false } });
+  u.rules.useValues({ global: { 'uploads.autoUpload.images': false } });
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file }], model: MODEL });
   assert.match(u.feature.api.get(2).banners[0].text, /this exact file was already uploaded on .* as Image 5000/);
   assert.equal(u.feature.api.get(2).banners[0].level, 'warn');
@@ -357,7 +357,7 @@ test('upload_animations runs in the Studio without approval by default; the rule
   assert.match((await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: [] })).data.error, /requires instance_paths/);
   assert.match((await u.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['a'], group_id: 'abc' })).data.error, /group_id must be a numeric/);
 
-  const gated = await makeUploads({ values: { global: { 'uploads.animations.requireApproval': true } } });
+  const gated = await makeUploads({ values: { global: { 'uploads.autoUpload.animations': false } } });
   const p = await gated.call('upload_animations', { target_studio_id: TARGET, instance_paths: ['game.Workspace.Rig.AnimSaves.Walk'], group_id: '42' });
   assert.equal(p.data.state, 'pending', 'no auto-approval even though it carries no image');
   assert.equal(gated.studio.log.length, 0, 'nothing ran in Studio yet');
@@ -393,7 +393,7 @@ test('a request with every entry failing reports a failure with each item\'s err
 });
 
 test('G10: declining the rest through the API when the screening already left the others out declines the request (not a failed upload)', async () => {
-  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'bad.png': 'violation' }, 'depicts a weapon')), values: { global: { 'uploads.autoDecide.approveClear': false } } });
+  const u = await makeUploads({ provider: fakeProvider(verdictsByLabel({ 'bad.png': 'violation' }, 'depicts a weapon')), values: { global: { 'uploads.autoUpload.images': false } } });
   await addAccount(u);
   const r = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'bad.png', 'ok.png'), model: MODEL });
   await u.feature.service.settled();
@@ -415,4 +415,25 @@ test('G12: no text points at a Settings page that does not exist (no Accounts pa
   const stale = [/Settings\s*[>›]\s*Accounts/, /Accounts tab/, /Turn this off in Settings\s*[>›]\s*Uploads/];
   const hits = files.flatMap((f) => fs.readFileSync(f, 'utf8').split(/\r?\n/).map((line, i) => ({ f, i, line })).filter(({ line }) => stale.some((re) => re.test(line))));
   assert.deepEqual(hits.map(({ f, i }) => `${path.relative(root, f)}:${i + 1}`), [], 'when the Accounts page is built, point these texts at it and drop that pattern here');
+});
+
+test('each type has its own switch: audio off waits while video and images still go up', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.audio': false } } });
+  await addAccount(u);
+  const audio = await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
+  assert.equal(audio.data.state, 'pending', 'audio waits for a person');
+  const img = await u.call('upload_images', { target_studio_id: TARGET, images: images(u.dataDir, 'a.png'), model: MODEL });
+  assert.equal(img.data.ok, true, 'images still go up when the screening calls them clear');
+  assert.equal(u.decisions().at(-1).rule, 'uploads.autoUpload.images');
+});
+
+test('icons and pass edits are separate: a pass with an icon waits, a price change goes up', async () => {
+  const u = await makeUploads({ values: { global: { 'uploads.autoUpload.icons': false } } });
+  await addAccount(u);
+  const icon = await u.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 10, icon: writePng(u.dataDir, 'vip.png') }], model: MODEL });
+  assert.equal(icon.data.state, 'pending', 'an icon waits with icons off');
+  const edits = await makeUploads({ values: { global: { 'uploads.autoUpload.passEdits': false } } });
+  await addAccount(edits);
+  const plain = await edits.call('upload_game_passes', { target_studio_id: TARGET, game_passes: [{ name: 'VIP', price: 10 }], model: MODEL });
+  assert.equal(plain.data.state, 'pending', 'no icon: a pass edit, waits with pass edits off');
 });

@@ -22,7 +22,7 @@ export const PAGES = {
       { title: 'Model files', rows: ['transfer.insert.allowedFolders'] },
     ],
   },
-  // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the table by asset type.
+  // Screening first: an image is screened, then approved (the user, 2026-12-04). '@approval' is the two lists by asset type.
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
       { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
@@ -44,12 +44,40 @@ export const PAGES = {
   },
 };
 
-/** The rows of the Approval table, by asset type (the user, 2026-12-04): what uploads without asking, and whether the screening can see it. */
+/**
+ * The asset types on Approval's two lists (the user, 2026-12-05: "Goes up on its
+ * own" / "Waits for you"), one switch each (uploads.autoUpload.<type>, on =
+ * goes up). screened: the screening sees it first, so only clear ones go up.
+ */
 export const APPROVAL_TYPES = [
-  { title: 'Images', line: 'Also badge, pass and product icons', screened: true, rule: 'uploads.autoDecide.approveClear', when: 'When the screening calls every image clear' },
-  { title: 'Audio, video, meshes and models', line: 'And passes or products with no icon', screened: false, rule: 'uploads.autoDecide.approveWithoutImages', when: 'Always: nothing to screen' },
-  { title: 'Animations', line: 'Uploaded from inside Studio', screened: false, rule: 'uploads.animations.requireApproval', invert: true, when: 'Always: nothing to screen' },
+  { key: 'images', title: 'Images', icon: 'image', screened: true, rule: 'uploads.autoUpload.images' },
+  { key: 'icons', title: 'Badge, pass & product icons', icon: 'badge', screened: true, rule: 'uploads.autoUpload.icons' },
+  { key: 'audio', title: 'Audio', icon: 'audio', screened: false, rule: 'uploads.autoUpload.audio' },
+  { key: 'video', title: 'Video', icon: 'video', screened: false, rule: 'uploads.autoUpload.video' },
+  { key: 'meshes', title: 'Meshes', icon: 'mesh', screened: false, rule: 'uploads.autoUpload.meshes' },
+  { key: 'models', title: 'Models', icon: 'model', screened: false, rule: 'uploads.autoUpload.models' },
+  { key: 'animations', title: 'Animations', icon: 'anim', screened: false, rule: 'uploads.autoUpload.animations' },
+  { key: 'passEdits', title: 'Pass & product edits', icon: 'edit', screened: false, rule: 'uploads.autoUpload.passEdits' },
 ];
+
+/**
+ * Approval's two lists: each known type on the side its switch puts it, split
+ * into screened and can't-be-screened. Flagged images always wait, so a
+ * locked pill sits on the Waits side while any screened type goes up.
+ * @param {{get: (id: string) => *}} R the rules @returns {null|{up: {screened: typeof APPROVAL_TYPES, other: typeof APPROVAL_TYPES}, wait: {screened: typeof APPROVAL_TYPES, other: typeof APPROVAL_TYPES}, flagged: boolean, all: 'up'|'wait'|null}}
+ */
+export function approvalLists(R) {
+  const known = APPROVAL_TYPES.filter((t) => R.get(t.rule)?.global);
+  if (!known.length) return null;
+  const goesUp = (/** @type {typeof APPROVAL_TYPES[number]} */ t) => R.get(t.rule).global.value === true;
+  const side = (/** @type {boolean} */ up) => {
+    const here = known.filter((t) => goesUp(t) === up);
+    return { screened: here.filter((t) => t.screened), other: here.filter((t) => !t.screened) };
+  };
+  const up = side(true); const wait = side(false);
+  const ups = up.screened.length + up.other.length;
+  return { up, wait, flagged: up.screened.length > 0, all: ups === known.length ? 'up' : ups === 0 ? 'wait' : null };
+}
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
@@ -78,9 +106,6 @@ const LINE = {
   'devices.canApprove': 'Off: its window can only watch.',
   'playtests.allowed': "Agents' test copies and playtests go here.",
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
-  'uploads.autoDecide.approveClear': 'Only when the screening calls every image clear.',
-  'uploads.autoDecide.approveWithoutImages': 'Audio, meshes and models have nothing to screen.',
-  'uploads.animations.requireApproval': 'Off: they upload from Studio straight away.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
   'screening.fallbackEngine': 'Used when the first one has no usage left.',
@@ -324,6 +349,18 @@ const PATHS = {
   shield: 'M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6z',
   warn: 'M8 2 14.5 13.5h-13zM8 6.5v3.2M8 11.6v.1',
   check: 'M3.5 8.6l3 3 6-7',
+  // Approval's asset types (APPROVAL_TYPES) and its two lists.
+  image: 'M2 3.5h12v9H2zM14 10.5 10.7 7.2 5.3 12.5M5.7 5.7h.1',
+  badge: 'M8 2.5a3.7 3.7 0 1 1 0 7.4 3.7 3.7 0 0 1 0-7.4zM5.9 9.3 5.3 14 8 12.5l2.7 1.5-.6-4.7',
+  audio: 'M2.7 6.7v2.6h2l3.3 2.7V4L4.7 6.7zM10.7 6a2.7 2.7 0 0 1 0 4',
+  video: 'M2 4h8.7v8H2zM10.7 7l3.3-2v6l-3.3-2',
+  mesh: 'M8 2l5.3 3v6L8 14l-5.3-3V5zM2.7 5 8 8l5.3-3M8 8v6',
+  model: 'M2.3 8.7h5v5h-5zM8.7 8.7h5v5h-5zM5.5 2.3h5v5h-5z',
+  anim: 'M2 8l2.7-2.7L7.3 8l-2.6 2.7zM8.7 8l2.6-2.7L14 8l-2.7 2.7z',
+  edit: 'M2.7 13.3h2.6l7.7-7.6-2.7-2.7-7.6 7.7zM9 4.3l2.7 2.7',
+  flag: 'M3.3 14V2.7h8L9.7 5.3l1.6 2.7h-8',
+  up: 'M8 12.7V3.3M4 7.3l4-4 4 4',
+  wait: 'M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM6.7 6v4M9.3 6v4',
   x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
 };
 /** @param {string} name @param {string} [cls] */
@@ -630,39 +667,40 @@ export async function mount(ctx) {
   }
 
   /**
-   * The Approval table: one row per asset type, whether the screening can see
-   * it (a dashed line where it cannot) and whether it uploads without asking,
-   * with one switch for all of them. Each row is today's rule for that type;
-   * Animations' rule is "wait for approval", so its switch shows the opposite.
+   * Approval's two lists (approvalLists): "Goes up on its own" and "Waits for
+   * you". Where a type sits is its setting; clicking it moves it across, and
+   * each side's button moves everything. Flagged images are pinned on the
+   * Waits side. Recent changes undoes a move.
    */
   function approvalTable() {
     const R = rules();
+    const lists = approvalLists(R);
+    if (!lists) return null;
     const screeningOn = R.get('screening.enabled')?.global?.value === true;
-    const rows = APPROVAL_TYPES.map((t) => ({ t, rule: R.get(t.rule) })).filter((x) => x.rule?.global);
-    if (!rows.length) return null;
-    const onOf = (x) => (x.t.invert ? x.rule.global.value !== true : x.rule.global.value === true);
-    const setOn = (x, on) => write(x.rule.id, { scope: 'global', value: x.t.invert ? !on : on });
-    const allOn = rows.every(onOf);
-    const setAll = async (on) => { for (const x of rows) if (onOf(x) !== on) await setOn(x, on); };
-    return h('div', { class: 'appr' },
-      h('div', { class: 'appr-row appr-head' },
-        h('span', null, 'Asset type'), h('span', null, 'Screening'),
-        h('span', { class: 'appr-sw' }, 'Upload without asking', sw(allOn, setAll, 'Every type uploads without asking', 'appr|all'))),
-      rows.map((x) => {
-        const fk = `${x.rule.id}|`;
-        const canReset = x.rule.global.from === 'user' && x.rule.global.changed;
-        return h('div', { class: 'appr-row', 'data-rule': x.rule.id },
-          h('div', { class: 'set-txt' },
-            h('div', { class: 'set-name', title: x.rule.why }, x.t.title, x.rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: protects your account, machines or games' }, sicon('shield')) : null),
-            h('div', { class: 'set-desc' }, x.t.line), errLine(fk)),
-          x.t.screened
-            ? h('span', { class: `appr-scr${screeningOn ? '' : ' off'}` }, screeningOn ? 'Screened by AI' : 'Screening is off')
-            : h('span', { class: 'appr-scr none', 'data-tip': 'Only images can be screened' }, "Can't be screened"),
-          h('div', { class: 'appr-sw' },
-            canReset ? resetBtn(() => write(x.rule.id, { scope: 'global', reset: true }), `${fk}:reset`) : null,
-            h('span', { class: 'appr-when' }, onOf(x) ? (x.t.screened ? 'When clear' : 'Always') : 'Asks you'),
-            sw(onOf(x), (v) => setOn(x, v), `${x.t.title}: upload without asking`, fk)));
-      }));
+    const move = (/** @type {*} */ t, /** @type {boolean} */ up) => write(t.rule, { scope: 'global', value: up });
+    const moveAll = async (/** @type {boolean} */ up) => { for (const t of APPROVAL_TYPES) if (R.get(t.rule)?.global && (R.get(t.rule).global.value === true) !== up) await move(t, up); };
+    const pill = (/** @type {*} */ t, /** @type {boolean} */ up) => h('button', {
+      type: 'button', class: 'apr-pill', 'data-rule': t.rule, 'data-fk': `apr|${t.key}`, disabled: ro,
+      'data-tip': ro ? 'Only the hub can change this' : up ? 'Move to Waits for you' : 'Move to Goes up on its own',
+      onclick: () => move(t, !up),
+    }, h('span', { class: 'apr-ic' }, sicon(t.icon), h('span', { class: 'apr-mv', 'aria-hidden': 'true' }, up ? '→' : '←')), t.title);
+    const group = (/** @type {string} */ cap, /** @type {*[]} */ pills) => (pills.length ? h('div', { class: 'apr-grp' }, h('div', { class: 'apr-cap' }, cap), h('div', { class: 'apr-pills' }, pills)) : null);
+    const column = (/** @type {boolean} */ up) => {
+      const here = up ? lists.up : lists.wait;
+      const screened = here.screened.map((t) => pill(t, up));
+      if (!up && lists.flagged) screened.push(h('span', { class: 'apr-pill fixed', 'data-tip': 'The screening flagged it: always waits for you' }, sicon('flag'), 'Flagged images', sicon('lock', 'apr-lk')));
+      const scrCap = !screeningOn ? 'Screening is off: images wait' : up ? 'Screened by AI · clear ones only' : 'Screened by AI';
+      const body = [group(scrCap, screened), group("Can't be screened", here.other.map((t) => pill(t, up)))].filter(Boolean);
+      const showAll = lists.all !== (up ? 'up' : 'wait');
+      return h('div', { class: 'apr-col' },
+        h('div', { class: 'apr-h' }, sicon(up ? 'up' : 'wait'), h('span', { class: 'apr-t' }, up ? 'Goes up on its own' : 'Waits for you'),
+          showAll ? h('button', { type: 'button', class: 'btn small', 'data-fk': `apr|all-${up ? 'up' : 'wait'}`, disabled: ro, onclick: () => moveAll(up) }, up ? 'All go up' : 'All wait') : null),
+        body.length ? body : h('div', { class: 'apr-none' }, 'Nothing'));
+    };
+    const errs = APPROVAL_TYPES.map((t) => errLine(`${t.rule}|`)).filter(Boolean);
+    return h('div', { class: 'apr' },
+      column(true), column(false),
+      h('div', { class: 'apr-foot' }, errs.length ? errs : 'Click a type to move it.'));
   }
 
   /** The hub row on General: "Hub machine · Windows PC" and Change hub… */
@@ -777,7 +815,7 @@ export async function mount(ctx) {
     for (const [pageId, p] of Object.entries(PAGES)) {
       const rows = [];
       for (const s of p.sections) for (const id of s.rows) {
-        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title, t.line)) || matches(q, 'approval')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
+        if (id === '@approval') { if (APPROVAL_TYPES.some((t) => hit(t.rule) || matches(q, t.title)) || matches(q, 'approval') || matches(q, 'goes up') || matches(q, 'waits')) rows.push(approvalTable()); } else if (id === '@hub') { if (hit('machines.hub') || matches(q, 'hub')) rows.push(hubRow()); } else if (id === '@tools') { if (hit('tools.disabled') || matches(q, 'tools')) rows.push(h('a', { class: 'set-row set-link', href: `#/settings/${pageId}` }, h('div', { class: 'set-txt' }, h('div', { class: 'set-name' }, 'Tools'), h('div', { class: 'set-desc' }, 'Every tool with its own switch')))); } else if (hit(id)) rows.push(ruleRow(R.get(id), 'global'));
       }
       out.push(section(p.title, null, rows));
     }

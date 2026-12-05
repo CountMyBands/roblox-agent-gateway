@@ -1022,7 +1022,7 @@ export const UPLOADS_TEXT_ANIMATIONS_OK = 'Use each reference as Animation.Anima
 export const UPLOADS_TEXT_ANIMATIONS_FAILED = 'Some uploads failed; see items[].error. Typical causes: Studio is not logged in, the account lacks upload rights for the group, moderation rejected the name, or the place is not published.';
 
 /**
- * What upload_animations says about approval while uploads.animations.requireApproval is off.
+ * What upload_animations says about approval while uploads.autoUpload.animations is on.
  *
  * Why: Today animation uploads run in Studio as its signed-in user with no approval card, so the agent must confirm bulk uploads with the user itself.
  * v2: server.js:2676
@@ -1031,7 +1031,7 @@ export const UPLOADS_TEXT_ANIMATIONS_FAILED = 'Some uploads failed; see items[].
 export const UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL = "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets, without an approval step, by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived: confirm bulk uploads with the user.";
 
 /**
- * What upload_animations says while uploads.animations.requireApproval is on; {contract} is UPLOADS_TEXT_APPROVAL_CONTRACT.
+ * What upload_animations says while uploads.autoUpload.animations is off; {contract} is UPLOADS_TEXT_APPROVAL_CONTRACT.
  *
  * Why: With the rule on, animation uploads wait on the approval card like every other upload.
  * v2: none (v2 never put animations through the queue)
@@ -1129,7 +1129,7 @@ export const UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS = true;
 /**
  * Upload the clear images of a batch at once.
  *
- * Why: the user (batch 8, 2026-12-05): pass ones go, the rest stay queued. Images the screening called clear one by one upload as soon as it has spoken (under the setting uploads.autoDecide.approveClear); flagged and unscreened ones wait for a person. Image batches only; a pass, product or badge waits whole.
+ * Why: the user (batch 8, 2026-12-05): pass ones go, the rest stay queued. Images the screening called clear one by one upload as soon as it has spoken (under the setting uploads.autoUpload.images); flagged and unscreened ones wait for a person. Image batches only; a pass, product or badge waits whole.
  * Same for everyone: a clear image needs no person while clear images are approved without asking; turning that setting off holds them all.
  * Applies to: upload_images
  */

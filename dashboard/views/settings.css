@@ -113,13 +113,26 @@
 .tool .mono { font-size: 11px; color: var(--muted); }
 .tool-group.off .tool-name { color: var(--ink-2); }
 
-/* Uploads & screening › Approval: one row per asset type (the user, 2026-12-04) */
-.appr { display: flex; flex-direction: column; }
-.appr-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(140px, .8fr) 250px; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--hair); }
-.appr-head { padding-top: 10px; padding-bottom: 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.appr-sw { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-.appr-when { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
-.appr-scr { justify-self: start; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
-.appr-scr.off { color: var(--muted); }
-/* "Can't be screened": a dashed line, no colour (nothing to act on) */
-.appr-scr.none { padding: 2px 10px; border: 1px dashed var(--line-2); border-radius: 999px; color: var(--muted); }
+/* Approval's two lists (settings.js approvalTable): each type a pill on the side its switch puts it; clicking moves it across. */
+.apr { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--hair); }
+.apr-col { padding: 14px 16px 18px; min-height: 200px; min-width: 0; }
+.apr-col + .apr-col { border-left: 1px solid var(--hair); }
+.apr-h { display: flex; align-items: center; gap: 8px; height: 26px; margin-bottom: 12px; }
+.apr-h svg { width: 16px; height: 16px; color: var(--muted); }
+.apr-t { font-size: 14px; font-weight: 600; color: var(--ink); }
+.apr-h .btn { margin-left: auto; }
+.apr-grp + .apr-grp { margin-top: 14px; }
+.apr-cap { margin-bottom: 7px; font-size: 12.5px; color: var(--muted); }
+.apr-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.apr-pill { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px 0 9px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raised); color: var(--ink); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.apr-pill svg { width: 14px; height: 14px; color: var(--muted); }
+.apr-ic { position: relative; display: grid; place-items: center; width: 14px; height: 14px; }
+.apr-mv { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; line-height: 1; color: var(--ink); opacity: 0; }
+.apr-pill:not(.fixed):not(:disabled):hover { background: var(--surface-3); }
+.apr-pill:not(.fixed):not(:disabled):hover .apr-ic svg { opacity: 0; }
+.apr-pill:not(.fixed):not(:disabled):hover .apr-mv { opacity: 1; }
+.apr-pill:disabled { cursor: default; }
+.apr-pill.fixed { background: transparent; color: var(--ink-2); cursor: default; }
+.apr-pill .apr-lk { width: 12px; height: 12px; margin-left: 1px; }
+.apr-none { padding: 5px 0; font-size: 13px; color: var(--muted); }
+.apr-foot { grid-column: 1 / -1; padding: 9px 16px; border-top: 1px solid var(--hair); font-size: 12.5px; color: var(--muted); }
