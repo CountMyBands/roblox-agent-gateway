@@ -582,5 +582,52 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+// Global viewport-clamped wrapping tooltips for every [data-tip] element across all views.
+(function initTooltips() {
+  const tip = h('div', { id: 'tip', class: 'rag-tip', role: 'tooltip', hidden: true });
+  document.body.append(tip);
+  /** @type {HTMLElement|null} */ let anchor = null;
+  const PAD = 8;
+  const hide = () => { anchor = null; tip.hidden = true; };
+  const place = (/** @type {HTMLElement} */ el) => {
+    const text = el.getAttribute('data-tip');
+    if (!text) { hide(); return; }
+    anchor = el;
+    tip.textContent = text;
+    tip.hidden = false;
+    const r = el.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(PAD, Math.min(vw - tw - PAD, left));
+    let top = r.bottom + 7;
+    if (top + th > vh - PAD && r.top - th - 7 >= PAD) top = r.top - th - 7;
+    top = Math.max(PAD, Math.min(vh - th - PAD, top));
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  };
+  document.addEventListener('mouseover', (e) => {
+    const el = /** @type {HTMLElement|null} */ (/** @type {Element} */ (e.target)?.closest?.('[data-tip]'));
+    if (!el) { if (anchor) hide(); return; }
+    if (el !== anchor) place(el);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!anchor) return;
+    const rel = /** @type {Element|null} */ (e.relatedTarget);
+    if (!rel || !anchor.contains(rel)) hide();
+  });
+  document.addEventListener('focusin', (e) => {
+    const el = /** @type {HTMLElement|null} */ (/** @type {Element} */ (e.target)?.closest?.('[data-tip]'));
+    if (el) place(el);
+  });
+  document.addEventListener('focusout', () => { if (anchor) hide(); });
+  document.addEventListener('pointerdown', hide, true);
+  document.addEventListener('scroll', hide, true);
+  window.addEventListener('resize', hide);
+  window.addEventListener('hashchange', hide);
+})();
+
 route();
 poll(refreshShell, SHELL_POLL_MS);

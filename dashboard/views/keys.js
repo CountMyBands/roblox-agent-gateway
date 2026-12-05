@@ -6,19 +6,12 @@ import { get, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
+const STUDIO = 'studio';
 const STUDIO_LABEL = "Studio's sign-in";
 
-const REQUIRED_SCOPES = {
-  image: [['asset', 'read'], ['asset', 'write']],
-  audio: [['asset', 'read'], ['asset', 'write']],
-  video: [['asset', 'read'], ['asset', 'write']],
-  model: [['asset', 'read'], ['asset', 'write']],
-  animation: [['asset', 'read'], ['asset', 'write']],
-  gamepass: [['game-pass', 'write']],
-  product: [['developer-product', 'write']],
-  badge: [['legacy-universe.badge', 'write']],
-  place: [['legacy-asset', 'manage'], ['universe-places', 'write']],
-};
+function slotSupportsStudio(slot) {
+  return Boolean(slot?.studioOnly || slot?.studioAllowed || slot?.canUseStudio || slot?.allowsStudio || slot?.studio);
+}
 
 function ownerTag(k) {
   if (!k) return '';
@@ -27,14 +20,35 @@ function ownerTag(k) {
   return '';
 }
 
-function keyHasScopes(key, use) {
-  const req = REQUIRED_SCOPES[use] ?? [];
+function keyHasScopes(key, slot) {
+  const req = (slot?.needs ?? []).filter((n) => !n.optional && n.for !== 'grant' && !n.grant);
   if (!req.length) return { state: 'ok', missing: [] };
   if (!key?.check?.ok) return { state: key?.check ? 'crit' : 'unchecked', missing: [] };
   const granted = key.permissions?.granted ?? [];
   const has = (n, op) => granted.some((s) => s.name === n && (s.operations ?? []).includes(op));
-  const missing = req.filter(([n, op]) => !has(n, op)).map(([n, op]) => `${n} ${op}`);
+  const missing = req.filter((r) => !has(r.name, r.operation)).map((r) => `${r.name}:${r.operation}`);
   return { state: missing.length ? 'warn' : 'ok', missing };
+}
+
+function scopeText(slot, allSlots) {
+  if (slot.studio || slot.studioOnly) return 'no key needed';
+  const raw = Array.isArray(slot.needs) ? slot.needs : [];
+  const base = raw.filter((n) => n.for !== 'grant' && !n.grant).map((n) => `${n.name}:${n.operation}`);
+  const grantItems = [
+    ...raw.filter((n) => n.for === 'grant' || n.grant),
+    ...(Array.isArray(slot.grantNeeds) ? slot.grantNeeds : []),
+  ];
+  const seen = new Set();
+  const grant = [];
+  for (const g of grantItems) {
+    const label = `${g.name}:${g.operation}`;
+    if (seen.has(label)) continue;
+    seen.add(label);
+    grant.push(`${label} (to grant game use)`);
+  }
+  const hasSeparatePublish = (allSlots ?? []).some((s) => s.use === 'publish');
+  const prefix = slot.use === 'place' && !hasSeparatePublish ? ['download + publish'] : [];
+  return [...prefix, ...base, ...grant].join(' · ');
 }
 
 function downloadFallbackKey(keys, excludeId) {
@@ -105,7 +119,7 @@ export async function mount(ctx) {
       notifyShell();
       const slot = (data.slots ?? []).find((s) => s.use === use);
       const k = (data.keys ?? []).find((x) => x.id === keyId);
-      showToast(k ? `${slot?.label || use} → ${k.label}` : `${slot?.label || use} cleared`);
+      showToast(keyId === STUDIO ? `${slot?.label || use} → ${STUDIO_LABEL}` : k ? `${slot?.label || use} → ${k.label}` : `${slot?.label || use} cleared`);
     } catch (e) {
       showToast(humanError(e, 'Could not assign key.'));
     }
@@ -207,7 +221,7 @@ export async function mount(ctx) {
           h('h2', null, 'Which key signs what'),
           h('span', { class: 'cap' }, 'Drag a key onto a slot, or click a slot to change')),
         h('div', { class: 'card', style: { '--ky-drop-w': dropWidth } },
-          h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById))))),
+          h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById, useSlots))))),
 
       // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
       cookieSection());
@@ -281,73 +295,72 @@ export async function mount(ctx) {
     return card;
   }
 
-  function slotRow(slot, keys, keyById) {
+  function slotRow(slot, keys, keyById, allSlots) {
     const isStudioOnly = Boolean(slot.studioOnly);
-    const k = !slot.fallback && slot.keyId ? keyById.get(slot.keyId) : null;
-    const isModerated = !isStudioOnly && !slot.fallback && (slot.status === 'moderated' || Boolean(k?.held));
-    const isWarn = !isStudioOnly && !slot.fallback && !isModerated && slot.status === 'missing';
-    const isCrit = !isStudioOnly && !slot.fallback && !isModerated && slot.status === 'failed';
+    const isStudio = Boolean(slot.studio || isStudioOnly);
+    const k = !isStudio && !slot.fallback && slot.keyId ? keyById.get(slot.keyId) : null;
+    const isModerated = !isStudio && !slot.fallback && (slot.status === 'moderated' || Boolean(k?.held));
+    const isWarn = !isStudio && !slot.fallback && !isModerated && slot.status === 'missing';
+    const isCrit = !isStudio && !slot.fallback && !isModerated && slot.status === 'failed';
     const isFocused = focusSlot === slot.use;
-    const isMenu = !isStudioOnly && openMenuSlot === slot.use;
+    const isMenu = openMenuSlot === slot.use;
     const owner = ownerTag(k);
     const placeFallback = slot.use === 'place' && isModerated ? downloadFallbackKey(keys, slot.keyId) : null;
 
-    const dropEl = isStudioOnly
-      ? h('div', {
-        class: 'ky-drop fixed',
-        'data-slot': slot.use,
-        'data-tip': slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`,
-        title: slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`,
-      }, h('span', { class: 'ky-slot-note' }, slot.keyLabel || STUDIO_LABEL))
-      : h('div', {
-        class: `ky-drop${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
-        tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
-        'data-slot': slot.use,
-        onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
-        onkeydown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMenuSlot = isMenu ? null : slot.use; draw(); }
-          else if ((e.key === 'Delete' || e.key === 'Backspace') && slot.keyId && !slot.fallback && hub) { e.preventDefault(); void assignSlot(slot.use, null); }
-          else if (e.key === 'Escape' && isMenu) { e.preventDefault(); openMenuSlot = null; draw(); }
-        },
-        ondragover: (e) => {
-          if (!hub) return;
-          e.preventDefault();
-          const dk = keyById.get(draggingKeyId);
-          const chk = dk ? keyHasScopes(dk, slot.use) : { state: 'ok' };
-          dropEl.classList.remove('over-ok', 'over-warn');
-          dropEl.classList.add(chk.state === 'warn' ? 'over-warn' : 'over-ok');
-        },
-        ondragleave: () => { dropEl.classList.remove('over-ok', 'over-warn'); },
-        ondrop: (e) => {
-          e.preventDefault();
-          dropEl.classList.remove('over-ok', 'over-warn');
-          const id = e.dataTransfer?.getData('text/plain') || draggingKeyId;
-          if (id && hub) void assignSlot(slot.use, id);
-        },
+    const dropEl = h('div', {
+      class: `ky-drop${isStudioOnly ? ' locked' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
+      tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
+      'data-slot': slot.use,
+      'data-tip': isStudioOnly ? (slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`) : null,
+      onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMenuSlot = isMenu ? null : slot.use; draw(); }
+        else if (!isStudioOnly && (e.key === 'Delete' || e.key === 'Backspace') && slot.keyId && !slot.fallback && hub) { e.preventDefault(); void assignSlot(slot.use, null); }
+        else if (e.key === 'Escape' && isMenu) { e.preventDefault(); openMenuSlot = null; draw(); }
       },
-      !slot.keyId || slot.fallback
+      ondragover: (e) => {
+        if (!hub || isStudioOnly) return;
+        e.preventDefault();
+        const dk = keyById.get(draggingKeyId);
+        const chk = dk ? keyHasScopes(dk, slot) : { state: 'ok' };
+        dropEl.classList.remove('over-ok', 'over-warn');
+        dropEl.classList.add(chk.state === 'warn' ? 'over-warn' : 'over-ok');
+      },
+      ondragleave: () => { dropEl.classList.remove('over-ok', 'over-warn'); },
+      ondrop: (e) => {
+        if (isStudioOnly) return;
+        e.preventDefault();
+        dropEl.classList.remove('over-ok', 'over-warn');
+        const id = e.dataTransfer?.getData('text/plain') || draggingKeyId;
+        if (id && hub) void assignSlot(slot.use, id);
+      },
+    },
+    isStudio
+      ? h('span', { class: 'ky-slot-note studio' }, slot.keyLabel || STUDIO_LABEL)
+      : !slot.keyId || slot.fallback
         ? h('span', { class: 'ky-slot-note' }, 'No key')
         : h('span', { class: `ky-kchip ${isCrit ? 'crit' : isWarn ? 'warn' : isModerated ? 'held' : 'ok'}` },
           isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
           h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
           owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
-      slot.keyId && !slot.fallback && hub ? h('button', {
-        class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
-        onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
-      }, '×') : null,
-      h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
+    !isStudio && slot.keyId && !slot.fallback && hub ? h('button', {
+      class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
+      onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
+    }, '×') : null,
+    h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
     const slotWhy = isModerated
       ? h('span', { class: 'ky-slot-why muted' }, 'Held')
-      : !isStudioOnly && !slot.fallback && slot.status === 'missing' && slot.missing?.length
-        ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
-        : !isStudioOnly && !slot.fallback && slot.status === 'failed'
+      : !isStudio && !slot.fallback && slot.status === 'missing' && slot.missing?.length
+        ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name}:${m.operation}`).join(', ')}`)
+        : !isStudio && !slot.fallback && slot.status === 'failed'
           ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
           : null;
 
-    const slotQual = slot.use === 'place'
-      ? (placeFallback ? `Test copies download with ${placeFallback.label} meanwhile` : 'download + publish')
-      : null;
+    const scopes = scopeText(slot, allSlots);
+    const slotQual = placeFallback
+      ? `Test copies download with ${placeFallback.label} meanwhile${scopes ? ` · ${scopes}` : ''}`
+      : scopes || null;
 
     return h('li', { class: `ky-slot-row${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
       h('div', { class: 'ky-slot-l', 'data-tip': isStudioOnly ? slot.why : isModerated ? k?.held?.text : null },
@@ -359,26 +372,44 @@ export async function mount(ctx) {
   }
 
   function slotMenu(slot, keys) {
+    const isStudioOnly = Boolean(slot.studioOnly);
+    const isStudio = Boolean(slot.studio || isStudioOnly);
+    const chkMark = (on) => h('span', { class: 'ky-menu-chk', 'aria-hidden': 'true' }, on ? '✓' : '');
+    if (isStudioOnly) {
+      return h('div', { class: 'ky-menu', role: 'menu', onclick: (e) => e.stopPropagation() },
+        h('button', {
+          class: 'ky-menu-item on', role: 'menuitemradio', 'aria-checked': 'true',
+          onclick: () => { openMenuSlot = null; draw(); },
+        }, chkMark(true), h('span', null, slot.keyLabel || STUDIO_LABEL)));
+    }
+    const noKeyOn = !isStudio && (!slot.keyId || slot.fallback);
+    const canStudio = slotSupportsStudio(slot);
     return h('div', { class: 'ky-menu', role: 'menu', onclick: (e) => e.stopPropagation() },
       h('button', {
-        class: `ky-menu-item${!slot.keyId || slot.fallback ? ' on' : ''}`, role: 'menuitemradio',
+        class: `ky-menu-item${noKeyOn ? ' on' : ''}`, role: 'menuitemradio', 'aria-checked': String(noKeyOn),
         onclick: () => void assignSlot(slot.use, null),
-      }, 'No key'),
-      h('div', { class: 'ky-menu-sep' }),
+      }, chkMark(noKeyOn), h('span', null, 'No key')),
+      canStudio ? h('button', {
+        class: `ky-menu-item${isStudio ? ' on' : ''}`, role: 'menuitemradio', 'aria-checked': String(isStudio),
+        onclick: () => void assignSlot(slot.use, STUDIO),
+      }, chkMark(isStudio), h('span', null, STUDIO_LABEL)) : null,
+      keys.length ? h('div', { class: 'ky-menu-sep' }) : null,
       keys.map((k) => {
         const isHeld = k.status === 'moderated' || Boolean(k.held);
-        const chk = keyHasScopes(k, slot.use);
-        const on = !slot.fallback && slot.keyId === k.id;
+        const chk = keyHasScopes(k, slot);
+        const on = !isStudio && !slot.fallback && slot.keyId === k.id;
         const owner = ownerTag(k);
+        const note = isHeld ? 'held' : chk.state === 'warn' ? 'missing scope' : chk.state === 'unchecked' ? 'unchecked' : '';
         return h('button', {
-          class: `ky-menu-item${on ? ' on' : ''}`, role: 'menuitemradio',
+          class: `ky-menu-item${on ? ' on' : ''}`, role: 'menuitemradio', 'aria-checked': String(on),
           onclick: () => void assignSlot(slot.use, k.id),
         },
+        chkMark(on),
         h('span', null, k.label, owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'muted', style: { fontSize: '11.5px', marginLeft: '5px' } }, owner) : null),
-        h('span', { class: `r ${!isHeld && chk.state === 'warn' ? 'warn' : ''}` }, isHeld ? 'held' : chk.state === 'ok' ? '✓' : chk.state === 'warn' ? 'missing scope' : 'unchecked'));
+        note ? h('span', { class: `r${!isHeld && chk.state === 'warn' ? ' warn' : ''}` }, note) : null);
       }),
       hub ? [h('div', { class: 'ky-menu-sep' }),
-        h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => { openMenuSlot = null; openDialog('add', null, slot.use); } }, '+ Add new key…')] : null);
+        h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => { openMenuSlot = null; openDialog('add', null, slot.use); } }, chkMark(false), h('span', null, '+ Add new key…'))] : null);
   }
 
   function cookieSection() {

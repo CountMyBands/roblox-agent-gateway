@@ -65,9 +65,7 @@
 .ky-drop.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2)); }
 .ky-drop.crit { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); }
 .ky-drop:hover { border-color: var(--muted); }
-.ky-drop.fixed { cursor: default; border-color: transparent; background: transparent; justify-content: flex-end; padding-right: 4px; }
-.ky-drop.fixed:hover { border-color: transparent; }
-.ky-page.dragging .ky-drop:not(.fixed) { border-style: dashed; border-color: var(--faint); }
+.ky-page.dragging .ky-drop:not(.locked) { border-style: dashed; border-color: var(--faint); }
 .ky-drop.over-ok { border: 1.5px solid var(--accent) !important; background: color-mix(in srgb, var(--accent) 12%, var(--page)); color: var(--ink); }
 .ky-drop.over-warn { border: 1.5px solid var(--warn) !important; background: color-mix(in srgb, var(--warn) 10%, var(--page)); color: var(--ink); }
 
@@ -79,6 +77,7 @@
 .ky-kchip.crit { border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 11%, var(--page)); color: var(--ink); }
 .ky-kchip .own { color: var(--muted); font-weight: 400; font-size: 11px; flex: none; }
 .ky-slot-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
+.ky-slot-note.studio { color: var(--ink-2); }
 .ky-slot-note.crit { color: var(--ink); }
 .ky-slot-why { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ky-slot-why.muted { color: var(--muted); }
@@ -95,7 +94,8 @@
   background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 6px; display: flex; flex-direction: column; gap: 2px;
 }
-.ky-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font-size: 12.5px; text-align: left; cursor: pointer; }
+.ky-menu-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font-size: 12.5px; text-align: left; cursor: pointer; }
+.ky-menu-chk { width: 12px; flex: none; font-size: 11.5px; color: var(--ink); text-align: center; }
 .ky-menu-item:hover { background: var(--raised); color: var(--ink); }
 .ky-menu-item.on { background: var(--surface-3); color: var(--ink); font-weight: 600; }
 .ky-menu-item .r { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
