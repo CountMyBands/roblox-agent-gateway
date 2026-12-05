@@ -251,6 +251,7 @@ export async function mount(ctx) {
     viewOnly: false, where: '',
     reviewError: '',
     /** @type {null|{id: *, decision: *}} the one confirm before approving over the screening (UPLOADS_OWNER_REVIEW) */ ask: null,
+    verdictOpen: false,
     scrollSel: rest[2] !== undefined,
   };
   /** @type {Map<string, Promise<string>>} */
@@ -404,6 +405,9 @@ export async function mount(ctx) {
     else render(root, S.tab === 'history' ? historyView() : waitingView());
     const again = root.querySelector('.up-grid-wrap');
     if (again) again.scrollTop = top;
+    const sumEl = root.querySelector('.up-scr-sum');
+    const moreBtn = /** @type {HTMLElement|null} */ (root.querySelector('.up-scr-more'));
+    if (sumEl && moreBtn && !S.verdictOpen) moreBtn.hidden = sumEl.scrollWidth <= sumEl.clientWidth + 1;
     if (S.scrollSel && S.sel?.i !== null && S.sel?.i !== undefined && root.querySelector('.up-tile.sel')) { S.scrollSel = false; root.querySelector('.up-tile.sel')?.scrollIntoView({ block: 'center' }); }
   }
 
@@ -434,7 +438,7 @@ export async function mount(ctx) {
                   : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
-          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; draw(); },
+          class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; S.verdictOpen = false; draw(); },
           'aria-current': String(r.id) === String(sel.id) ? 'true' : null,
         },
         h('span', { class: 'up-q-thumb' }, firsts.map((row) => h('i', { class: row.verdict === 'violation' ? 'c' : row.verdict === 'caution' ? 'w' : null }, thumb(row.url, row.kind, 'up-q-img')))),
@@ -461,76 +465,91 @@ export async function mount(ctx) {
     if (S.sel && S.sel.i !== null && !waitingRows(request, staged).some((r) => r.i === S.sel?.i)) S.sel.i = null;
     const selRow = !showStagedGrid && S.sel?.i !== null && S.sel?.i !== undefined ? waitingRows(request, staged).find((r) => r.i === S.sel?.i) : null;
 
+    const headTag = busy ? h('span', { class: 'tag' }, busy)
+      : readyToUpload ? h('span', { class: 'tag' }, approvedCount ? 'Ready to upload' : 'Ready to decline')
+        : partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
+          : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
+            : c.flagged && c.flagged === c.total ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`)
+              : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null];
+
     const head = h('div', { class: 'up-head' },
-      h('div', { class: 'up-head-l' },
-        h('div', { class: 'up-head-t' },
-          h('h2', null, request.title || `Request ${request.id}`),
-          busy ? h('span', { class: 'tag' }, busy)
-            : readyToUpload ? h('span', { class: 'tag' }, approvedCount ? 'Ready to upload' : 'Ready to decline')
-              : partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
-                : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
-                  : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
-        // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
-        h('div', { class: 'up-head-sub' },
-          h('span', { class: 'up-head-facts' }, [gameOf(request), creatorOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`].filter(Boolean).join(' · ')),
-          h('details', { class: 'up-disc' },
-            h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
-            h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),
-      S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
-        : h('div', { class: 'up-head-acts' },
-          busy || ask ? null
-            // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
-            : rows.length ? [
-              h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline', rows) }, `Decline all ${rows.length}`),
-              h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
-            ] : null));
+      h('div', { class: 'up-in up-head-in' },
+        h('div', { class: 'up-head-l' },
+          h('div', { class: 'up-head-t' },
+            h('h2', null, request.title || `Request ${request.id}`),
+            headTag),
+          // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
+          h('div', { class: 'up-head-sub' },
+            h('span', { class: 'up-head-facts' }, [gameOf(request), creatorOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`].filter(Boolean).join(' · ')),
+            h('details', { class: 'up-disc' },
+              h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
+              h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),
+        S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
+          : h('div', { class: 'up-head-acts' },
+            busy || ask ? null
+              // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
+              : rows.length ? [
+                h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline', rows) }, `Decline all ${rows.length}`),
+                h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
+              ] : null)));
 
     const or = request.ownerReview;
     const orTone = or?.verdict === 'caution' ? 'warn' : 'bad';
-    const notes = [
-      // Reopened over the screening: compact calm banner — colour on icon & verdict word only, summary in normal text, per-image reasons on tiles & inspector (UPLOADS_OWNER_REVIEW).
-      or ? h('div', { class: 'up-note up-note-scr', role: 'status' },
-        h('div', { class: 'up-scr-h' },
-          h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
-          h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
-        or.reason ? h('p', { class: 'up-scr-sum' }, or.reason) : null) : null,
+    const strips = [
+      // One-line screening verdict strip: colour on icon & verdict word only, summary in normal text, expand button only when actually clipped (UPLOADS_OWNER_REVIEW).
+      or ? h('div', { class: `up-strip up-strip-scr${S.verdictOpen ? ' open' : ''}`, role: 'status' },
+        h('div', { class: 'up-in up-strip-in' },
+          h('span', { class: 'up-scr-lead' },
+            h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
+            h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
+          or.reason ? h('span', { class: 'up-scr-sep', 'aria-hidden': 'true' }, '·') : null,
+          or.reason ? h('span', { class: 'up-scr-sum', title: or.reason }, or.reason) : null,
+          or.reason ? h('button', { type: 'button', class: 'up-scr-more', hidden: !S.verdictOpen || null, onclick: () => { S.verdictOpen = !S.verdictOpen; drawBody(); } }, S.verdictOpen ? 'Less' : 'More') : null)) : null,
       // An alt's key: approving also grants the game Use of it, which can't be undone (KEYS_AUTO_GRANT_DEFAULT, UPLOADS_ALT_KEY_TEXT.granted).
-      request.grant?.auto && request.grant.text ? h('div', { class: 'up-note' }, h('span', { class: 'up-note-msg' }, request.grant.text)) : null,
-      request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.')) : null,
-      failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure)) : null,
+      request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
+        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'up-note-msg' }, request.grant.text))) : null,
+      request.blocked ? h('div', { class: 'up-strip up-strip-err' },
+        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.'))) : null,
+      failure ? h('div', { class: 'up-strip up-strip-err' },
+        h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure))) : null,
     ];
 
     const uploadN = approvedCount || c.total;
-    const bar = busy
-      ? h('div', { class: 'up-bar' },
+    const barInner = busy
+      ? [
         h('span', { class: 'up-pbar', 'aria-hidden': 'true' }, h('i', { class: 'done', style: { width: '100%' } })),
-        h('span', { class: 'up-ptxt' }, h('b', null, busy === 'Uploading…' ? `Uploading ${uploadN} ${uploadN === 1 ? 'image' : 'images'}…` : busy)))
+        h('span', { class: 'up-ptxt' }, h('b', null, busy === 'Uploading…' ? `Uploading ${uploadN} ${uploadN === 1 ? 'image' : 'images'}…` : busy)),
+      ]
       : ask
-        ? h('div', { class: 'up-bar' },
+        ? [
           h('span', { class: 'up-pbar', 'aria-hidden': 'true' }, h('i', { class: 'done', style: { width: '100%' } })),
-          h('span', { class: 'up-ptxt' }, h('b', null, `Confirm to upload ${uploadN} ${uploadN === 1 ? 'image' : 'images'}`)))
+          h('span', { class: 'up-ptxt' }, h('b', null, `Confirm to upload ${uploadN} ${uploadN === 1 ? 'image' : 'images'}`)),
+        ]
         : partial
-          ? h('div', { class: 'up-bar' },
+          ? [
             h('span', { class: 'up-pbar', 'aria-hidden': 'true' },
               h('i', { class: 'done', style: { width: `${(100 * c.decided) / Math.max(1, c.total)}%` } }),
               h('i', { class: 'wait', style: { width: `${(100 * c.waiting) / Math.max(1, c.total)}%` } })),
             h('span', { class: 'up-ptxt' }, h('b', null, `${c.decided} decided · ${c.waiting} waiting for you`),
               c.leftOut ? ` · the screening left ${c.leftOut} out` : '', ' · nothing uploads until the last one is decided'),
-            staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null)
-          : h('div', { class: 'up-bar' },
+            staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null,
+          ]
+          : [
             h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
               [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
-            selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
+            selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide individually'),
+          ];
+    const bar = h('div', { class: 'up-bar' }, h('div', { class: 'up-in up-bar-in' }, barInner));
 
     const grid = h('div', { class: 'up-grid-wrap' },
-      gridRows.length ? h('div', { class: 'up-grid' }, gridRows.map((r) => tile(
+      gridRows.length ? h('div', { class: `up-in up-grid up-wait-grid${gridRows.length === 1 ? ' solo' : ''}` }, gridRows.map((r) => tile(
         r, request, selRow?.i === r.i,
         () => { if (!showStagedGrid) { S.sel = { id: request.id, i: r.i }; drawBody(); } },
         { choice: showStagedGrid ? (staged.get(r.i) ?? null) : null, locked: showStagedGrid },
       )))
         : h('div', { class: 'empty' }, S.filter === 'all' ? 'Nothing left on this request.' : 'None here.'));
 
-    return h('section', { class: 'up-ws' }, head, notes,
+    return h('section', { class: 'up-ws up-wait-ws' }, head, strips,
       h('div', { class: `up-split${selRow ? ' has-insp' : ''}` },
         h('div', { class: 'up-grid-pane' }, bar, grid),
         selRow ? inspector(request, selRow, canDecide) : null),
@@ -560,7 +579,7 @@ export async function mount(ctx) {
             h('button', { type: 'button', class: 'btn primary', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway')))));
   }
 
-  /** A flagged tile: its stroke turns amber (caution) or red (flagged) and one icon sits in the corner, no word; while confirming/uploading, approved/declined tiles stay visible with a calm check/cross mark. */
+  /** A waiting media card: square preview + filename + per-image screening reason right on the tile; while confirming/uploading, approved/declined tiles stay visible dimmed with a calm corner mark. */
   function tile(r, request, on, pick, { choice = null, locked = false } = {}) {
     const flag = flagOf(r.verdict);
     const reason = flag ? (request?.ownerReview?.flagged?.find((f) => f.index === r.i)?.reason || noteOf(request, r.i)) : '';
@@ -569,16 +588,22 @@ export async function mount(ctx) {
       : choice === 'decline'
         ? `${r.fileName} · Declined`
         : flag ? [r.fileName, flag.word, reason].filter(Boolean).join(' · ') : r.fileName;
-    const cls = `up-tile${on ? ' sel' : ''}${choice === 'approve' ? ' staged-ok' : choice === 'decline' ? ' staged-no' : ''}`;
-    const boxCls = `up-tile-box${!choice && flag ? ` ${flag.cls}` : ''}`;
+    const cls = `up-tile up-card-tile${on ? ' sel' : ''}${!choice && flag ? ` ${flag.cls}` : ''}${choice === 'approve' ? ' staged-ok' : choice === 'decline' ? ' staged-no' : ''}`;
     const badge = choice === 'approve'
       ? h('span', { class: 'up-staged-ic', 'aria-label': 'Approved' }, checkIcon())
       : choice === 'decline'
         ? h('span', { class: 'up-staged-ic no', 'aria-label': 'Declined' }, closeIcon())
         : flag ? h('span', { class: 'up-vic', 'aria-label': flag.word }, warnIcon()) : null;
+    const sub = choice === 'approve'
+      ? h('span', { class: 'up-tile-why staged' }, 'Approved')
+      : choice === 'decline'
+        ? h('span', { class: 'up-tile-why staged' }, 'Declined')
+        : reason ? h('span', { class: 'up-tile-why' }, reason) : null;
     return h('button', { class: cls, onclick: pick, disabled: locked || null, 'aria-pressed': String(on), 'data-i': r.i, title: tip },
-      h('span', { class: boxCls }, thumb(r.url, r.kind), badge),
-      h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)));
+      h('span', { class: 'up-tile-box' }, thumb(r.url, r.kind), badge),
+      h('span', { class: 'up-tile-meta' },
+        h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)),
+        sub));
   }
 
   const fieldOf = (request, label) => (request.fields ?? []).find((f) => f.label === label)?.value ?? '';
