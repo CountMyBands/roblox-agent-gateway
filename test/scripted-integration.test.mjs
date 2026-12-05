@@ -100,7 +100,7 @@ test('run_playtest through the router: real queue and Play, units in Edit, suite
   assert.equal(value.units.passed, 1);
   assert.equal(value.suites.passed, 1);
   assert.equal(value.code.commit, 'no-git');
-  assert.equal(s.opened[0].args.purpose, 'run_playtest Game');
+  assert.equal(s.opened[0].args.purpose, 'Release check for Game', 'the copy is named with the intent');
   assert.equal(s.opened[0].callCtx.intent, 'Release check for Game', 'the router hands the intent on');
   assert.deepEqual(s.closed, ['mac:copy']);
 

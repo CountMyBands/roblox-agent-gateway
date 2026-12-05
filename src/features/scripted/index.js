@@ -37,6 +37,7 @@ import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
   summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
 } from './harness.js';
+import { purposeFrom } from '../../core/testCopy.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -188,9 +189,12 @@ export function createFeature(ctx) {
         await sleep(wait);
       }
       lastOpenAt = now();
+      // The copy is named with the agent's own words, its intent (the user, 2026-12-05: "I want to see the
+      // text the agent set the name of the playtest to"), as open_test_copy's copies are; the run's label without one.
+      const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
       const reply = await need('testCopies').copies.open(
-        { project: project.id, purpose: label, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS },
-        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose: label } },
+        { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS },
+        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose } },
       );
       const value = valueOf(reply);
       const target = value?.opened?.target_studio_id;

@@ -148,7 +148,8 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   const order = s.calls.map((c) => c.tool);
   assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
   const open = s.calls[0];
-  assert.deepEqual(open.args, { project: 'p1', purpose: 'run_playtest Game', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
+  // The copy is named with the agent's intent (the user, 2026-12-05), never "run_playtest Game".
+  assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
   assert.equal(open.callCtx.intent, 'Check the round flow');
   assert.equal(s.calls.find((c) => c.tool === 'inject').datamodel, 'Edit');
   assert.equal(s.calls.find((c) => c.tool === 'units').datamodel, 'Edit');
@@ -407,6 +408,7 @@ test('run_playtest: recent runs for /api/playtests, newest first, capped', async
   const [bad] = failing.feature.runs.list();
   assert.equal(bad.state, 'failed');
   assert.equal(bad.intent, null);
+  assert.equal(failing.calls.find((c) => c.tool === 'open_test_copy').args.purpose, 'run_playtest Game', 'a run with no intent names its copy with the run label');
   assert.deepEqual(bad.games[0].failures, ['FAIL (units) > (run) (?s): not json']);
 
   // Running runs show as running; the list is capped.

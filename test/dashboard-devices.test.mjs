@@ -450,3 +450,21 @@ test("a window panel's buttons (the user): Save, Publish, Restart, Close; the us
   assert.equal(D.windowActions(watching, 'win:harbor', { hub: true, now: NOW })?.actions[0].off, 'The gateway is only watching for now');
   assert.equal(D.windowActions(map, 'win:gone', { hub: true, now: NOW }), null);
 });
+
+test("a run_playtest copy: titled with the agent's words, its second line the game, never the copy's file name (the user, 2026-12-05)", () => {
+  const map = sampleMap();
+  const FILE = 'jungle-base-20261205-102028.v3.rbxl';
+  const place = { id: 7700001, universeId: 9, name: FILE };
+  const agent = map.machines.find((m) => m.id === 'agent');
+  agent.projects.push({ key: '7700001', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:jb', purpose: 'Check the branch round flow', state: 'open' }] });
+  map.studios.push({ id: 'agent:jb', machine: 'agent', name: FILE, place, project: '7700001', kind: 'testCopy', purpose: 'Check the branch round flow', status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
+  map.testCopies.push({ target: 'agent:jb', machine: 'agent', purpose: 'Check the branch round flow', state: 'open', placeId: '7700001', project: 'Jungle Base', closesAt: new Date(NOW + 5 * 60000).toISOString() });
+  const row = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:jb');
+  assert.equal(row?.name, 'Check the branch round flow');
+  assert.equal(row?.from, 'Jungle Base');
+  assert.ok(!String(row?.fromWhere).includes('.rbxl'), row?.fromWhere);
+  // Without a project name on its record, the game still never reads as the copy's own file.
+  map.testCopies.at(-1).project = null;
+  const bare = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:jb');
+  assert.ok(!String(bare?.from).includes('.rbxl'), bare?.from);
+});

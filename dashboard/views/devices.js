@@ -100,7 +100,8 @@ export function buildModel(map, now = Date.now()) {
   /** A project key's name: a window's place, else a Rojo project's name. @param {string|null} key */
   const nameOf = (key) => {
     if (key === null) return 'Other windows';
-    for (const s of studios.values()) if (s.project === key && s.place?.name) return s.place.name;
+    // Not a test copy's own window: Studio names an unpublished copy after its file ("jungle-base-….v3.rbxl").
+    for (const s of studios.values()) if (s.project === key && s.place?.name && s.kind !== 'testCopy') return s.place.name;
     const r = rojo.find((x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
     return r?.name ?? `Place ${key}`;
   };
@@ -156,7 +157,7 @@ export function buildModel(map, now = Date.now()) {
         const s = studios.get(c.target);
         copyCount += 1;
         placed.add(c.target);
-        return { kind: 'copy', id: c.target, name: c.purpose || s?.name || 'Playtest copy', status: windowStatus(s, { copy: c, now }), studio: s ?? null };
+        return { kind: 'copy', id: c.target, name: c.purpose || s?.name || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status: windowStatus(s, { copy: c, now }), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -168,7 +169,8 @@ export function buildModel(map, now = Date.now()) {
         const open = opens.find((s) => String(s.id).startsWith(`${m.id}:`)) ?? opens[0];
         const where = open ? ` · ${labelOf(String(open.id).slice(0, String(open.id).indexOf(':')))}` : '';
         // The row's second line is just the game (the user, 2026-12-05); the panel's From also says where it is open.
-        for (const c of copies) testCopies.rows.push({ ...c, nested: false, solo: false, from: g.name, fromWhere: `${g.name}${where}` });
+        // The game's name (never the copy's own file name, see nameOf); the copy's Rojo project only when the place has no name.
+        for (const c of copies) { const game = /^Place \d+$/.test(g.name) && c.game ? c.game : g.name; testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: `${game}${where}` }); }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
       }
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
