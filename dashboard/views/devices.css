@@ -99,8 +99,8 @@
 .dv-row.pj.use > svg { color: var(--ink); }
 .dv-row.pj.idle { background: var(--panel); border-color: var(--line); color: var(--muted); }
 .dv-row.pj.idle:hover { background: var(--raised); }
-.dv-row.copy .ic svg { color: var(--muted); }
-.dv-row.copy.use .ic svg { color: var(--accent); }
+.dv-row.copy > .ic svg { color: var(--muted); }
+.dv-row.copy.use > .ic svg { color: var(--ink-2); }
 .dv-row.from { height: auto; padding-top: 6px; padding-bottom: 6px; }
 .dv-row .nm2 { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .dv-row .from { font-size: 11.5px; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
