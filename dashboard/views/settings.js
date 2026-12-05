@@ -414,6 +414,7 @@ export async function mount(ctx) {
         id, name: label || s?.label || mm?.label || id, hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
         signedOut: mm?.signIn === 'signed_out' || s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || mm?.robloxAuth === 'signed_out' || Boolean(mm?.signedOut || s?.signedOut),
+        reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
         enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
       };
     });
@@ -746,18 +747,25 @@ export async function mount(ctx) {
     const since = m.state === 'connected' && m.connectedAt ? `connected ${ago(m.connectedAt) === 'now' ? 'just now' : `${ago(m.connectedAt)} ago`}` : null;
     if (m.reach === 'device') {
       // Paired by code (Add a machine > Code): its app holds a device token; Unpair revokes it.
-      const gone = st.unpaired?.has(m.id);
+      const pairBroken = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
+      const gone = st.unpaired?.has(m.id) || pairBroken;
       const unpair = async () => {
-        try { await del(`/devices/${encodeURIComponent(m.id)}/tokens`); (st.unpaired ??= new Set()).add(m.id); st.errors.delete(`unpair|${m.id}`); } catch (e) { st.errors.set(`unpair|${m.id}`, e?.message ?? String(e)); }
+        try { await del(`/devices/${encodeURIComponent(m.id)}/tokens`); (st.unpaired ??= new Set()).add(m.id); st.errors.delete(`unpair|${m.id}`); notifyShell(); } catch (e) { st.errors.set(`unpair|${m.id}`, e?.message ?? String(e)); }
         if (alive) draw();
       };
       const err = st.errors.get(`unpair|${m.id}`);
+      const desc = m.reason === 'pairingRejected'
+        ? 'Pairing refused — pair it again with a code'
+        : gone ? 'Not paired — pair it again with a code'
+          : ['Paired by code', since].filter(Boolean).join(' · ');
       return h('div', { class: 'set-row' },
         h('div', { class: 'set-txt' },
           h('div', { class: 'set-name' }, 'App'),
-          h('div', { class: 'set-desc' }, [gone ? 'Unpaired: pair it again from Add a machine' : 'Paired by code', since].filter(Boolean).join(' · ')),
+          h('div', { class: 'set-desc' }, desc),
           err ? h('div', { class: 'set-err', role: 'alert' }, h('span', { class: 'dot bad' }), err) : null),
-        h('div', { class: 'set-ctl' }, gone ? null : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, 'data-tip': ro ? 'Only the hub can change this' : 'Its app is refused until paired again', onclick: unpair }, 'Unpair')));
+        h('div', { class: 'set-ctl' }, gone
+          ? (hub ? h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null)
+          : h('button', { type: 'button', class: 'btn', disabled: ro, 'data-fk': `unpair-${m.id}`, 'data-tip': ro ? 'Only the hub can change this' : 'Its app is refused until paired again', onclick: unpair }, 'Unpair')));
     }
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
@@ -788,8 +796,9 @@ export async function mount(ctx) {
 
   function machinePage(m) {
     const R = rules(); const placed = placeRules(cache.settings.rules);
+    const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
     const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.signedOut ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Signed out') : m.hub ? h('span', { class: 'muted' }, 'This PC')
-      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
+      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
     const out = [];
     if (m.signedOut) {
       out.push(h('div', { class: 'set-alert-banner', role: 'alert' },

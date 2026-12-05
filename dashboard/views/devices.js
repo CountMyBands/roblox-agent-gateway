@@ -133,17 +133,44 @@ export function windowStatus(studio, { copy = null, now }) {
   return { ...STATUS.idle, tone: 'idle' };
 }
 
+/** True when /api/devices-map reports a broken or missing pairing for a code-paired machine. @param {string|null|undefined} reason */
+export function isPairingReason(reason) {
+  return reason === 'pairingRejected' || reason === 'pairingMissing';
+}
+
+/** Human-readable pairing-broken copy for the map column and machine side panel. @param {*} m */
+function pairingCopy(m) {
+  if (m?.reason === 'pairingRejected') {
+    const since = m.reasonSince ? ago(m.reasonSince) : null;
+    const when = since ? (since === 'now' ? 'just now' : `${since} ago`) : null;
+    return {
+      short: 'Pairing refused',
+      title: when ? `Pairing refused · ${when}` : 'Pairing refused',
+      body: 'The hub refused this machine’s app token. Pair it again with a code to reconnect.',
+    };
+  }
+  return {
+    short: 'Not paired',
+    title: 'Not paired',
+    body: 'The hub no longer holds a token for this machine. Pair it again with a code to reconnect.',
+  };
+}
+
 /**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
  * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
  * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
- * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean}}
+ * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean}}
  */
 export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   void now; void rojo;
   const more = hidden ? ` · ${hidden} more ${hidden === 1 ? 'project' : 'projects'}` : '';
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
+    if (isPairingReason(m.reason)) {
+      const since = m.reasonSince ? ago(m.reasonSince) : null;
+      return { error: STATUS.pairAgain(m.reason, since), sub: '', offline: true, pairAgain: true };
+    }
     if (m.state === 'connecting' && !m.downSince) return { error: null, sub: 'Connecting…', offline: true };
     const since = m.downSince ? ago(m.downSince) : 'now';
     return { error: STATUS.unreachable(since), sub: '', offline: true };
@@ -848,9 +875,20 @@ export async function mount(ctx) {
           onclick: (e) => { e.stopPropagation(); ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`); },
         }, icon('settings'))),
       h('div', { class: 'dv-mbody' },
+        st.pairAgain
+          ? h('div', { class: 'dv-pair-again' },
+            h('span', { class: 'dv-pair-note' }, pairingCopy(c.machine).short),
+            isHub()
+              ? h('button', {
+                class: 'btn small', type: 'button',
+                onclick: (e) => { e.stopPropagation(); ctx.navigate('#/add-machine/code'); },
+              }, 'Pair again')
+              : h('span', { class: 'dv-pair-note' }, 'Pair from the hub PC'))
+          : null,
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           h('div', { class: 'dv-ghead' }, g.name),
-          g.rows.map((r) => mapRow(r)))) : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
+          g.rows.map((r) => mapRow(r))))
+          : !st.pairAgain ? h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open') : null));
   }
 
   function mapRow(r) {
@@ -966,6 +1004,7 @@ export async function mount(ctx) {
             h('div', { class: 'ptitle' }, c.label),
             h('div', { class: 'psub' }, c.hub ? 'Hub · This PC' : linkText(m.reach)),
             h('div', { class: 'dv-phead-acts' },
+              c.state.pairAgain && hub ? h('button', { class: 'btn primary small', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null,
               m.signIn === 'signed_out' ? h('button', { class: 'btn primary small', onclick: () => { showToast(`Re-checking ${c.label}…`); void refresh(); } }, 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
               h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
@@ -976,7 +1015,9 @@ export async function mount(ctx) {
             h('div', null, h('b', null, `Studio signed out${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`), h('div', null, `Open Roblox Studio on ${c.label} and sign in. Launches and publishing wait until then.`))) : null,
           c.state.offline && c.state.error ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
-            h('div', null, h('b', null, c.state.error.word), h('div', null, 'The gateway cannot reach this machine right now.'))) : null,
+            h('div', null,
+              h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
+              h('div', null, c.state.pairAgain ? pairingCopy(m).body : 'The gateway cannot reach this machine right now.'))) : null,
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
               h('span', { class: 'dv-agent-who' }, agentInfo.agent),

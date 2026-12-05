@@ -105,7 +105,14 @@ function needsYouItems() {
   const items = [];
   for (const m of shellData.map?.machines ?? []) {
     if (m.enabled && m.state !== 'connected') {
-      items.push({ sev: 'crit', label: `${m.label || m.id} unreachable`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+      const pairAgain = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
+      items.push({
+        sev: 'crit',
+        label: pairAgain ? `${m.label || m.id} needs pairing` : `${m.label || m.id} unreachable`,
+        sub: pairAgain ? 'Devices · Pair again' : 'Devices',
+        hash: `#/devices/machine/${encodeURIComponent(m.id)}`,
+        icon: 'monitor',
+      });
     } else if (m.signIn === 'signed_out') {
       items.push({ sev: 'crit', label: `${m.label || m.id} signed out`, sub: 'Devices · Studio sign-in', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     }

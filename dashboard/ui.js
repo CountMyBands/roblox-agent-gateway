@@ -204,6 +204,12 @@ export const STATUS = {
   closesIn: (min) => ({ word: `Closes in ${min} min`, tip: `Unused playtest copy · closes by itself in ${min} min` }),
   signedOut: { word: 'Signed out', tip: 'Studio on this machine is signed out: launches wait until someone signs in' },
   unreachable: (since) => ({ word: `Unreachable · ${since}`, tip: 'The gateway cannot reach this machine' }),
+  pairAgain: (reason, since = null) => ({
+    word: 'Pair again',
+    tip: reason === 'pairingRejected'
+      ? `This machine’s pairing token was refused${since ? ` (${since === 'now' ? 'just now' : `${since} ago`})` : ''} — pair it again with a code`
+      : 'This machine is not paired anymore — pair it again with a code',
+  }),
 };
 
 /** Sidebar icons: the same Lucide set and weight as the v2 dashboard (24-unit grid, stroke 2, drawn at 16 px), which the user asked for. Lucide is ISC-licensed. */
