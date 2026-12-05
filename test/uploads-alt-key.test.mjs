@@ -151,3 +151,50 @@ test('a use with no key and a Generic key without its scopes is refused at appro
   assert.equal(r.state, 'failed');
   assert.match(r.error, /no key in the audio slot/);
 });
+
+test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of the request is not sent, its slots refuse (never another key or Studio), open_cloud_invoke too, until Refresh succeeds', async () => {
+  const { u, keys, assetCalls } = await setup();
+  let moderated = false;
+  const sent = () => assetCalls().length;
+  // Roblox moderates the account at the second file (its call is already counted when the route runs).
+  u.roblox.routes.moderated = (c) => (c.path === '/assets/v1/assets' && c.method === 'POST' && (moderated || (moderated = sent() === 2))
+    ? new Response(JSON.stringify({ code: 'PERMISSION_DENIED', message: 'User is moderated' }), { status: 403, headers: { 'content-type': 'application/json' } }) : null);
+  const files = ['a.png', 'b.png', 'c.png'].map((n) => ({ file: writePng(u.dataDir, n) }));
+  await u.call('upload_images', { target_studio_id: TARGET, images: files, model: MODEL });
+  const done = await u.feature.api.approve(1, u.hub);
+  const items = done.result.items;
+  assert.deepEqual(items.map((i) => i.ok), [true, false, false]);
+  assert.match(items[1].error, /User is moderated/);
+  assert.match(items[2].error, /^the Roblox account behind the key 'Alt key' is moderated, so nothing signs with it: its owner must sign in to that account on roblox\.com/);
+  assert.equal(sent(), 2, 'the third was never sent');
+  const view = await keys.list();
+  const alt = view.keys.find((k) => k.label === 'Alt key');
+  assert.equal(alt.status, 'moderated');
+  assert.match(alt.held.reason, /User is moderated/);
+  assert.deepEqual(['image', 'audio', 'product'].map((use) => view.slots.find((s) => s.use === use).status), ['moderated', 'moderated', 'moderated']);
+  assert.ok(u.decisions().some((d) => d.constant === 'accounts.KEYS_HOLD_MODERATED' && d.action === 'hold'));
+
+  // The next upload for those slots refuses, naming why; the Generic key (the user main) never signs it instead.
+  u.roblox.routes.moderated = () => null;
+  const before = sent();
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'd.png') }], model: MODEL });
+  const refused = await u.feature.api.approve(2, u.hub);
+  assert.equal(refused.state, 'failed', JSON.stringify(refused.error));
+  assert.match(refused.error, /the Roblox account behind the key 'Alt key' is moderated/);
+  assert.equal(sent(), before, 'nothing sent');
+
+  // Refresh: a check that succeeds lets it sign again.
+  const after = await keys.check(alt.id);
+  assert.equal(after.keys.find((k) => k.label === 'Alt key').held, null);
+  assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
+});
+
+test('KEYS_HOLD_MODERATED: a held Generic key refuses open_cloud_invoke, never falling back to Studio\'s sign-in', async () => {
+  const { u, keys } = await setup();
+  const main = (await keys.list()).keys.find((k) => k.label === 'the user main');
+  assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
+  assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
+  const g = await keys.genericKey();
+  assert.match(g.held, /'the user main' is moderated/);
+  assert.equal(g.apiKey, '');
+});

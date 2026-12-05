@@ -23,7 +23,7 @@ import {
  * @typedef {{content: {type: string, text?: string}[], isError?: boolean}} ToolResult
  * @typedef {{name: string, operations: string[]}} Scope
  * @typedef {{ok: boolean, at: string, scopes?: Scope[], error?: string}} KeyCheck
- * @typedef {{keyId: string, label: string, apiKey: string, scopes?: Scope[]|null, at?: string|null, check?: KeyCheck|null}} GenericKey  its last check as check, or as scopes and at (null: never checked or failed)
+ * @typedef {{keyId: string, label: string, apiKey: string, scopes?: Scope[]|null, at?: string|null, check?: KeyCheck|null, held?: string}} GenericKey  its last check as check, or as scopes and at (null: never checked or failed); held: why it signs nothing (KEYS_HOLD_MODERATED)
  * @typedef {object} KeySource  the Keys tab (src/features/keys), bound late with useKeys()
  * @property {() => Promise<GenericKey|null>} genericKey  the Generic slot's key, or null (marks it used)
  * @property {(keyId: string) => Promise<KeyCheck|null>} [recheck]  asks Roblox again what the key may do
@@ -119,6 +119,11 @@ export function createOpenCloudInvoke({ activity, now = Date.now, fetch: doFetch
       return text(refused, true);
     }
     const key = keys ? await keys.genericKey().catch(() => null) : null;
+    // KEYS_HOLD_MODERATED: the Generic key's account is moderated: refused, never Studio's sign-in in its place.
+    if (key?.held) {
+      activity.decide({ constant: 'accounts.KEYS_HOLD_MODERATED', action: 'refuse', ...(studio ? { studio } : {}), summary: `Refused open_cloud_invoke ${method} ${path}: the Generic key '${key.label}' is held (its account is moderated)`, agentText: key.held, detail: { method, path } });
+      return text(key.held, true);
+    }
     if (!key) {
       if (!callCtx.forward) return text('open_cloud_invoke is not wired: no Studio to send it through.', true);
       const result = await callCtx.forward(NAME, args);

@@ -258,6 +258,24 @@ export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';
  */
 export const KEYS_STUDIO_SIGN_IN = 'studio';
 
+/**
+ * A key whose upload Roblox refused with 403 "User is moderated" is held: nothing signs with it (no upload, no open_cloud_invoke) until a
+ * check of it succeeds again (Refresh on its Keys card). Its slots stay on it, refused: never the Generic key or Studio's sign-in instead.
+ *
+ * Why: Roblox moderated the account behind mainaccount' key mid-upload (request 932, 2026-12-05 23:12Z: 7 of 10 went up, 3 got 403). Each further
+ * upload with it can only fail, or add to that account's moderation record; only its owner can clear the notice on roblox.com.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Learned from: 2026-12-05, request 932 (orchestrator, urgent)
+ * Applies to: every upload tool, open_cloud_invoke, Keys
+ */
+export const KEYS_HOLD_MODERATED = true;
+
+/** The words in Roblox's 403 that mean the key's account is moderated (KEYS_HOLD_MODERATED), matched without case. */
+export const KEYS_MODERATED_MATCH = 'User is moderated';
+
+/** What a held key's uploads and calls are refused with (KEYS_HOLD_MODERATED); {label} is the key's. */
+export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' is moderated, so nothing signs with it: its owner must sign in to that account on roblox.com and clear the moderation notice, then press Refresh on the key in Keys";
+
 /** What the Keys slot picker calls Studio's sign-in (KEYS_STUDIO_SIGN_IN). */
 export const KEYS_STUDIO_SIGN_IN_LABEL = "Studio's sign-in";
 

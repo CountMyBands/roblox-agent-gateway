@@ -72,12 +72,13 @@ const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes
  * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
  * @typedef {{hub?: boolean, device?: string}} Caller  who is deciding: the hub's own dashboard session ({hub: true}) or a paired device ({device: name})
  * @typedef {{content: {type: string, text: string}[], structuredContent?: *, isError: boolean}} ToolResult
- * @typedef {{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string}} Signer  who signs (never the key's value)
+ * @typedef {{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string, held?: string}} Signer  who signs (never the key's value); held: why it signs nothing (KEYS_HOLD_MODERATED)
  * @typedef {{
  *   resolve: (use: string) => Promise<Signer|null>,
  *   checkOf: (keyId: string) => {ok: boolean, scopes?: {name: string, operations: string[]}[]}|null,
  *   check?: (keyId: string) => Promise<*>,
  *   autoGrant: () => boolean,
+ *   noteError?: (keyId: string, error: string) => boolean,
  * }} KeysHook  the Keys tab (features/keys), bound by the integrator: service.useKeys(hook)
  */
 
@@ -329,8 +330,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       accountId: account?.id || null,
       label: signer?.owner?.name || described?.label || 'no account selected',
       userId: signer?.owner?.userId ?? (described?.userId ? String(described.userId) : null),
-      apiKey: signer ? await accounts.keyValue(signer.keyId) : use ? '' : await accounts.keyFor(account, use),
-      keyWhy: signer ? '' : await accounts.whyNoKey(account, use),
+      // KEYS_HOLD_MODERATED: a held key signs nothing, and nothing else signs in its place.
+      apiKey: signer?.held ? '' : signer ? await accounts.keyValue(signer.keyId) : use ? '' : await accounts.keyFor(account, use),
+      keyWhy: signer?.held || (signer ? '' : await accounts.whyNoKey(account, use)),
       cookie: cookieAllowed ? await accounts.cookieFor(account) : '',
       cookieAllowed,
       signer,
@@ -626,6 +628,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           results.push(entry);
         } catch (error) {
           results.push({ index, asset: job.asset, name: job.name, ok: false, error: errorText(error) });
+          // KEYS_HOLD_MODERATED: Roblox moderated the key's account: held now, and the rest are not sent.
+          if (nowCreds.signer && keysHook?.noteError?.(nowCreds.signer.keyId, errorText(error))) {
+            const why = (await keysHook.resolve(useOf(spec.type)))?.held ?? errorText(error);
+            for (const [rest, later] of jobs.entries()) if (rest > index && !(approved.runOnly && !approved.runOnly.includes(rest))) results.push({ index: rest, asset: later.asset, name: later.name, ok: false, error: why });
+            break;
+          }
         }
       }
       approved.grant = grantOf(nowCreds, results);

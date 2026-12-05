@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT } from '../../constants/accounts.js';
 import { fill } from '../../core/text.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
@@ -116,15 +116,18 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * (autoGrantChosen). A saved autoGrant without that mark was only written beside a key check, never chosen, so it follows the default.
    */
   let options = { autoGrant: KEYS_AUTO_GRANT_DEFAULT, autoGrantChosen: false };
+  /** @type {Record<string, {at: string, reason: string}>} keys held because Roblox said their account is moderated (KEYS_HOLD_MODERATED) */
+  let holds = {};
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     checks = saved.checks ?? {};
+    holds = saved.holds && typeof saved.holds === 'object' ? saved.holds : {};
     if (typeof saved.options?.autoGrant === 'boolean' && saved.options.autoGrantChosen === true) options = { autoGrant: saved.options.autoGrant, autoGrantChosen: true };
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks, options }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ checks, options, holds }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
   /** A key's owner from its last check: {userId, name} (name only when it is the account's own user), or null. @param {*} account @param {*} key */
@@ -176,7 +179,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
           id: key.id, label: key.label || check?.ok && check.name || 'Unnamed key', uses: key.uses ?? [],
           set: secret.set, setAt: secret.setAt ?? null, lastUsedAt: key.lastUsedAt ?? null,
           owner, check: check && (check.ok ? { at: check.at, ok: true, name: check.name, expiresAt: check.expiresAt } : { at: check.at, ok: false, error: check.error }),
-          permissions: chips, status: keyStatus(secret, check, chips),
+          permissions: chips, status: holds[key.id] ? 'moderated' : keyStatus(secret, check, chips),
+          held: holds[key.id] ? { ...holds[key.id], text: heldText(key) } : null,
         });
       }
     }
@@ -227,7 +231,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
         fallbackFrom: key && !pinned ? 'generic' : null,
         why: !key && !generic && active ? await A.whyNoKey(active, use) : null,
         needs: need.map(([n, op]) => ({ name: n, operation: op })), missing,
-        status: !key ? (generic ? 'studio' : 'none') : !check ? 'unchecked' : !check.ok ? 'failed' : missing.length ? 'missing' : 'ok',
+        status: !key ? (generic ? 'studio' : 'none') : holds[key.id] ? 'moderated' : !check ? 'unchecked' : !check.ok ? 'failed' : missing.length ? 'missing' : 'ok',
         // studio: Studio's sign-in acts for this slot now (the empty Generic slot: agents' Open Cloud calls); studioOnly: it can be nothing else.
         studio: !key && generic, studioOnly: false,
       });
@@ -280,7 +284,11 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    */
   async function resolve(use) {
     const A = store();
-    const out = (/** @type {*} */ account, /** @type {*} */ key, /** @type {string} */ source) => ({ keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source });
+    const out = (/** @type {*} */ account, /** @type {*} */ key, /** @type {string} */ source) => ({
+      keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source,
+      // KEYS_HOLD_MODERATED: still this key (never a fallback), refused with why.
+      ...(holds[key.id] ? { held: heldText(key) } : {}),
+    });
     const pinnedTo = (/** @type {string} */ u) => {
       for (const account of A.accounts) { const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(u)); if (key) return { account, key }; }
       return null;
@@ -351,6 +359,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       result = { at, ok: false, bad: false, error: `Could not reach Roblox (${errorText(e)})` };
     }
     checks[id] = result;
+    // KEYS_HOLD_MODERATED: a check that succeeds lets the key sign again (Refresh).
+    if (result.ok && holds[id]) { delete holds[id]; activity.event({ type: 'keys', message: `Key ${key.label || id} is no longer held: its check succeeded` }); }
     saveChecks();
     activity.event({ type: 'keys', message: result.ok ? `Checked key ${key.label || id}: ${result.scopes.length} permission(s)` : `Checked key ${key.label || id}: ${result.error}` });
     return list();
@@ -373,6 +383,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     for (const account of store().accounts) {
       const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(KEYS_GENERIC_USE));
       if (!key) continue;
+      if (holds[key.id]) return { keyId: key.id, label: key.label || key.id, apiKey: '', scopes: null, at: null, held: heldText(key) };
       const apiKey = await secrets.get(secretName.key(account.id, key.id));
       if (!apiKey) return null;
       await store().markUsed(account, KEYS_GENERIC_USE).catch(() => {});
@@ -424,7 +435,25 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   }
 
   // The uploads service signs with what the Keys tab resolves (who owns each key, the auto-grant switch).
-  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), autoGrant: () => options.autoGrant });
+  /** The refusal for a held key (KEYS_MODERATED_TEXT). @param {*} key */
+  function heldText(key) { return fill(KEYS_MODERATED_TEXT, { label: key.label || key.id }); }
+
+  /**
+   * Holds a key whose call Roblox refused because its account is moderated (KEYS_HOLD_MODERATED); a Decision the first time.
+   * True when the error was that refusal. @param {string} keyId @param {string} error
+   */
+  function noteError(keyId, error) {
+    if (!KEYS_HOLD_MODERATED || !keyId || !String(error ?? '').toLowerCase().includes(KEYS_MODERATED_MATCH.toLowerCase())) return false;
+    if (holds[keyId]) return true;
+    let label = keyId;
+    try { label = find(keyId).key.label || keyId; } catch { /* gone */ }
+    holds[keyId] = { at: new Date(now()).toISOString(), reason: String(error).slice(0, ERROR_CHARS) };
+    saveChecks();
+    activity.decide({ constant: 'accounts.KEYS_HOLD_MODERATED', action: 'hold', summary: `Held key ${label}: Roblox says the account behind it is moderated; nothing signs with it until it is cleared on roblox.com and Refresh succeeds`, detail: { keyId, label, reason: holds[keyId].reason } });
+    return true;
+  }
+
+  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), autoGrant: () => options.autoGrant, noteError });
 
   return {
     list,
@@ -437,6 +466,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     assign,
     genericKey,
     resolve,
+    noteError,
     /** @param {{label?: string, value?: string, uses?: string[]}} input @param {*} caller */
     async add(input, caller) {
       const value = String(input?.value ?? '').trim();
