@@ -190,6 +190,21 @@ test('prepare: v3 data folder, single instance; a second copy quits', () => {
   assert.ok(e.calls.some((c) => c[0] === 'quit'));
 });
 
+test('--quit with no app running closes the doorway it left (the rollback finds 4747 free); --stop leaves it; none answering, nothing stopped', async () => {
+  for (const [argv, alive, stops] of [[['app', '--quit'], true, 1], [['app', '--stop'], true, 0], [['app', '--quit'], false, 0]]) {
+    const e = fakeElectron();
+    const doorway = fakeDoorway();
+    doorway.alive = alive;
+    const { deps } = hubDeps({ gw: fakeGateway(), doorway });
+    const shell = createShell({ electron: e.electron, deps, argv, platform: 'win32', assetsDir: '/a', version: 'x', env: {}, timers: fakeTimers() });
+    assert.equal(shell.prepare(), true);
+    await shell.start();
+    assert.equal(doorway.stops, stops, `${argv[1]} with the doorway ${alive ? 'up' : 'gone'}`);
+    assert.ok(e.calls.some((c) => c[0] === 'quit'), 'and the copy quits');
+    if (stops) assert.match(logOf(e), /closed the doorway it left/);
+  }
+});
+
 test("prepare: before ready, v2's safeStorage key is offered to v3's own data folder; a failing seed is logged, never fatal (parity N1)", () => {
   const e = fakeElectron();
   const seeds = [];

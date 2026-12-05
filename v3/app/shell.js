@@ -169,9 +169,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       app.setAppUserModelId?.(APP_ID);
       if (platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
       else Menu.setApplicationMenu(null);
-      // Asked to stop a copy that is not running: there is nothing to do.
+      // Asked to stop a copy that is not running. --stop has nothing to do. --quit still closes a doorway
+      // left on the public ports (it outlives the app, after a crash too), so a rollback to v2 finds them free.
       const flag = lifecycleFlag(argv);
-      if (flag === '--stop' || flag === '--quit') { shutdownComplete = true; app.quit(); return; }
+      if (flag === '--stop' || flag === '--quit') {
+        if (flag === '--quit' && deps.doorwayControl) await closeLeftDoorway();
+        shutdownComplete = true; app.quit(); return;
+      }
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
@@ -233,6 +237,17 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       log(`First start: ${DATA_MACHINES_FILE} holds ${pc ? `this PC ('${pc.id}')` : 'no machine yet'}.`);
     }
     return { announce: migration.announce ?? (() => {}) };
+  }
+
+  /** --quit with no app running: stops the doorway on this app's public ports, if one answers. */
+  async function closeLeftDoorway() {
+    try {
+      const registry = deps.createRegistry();
+      new deps.RuleStore(dataDir, registry);
+      const control = deps.doorwayControl({ dataDir, ports: doorwayPorts(registry.get('network.port')), log });
+      if (!(await control.health())) return;
+      log((await control.stop()) ? 'Quit with no app running: closed the doorway it left.' : 'Quit with no app running: the doorway did not stop.');
+    } catch (e) { log(`Quit with no app running: doorway not closed (${/** @type {Error} */ (e).message}).`); }
   }
 
   // ------------------------------------------------------------ the hub

@@ -87,7 +87,7 @@ v2's data folder was never written to, so v2 comes back as it was. From the repo
 curl -s http://127.0.0.1:4747/__doorway
 ```
 
-The first line drains v3's app and stops it and its doorway; the second starts the v2 copy saved in step 2; the third shows v2's doorway answering.
+The first line drains v3's app and stops it and its doorway. If the app is no longer running (a crash), `--quit` still closes the doorway it left, with v3's own token. v2's app can't stop v3's doorway, so this line must come first. The second line starts the v2 copy saved in step 2. The third shows v2's doorway answering: its `version` is v2's, not v3's. If it still shows v3's, run the first line again, then restart v2.
 
 **Then the checkout:**
 
