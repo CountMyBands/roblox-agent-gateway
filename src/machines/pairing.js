@@ -173,7 +173,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
   /**
    * Re-pairs a Mac over its SSH link (DEVICES_REPAIR_OVER_SSH): a new token,
    * written with the hub's address and pin into the Mac's pairing file
-   * (DEVICES_MAC_PAIRING_FILE, 0600) on stdin, then every other token of the
+   * (DEVICES_MAC_PAIRING_FILE, owner-only) on stdin, then every other token of the
    * machine revoked. The token never leaves this process but on that stdin.
    * A write that fails revokes the new token and leaves the old ones.
    * @param {string} id @returns {Promise<{machine: string, revoked: number, file: string}>}
