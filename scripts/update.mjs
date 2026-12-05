@@ -9,6 +9,9 @@
 //   npm run update                         the normal path: ships HEAD, as committed
 //   npm run update -- --force              kill the old app if it will not stop by itself
 //   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
+//   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
+//       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
+//       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
 //
 // With uncommitted edits in the checkout (another session's work in progress),
 // the build is packed from a clean copy of HEAD (git archive, plus the ignored
@@ -23,6 +26,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
+import { DATA_FOLDER_NAME } from "../src/constants/data.js";
+import { createRegistry } from "../src/rules/catalog/index.js";
+import { RuleStore } from "../src/rules/store.js";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
@@ -32,6 +38,21 @@ const NEXT_OUT = path.join(ROOT, "dist", "next");
 const NEXT = path.join(NEXT_OUT, "win-unpacked");
 const FORCE = process.argv.includes("--force");
 const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
+// --set rule=value[@machine]: checked against the rules catalogue before anything is packed or stopped.
+const SETS = process.argv.flatMap((arg, i) => (arg === "--set" ? [process.argv[i + 1]] : [])).map((spec) => {
+  const m = /^([\w.]+)=(.+?)(?:@([\w-]+))?$/.exec(spec || "");
+  if (!m) { console.error(`[update] --set wants <rule>=<json value>[@machine], got ${spec}`); process.exit(1); }
+  let value;
+  try { value = JSON.parse(m[2]); } catch { value = m[2]; }
+  return { rule: m[1], value, ...(m[3] ? { scope: "machine", target: m[3] } : {}) };
+});
+const DATA_DIR = path.join(process.env.APPDATA || "", DATA_FOLDER_NAME);
+if (SETS.length) {
+  const registry = createRegistry();
+  for (const set of SETS) {
+    try { registry.def(set.rule); } catch (error) { console.error(`[update] --set: ${error.message}`); process.exit(1); }
+  }
+}
 
 if (process.platform !== "win32") {
   console.error("npm run update drives the packaged Windows app; on this platform run `npm run pack` and restart the app yourself.");
@@ -157,6 +178,12 @@ if (fromDist.length) {
   for (const [pid] of fromDist) spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore", windowsHide: true });
 }
 
+// Settings asked for with --set, while no app holds the rules in memory.
+for (const set of SETS) {
+  const change = new RuleStore(DATA_DIR, createRegistry()).set({ ...set, by: "npm run update" });
+  say(`set ${change.rule}${change.target ? ` for ${change.target}` : ""}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
+}
+
 const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
 let placed;
 try { placed = await installBuild(LIVE, NEXT, commit ? commit.slice(0, 7) : "uncommitted"); }
@@ -179,10 +206,10 @@ while (!status && Date.now() < deadline) { status = await json(`${origin}/api/st
 if (!status) { console.error("[update] the new app did not answer within 90s; see desktop.log and logs/doorway.log in the data folder."); process.exit(1); }
 // Machines take a few seconds to reconnect; the doorway already holds tool
 // calls until they do, so this wait is only for an accurate report.
-const settled = (value) => !(value?.backends || []).some((backend) => backend.enabled !== false && backend.state === "connecting");
+const settled = (value) => !(value?.machines || value?.backends || []).some((backend) => backend.enabled !== false && backend.state === "connecting");
 const settleBy = Date.now() + 30_000;
 while (!settled(status) && Date.now() < settleBy) { await sleep(500); status = (await json(`${origin}/api/status`)) || status; }
-const machines = (status.backends || []).filter((backend) => backend.enabled !== false).map((backend) => `${backend.name}: ${backend.state}`).join(", ");
+const machines = (status.machines || status.backends || []).filter((backend) => backend.enabled !== false).map((backend) => `${backend.name}: ${backend.state}`).join(", ");
 const after = await json(`${origin}/__doorway`);
 say(`up. ${machines || "no machines"}${after ? ` · doorway ${after.version}` : ""}`);
 // Not process.exit(): with fetch sockets still closing, that trips a libuv
