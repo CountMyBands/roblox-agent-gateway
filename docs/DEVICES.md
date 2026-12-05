@@ -148,6 +148,13 @@ platform's zip, checks the hash again and quits; a small script then swaps the a
 place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
 
+On a Mac the app keeps its pairing (hub address, machine name, token) in `pairing.json`
+(mode 0600) in its data folder, not the keychain (`DEVICES_MAC_PAIRING_IN_FILE`, the user
+2026-12-05): a self-signed app has no Apple Team ID, so the keychain would ask again after
+every update. The token only lets that Mac reach the hub as itself; the hub's own secrets
+stay in the keychain. A pairing still in the keychain moves to the file the first time it
+is read, which is the last prompt.
+
 A machine in `DEVICES_UPDATES_HELD_MACHINES` (the Mac, `agent`, for now) is offered no
 release: `/api/updates` answers `latest: null, held: true` and its downloads 404, so its
 app stays on the build it has. A self-signed Mac app has no Apple Team ID, so the keychain

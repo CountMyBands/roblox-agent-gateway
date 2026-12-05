@@ -586,12 +586,25 @@ export const DEVICES_LINK_PIECES_ABANDONED_MS = 60_000;
 /**
  * Where the device's app keeps its pairing (hub address, machine name, token) in its secret store.
  *
- * Why: The token signs the device in, so it lives only in the secret store (SECRETS_STORE), never in a plain file as v2's ~/.rag/client.json did.
+ * Why: The token signs the device in, so it lives in the secret store (SECRETS_STORE), not in a file any program reads as v2's ~/.rag/client.json did; on a Mac the store keeps it in an owner-only file (DEVICES_MAC_PAIRING_IN_FILE).
  * v2: client/rag-client.mjs:22-36 (~/.rag/client.json, mode 0600)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Devices
  */
 export const DEVICES_CLIENT_PAIRING_SECRET_NAME = 'device.pairing';
+
+/**
+ * On a Mac, the device pairing lives in an owner-only file, not the keychain.
+ *
+ * Why: A self-signed Mac app has no Apple Team ID, so the login keychain trusts each build rather than the signer, and every update asked for keychain access again (and the app waits on the dialog). The pairing only lets this Mac connect to the hub as itself; the hub's secrets (Open Cloud keys, the cookie) stay in the keychain. A pairing still in the keychain moves to the file the first time it is read: one last prompt.
+ * v2: client/rag-client.mjs:22-36 (~/.rag/client.json, mode 0600)
+ * Applies to: Devices
+ * Learned from: the user, 2026-12-05 (keychain prompts on every Mac update; the Mac-permissions worker's finding)
+ */
+export const DEVICES_MAC_PAIRING_IN_FILE = true;
+
+/** The Mac's pairing file in the app's data folder (DEVICES_MAC_PAIRING_IN_FILE), mode 0600. */
+export const DEVICES_MAC_PAIRING_FILE = 'pairing.json';
 
 /**
  * Adopt v2's pairing on the app's first start on a paired machine.

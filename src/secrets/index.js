@@ -12,6 +12,8 @@
 //              uses (SECRETS_STORE = 'osKeychain')
 //   file.js    a plaintext JSON file (mode 0600), v2's way, kind
 //              'plaintextFile'
+//   split.js   on a Mac, the device pairing in pairing.json (0600) and the
+//              rest in the OS store (DEVICES_MAC_PAIRING_IN_FILE)
 //
 // v2: lib/assets/accounts.js (secrets inside accounts.json, sealed by
 // lib/secret-protector.js when the desktop app ran it).
@@ -19,6 +21,8 @@ import { MemorySecretStore } from './memory.js';
 import { OsKeychainStore } from './os.js';
 import { PlaintextFileStore } from './file.js';
 import { SecretsUnavailable } from './errors.js';
+import { SplitSecretStore } from './split.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_MAC_PAIRING_FILE, DEVICES_MAC_PAIRING_IN_FILE } from '../constants/devices.js';
 
 /**
  * @typedef {object} SecretMeta
@@ -39,7 +43,7 @@ import { SecretsUnavailable } from './errors.js';
  * The store of the kind asked for (the gateway passes SECRETS_STORE). The OS store needs the desktop
  * app's adapter (deps.safeStorage); without one it throws SecretsUnavailable
  * on first use rather than falling back to plaintext.
- * @param {{kind: string, dataDir: string, deps?: {safeStorage?: import('./os.js').SafeStorageLike, now?: () => number}}} o
+ * @param {{kind: string, dataDir: string, deps?: {safeStorage?: import('./os.js').SafeStorageLike, now?: () => number, platform?: string}}} o
  * @returns {SecretStore}
  */
 export function createSecretStore({ kind, dataDir, deps = {} }) {
@@ -49,8 +53,13 @@ export function createSecretStore({ kind, dataDir, deps = {} }) {
     case 'memory':
       return new MemorySecretStore({ now: deps.now });
     case 'osKeychain':
-    default:
-      return new OsKeychainStore(dataDir, { safeStorage: deps.safeStorage, now: deps.now });
+    default: {
+      const os = new OsKeychainStore(dataDir, { safeStorage: deps.safeStorage, now: deps.now });
+      // DEVICES_MAC_PAIRING_IN_FILE: a self-signed Mac app is asked for the keychain again on every update.
+      if (!DEVICES_MAC_PAIRING_IN_FILE || (deps.platform ?? process.platform) !== 'darwin') return os;
+      const file = new PlaintextFileStore(dataDir, { now: deps.now, file: DEVICES_MAC_PAIRING_FILE });
+      return new SplitSecretStore({ names: [DEVICES_CLIENT_PAIRING_SECRET_NAME], file, rest: os });
+    }
   }
 }
 
@@ -77,4 +86,4 @@ export function describeSecret(meta, now = Date.now()) {
   return { set: true, setAt: meta.setAt, setAgo, length: meta.length };
 }
 
-export { MemorySecretStore, OsKeychainStore, PlaintextFileStore, SecretsUnavailable };
+export { MemorySecretStore, OsKeychainStore, PlaintextFileStore, SplitSecretStore, SecretsUnavailable };

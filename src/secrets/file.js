@@ -1,8 +1,9 @@
 // @ts-check
 // Secrets in a plaintext JSON file (secrets.json in the data folder, mode
 // 0600, which Windows ignores): v2's way of keeping keys and cookies. Used
-// only when asked for as 'plaintextFile' (tests, migrations); the gateway
-// always uses the OS keychain (os.js, SECRETS_STORE).
+// when asked for as 'plaintextFile' (tests, migrations) and, on a Mac, for
+// the device pairing alone (split.js, DEVICES_MAC_PAIRING_IN_FILE); the
+// gateway's own secrets always use the OS keychain (os.js, SECRETS_STORE).
 import fs from 'node:fs';
 import path from 'node:path';
 
