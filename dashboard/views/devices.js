@@ -514,16 +514,24 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
 const HIDDEN_STATUS_WORDS = new Set(['Idle', 'Yours']);
 const visibleWord = (w) => (w && !HIDDEN_STATUS_WORDS.has(w) ? w : '');
 
-/** Small grey (or coloured when broken/needs-you) status icon for map and list rows; full wording in tooltip. */
-function statusBadge(status) {
+/** Shared icon name per status so map nodes and side panels always match. */
+function statusIconName(status) {
   const w = visibleWord(status?.word);
   if (!w) return null;
   const tone = status?.tone ?? 'plain';
+  if (tone === 'crit' || tone === 'warn') return 'warn';
+  if (tone === 'use' || /agent working/i.test(w)) return 'bot';
+  if (/^stopped$|^not opened$/i.test(w)) return 'stop';
+  return 'timer';
+}
+
+/** Small grey (or coloured when broken/needs-you) status icon for map and list rows; full wording in tooltip. */
+function statusBadge(status) {
+  const w = visibleWord(status?.word);
+  const ic = statusIconName(status);
+  if (!w || !ic) return null;
+  const tone = status?.tone ?? 'plain';
   const tip = status?.tip && status.tip !== w ? `${w} — ${status.tip}` : w;
-  let ic = 'timer';
-  if (tone === 'crit' || tone === 'warn') ic = 'warn';
-  else if (tone === 'use' || /agent working/i.test(w)) ic = 'bot';
-  else if (/^stopped$|^not opened$/i.test(w)) ic = 'stop';
   const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
   return h('span', { class: cls, 'data-tip': w, title: tip, 'aria-label': w }, icon(ic, 'dv-stic'));
 }
@@ -1139,10 +1147,10 @@ export async function mount(ctx) {
     ];
 
     const stateText = startPage ? 'No place open' : visibleWord(status.word);
+    const stateIc = startPage ? null : statusIconName(status);
     const stateBits = [];
     if (stateText) {
-      if (status.tone === 'crit') stateBits.push(h('span', { class: 'dot bad' }));
-      else if (status.tone === 'warn') stateBits.push(h('span', { class: 'dot warn' }));
+      if (stateIc) stateBits.push(icon(stateIc, 'dv-stic'));
       stateBits.push(h('span', null, stateText));
     }
     if (sessionNote) {
