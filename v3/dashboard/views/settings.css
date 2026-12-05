@@ -19,6 +19,7 @@
 .set-nav-i.on { background: var(--nav-on); color: var(--ink); font-weight: 600; }
 .set-nav-i svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
 .set-nav-i.on svg { color: var(--nav-on-ic); }
+.set-nav-i .rojo-r { width: 16px; height: 16px; flex: none; display: block; }
 .set-nav-i .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-nav-i[href="#/add-machine"] { color: var(--muted); }
 .set-hub { height: 19px; }

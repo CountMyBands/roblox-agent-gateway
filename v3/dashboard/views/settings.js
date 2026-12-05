@@ -8,7 +8,7 @@
 // failed write shows its error under the row. The footer's "N changed" opens
 // Recent changes (#/settings/changes), each with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago } from '../ui.js';
+import { h, render, icon, svg, ago, rojoMark } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -267,7 +267,6 @@ const PATHS = {
   sliders: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11M5.5 3v3M10.5 6.5v3M7 10v3',
   chat: 'M2.5 3.5h11v7.5H8l-3 2.5V11H2.5z',
   upload: 'M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10',
-  rojo: 'M5 13.5V2.5h4a2.75 2.75 0 0 1 0 5.5H5M8.5 8l3 5.5',
   globe: 'M8 1.5a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM1.5 8h13M8 1.5c2 2 2.6 4.2 2.6 6.5S10 12.5 8 14.5M8 1.5C6 3.5 5.4 5.7 5.4 8S6 12.5 8 14.5',
   disk: 'M3 3.8C3 2.8 5.2 2 8 2s5 .8 5 1.8v8.4c0 1-2.2 1.8-5 1.8s-5-.8-5-1.8zM3 3.8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8M3 8c0 1 2.2 1.8 5 1.8S13 9 13 8',
   shield: 'M8 1.8 13 3.6v4.1c0 3-2.1 5.3-5 6.5-2.9-1.2-5-3.5-5-6.5V3.6z',
@@ -277,6 +276,8 @@ const PATHS = {
 };
 /** @param {string} name @param {string} [cls] */
 export function sicon(name, cls) {
+  // Rojo is always Rojo's own R mark (the user), never a drawn letter.
+  if (name === 'rojo') { const r = rojoMark(16); if (cls) r.classList.add(cls); return r; }
   if (!PATHS[name]) return icon(/** @type {*} */ (name), cls);
   return svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
 }
