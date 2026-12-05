@@ -26,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { signatureStatus } from './macSigning.js';
+import { APP_ID } from '../src/constants/app.js';
 import {
   FOCUS_GUARD_ENABLED, FOCUS_GUARD_RESTART_MAX_MS, FOCUS_GUARD_RESTART_MIN_MS, FOCUS_GUARD_STEADY_MS, MAC_PERMISSIONS_ACCESSIBILITY_PANE,
   MAC_PERMISSIONS_CHECK_TIMEOUT_MS, MAC_PERMISSIONS_HELPER_TIMEOUT_MS, MAC_PERMISSIONS_PROMPT_AT_START, MAC_PERMISSIONS_REFRESH_MS,
@@ -38,6 +39,8 @@ const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const RATIO = 100; // not-a-rule: two decimals for the capture scale
 /** The System Settings panes, by permission. */
 export const PANES = Object.freeze({ screen: MAC_PERMISSIONS_SCREEN_RECORDING_PANE, accessibility: MAC_PERMISSIONS_ACCESSIBILITY_PANE });
+/** macOS's names for them (tccutil). */
+export const TCC_SERVICES = Object.freeze({ screen: 'ScreenCapture', accessibility: 'Accessibility' });
 
 /** The last line of a tool's output that is a JSON object. @param {string} text @returns {*} */
 export function lastJson(text) {
@@ -95,21 +98,41 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
     return lastStatus;
   }
 
-  /** Asks macOS for one permission (which also lists the app in System Settings), then opens that list. @param {string} kind */
+  /**
+   * Asks macOS for one permission (which also lists the app in System Settings), then opens that list.
+   * An Off permission's old entry is cleared first (tccutil reset, this app only) when the signature is stable: macOS
+   * neither asks again nor lets the old switch work while an entry made for another signature is there, so without
+   * this the button did nothing and the switch in System Settings looked on. With an unstable signature
+   * the entry is kept: the restart that re-signs the app makes it work again.
+   * @param {string} kind
+   */
   async function request(kind) {
+    if (!PANES[/** @type {'screen'|'accessibility'} */ (kind)]) throw new Error(`unknown permission '${kind}'`);
+    const before = await status();
+    const on = kind === 'screen' ? before.screenRecording : before.accessibility;
+    if (!on && before.signature?.stable) {
+      const r = await run('/usr/bin/tccutil', ['reset', TCC_SERVICES[/** @type {'screen'|'accessibility'} */ (kind)], APP_ID], { timeoutMs: MAC_PERMISSIONS_HELPER_TIMEOUT_MS }).catch((/** @type {Error} */ e) => ({ code: -1, stderr: e.message }));
+      log(`permissions: cleared the old ${kind} entry (tccutil ${r.code === 0 ? 'ok' : `failed: ${String(/** @type {*} */ (r).stderr || '').trim()}`})`);
+    }
     if (kind === 'screen') await control(['permissions', '--request', 'screen'], MAC_PERMISSIONS_REQUEST_TIMEOUT_MS);
-    else if (kind === 'accessibility') {
+    else {
       systemPreferences.isTrustedAccessibilityClient(true);
       await control(['permissions', '--request', 'accessibility'], MAC_PERMISSIONS_REQUEST_TIMEOUT_MS);
-    } else throw new Error(`unknown permission '${kind}'`);
+    }
     await shell.openExternal(PANES[kind]);
     return status();
   }
 
-  /** @param {string|null} [why] */
+  /**
+   * Opened by the person (no reason, the tray), it comes forward with focus. Opened by the app itself ('start', an
+   * agent's screenshot, the hub) it appears without taking the keyboard: the person is working on this Mac.
+   * @param {string|null} [why]
+   */
   function showPermissions(why = null) {
     if (why) reason = why;
-    if (window && !window.isDestroyed()) { window.show(); window.focus(); window.webContents.send('rag-permissions:changed'); return; }
+    const focus = !why;
+    const reveal = () => { if (focus) { window.show(); window.focus(); app.focus?.({ steal: true }); } else window.showInactive(); };
+    if (window && !window.isDestroyed()) { if (focus || !window.isVisible()) reveal(); window.webContents.send('rag-permissions:changed'); return; }
     window = new BrowserWindow({
       width: MAC_PERMISSIONS_WINDOW_WIDTH, height: MAC_PERMISSIONS_WINDOW_HEIGHT, resizable: false, minimizable: false, fullscreenable: false,
       title: 'Roblox Agent Gateway Permissions', backgroundColor: '#18191e', show: false, ...(icon ? { icon } : {}),
@@ -117,7 +140,7 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
     });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (/** @type {*} */ event) => event.preventDefault());
-    window.once('ready-to-show', () => { window.show(); window.focus(); app.focus?.({ steal: true }); });
+    window.once('ready-to-show', reveal);
     window.on('closed', () => { window = null; reason = null; });
     void window.loadFile(path.join(HERE, 'permissions.html'));
   }
