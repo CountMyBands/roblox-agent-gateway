@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createTestCopies, deliveryLocation, findLune, mergeTree, parseProjectJson, testCopyLimit } from "../lib/test-copies.js";
+import { createTestCopies, deliveryLocation, parseProjectJson, testCopyLimit } from "../lib/test-copies.js";
 import { isTestCopyFile } from "../lib/place-hosts.js";
 
-const has = (command) => { try { execFileSync(command, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
-const LUNE = findLune();
-const tools = has("rojo") && has(LUNE);
 
 test("project files with comments and trailing commas still parse", () => {
   const project = parseProjectJson(`{
@@ -20,21 +16,6 @@ test("project files with comments and trailing commas still parse", () => {
   }`);
   assert.equal(project.name, "Game // not a comment");
   assert.deepEqual(project.servePlaceIds, [123]);
-});
-
-test("the merge tree keeps what Rojo's sync rules need", () => {
-  const tree = mergeTree({
-    $className: "DataModel",
-    ServerScriptService: { $className: "ServerScriptService", $ignoreUnknownInstances: true, $path: "src/server" },
-    Lighting: { $className: "Lighting", $properties: { Brightness: 2 } },
-    ReplicatedStorage: { $className: "ReplicatedStorage", Packages: { $path: "Packages" }, Tagged: { $className: "Folder", $attributes: { a: 1 } } },
-  });
-  assert.equal(tree.path, false);
-  assert.deepEqual(tree.children.ServerScriptService, { path: true, properties: [], children: {}, ignoreUnknown: true });
-  assert.deepEqual(tree.children.Lighting.properties, ["Brightness"]);
-  assert.equal(tree.children.ReplicatedStorage.children.Packages.path, true);
-  assert.equal(tree.children.ReplicatedStorage.children.Packages.ignoreUnknown, undefined);
-  assert.deepEqual(tree.children.ReplicatedStorage.children.Tagged.properties, ["Attributes"]);
 });
 
 test("both asset delivery answers give the file's location", () => {
@@ -48,113 +29,69 @@ const write = (root, file, text) => {
   fs.writeFileSync(path.join(root, file), text);
 };
 
-// What a merged place holds: every instance path with scripts' Source.
-function dump(place) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rag-dump-"));
-  const script = path.join(dir, "dump.luau");
-  fs.writeFileSync(script, `
-local fs = require("@lune/fs")
-local process = require("@lune/process")
-local roblox = require("@lune/roblox")
-local serde = require("@lune/serde")
-local game = roblox.deserializePlace(fs.readFile(process.args[1]))
-local out = {}
-for _, service in { "Workspace", "ServerScriptService", "ReplicatedStorage" } do
-  for _, d in game:GetService(service):GetDescendants() do
-    out[d:GetFullName()] = if d:IsA("LuaSourceContainer") then d.Source else d.ClassName
-  end
-end
-print(serde.encode("json", out))`);
-  try { return JSON.parse(execFileSync(LUNE, ["run", script, place], { encoding: "utf8" }).trim().split(/\r?\n/).at(-1)); }
-  finally { fs.rmSync(dir, { recursive: true, force: true }); }
-}
-
-// The whole tool on real Rojo and Lune: a download (faked fetch), the build,
-// the merge, a delivery to another machine and the open.
-test("open_test_copy lays the project over the downloaded place and opens it on the machine", { skip: !tools && "needs rojo and lune on PATH" }, async () => {
+// The default copy is the saved place itself: the hub's Studio is saved
+// first, the download is used as is, and neither Rojo nor Lune runs.
+test("open_test_copy saves the hub's place and copies the download as is", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rag-copy-"));
   try {
-    // The live place: a map, an old script, a loose server script the
-    // project does not know, and a shared module the repo has changed.
-    const live = path.join(root, "live");
-    write(live, "live.project.json", JSON.stringify({ name: "live", tree: {
-      $className: "DataModel",
-      Workspace: { $className: "Workspace", Map: { $className: "Model", Floor: { $className: "Part" } } },
-      ServerScriptService: { $className: "ServerScriptService", Main: { $path: "Main.server.luau" }, Studio: { $path: "Studio.server.luau" } },
-      ReplicatedStorage: { $className: "ReplicatedStorage", Shared: { $path: "shared" }, Assets: { $className: "Folder", Sword: { $className: "Tool" } } },
-    } }));
-    write(live, "Main.server.luau", "print('old main')");
-    write(live, "Studio.server.luau", "print('made in studio')");
-    write(live, "shared/Config.luau", "return 'old'");
-    write(live, "shared/Stale.luau", "return 'deleted from the repo'");
-    const snapshot = path.join(root, "snapshot.rbxl");
-    execFileSync("rojo", ["build", path.join(live, "live.project.json"), "--output", snapshot]);
-
-    // The repo: partially managed, like the user's games.
-    const repo = path.join(root, "repo");
-    write(repo, "game.project.json", `{
-      // servePlaceIds names the place to snapshot
-      "name": "Game", "servePlaceIds": [4242],
-      "tree": { "$className": "DataModel",
-        "ServerScriptService": { "$className": "ServerScriptService", "$ignoreUnknownInstances": true, "$path": "src/server" },
-        "ReplicatedStorage": { "$className": "ReplicatedStorage", "Shared": { "$className": "Folder", "$path": "src/shared" } } } }`);
-    write(repo, "src/server/Main.server.luau", "print('new main')");
-    write(repo, "src/shared/Config.luau", "return 'new'");
-
-    const requests = [];
-    const fetchImpl = async (url, { headers }) => {
-      requests.push({ url, key: headers["x-api-key"] || null });
+    write(root, "game.project.json", JSON.stringify({ name: "Game", servePlaceIds: [4242], tree: { $className: "DataModel" } }));
+    const placeBytes = Buffer.from("<roblox!saved place with synced code>");
+    let downloads = 0;
+    const fetchImpl = async (url) => {
       if (url.includes("asset-delivery-api")) return new Response(JSON.stringify({ location: "https://cdn.example/place" }), { status: 200 });
-      return new Response(fs.readFileSync(snapshot), { status: 200 });
+      downloads++;
+      return new Response(placeBytes, { status: 200 });
     };
+    const saves = [];
+    let saveStatus = "Saved";
     const delivered = [];
-    const opened = [];
     const copies = createTestCopies({
       dataRoot: path.join(root, "data"),
-      rojo: { find: () => ({ project: { id: "game-1", name: "Game", projectPath: path.join(repo, "game.project.json") } }) },
-      rojoCommand: "rojo",
-      luneCommand: LUNE,
+      rojo: { find: () => ({ project: { id: "g", name: "Game", projectPath: path.join(root, "game.project.json") } }) },
       credentials: () => ({ apiKey: "key", cookie: "" }),
       hubMachine: () => "win",
+      playtestMachine: () => "agent",
       hostFor: () => ({ host: {
         listStudioProcesses: async () => [],
-        writePlace: async (name, bytes) => { delivered.push({ name, bytes: bytes.length }); return { path: `/Users/agent/.rag/places/${name}` }; },
+        writePlace: async (name, bytes) => { delivered.push({ name, bytes }); return { path: `/Users/agent/.rag/places/${name}` }; },
       } }),
-      launcher: { handleTool: async (name, args) => { opened.push(args); return { structuredContent: { ok: true, status: "connected", target_studio_id: "agent:abc" }, isError: false }; } },
+      launcher: { handleTool: async () => ({ structuredContent: { ok: true, status: "connected", target_studio_id: "agent:abc" }, isError: false }) },
+      saveLatest: async (placeId) => { saves.push(placeId); return [{ target_studio_id: "win:main", status: saveStatus }]; },
       fetchImpl,
     });
 
-    const result = (await copies.handleTool("open_test_copy", { project: "Game", machine: "agent" })).structuredContent;
-    assert.equal(result.ok, true, result.error);
-    assert.deepEqual(requests.map((r) => r.url), ["https://apis.roblox.com/asset-delivery-api/v1/assetId/4242", "https://cdn.example/place"]);
-    assert.equal(requests[0].key, "key");
-    assert.equal(result.snapshot.place_id, 4242);
-    assert.equal(delivered.length, 1);
-    assert.equal(result.file, `/Users/agent/.rag/places/${delivered[0].name}`);
-    assert.deepEqual(opened, [{ machine: "agent", file: result.file }]);
-    assert.equal(result.opened.target_studio_id, "agent:abc");
+    const first = (await copies.handleTool("open_test_copy", { project: "Game" })).structuredContent;
+    assert.equal(first.ok, true, first.error);
+    assert.deepEqual(saves, [4242]);
+    assert.deepEqual(first.saved, [{ target_studio_id: "win:main", status: "Saved" }]);
+    assert.match(first.code, /saved place as is/);
+    assert.equal(first.merge, undefined);
+    assert.deepEqual(delivered[0].bytes, placeBytes, "the copy is the download, byte for byte");
+    assert.equal(downloads, 1);
 
-    const copyFile = path.join(root, "data", "places", "copies", delivered[0].name);
-    const place = dump(copyFile);
-    assert.equal(place["Workspace.Map.Floor"], "Part", "the map stays");
-    assert.equal(place["ReplicatedStorage.Assets.Sword"], "Tool", "assets outside the project stay");
-    assert.equal(place["ServerScriptService.Main"], "print('new main')", "the repo's code replaces the place's");
-    assert.equal(place["ServerScriptService.Studio"], "print('made in studio')", "$ignoreUnknownInstances keeps the place's own scripts");
-    assert.equal(place["ReplicatedStorage.Shared.Config"], "return 'new'");
-    assert.equal(place["ReplicatedStorage.Shared.Stale"], undefined, "a $path folder drops what the repo no longer has");
+    // A new save makes the earlier download stale, so it downloads again.
+    const second = (await copies.handleTool("open_test_copy", { project: "Game" })).structuredContent;
+    assert.equal(second.ok, true, second.error);
+    assert.equal(downloads, 2);
 
-    // A second copy within a minute reuses the download.
-    const again = (await copies.handleTool("open_test_copy", { project: "Game", machine: "win", open: false })).structuredContent;
-    assert.equal(again.ok, true, again.error);
-    assert.equal(again.snapshot.downloaded, false);
-    assert.equal(requests.length, 2);
-    assert.match(again.file, /copies[\\/]game(-\d+)?-\d{8}-\d{6}\.rbxl$/, "the hub opens its own copy");
+    // Nothing new to save: a recent download is reused.
+    saveStatus = "NotNeeded";
+    const third = (await copies.handleTool("open_test_copy", { project: "Game" })).structuredContent;
+    assert.equal(third.ok, true, third.error);
+    assert.equal(third.snapshot.downloaded, false);
+    assert.equal(downloads, 2);
+    assert.equal(third.warning, undefined);
 
-    // Copies opened in the same second never share a file.
-    const pair = await Promise.all([1, 2].map(() => copies.handleTool("open_test_copy", { project: "Game", machine: "agent" })));
-    const files = pair.map((r) => r.structuredContent.file);
-    assert.notEqual(files[0], files[1]);
-    for (const file of files) assert.ok(isTestCopyFile(file), file);
+    // A save that fails still gives a copy, with a warning that its code may be old.
+    saveStatus = "Failed";
+    const fourth = (await copies.handleTool("open_test_copy", { project: "Game" })).structuredContent;
+    assert.equal(fourth.ok, true, fourth.error);
+    assert.match(fourth.warning, /could not be saved first/);
+
+    // The Lune merge is gone: asking for it is refused, and nothing is built.
+    const merged = (await copies.handleTool("open_test_copy", { project: "Game", merge_repo: true })).structuredContent;
+    assert.equal(merged.ok, false);
+    assert.match(merged.error, /no longer runs Lune/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   }
@@ -167,8 +104,6 @@ test("a place nobody can download says how to allow it", async () => {
     const copies = createTestCopies({
       dataRoot: path.join(root, "data"),
       rojo: { find: () => ({ project: { id: "g", name: "Game", projectPath: path.join(root, "game.project.json") } }) },
-      rojoCommand: "rojo",
-      luneCommand: "lune",
       credentials: () => ({ apiKey: "key", cookie: "" }),
       hubMachine: () => "win",
       hostFor: () => ({ host: { listStudioProcesses: async () => [] } }),
@@ -198,8 +133,6 @@ test("open_test_copy uses the playtest machine and never the hub", async () => {
     const copies = createTestCopies({
       dataRoot: path.join(root, "data"),
       rojo: { find: () => ({ project: { id: "g", name: "Game", projectPath: path.join(root, "game.project.json") } }) },
-      rojoCommand: "rojo",
-      luneCommand: "lune",
       credentials: () => ({ apiKey: "key", cookie: "" }),
       hubMachine: () => "win",
       playtestMachine: () => "agent",
@@ -284,8 +217,6 @@ test("test copies are limited per machine and closeCopy closes nothing else", as
     const copies = createTestCopies({
       dataRoot: path.join(root, "data"),
       rojo: { find: () => ({ project: { id: "g", name: "Game", projectPath: path.join(root, "game.project.json") } }) },
-      rojoCommand: "rojo",
-      luneCommand: "lune",
       credentials: () => ({ apiKey: "", cookie: "" }),
       hubMachine: () => "win",
       hostFor: () => ({ host: { listStudioProcesses: async () => procs, stopStudio: async (pid) => { stopped.push(pid); } } }),
@@ -337,8 +268,6 @@ test("copies left unused, and copy windows that never connected, are closed", as
   const copies = createTestCopies({
     dataRoot: os.tmpdir(),
     rojo: { find: () => ({ error: "unused" }) },
-    rojoCommand: "rojo",
-    luneCommand: "lune",
     credentials: () => ({ apiKey: "", cookie: "" }),
     hubMachine: () => "win",
     hostFor: () => ({ host: {

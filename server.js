@@ -72,6 +72,8 @@ const CALL_TIMEOUT = 10 * 60 * 1000;
 // see lib/target-health.js). list_roblox_studios is answered by the machine's
 // Studio MCP server itself, without asking any Studio.
 const STUDIO_TIMEOUT = 30 * 1000;
+// open_test_copy's save of the hub Studio before it downloads the place.
+const HUB_SAVE_TIMEOUT = 5 * 60 * 1000;
 // A backend that does not answer an MCP ping within this is dead.
 const PING_TIMEOUT = 5 * 1000;
 // How long a machine's Studio process list (used to name Studios that cannot
@@ -2729,14 +2731,13 @@ gateway.rojo = createRojoProjects({
   config: gateway.config.rojo || {},
 });
 gateway.rojoTools = createRojoTools({ rojo: gateway.rojo, studio: gateway, log: (entry) => gateway.log(entry) });
-// Test copies: the place's latest save with a Rojo project's code laid over
-// it, built on the hub and opened on any machine, one per agent. A backend's
+// Test copies: the place's latest save (the hub's Studio saved first, so it
+// holds the code Rojo synced), opened on any machine, one per agent. A backend's
 // "maxTestCopies" limits how many are open there; config.json's optional
 // "testCopies" block overrides the defaults (see DEFAULT_TEST_COPY_CONFIG).
 gateway.testCopies = createTestCopies({
   dataRoot: DATA_ROOT,
   rojo: gateway.rojo,
-  rojoCommand: ROJO_COMMAND,
   credentials: () => {
     const accounts = gateway.assets?.accounts;
     const account = accounts?.active() || null;
@@ -2747,8 +2748,32 @@ gateway.testCopies = createTestCopies({
   isConnected: (machine) => gateway.backends.get(machine)?.state === "connected",
   hostFor: (machine) => gateway.machineHostFor(machine),
   limitFor: (machine) => testCopyLimit(gateway.backends.get(machine)?.config.maxTestCopies),
-  signInProblem: (machine) => gateway.signIn.problemNow(machine),
   launcher: gateway.launcher,
+  signInProblem: (machine) => gateway.signIn.problemNow(machine),
+  // Save the hub's Studios that have the place open (never a test copy), so
+  // the copy downloads with the code Rojo has synced into it.
+  saveLatest: async (placeId) => {
+    const hub = gateway.hubMachine();
+    if (!hub) return [];
+    let listing;
+    try { listing = JSON.parse(textOf(await gateway.toolListStudios())); } catch { return []; }
+    const open = (listing.studios || []).filter((s) => s.target_studio_id.startsWith(`${hub}:`) && s.state === "ok"
+      && Number(s.place?.placeId) === Number(placeId) && !gateway.testCopies?.testCopyOf(s.target_studio_id));
+    const results = [];
+    for (const studio of open) {
+      // A Team Create save of a large place can take minutes on a loaded PC;
+      // the 90 s default cut it off and quarantined the Studio mid-save.
+      const result = await gateway.callDirect("save_place", { target_studio_id: studio.target_studio_id }, { timeoutMs: HUB_SAVE_TIMEOUT });
+      // save_place answers "Status: message{json}"; read the JSON, else the leading status.
+      const text = textOf(result);
+      let value = result.structuredContent;
+      if (!value) { try { value = JSON.parse(text.slice(text.indexOf("{"))); } catch { value = null; } }
+      if (!value?.status) value = { ...(value || {}), status: /^(Saved|NotNeeded|NeedsUserAction|Busy|Failed)\b/.exec(text)?.[1], message: value?.message || text };
+      results.push({ target_studio_id: studio.target_studio_id, status: value?.status || (result.isError ? "Failed" : "unknown"), ...(value?.version ? { version: value.version } : {}), ...(result.isError || value?.status === "Failed" ? { error: value?.message || textOf(result) } : {}) });
+    }
+    if (results.length) gateway.log({ type: "test-copy", message: `saved place ${placeId} before a test copy: ${results.map((r) => `${r.target_studio_id} ${r.status}`).join(", ")}` });
+    return results;
+  },
   log: (entry) => gateway.log(entry),
   config: gateway.config.testCopies || {},
 });

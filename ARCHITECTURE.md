@@ -93,7 +93,7 @@ The Roblox Agent Gateway app on a Mac still takes OS-level screenshots for agent
 
 ### Test copies
 
-The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub downloads the place's latest saved version from Roblox, runs `rojo build` on the project as it is on disk, and lays that build over the download with Lune, following Rojo's sync rules. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. A machine can limit how many copies are open at once (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_studio` when done. A copy that never connects is closed by `open_place` itself, and a sweep closes copies left unused, unresponsive, or open without a listed Studio (only ever test copies, never one with a playtest held or a call running).
+The **hub** (`"hub"` in `config.json`, the machine the gateway runs on) is where the user edits: their own Studio and the repos. A Studio can't edit while it playtests, and it runs one playtest at a time, so `open_test_copy` gives each agent its own copy of the game in its own Studio window. That way many agents can playtest the same game at once. The hub saves its own Studio of that place (so the save holds the code Rojo has synced into it), downloads the place's latest saved version from Roblox and uses it as is; no Rojo build or Lune merge runs. It then pipes the `.rbxl` over SSH to the test machine and opens it there with `open_place`. The copy is a local file, so nothing done in it reaches the real place. A machine can limit how many copies are open at once (`maxTestCopies`). A copy belongs to its agent even on a machine with `autoPick: false`, and the agent closes it with `close_studio` when done. A copy that never connects is closed by `open_place` itself, and a sweep closes copies left unused, unresponsive, or open without a listed Studio (only ever test copies, never one with a playtest held or a call running).
 
 Studio's sign-in state on each machine comes from Studio's own logs (`lib/studio-signin.js`): its newest `login [end][success]` or `show login dialog [start]`. A signed-out machine gets no launches (`open_place` and `open_test_copy` refuse with "Studio on <machine> is signed out: sign in"), and the app shows a Sign in needed alert until Studio signs in again.
 
@@ -133,7 +133,7 @@ Agents connect to the **doorway**, not the gateway. It's a small Node process th
 | Relay forward to remote machines | `lib/relay-forward.js` |
 | Unresponsive-Studio circuit breaker | `lib/target-health.js` |
 | Video capture (copies `video_capture`'s files to the hub) | `lib/video-capture.js` |
-| Test copies (snapshot, build, merge, deliver) | `lib/test-copies.js`, `lib/place-merge.luau` |
+| Test copies (save, snapshot, deliver, sweep) | `lib/test-copies.js` |
 | Studio sign-in state per machine | `lib/studio-signin.js` |
 | Call history | `lib/call-history.js` |
 | Scripted playtests (`run_playtest`) | `lib/scripted-playtests.js` |
