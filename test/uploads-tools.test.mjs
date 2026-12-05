@@ -312,13 +312,12 @@ test('badge edits are a batch with nothing to review, read back after moderation
   assert.match((await u.call('update_badges', { target_studio_id: TARGET, badges: [{ badge_id: 'x', name: 'n' }], model: MODEL })).data.error, /badge_id must be numeric/);
 });
 
-test('a user-owned place refuses to upload as a different user, at approval time', async () => {
+test("a user-owned place signed by a different user's key warns on the card and still goes ahead (UPLOADS_ALT_KEY_WARN_EXPERIENCE; alt keys: test/uploads-alt-key.test.mjs)", async () => {
   const u = await makeUploads({ place: { placeId: 1, universeId: 2, creatorId: 222, creatorType: 'User', name: 'Mine' } });
   await addAccount(u, { userId: '111' });
   const r = await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
-  assert.equal(r.data.state, 'failed');
-  assert.match(r.data.error, /the place belongs to user 222 but the active account is user 111/);
-  assert.match(r.data.note, /^Approved, but the upload failed/);
+  assert.equal(r.data.state, 'completed');
+  assert.ok(u.feature.api.get(1).banners.some((b) => /The key's owner, Main, is not Someone, who owns Fake Game/.test(b.text)));
 });
 
 test('PNG edges are always bled before the request is made (UPLOADS_IMAGES_BLEED_ALPHA)', async () => {

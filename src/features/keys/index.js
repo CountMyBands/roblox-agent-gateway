@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT } from '../../constants/accounts.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
@@ -110,11 +110,17 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
   let checks = {};
-  try { checks = JSON.parse(fs.readFileSync(file, 'utf8')).checks ?? {}; } catch { checks = {}; }
+  /** The Keys tab's switches, kept with the checks: autoGrant (KEYS_AUTO_GRANT_DEFAULT until the user flips it). */
+  let options = { autoGrant: KEYS_AUTO_GRANT_DEFAULT };
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    checks = saved.checks ?? {};
+    if (typeof saved.options?.autoGrant === 'boolean') options = { ...options, autoGrant: saved.options.autoGrant };
+  } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ checks, options }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
   /** A key's owner from its last check: {userId, name} (name only when it is the account's own user), or null. @param {*} account @param {*} key */
@@ -177,7 +183,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       : { set: false };
     // What a key can be used for, with the words Uploads uses (ACCOUNTS_KEY_USE_LABELS), for the Add and Replace pills.
     const uses = SLOT_USES.map((id) => ({ id, label: useLabel(id) }));
-    return { keys, cookie, gateway: await gatewaySecrets(), uses, slots: await slots() };
+    return { keys, cookie, gateway: await gatewaySecrets(), uses, slots: await slots(), options: { ...options } };
   }
 
   /**
@@ -379,10 +385,32 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return active ? store().whyNoKey(active, use) : 'no key has been added';
   }
 
+  /**
+   * The Keys tab's switches (hub only): autoGrant, whether an approved upload an alt's key made is granted "Use" in the
+   * place's experience (can't be undone; KEYS_AUTO_GRANT_DEFAULT). @param {{autoGrant?: *}} input @param {*} _caller
+   */
+  async function setOptions(input, _caller) {
+    if (input?.autoGrant !== undefined) {
+      if (typeof input.autoGrant !== 'boolean') throw Object.assign(new Error('autoGrant is true or false.'), { status: BAD_REQUEST });
+      if (input.autoGrant !== options.autoGrant) {
+        options = { ...options, autoGrant: input.autoGrant };
+        saveChecks();
+        activity.event({ type: 'keys', message: input.autoGrant ? "Automatic grants on: an alt's approved audio, video, animation or model upload is granted Use in the game (can't be undone)" : 'Automatic grants off' });
+      }
+    }
+    return list();
+  }
+
+  // The uploads service signs with what the Keys tab resolves (who owns each key, the auto-grant switch).
+  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), autoGrant: () => options.autoGrant });
+
   return {
     list,
     check,
     checkOf,
+    setOptions,
+    /** The auto-grant switch now. */
+    autoGrant: () => options.autoGrant,
     whyNoKey,
     assign,
     genericKey,

@@ -1269,3 +1269,51 @@ export const UPLOADS_OPEN_CLOUD_RECHECK_AFTER_MS = 3_600_000;
  * Applies to: open_cloud_invoke
  */
 export const UPLOADS_OPEN_CLOUD_REFUSE_MISSING_SCOPES = true;
+
+/**
+ * A key whose owner is not the user who owns the place (an alt's key) creates image, audio, video, model, mesh and animation assets as its owner.
+ *
+ * Why: An Open Cloud key can only create assets as its own user (or a group that user manages), so creating them as the place's owner fails. the user wants an alt's key to upload for his games, so the asset is the alt's, and the card says so (signer, creator).
+ * v2: none (v2 refused, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER)
+ * Platform fact (Studio, Roblox or the OS).
+ * Learned from: 2026-12-05, alt-account keys (orchestrator: "the user wants an alt account's key used instead of his main one")
+ * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_animations
+ */
+export const UPLOADS_ALT_KEY_CREATES_AS_OWNER = true;
+
+/**
+ * The asset kinds (request types) an experience can't use when another user owns them, until that owner grants it "Use".
+ *
+ * Why: Roblox keeps audio, video, animations and models (when loaded at runtime) to their owner's experiences; images, decals and meshes are open use. An alt's upload of these needs a grant to the user's experience.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: upload_audios, upload_videos, upload_animations, upload_models
+ */
+export const UPLOADS_ALT_KEY_GRANT_TYPES = Object.freeze(['Audios', 'Videos', 'Animations', 'Models']);
+
+/** Open Cloud's asset permissions call that grants an experience "Use" of an asset (it can't be undone). */
+export const UPLOADS_ALT_KEY_GRANT_URL = 'https://apis.roblox.com/asset-permissions-api/v1/assets/permissions';
+
+/** The key scope that grant needs: [name, operation]. */
+export const UPLOADS_ALT_KEY_GRANT_SCOPE = Object.freeze(['asset-permissions', 'write']);
+
+/**
+ * A game pass, product, badge or place request signed by a key whose owner is not the user who owns the place gets a warning on its card, never a refusal.
+ *
+ * Why: Those are made inside the experience, so the key's owner needs rights there; the gateway can't see collaborator rights, so it warns (the user's Q3 = A) and Roblox's own answer decides.
+ * Learned from: 2026-12-05, alt-account keys (orchestrator: "Q3 = A")
+ * Applies to: upload_game_passes, upload_products, upload_badges, update_game_passes, update_products, update_badges
+ */
+export const UPLOADS_ALT_KEY_WARN_EXPERIENCE = true;
+
+/**
+ * What a card's warning says about an alt's key; {placeholders} are filled in at runtime.
+ */
+export const UPLOADS_ALT_KEY_TEXT = Object.freeze({
+  ungranted: "{owner} will own it, so {experience} can't use it until {owner} grants it on Creator Hub ({why}).",
+  grantOff: 'automatic grants are off in Keys',
+  grantScope: 'its key lacks asset-permissions:write',
+  experience: "The key's owner, {owner}, is not {creator}, who owns {experience}: Roblox refuses this unless {owner} has rights in that experience.",
+});
+
+/** Keep a key owner's or creator's Roblox name for the approval card (ms); the card is read often and names rarely change. */
+export const UPLOADS_ALT_KEY_NAME_CACHE_MS = 3_600_000;

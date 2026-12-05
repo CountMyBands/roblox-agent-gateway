@@ -49,12 +49,17 @@ import {
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
   UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
   UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
+  UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
+  UPLOADS_ALT_KEY_WARN_EXPERIENCE,
 } from '../../constants/uploads.js';
 import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
-  ACCOUNTS_USE_FOR_TYPE, ACCOUNTS_USER_PLACE_NEEDS_SAME_USER,
+  ACCOUNTS_USE_FOR_TYPE, KEYS_AUTO_GRANT_DEFAULT, KEYS_SCOPES_FOR_USE,
 } from '../../constants/accounts.js';
+
+/** The uses whose requests create assets (Open Cloud's Assets API, scope asset:write), as against things made inside an experience. */
+const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes]) => scopes.some(([name]) => name === 'asset')).map(([use]) => use));
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -66,6 +71,13 @@ import {
  * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
  * @typedef {{hub?: boolean, device?: string}} Caller  who is deciding: the hub's own dashboard session ({hub: true}) or a paired device ({device: name})
  * @typedef {{content: {type: string, text: string}[], structuredContent?: *, isError: boolean}} ToolResult
+ * @typedef {{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string}} Signer  who signs (never the key's value)
+ * @typedef {{
+ *   resolve: (use: string) => Promise<Signer|null>,
+ *   checkOf: (keyId: string) => {ok: boolean, scopes?: {name: string, operations: string[]}[]}|null,
+ *   check?: (keyId: string) => Promise<*>,
+ *   autoGrant: () => boolean,
+ * }} KeysHook  the Keys tab (features/keys), bound by the integrator: service.useKeys(hook)
  */
 
 /** A refusal of the agent's arguments, said to the agent as it is. */
@@ -221,24 +233,109 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   // ------------------------------------------------------------ credentials
 
+  /** The Keys tab, once bound (useKeys); unbound, the active account's own pick signs. @type {KeysHook|null} */
+  let keysHook = null;
+  /** @type {Map<string, {at: number, name: string|null}>} creator key ('user:1' / 'group:2') → its Roblox name */
+  const names = new Map();
+  /** A user's or group's Roblox name, kept a while (UPLOADS_ALT_KEY_NAME_CACHE_MS). @param {{type: string, id: string}} who */
+  async function nameOf(who) {
+    const k = `${who.type}:${who.id}`;
+    const hit = names.get(k);
+    if (hit && now() - hit.at < UPLOADS_ALT_KEY_NAME_CACHE_MS) return hit.name;
+    const info = who.type === 'group' ? await roblox.groupInfo(who.id) : await roblox.userInfo(who.id);
+    const name = info ? (info.displayName || info.name || null) : null;
+    names.set(k, { at: now(), name });
+    return name;
+  }
+  /** @param {string|null} kind */
+  const useOf = (kind) => (kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null);
+  /** @param {PlaceInfo} place */
+  const placeOwner = (place) => ({ type: place.creatorType === 'Group' ? 'group' : 'user', id: String(place.creatorId) });
+
   /**
-   * Who SIGNS the upload is the active account; who OWNS it is the place's creator.
-   * @param {PlaceInfo|null} place @param {string|null} kind
+   * Which key signs a use now, with its owner (from the key's last check with Open Cloud; a key never checked is
+   * checked first) and the owner's name. Unbound from the Keys tab: the active account's pick, owned by the account's user.
+   * @param {string|null} use @returns {Promise<Signer|null>}
    */
-  async function credentialsNow(place, kind) {
+  async function signerFor(use) {
+    if (!use) return null;
+    if (keysHook) {
+      let signer = await keysHook.resolve(use);
+      if (signer && !signer.owner && !keysHook.checkOf(signer.keyId) && keysHook.check) {
+        try { await keysHook.check(signer.keyId); } catch { /* the owner stays unknown */ }
+        signer = await keysHook.resolve(use);
+      }
+      if (signer?.owner && !signer.owner.name) signer = { ...signer, owner: { ...signer.owner, name: await nameOf({ type: 'user', id: signer.owner.userId }) } };
+      return signer;
+    }
+    const account = accounts.active();
+    const key = await accounts.pick(account, use);
+    if (!key || !account) return null;
+    const described = await accounts.describe(account);
+    const userId = described?.userId ? String(described.userId) : null;
+    return { keyId: key.id, label: key.label || 'Unnamed key', owner: userId ? { userId, name: described?.label ?? null } : null, source: key.uses?.includes(use) ? 'slot' : 'generic' };
+  }
+
+  /** Whether a key's last check has a scope. @param {string} keyId @param {readonly string[]} scope [name, operation] */
+  const keyHas = (keyId, [name, op]) => Boolean(keysHook?.checkOf(keyId)?.scopes?.some((s) => s.name === name && s.operations.includes(op)));
+
+  /**
+   * Who an upload is created as, and what an alt's key means for it: a key whose owner is not the user who owns the
+   * place creates assets as its owner (UPLOADS_ALT_KEY_CREATES_AS_OWNER), and the kinds an experience can't use from
+   * another owner need a "Use" grant (UPLOADS_ALT_KEY_GRANT_TYPES), made at approval when the Keys tab's switch is on
+   * and the key may (else the warning says the owner must); things made inside the experience only warn
+   * (UPLOADS_ALT_KEY_WARN_EXPERIENCE). Group places: as the group, as before.
+   * @param {PlaceInfo} place @param {string|null} kind @param {Signer|null} signer @param {string} [experienceName]
+   * @returns {Promise<{creator: {type: string, id: string}, grant: {needed: boolean, universeId: string, experienceName: string, assetType: string, auto: boolean}|null, warning: string|null}>}
+   */
+  async function ownership(place, kind, signer, experienceName) {
+    const own = placeOwner(place);
+    const ownerId = signer?.owner?.userId ?? null;
+    if (own.type !== 'user' || !ownerId || ownerId === own.id) return { creator: own, grant: null, warning: null };
+    const use = useOf(kind);
+    const owner = signer?.owner?.name || `user ${ownerId}`;
+    const experience = experienceName || place.name || `universe ${place.universeId}`;
+    if (use && ASSET_USES.has(use)) {
+      if (!UPLOADS_ALT_KEY_CREATES_AS_OWNER) return { creator: own, grant: null, warning: null };
+      const creator = { type: 'user', id: ownerId };
+      if (!kind || !UPLOADS_ALT_KEY_GRANT_TYPES.includes(kind)) return { creator, grant: null, warning: null };
+      const on = keysHook ? keysHook.autoGrant() : KEYS_AUTO_GRANT_DEFAULT;
+      const auto = on && keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
+      return {
+        creator,
+        grant: { needed: true, universeId: String(place.universeId), experienceName: experience, assetType: kind, auto },
+        warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: on ? UPLOADS_ALT_KEY_TEXT.grantScope : UPLOADS_ALT_KEY_TEXT.grantOff }),
+      };
+    }
+    if (!UPLOADS_ALT_KEY_WARN_EXPERIENCE) return { creator: own, grant: null, warning: null };
+    const creatorName = (await nameOf(own)) || `user ${own.id}`;
+    return { creator: own, grant: null, warning: fill(UPLOADS_ALT_KEY_TEXT.experience, { owner, creator: creatorName, experience }) };
+  }
+
+  /**
+   * Who SIGNS the upload is the key the Keys tab resolves for its use (signerFor); who OWNS it is the place's creator,
+   * or the key's owner for an alt's asset upload (ownership).
+   * @param {PlaceInfo|null} place @param {string|null} kind @param {string} [experienceName]
+   */
+  async function credentialsNow(place, kind, experienceName) {
     const account = accounts.active();
     const described = await accounts.describe(account);
-    const use = kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null;
+    const use = useOf(kind);
+    const signer = await signerFor(use);
     const cookieAllowed = ACCOUNTS_COOKIE_ALLOWED;
+    const plan = place ? await ownership(place, kind, signer, experienceName) : null;
     return {
       accountId: account?.id || null,
-      label: described?.label || 'no account selected',
-      userId: described?.userId ? String(described.userId) : null,
-      apiKey: await accounts.keyFor(account, use),
-      keyWhy: await accounts.whyNoKey(account, use),
+      label: signer?.owner?.name || described?.label || 'no account selected',
+      userId: signer?.owner?.userId ?? (described?.userId ? String(described.userId) : null),
+      apiKey: signer ? await accounts.keyValue(signer.keyId) : use ? '' : await accounts.keyFor(account, use),
+      keyWhy: signer ? '' : await accounts.whyNoKey(account, use),
       cookie: cookieAllowed ? await accounts.cookieFor(account) : '',
       cookieAllowed,
-      creator: place ? { type: place.creatorType === 'Group' ? 'group' : 'user', id: String(place.creatorId) } : null,
+      signer,
+      creator: plan?.creator ?? (place ? placeOwner(place) : null),
+      grant: plan?.grant ?? null,
+      altWarning: plan?.warning ?? null,
     };
   }
 
@@ -249,26 +346,68 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (cookie && !credentials.cookie) {
       problems.push(credentials.cookieAllowed ? 'no .ROBLOSECURITY cookie on the active account (badge icons need one)' : 'a .ROBLOSECURITY cookie is not allowed in Settings (badge icons need one)');
     }
-    if (ACCOUNTS_USER_PLACE_NEEDS_SAME_USER && credentials.creator?.type === 'user' && credentials.userId && credentials.creator.id !== credentials.userId) {
-      problems.push(`the place belongs to user ${credentials.creator.id} but the active account is user ${credentials.userId} - an Open Cloud key can only publish as its own user, so switch to that user's account`);
-    }
     return problems;
   }
 
-  /** Only called at approval time, when something is about to leave. @param {PlaceInfo} place @param {string} kind @param {{cookie?: boolean}} [needs] */
-  async function requireCredentials(place, kind, needs = {}) {
-    const credentials = await credentialsNow(place, kind);
+  /**
+   * Only called at approval time, when something is about to leave. With the request (record), notes who it goes up
+   * as (uploadedAs, History). @param {PlaceInfo} place @param {string} kind @param {{cookie?: boolean}} [needs] @param {*} [record]
+   */
+  async function requireCredentials(place, kind, needs = {}, record = null) {
+    const credentials = await credentialsNow(place, kind, record?.project?.game?.name);
     const problems = credentialProblems(credentials, needs);
     if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));
+    if (record && credentials.signer) record.uploadedAs = { userId: credentials.userId, name: credentials.signer.owner?.name ?? null, keyLabel: credentials.signer.label };
     // The Keys tab's "last used": the key that signs this kind of upload, now that it is about to leave.
-    try { await accounts.markUsed(accounts.active(), kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null); } catch { /* a note, never a reason to stop */ }
+    try {
+      if (credentials.signer) accounts.markKeyUsed(credentials.signer.keyId);
+      else await accounts.markUsed(accounts.active(), useOf(kind));
+    } catch { /* a note, never a reason to stop */ }
     return credentials;
+  }
+
+  /**
+   * Grants the place's experience "Use" of an asset an alt's key just made, when ownership said so (grant.auto).
+   * Never fails the upload: the answer goes on the entry. @param {*} credentials @param {string} assetId
+   */
+  async function grantIfAuto(credentials, assetId) {
+    if (!credentials.grant?.auto) return null;
+    try {
+      await roblox.grantUse({ apiKey: credentials.apiKey, universeId: credentials.grant.universeId, assetIds: [assetId] });
+      activity.event({ type: 'upload', message: `Granted ${credentials.grant.experienceName} use of asset ${assetId} (owned by ${credentials.label})` });
+      return { ok: true };
+    } catch (error) {
+      activity.event({ type: 'upload', message: `Granting ${credentials.grant.experienceName} use of asset ${assetId} failed: ${errorText(error)}` });
+      return { ok: false, error: errorText(error) };
+    }
+  }
+
+  /** The request's grant line for History, from its entries. @param {*} credentials @param {*[]} results */
+  function grantOf(credentials, results) {
+    const tried = results.filter((r) => r.grant);
+    if (!credentials.grant?.auto || !tried.length) return null;
+    const failed = tried.find((r) => !r.grant.ok);
+    return { universeId: credentials.grant.universeId, ok: !failed, ...(failed ? { error: failed.grant.error } : {}) };
+  }
+
+  /**
+   * The card's read-only signer lines, recomputed on every read (keys can be swapped while a request waits):
+   * signer, creator {type, id, name}, grant, warning. @param {*} request
+   */
+  async function signerCard(request) {
+    const p = request.project;
+    if (!p?.universeId) return { signer: null, creator: null, grant: null, warning: null };
+    /** @type {PlaceInfo} */
+    const place = /** @type {*} */ ({ placeId: p.placeId, universeId: p.universeId, name: p.name, creatorType: p.creatorType, creatorId: p.creatorId });
+    const c = await credentialsNow(place, request.type, p.game?.name);
+    const creator = c.creator ? { ...c.creator, name: await nameOf(c.creator) } : null;
+    return { signer: c.signer, creator, grant: c.grant, warning: (!c.apiKey && c.keyWhy) || c.altWarning || null };
   }
 
   /** @param {*} credentials @param {{cookie?: boolean}} [needs] */
   function credentialBanner(credentials, needs) {
     const problems = credentialProblems(credentials, needs);
-    if (!problems.length) return null;
+    if (!problems.length) return credentials.altWarning ? { level: 'warn', text: credentials.altWarning } : null;
     return { level: 'warn', text: `This cannot be uploaded yet: ${problems.join('; ')}. The request is still here, and the screening still runs.` };
   }
 
@@ -286,8 +425,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const target = typeof router.target === 'function' ? router.target(parsed.fullId, tool) : parsed;
     let place;
     try { place = await studio.requirePlace(target); } catch (error) { throw new ToolError(errorText(error)); }
-    const credentials = await credentialsNow(place, kind);
-    const [game, icon, creatorLabel] = await Promise.all([roblox.gameInfo(place.universeId), roblox.gameIcon(place.universeId), roblox.creatorLabel(credentials.creator)]);
+    const [game, icon, creatorLabel] = await Promise.all([roblox.gameInfo(place.universeId), roblox.gameIcon(place.universeId), roblox.creatorLabel(placeOwner(place))]);
+    const credentials = await credentialsNow(place, kind, game?.name);
     const project = {
       target: target.fullId, machine: target.machine, placeId: place.placeId, universeId: place.universeId, name: place.name,
       creatorType: place.creatorType, creatorId: place.creatorId,
@@ -298,7 +437,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       { label: 'Place', value: `${place.name} (${place.placeId})`, strong: true },
       { label: 'Universe', value: String(place.universeId), mono: true },
       { label: 'Creator', value: `${creatorLabel || `${place.creatorType.toLowerCase()} ${place.creatorId}`} · from the place` },
-      { label: 'Uploads as', value: credentials.label },
+      { label: 'Uploads as', value: credentials.signer ? `${credentials.label} (key ${credentials.signer.label})` : credentials.label },
     ];
     return { target, place, credentials, project, fields, credentialWarning: credentialBanner(credentials, needs) };
   }
@@ -520,7 +659,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         })),
         preview: null,
       }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, spec.type);
+        const nowCreds = await requireCredentials(place, spec.type, {}, approved);
         const results = [];
         for (const [index, job] of jobs.entries()) {
           // Uploaded (or tried) earlier on its own, when the screening called it clear: handed back as it was, never sent twice.
@@ -540,6 +679,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
             /** @type {Record<string, *>} */
             const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
+            // An alt's asset this experience can't use from another owner: granted now when the Keys tab says so (ownership).
+            const granted = await grantIfAuto(nowCreds, assetId);
+            if (granted) entry.grant = granted;
             // The upload is permanent whatever happens next, so a failed
             // insert is reported on the entry, never as a failed upload.
             if (insertParent) {
@@ -556,6 +698,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             results.push({ index, asset: job.asset, name: job.name, ok: false, error: errorText(error) });
           }
         }
+        approved.grant = grantOf(nowCreds, results);
         return summarize(results, nowCreds.label);
       });
 
@@ -633,7 +776,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           duplicate: taken.has(job.name.toLowerCase()), fileIndex: fileIndex(job), url: null,
         })),
       }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, type);
+        const nowCreds = await requireCredentials(place, type, {}, approved);
         const results = [];
         for (const [index, job] of jobs.entries()) {
           const at = fileIndex(job);
@@ -725,7 +868,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         batchKind: 'badges',
         batch: jobs.map((job) => ({ name: job.name, description: job.description, fileIndex: fileIndex(job), url: null })),
       }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, 'Badges', { cookie: needsCookie });
+        const nowCreds = await requireCredentials(place, 'Badges', { cookie: needsCookie }, approved);
         const results = [];
         for (const [index, job] of jobs.entries()) {
           // A badge whose icon was flagged is not created at all: badges can
@@ -796,8 +939,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         badgeId: job.badgeId, name: job.current?.name || job.badgeId, asset: job.badgeId, nameBefore: job.current?.name || 'unknown', nameAfter: job.name,
         descriptionBefore: job.current?.description || '', descriptionAfter: job.description,
       })),
-    }, async (_approved, progress) => {
-      const nowCreds = await requireCredentials(place, 'Badge edits');
+    }, async (approved, progress) => {
+      const nowCreds = await requireCredentials(place, 'Badge edits', {}, approved);
       const results = [];
       for (const [index, job] of jobs.entries()) {
         progress(`Patching badge ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.current?.name || job.badgeId}`);
@@ -894,7 +1037,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           saleBefore: saleLabel(job.current?.isForSale) || 'unknown', saleAfter: saleLabel(job.isForSale), fileIndex: fileIndex(job), url: null,
         })),
       }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, type);
+        const nowCreds = await requireCredentials(place, type, {}, approved);
         const results = [];
         for (const [index, job] of jobs.entries()) {
           // A flagged icon skips the whole edit, so no half of it lands.
@@ -1455,6 +1598,23 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     },
     /** @param {*} id */
     get: (id) => { const r = queue.get(id); return r ? structuredClone(r) : null; },
+    /**
+     * list(), with each pending request's signer lines filled in now (signerCard: signer, creator, grant, warning),
+     * since keys can be swapped while a request waits. For GET /api/uploads.
+     */
+    async listWithSigners() {
+      const out = api.list();
+      await Promise.all(out.pending.map(async (/** @type {*} */ r) => {
+        try { Object.assign(r, await signerCard(r)); } catch { Object.assign(r, { signer: null, creator: null, grant: null, warning: null }); }
+      }));
+      return out;
+    },
+    /** get(id) with its signer lines filled in when it is still pending. @param {*} id */
+    async getWithSigner(id) {
+      const r = api.get(id);
+      if (r && r.state === 'pending') { try { Object.assign(r, await signerCard(r)); } catch { /* the card shows what it had */ } }
+      return r;
+    },
     needsYouCount,
     busy: () => queue.busy(),
     /**
@@ -1745,6 +1905,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   return {
     tools,
     api,
+    /** Binds the Keys tab: which key signs each use, its checks, the auto-grant switch (KeysHook). @param {KeysHook} hook */
+    useKeys(hook) { keysHook = hook; },
     handleTool,
     describeOutcome,
     applyScreeningPolicy,

@@ -206,6 +206,24 @@ export class AccountStore {
     this.save();
   }
 
+  /**
+   * A key's value by its id, on whichever account holds it ('' when none): the
+   * key the Keys tab resolved for a use (features/keys resolve()). Server-side
+   * only. @param {string} keyId
+   */
+  async keyValue(keyId) {
+    const account = this.accounts.find((a) => (a.keys ?? []).some((key) => key.id === keyId));
+    return account ? (await this.secrets.get(secretName.key(account.id, keyId))) || '' : '';
+  }
+
+  /** markUsed for a key by its id. @param {string} keyId */
+  markKeyUsed(keyId) {
+    const key = this.accounts.flatMap((a) => a.keys ?? []).find((k) => k.id === keyId);
+    if (!key) return;
+    key.lastUsedAt = new Date(this.now()).toISOString();
+    this.save();
+  }
+
   /** The key record keyFor picks, or null. @param {Account|null} account @param {string|null} use @returns {Promise<KeyRecord|null>} */
   async pick(account, use) {
     if (!account) return null;

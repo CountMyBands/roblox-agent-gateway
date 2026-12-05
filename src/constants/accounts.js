@@ -47,16 +47,6 @@ export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'mod
 export const ACCOUNTS_KEYS_PICK_ORDER = Object.freeze(['scoped', 'generic']);
 
 /**
- * A user's place needs that user's key.
- *
- * Why: An Open Cloud key can only publish as its own user, so a user-owned place is refused while another user is active.
- * v2: lib/assets/service.js:203-205
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule accounts.userPlaceNeedsSameUser.
- */
-export const ACCOUNTS_USER_PLACE_NEEDS_SAME_USER = true;
-
-/**
  * A blank secret field keeps the stored one.
  *
  * Why: Saving a form whose password fields were left empty must not wipe a key or cookie.
@@ -256,3 +246,12 @@ export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = true;
  * Applies to: Keys
  */
 export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';
+
+/**
+ * Whether an approved upload an alt's key made is granted "Use" in the place's experience automatically, until the user flips the Keys tab's switch.
+ *
+ * Why: The grant can't be undone, so it is off until the user turns it on (he has not answered yet); off, the card says the owner must grant it by hand (UPLOADS_ALT_KEY_TEXT).
+ * Learned from: 2026-12-05, alt-account keys (orchestrator: "auto-grant OFF")
+ * Applies to: Keys (POST /api/keys/options), uploads
+ */
+export const KEYS_AUTO_GRANT_DEFAULT = false;

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { mimeFor } from './media.js';
 import {
   UPLOADS_BADGES_CREATE_ACTIVE, UPLOADS_MONETIZATION_CREATE_ON_SALE, UPLOADS_MONETIZATION_EXISTING_NAME_LOOKUP,
-  UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS, UPLOADS_ROBLOX_CALL_TIMEOUT_MS, UPLOADS_ROBLOX_CSRF_RETRIES, UPLOADS_ROBLOX_CSRF_TIMEOUT_MS,
+  UPLOADS_ALT_KEY_GRANT_URL, UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS, UPLOADS_ROBLOX_CALL_TIMEOUT_MS, UPLOADS_ROBLOX_CSRF_RETRIES, UPLOADS_ROBLOX_CSRF_TIMEOUT_MS,
   UPLOADS_ROBLOX_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_GAME_ICON_SIZE, UPLOADS_ROBLOX_HEADSHOT_CACHE_MS, UPLOADS_ROBLOX_HEADSHOT_RETRY_MS,
   UPLOADS_ROBLOX_HEADSHOT_SIZE, UPLOADS_ROBLOX_ICON_ERROR_DETAIL_CHARS, UPLOADS_ROBLOX_LOOKUP_TIMEOUT_MS, UPLOADS_ROBLOX_POLL_MS,
   UPLOADS_ROBLOX_POLL_TIMEOUT_MS, UPLOADS_ROBLOX_UPLOAD_TIMEOUT_MS, UPLOADS_ROBLOX_WHO_AM_I_TIMEOUT_MS,
@@ -247,6 +247,20 @@ export function createRobloxClient({ fetch: doFetch = globalThis.fetch, sleep = 
       body: JSON.stringify({ ...(name != null ? { name } : {}), ...(description != null ? { description } : {}) }),
     }),
     getBadge: (/** @type {*} */ badgeId) => lookup(`https://badges.roblox.com/v1/badges/${badgeId}`),
+    /**
+     * Grants an experience "Use" of assets (UPLOADS_ALT_KEY_GRANT_URL; the key needs asset-permissions:write). It can't
+     * be undone. Throws when Roblox refuses any of them. @param {{apiKey: string, universeId: *, assetIds: string[]}} o
+     */
+    async grantUse({ apiKey, universeId, assetIds }) {
+      const result = await call(UPLOADS_ALT_KEY_GRANT_URL, {
+        method: 'PATCH',
+        headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ subjectType: 'Universe', subjectId: String(universeId), action: 'Use', requests: assetIds.map((assetId) => ({ assetId: String(assetId), grantToDependencies: true })) }),
+      });
+      const errors = Array.isArray(result?.errors) ? result.errors : [];
+      if (errors.length) throw new RobloxError(`Roblox refused the grant: ${errors.map((/** @type {*} */ e) => `${e.assetId ?? ''} ${e.code ?? e.message ?? ''}`.trim()).join(', ')}`, OK, result);
+      return result;
+    },
     setBadgeIcon,
 
     gameInfo: (/** @type {*} */ universeId) => soft(lookup(`https://games.roblox.com/v1/games?universeIds=${universeId}`).then((page) => page.data?.[0] || null)),
