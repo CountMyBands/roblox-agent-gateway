@@ -10,14 +10,12 @@ on:
   push:
     branches: [main]
     paths:
-      - "electron/**"
-      - "public/**"
-      - "lib/**"
-      - "client/**"
+      - "app/**"
+      - "src/**"
+      - "dashboard/**"
       - "reference/**"
-      - "server.js"
-      - "config.json"
       - "package.json"
+      - "LICENSE"
       - "package-lock.json"
       - ".github/workflows/release.yml"
   workflow_dispatch:
@@ -51,7 +49,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      - run: npm run check
 
   build-windows:
     needs: [version, test]
@@ -94,7 +92,7 @@ jobs:
       - run: npm ci
       # The permissions/focus-guard tool the app carries in Contents/MacOS
       # (signed with it, so macOS lists only the app).
-      - run: sh lib/recorder/build-mac-tools.sh bin/mac-tools
+      - run: sh app/mac/build-mac-tools.sh bin/mac-tools
       - run: npx install-electron || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npx install-electron
       # Once more through the mirrors if a download from GitHub fails;
       # electron-builder checks every tool it fetches against a pinned checksum.

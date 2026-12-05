@@ -6,7 +6,7 @@ cache/
 
 # Packaged Electron builds, and the bundled rojo.exe + Studio plugin
 # (npm run prepare:rojo copies them from the rojo-multiplex repo)
-bin/
+bin/*/
 dist/
 release/
 
@@ -40,3 +40,8 @@ history.jsonl
 # Scratch
 mockups/
 .playwright-mcp/
+
+# From v3
+bin/mac-tools/
+bin/rojo/
+!test/fixtures/**

@@ -1,152 +1,221 @@
-import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import net from "node:net";
-import os from "node:os";
-import path from "node:path";
-import test from "node:test";
-import { fileURLToPath } from "node:url";
-import express from "express";
-import { createRojoProjects } from "../lib/rojo-projects.js";
+// Rojo servers (src/features/rojo/projects.js through the feature): one
+// `rojo serve` per project on its own port, found by id/name/label/path,
+// restarted with backoff after a crash, adopted across gateway restarts,
+// stopped on quit, and only ever served where rojo.mayHost allows. Every
+// process is a fake (src/features/rojo/fakes.js): nothing is started.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRojoWorld, FakeRojoProcesses } from '../src/features/rojo/fakes.js';
+import { ROJO_PORTS_FIRST, ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_START_TIMEOUT_MS } from '../src/constants/rojo.js';
 
-const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-rojo.mjs");
+test('rojo_project add validates the file, gives each project its own port, and saves v2\'s file shape', async () => {
+  const w = await createRojoWorld();
+  const bad = await w.call('rojo_project', { action: 'add', project_path: path.join(w.dataDir, 'nope.json') });
+  assert.equal(bad.isError, true);
+  assert.match(bad.value.error, /\.project\.json or \.project\.jsonc/);
+  const missing = await w.call('rojo_project', { action: 'add', project_path: path.join(w.dataDir, 'gone.project.json') });
+  assert.match(missing.value.error, /There is no project file/);
+  const broken = w.project('broken', { raw: '{ not json' });
+  assert.match((await w.call('rojo_project', { action: 'add', project_path: broken })).value.error, /not valid JSON/);
 
-function freePort() {
-  return new Promise((resolve) => {
-    const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });
-  });
-}
+  const harbor = w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] });
+  const sim = w.project('sim', { file: 'game.project.jsonc', raw: '{\n // comments are fine\n "name": "Sim",\n "tree": {},\n}' });
+  const a = await w.call('rojo_project', { action: 'add', project_path: harbor });
+  assert.equal(a.isError, false);
+  assert.deepEqual({ name: a.value.project.name, port: a.value.project.port, state: a.value.project.state, host: a.value.project.host, machine: a.value.project.machine, placeIds: a.value.project.placeIds, label: a.value.project.label },
+    { name: 'Hollow Game', port: ROJO_PORTS_FIRST, state: 'stopped', host: 'localhost', machine: 'win', placeIds: [555], label: 'harbor/Hollow Game' });
+  assert.match(a.value.project.id, /^hollow-game-[0-9a-f]{7}$/);
+  const b = await w.call('rojo_project', { action: 'add', project_path: sim });
+  assert.equal(b.value.project.port, ROJO_PORTS_FIRST + 1);
+  const again = await w.call('rojo_project', { action: 'add', project_path: harbor });
+  assert.equal(again.value.existing, true);
 
-function project(dir, file, name) {
-  fs.mkdirSync(dir, { recursive: true });
-  const full = path.join(dir, file);
-  fs.writeFileSync(full, JSON.stringify({ name, tree: { $className: "DataModel" } }));
-  return full;
-}
+  const saved = JSON.parse(fs.readFileSync(path.join(w.dataDir, 'rojo-projects.json'), 'utf8'));
+  assert.deepEqual(saved.projects.map((p) => [p.name, p.port, p.desiredRunning]), [['Hollow Game', ROJO_PORTS_FIRST, false], ['Sim', ROJO_PORTS_FIRST + 1, false]]);
+  assert.equal(w.procs.spawned.length, 0, 'adding does not start');
 
-async function setup(t, extra = {}) {
-  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rag-rojo-"));
-  const portStart = await freePort();
-  const rojo = createRojoProjects({
-    dataRoot,
-    rojoCommand: process.execPath,
-    spawnRojo: (command, args, options) => spawn(command, [FAKE, ...args], options),
-    isRojo: async () => true,
-    config: { portStart, pollMs: 100, ...extra.config },
-    ...extra,
-  });
-  t.after(async () => { await rojo.shutdown({ quit: true }); fs.rmSync(dataRoot, { recursive: true, force: true }); });
-  return { rojo, dataRoot, portStart };
-}
-
-test("adds a project, keeps its port and serves it", async (t) => {
-  const { rojo, dataRoot, portStart } = await setup(t);
-  await rojo.start();
-  const file = project(path.join(dataRoot, "Game"), "default.project.json", "Sprint Game");
-  const added = rojo.add(file);
-  assert.equal(added.project.port, portStart);
-  assert.equal(added.project.label, "Game/Sprint Game");
-  assert.equal(rojo.add(file).existing, true, "the same file is not added twice");
-
-  const found = rojo.find("game/sprint game");
-  assert.equal(found.project.id, added.project.id, "labels match regardless of case and slashes");
-  assert.equal(rojo.find("default").project?.id, added.project.id, "so does the project file's own name");
-  assert.equal(rojo.find("Game/default").project?.id, added.project.id);
-  assert.equal(rojo.find("Sprint-Game").project?.id, added.project.id, "looser spellings: hyphens, spaces and case ignored");
-  assert.equal(rojo.find("sprintgame").project?.id, added.project.id);
-  assert.equal(rojo.find("GAME").project?.id, added.project.id, "and the project's folder alone");
-  assert.match(rojo.find("Sprint Gamez").error, /No Rojo project matches/);
-  rojo.setRunning(found.project, true);
-  assert.equal(await rojo.waitRunning(found.project, 10_000), true);
-  assert.equal(rojo.publicProject(found.project).server.projectName, "Sprint Game");
-
-  await rojo.stop(found.project);
-  assert.equal(found.project.state, "stopped");
-  const saved = JSON.parse(fs.readFileSync(rojo.configPath, "utf8"));
-  assert.equal(saved.projects[0].port, portStart);
-  assert.equal(saved.projects[0].desiredRunning, false);
+  const list = await w.call('rojo_projects');
+  assert.equal(list.isError, false);
+  assert.deepEqual({ configured: list.value.configured, running: list.value.running, machines: list.value.machines, rojo: list.value.rojo }, { configured: 2, running: 0, machines: ['win'], rojo: 'rojo-fake' });
 });
 
-test("a restart adopts running servers instead of stopping them", async (t) => {
-  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rag-rojo-"));
-  const portStart = await freePort();
-  const options = {
-    dataRoot,
-    rojoCommand: process.execPath,
-    spawnRojo: (command, args, opts) => spawn(command, [FAKE, ...args], opts),
-    isRojo: async () => true,
-    config: { portStart, pollMs: 100 },
-  };
-  const first = createRojoProjects(options);
-  await first.start();
-  const { project: added } = first.add(project(path.join(dataRoot, "A"), "default.project.json", "A"), { start: true });
-  const runtime = first.find(added.id).project;
-  assert.equal(await first.waitRunning(runtime, 10_000), true);
-  const pid = runtime.pid;
-  await first.shutdown({ quit: false });
-
-  const second = createRojoProjects(options);
-  t.after(async () => { await second.shutdown({ quit: true }); fs.rmSync(dataRoot, { recursive: true, force: true }); });
-  await second.start();
-  const adopted = second.find(added.id).project;
-  assert.equal(adopted.pid, pid, "the same server process is kept");
-  assert.equal(adopted.state, "running");
+test('projects are found by id, name, folder/name label, path or file stem, and ambiguity is named', async () => {
+  const w = await createRojoWorld();
+  const one = w.project('harbor', { name: 'Hollow Game' });
+  const two = w.project('harbor-copy', { name: 'Hollow Game' });
+  w.feature.api.add({ projectPath: one });
+  w.feature.api.add({ projectPath: two });
+  const find = (q) => w.feature.projects.find(q);
+  assert.match(find('Hollow Game').error, /matches more than one project \(harbor\/Hollow Game, harbor-copy\/Hollow Game\)/);
+  assert.equal(find('harbor/hollow game').project.projectPath, one);
+  assert.equal(find('HARBOR-COPY / Hollow Game').project.projectPath, two);
+  assert.equal(find(one).project.projectPath, one);
+  assert.match(find('harbor-copy/default').project.projectPath, /harbor-copy/);
+  const id = find('harbor/Hollow Game').project.id;
+  assert.deepEqual(Object.keys(find(id).project), ['id', 'name', 'projectPath']);
+  assert.match(find('').error, /Name the project/);
+  assert.match(find('nothing').error, /No Rojo project matches 'nothing'\. Projects: harbor\/Hollow Game, harbor-copy\/Hollow Game/);
+  // Looser spellings (case, spaces, hyphens ignored), then the folder alone; ambiguity still named.
+  assert.equal(find('Hollow-Copy').project.projectPath, two, 'the folder alone');
+  assert.match(find('HollowGame').error, /matches more than one project/);
+  const w2 = await createRojoWorld();
+  const solo = w2.project('Hollow-Game', { name: 'Hollow Game' });
+  w2.feature.api.add({ projectPath: solo });
+  assert.equal(w2.feature.projects.find('Hollow-Game').project.projectPath, solo);
+  assert.equal(w2.feature.projects.find('harbor_game').project.projectPath, solo);
+  assert.match(w2.feature.projects.find('Hollow Gamez').error, /No Rojo project matches/);
 });
 
-test("a crashing project reports why and backs off", async (t) => {
-  const { rojo, dataRoot } = await setup(t);
-  await rojo.start();
-  const { project: added } = rojo.add(project(path.join(dataRoot, "Bad"), "default.project.json", "crash"), { start: true });
-  const runtime = rojo.find(added.id).project;
-  assert.equal(await rojo.waitRunning(runtime, 3_000), false);
-  assert.equal(runtime.state, "error");
-  assert.match(runtime.detail, /the project is broken/);
-  await rojo.stop(runtime);
+test('start serves on loopback at its port from its folder, waits for an answer; stop kills only Rojo', async () => {
+  const w = await createRojoWorld();
+  const file = w.project('harbor', { name: 'Hollow Game' });
+  const { project } = w.feature.api.add({ projectPath: file });
+  const r = await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(r.value.project.state, 'running');
+  const [proc] = w.procs.spawned;
+  assert.deepEqual(proc.args, ['serve', file, '--address', '127.0.0.1', '--port', String(project.port)]);
+  assert.equal(proc.cwd, path.dirname(file));
+  assert.equal(proc.command, 'rojo-fake');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(w.dataDir, 'rojo-projects.json'), 'utf8')).projects[0].pid, proc.pid, 'the pid is saved for the next gateway');
+
+  // A pid that is no longer Rojo is never killed.
+  proc.rojo = false;
+  const stopped = await w.call('rojo_project', { action: 'stop', project: 'Hollow Game' });
+  assert.equal(stopped.value.project.state, 'stopped');
+  assert.deepEqual(w.procs.killed, []);
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_KILL_ONLY_REAL_ROJO' && d.action === 'skip'));
+
+  await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
+  const second = w.procs.spawned[1];
+  await w.call('rojo_project', { action: 'stop', project: 'Hollow Game' });
+  assert.deepEqual(w.procs.killed, [second.pid]);
+
+  const removed = await w.call('rojo_project', { action: 'remove', project: 'Hollow Game' });
+  assert.equal(removed.value.removed, project.id);
+  assert.ok(fs.existsSync(file), 'remove leaves the files');
+  assert.equal(w.feature.api.list().length, 0);
 });
 
-test("the plugin API lists projects the way Rojo Multiplex did", async (t) => {
-  const { rojo, dataRoot } = await setup(t);
-  await rojo.start();
-  rojo.add(project(path.join(dataRoot, "Game"), "default.project.json", "Game"));
-  const app = express();
-  app.use("/api", rojo.router);
-  const server = app.listen(0, "127.0.0.1");
-  t.after(() => server.close());
-  await new Promise((r) => server.once("listening", r));
-  const body = await (await fetch(`http://127.0.0.1:${server.address().port}/api/projects`)).json();
-  assert.equal(body.version, 1);
-  assert.deepEqual(Object.keys(body.projects[0]).filter((k) => ["id", "name", "folderPath", "projectPath", "host", "port", "state"].includes(k)).sort(), ["folderPath", "host", "id", "name", "port", "projectPath", "state"]);
-  assert.equal(body.projects[0].host, "localhost");
-  const start = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/${body.projects[0].id}/start`, { method: "POST" });
-  assert.equal(start.status, 200);
-  assert.equal(await rojo.waitRunning(rojo.find(body.projects[0].id).project, 10_000), true);
+test('a server that never answers is reported, and start says why with its log', async () => {
+  const w = await createRojoWorld({ serveOnSpawn: false });
+  w.feature.api.add({ projectPath: w.project('harbor') });
+  const r = await w.call('rojo_project', { action: 'start', project: 'harbor', wait_seconds: 1 });
+  assert.equal(r.isError, true);
+  assert.match(r.value.error, /^harbor is starting: .*Recent log: .*\[gateway\] Starting: rojo-fake serve/);
+  w.clock.advance(ROJO_START_TIMEOUT_MS);
+  await w.feature.servers.refresh();
+  await w.feature.servers.refresh();
+  const p = w.feature.api.list()[0];
+  assert.equal(p.state, 'error');
+  assert.match(p.detail, /running \(pid \d+\) but not answering on port/);
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_START_TIMEOUT_MS').length, 1, 'decided once');
 });
 
-test("reads Rojo 7.7's MessagePack server info", async () => {
-  const { decodeMsgpack } = await import("../lib/rojo-projects.js");
-  // A real GET /api/rojo answer from Rojo 7.7.1 (protocol 5).
-  const info = decodeMsgpack(Buffer.from("89a973657373696f6e4964d92433336336336631632d383863392d343230302d623336642d346264663661653465373962ad73657276657256657273696f6ea5372e372e31af70726f746f636f6c56657273696f6e05ab70726f6a6563744e616d65aa53706565642047616d65b06578706563746564506c61636549647391cf00007aecac4d04beb2756e6578706563746564506c616365496473c0a667616d654964c0a7706c6163654964c0ae726f6f74496e7374616e63654964d9206536643062383937636532636164636439326461343762353833393035373032", "hex"));
-  assert.equal(info.serverVersion, "7.7.1");
-  assert.equal(info.protocolVersion, 5);
-  assert.equal(info.projectName, "Sprint Game");
-  assert.deepEqual(info.expectedPlaceIds, [100000000000034]);
-  assert.equal(info.unexpectedPlaceIds, null);
+test('a crashed server is restarted with a doubling gap, each restart a Decision', async () => {
+  const w = await createRojoWorld();
+  w.feature.api.add({ projectPath: w.project('harbor') });
+  await w.call('rojo_project', { action: 'start', project: 'harbor' });
+  w.procs.crash(w.procs.spawned[0].pid);
+  await w.feature.servers.refresh();
+  let p = w.feature.api.list()[0];
+  assert.equal(p.state, 'error');
+  assert.match(p.detail, /^Rojo exited.*Retrying in 1s\.$/);
+  const [d1] = w.decisions().filter((d) => d.constant === 'rojo.ROJO_RESTART_CRASHED');
+  assert.equal(d1.action, 'restart');
+  assert.equal(d1.detail.delayMs, ROJO_RESTART_MIN_MS);
+
+  w.clock.advance(ROJO_RESTART_MIN_MS - 1);
+  await w.feature.servers.refresh();
+  assert.equal(w.procs.spawned.length, 1, 'not before the gap');
+  w.clock.advance(1);
+  await w.feature.servers.refresh();
+  assert.equal(w.procs.spawned.length, 2, 'restarted');
+  await w.feature.servers.refresh();
+  assert.equal(w.feature.api.list()[0].state, 'running');
+
+  // Keeps crashing: the gap doubles up to ROJO_RESTART_MAX_MS. An answer resets it.
+  w.procs.crash(w.procs.spawned[1].pid);
+  await w.feature.servers.refresh();
+  assert.match(w.feature.api.list()[0].detail, /Retrying in 1s/, 'a server that answered starts over');
+  for (let i = 0; i < 8; i++) {
+    w.clock.advance(ROJO_RESTART_MAX_MS);
+    await w.feature.servers.refresh(); // relaunch
+    w.procs.crash(w.procs.onPort(w.feature.api.list()[0].port).pid);
+    await w.feature.servers.refresh(); // notices the crash
+  }
+  const delays = w.decisions().filter((d) => d.constant === 'rojo.ROJO_RESTART_CRASHED').map((d) => d.detail.delayMs);
+  assert.deepEqual(delays.slice(1, 7), [1000, 2000, 4000, 8000, 16000, 30000]);
+  assert.ok(delays.every((ms) => ms <= ROJO_RESTART_MAX_MS));
+
+  // Stopped on purpose: no restart.
+  await w.call('rojo_project', { action: 'stop', project: 'harbor' });
+  const before = w.procs.spawned.length;
+  w.clock.advance(ROJO_RESTART_MAX_MS);
+  await w.feature.servers.refresh();
+  assert.equal(w.procs.spawned.length, before);
+  p = w.feature.api.list()[0];
+  assert.equal(p.state, 'stopped');
 });
 
-test("reports each project's servePlaceIds, following edits to the file", async (t) => {
-  const { rojo, dataRoot } = await setup(t);
-  await rojo.start();
-  const dir = path.join(dataRoot, "Placed");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "default.project.json");
-  fs.writeFileSync(file, JSON.stringify({ name: "Placed", servePlaceIds: [123, "456", -1, "x"], tree: { $className: "DataModel" } }));
-  const added = rojo.add(file);
-  assert.deepEqual(added.project.placeIds, [123, 456], "numbers and numeric strings, nothing else");
+test('a gateway restart adopts running servers; a reused pid is forgotten; quitting stops them', async () => {
+  const procs = new FakeRojoProcesses();
+  const w1 = await createRojoWorld({ procs });
+  w1.feature.api.add({ projectPath: w1.project('harbor') });
+  w1.feature.api.add({ projectPath: w1.project('sim') });
+  await w1.call('rojo_project', { action: 'start', project: 'harbor' });
+  await w1.call('rojo_project', { action: 'start', project: 'sim' });
+  const [harborProc, simProc] = procs.spawned;
+  await w1.feature.stop(); // a restart: servers keep running
+  assert.deepEqual(procs.killed, []);
 
-  fs.writeFileSync(file, JSON.stringify({ name: "Placed", servePlaceIds: [789], tree: { $className: "DataModel" } }));
-  fs.utimesSync(file, new Date(), new Date(Date.now() + 5_000));
-  assert.deepEqual(rojo.list()[0].placeIds, [789]);
+  // sim's pid now belongs to another program.
+  simProc.rojo = false;
+  const w2 = await createRojoWorld({ procs, dataDir: w1.dataDir });
+  await w2.feature.servers.start({ schedule: false });
+  const adopted = w2.decisions().filter((d) => d.constant === 'rojo.ROJO_ADOPT_ACROSS_RESTARTS');
+  assert.deepEqual(adopted.map((d) => d.detail.pid), [harborProc.pid]);
+  const forgot = w2.decisions().find((d) => d.constant === 'rojo.ROJO_KILL_ONLY_REAL_ROJO');
+  assert.equal(forgot.detail.pid, simProc.pid);
+  const harbor = w2.feature.api.list().find((p) => p.name === 'harbor');
+  assert.equal(harbor.state, 'running');
+  assert.equal(harbor.pid, harborProc.pid);
+  // sim wanted to run, so it is started again (its port still answers from the other program here only if serving).
+  simProc.serving = false;
+  await w2.feature.servers.refresh();
+  assert.equal(procs.spawned.length, 3, 'sim relaunched');
 
-  const bare = rojo.add(project(path.join(dataRoot, "Bare"), "default.project.json", "Bare"));
-  assert.equal(bare.project.placeIds, null, "a project without servePlaceIds names no places");
+  await w2.feature.shutdown({ quit: true });
+  assert.deepEqual(procs.killed.sort(), [harborProc.pid, procs.spawned[2].pid].sort());
+  assert.equal(w2.decisions().filter((d) => d.constant === 'rojo.ROJO_STOP_ON_QUIT').length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(w1.dataDir, 'rojo-projects.json'), 'utf8')).projects.every((p) => p.desiredRunning), true, 'they start again next launch');
+});
+
+test('a project is served only where rojo.mayHost allows: a refusal names the rule and nothing starts', async () => {
+  const w = await createRojoWorld({ values: { machines: { win: { 'rojo.mayHost': 'no' } } } });
+  w.feature.api.add({ projectPath: w.project('harbor') });
+  const r = await w.call('rojo_project', { action: 'start', project: 'harbor' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /'win' does not host Rojo projects\. Projects are hosted on none\. \(rule: Machine may host Rojo projects\)/);
+  const added = await w.call('rojo_project', { action: 'add', project_path: w.project('sim'), start: true });
+  assert.equal(added.isError, true);
+  assert.match(added.text, /does not host Rojo projects/);
+  assert.equal(w.procs.spawned.length, 0);
+  const api = await w.feature.api.act(w.feature.api.list()[0].id, 'start');
+  assert.equal(api.refused, true);
+  assert.equal(api.reason, 'rojo.mayHost');
+  assert.ok(w.decisions().every((d) => d.rule === 'rojo.mayHost' && d.action === 'refuse'));
+});
+
+test('a server that cannot be launched says so', async () => {
+  const w = await createRojoWorld();
+  w.feature.api.add({ projectPath: w.project('harbor') });
+  w.procs.failNext = new Error('spawn rojo-fake ENOENT');
+  w.feature.servers.setRunning(w.feature.servers.find('harbor').project, true);
+  await new Promise((r) => setImmediate(r));
+  const p = w.feature.api.list()[0];
+  assert.equal(p.state, 'error');
+  assert.equal(p.detail, 'Could not launch Rojo (rojo-fake): spawn rojo-fake ENOENT');
 });

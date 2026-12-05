@@ -1,2 +1,4 @@
 # Shell scripts run on Macs (some are copied straight from a Windows checkout).
 *.sh text eol=lf
+# The built Studio plugin is kept byte for byte as `npm run build:plugin` wrote it (its hash is in build.json).
+src/features/rojo/plugin/build/** -text

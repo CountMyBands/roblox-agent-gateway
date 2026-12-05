@@ -1,37 +1,36 @@
 {
-  "name": "roblox-agent-gateway",
-  "version": "2.0.0",
-  "description": "RAG (Roblox Agent Gateway): one MCP endpoint for Roblox Studio on every machine, Rojo projects agents can sync, and approval-gated Roblox asset uploads",
-  "author": "Roblox Agent Gateway",
+  "name": "agent-gateway",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Roblox Agent Gateway: one MCP endpoint for AI agents across every machine running Studio, with every rule visible and editable.",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
-  "main": "electron/main.cjs",
+  "main": "app/main.js",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "check:rules": "node scripts/check-hidden-rules.mjs",
+    "build:plugin": "node scripts/build-plugin.mjs",
+    "check": "npm run check:rules && npm test",
+    "dev": "node bin/dev.mjs",
+    "update": "node scripts/update.mjs",
+    "pack": "electron-builder --dir",
+    "build": "electron-builder --win nsis",
     "start": "electron .",
     "start:hidden": "electron . --hidden",
-    "server": "node server.js",
-    "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "smoke": "node scripts/smoke-live.mjs",
-    "probe:tools": "node scripts/probe-all-tools.mjs",
-    "probe:concurrency": "node scripts/probe-concurrency.mjs",
-    "icons": "node scripts/generate-icons.mjs",
-    "build": "electron-builder --win nsis",
-    "pack": "electron-builder --dir",
-    "install:startup": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\install-startup.ps1",
-    "update": "node scripts/update.mjs",
-    "prepare:rojo": "node scripts/prepare-rojo.mjs",
-    "install:device": "node scripts/install-device.mjs"
+    "prepare:rojo": "node scripts/prepare-rojo.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "express": "^4.21.0",
-    "ws": "^8.22.0",
+    "ws": "^8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "electron": "^43.3.0",
-    "electron-builder": "^26.15.3",
-    "png-to-ico": "^3.0.2",
-    "sharp": "^0.35.3"
+    "electron-builder": "^26.15.3"
   },
   "build": {
     "appId": "com.robloxagentgateway.app",
@@ -41,24 +40,24 @@
       "output": "dist"
     },
     "files": [
-      "electron/**/*",
-      "public/**/*",
-      "server.js",
-      "config.json",
+      "app/**/*",
+      "!app/mac/*.swift",
+      "!app/mac/build-mac-tools.sh",
+      "src/**/*",
+      "dashboard/**/*",
+      "reference/**/*",
       "package.json",
-      "lib/**/*",
-      "client/**/*",
-      "reference/**/*"
+      "LICENSE"
     ],
     "extraResources": [
       {
-        "from": "electron/assets",
+        "from": "app/assets",
         "to": "assets"
       }
     ],
     "win": {
       "target": "nsis",
-      "icon": "electron/assets/icon.ico",
+      "icon": "app/assets/icon.ico",
       "extraResources": [
         {
           "from": "bin/rojo",
@@ -81,7 +80,7 @@
           ]
         }
       ],
-      "icon": "electron/assets/icon-1024.png",
+      "icon": "app/assets/icon-1024.png",
       "category": "public.app-category.developer-tools",
       "extraFiles": [
         {

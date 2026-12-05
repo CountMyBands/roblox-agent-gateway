@@ -16,7 +16,7 @@
  * Learned from: docs/REBUILD-PLAN.md §6.1, §6.3
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  */
-export const GATEWAY_RELEASE = false;
+export const GATEWAY_RELEASE = true;
 
 // ------------------------------------------------------------- startup
 
