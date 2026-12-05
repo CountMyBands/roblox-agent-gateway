@@ -35,6 +35,16 @@ uploads.stop();  // stops it and answers every long-poll at once (before a resta
 
 Schemas and result shapes are v2's. Each tool is `{name, description, inputSchema, readOnly, handler(args)}`; `description` is a getter, so a changed rule (e.g. `uploads.animations.requireApproval`) shows in the next tool list. Handlers never throw: refusals and bad arguments come back as `{ok: false, error}` with `isError: true`, as in v2. They expect `target_studio_id` in the arguments as the agent sent it (the router must not strip it) and no `intent`.
 
+## Partial upload and what the agent hears
+
+the user (batch 8, 2026-12-05): pass ones go, the rest stay queued (`UPLOADS_UPLOAD_CLEAR_AT_ONCE`).
+
+- Once the screening has spoken, the images it called clear **one by one** upload at once (`queue.runPart`, under `uploads.autoDecide.approveClear`, a Decision in Activity); the request stays `pending` with the rest. Image batches only; a pass, product or badge waits whole.
+- A violation is still left out for good (`UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`); caution and unscreened images wait for a person.
+- What went up is kept in `request.partial.byIndex`; when the rest is approved the runner hands those entries back instead of sending them again. Decline, cancel, expiry or a failure keep them in the result (`UPLOADS_TEXT_EARLY_KEPT`).
+- The upload call answers as soon as there is news (`hasNews`: something uploaded early or flagged), instead of after the whole wait. `items[].status` per image: `uploaded` (id, reference), `flagged` (verdict, severity, category, reason; `left_out` for a violation), `waiting` (why) or `failed`. The note gives the two choices (`UPLOADS_TEXT_HELD_CHOICES`): wait with `asset_request_status`, or fix the flagged ones, upload them as a new request and `cancel_asset_request` the old one. A poll that already had that news long-polls as before.
+- Severity and category come from the screening's concerns, pinned on files in `mergeChunks` (`concernIndex`, `flagOf` in screening.js).
+
 ## The dashboard API (`feature.api`)
 
 Who is calling is a `caller`:

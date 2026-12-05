@@ -45,8 +45,10 @@ export class RequestQueue extends EventEmitter {
     this.items = [];
     /** @type {Map<number, Runner>} */
     this.runners = new Map();
-    /** @type {Map<number, {resolve: (r: UploadRequest|null) => void, timer: NodeJS.Timeout}[]>} */
+    /** @type {Map<number, {resolve: (r: UploadRequest|null) => void, timer: NodeJS.Timeout, until?: ((r: UploadRequest) => boolean)|null}[]>} */
     this.waiters = new Map();
+    /** @type {Map<number, Promise<void>>} partial runs under way (runPart) */
+    this.parts = new Map();
     this.nextId = 1;
     this.draining = false;
     /** @type {((request: UploadRequest) => void)|null} a hard stop checked at the last moment before anything leaves (the upload lock) */
@@ -133,6 +135,19 @@ export class RequestQueue extends EventEmitter {
     this.save();
     this.emit('changed', request);
     if (isTerminal(request.state)) this.settle(request);
+    else this.wakeEarly(request);
+  }
+
+  /** Answers the waiters whose own condition (wait's until) now holds, before the request is decided. @param {UploadRequest} request */
+  wakeEarly(request) {
+    const waiters = this.waiters.get(request.id);
+    if (!waiters?.some((waiter) => waiter.until?.(request))) return;
+    const keep = [];
+    for (const waiter of waiters) {
+      if (waiter.until?.(request)) { clearTimeout(waiter.timer); waiter.resolve(request); } else keep.push(waiter);
+    }
+    if (keep.length) this.waiters.set(request.id, keep);
+    else this.waiters.delete(request.id);
   }
 
   /** @param {UploadRequest} request */
@@ -149,12 +164,16 @@ export class RequestQueue extends EventEmitter {
   /**
    * Resolves when the request reaches a terminal state, or after timeoutMs
    * with the request as it stands; the caller decides what to tell the agent.
-   * @param {*} id @param {number} timeoutMs @returns {Promise<UploadRequest|null>}
+   * until, when given, also answers early the moment it holds for the
+   * request (e.g. the screening has spoken and the clear images are up).
+   * @param {*} id @param {number} timeoutMs @param {((r: UploadRequest) => boolean)|null} [until]
+   * @returns {Promise<UploadRequest|null>}
    */
-  wait(id, timeoutMs) {
+  wait(id, timeoutMs, until = null) {
     const request = this.get(id);
     if (!request) return Promise.resolve(null);
     if (isTerminal(request.state)) return Promise.resolve(request);
+    if (until?.(request)) return Promise.resolve(request);
     // A restarting gateway answers at once; the request is on disk, and the
     // agent's next poll reaches the new process.
     if (this.draining) return Promise.resolve(request);
@@ -162,6 +181,7 @@ export class RequestQueue extends EventEmitter {
       /** @type {{resolve: (r: UploadRequest|null) => void, timer: NodeJS.Timeout}} */
       const waiter = {
         resolve,
+        until,
         timer: setTimeout(() => {
           const list = this.waiters.get(request.id) || [];
           this.waiters.set(request.id, list.filter((entry) => entry !== waiter));
@@ -189,7 +209,56 @@ export class RequestQueue extends EventEmitter {
 
   /** Uploads under way; a draining gateway waits for these. */
   busy() {
-    return this.items.filter((item) => item.state === 'approved' || item.state === 'running').length;
+    return this.items.filter((item) => item.state === 'approved' || item.state === 'running' || item.partRunning).length;
+  }
+
+  /**
+   * Uploads some files of a request that is still pending (the ones the
+   * screening called clear) while the rest wait for a person. The runner gets
+   * the request with runOnly = those file indexes; what each one did is kept
+   * in request.partial.byIndex, and the runner hands those entries back
+   * unchanged when the rest are approved later, so nothing uploads twice.
+   * Resolves once that part is done; null when it could not start.
+   * @param {*} id @param {number[]} indexes @param {Record<string, *>} [extra]
+   */
+  async runPart(id, indexes, extra = {}) {
+    const request = this.get(id);
+    if (!request || request.state !== 'pending' || request.blocked || request.partRunning || !indexes.length) return null;
+    const runner = this.runners.get(request.id);
+    if (!runner) return null;
+    const work = (async () => {
+      this.update(request, { partRunning: true });
+      /** @type {Record<string, *>} */
+      const byIndex = { ...(request.partial?.byIndex || {}) };
+      let error = null;
+      try {
+        this.beforeRun?.(request);
+        const media = this.snapshots.read(request);
+        const result = await runner({ ...request, runOnly: indexes }, (progress) => this.update(request, { progress }), media);
+        for (const entry of result?.items || []) if (Number.isInteger(entry?.index)) byIndex[entry.index] = entry;
+      } catch (e) {
+        const err = /** @type {*} */ (e);
+        // A batch that failed entry by entry still tried each one; a refusal before any (the lock, no key) tried none.
+        for (const entry of Array.isArray(err?.items) ? err.items : []) if (Number.isInteger(entry?.index)) byIndex[entry.index] = entry;
+        error = err?.message || String(err);
+      }
+      this.update(request, {
+        ...extra,
+        partRunning: false,
+        progress: null,
+        partial: { byIndex, at: this.iso(), ...(error ? { error } : {}) },
+      });
+    })();
+    this.parts.set(request.id, work);
+    try { await work; } finally { this.parts.delete(request.id); }
+    return request;
+  }
+
+  /** Resolves once a partial run on this request (if any) is done. @param {*} id */
+  async partDone(id) {
+    const request = this.get(id);
+    const work = request ? this.parts.get(request.id) : null;
+    if (work) await work.catch(() => {});
   }
 
   /**
@@ -199,6 +268,8 @@ export class RequestQueue extends EventEmitter {
    * @param {*} id @param {Record<string, *>} [edits] @param {Record<string, *>} [extra] fields recorded with the decision (decidedBy, approvedBy)
    */
   async approve(id, edits = {}, extra = {}) {
+    // Clear images still uploading on their own: the rest goes after them, so none is sent twice.
+    await this.partDone(id);
     const request = this.get(id);
     if (!request) throw new Error(`No request ${id}.`);
     if (request.state !== 'pending') throw new Error(`Request ${id} is already ${request.state}.`);

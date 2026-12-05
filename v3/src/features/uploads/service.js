@@ -24,7 +24,7 @@ import { AttributionError, withAttribution } from './attribution.js';
 import { AccountStore } from './accounts.js';
 import { bleedPng } from './bleed.js';
 import { createRobloxClient, priceOf } from './roblox.js';
-import { EngineMissing, hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
+import { EngineMissing, flagOf, hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
 import { createScreeningProviders } from './providers/index.js';
 import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
@@ -46,7 +46,8 @@ import {
   UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
-  UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT,
+  UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
+  UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
 } from '../../constants/uploads.js';
 import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
@@ -515,8 +516,13 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         const nowCreds = await requireCredentials(place, spec.type);
         const results = [];
         for (const [index, job] of jobs.entries()) {
+          // Uploaded (or tried) earlier on its own, when the screening called it clear: handed back as it was, never sent twice.
+          const earlier = approved.partial?.byIndex?.[index];
+          if (earlier) { results.push(earlier); continue; }
+          // A partial run sends only the files it was given (runPart).
+          if (approved.runOnly && !approved.runOnly.includes(index)) continue;
           const skipped = screenedOut(approved, index);
-          if (skipped) { results.push({ asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
+          if (skipped) { results.push({ index, asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
           progress(`Uploading ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
           try {
             const assetId = await roblox.createAsset({
@@ -526,7 +532,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             });
             ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
             /** @type {Record<string, *>} */
-            const entry = { asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
+            const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
             // The upload is permanent whatever happens next, so a failed
             // insert is reported on the entry, never as a failed upload.
             if (insertParent) {
@@ -540,7 +546,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
             }
             results.push(entry);
           } catch (error) {
-            results.push({ asset: job.asset, name: job.name, ok: false, error: errorText(error) });
+            results.push({ index, asset: job.asset, name: job.name, ok: false, error: errorText(error) });
           }
         }
         return summarize(results, nowCreds.label);
@@ -1010,8 +1016,11 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       creator: request.project?.creatorType ? `${request.project.creatorType} ${request.project.creatorId}` : null,
     };
     const items = request.result?.items;
+    const early = earlyUploaded(request);
+    // Uploaded on their own before the rest was decided: permanent whatever happens to the rest.
+    const sentNote = early ? fill(UPLOADS_TEXT_EARLY_KEPT, { count: early }) : UPLOADS_TEXT_NOTHING_SENT;
     if (request.state === 'completed') {
-      const list = items || [];
+      const list = (items || []).map((/** @type {*} */ entry) => withFlag(request, entry));
       const failed = request.result?.failed ?? list.filter((/** @type {*} */ entry) => !entry.ok).length;
       const notInserted = list.filter((/** @type {*} */ entry) => entry.inserted && !entry.inserted.ok).length;
       const screened = list.filter((/** @type {*} */ entry) => !entry.ok && String(entry.error || '').startsWith(UPLOADS_SCREENED_OUT_PREFIX)).length;
@@ -1023,7 +1032,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       return result({ ok: true, ...base, uploaded: request.result?.uploaded ?? list.filter((/** @type {*} */ entry) => entry.ok).length, failed, items: list, ...(notes.length ? { note: notes.join(' ') } : {}) });
     }
     if (request.state === 'denied') {
-      const declined = declinedItems(request);
+      const declined = withEarly(request, declinedItems(request));
       const review = request.review?.state === 'done' ? request.review : null;
       const unflagged = declined.filter((/** @type {*} */ entry) => entry.flagged === false).length;
       return result({
@@ -1033,28 +1042,111 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ...(declined.length ? { items: declined } : {}),
         ...(review ? { screening: { verdict: review.verdict, summary: review.summary || '', concerns: review.concerns || [] } } : {}),
         note: [
-          UPLOADS_TEXT_NOTHING_SENT,
+          sentNote,
           declined.length ? fill(UPLOADS_TEXT_DECLINED_REASONS, { screened: UPLOADS_SCREENED_OUT_PREFIX.trim(), declined: UPLOADS_DECLINED_PREFIX.trim() }) : '',
           onDeclineText(),
           unflagged ? fill(UPLOADS_TEXT_UNFLAGGED_IN_DECLINED, { count: unflagged }) : '',
         ].filter(Boolean).join(' '),
       }, true);
     }
-    if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items } : {}), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
+    const earlyItems = early ? { items: agentItems(request) } : {};
+    if (request.state === 'failed') return result({ ok: false, ...base, error: request.error, ...(items ? { items: items.map(stripIndex) } : earlyItems), note: UPLOADS_TEXT_FAILED_AFTER_APPROVAL }, true);
     if (request.state === 'expired') {
-      return result({ ok: false, ...base, error: request.error || fill(UPLOADS_APPROVAL_TTL_HOURS_TEXT, { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS }), note: UPLOADS_TEXT_NOTHING_SENT }, true);
+      return result({ ok: false, ...base, error: request.error || fill(UPLOADS_APPROVAL_TTL_HOURS_TEXT, { id: request.id, ttlHours: UPLOADS_APPROVAL_TTL_HOURS }), ...earlyItems, note: sentNote }, true);
     }
     if (request.state === 'cancelled') {
       return result({
         ok: false, ...base, cancel_reason: request.cancelReason || null,
         cancelled_by: request.cancelledBy?.model ? `agent (${request.cancelledBy.model})` : request.cancelledBy?.by || 'agent',
-        note: UPLOADS_TEXT_CANCELLED_NOTE,
+        ...earlyItems,
+        note: early ? sentNote : UPLOADS_TEXT_CANCELLED_NOTE,
       }, true);
     }
     if (request.state === 'approved' || request.state === 'running') {
       return result({ ok: null, ...base, progress: request.progress || null, note: fill(UPLOADS_TEXT_APPROVED_UPLOADING, { id: request.id }) });
     }
-    return result({ ok: null, ...base, note: fill(UPLOADS_TEXT_STILL_PENDING, { id: request.id }) });
+    // Pending. Once the screening has spoken, say per image what happened, and what the agent may do about it.
+    if (!hasNews(request)) return result({ ok: null, ...base, note: fill(UPLOADS_TEXT_STILL_PENDING, { id: request.id }) });
+    const list = agentItems(request);
+    const count = (/** @type {string} */ status) => list.filter((/** @type {*} */ entry) => entry.status === status).length;
+    const counts = { uploaded: count('uploaded'), flagged: count('flagged'), waiting: count('waiting'), failed: count('failed') };
+    const tally = Object.entries(counts).filter(([, n]) => n).map(([status, n]) => `${n} ${status}`).join(', ');
+    return result({
+      ok: null,
+      ...base,
+      ...counts,
+      items: list,
+      ...(request.partial?.error ? { upload_error: request.partial.error } : {}),
+      note: [fill(UPLOADS_TEXT_HELD, { tally }), fill(counts.flagged ? UPLOADS_TEXT_HELD_CHOICES : UPLOADS_TEXT_HELD_WAIT, { id: request.id })].join(' '),
+    });
+  }
+
+  /** A result entry as the agent sees it: no internal file index. @param {*} entry */
+  function stripIndex(entry) {
+    if (!isRecord(entry) || !('index' in entry)) return entry;
+    const { index: _index, ...rest } = entry;
+    return rest;
+  }
+
+  /** A finished entry the screening left out, with what it was flagged for. @param {UploadRequest} request @param {*} entry */
+  function withFlag(request, entry) {
+    const plain = stripIndex(entry);
+    if (entry?.ok !== false || !Number.isInteger(entry.index)) return plain;
+    const flag = flagOf(request.review, entry.index);
+    return flag ? { ...plain, ...flagFields(flag) } : plain;
+  }
+
+  /** @param {{verdict: string, reason: string, severity?: string, category?: string}} flag */
+  const flagFields = (flag) => ({ verdict: flag.verdict, ...(flag.severity ? { severity: flag.severity } : {}), ...(flag.category ? { category: flag.category } : {}), reason: flag.reason });
+
+  /** How many files already went up on their own (runPart). @param {*} request */
+  const earlyUploaded = (request) => Object.values(request.partial?.byIndex || {}).filter((/** @type {*} */ entry) => entry?.ok).length;
+
+  /** Rows a request carries, in order. @param {*} request */
+  const rowsOf = (request) => (Array.isArray(request.batch) ? request.batch.filter(Boolean) : []);
+
+  /** A declined request's items, with the files that went up earlier shown as uploaded. @param {*} request @param {*[]} declined */
+  function withEarly(request, declined) {
+    const byIndex = request.partial?.byIndex || {};
+    return declined.map((item, pos) => {
+      const earlier = byIndex[rowFile(rowsOf(request)[pos] || {})];
+      return earlier ? stripIndex(earlier) : item;
+    });
+  }
+
+  /**
+   * Per file, for the agent while a request is not finished: uploaded (with
+   * its id), failed, flagged (severity, category, reason; left_out when the
+   * screening keeps it off Roblox for good) or waiting for a person.
+   * @param {*} request
+   */
+  function agentItems(request) {
+    const earlier = request.partial?.byIndex || {};
+    const out = new Map((request.screenedOut || []).map((/** @type {*} */ entry) => [entry.index, entry]));
+    return rowsOf(request).map((/** @type {*} */ row) => {
+      const i = rowFile(row);
+      const item = { name: row.name || row.fileName || null, ...(row.asset != null ? { asset: row.asset } : {}) };
+      const done = earlier[i];
+      if (done?.ok) return { ...item, status: 'uploaded', id: done.id, reference: done.reference };
+      if (done) return { ...item, status: 'failed', error: done.error };
+      const left = out.get(i);
+      if (left?.by === 'user') return { ...item, status: 'declined', reason: left.reason };
+      const flag = flagOf(request.review, i);
+      if (left) return { ...item, status: 'flagged', ...flagFields(flag || { verdict: 'violation', reason: left.reason }), left_out: true };
+      if (flag) return { ...item, status: 'flagged', ...flagFields(flag) };
+      const review = request.review;
+      const why = review?.state === 'running' ? 'still being screened'
+        : review?.state !== 'done' || !Array.isArray(review.images) || !review.images.some((/** @type {*} */ e) => e.index === i) ? 'not screened'
+          : 'a person approves it';
+      return { ...item, status: 'waiting', why };
+    });
+  }
+
+  /** The screening has spoken and something came of it: images uploaded early, or flagged. @param {*} request */
+  function hasNews(request) {
+    if (!request.settledAt || request.partRunning) return false;
+    if (earlyUploaded(request) || request.partial?.error) return true;
+    return rowsOf(request).some((/** @type {*} */ row) => flagOf(request.review, rowFile(row)) !== null);
   }
 
   // ----------------------------------------------------- auto-decisions
@@ -1084,8 +1176,37 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   async function applyVerdict(request, verdict, note = '') {
     if (verdict === 'clear' && rules.get('uploads.autoDecide.approveClear') && coverageOk(request)) {
       await autoApprove(request, 'uploads.autoDecide.approveClear', 'screening', `the screening called every image clear${note}`);
+      return;
     }
-    // A caution verdict always goes to a person (UPLOADS_AUTO_DECIDE_CAUTION).
+    // A caution verdict always goes to a person (UPLOADS_AUTO_DECIDE_CAUTION),
+    // but only the images it is about: the clear ones go now.
+    await uploadClearOnes(request);
+  }
+
+  /**
+   * Partial upload (UPLOADS_UPLOAD_CLEAR_AT_ONCE): the images the screening
+   * called clear one by one go up now, under uploads.autoDecide.approveClear;
+   * the flagged and unscreened ones stay pending for a person. Image batches
+   * only: a pass, product or badge waits whole.
+   * @param {UploadRequest} request
+   */
+  async function uploadClearOnes(request) {
+    if (!UPLOADS_UPLOAD_CLEAR_AT_ONCE || !rules.get('uploads.autoDecide.approveClear')) return;
+    if (request.state !== 'pending' || request.blocked || request.noAutoDecide || request.batchKind !== 'media') return;
+    const review = request.review;
+    if (review?.state !== 'done' || !Array.isArray(review.images)) return;
+    const out = new Set((request.screenedOut || []).map((/** @type {*} */ entry) => entry.index));
+    const earlier = request.partial?.byIndex || {};
+    const rows = rowsOf(request).map((/** @type {*} */ row) => rowFile(row)).filter((/** @type {number} */ i) => i >= 0 && !out.has(i) && !earlier[i]);
+    const clear = rows.filter((/** @type {number} */ i) => review.images.some((/** @type {*} */ entry) => entry.index === i && entry.verdict === 'clear'));
+    if (!clear.length || clear.length === rows.length) return;
+    const held = rows.length - clear.length;
+    activity.decide({
+      rule: 'uploads.autoDecide.approveClear', action: 'approve', machine: request.project?.machine,
+      summary: `Uploaded ${clear.length} of ${rowsOf(request).length} from request #${request.id} without asking: the screening called them clear; ${held} wait${held === 1 ? 's' : ''} for a person`,
+      detail: { id: request.id, tool: request.tool, uploaded: clear, held },
+    });
+    await queue.runPart(request.id, clear, { partBy: 'screening' });
   }
 
   /** What the screening may decide on its own. @param {UploadRequest} request */
@@ -1093,6 +1214,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (request.state !== 'pending' || request.blocked || request.noAutoDecide) return;
     const verdict = request.review?.verdict;
     if (verdict !== 'violation') return applyVerdict(request, verdict);
+    // With the rail off, a violation is a flag like caution: it waits for a person.
+    if (!UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS) return uploadClearOnes(request);
     // A violation is always declined (UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS).
     // Images flagged on their own are left out and the rest go on as their
     // own verdict allows; the whole request is refused only when nothing
@@ -1115,6 +1238,11 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     await applyVerdict(request, split.restVerdict, ` (without the ${skipped} it flagged)`);
   }
 
+  /** The screening's part is over (verdict applied, clear images up): an upload call waiting on it may answer now. @param {UploadRequest} request */
+  function markSettled(request) {
+    if (request.state === 'pending' && !request.settledAt) queue.update(request, { settledAt: new Date(now()).toISOString() });
+  }
+
   /**
    * Advisory screening, started the moment a request exists and never waited
    * on by the card: the verdict lands when ready.
@@ -1133,6 +1261,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.engine}${verdict.model ? ` ${verdict.model}` : ''}, ${verdict.calls} call(s))` });
         queue.update(request, { review: { state: 'done', ...verdict } });
         await applyScreeningPolicy(request);
+        markSettled(request);
         announceIfWaiting(request);
       })
       .catch((error) => {
@@ -1145,6 +1274,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           activity.decide({ rule: error.setting, action: 'hold', machine: request.project?.machine, summary: `Upload request #${request.id} waits for a person: the screening engine '${error.engine}' is not installed`, agentText: error.message, detail: { id: request.id, engine: error.engine } });
         }
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening failed for request #${request.id}: ${errorText(error)}; a person decides` });
+        markSettled(request);
         announceIfWaiting(request);
       });
     screenings.add(work);
@@ -1166,7 +1296,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     // from this one call (UPLOADS_APPROVAL_ANSWER_INLINE).
     if (UPLOADS_APPROVAL_ANSWER_INLINE) await approveIfNothingToReview(request);
     else void approveIfNothingToReview(request);
-    const decided = await queue.wait(request.id, waitMs);
+    // Answers early once the screening has spoken and something came of it
+    // (clear ones uploaded, some flagged), so the agent can choose: wait, or fix and re-upload.
+    const decided = await queue.wait(request.id, waitMs, hasNews);
     return describeOutcome(decided || queue.get(request.id));
   }
 
@@ -1205,18 +1337,20 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    * each cancel is recorded with its model and reason).
    * @param {*} args
    */
-  function cancelTool(args) {
+  async function cancelTool(args) {
     const id = args.request_id;
     if (id === undefined || id === null || String(id).trim() === '') throw new ToolError('cancel_asset_request needs request_id: the id the upload tool returned.');
     const reason = String(args.reason ?? '').trim();
     if (UPLOADS_CANCEL_REQUIRE_REASON && !reason) throw new ToolError(UPLOADS_CANCEL_REQUIRE_REASON_TEXT);
+    await queue.partDone(id);
     const request = queue.get(id);
     if (!request) return failure(`No request ${id}.`);
     if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, error: cancelRefusal(request) }, true);
     const model = args.model ? String(args.model).trim() : null;
     queue.cancel(request.id, { reason, by: 'agent', model });
     activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} cancelled by an agent${model ? ` (${model})` : ''}: ${reason}` });
-    return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, note: UPLOADS_TEXT_CANCEL_DONE });
+    const early = earlyUploaded(request);
+    return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, note: early ? fill(UPLOADS_TEXT_EARLY_KEPT, { count: early }) : UPLOADS_TEXT_CANCEL_DONE });
   }
 
   /** @type {Record<string, (args: *) => Promise<UploadRequest>>} */
@@ -1246,9 +1380,10 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         const request = queue.get(args.request_id);
         if (!request) return failure(`No request ${args.request_id}.`);
         if (args.wait === false) return describeOutcome(request);
-        return describeOutcome(await queue.wait(request.id, waitMs));
+        // Early only on news that was not there when the agent asked, so polling a held request still waits.
+        return describeOutcome(await queue.wait(request.id, waitMs, hasNews(request) ? null : hasNews));
       }
-      if (name === 'cancel_asset_request') return cancelTool(args);
+      if (name === 'cancel_asset_request') return await cancelTool(args);
       if (name === 'upload_animations') return await animationsTool(args);
       const builder = builders[name];
       if (!builder) return failure(`Unknown asset tool '${name}'.`);
@@ -1356,8 +1491,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       const who = approver(caller, 'decline', id);
       const request = queue.get(id);
       if (!request) throw new Error(`No request ${id}.`);
-      activity.event({ type: 'upload-declined', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}${reason ? `: ${reason}` : ''}` });
-      return structuredClone(queue.deny(id, reason, { declinedBy: who }));
+      const deny = () => {
+        activity.event({ type: 'upload-declined', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} declined ${who === 'hub' ? 'on the hub' : `from '${who}'`}${reason ? `: ${reason}` : ''}` });
+        return structuredClone(queue.deny(id, reason, { declinedBy: who }));
+      };
+      // Its clear images are uploading right now: decline the rest once they are up (a promise only then).
+      return request.partRunning ? queue.partDone(id).then(deny) : deny();
     },
     /**
      * A request file's snapshot for the card preview, with the headers to send
@@ -1566,7 +1705,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       required: ['target_studio_id', 'badges', 'model'],
       additionalProperties: false,
     }),
-    tool('asset_request_status', () => 'Wait on an approval request (long-polls); call it again while it is STILL PENDING - never create a second request. Returns the original tool\'s result, which can be PARTLY UPLOADED: read each item\'s ok/error. state is pending, approved/running (uploading), completed, failed, denied (declined by the user or the screening; items[].error says why for each), expired or cancelled (withdrawn with cancel_asset_request).', {
+    tool('asset_request_status', () => UPLOADS_TEXT_STATUS_TOOL, {
       type: 'object',
       properties: {
         request_id: { type: 'integer', description: 'From the pending result.' },
@@ -1575,7 +1714,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       required: ['request_id'],
       additionalProperties: false,
     }, true),
-    tool('cancel_asset_request', () => "Withdraw an approval request that is still pending (from any upload_* or update_* tool) when you no longer want it, e.g. the user rejected the file. Cancel it yourself instead of asking the user to decline it. Nothing is sent to Roblox, it leaves the user's queue, and History shows it cancelled with your reason; anyone waiting on it gets state 'cancelled'. Refused once it is approved or uploading (part may already be on Roblox) or already decided. Cancel only requests you made.", {
+    tool('cancel_asset_request', () => UPLOADS_TEXT_CANCEL_TOOL, {
       type: 'object',
       properties: {
         request_id: { type: 'integer', description: "From the upload tool's result." },

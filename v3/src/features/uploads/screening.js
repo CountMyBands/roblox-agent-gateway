@@ -262,8 +262,50 @@ export function mergeChunks(request, chunks, parts) {
     verdict,
     summary: parts.length === 1 ? parts[0].summary : parts.map((part, index) => `Images ${index * SCREENING_MAX_IMAGES_PER_CALL + 1}-${index * SCREENING_MAX_IMAGES_PER_CALL + chunks[index].length}: ${part.summary}`).join(' '),
     worstCase: worstCases.join(' ') || 'none found',
-    concerns: parts.flatMap((part) => part.concerns || []),
+    // Each concern names its image as the prompt labelled it ('Image 3: sword.png'); the file index is added so a flagged image's severity and category can be told to the agent.
+    concerns: parts.flatMap((part, at) => (part.concerns || []).map((/** @type {*} */ concern) => {
+      const index = concernIndex(request, chunks[at], concern);
+      return index === null ? concern : { ...concern, index };
+    })),
     images: perImage,
+  };
+}
+
+/**
+ * Which file a concern is about: the image number the prompt gave it within
+ * its call, else its label; null when it names neither.
+ * @param {*} request @param {string[]} chunk @param {*} concern
+ */
+export function concernIndex(request, chunk, concern) {
+  const text = String(concern?.image ?? '');
+  const files = request.files || [];
+  const number = Number(/(\d+)/.exec(text)?.[1]);
+  if (Number.isInteger(number) && number >= 1 && number <= chunk.length) return files.indexOf(chunk[number - 1]);
+  const named = chunk.find((file) => text.includes(labelFor(request, file)));
+  return named ? files.indexOf(named) : null;
+}
+
+const CONCERN_SEVERITY = /** @type {Record<string, number>} */ ({ low: 1, medium: 2, high: 3 }); // not-a-rule: the schema's severities in order
+
+/**
+ * What the screening said about one file, for the agent: its verdict, the
+ * reason, and the worst concern's severity and category (the standard it
+ * falls under). null when the file has no verdict of its own or is clear.
+ * @param {*} review @param {number} index
+ * @returns {{verdict: string, reason: string, severity?: string, category?: string}|null}
+ */
+export function flagOf(review, index) {
+  if (review?.state !== 'done' || !Array.isArray(review.images)) return null;
+  const own = review.images.find((/** @type {*} */ entry) => entry.index === index);
+  if (!own || own.verdict === 'clear') return null;
+  const worst = (review.concerns || [])
+    .filter((/** @type {*} */ concern) => concern.index === index)
+    .sort((/** @type {*} */ a, /** @type {*} */ b) => (CONCERN_SEVERITY[b.severity] || 0) - (CONCERN_SEVERITY[a.severity] || 0))[0];
+  return {
+    verdict: own.verdict,
+    reason: own.reason || (own.verdict === 'violation' ? 'flagged as a violation of the Community Standards' : 'needs a judgement call'),
+    ...(worst?.severity ? { severity: String(worst.severity) } : {}),
+    ...(worst?.area ? { category: String(worst.area) } : {}),
   };
 }
 

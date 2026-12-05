@@ -651,7 +651,7 @@ export const UPLOADS_TEXT_STILL_PENDING = 'STILL PENDING: nothing has been sent 
  * Applies to: upload_images
  * Was the fixed rule uploads.text.partialScreening.
  */
-export const UPLOADS_TEXT_PARTIAL_SCREENING = "Images the screening flags are left out (error 'screening: <reason>'; edit each one to fix that reason and upload it again yourself in a new request, never unchanged) and the rest upload, so read each item's ok/error.";
+export const UPLOADS_TEXT_PARTIAL_SCREENING = "Images the screening calls clear upload at once; flagged and unscreened ones wait for a person, and the call answers as soon as that is known, with items[].status per image: uploaded (id), flagged (severity, category, reason) or waiting. A violation is left out for good (left_out). Then either wait (asset_request_status) or fix the flagged ones, upload them as a new request and cancel_asset_request the old one. Never resend an image unchanged.";
 
 /**
  * Flagged icons in a pass, product or badge batch.
@@ -671,6 +671,56 @@ export const UPLOADS_TEXT_PARTIAL_ICONS = "Entries whose icon the screening flag
  * Was the fixed rule uploads.text.partlyUploaded.
  */
 export const UPLOADS_TEXT_PARTLY_UPLOADED = "PARTLY UPLOADED: {screened} left out because the screening flagged them (items[].error starts 'screening:'). Edit each one to fix its reason and upload it again yourself in a new request - never unchanged, and without asking the user first.";
+
+/**
+ * A request held for a person after some images went up or were flagged; {tally} is e.g. '3 uploaded, 2 flagged, 1 waiting'.
+ *
+ * Why: The agent learns at once what went up, what was flagged and why, instead of a bare STILL PENDING (the user 2026-12-05).
+ * Applies to: upload_images, asset_request_status
+ */
+export const UPLOADS_TEXT_HELD = 'WAITING FOR A PERSON: {tally}; items[].status says which. Uploaded ones are permanent.';
+
+/**
+ * The agent's two choices when images were flagged.
+ *
+ * Why: the user: the agent decides whether to wait for him or fix the images and re-upload; cancelling the old request keeps duplicates off his queue.
+ * Applies to: upload_images, asset_request_status
+ */
+export const UPLOADS_TEXT_HELD_CHOICES = "Choose: wait for the person (call asset_request_status with request_id {id}; it long-polls), or fix each flagged image for its reason, upload the fixed ones as a new request, then cancel_asset_request {id} so the person sees no duplicates. Cancelling withdraws everything still waiting on {id}, so put any 'waiting' ones in the new request too. Never resend an image unchanged.";
+
+/**
+ * Held with nothing flagged (the rest was not screened, or waits by rule).
+ *
+ * Why: Nothing to fix, so the only choice is to keep waiting on the same request.
+ * Applies to: upload_images, asset_request_status
+ */
+export const UPLOADS_TEXT_HELD_WAIT = 'The rest waits for a person: call asset_request_status with request_id {id} to keep waiting (it long-polls). Do NOT resend them.';
+
+/**
+ * asset_request_status's description.
+ *
+ * Why: Agents keep polling the same request, never resend, and read the per-image status while it is held.
+ * v2: lib/assets/service.js (asset_request_status)
+ * Applies to: asset_request_status
+ */
+export const UPLOADS_TEXT_STATUS_TOOL = "Wait on an approval request (long-polls); call it again while it is pending - never create a second request. Returns the original tool's result. While pending after screening, items[].status says per image: uploaded (id), flagged (severity, category, reason; left_out = never uploads) or waiting for a person. Finished results can be PARTLY UPLOADED: read each item's ok/error. state is pending, approved/running (uploading), completed, failed, denied (declined by the user or the screening; items[].error says why), expired or cancelled.";
+
+/**
+ * cancel_asset_request's description.
+ *
+ * Why: Agents withdraw what they no longer want themselves, including the flagged leftovers of a request they fixed and re-uploaded, so the user never sees duplicates.
+ * v2: lib/assets/service.js (cancel_asset_request)
+ * Applies to: cancel_asset_request
+ */
+export const UPLOADS_TEXT_CANCEL_TOOL = "Withdraw an approval request that is still pending (from any upload_* or update_* tool) when you no longer want it: the user rejected the file, or you fixed its flagged images and uploaded them as a new request. Cancel it yourself instead of asking the user to decline it. What still waits on it never reaches Roblox and leaves the user's queue; images it already uploaded stay. History shows it cancelled with your reason. Refused once it is approved or uploading, or already decided. Cancel only requests you made.";
+
+/**
+ * Images that went up early on a request that then was declined, cancelled, expired or failed.
+ *
+ * Why: "Nothing was sent to Roblox" would be false; the early ones are permanent and must not be uploaded again.
+ * Applies to: upload_images, asset_request_status, cancel_asset_request
+ */
+export const UPLOADS_TEXT_EARLY_KEPT = '{count} clear image(s) were already uploaded and are permanent (items with ok: true, or status uploaded, carry the id); do not upload them again. Nothing else was sent to Roblox.';
 
 /**
  * Unflagged items in a declined batch.
@@ -1075,6 +1125,15 @@ export const UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS = true;
  * Was the rule uploads.autoDecide.splitViolations (a setting until 2026-12-04).
  */
 export const UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS = true;
+
+/**
+ * Upload the clear images of a batch at once.
+ *
+ * Why: the user (batch 8, 2026-12-05): pass ones go, the rest stay queued. Images the screening called clear one by one upload as soon as it has spoken (under the setting uploads.autoDecide.approveClear); flagged and unscreened ones wait for a person. Image batches only; a pass, product or badge waits whole.
+ * Same for everyone: a clear image needs no person while clear images are approved without asking; turning that setting off holds them all.
+ * Applies to: upload_images
+ */
+export const UPLOADS_UPLOAD_CLEAR_AT_ONCE = true;
 
 /**
  * What happens on a caution verdict.
