@@ -5,7 +5,7 @@
 // prompt and what a failed screening does are fixed in src/constants/screening.js.
 // v2: lib/assets/review.js and reference/screening-prompt.md.
 import { defineRule, t } from '../define.js';
-import { SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
+import { SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_MODEL_SUGGESTIONS } from '../../constants/screening.js';
 
 const group = 'screening';
 const IMAGE_TOOLS = ['upload_images', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges'];
@@ -30,8 +30,8 @@ export default [
   }),
   defineRule({
     id: 'screening.model', title: 'Screening model', group,
-    type: t.text({ suggest: { by: 'screening.engine', values: SCREENING_MODEL_SUGGESTIONS } }), default: '', level: 'advanced',
-    why: "The model the screening engine judges with; empty uses that engine's own default model.",
+    type: t.text({ suggest: { by: 'screening.engine', values: SCREENING_MODEL_SUGGESTIONS, defaults: SCREENING_ENGINE_DEFAULT_MODEL } }), default: '', level: 'advanced',
+    why: 'The model the screening engine judges with; empty uses the default named in the list (SCREENING_ENGINE_DEFAULT_MODEL: Haiku for Claude Code).',
     v2: 'lib/assets/review.js:26 (assets.review.model)',
   }),
   defineRule({
@@ -42,8 +42,8 @@ export default [
   }),
   defineRule({
     id: 'screening.fallbackModel', title: 'Fallback model', group,
-    type: t.text({ suggest: { by: 'screening.fallbackEngine', values: SCREENING_MODEL_SUGGESTIONS } }), default: '', level: 'advanced',
-    why: "The model the fallback engine judges with; empty uses that engine's own default model.",
+    type: t.text({ suggest: { by: 'screening.fallbackEngine', values: SCREENING_MODEL_SUGGESTIONS, defaults: SCREENING_ENGINE_DEFAULT_MODEL } }), default: '', level: 'advanced',
+    why: 'The model the fallback engine judges with; empty uses the default named in the list (SCREENING_ENGINE_DEFAULT_MODEL).',
     v2: 'lib/assets/review.js:30,477-492 (assets.review.fallbackModel)',
   }),
   defineRule({

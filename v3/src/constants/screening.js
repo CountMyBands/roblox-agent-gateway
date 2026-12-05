@@ -35,6 +35,14 @@ export const SCREENING_MODEL_SUGGESTIONS = Object.freeze({
 });
 
 /**
+ * The model each screening engine judges with while its model setting (screening.model, screening.fallbackModel) is empty; the Settings dropdown names it as "<model> (default)".
+ *
+ * Why: the user (2026-12-04) wants the dropdown to name the model rather than say "Codex default", and Haiku by default for Claude Code. Codex runs with the user's own config not loaded, so its default is named here too: the newest model in SCREENING_MODEL_SUGGESTIONS.
+ * v2: none (v2 left -m out, so Codex used its built-in default)
+ */
+export const SCREENING_ENGINE_DEFAULT_MODEL = Object.freeze({ codex: 'gpt-6.2-sol', claude: 'claude-haiku-5-5' });
+
+/**
  * What a person and the Activity feed are told when the chosen screening engine's program is not installed; {placeholders} are filled in at runtime.
  *
  * Why: A missing program must hold the request for a person with a reason that names the setting, never pass it silently. The wording keeps "Could not run '...':" and "not found on PATH" so it stays a local failure (SCREENING_LOCAL_FAILURE_PATTERN): no fallback hides a wrong setting.

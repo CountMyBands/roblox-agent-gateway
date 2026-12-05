@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_COMMAND, SCREENING_CLAUDE_EFFORTS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CLAUDE_MEDIA_TYPES,
-  SCREENING_CLAUDE_PATHS, SCREENING_CLAUDE_STDOUT_KEEP_CHARS, SCREENING_CLAUDE_STRIPPED_ENV, SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
+  SCREENING_CLAUDE_PATHS, SCREENING_CLAUDE_STDOUT_KEEP_CHARS, SCREENING_CLAUDE_STRIPPED_ENV, SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
 } from '../../../constants/screening.js';
 import { imageLabel } from '../screening.js';
 import { isModelName, launchLine, resolveCommand, withoutEnv } from './program.js';
@@ -127,7 +127,8 @@ export function createClaudeProvider({ spawn = nodeSpawn, env = process.env, pla
       const program = find();
       if (!program) throw new Error(`Could not run '${command}': not found on PATH.`);
       const input = claudeInput(prompt, images, labels);
-      const args = claudeArgs({ model, effort, schema });
+      // An empty model setting judges with the named default (SCREENING_ENGINE_DEFAULT_MODEL), never Claude Code's own.
+      const args = claudeArgs({ model: model || SCREENING_ENGINE_DEFAULT_MODEL.claude, effort, schema });
       return new Promise((resolve, reject) => {
         const started = now();
         const line = launchLine(program, args, env);

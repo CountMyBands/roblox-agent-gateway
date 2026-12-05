@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_CODEX_PATHS, SCREENING_CODEX_SANDBOX_ARGS, SCREENING_CODEX_STRIPPED_ENV, SCREENING_COMMAND,
-  SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
+  SCREENING_ENGINE_DEFAULT_MODEL, SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
 } from '../../../constants/screening.js';
 import { isModelName, launchLine, resolveCommand as findProgram, withoutEnv } from './program.js';
 
@@ -54,7 +54,8 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
       const schemaPath = path.join(workDir, 'schema.json');
       const outputPath = path.join(workDir, 'verdict.json');
       fs.writeFileSync(schemaPath, schema);
-      const args = codexArgs({ model, effort, workDir, schemaPath, outputPath, images });
+      // An empty model setting judges with the named default (SCREENING_ENGINE_DEFAULT_MODEL), never Codex's built-in one.
+      const args = codexArgs({ model: model || SCREENING_ENGINE_DEFAULT_MODEL.codex, effort, workDir, schemaPath, outputPath, images });
       return new Promise((resolve, reject) => {
         const started = now();
         const line = launchLine(program, args, env);
