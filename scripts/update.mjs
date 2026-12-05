@@ -6,14 +6,20 @@
 // held. A build another program holds open is never half-emptied: the new one
 // runs from dist/win-unpacked-<commit> instead, until a later update can move it in.
 //
-//   npm run update            the normal path
-//   npm run update -- --force kill the old app if it will not stop by itself
+//   npm run update                         the normal path: ships HEAD, as committed
+//   npm run update -- --force              kill the old app if it will not stop by itself
+//   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
+//
+// With uncommitted edits in the checkout (another session's work in progress),
+// the build is packed from a clean copy of HEAD (git archive, plus the ignored
+// bin/rojo and a junction to node_modules), so half-done work never ships.
 //
 // The running app may be a build from another checkout (the repo folder
 // moved); it is asked to stop through its own exe.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
@@ -25,6 +31,7 @@ const EXE = path.join(LIVE, EXE_NAME);
 const NEXT_OUT = path.join(ROOT, "dist", "next");
 const NEXT = path.join(NEXT_OUT, "win-unpacked");
 const FORCE = process.argv.includes("--force");
+const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
 
 if (process.platform !== "win32") {
   console.error("npm run update drives the packaged Windows app; on this platform run `npm run pack` and restart the app yourself.");
@@ -79,7 +86,20 @@ say(before ? `doorway ${before.version} is up (pid ${before.pid}); agents will w
 // and buildDirty in the packed app).
 const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8", windowsHide: true });
 const commit = /^[0-9a-f]{40}$/.test(git("rev-parse", "HEAD").stdout.trim()) ? git("rev-parse", "HEAD").stdout.trim() : null;
-const dirty = commit ? git("status", "--porcelain").stdout.trim() !== "" : false;
+const treeDirty = commit ? git("status", "--porcelain", "--untracked-files=no").stdout.trim() !== "" : false;
+// Where the pack runs: the checkout, or a clean copy of HEAD when it has uncommitted edits.
+let packRoot = ROOT;
+if (treeDirty && !WITH_UNCOMMITTED) {
+  packRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rag-update-"));
+  const tar = path.join(packRoot, "head.tar");
+  execFileSync("git", ["-C", ROOT, "archive", "--format=tar", "-o", tar, "HEAD"], { windowsHide: true });
+  execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", tar, "-C", packRoot], { windowsHide: true }); // Windows' bsdtar: Git Bash's GNU tar reads "C:" as a remote host
+  fs.rmSync(tar);
+  fs.cpSync(path.join(ROOT, "bin", "rojo"), path.join(packRoot, "bin", "rojo"), { recursive: true });
+  fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(packRoot, "node_modules"), "junction");
+  say(`the checkout has uncommitted edits; packing HEAD as committed (--with-uncommitted ships them)`);
+}
+const dirty = treeDirty && WITH_UNCOMMITTED;
 // The Electron npm installed (node_modules/electron/dist) when it is the
 // version package.json names, so packing never waits on GitHub's release
 // downloads (electron-builder fetches its checksums from there every time).
@@ -92,13 +112,15 @@ try {
 const packFlags = [
   ...(commit ? [`-c.extraMetadata.buildCommit=${commit}`, `-c.extraMetadata.buildDirty=${dirty}`] : []),
   ...(localElectron ? [`-c.electronDist=${electronDist}`] : []),
-  "-c.directories.output=dist/next",
+  `-c.directories.output=${NEXT_OUT}`,
 ];
 const buildInfo = packFlags.length ? ` -- ${packFlags.map((flag) => `"${flag}"`).join(" ")}` : "";
 say(`packing${commit ? ` ${commit.slice(0, 7)}${dirty ? " with uncommitted changes" : ""}` : ""}...`);
 try { fs.rmSync(NEXT_OUT, { recursive: true, force: true }); }
 catch (error) { console.error(`[update] ${heldMessage(NEXT_OUT, error.code)} The running app was not touched.`); process.exit(1); }
-const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: ROOT, stdio: "inherit", shell: true, env: cleanEnv() });
+const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: packRoot, stdio: "inherit", shell: true, env: cleanEnv() });
+// The clean copy's junction goes first, so removing the copy can never reach the checkout's node_modules.
+if (packRoot !== ROOT) { fs.rmSync(path.join(packRoot, "node_modules")); fs.rmSync(packRoot, { recursive: true, force: true }); }
 if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {
   console.error(`[update] npm run pack failed (exit ${pack.status}). The running app was not touched.`);
   process.exit(1);
