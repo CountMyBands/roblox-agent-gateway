@@ -95,7 +95,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 - **Fallback rules:** an empty upload slot uses the Generic key only if it has that use's scopes; otherwise it shows amber `"No key · uploads refused"`. An empty `Generic Open Cloud` slot (non-upload calls) shows grey `"Uses Studio's sign-in"`.
 - **Auto-grant switch (`POST /api/keys/options { autoGrant }`):** default off, labelled `"Let my game use what an alt uploads (can't be undone)"`. Turning it **ON** requires an inline amber confirm (since Roblox cannot undo grants); turning it **OFF** applies immediately.
 - Drag-and-drop + click slot picker + `Swap in for ▾` bulk alt-account replacement with scope warning and a 10 s Undo toast.
-- Below slots: `Roblox cookie`, read-only `Studio sign-in`, and collapsed `Gateway secrets`.
+- Below slots: `Roblox cookie` and collapsed `Gateway secrets`.
 
 ### Activity
 - Default `Agents` chip hides routine Gateway startup/reconnect chatter (kept under `Everything` and `System`), plus `Needs you`, wide machine selector, and search.

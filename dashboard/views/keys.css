@@ -1,6 +1,6 @@
 /* Keys (the user's pick: Option B's clean table with the API keys list ABOVE the
    slot rows, no sidebar). Calm grey when healthy, amber only on missing scope
-   or no key, red only on failed or signed out. Follow docs/DESIGN.md. */
+   or no key, red only on failed. Follow docs/DESIGN.md. */
 
 .ky-page { position: absolute; inset: 0; overflow: auto; padding: 20px 24px 40px; }
 .ky-in { max-width: 920px; display: flex; flex-direction: column; gap: 20px; }

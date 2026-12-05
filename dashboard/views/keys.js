@@ -1,6 +1,6 @@
 // Keys (the user's pick: Option B's layout, with the key list ABOVE the slot rows,
 // not in a sidebar). Calm grey when healthy, amber only on missing scope / no key,
-// red only on failed / signed out. Follow docs/DESIGN.md.
+// red only on failed. Follow docs/DESIGN.md.
 import { h, render, icon, ago, poll, humanError, showToast, notifyShell } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
@@ -52,7 +52,6 @@ export async function mount(ctx) {
 
   const hub = isHub();
   let data = null;
-  let map = null;
   let error = null;
   let openKey = ctx.query?.get('key') || null;
   let focusSlot = ctx.query?.get('focus') || null;
@@ -77,7 +76,7 @@ export async function mount(ctx) {
 
   async function refresh() {
     try {
-      [data, map] = await Promise.all([get('/keys'), get('/devices-map').catch(() => null)]);
+      data = await get('/keys');
       if (data?.options && typeof data.options.autoGrant === 'boolean') autoGrant = data.options.autoGrant;
       error = null;
     } catch (e) {
@@ -247,9 +246,8 @@ export async function mount(ctx) {
               h('button', { class: 'btn small warn', onclick: () => void toggleAutoGrant(true) }, 'Turn on auto-grant'),
               h('button', { class: 'btn small', onclick: () => { askAutoGrant = false; draw(); } }, 'Keep off'))) : null)),
 
-      // 3. LOWER QUIET SECTIONS (Roblox cookie, Studio sign-in, collapsed Gateway secrets)
+      // 3. LOWER QUIET SECTIONS (Roblox cookie, collapsed Gateway secrets)
       cookieSection(),
-      signInSection(),
       (data.gateway ?? []).length ? h('details', { class: 'card ky-fold' },
         h('summary', null, h('span', null, '▸'), icon('lock'), h('span', null, 'Gateway secrets'), h('span', { class: 'r' }, `${data.gateway.length} internal tokens · read-only`)),
         h('div', null, data.gateway.map((g) => h('div', { class: 'ky-row' },
@@ -444,23 +442,6 @@ export async function mount(ctx) {
                   h('button', { class: 'btn small', onclick: () => { removingCookie = true; draw(); } }, 'Remove'),
                 ] : null,
               ] : (hub ? h('button', { class: 'btn small', onclick: () => openDialog('cookie') }, 'Set cookie') : null)))));
-  }
-
-  function signInSection() {
-    const machines = (map?.machines ?? []).slice().sort((a, b) => Number(b.id === map?.hub) - Number(a.id === map?.hub));
-    return h('section', { 'aria-label': 'Studio sign-in' },
-      h('div', { class: 'ky-h quiet' }, h('h2', null, 'Studio sign-in'), h('span', { class: 'cap' }, 'Read-only · used when Generic slot is empty')),
-      h('div', { class: 'card' }, machines.length ? machines.map((m) => {
-        const out = m.signIn === 'signed_out';
-        return h('div', { class: `ky-row${out ? ' crit' : ''}` },
-          icon(/macbook|laptop/i.test(m.label || '') ? 'laptop' : 'monitor'),
-          h('span', { class: 'ink' }, m.label || m.id),
-          m.id === map?.hub ? h('span', { class: 'tag' }, 'Hub') : null,
-          h('span', { class: `r${out ? ' crit' : ''}` },
-            out ? h('span', { class: 'dot bad' }) : null,
-            h('span', null, out ? `Signed out${m.signInSince ? ` · ${ago(m.signInSince)} ago` : ''}` : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked'),
-            out ? h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/devices/machine/${encodeURIComponent(m.id)}`, { fromLabel: 'Keys', fromHash: '#/keys' }) }, 'Open on Devices ›') : null));
-      }) : h('div', { class: 'ky-row muted' }, 'No machines connected yet.')));
   }
 
   const onDocClick = () => {
