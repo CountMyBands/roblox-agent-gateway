@@ -68,11 +68,13 @@ export function windowStatus(studio, { copy = null, now }) {
 
 /**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
- * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hub: boolean, now: number}} counts
+ * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
+ * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
  * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean}}
  */
-export function machineState(m, { studios, copies, rojo, hub, now }) {
-  void now;
+export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now }) {
+  void now; void rojo;
+  const more = hidden ? ` · ${hidden} more ${hidden === 1 ? 'project' : 'projects'}` : '';
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
     if (m.state === 'connecting' && !m.downSince) return { error: null, sub: 'Connecting…', offline: true };
@@ -80,9 +82,9 @@ export function machineState(m, { studios, copies, rojo, hub, now }) {
     return { error: STATUS.unreachable(since), sub: '', offline: true };
   }
   if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
-  if (hub) return { error: null, sub: `${rojo} Rojo · ${plural(studios, 'Studio')}`, offline: false };
-  if (m.roles?.includes('playtests')) return { error: null, sub: `Playtest copies · ${copies}${Number.isFinite(m.testCopiesMax) ? ` of ${m.testCopiesMax}` : ''}`, offline: false };
-  return { error: null, sub: studios ? plural(studios, 'Studio') : 'No Studio open', offline: false };
+  if (hub) return { error: null, sub: `${plural(studios, 'Studio')}${more}`, offline: false };
+  if (m.roles?.includes('playtests')) return { error: null, sub: `Playtest copies · ${copies}${Number.isFinite(m.testCopiesMax) ? ` of ${m.testCopiesMax}` : ''}${more}`, offline: false };
+  return { error: null, sub: `${studios ? plural(studios, 'Studio') : 'No Studio open'}${more}`, offline: false };
 }
 
 /**
@@ -173,10 +175,30 @@ export function buildModel(map, now = Date.now()) {
     }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
-    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hub, now });
+    // Only active projects on the map and list (the user, 2026-12-05: "a Studio
+    // window and projects that are syncing"): a group shows when it has a
+    // window or copy, a project syncing, or a Rojo server that failed (it needs
+    // him). Idle and stopped projects stay in the side panel and the pickers.
+    const shows = (/** @type {*} */ g) => g.rows.some((/** @type {*} */ r) => r.kind !== 'rojo' || r.holder || r.status?.tone === 'crit');
+    const filled = groups.filter((g) => g.rows.length);
+    const hidden = filled.filter((g) => !shows(g));
+    // Separate lists (the user, 2026-12-05): the machine's Rojo projects, its
+    // Studio windows, then its test copies. A syncing project's wire runs to
+    // its window wherever that is (the Syncing pill).
+    const shown = filled.filter(shows).filter((g) => g !== testCopies).flatMap((g) => g.rows);
+    const projects = shown.filter((r) => r.kind === 'rojo').map((r) => ({ ...r, inlineHolder: false }));
+    const windows = shown.filter((r) => r.kind === 'studio');
+    const lists = [
+      { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
+      { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
+      testCopies,
+    ].filter((g) => g.rows.length);
+    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hidden: hidden.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {
-      id: m.id, label: m.label || m.id, hub, machine: m, link, groups: groups.filter((g) => g.rows.length), state,
+      id: m.id, label: m.label || m.id, hub, machine: m, link, groups: lists, state,
+      // The projects left off the map: the side panel lists them, a click opens the project's picker.
+      hidden: hidden.flatMap((g) => g.rows),
       laptop: /macbook|laptop/i.test(m.label || ''),
     };
   });
@@ -395,6 +417,8 @@ export async function mount(ctx) {
     if (panel?.kind === 'project' && !panel.busy) await loadPicker(panel.id);
   }
   const stop = poll(refresh, POLL_MS);
+  // From the Projects page: #/devices/project/<id> opens that project's picker.
+  if (ctx.rest?.[0] === 'project' && ctx.rest[1]) openPanel({ kind: 'project', id: decodeURIComponent(ctx.rest[1]) });
 
   function draw() {
     const now = Date.now();
@@ -704,7 +728,15 @@ export async function mount(ctx) {
       if (!c) { render(panelEl); return; }
       const m = c.machine;
       const signWord = m.signIn === 'signed_out' ? 'Signed out' : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked yet';
-      const rows = c.groups.flatMap((g) => g.rows.map((r) => ({ ...r, group: g.name })));
+      const rows = c.groups.flatMap((g) => g.rows);
+      const projectRows = rows.filter((r) => r.kind === 'rojo');
+      const windowRows = rows.filter((r) => r.kind !== 'rojo');
+      /** One short list: the icon, the name, the state on the right; a click opens the row's own panel. @param {*[]} list */
+      const openList = (list) => h('ul', { class: 'dv-open' }, list.map((r) => h('li', null,
+        h('button', { class: 'dv-open-b', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) },
+          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+          h('span', { class: 'nm' }, r.name, r.kind === 'rojo' && r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null),
+          h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))));
       const host = hostAction(c, { hub: isHub() });
       const hostLabel = [rojoMark(13), 'Host a Rojo project here'];
       render(panelEl,
@@ -716,11 +748,12 @@ export async function mount(ctx) {
             h('dt', null, 'Gateway'), h('dd', null, c.state.offline && c.state.error ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), c.state.error.word) : c.state.offline ? c.state.sub : 'Connected'),
             h('dt', null, 'Studio'), h('dd', null, m.signIn === 'signed_out' ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), `${signWord}${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`) : signWord)),
           m.signIn === 'signed_out' ? h('p', { class: 'dv-hint' }, `Open Roblox Studio on ${c.label} and sign in. Launches there wait until then.`) : null,
-          h('h3', null, 'What\'s open'),
-          rows.length ? h('ul', { class: 'dv-open' }, rows.map((r) => h('li', null,
-            r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
-            h('span', { class: 'nm' }, r.name, r.kind === 'rojo' && r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null),
-            h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.'),
+          h('h3', null, 'Studio windows'),
+          windowRows.length ? openList(windowRows) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.'),
+          // Active projects only (syncing, or their place open here); the rest are on the Projects page.
+          projectRows.length || c.hidden?.length || host ? h('h3', null, 'Rojo projects') : null,
+          projectRows.length ? openList(projectRows) : null,
+          c.hidden?.length ? h('a', { class: 'dv-more', href: '#/projects' }, `${c.hidden.length} more on Projects`) : null,
           // Hosting a Rojo project on this machine: the hub's action, a small dialog (#/host-rojo/<machine>, hostRojo.js).
           host ? h('div', { class: 'dv-host' }, host.enabled
             ? h('button', { class: 'btn', onclick: () => ctx.navigate(host.href) }, hostLabel)

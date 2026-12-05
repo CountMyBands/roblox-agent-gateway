@@ -1,5 +1,5 @@
 // The dashboard shell: sidebar, hash routing and overlays.
-// Main tabs: Devices · Uploads · Activity. Settings and Connect sit at the
+// Main tabs: Devices · Projects · Uploads · Activity. Settings and Connect sit at the
 // bottom of the sidebar and open as windows over the app (#/settings/...,
 // #/connect). Each view module exports `mount(ctx)` and returns an optional
 // cleanup function; ctx = { view, actions, setTitle, navigate, overlay }.
@@ -8,6 +8,8 @@ import { get, signedIn } from './api.js';
 
 const TABS = [
   { id: 'devices', label: 'Devices', icon: 'devices', load: () => import('./views/devices.js') },
+  // Every Rojo project by machine (the user, 2026-12-05); Devices shows only the active ones.
+  { id: 'projects', label: 'Projects', icon: 'projects', load: () => import('./views/projects.js') },
   { id: 'uploads', label: 'Uploads', icon: 'uploads', load: () => import('./views/uploads.js') },
   { id: 'activity', label: 'Activity', icon: 'activity', load: () => import('./views/activity.js') },
 ];
