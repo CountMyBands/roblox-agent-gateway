@@ -31,6 +31,8 @@ test('verdicts and notes come per image from the screening', () => {
   assert.equal(U.verdictOf({ ...r, review: { state: 'running' } }, 1), null, 'no verdict while it runs');
   assert.match(U.noteOf({ ...r, review: { state: 'running' } }, 1), /still looking/);
   assert.equal(U.verdictOf({ ...r, review: { state: 'done', verdict: 'clear' } }, 2), 'clear', 'a clear request without per-image verdicts is clear everywhere');
+  const orOnly = request({ review: { state: 'done', verdict: 'violation', summary: 'generic summary', images: [] }, ownerReview: { verdict: 'violation', reason: 'summary', flagged: [{ index: 2, label: 'icon_2.png', reason: 'Dense blood splatter' }] } });
+  assert.equal(U.noteOf(orOnly, 2), 'Dense blood splatter', 'falls back to ownerReview.flagged reason for tiles and inspector');
 });
 
 test('partial upload: images that went up on their own leave the grid and the counts, and show as uploaded', () => {

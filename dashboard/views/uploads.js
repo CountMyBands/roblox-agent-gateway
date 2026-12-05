@@ -40,6 +40,8 @@ export function noteOf(request, i) {
   if (review.state !== 'done') return 'The screening could not look at this one, so it is yours to judge.';
   const own = Array.isArray(review.images) ? review.images.find((e) => e.index === i) : null;
   if (own?.reason) return own.reason;
+  const ownFlag = Array.isArray(request?.ownerReview?.flagged) ? request.ownerReview.flagged.find((e) => e.index === i) : null;
+  if (ownFlag?.reason) return ownFlag.reason;
   if (verdictOf(request, i) === 'clear') return '';
   return review.summary || '';
 }
@@ -473,18 +475,23 @@ export async function mount(ctx) {
           ] : null));
 
     const ask = S.ask && String(S.ask.id) === String(request.id) ? S.ask : null;
+    const or = request.ownerReview;
+    const orTone = or?.verdict === 'caution' ? 'warn' : 'bad';
     const notes = [
-      // Reopened over the screening: its verdict and reasons in red, and the one confirm (UPLOADS_OWNER_REVIEW).
-      request.ownerReview ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, `Screening: ${request.ownerReview.verdict}`),
-        h('span', null, request.ownerReview.reason,
-          (request.ownerReview.flagged ?? []).length ? h('ul', { class: 'up-or-list' }, request.ownerReview.flagged.map((f) => h('li', null, `${stripExt(f.label ?? `file ${f.index + 1}`)}: ${f.reason ?? f.verdict}`))) : null)) : null,
-      ask ? h('div', { class: 'up-note bad' }, h('b', null, request.ownerReview?.confirm ?? 'Upload anyway?'),
-        h('button', { class: 'btn small', onclick: () => { S.ask = null; stagedOf(request.id).clear(); draw(); } }, 'Cancel'),
-        h('button', { class: 'btn small up-danger', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway')) : null,
+      // Reopened over the screening: compact calm banner — colour on icon & verdict word only, summary in normal text, per-image reasons on tiles & inspector (UPLOADS_OWNER_REVIEW).
+      or ? h('div', { class: 'up-note up-note-scr', role: 'status' },
+        h('div', { class: 'up-scr-h' },
+          h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
+          h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
+        or.reason ? h('p', { class: 'up-scr-sum' }, or.reason) : null) : null,
+      ask ? h('div', { class: 'up-note up-note-ask' }, h('b', null, or?.confirm ?? 'Upload anyway?'),
+        h('div', { class: 'up-note-acts' },
+          h('button', { class: 'btn small', onclick: () => { S.ask = null; stagedOf(request.id).clear(); draw(); } }, 'Cancel'),
+          h('button', { class: 'btn small up-danger', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway'))) : null,
       // An alt's key: approving also grants the game Use of it, which can't be undone (KEYS_AUTO_GRANT_DEFAULT, UPLOADS_ALT_KEY_TEXT.granted).
-      request.grant?.auto && request.grant.text ? h('div', { class: 'up-note' }, h('span', null, request.grant.text)) : null,
-      request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), request.blockedReason || 'This request cannot be uploaded.') : null,
-      failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), failure) : null,
+      request.grant?.auto && request.grant.text ? h('div', { class: 'up-note' }, h('span', { class: 'up-note-msg' }, request.grant.text)) : null,
+      request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.')) : null,
+      failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure)) : null,
     ];
 
     const bar = partial
@@ -514,7 +521,9 @@ export async function mount(ctx) {
   /** A flagged tile: its stroke turns amber (caution) or red (flagged) and one icon sits in the corner, no word. @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
   function tile(r, request, on, pick) {
     const flag = flagOf(r.verdict);
-    return h('button', { class: `up-tile${on ? ' sel' : ''}`, onclick: pick, 'aria-pressed': String(on), 'data-i': r.i, title: flag ? `${r.fileName} · ${flag.word}` : r.fileName },
+    const reason = flag ? (request?.ownerReview?.flagged?.find((f) => f.index === r.i)?.reason || noteOf(request, r.i)) : '';
+    const tip = flag ? [r.fileName, flag.word, reason].filter(Boolean).join(' · ') : r.fileName;
+    return h('button', { class: `up-tile${on ? ' sel' : ''}`, onclick: pick, 'aria-pressed': String(on), 'data-i': r.i, title: tip },
       h('span', { class: `up-tile-box${flag ? ` ${flag.cls}` : ''}` }, thumb(r.url, r.kind), flag ? h('span', { class: 'up-vic', 'aria-label': flag.word }, warnIcon()) : null),
       h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)));
   }
