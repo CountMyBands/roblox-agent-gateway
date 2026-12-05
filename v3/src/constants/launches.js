@@ -477,7 +477,7 @@ export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS = 600000;
  * What agents are told when STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule studio.launch.relaunchCooldownMs.
  */
-export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected ({outcome}: {message}). It will not launch it again for another {wait}s. Tell the user rather than retrying.";
+export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected ({why}). It will not launch it again for another {wait}s. Tell the user rather than retrying.";
 
 /**
  * Never close a window with unsaved edits.

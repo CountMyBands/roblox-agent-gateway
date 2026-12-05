@@ -438,7 +438,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const cooldown = STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS;
     if (record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
       const wait = seconds(cooldown - (t - record.outcomeAt));
-      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '' } }) };
+      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '', why: record.message ? `${record.outcome}: ${record.message}` : record.outcome } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
       return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };
