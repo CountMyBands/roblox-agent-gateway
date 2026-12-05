@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { APP_UPDATE_PENDING_TTL_MS } from '../src/constants/app.js';
+import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS } from '../src/constants/app.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
 
@@ -21,7 +21,7 @@ test('an update hold turns new playtests away with a retry, lets other calls thr
     for (const tool of ['run_playtest', 'open_test_copy', 'wait_for_playtest']) {
       const out = await g.call(tool, { intent: 'Try a playtest during an update' });
       assert.equal(out.isError, true);
-      assert.match(textOf(out), new RegExp(`The gateway is updating, so ${tool} was turned away and nothing started\\. Retry in about 2 minutes\\.`));
+      assert.match(textOf(out), new RegExp(`^The gateway is updating \\(since \\d\\d:\\d\\dZ\\) and waits for 0 runs to end: nothing now \\(it stops in a moment\\)\\. So ${tool} was turned away and nothing started\\. Retry in about 2 minutes`), 'the call turned away is not one it waits for');
     }
     const other = await g.call('execute_luau', { target_studio_id: 'win:alpha', intent: 'Edit while an update waits', code: 'print(1)', datamodel_type: 'Edit' });
     assert.equal(other.isError, false, textOf(other));
@@ -48,6 +48,25 @@ test('a hold nobody releases ends on its own (an update that died while waiting)
   assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base in agent:abc'], 'a playtest started by hand is waited for too');
   now += APP_UPDATE_PENDING_TTL_MS + 1;
   assert.equal(router.updateHold(), null);
+});
+
+test('a turned-away call names what the update waits for and since when (the tool, its intent, its start), at most a few', async () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.holdForUpdate('npm run update');
+  const calls = [
+    { tool: 'run_playtest', intent: 'Ragdoll suites: the knockdown and get-up on stairs', startedAt: '2026-12-05T12:54:10Z' },
+    { tool: 'open_test_copy', intent: 'x'.repeat(APP_UPDATE_HOLDS_INTENT_CHARS + 5), startedAt: '2026-12-05T12:56:00Z' },
+    { tool: 'execute_luau', intent: 'not a playtest', startedAt: '2026-12-05T12:57:00Z' },
+  ];
+  router.activeCalls = () => /** @type {*} */ (calls);
+  router.use({ hooks: { playtestsRunning: () => ['run_playtest Jungle Base in agent:abc (since 12:50Z)', 'b', 'c'] } });
+  const hold = router.updateHold();
+  assert.equal(hold?.waitingFor[0], 'run_playtest: Ragdoll suites: the knockdown and get-up on stairs (started 12:54Z)');
+  assert.equal(hold?.waitingFor[1], `open_test_copy: ${'x'.repeat(APP_UPDATE_HOLDS_INTENT_CHARS)}… (started 12:56Z)`);
+  assert.equal(hold?.waitingFor.length, 5, 'execute_luau is not waited for');
+  const out = await router.call('run_playtest', { intent: 'Try during the update' });
+  assert.match(textOf(out), /^The gateway is updating \(since 12:59Z\) and waits for 5 runs to end: run_playtest: Ragdoll suites: the knockdown and get-up on stairs \(started 12:54Z\); open_test_copy: x+… \(started 12:56Z\); run_playtest Jungle Base in agent:abc \(since 12:50Z\); and 2 more\. So run_playtest was turned away/);
 });
 
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {

@@ -141,8 +141,18 @@ export const APP_UPDATE_WAITS_FOR_PLAYTESTS = true;
 /** The tools that start a playtest (or a copy to play in), which an update pending turns away (APP_UPDATE_WAITS_FOR_PLAYTESTS) and waits for. */
 export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_copy', 'wait_for_playtest']);
 
-/** What an agent is told when an update pending turns its call away (APP_UPDATE_WAITS_FOR_PLAYTESTS); {tool}. */
-export const APP_UPDATE_HOLDS_TOOLS_TEXT = 'The gateway is updating, so {tool} was turned away and nothing started. Retry in about 2 minutes.';
+/**
+ * What an agent is told when an update pending turns its call away (APP_UPDATE_WAITS_FOR_PLAYTESTS); {tool}, {since}, {count}, {runs}.
+ *
+ * Why: Agents and orchestrators must see the update is not stuck and what it waits for, so a run's owner can choose to stop it (orchestrator, 2026-12-05: "name what it's waiting on and since when").
+ */
+export const APP_UPDATE_HOLDS_TOOLS_TEXT = 'The gateway is updating (since {since}) and waits for {count} to end: {runs}. So {tool} was turned away and nothing started. Retry in about 2 minutes; whoever owns those runs may stop them to let it go sooner.';
+
+/** The most runs a turned-away call names (APP_UPDATE_HOLDS_TOOLS_TEXT); the rest are counted. */
+export const APP_UPDATE_HOLDS_LIST_MAX = 3;
+
+/** How much of a waited-for call's intent the refusal quotes (characters). */
+export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 
 /** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. */
 export const APP_UPDATE_WAIT_MAX_MS = 2_700_000;
