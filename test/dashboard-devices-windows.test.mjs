@@ -117,7 +117,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   const winGroup = card.find((g) => g.heading === 'Studio windows');
   const copyGroup = card.find((g) => g.heading === 'Test copies');
   assert.deepEqual(winGroup.rows.map((r) => [r.name, r.status]), [
-    ["mainaccount's Place", 'Yours'],
+    ["mainaccount's Place", null],
     ['Studio Start Page', null],
   ], 'only the user\'s real place and the Start Page appear under Studio windows; never Server, Player 1/2, Place1, or raw agent:<uuid>');
   const cardText = await page.eval(`document.querySelector('[data-machine="agent"]').innerText`);

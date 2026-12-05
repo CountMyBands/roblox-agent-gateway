@@ -484,7 +484,7 @@ export function syncChoices(picker, map, labelOf) {
     const s = studioOf(w.target_studio_id);
     const title = `${labelOf(w.machine)} · ${studioName(w, s)}`;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
-    const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Your Studio';
+    const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Studio window';
     choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
   }
   choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
@@ -510,6 +510,9 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
   }
   return null;
 }
+
+const HIDDEN_STATUS_WORDS = new Set(['Idle', 'Yours']);
+const visibleWord = (w) => (w && !HIDDEN_STATUS_WORDS.has(w) ? w : '');
 
 /** @param {*} ctx */
 export async function mount(ctx) {
@@ -828,7 +831,7 @@ export async function mount(ctx) {
   function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
     const isSel = sel && ((r.kind === 'rojo' && sel.kind === 'rojo' && sel.id === r.id) || (r.kind === 'studio' && sel.kind === 'studio' && sel.id === r.id) || (r.kind === 'copy' && sel.kind === 'copy' && sel.id === r.id));
-    const showWord = r.status?.word && r.status.word !== 'Idle';
+    const showWord = Boolean(visibleWord(r.status?.word));
     const word = showWord
       ? h('span', { class: `st${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`, 'data-tip': r.status.tip },
         tone === 'crit' ? h('span', { class: 'dot bad' }) : tone === 'warn' ? h('span', { class: 'dot warn' }) : null, r.status.word)
@@ -967,7 +970,7 @@ export async function mount(ctx) {
               return h('li', null, h('button', { class: 'dv-open-b', onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }) },
                 r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
                 h('span', { class: 'nm' }, r.name),
-                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : (r.status?.word && r.status.word !== 'Idle' ? r.status.word : ''))));
+                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : visibleWord(r.status?.word))));
             })),
           ] : null));
       return;
@@ -1121,7 +1124,7 @@ export async function mount(ctx) {
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
     ];
 
-    const stateText = startPage ? 'No place open' : (status.word && status.word !== 'Idle' ? status.word : '');
+    const stateText = startPage ? 'No place open' : visibleWord(status.word);
     const stateBits = [];
     if (stateText) {
       if (status.tone === 'crit') stateBits.push(h('span', { class: 'dot bad' }));
