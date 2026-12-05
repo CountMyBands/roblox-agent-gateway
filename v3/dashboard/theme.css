@@ -44,6 +44,7 @@
   /* Shape and type */
   --radius: 8px;
   --radius-sm: 6px;
+  --nav-icon-stroke: 1.4px; /* sidebar icon line width (main sidebar and Settings), on screen */
   --radius-lg: 12px;
   --font: "Lexend", system-ui, "Segoe UI", sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -63,11 +64,15 @@ button, input, select { font: inherit; color: inherit; }
 .side { width: 216px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; color: var(--ink); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .brand img { width: 22px; height: 22px; }
-.nav a, .side-foot a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; cursor: pointer; }
-.nav a:hover, .side-foot a:hover { background: var(--raised); }
-.nav a.on, .side-foot a.on { background: var(--nav-on); color: var(--ink); font-weight: 600; }
-.nav a.on svg, .side-foot a.on svg { color: var(--nav-on-ic); }
-.nav svg, .side-foot svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+/* One style for every sidebar row: the main sidebar and Settings' category list
+   (the user, 2026-12-04: the main sidebar uses Settings' icon stroke and text), so they can't drift apart. */
+.nav a, .side-foot a, .set-nav-i { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; font-weight: 500; cursor: pointer; }
+.nav a:hover, .side-foot a:hover, .set-nav-i:hover { background: var(--raised); }
+.nav a.on, .side-foot a.on, .set-nav-i.on { background: var(--nav-on); color: var(--ink); font-weight: 600; }
+.nav a.on svg, .side-foot a.on svg, .set-nav-i.on svg { color: var(--nav-on-ic); }
+.nav svg, .side-foot svg, .set-nav-i svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+/* The same drawn line width whatever the icon's own viewBox (nav icons are 24-unit, Settings' 16-unit). */
+.nav svg *, .side-foot svg *, .set-nav-i svg * { vector-effect: non-scaling-stroke; stroke-width: var(--nav-icon-stroke); }
 .count { margin-left: auto; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 .watching { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; font-size: 12px; color: var(--muted); }

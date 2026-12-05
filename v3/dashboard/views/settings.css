@@ -14,11 +14,7 @@
 
 .set-nav { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
 .set-nav-h { padding: 14px 10px 5px; font-size: 12px; font-weight: 500; color: var(--muted); }
-.set-nav-i { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; font-weight: 500; }
-.set-nav-i:hover { background: var(--raised); }
-.set-nav-i.on { background: var(--nav-on); color: var(--ink); font-weight: 600; }
-.set-nav-i svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
-.set-nav-i.on svg { color: var(--nav-on-ic); }
+/* .set-nav-i rows share the sidebar row style in theme.css (.nav a, .side-foot a, .set-nav-i). */
 .set-rojo { display: block; flex: none; width: 16px; height: 16px; background-color: currentColor; -webkit-mask: url(../rojo-r.png) center / contain no-repeat; mask: url(../rojo-r.png) center / contain no-repeat; }
 .set-nav-i .set-rojo { color: var(--muted); }
 .set-nav-i.on .set-rojo { color: var(--nav-on-ic); }
