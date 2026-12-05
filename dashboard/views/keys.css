@@ -32,7 +32,8 @@
 .ky-key-st.warn { color: var(--warn); font-weight: 500; }
 .ky-key-st.crit { color: var(--critical); font-weight: 500; }
 .ky-key-sub { font-size: 12px; color: var(--muted); }
-.ky-held-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid color-mix(in srgb, var(--critical) 36%, var(--line-2)); background: color-mix(in srgb, var(--critical) 6%, var(--page)); }
+.ky-held-tag { margin-left: auto; color: var(--muted); }
+.ky-held-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--page); }
 .ky-held-txt { font-size: 12px; line-height: 1.45; color: var(--ink-2); }
 .ky-held-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ky-held-cap { font-size: 11.5px; color: var(--muted); }
@@ -74,12 +75,14 @@
 .ky-kchip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; height: 22px; padding: 0 8px; border-radius: 5px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .ky-kchip-nm { overflow: hidden; text-overflow: ellipsis; }
 .ky-kchip.ok { border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); }
+.ky-kchip.held { border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
 .ky-kchip.warn { border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line-2)); background: color-mix(in srgb, var(--warn) 11%, var(--page)); color: var(--ink); }
 .ky-kchip.crit { border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 11%, var(--page)); color: var(--ink); }
 .ky-kchip .own { color: var(--muted); font-weight: 400; font-size: 11px; flex: none; }
 .ky-slot-note { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; display: inline-flex; align-items: center; gap: 5px; }
 .ky-slot-note.crit { color: var(--ink); }
 .ky-slot-why { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ky-slot-why.muted { color: var(--muted); }
 .ky-slot-why.warn { color: var(--warn); }
 .ky-slot-why.crit { color: var(--critical); }
 .ky-drop .chev { margin-left: auto; color: var(--faint); font-size: 11px; flex: none; }

@@ -99,6 +99,24 @@ function drawReturn() {
   }, `← ${label}`));
 }
 
+const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
+const holdToken = (k) => `${k.id}:${k.held?.at ?? 'held'}`;
+function readSeenHolds() {
+  try { return new Set(JSON.parse(localStorage.getItem(SEEN_HOLDS_KEY) || '[]')); } catch { return new Set(); }
+}
+function markHoldsSeen(keys) {
+  const held = (keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
+  if (!held.length) return false;
+  const seen = readSeenHolds();
+  let changed = false;
+  for (const k of held) {
+    const tok = holdToken(k);
+    if (!seen.has(tok)) { seen.add(tok); changed = true; }
+  }
+  if (changed) { try { localStorage.setItem(SEEN_HOLDS_KEY, JSON.stringify([...seen])); } catch { /* ignore */ } }
+  return changed;
+}
+
 /** Collects every active "Needs you" item across Devices, Rojo, Uploads, and Keys. */
 function needsYouItems() {
   /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
@@ -133,8 +151,9 @@ function needsYouItems() {
   if (uploadsWaiting > 0) {
     items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
   }
-  const heldKeys = (shellData.keys?.keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
-  for (const k of heldKeys) {
+  const seenHolds = readSeenHolds();
+  const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seenHolds.has(holdToken(k)));
+  for (const k of unseenHeld) {
     items.push({
       sev: 'crit',
       label: `Key ${k.label || k.id} is held: Roblox moderated its account`,
@@ -377,6 +396,16 @@ async function mountTab(r) {
   try { cleanupView?.(); } catch (e) { console.error('[dashboard] a page failed to clean up', e); }
   cleanupView = null; viewProblem = null;
   currentTab = r.tab;
+  if (currentTab === 'keys') {
+    markHoldsSeen(shellData.keys?.keys);
+    const seen = readSeenHolds();
+    const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
+    const badSlots = (shellData.keys?.slots ?? []).filter((s) => s.status === 'missing' || s.status === 'failed');
+    const badCookie = Boolean(shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false);
+    keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
+    keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
+    drawTriage();
+  }
   currentSig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
   const tab = TABS.find((t) => t.id === r.tab) ?? TABS[0];
   ctxBase.setTitle(tab.label); drawSidebar(); drawReturn(); drawBanner();
@@ -503,12 +532,14 @@ async function refreshShell() {
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
       devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out').length
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
-      const heldKeys = (keys?.keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
+      if (currentTab === 'keys') markHoldsSeen(keys?.keys);
+      const seen = readSeenHolds();
+      const unseenHeld = (keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
       const slots = keys?.slots ?? [];
       const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
-      keysAlerts = heldKeys.length + badSlots.length + (badCookie ? 1 : 0);
-      keysCritical = badCookie || heldKeys.length > 0 || badSlots.some((s) => s.status === 'failed');
+      keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
+      keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
     }
   } catch {
     if (downSince === null) downSince = Date.now();
