@@ -63,6 +63,7 @@ export function reasonChip(e) {
 }
 
 const isCall = (e) => e.kind === 'event' && e.type === 'call';
+const isAppError = (e) => e.kind === 'event' && e.type === 'app-error';
 
 /**
  * Who made a tool call: the agent's name, and for an agent on a paired device
@@ -89,7 +90,7 @@ const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 
 export function feedCounts(entries) {
   let failed = 0; let decisions = 0; let reads = 0;
   for (const e of entries) {
-    if (isCall(e) && e.isError) failed += 1;
+    if ((isCall(e) && e.isError) || isAppError(e)) failed += 1;
     if (e.kind === 'decision') decisions += 1;
     if (isCall(e) && e.readOnly) reads += 1;
   }
@@ -109,7 +110,7 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
     const e = entries[n];
     const call = isCall(e);
     if (filter === 'changes' && !(e.kind === 'decision' || (call && !e.readOnly) || (e.kind === 'event' && CHANGE_EVENTS.has(e.type)))) continue;
-    if (filter === 'failed' && !(call && e.isError)) continue;
+    if (filter === 'failed' && !((call && e.isError) || isAppError(e) || (e.kind === 'event' && e.failed))) continue;
     if (filter === 'decisions' && e.kind !== 'decision') continue;
     if (machine && e.machine !== machine) continue;
     const machineLabel = e.machine ? labels.machines.get(e.machine) ?? e.machine : '';
@@ -117,12 +118,12 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
     const row = {
       key: `${n}:${e.at}`, n, kind: e.kind === 'decision' ? 'decision' : call ? 'call' : 'event',
       // by: 'you': the user's own click in the dashboard (a window's Save / Restart / Stop).
-      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : e.by === 'you' ? 'You' : 'Gateway',
+      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : e.by === 'you' ? 'You' : isAppError(e) ? 'App' : 'Gateway',
       where: [machineLabel, place].filter(Boolean),
       text: e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message,
       mono: call && !e.intent,
       chip: e.kind === 'decision' ? reasonChip(e) : null,
-      failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed),
+      failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e),
       refused: e.kind === 'decision' && e.action === 'refuse',
       at: e.at, entry: e,
     };
@@ -231,10 +232,11 @@ export const reachTag = (reach) => (reach?.kind === 'ssh' ? 'SSH' : reach?.kind 
 
 // ------------------------------------------------------------------ the view
 
-const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect']);
+const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error']);
 const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
   || (e.kind === 'decision' && /pair code|reconnect/i.test(String(e.constant ?? e.summary ?? '')));
 const isNeedsYou = (e) => (isCall(e) && Boolean(e.isError))
+  || isAppError(e)
   || (e.kind === 'decision' && !isSystemNoise(e) && (/signed out|unreachable|refused|blocked|failed|sync down|gave up|waiting|declined|invalid/i.test(String(e.summary ?? '')) || e.outcome === 'refused'));
 
 /** @param {*} ctx */
@@ -324,14 +326,14 @@ export async function mount(ctx) {
       }
       if (S.machine && e.machine !== S.machine) continue;
       if (S.studio && e.studio !== S.studio) continue;
-      const who = e.by === 'you' ? 'You' : call ? (e.agent || e.client || 'Agent') : e.kind === 'decision' ? 'Gateway' : 'Gateway';
+      const who = e.by === 'you' ? 'You' : call ? (e.agent || e.client || 'Agent') : isAppError(e) ? 'App' : 'Gateway';
       if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
       const text = e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message;
       const chip = e.kind === 'decision' && e.rule ? (e.ruleTitle || e.rule) : null;
       if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
-      out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError), at: e.at, entry: e });
+      out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError) || Boolean(e.kind === 'event' && e.failed) || isAppError(e), at: e.at, entry: e });
     }
     return out;
   }
@@ -399,8 +401,8 @@ export async function mount(ctx) {
       const e = r.entry;
       const def = e.rule ? (S.settings?.rules ?? []).find((x) => x.id === e.rule) : null;
       return [row, h('div', { class: 'act-open' },
-        r.failed ? h('div', { style: { fontSize: '12.5px', color: 'var(--critical)', fontWeight: 500 } }, `Failed${e.error ? `: ${e.error}` : ' — call returned an error.'}`) : null,
-        r.text && r.text.length > 52 ? h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)', lineHeight: '1.45', maxWidth: '680px' } }, r.text) : null,
+        r.failed ? h('div', { style: { fontSize: '12.5px', color: 'var(--critical)', fontWeight: 500 } }, isAppError(e) ? 'App error — full trace saved in desktop.log.' : `Failed${e.error ? `: ${e.error}` : ' — call returned an error.'}`) : null,
+        r.text && (isAppError(e) || r.text.length > 52) ? h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)', lineHeight: '1.45', maxWidth: '680px' } }, r.text) : null,
         e.rule ? h('div', { class: 'act-because' },
           h('div', { style: { fontWeight: 600, color: 'var(--ink)' } }, e.ruleTitle || e.rule),
           def?.why ? h('div', { style: { fontSize: '12.5px', color: 'var(--desc)' } }, def.why) : null,

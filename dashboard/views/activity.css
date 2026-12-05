@@ -28,7 +28,8 @@
 .act-row.more { cursor: pointer; }
 .act-row.more:hover { background: var(--raised); }
 .act-row.on { background: var(--surface-3); box-shadow: inset 2px 0 0 var(--accent); }
-.act-row.failed { box-shadow: inset 2px 0 0 var(--critical); }
+.act-row.failed { box-shadow: inset 2px 0 0 var(--critical); background: color-mix(in srgb, var(--critical) 5%, transparent); }
+.act-row.failed:hover { background: color-mix(in srgb, var(--critical) 9%, var(--raised)); }
 .act-head { border-top: 0; min-height: 32px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .act-who { display: flex; align-items: center; gap: 6px; color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-where { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -109,3 +109,14 @@ test("the user's own window buttons show as You, among the changes; a failed one
   const rows = A.feedRows(entries, { filter: 'changes' }, { machines: new Map([['win', 'Windows PC']]), studios: new Map([['win:harbor', 'Hollow Game']]) });
   assert.deepEqual(rows.map((r) => [r.who, r.text, r.failed]), [['You', 'Could not stop Hollow Game: a playtest', true], ['You', 'Saved Hollow Game', false]]);
 });
+
+test('app-error events show as App with the error style and count under failed', () => {
+  const entries = [
+    { kind: 'event', type: 'app-error', machine: 'agent', message: "The app on 'agent' hit an error: TimeoutError", at: '2026-12-05T10:02:00.000Z' },
+  ];
+  const labels = { machines: new Map([['agent', "MacBook"]]), studios: new Map() };
+  const all = A.feedRows(entries, { filter: 'all' }, labels);
+  assert.deepEqual(all.map((r) => [r.who, r.where, r.failed]), [['App', ["MacBook"], true]]);
+  assert.equal(A.feedRows(entries, { filter: 'failed' }, labels).length, 1);
+  assert.equal(A.feedCounts(entries).failed, 1);
+});

@@ -88,19 +88,19 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 - **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
 ### Uploads
-- **Waiting & Opened:** Preserves the clean Waiting layout (left request rail + filter bar + thumbnail grid + `384px` right Image Inspector with `←`/`→`, `A`, `D`, `F`, `Space` lightbox, `Esc`).
+- **Waiting & Opened:** Preserves the clean Waiting layout (left request rail + filter bar + thumbnail grid + `384px` right Image Inspector with `←`/`→`, `A`, `D`, `F`, `Space` lightbox, `Esc`). When an alt-key upload will auto-grant the game Use (`request.grant?.auto`), show `request.grant.text` in a calm grey `.up-note`.
 - **History:** Preserves the tile grid look, and opening a history tile opens the **same `384px` right side panel** as Waiting (stepper, `Space` lightbox, outcome card, `Game` / `Uploaded as` / `Game grant` / `When` / `Asked by` / `Asset ID`, `Copy Asset ID`, and `Review it myself` when applicable).
 
 ### Keys
 - Single-column centered workspace: **API keys grid sits ABOVE the slot rows** (no right sidebar).
 - **Which key signs what (one place to assign keys, no per-game overrides):** 9 use slots (`Images`, `Audio`, `Video`, `Models & meshes`, `Animations`, `Game passes`, `Developer products`, `Badges`, `Places`) + droppable `Generic Open Cloud` (`openCloud`) slot.
-- **Fallback rules:** an empty upload slot uses the Generic key only if it has that use's scopes; otherwise it shows plain grey `"No key"` at rest with no colour, dot, bar, or dashed border (the upload card itself warns/refuses when an upload actually needs it). An empty `Generic Open Cloud` slot (non-upload calls) shows plain grey `"Uses Studio's sign-in"`.
-- **Auto-grant switch (`POST /api/keys/options { autoGrant }`):** default off, labelled `"Let my game use what an alt uploads (can't be undone)"`. Turning it **ON** requires an inline amber confirm (since Roblox cannot undo grants); turning it **OFF** applies immediately.
+- **Studio's sign-in & fallback rules:** `Animations` (`studioOnly: true`, `status: 'studio'`) is fixed to calm grey `"Studio's sign-in"` with no dropdown and no key drop target (animations are made inside Studio). `Generic Open Cloud` offers `"Studio's sign-in"` (`{ keyId: 'studio' }`, `studio: true` when empty) and shows plain grey `"Studio's sign-in"` when empty. Other slots never offer `"Studio's sign-in"`: an empty upload slot uses the Generic key only if it has that use's scopes, otherwise shows plain grey `"No key"` at rest with no colour, dot, bar, or dashed border (the upload card itself warns/refuses when an upload actually needs it).
+- **Auto-grant switch (`POST /api/keys/options { autoGrant }`):** default **on** (`options.autoGrant`, `options.autoGrantChosen`), labelled `"Let my game use what an alt uploads (can't be undone)"`. Turning it **OFF** applies immediately; turning it back **ON** confirms inline (since Roblox cannot undo grants).
 - Each API key card offers `Refresh`, `Edit` (name + optional new key; leaving key empty only renames), and `Remove` (with inline confirm); assign keys via drag-and-drop or the compact right-aligned slot pickers.
 - Below slots: `Roblox cookie` (for badge icons & cookie place downloads). Internal gateway tokens are never listed in Keys.
 
 ### Activity
-- Default `Agents` chip hides routine Gateway startup/reconnect chatter (kept under `Everything` and `System`), plus `Needs you`, wide machine selector, and search.
+- Default `Agents` chip hides routine Gateway startup/reconnect chatter (kept under `Everything` and `System`), plus `Needs you`, wide machine selector, and search. Desktop `app-error` events render as `App` with the error style (red dot + red left bar) in `System`, `Needs you`, and `Everything`.
 - Supports `?machine=`, `?studio=`, and `?agent=` deep-links with removable filter chips; local timestamps everywhere; clickable `WHERE` links and Playtests timeline jump to Devices with a Return chip.
 
 ### Settings & Connect

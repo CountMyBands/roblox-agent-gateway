@@ -61,7 +61,9 @@
 .ky-drop.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2)); }
 .ky-drop.crit { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); }
 .ky-drop:hover { border-color: var(--muted); }
-.ky-page.dragging .ky-drop { border-style: dashed; border-color: var(--faint); }
+.ky-drop.fixed { cursor: default; border-color: transparent; background: transparent; justify-content: flex-end; padding-right: 4px; }
+.ky-drop.fixed:hover { border-color: transparent; }
+.ky-page.dragging .ky-drop:not(.fixed) { border-style: dashed; border-color: var(--faint); }
 .ky-drop.over-ok { border: 1.5px solid var(--accent) !important; background: color-mix(in srgb, var(--accent) 12%, var(--page)); color: var(--ink); }
 .ky-drop.over-warn { border: 1.5px solid var(--warn) !important; background: color-mix(in srgb, var(--warn) 10%, var(--page)); color: var(--ink); }
 

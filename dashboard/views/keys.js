@@ -6,6 +6,8 @@ import { get, post, del, isHub } from '../api.js';
 
 const POLL_MS = 5000;
 const GENERIC = 'openCloud';
+const STUDIO = 'studio';
+const STUDIO_LABEL = "Studio's sign-in";
 const GENERIC_TIP = "Signs agents' Open Cloud calls, and uploads whose own slot is empty. Empty: those calls use Studio's sign-in. A call this key has no permission for is refused, never sent another way.";
 const GRANT_LABEL = "Let my game use what an alt uploads (can't be undone)";
 const GRANT_TIP = "When a key from another account uploads audio, video, an animation, a MeshPart or a model for your game, also give your game permission to use it. Roblox can't undo a grant. Off: the approval card only warns.";
@@ -62,7 +64,7 @@ export async function mount(ctx) {
   let askAutoGrant = false;
   let busyId = null;
   let dialog = null;
-  let autoGrant = false;
+  let autoGrant = true;
   let alive = true;
 
   function drawActions() {
@@ -88,7 +90,7 @@ export async function mount(ctx) {
       notifyShell();
       const slot = (data.slots ?? []).find((s) => s.use === use);
       const k = (data.keys ?? []).find((x) => x.id === keyId);
-      showToast(k ? `${slot?.label || use} → ${k.label}` : `${slot?.label || use} cleared`);
+      showToast(keyId === STUDIO ? `${slot?.label || use} → ${STUDIO_LABEL}` : k ? `${slot?.label || use} → ${k.label}` : `${slot?.label || use} cleared`);
     } catch (e) {
       showToast(humanError(e, 'Could not assign key.'));
     }
@@ -285,63 +287,71 @@ export async function mount(ctx) {
 
   function slotRow(slot, keys, keyById) {
     const isGeneric = slot.use === GENERIC;
+    const isStudioOnly = Boolean(slot.studioOnly);
     const k = slot.keyId ? keyById.get(slot.keyId) : null;
-    const isWarn = slot.status === 'missing';
-    const isCrit = slot.status === 'failed';
+    const isWarn = !isStudioOnly && slot.status === 'missing';
+    const isCrit = !isStudioOnly && slot.status === 'failed';
     const isFocused = focusSlot === slot.use;
-    const isMenu = openMenuSlot === slot.use;
+    const isMenu = !isStudioOnly && openMenuSlot === slot.use;
     const owner = ownerTag(k);
 
-    const dropEl = h('div', {
-      class: `ky-drop${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
-      tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
-      'data-slot': slot.use,
-      onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
-      onkeydown: (e) => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMenuSlot = isMenu ? null : slot.use; draw(); }
-        else if ((e.key === 'Delete' || e.key === 'Backspace') && slot.keyId && !slot.fallback && hub) { e.preventDefault(); void assignSlot(slot.use, null); }
-        else if (e.key === 'Escape' && isMenu) { e.preventDefault(); openMenuSlot = null; draw(); }
+    const dropEl = isStudioOnly
+      ? h('div', {
+        class: 'ky-drop fixed',
+        'data-slot': slot.use,
+        'data-tip': slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`,
+        title: slot.why || `${slot.label || slot.use} uploads through ${STUDIO_LABEL}.`,
+      }, h('span', { class: 'ky-slot-note' }, slot.keyLabel || STUDIO_LABEL))
+      : h('div', {
+        class: `ky-drop${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
+        tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
+        'data-slot': slot.use,
+        onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
+        onkeydown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openMenuSlot = isMenu ? null : slot.use; draw(); }
+          else if ((e.key === 'Delete' || e.key === 'Backspace') && slot.keyId && !slot.fallback && hub) { e.preventDefault(); void assignSlot(slot.use, null); }
+          else if (e.key === 'Escape' && isMenu) { e.preventDefault(); openMenuSlot = null; draw(); }
+        },
+        ondragover: (e) => {
+          if (!hub) return;
+          e.preventDefault();
+          const dk = keyById.get(draggingKeyId);
+          const chk = dk ? keyHasScopes(dk, slot.use) : { state: 'ok' };
+          dropEl.classList.remove('over-ok', 'over-warn');
+          dropEl.classList.add(chk.state === 'warn' ? 'over-warn' : 'over-ok');
+        },
+        ondragleave: () => { dropEl.classList.remove('over-ok', 'over-warn'); },
+        ondrop: (e) => {
+          e.preventDefault();
+          dropEl.classList.remove('over-ok', 'over-warn');
+          const id = e.dataTransfer?.getData('text/plain') || draggingKeyId;
+          if (id && hub) void assignSlot(slot.use, id);
+        },
       },
-      ondragover: (e) => {
-        if (!hub) return;
-        e.preventDefault();
-        const dk = keyById.get(draggingKeyId);
-        const chk = dk ? keyHasScopes(dk, slot.use) : { state: 'ok' };
-        dropEl.classList.remove('over-ok', 'over-warn');
-        dropEl.classList.add(chk.state === 'warn' ? 'over-warn' : 'over-ok');
-      },
-      ondragleave: () => { dropEl.classList.remove('over-ok', 'over-warn'); },
-      ondrop: (e) => {
-        e.preventDefault();
-        dropEl.classList.remove('over-ok', 'over-warn');
-        const id = e.dataTransfer?.getData('text/plain') || draggingKeyId;
-        if (id && hub) void assignSlot(slot.use, id);
-      },
-    },
-    isGeneric && !slot.keyId
-      ? h('span', { class: 'ky-slot-note' }, "Uses Studio's sign-in")
-      : !slot.keyId
-        ? h('span', { class: 'ky-slot-note' }, 'No key')
-        : slot.fallback
-          ? h('span', { class: 'ky-slot-note' }, `Uses ${slot.keyLabel} (Generic)`)
-          : h('span', { class: `ky-kchip ${slot.status === 'missing' ? 'warn' : slot.status === 'failed' ? 'crit' : 'ok'}` },
-            slot.status === 'missing' ? h('span', { class: 'dot warn' }) : slot.status === 'failed' ? h('span', { class: 'dot bad' }) : null,
-            h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
-            owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
-    slot.keyId && !slot.fallback && hub ? h('button', {
-      class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
-      onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
-    }, '×') : null,
-    h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
+      isGeneric && (slot.studio || !slot.keyId)
+        ? h('span', { class: 'ky-slot-note' }, STUDIO_LABEL)
+        : !slot.keyId
+          ? h('span', { class: 'ky-slot-note' }, 'No key')
+          : slot.fallback
+            ? h('span', { class: 'ky-slot-note' }, `Uses ${slot.keyLabel} (Generic)`)
+            : h('span', { class: `ky-kchip ${slot.status === 'missing' ? 'warn' : slot.status === 'failed' ? 'crit' : 'ok'}` },
+              slot.status === 'missing' ? h('span', { class: 'dot warn' }) : slot.status === 'failed' ? h('span', { class: 'dot bad' }) : null,
+              h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
+              owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
+      slot.keyId && !slot.fallback && hub ? h('button', {
+        class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
+        onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
+      }, '×') : null,
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
-    const slotWhy = !slot.fallback && slot.status === 'missing' && slot.missing?.length
+    const slotWhy = !isStudioOnly && !slot.fallback && slot.status === 'missing' && slot.missing?.length
       ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
-      : !slot.fallback && slot.status === 'failed'
+      : !isStudioOnly && !slot.fallback && slot.status === 'failed'
         ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
         : null;
 
     return h('li', { class: `ky-slot-row${isGeneric ? ' generic' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
-      h('div', { class: 'ky-slot-l', 'data-tip': isGeneric ? GENERIC_TIP : null },
+      h('div', { class: 'ky-slot-l', 'data-tip': isGeneric ? GENERIC_TIP : isStudioOnly ? slot.why : null },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
         isGeneric ? h('span', { class: 'ky-slot-qual' }, "Agents' Open Cloud calls & empty slots") : slot.use === 'place' ? h('span', { class: 'ky-slot-qual' }, 'download + publish') : null),
       slotWhy,
@@ -353,9 +363,9 @@ export async function mount(ctx) {
     const isGeneric = slot.use === GENERIC;
     return h('div', { class: 'ky-menu', role: 'menu', onclick: (e) => e.stopPropagation() },
       h('button', {
-        class: `ky-menu-item${!slot.keyId || slot.fallback ? ' on' : ''}`, role: 'menuitemradio',
-        onclick: () => void assignSlot(slot.use, null),
-      }, isGeneric ? "Use Studio's sign-in" : 'Use fallback (Generic)'),
+        class: `ky-menu-item${isGeneric ? (slot.studio || !slot.keyId ? ' on' : '') : (!slot.keyId || slot.fallback ? ' on' : '')}`, role: 'menuitemradio',
+        onclick: () => void assignSlot(slot.use, isGeneric ? STUDIO : null),
+      }, isGeneric ? STUDIO_LABEL : 'Use fallback (Generic)'),
       h('div', { class: 'ky-menu-sep' }),
       keys.map((k) => {
         const chk = keyHasScopes(k, slot.use);
