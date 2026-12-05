@@ -786,7 +786,7 @@ export async function mount(ctx) {
       h('div', { class: 'set-nav-h' }, 'Machines'),
       ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
         m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
-      item('#/add-machine', icon('plus'), 'Add a machine', false, null),
+      isHub() ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null, // only the hub pairs machines
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
       item('#/settings/changes', icon('activity'), 'Recent changes', !q && r.page === 'changes', null));

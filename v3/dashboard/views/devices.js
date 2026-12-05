@@ -230,7 +230,8 @@ export async function mount(ctx) {
 
   // ---------------------------------------------------------- top bar
   const drawActions = () => render(ctx.actions(),
-    h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine'),
+    // Only the hub pairs machines: a paired device's dashboard has no Add machine (the user's default, 2026-12-04).
+    isHub() ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null,
     h('button', { class: 'btn', onclick: () => ctx.navigate('#/settings') }, 'Settings ›'),
     h('div', { class: 'seg', role: 'group', 'aria-label': 'View' },
       h('button', { class: mode === 'map' ? 'on' : null, 'aria-pressed': String(mode === 'map'), onclick: () => setMode('map') }, 'Map'),
