@@ -25,7 +25,7 @@ import { Clients } from './clients.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
   TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
-  TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
+  TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
 import {
   HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
@@ -90,6 +90,7 @@ import {
 // Studio's own names for these tools and fields (protocol, not policy).
 const LIST_TOOL = 'list_roblox_studios';
 const CAPTURE_TOOL = 'video_capture';
+const SCREEN_CAPTURE_TOOL = 'screen_capture'; // not-a-rule: the Studio tool's name
 const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_LIST_DESCRIPTION], ['get_roblox_skill', TOOLS_SKILLS_GET_DESCRIPTION]]);
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
 
@@ -309,6 +310,9 @@ export class Router {
     // video_capture says its files come back to the hub, while the recordings hook copies them there.
     const captureTool = this.hooks.recordings ? merged.get(CAPTURE_TOOL) : undefined;
     if (captureTool) captureTool.description = `${captureTool.description ?? ''}\n${TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX}`.trim();
+    // screen_capture leaves out BillboardGuis; machine_screenshot shows them (TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX).
+    const shotTool = merged.get(SCREEN_CAPTURE_TOOL);
+    if (shotTool) shotTool.description = `${shotTool.description ?? ''}\n${TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX}`.trim();
     if (TOOLS_REQUIRE_TARGET_STUDIO_ID) {
       const description = fill(TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT, { hubName: this.hubName() });
       for (const [name, tool] of merged) {

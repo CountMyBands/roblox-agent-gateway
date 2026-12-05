@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX } from '../src/constants/tools.js';
+import { TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX } from '../src/constants/tools.js';
 import { docOnly, exportedConstants, namesRead, stripComments, unreadConstants } from '../scripts/check-hidden-rules.mjs';
 
 test('comments are not code; strings stay whole', () => {
@@ -58,4 +58,17 @@ test('video_capture tells agents the files come back to the hub, while the recor
   const after = router.tools().find((t) => t.name === 'video_capture');
   assert.equal(after?.description, `Record Studio.\n${TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX}`);
   assert.equal(backend.tools[0].description, 'Record Studio.', "the machine's own tool list is untouched");
+});
+
+test('screen_capture tells agents it leaves out BillboardGuis and that machine_screenshot shows them', () => {
+  const rules = createRegistry();
+  const backend = {
+    id: 'pc', label: 'pc', enabled: true, remote: false, state: 'connected', generation: 1,
+    tools: [{ name: 'screen_capture', description: 'Capture current edit-time screen.', inputSchema: { type: 'object', properties: {} } }],
+  };
+  const router = new Router({ rules, activity: new Activity(rules), backends: /** @type {*} */ ([backend]) });
+  const tool = router.tools().find((t) => t.name === 'screen_capture');
+  assert.equal(tool?.description, `Capture current edit-time screen.\n${TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX}`);
+  assert.match(TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, /BillboardGui.*machine_screenshot/s);
+  assert.equal(backend.tools[0].description, 'Capture current edit-time screen.', "the machine's own tool list is untouched");
 });

@@ -136,6 +136,16 @@ export const TOOLS_CONSOLE_FILTERS = true;
 export const TOOLS_START_STOP_PLAY_DESCRIPTION_SUFFIX = "Queue with wait_for_playtest before starting. Refused at once ('refused', reason 'play_disabled', final) where agentPlay: false.";
 
 /**
+ * Added to screen_capture.
+ *
+ * Why: Studio's own screen_capture renders without BillboardGuis (loot labels, ProximityPrompt billboards, any BillboardGui, even AlwaysOnTop), in Play too, and has no option for them; the OS window capture does show them.
+ * v2: none
+ * Applies to: screen_capture, machine_screenshot
+ * Learned from: Jungle Base workers, 2026-12-05 (a red AlwaysOnTop BillboardGui missing from a Mac copy's capture at 09:36)
+ */
+export const TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX = 'It leaves out BillboardGuis (name labels, ProximityPrompt billboards and the like), in Play too. To see those, use machine_screenshot on the same Studio (the OS window, on a Mac running the gateway app).';
+
+/**
  * Added to video_capture.
  *
  * Why: Recordings are copied to the hub, and stopping play stops them first.
