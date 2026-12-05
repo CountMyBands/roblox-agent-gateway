@@ -211,6 +211,9 @@ export async function mount(ctx) {
     const useSlots = slots.filter((s) => s.use !== GENERIC);
     const genericSlot = slots.find((s) => s.use === GENERIC) ?? null;
 
+    const maxNameLen = Math.max(16, ...keys.map((k) => String(k.label || '').length));
+    const dropWidth = `${Math.min(300, Math.max(228, maxNameLen * 8 + 92))}px`;
+
     render(content,
       // 1. KEYS LIST ABOVE THE SLOT ROWS (the user's pick!)
       h('section', { 'aria-label': 'API keys' },
@@ -228,7 +231,7 @@ export async function mount(ctx) {
         h('div', { class: 'ky-h' },
           h('h2', null, 'Which key signs what'),
           h('span', { class: 'cap' }, 'Drag a key onto a slot, or click a slot to change')),
-        h('div', { class: 'card' },
+        h('div', { class: 'card', style: { '--ky-drop-w': dropWidth } },
           h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById))),
           genericSlot ? h('ul', { class: 'ky-slots generic' }, slotRow(genericSlot, keys, keyById)) : null,
           h('div', { class: 'ky-opt-row' },
@@ -372,25 +375,27 @@ export async function mount(ctx) {
         ? h('span', { class: 'ky-slot-note' }, 'No key')
         : slot.fallback
           ? h('span', { class: 'ky-slot-note' }, `Uses ${slot.keyLabel} (Generic)`)
-          : [
-            h('span', { class: `ky-kchip ${slot.status === 'missing' ? 'warn' : slot.status === 'failed' ? 'crit' : 'ok'}` },
-              slot.status === 'missing' ? h('span', { class: 'dot warn' }) : slot.status === 'failed' ? h('span', { class: 'dot bad' }) : h('span', { class: 'tick' }, '✓'),
-              slot.keyLabel,
-              owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
-            slot.status === 'missing' && slot.missing?.length
-              ? h('span', { class: 'ky-slot-note warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
-              : slot.status === 'failed' ? h('span', { class: 'ky-slot-note crit' }, 'check failed') : null,
-          ],
+          : h('span', { class: `ky-kchip ${slot.status === 'missing' ? 'warn' : slot.status === 'failed' ? 'crit' : 'ok'}` },
+            slot.status === 'missing' ? h('span', { class: 'dot warn' }) : slot.status === 'failed' ? h('span', { class: 'dot bad' }) : null,
+            h('span', { class: 'ky-kchip-nm' }, slot.keyLabel),
+            owner && owner.toLowerCase() !== `@${String(slot.keyLabel || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
     slot.keyId && !slot.fallback && hub ? h('button', {
       class: 'ky-unpin', type: 'button', title: 'Clear slot', 'aria-label': `Clear ${slot.label}`,
       onclick: (e) => { e.stopPropagation(); void assignSlot(slot.use, null); },
     }, '×') : null,
     h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
+    const slotWhy = !slot.fallback && slot.status === 'missing' && slot.missing?.length
+      ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name} ${m.operation}`).join(', ')}`)
+      : !slot.fallback && slot.status === 'failed'
+        ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
+        : null;
+
     return h('li', { class: `ky-slot-row${isGeneric ? ' generic' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
       h('div', { class: 'ky-slot-l', 'data-tip': isGeneric ? GENERIC_TIP : null },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
         isGeneric ? h('span', { class: 'ky-slot-qual' }, "Agents' Open Cloud calls & empty slots") : slot.use === 'place' ? h('span', { class: 'ky-slot-qual' }, 'download + publish') : null),
+      slotWhy,
       dropEl,
       isMenu ? slotMenu(slot, keys) : null);
   }
