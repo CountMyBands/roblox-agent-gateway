@@ -161,16 +161,20 @@ test('after a restart, tool calls wait for machines to reconnect (v3 /api/status
 });
 
 test('a request whose agent gave up while held is never delivered', async () => {
-  await withDoorway({}, async ({ origin, upstreamPort }) => {
+  // No timing guesses: abort only once the doorway is holding the request, and bring the gateway up only once
+  // the doorway has seen the agent hang up and let the request go (held back to 0).
+  await withDoorway({}, async ({ doorway, origin, upstreamPort }) => {
     const controller = new AbortController();
     const aborted = fetch(`${origin}/api/upload`, { method: 'POST', body: 'x', signal: controller.signal }).catch(() => null);
-    await sleep(200);
+    await waitFor(() => doorway.held === 1, 15000, 'the doorway to hold the request');
     controller.abort();
     await aborted;
+    await waitFor(() => doorway.held === 0, 15000, 'the doorway to drop the abandoned request');
     const gateway = await fakeGateway(upstreamPort);
     try {
-      await sleep(400);
-      assert.equal(gateway.seen.length, 0, 'nothing reached the gateway');
+      // A request sent after it goes through; had the abandoned one still been queued, it would show up too.
+      assert.equal((await fetch(`${origin}/api/after`, { method: 'POST', body: 'y' })).status, 200);
+      assert.deepEqual(gateway.seen.map((entry) => entry.url), ['/api/after'], 'only the later request reached the gateway');
     } finally { await gateway.close(); }
   });
 });
