@@ -127,11 +127,11 @@ function needsYouItems() {
     items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
   }
   const slots = shellData.keys?.slots ?? [];
-  const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed' || (s.status === 'none' && !s.generic));
+  const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
   if (badSlots.length === 1) {
     items.push({
       sev: badSlots[0].status === 'failed' ? 'crit' : 'warn',
-      label: `${badSlots[0].label} key ${badSlots[0].status === 'missing' ? 'missing scope' : badSlots[0].status === 'none' ? 'not set' : 'needs check'}`,
+      label: `${badSlots[0].label} key ${badSlots[0].status === 'missing' ? 'missing scope' : 'needs check'}`,
       sub: 'Keys',
       hash: `#/keys?focus=${encodeURIComponent(badSlots[0].use)}`,
       icon: 'key',
@@ -484,7 +484,7 @@ async function refreshShell() {
       devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out').length
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
       const slots = keys?.slots ?? [];
-      const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed' || (s.status === 'none' && !s.generic));
+      const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
       keysAlerts = badSlots.length + (badCookie ? 1 : 0);
       keysCritical = badCookie || badSlots.some((s) => s.status === 'failed');

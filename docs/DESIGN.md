@@ -92,7 +92,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 ### Keys
 - Single-column centered workspace: **API keys grid sits ABOVE the slot rows** (no right sidebar).
 - **Which key signs what (one place to assign keys, no per-game overrides):** 9 use slots (`Images`, `Audio`, `Video`, `Models & meshes`, `Animations`, `Game passes`, `Developer products`, `Badges`, `Places`) + droppable `Generic Open Cloud` (`openCloud`) slot.
-- **Fallback rules:** an empty upload slot uses the Generic key only if it has that use's scopes; otherwise it shows amber `"No key · uploads refused"`. An empty `Generic Open Cloud` slot (non-upload calls) shows grey `"Uses Studio's sign-in"`.
+- **Fallback rules:** an empty upload slot uses the Generic key only if it has that use's scopes; otherwise it shows plain grey `"No key"` at rest with no colour, dot, bar, or dashed border (the upload card itself warns/refuses when an upload actually needs it). An empty `Generic Open Cloud` slot (non-upload calls) shows plain grey `"Uses Studio's sign-in"`.
 - **Auto-grant switch (`POST /api/keys/options { autoGrant }`):** default off, labelled `"Let my game use what an alt uploads (can't be undone)"`. Turning it **ON** requires an inline amber confirm (since Roblox cannot undo grants); turning it **OFF** applies immediately.
 - Drag-and-drop + click slot picker + `Swap in for ▾` bulk alt-account replacement with scope warning and a 10 s Undo toast.
 - Below slots: `Roblox cookie` and collapsed `Gateway secrets`.
@@ -147,6 +147,6 @@ Before merging any dashboard change, verify in headless Chrome at `1440×900` ag
 - [ ] **Human names & local time:** No raw studio IDs, raw filenames, `"Default"` accounts, or UTC strings in primary text; technical details stay in `Technical ▸`.
 - [ ] **Honest confirms:** Stopping active sync, yanking an agent's sync, turning ON auto-grant (off needs none), removing a key/project, and closing a non-gateway/unsaved Studio window (`409 needsConfirm`, naming window/machine/PID) each show an inline confirm.
 - [ ] **Start Page & play sessions:** `owner === 'startPage'` / `noPlaceOpen` disable Save/Publish/Restart and keep Close enabled; `playSessions[]` fold onto the parent copy row (`+N players`).
-- [ ] **3.0.92 contracts:** `rojo[].syncDown` colours both project and `syncDown.studioId` window (amber retrying / red down) with local `since` + `tries`; Keys shows API keys above 9 slots + Generic + auto-grant switch; empty upload slots with no scoped Generic show `"No key · uploads refused"`; History shows `uploadedAs`/`grant` in the `384px` side panel.
+- [ ] **3.0.92 contracts:** `rojo[].syncDown` colours both project and `syncDown.studioId` window (amber retrying / red down) with local `since` + `tries`; Keys shows API keys above 9 slots + Generic + auto-grant switch; empty upload slots show calm plain grey `"No key"` at rest; History shows `uploadedAs`/`grant` in the `384px` side panel.
 - [ ] **Secret & brand hygiene:** No secret values in DOM; `app-icon.svg` is untouched.
 - [ ] **Keyboard & focus:** All interactive controls are reachable by Tab with a `2px --accent` focus ring, and `Ctrl+K` Jump bar works from any tab.

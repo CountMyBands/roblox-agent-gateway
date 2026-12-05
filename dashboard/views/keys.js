@@ -334,14 +334,14 @@ export async function mount(ctx) {
   function slotRow(slot, keys, keyById) {
     const isGeneric = slot.use === GENERIC;
     const k = slot.keyId ? keyById.get(slot.keyId) : null;
-    const isWarn = slot.status === 'missing' || (slot.status === 'none' && !isGeneric);
+    const isWarn = slot.status === 'missing';
     const isCrit = slot.status === 'failed';
     const isFocused = focusSlot === slot.use;
     const isMenu = openMenuSlot === slot.use;
     const owner = ownerTag(k);
 
     const dropEl = h('div', {
-      class: `ky-drop${!slot.keyId || slot.fallback ? ' empty' : ''}${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
+      class: `ky-drop${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}`,
       tabindex: 0, role: 'button', 'aria-haspopup': 'menu', 'aria-expanded': String(isMenu),
       'data-slot': slot.use,
       onclick: (e) => { e.stopPropagation(); openMenuSlot = isMenu ? null : slot.use; draw(); },
@@ -369,7 +369,7 @@ export async function mount(ctx) {
     isGeneric && !slot.keyId
       ? h('span', { class: 'ky-slot-note' }, "Uses Studio's sign-in")
       : !slot.keyId
-        ? [h('span', { class: 'dot warn' }), h('span', { class: 'ky-slot-note warn' }, slot.why || 'No key · uploads refused')]
+        ? h('span', { class: 'ky-slot-note' }, 'No key')
         : slot.fallback
           ? h('span', { class: 'ky-slot-note' }, `Uses ${slot.keyLabel} (Generic)`)
           : [
