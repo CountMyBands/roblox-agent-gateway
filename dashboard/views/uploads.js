@@ -165,13 +165,18 @@ export function historyItems(history, pending = []) {
     const early = earlyOf(request);
     for (const row of rowsOf(request)) {
       const first = early.get(row.i);
-      if (first) push(request, row, first.ok ? 'Uploaded' : 'Failed', 'Screening (clear)', request.partial?.at || request.createdAt || null, first);
+      if (first) push(request, row, first.ok ? 'Uploaded' : 'Failed', 'Screening (clear)', stampOf(request.partial?.at, request.createdAt), first);
     }
   }
   for (const request of history ?? []) {
     const outs = new Map((request.screenedOut ?? []).map((e) => [e.index, e]));
     const early = earlyOf(request);
-    const at = request.decidedAt || request.finishedAt || request.createdAt || null;
+    // The record's own time: when it was decided, else when it finished, else
+    // when it was asked; never the time the data was loaded. An expired request
+    // was never decided, and its finishedAt may be the moment it was carried
+    // over (a v2 import marks unfinished ones expired then), so it reads the
+    // time it was asked.
+    const at = stampOf(request.decidedAt, request.state === 'expired' ? null : request.finishedAt, request.createdAt);
     for (const row of rowsOf(request)) {
       const out = outs.get(row.i);
       const first = early.get(row.i);
@@ -186,11 +191,16 @@ export function historyItems(history, pending = []) {
       else if (request.state === 'expired') decision = 'Expired';
       else if (request.state === 'cancelled') decision = 'Cancelled';
       else decision = 'Uploading';
-      push(request, row, decision, first ? 'Screening (clear)' : deciderOf(request, out), (first ? request.partial?.at : null) || at, res, out);
+      push(request, row, decision, first ? 'Screening (clear)' : deciderOf(request, out), (first ? stampOf(request.partial?.at) : null) || at, res, out);
     }
   }
   // Newest first; the sort is stable, so one request's files keep their order.
   return items.sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
+}
+
+/** The first of these that is a real timestamp, else null (shown as "—", never as now). @param {...*} candidates */
+function stampOf(...candidates) {
+  return candidates.find((t) => typeof t === 'string' && Number.isFinite(Date.parse(t))) ?? null;
 }
 
 /**

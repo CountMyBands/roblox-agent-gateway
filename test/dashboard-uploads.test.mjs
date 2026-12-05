@@ -62,6 +62,20 @@ test('History holds what went up too (the user, 2026-12-05): early uploads of wa
   assert.deepEqual(U.historyItems([cancelled]).map((x) => [x.decision, x.how])[0], ['Cancelled', 'Fixed the knife; re-uploaded']);
 });
 
+test("History times are each record's own: decided, else finished, else asked; an expired one reads when it was asked; never now", () => {
+  const items = U.historyItems([
+    request({ id: 1, state: 'completed', createdAt: '2026-12-05T07:00:00.000Z', decidedAt: '2026-12-05T07:01:00.000Z', finishedAt: '2026-12-05T07:03:00.000Z', result: { items: [{ ok: true, id: 1 }] } }),
+    request({ id: 2, state: 'failed', createdAt: '2026-12-05T06:00:00.000Z', decidedAt: null, finishedAt: '2026-12-05T06:05:00.000Z' }),
+    // Carried over from v2 unfinished: expired at import time, which is not its own time.
+    request({ id: 3, state: 'expired', createdAt: '2026-12-04T20:00:00.000Z', decidedAt: null, finishedAt: '2026-12-05T10:09:00.000Z' }),
+    request({ id: 4, state: 'denied', createdAt: null, decidedAt: 'not a date', finishedAt: undefined }),
+  ]);
+  const at = Object.fromEntries(items.filter((x) => x.i === 0).map((x) => [x.id, x.at]));
+  assert.deepEqual(at, { 1: '2026-12-05T07:01:00.000Z', 2: '2026-12-05T06:05:00.000Z', 3: '2026-12-04T20:00:00.000Z', 4: null });
+  const early = U.historyItems([], [request({ id: 5, createdAt: '2026-12-05T05:00:00.000Z', partial: { at: '2026-12-05T05:02:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '9' } } } })]);
+  assert.equal(early[0].at, '2026-12-05T05:02:00.000Z', 'an early upload reads when it went up');
+});
+
 test('the grid puts flagged first (red, then amber, then the rest), each in request order (the user, 2026-12-04)', () => {
   assert.deepEqual(U.waitingRows(request()).map((x) => x.i), [2, 1, 0, 3]);
   assert.deepEqual(['violation', 'caution', 'clear', null].map(U.flagRank), [0, 1, 2, 2]);
