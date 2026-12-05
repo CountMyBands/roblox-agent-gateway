@@ -11,7 +11,7 @@ import { RuleStore } from '../src/rules/store.js';
 import { importV2 } from '../src/import/v2.js';
 import { applyImport } from '../src/import/apply.js';
 import { migrateFromV2OnFirstRun, importState, defaultV2Folder } from '../src/import/firstRun.js';
-import { chromiumUnsealer, dpapiWithRunner } from '../src/import/unseal.js';
+import { LOCAL_STATE_FILE, safeStorageUnsealer, seedV2SafeStorageKey } from '../src/import/unseal.js';
 import { MemorySecretStore, OsKeychainStore } from '../src/secrets/index.js';
 import { AccountStore } from '../src/features/uploads/accounts.js';
 import { createAuth } from '../src/core/auth.js';
@@ -237,31 +237,45 @@ test('the CLI applies once, then says there is nothing to do; secret values neve
   for (const text of [first, json, plain]) for (const fake of fakes(from)) assert.ok(!text.includes(fake), `${fake} leaked`);
 });
 
-test("v2's sealed values: Chromium's OSCrypt format (v10 + AES-GCM, key sealed by DPAPI) and a bare DPAPI blob", async () => {
-  const dir = tempDir('v2-unseal-');
-  const key = crypto.randomBytes(32);
-  const dpapi = async (blob) => Buffer.from(blob.toString('latin1').replace(/^dpapi:/, ''), 'latin1'); // the fake "DPAPI" strips a marker
-  fs.writeFileSync(path.join(dir, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: Buffer.concat([Buffer.from('DPAPI'), Buffer.from('dpapi:'), key]).toString('base64') } }));
-  const nonce = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-  const body = Buffer.concat([cipher.update('an-open-cloud-key', 'utf8'), cipher.final()]);
-  const sealed = Buffer.concat([Buffer.from('v10'), nonce, body, cipher.getAuthTag()]).toString('base64');
-  const open = chromiumUnsealer({ localStateFile: path.join(dir, 'Local State'), dpapi });
-  assert.equal(await open(sealed), 'an-open-cloud-key');
-  assert.equal(await open(Buffer.from('dpapi:plain-blob').toString('base64')), 'plain-blob');
-  const tampered = Buffer.from(sealed, 'base64');
-  tampered[tampered.length - 1] ^= 1;
-  await assert.rejects(open(tampered.toString('base64')));
+// A stand-in for Electron's safeStorage: "sealed" is 'sealed:' + the value.
+const fakeSafeStorage = (available = true) => ({
+  isEncryptionAvailable: () => available,
+  decryptString: (/** @type {Buffer} */ data) => { const t = data.toString('utf8'); if (!t.startsWith('sealed:')) throw new Error('not sealed with this key'); return t.slice(7); },
+});
+const sealFake = (/** @type {string} */ value) => Buffer.from(`sealed:${value}`).toString('base64');
+
+test("v3's first start takes v2's safeStorage key into its fresh Local State, and never replaces a key of its own (parity N1)", () => {
+  const v2 = tempDir('v2-ls-');
+  fs.writeFileSync(path.join(v2, LOCAL_STATE_FILE), JSON.stringify({ os_crypt: { encrypted_key: 'RFBBUEkv2key' }, other: 1 }));
+  const fresh = tempDir('v3-ls-');
+  assert.deepEqual(seedV2SafeStorageKey({ dataDir: fresh, v2Dir: v2, platform: 'win32' }).seeded, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fresh, LOCAL_STATE_FILE), 'utf8')), { os_crypt: { encrypted_key: 'RFBBUEkv2key' } }, "only the key: nothing else of v2's");
+  assert.match(seedV2SafeStorageKey({ dataDir: fresh, v2Dir: v2, platform: 'win32' }).why, /already uses v2's key/);
+
+  const own = tempDir('v3-own-');
+  fs.writeFileSync(path.join(own, LOCAL_STATE_FILE), JSON.stringify({ os_crypt: { encrypted_key: 'RFBBUEkv3own' }, browser: { x: 1 } }));
+  assert.equal(seedV2SafeStorageKey({ dataDir: own, v2Dir: v2, platform: 'win32' }).seeded, false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(own, LOCAL_STATE_FILE), 'utf8')).os_crypt.encrypted_key, 'RFBBUEkv3own', "v3's own key stays: its secrets need it");
+
+  const started = tempDir('v3-started-');
+  fs.writeFileSync(path.join(started, LOCAL_STATE_FILE), JSON.stringify({ browser: { x: 1 } }));
+  assert.equal(seedV2SafeStorageKey({ dataDir: started, v2Dir: v2, platform: 'win32' }).seeded, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(started, LOCAL_STATE_FILE), 'utf8')), { browser: { x: 1 }, os_crypt: { encrypted_key: 'RFBBUEkv2key' } }, 'other Local State fields kept');
+
+  assert.equal(seedV2SafeStorageKey({ dataDir: tempDir('v3-mac-'), v2Dir: v2, platform: 'darwin' }).seeded, false, 'a Mac shares the Keychain key by product name');
+  assert.equal(seedV2SafeStorageKey({ dataDir: tempDir('v3-none-'), v2Dir: tempDir('v2-none-'), platform: 'win32' }).seeded, false);
 });
 
-test('DPAPI through the process runner: the blob goes on stdin, never on the command line', async () => {
-  const { run, calls } = createFakeRunner([{ code: 0, stdout: Buffer.from('opened').toString('base64'), stderr: '' }, { code: 1, stdout: '', stderr: 'no' }]);
-  const dpapi = dpapiWithRunner(run);
-  assert.equal((await dpapi(Buffer.from('blob-bytes'))).toString(), 'opened');
-  assert.equal(calls[0].command, 'powershell.exe');
-  assert.ok(!calls[0].args.join(' ').includes(Buffer.from('blob-bytes').toString('base64')));
-  assert.equal(calls[0].input.toString(), Buffer.from('blob-bytes').toString('base64'));
-  await assert.rejects(dpapi(Buffer.from('x')), /DPAPI could not open/);
+test("v2's sealed values open in the app's own process with safeStorage; never through PowerShell or another process (parity N1)", async () => {
+  const open = safeStorageUnsealer(fakeSafeStorage());
+  assert.equal(await open(sealFake('an-open-cloud-key')), 'an-open-cloud-key');
+  await assert.rejects(open(Buffer.from('v10other').toString('base64')), /not sealed with this key/);
+  await assert.rejects(safeStorageUnsealer(fakeSafeStorage(false))('x'), /safeStorage is not available/);
+  await assert.rejects(safeStorageUnsealer(null)('x'), /safeStorage is not available/);
+  for (const file of ['unseal.js', 'firstRun.js', 'apply.js', 'v2.js']) {
+    assert.doesNotMatch(fs.readFileSync(new URL(`../src/import/${file}`, import.meta.url), 'utf8'), /['"]powershell|ProtectedData|child_process|\brun\(/i, `${file} starts no process`);
+  }
+  assert.doesNotMatch(fs.readFileSync(new URL('../app/main.js', import.meta.url), 'utf8'), /dpapi/i);
 });
 
 test("v2's data folder on each OS", () => {
@@ -287,27 +301,19 @@ test("v2's screening prompt is never carried (the user, P10 B): v3 keeps its own
   assert.equal(o.skipped.length, 2);
 });
 
-test("the first-run hook opens v2's sealed keys itself on Windows, through the runner's DPAPI and v2's Local State", async () => {
+test("the first-run hook opens v2's sealed keys with the unsealer the app passes (its safeStorage); without one they wait", async () => {
   const from = v2Folder();
-  const key = crypto.randomBytes(32);
-  fs.writeFileSync(path.join(from, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: Buffer.concat([Buffer.from('DPAPI'), key]).toString('base64') } }));
-  const nonce = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce);
-  const body = Buffer.concat([cipher.update('sealed-key-value', 'utf8'), cipher.final()]);
   const accounts = JSON.parse(fs.readFileSync(path.join(from, 'accounts.json'), 'utf8'));
-  accounts.accounts[0].keys[1].sealedValue = Buffer.concat([Buffer.from('v10'), nonce, body, cipher.getAuthTag()]).toString('base64');
+  accounts.accounts[0].keys[1].sealedValue = sealFake('sealed-key-value');
   fs.writeFileSync(path.join(from, 'accounts.json'), JSON.stringify(accounts));
-  // The fake runner plays PowerShell's ProtectedData.Unprotect: the "DPAPI" blob here is the key itself.
-  const { run, calls } = createFakeRunner((call) => ({ code: 0, stdout: call.input.toString(), stderr: '' }));
   const secrets = new MemorySecretStore();
-  const r = await migrateFromV2OnFirstRun({ dataDir: v3Folder(), v2Dir: from, secrets, run, platform: 'win32' });
+  const r = await migrateFromV2OnFirstRun({ dataDir: v3Folder(), v2Dir: from, secrets, unseal: safeStorageUnsealer(fakeSafeStorage()) });
   assert.equal(await secrets.get('uploads.account.acc-1.key.k2'), 'sealed-key-value');
   assert.deepEqual(r.outcome.waiting, []);
   assert.deepEqual(r.outcome.reenter, []);
-  assert.equal(calls.length, 1, 'DPAPI is called once, for the key');
-  // Without a runner (or off Windows) the key waits, and the report names the cut-over step.
+  // Without an unsealer the key waits, and the report names the cut-over step.
   const to = v3Folder();
-  const waiting = await migrateFromV2OnFirstRun({ dataDir: to, v2Dir: from, secrets: new MemorySecretStore(), platform: 'win32' });
+  const waiting = await migrateFromV2OnFirstRun({ dataDir: to, v2Dir: from, secrets: new MemorySecretStore() });
   assert.deepEqual(waiting.outcome.reenter, ["Open Cloud key 'sealed key' (audio, place) of account 'Test Creator'"]);
   assert.match(fs.readFileSync(path.join(to, DATA_V2_IMPORT_REPORT_FILE), 'utf8'), /CUT-OVER STEP: re-enter 1 upload key\(s\)/);
 });

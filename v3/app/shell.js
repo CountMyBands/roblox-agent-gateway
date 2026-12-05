@@ -136,6 +136,14 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // Never the folder Electron would derive from package.json (it may match v2's): DATA_FOLDER_NAME, always.
     app.setPath('userData', dataDir);
     fs.mkdirSync(dataDir, { recursive: true });
+    // Before Electron reads Local State: a fresh folder takes v2's safeStorage key, so v2's sealed keys open
+    // in this process (deps.seedV2Key, src/import/unseal.js; never replaces a key v3 already has).
+    if (deps.seedV2Key) {
+      try {
+        const seed = deps.seedV2Key({ dataDir });
+        if (seed?.seeded) log(`First start: ${seed.why}.`);
+      } catch (e) { log(`v2's safeStorage key not carried: ${/** @type {Error} */ (e).message}`); }
+    }
     if (!APP_GPU) app.disableHardwareAcceleration();
     if (APP_SINGLE_INSTANCE && !app.requestSingleInstanceLock()) { shutdownComplete = true; app.quit(); return false; }
     app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {

@@ -31,7 +31,7 @@ import { createSecretStore } from '../src/secrets/index.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { RuleStore } from '../src/rules/store.js';
 import { migrateFromV2OnFirstRun, defaultV2Folder } from '../src/import/firstRun.js';
-import { chromiumUnsealer, dpapiWithRunner } from '../src/import/unseal.js';
+import { safeStorageUnsealer, seedV2SafeStorageKey } from '../src/import/unseal.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const run = createProcessRunner();
@@ -55,13 +55,12 @@ const shell = createShell({
     createReleases, createUpdater, startDevice, createPlaceHost, mac,
     // A machine paired with v2: its pairing (v2's device.json) is kept on the first start (src/devices/v2Pairing.js).
     adoptV2Pairing,
+    // Before ready, on a fresh data folder: v2's safeStorage key into v3's Local State (src/import/unseal.js),
+    // so this app's own safeStorage opens v2's sealed Open Cloud keys, in this process.
+    seedV2Key: ({ dataDir }) => seedV2SafeStorageKey({ dataDir, v2Dir: defaultV2Folder() }),
     // The first-run v2 import (src/import/firstRun.js): carries v2's config over on a fresh data folder, and v2's
-    // sealed Open Cloud keys once this app can open them (v2's safeStorage key, through DPAPI on Windows).
-    firstRunImport: ({ dataDir, secrets }) => {
-      const v2Dir = defaultV2Folder();
-      const unseal = process.platform === 'win32' ? chromiumUnsealer({ localStateFile: path.join(v2Dir, 'Local State'), dpapi: dpapiWithRunner(run) }) : undefined;
-      return migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir, unseal });
-    },
+    // sealed Open Cloud keys, opened with this app's safeStorage.
+    firstRunImport: ({ dataDir, secrets }) => migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir: defaultV2Folder(), unseal: safeStorageUnsealer(electron.safeStorage) }),
   },
 });
 

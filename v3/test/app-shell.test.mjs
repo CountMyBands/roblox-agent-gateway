@@ -190,6 +190,19 @@ test('prepare: v3 data folder, single instance; a second copy quits', () => {
   assert.ok(e.calls.some((c) => c[0] === 'quit'));
 });
 
+test("prepare: before ready, v2's safeStorage key is offered to v3's own data folder; a failing seed is logged, never fatal (parity N1)", () => {
+  const e = fakeElectron();
+  const seeds = [];
+  const shell = createShell({ electron: e.electron, deps: { seedV2Key: (o) => { seeds.push(o); return { seeded: true, why: "v2's safeStorage key carried to v3" }; } }, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
+  assert.equal(shell.prepare(), true);
+  assert.deepEqual(seeds, [{ dataDir: e.dataDir }]);
+  assert.match(logOf(e), /First start: v2's safeStorage key carried to v3/);
+  const broken = fakeElectron();
+  const again = createShell({ electron: broken.electron, deps: { seedV2Key: () => { throw new Error('unreadable'); } }, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
+  assert.equal(again.prepare(), true);
+  assert.match(logOf(broken), /v2's safeStorage key not carried: unreadable/);
+});
+
 test('hub start behind the doorway: first-run import, seeded machines file, gateway on the inner port, window on #admin', async () => {
   const { e, gw, seen, shell, ports, timers } = await startHub();
   assert.equal(seen.firstRun.length, 1, 'the first-run import hook ran once');

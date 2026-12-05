@@ -11,7 +11,7 @@
 // announce():
 //
 //   const secrets = createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage } });
-//   const migration = await migrateFromV2OnFirstRun({ dataDir, secrets, run });   // run: the process runner (hosts/run.js)
+//   const migration = await migrateFromV2OnFirstRun({ dataDir, secrets, unseal: safeStorageUnsealer(safeStorage) });   // unseal.js
 //   const gateway = await createGateway({ ..., machines: loadMachines(path.join(dataDir, DATA_MACHINES_FILE)), deps: { secrets, safeStorage } });
 //   migration.announce(gateway.activity);
 //
@@ -22,7 +22,6 @@ import path from 'node:path';
 import { createRegistry } from '../rules/catalog/index.js';
 import { importV2 } from './v2.js';
 import { applyImport } from './apply.js';
-import { chromiumUnsealer, dpapiWithRunner } from './unseal.js';
 import { DATA_MACHINES_FILE, DATA_V2_FOLDER_NAME, DATA_V2_IMPORT_RECORD_FILE } from '../constants/data.js';
 
 /**
@@ -68,15 +67,13 @@ export function importState(dataDir) {
  * @param {string} o.dataDir           v3's data folder
  * @param {import('../secrets/index.js').SecretStore} o.secrets  the store the gateway will use
  * @param {string} [o.v2Dir]           default: defaultV2Folder()
- * @param {(sealed: string) => string|Promise<string>} [o.unseal]  opens v2's sealed values; default on Windows with run:
- *   chromiumUnsealer over v2's Local State with DPAPI through the runner (unseal.js). Without either, sealed keys wait.
- * @param {import('../machines/hosts/common.js').Run} [o.run]  the process runner (the app shell's), for DPAPI
- * @param {string} [o.platform]
+ * @param {(sealed: string) => string|Promise<string>} [o.unseal]  opens v2's sealed values: the app passes
+ *   safeStorageUnsealer (unseal.js), in its own process. Without it, sealed keys wait.
  * @param {import('../rules/registry.js').Registry} [o.registry]
  * @param {() => number} [o.now]
  * @returns {Promise<FirstRun>}
  */
-export async function migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir = defaultV2Folder(), unseal, run, platform = process.platform, registry, now }) {
+export async function migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir = defaultV2Folder(), unseal, registry, now }) {
   const quiet = () => {};
   const state = importState(dataDir);
   if (state === 'done' || state === 'setUp') return { ran: false, why: state === 'done' ? 'already migrated from v2' : 'v3 was set up without an import', announce: quiet };
@@ -84,9 +81,7 @@ export async function migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir = defaul
   if (path.resolve(v2Dir) === path.resolve(dataDir)) return { ran: false, why: "v3's data folder is v2's; give v3 its own", announce: quiet };
   const reg = registry ?? createRegistry();
   const result = importV2(v2Dir, reg);
-  const localState = path.join(v2Dir, 'Local State');
-  const open = unseal ?? (run && platform === 'win32' && fs.existsSync(localState) ? chromiumUnsealer({ localStateFile: localState, dpapi: dpapiWithRunner(run) }) : undefined);
-  const outcome = await applyImport(result, { dataDir, secrets, registry: reg, unseal: open, ...(now ? { now } : {}) });
+  const outcome = await applyImport(result, { dataDir, secrets, registry: reg, unseal, ...(now ? { now } : {}) });
   return {
     ran: true, outcome,
     // One entry, and only when something was carried.

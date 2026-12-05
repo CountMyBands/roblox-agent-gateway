@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixLinks, mergeGitignore, releasePaths, rewriteRelease } from '../scripts/cutover.mjs';
+import { fixLinks, mergeGitignore, openV2TestCopies, releasePaths, rewriteRelease } from '../scripts/cutover.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/cutover.mjs', import.meta.url));
 const RELEASE = `on:
@@ -167,4 +167,17 @@ test('the pieces: release paths from build.files, the release.yml rewrite, .giti
   assert.throws(() => rewriteRelease('on: {}\n', []), /no 'paths:'/);
   assert.equal(mergeGitignore('a\nbin/\n', '# c\n!bin/\nnew/\n'), 'a\nbin/*/\n\n# From v3\nnew/\n');
   assert.equal(fixLinks('[x](https://e.com/a) [y](#h) [z](../docs/A.md#s)', 'v3/README.md', 'README.md'), '[x](https://e.com/a) [y](#h) [z](docs/A.md#s)');
+});
+
+test("v2's open test copies block the cut-over (parity N2): from v2's list_roblox_studios on v2's own port; no answer is a note to check by hand", async () => {
+  const v2Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cutover-v2-'));
+  fs.writeFileSync(path.join(v2Dir, 'config.json'), JSON.stringify({ port: 5999 }));
+  const ports = [];
+  const answer = (body) => async (port) => { ports.push(port); return typeof body === 'string' ? body : JSON.stringify(body); };
+  const studios = [{ target_studio_id: 'win:1' }, { target_studio_id: 'agent:2', testCopy: true }, { target_studio_id: 'agent:3', testCopy: true }];
+  assert.deepEqual(await openV2TestCopies({ v2Dir, list: answer({ studios }) }), { ids: ['agent:2', 'agent:3'] });
+  assert.deepEqual(ports, [5999], "v2's own port");
+  assert.deepEqual(await openV2TestCopies({ v2Dir, list: answer(studios.slice(0, 1)) }), { ids: [] });
+  assert.match(/** @type {*} */ (await openV2TestCopies({ v2Dir, list: answer('Studio MCP is down') })).unknown, /not JSON/);
+  assert.match(/** @type {*} */ (await openV2TestCopies({ v2Dir, list: async () => { throw new Error('ECONNREFUSED'); } })).unknown, /did not answer on 5999/);
 });

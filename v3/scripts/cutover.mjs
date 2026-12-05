@@ -378,9 +378,49 @@ function summary(p, done) {
   return lines.join('\n');
 }
 
+// ------------------------------------------------------------------ v2's open test copies
+
+const V2_PORT_DEFAULT = 4747; // not-a-rule: v2's own default port, read from v2's config.json when it has one
+const V2_ASK_TIMEOUT_MS = 5000; // not-a-rule: how long --plan/--for-real wait for v2's answer
+
+/**
+ * list_roblox_studios on v2's running gateway, as an agent calls it (read only): its answer's text.
+ * @param {number} port
+ * @returns {Promise<string>}
+ */
+async function listV2Studios(port) {
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const client = new Client({ name: 'cutover-check', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+  try {
+    const r = await client.callTool({ name: 'list_roblox_studios', arguments: { intent: 'Cut-over check: no v2 test copies may be open' } }, undefined, { timeout: V2_ASK_TIMEOUT_MS });
+    return (/** @type {*} */ (r).content ?? []).filter((/** @type {*} */ c) => c.type === 'text').map((/** @type {*} */ c) => c.text).join('\n');
+  } finally { await client.close().catch(() => {}); }
+}
+
+/**
+ * The test copies v2 has open, from v2's list_roblox_studios (testCopy: true). They stay invisible to v3,
+ * which would never sweep, count or close them (parity N2), so the cut-over waits until none are open.
+ * @param {{list?: (port: number) => Promise<string>, v2Dir?: string}} [o]
+ * @returns {Promise<{ids: string[]}|{unknown: string}>}
+ */
+export async function openV2TestCopies({ list = listV2Studios, v2Dir = path.join(process.env.APPDATA ?? '', 'roblox-agent-gateway') } = {}) {
+  let port = V2_PORT_DEFAULT;
+  try { port = Number(JSON.parse(fs.readFileSync(path.join(v2Dir, 'config.json'), 'utf8')).port) || V2_PORT_DEFAULT; } catch { /* v2's default */ }
+  let text;
+  try { text = await list(port); } catch (e) { return { unknown: `v2 did not answer on ${port} (${/** @type {Error} */ (e).message})` }; }
+  /** @type {*} */
+  let body;
+  try { body = JSON.parse(text); } catch { return { unknown: "v2's list_roblox_studios answer was not JSON" }; }
+  const studios = Array.isArray(body) ? body : Array.isArray(body?.studios) ? body.studios : null;
+  if (!studios) return { unknown: "v2's answer had no studio list" };
+  return { ids: studios.filter((s) => s?.testCopy === true).map((s) => String(s.target_studio_id ?? '?')) };
+}
+
 // ------------------------------------------------------------------ main
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const own = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -401,6 +441,11 @@ function main() {
   }
 
   const p = plan(repo);
+  if ((forReal || planOnly) && ownCheckout) {
+    const copies = await openV2TestCopies();
+    if ('ids' in copies && copies.ids.length) p.ready.push(`v2 has ${copies.ids.length} test copy(ies) open (${copies.ids.join(', ')}): v3 can't see them, so close them first (close_studio) or wait for them to close`);
+    else if ('unknown' in copies) p.notes.push(`could not read v2's open test copies (${copies.unknown}): check gateway_status by hand, none may be open`);
+  }
   if (p.refuse.length) { console.error(`[cutover] refused, nothing changed:\n- ${p.refuse.join('\n- ')}`); return 1; }
   if (p.ready.length) {
     const list = `- ${p.ready.join('\n- ')}`;
@@ -417,4 +462,4 @@ function main() {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main();
