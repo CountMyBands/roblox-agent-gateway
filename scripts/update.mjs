@@ -3,8 +3,8 @@
 // serving; then the app is asked to drain and stop (--stop), which leaves the
 // doorway holding every request; dist/win-unpacked is swapped by renames only
 // (scripts/dist-swap.mjs); the new app is started; the doorway delivers what it
-// held. A build another program holds open is never half-emptied: the update
-// refuses and the old app starts again from where it ran.
+// held. A build another program holds open is never half-emptied: the new one
+// runs from dist/win-unpacked-<commit> instead, until a later update can move it in.
 //
 //   npm run update            the normal path
 //   npm run update -- --force kill the old app if it will not stop by itself
@@ -16,7 +16,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { heldMessage, moveAside, removeOldBuilds } from "./dist-swap.mjs";
+import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const EXE_NAME = "Roblox Agent Gateway.exe";
@@ -105,16 +105,7 @@ if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {
 }
 for (const folder of removeOldBuilds(LIVE)) say(`an earlier build is still held open, left at ${folder}`);
 
-// A build the running app doesn't run from is checked before anything stops.
-const insideLive = (exe) => path.dirname(exe).toLowerCase() === LIVE.toLowerCase();
-let moved = null;
-const stopperNow = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
-if (!stopperNow || !insideLive(stopperNow)) {
-  moved = await moveAside(LIVE);
-  if (!moved.ok) { console.error(`[update] ${heldMessage(LIVE, moved.code)} The running app was not touched.`); process.exit(1); }
-}
-
-const stopper = stopperNow;
+const stopper = running() ? runningExe() || (fs.existsSync(EXE) ? EXE : null) : null;
 if (stopper) {
   say(`asking the app to finish calls in progress and stop${path.dirname(stopper).toLowerCase() === path.dirname(EXE).toLowerCase() ? "" : ` (it runs from ${stopper})`}...`);
   spawn(stopper, ["--stop"], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
@@ -123,7 +114,6 @@ if (stopper) {
   if (running()) {
     if (!FORCE) {
       console.error("[update] the app did not stop within 150s. Re-run with --force to kill it (calls in progress will be cut off).");
-      if (moved?.aside) fs.renameSync(moved.aside, LIVE);
       process.exit(1);
     }
     say("killing it (--force)");
@@ -146,25 +136,19 @@ if (fromDist.length) {
 }
 
 const startApp = (exe) => spawn(exe, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
-if (!moved) {
-  moved = await moveAside(LIVE);
-  if (!moved.ok) {
-    console.error(`[update] ${heldMessage(LIVE, moved.code)}${stopper ? " Starting the old app again." : ""}`);
-    if (stopper) startApp(stopper);
-    process.exit(1);
-  }
-}
-try { fs.renameSync(NEXT, LIVE); }
+let placed;
+try { placed = await installBuild(LIVE, NEXT, commit ? commit.slice(0, 7) : "uncommitted"); }
 catch (error) {
-  console.error(`[update] could not move the new build into place (${error.code}). Putting the old one back.`);
-  if (moved.aside) fs.renameSync(moved.aside, LIVE);
+  console.error(`[update] could not put the new build in place (${error.code}).${stopper ? " Starting the old app again." : ""}`);
   if (stopper) startApp(stopper);
   process.exit(1);
 }
-if (moved.aside) for (const folder of removeOldBuilds(LIVE)) say(`the old build is still held open, left at ${folder}`);
+if (placed.held) say(heldNote(LIVE, placed.held, placed.dir));
+if (placed.aside) for (const folder of removeOldBuilds(LIVE)) say(`the old build is still held open, left at ${folder}`);
+for (const folder of removeSideBuilds(LIVE, [placed.dir, ...(stopper ? [path.dirname(stopper)] : [])])) say(`an earlier build is still held open, left at ${folder}`);
 
-say("starting the new app...");
-spawn(EXE, ["--hidden"], { cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
+say(`starting the new app${placed.dir === LIVE ? "" : ` from ${path.relative(ROOT, placed.dir)}`}...`);
+startApp(path.join(placed.dir, EXE_NAME));
 
 // Through the doorway, /api/status answers once the new gateway is up.
 const deadline = Date.now() + 90_000;

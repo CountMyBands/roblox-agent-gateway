@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { heldMessage, moveAside, removeOldBuilds } from '../scripts/dist-swap.mjs';
+import { heldMessage, heldNote, installBuild, moveAside, removeOldBuilds, removeSideBuilds } from '../scripts/dist-swap.mjs';
 
 function tempDist() {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-dist-swap-'));
@@ -72,4 +72,36 @@ test('earlier builds moved aside are removed; only their own prefix is touched',
   fs.mkdirSync(path.join(dist, 'v3'));
   assert.deepEqual(removeOldBuilds(live), []);
   assert.deepEqual(fs.readdirSync(dist).sort(), ['v3', 'win-unpacked']);
+});
+
+test('the new build replaces the old one in win-unpacked when nothing holds it', async () => {
+  const { dist, live } = tempDist();
+  const next = path.join(dist, 'next', 'win-unpacked');
+  fs.mkdirSync(next, { recursive: true });
+  fs.writeFileSync(path.join(next, 'app.exe'), 'new');
+  const placed = await installBuild(live, next, 'abc1234', { now: () => 7 });
+  assert.deepEqual(placed, { dir: live, aside: `${live}.old-7`, held: null });
+  assert.equal(fs.readFileSync(path.join(live, 'app.exe'), 'utf8'), 'new');
+});
+
+test('while another program holds win-unpacked, the new build runs from a side folder and nothing is removed', async () => {
+  const { dist, live } = tempDist();
+  const next = path.join(dist, 'next', 'win-unpacked');
+  fs.mkdirSync(next, { recursive: true });
+  fs.writeFileSync(path.join(next, 'app.exe'), 'new');
+  let clock = 0;
+  const rename = (from, to) => { if (from === live) held('EBUSY')(); fs.renameSync(from, to); };
+  const placed = await installBuild(live, next, 'abc1234', { rename, now: () => clock, sleep: async (ms) => { clock += ms; }, waitMs: 1000 });
+  assert.deepEqual(placed, { dir: `${live}-abc1234`, aside: null, held: 'EBUSY' });
+  assert.equal(fs.readFileSync(path.join(live, 'resources', 'app.asar'), 'utf8'), 'old build');
+  assert.equal(fs.readFileSync(path.join(`${live}-abc1234`, 'app.exe'), 'utf8'), 'new');
+  assert.match(heldNote(live, 'EBUSY', placed.dir), /runs from win-unpacked-abc1234 instead; nothing was removed/);
+});
+
+test('older side-folder builds go; the new one, the one just stopped and unrelated folders stay', () => {
+  const { dist, live } = tempDist();
+  for (const name of ['win-unpacked-aaa1111', 'win-unpacked-bbb2222', 'win-unpacked-ccc3333', 'v3']) fs.mkdirSync(path.join(dist, name));
+  const left = removeSideBuilds(live, [path.join(dist, 'win-unpacked-ccc3333'), path.join(dist, 'win-unpacked-bbb2222')]);
+  assert.deepEqual(left, []);
+  assert.deepEqual(fs.readdirSync(dist).sort(), ['v3', 'win-unpacked', 'win-unpacked-bbb2222', 'win-unpacked-ccc3333']);
 });
