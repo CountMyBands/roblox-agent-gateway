@@ -175,12 +175,42 @@ export const MACHINES_SSH_COMMAND = 'ssh';
 /**
  * ssh options every SSH machine gets.
  *
- * Why: No terminal, never a password prompt (BatchMode), a 10 s connect limit and keepalives, so a dead link is noticed; the same options v2's machines use.
- * v2: config.json backends[].args; dashboard Add device arguments (docs/rebuild/inventory-screens.md B4)
+ * Why: No terminal, never a password prompt (BatchMode), a 10 s connect limit and keepalives, so a dead link is noticed; the same options v2's machines use. Plus a strict host-key check, whatever ~/.ssh/config says: once a machine is added (its key recorded on first contact, MACHINES_SSH_TRUST_ON_FIRST_USE), an unknown or changed key is refused on every connection it makes (Studio link, place host, tunnels).
+ * v2: config.json backends[].args; dashboard Add device arguments (docs/rebuild/inventory-screens.md B4) (v2 left StrictHostKeyChecking to ssh's default, which BatchMode makes strict)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
  */
-export const MACHINES_SSH_OPTIONS = Object.freeze(['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']);
+export const MACHINES_SSH_OPTIONS = Object.freeze(['-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3']);
+
+/**
+ * Trust a new machine's host key on first use, never always: the ssh options the first contact of Add a machine > SSH uses in place of StrictHostKeyChecking=yes.
+ *
+ * Why: the user (2026-12-04): "trust on first use, not trust always". OpenSSH's accept-new records an unknown host's key in known_hosts and refuses a changed one (MACHINES_SSH_HOST_KEY_CHANGED); a changed key is never replaced for the person. -v makes ssh print the key it checked ("Server host key: <type> SHA256:…"), which the add answers and records in Activity; FingerprintHash pins SHA256. Only the first connection test uses these; the Windows check after it and the added machine use MACHINES_SSH_OPTIONS (strict).
+ * Same for everyone: nobody wants to type ssh once by hand before adding a machine, and nobody wants a changed key accepted.
+ * v2: none: v2 kept ssh's strict default, and the person ran ssh user@host once to trust a new host
+ * Learned from: 2026-12-04 the user: trust on first use
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Add a machine
+ */
+export const MACHINES_SSH_TRUST_ON_FIRST_USE = Object.freeze(['-o', 'StrictHostKeyChecking=accept-new', '-o', 'FingerprintHash=sha256', '-v']);
+
+/**
+ * A known host whose key changed: what ssh prints then (a regular expression, case-insensitive).
+ *
+ * Why: With MACHINES_SSH_TRUST_ON_FIRST_USE a key mismatch is the only way host-key verification fails on first contact; the add is refused with MACHINES_SSH_HOST_KEY_CHANGED_TEXT and the key in known_hosts stays as it was.
+ * v2: none: new in v3 (v2 showed ssh's own warning as the machine's last error)
+ * Platform fact (Studio, Roblox or the OS).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Add a machine
+ * Agents are told: MACHINES_SSH_HOST_KEY_CHANGED_TEXT.
+ */
+export const MACHINES_SSH_HOST_KEY_CHANGED = 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|host key for .* has changed';
+
+/**
+ * What the person is told when MACHINES_SSH_HOST_KEY_CHANGED acts; {host} and {user}.
+ * Why: One line: the machine was not added, and the only way on is the person's own check (ssh-keygen -R removes the old key once they know why it changed).
+ */
+export const MACHINES_SSH_HOST_KEY_CHANGED_TEXT = "{host}'s SSH key changed, so it wasn't added. If you know why, run ssh-keygen -R {host} here.";
 
 /**
  * Reuse the hub's SSH key setup.
@@ -244,19 +274,30 @@ export const MACHINES_SSH_REMOTE_WINDOWS = 'cd /d %LOCALAPPDATA%\\Roblox && mcp.
 /**
  * The file below %LOCALAPPDATA% that shows Studio is on a Windows PC.
  *
- * Why: MACHINES_SSH_REMOTE_WINDOWS runs it, so without it the machine could never connect.
+ * Why: MACHINES_SSH_REMOTE_WINDOWS runs it, so the machine connects once it is there; without it the machine is added with a warning (MACHINES_ADD_WITHOUT_STUDIO).
  * v2: dashboard Add device, Windows PC (SSH) kind
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Add a machine
- * Agents are told: MACHINES_SSH_NO_STUDIO_TEXT.
  */
 export const MACHINES_SSH_WINDOWS_STUDIO_FILE = 'Roblox\\mcp.bat';
 
 /**
- * What the person is told when Studio is not found; {host} is the address.
- * Why: One short line that says what to do.
+ * A machine where Roblox Studio isn't found is added anyway, with a warning.
+ *
+ * Why: the user (2026-12-04): "add it anyway with a warning". Studio is often installed after the machine is added; the machine's Studio link keeps retrying like any down machine's, so it connects on its own once Studio is there (on a Mac MACHINES_SSH_REMOTE_MAC, on Windows MACHINES_SSH_WINDOWS_STUDIO_FILE). The add answers the warning, the window shows it in amber, and Activity records it.
+ * Same for everyone: refusing only made the person add the machine again later.
+ * v2: none: v2 added any machine as typed and showed it down
+ * Learned from: 2026-12-04 the user: add it anyway with a warning
+ * Applies to: Add a machine
+ * Agents are told: MACHINES_ADD_WITHOUT_STUDIO_TEXT.
  */
-export const MACHINES_SSH_NO_STUDIO_TEXT = "Studio isn't on {host}. Install it and open it once.";
+export const MACHINES_ADD_WITHOUT_STUDIO = true;
+
+/**
+ * What the person is told when MACHINES_ADD_WITHOUT_STUDIO acts; {host} is the address.
+ * Why: One short line that says what to do; the window's check row already says "Roblox Studio not found".
+ */
+export const MACHINES_ADD_WITHOUT_STUDIO_TEXT = "Install Studio on {host} and open it once; it's picked up on its own.";
 
 /**
  * Why an SSH connection test failed, from what ssh printed: [pattern (case-insensitive), what to fix].
@@ -269,7 +310,6 @@ export const MACHINES_SSH_NO_STUDIO_TEXT = "Studio isn't on {host}. Install it a
  */
 export const MACHINES_SSH_FAILURES = Object.freeze([
   Object.freeze(['ENOENT|is not recognized|command not found|cannot find the file', "This PC has no ssh program. Install the OpenSSH client."]),
-  Object.freeze(['Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|No .* host key is known', "Run ssh {user}@{host} here once to trust {host}."]),
   Object.freeze(['Permission denied|Too many authentication failures', "{host} refused this PC's key. Add it to authorized_keys there."]),
   Object.freeze(['Could not resolve hostname|Name or service not known|nodename nor servname|No such host', "Can't find {host}. Check the address."]),
   Object.freeze(['Connection refused', "SSH is off on {host}. Turn on Remote Login or OpenSSH Server."]),

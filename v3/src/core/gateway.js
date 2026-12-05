@@ -352,7 +352,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   let server;
   try {
-    server = await startServer({ rules, router, activity, version: VERSION, port, api });
+    server = await startServer({ rules, router, activity, version: VERSION, port, api, auth });
   } catch (e) {
     await stopAll();
     throw e;

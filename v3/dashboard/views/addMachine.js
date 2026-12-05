@@ -5,7 +5,10 @@
 // dry check of the input (POST /api/machines/ssh/check), then the test and
 // add (POST /api/machines/ssh), which reaches the machine and so is refused
 // while the gateway only watches. Every result is one line; a new machine's
-// Open button goes to its Settings page, which loads the new list.
+// Open button goes to its Settings page, which loads the new list. After an
+// add the checks show the host key trusted on first contact as one grey line
+// (the full SHA256 fingerprint on hover), and a machine without Studio is
+// added with its Studio row in amber and one line on what to do.
 import { h, render, icon, poll } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
@@ -13,6 +16,7 @@ export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }]
 const SOON = 'Coming soon';
 const WATCH_MS = 2000;
 const MINUTE = 60_000;
+const KEY_SHOWN = 8;
 
 /** A disabled button with a hover tip (the tip sits on a wrapper: disabled buttons get no hover). @param {string} label @param {string} [cls] */
 const soonBtn = (label, cls = 'btn') => h('span', { 'data-tip': SOON }, h('button', { type: 'button', class: cls, disabled: true }, label));
@@ -25,17 +29,25 @@ export function minutesLeft(at, now = Date.now()) {
 }
 
 /**
- * The SSH checks' marks from a result: each 'wait' (not run), 'ok' or 'bad'.
- * @param {{step?: string|null, added?: *}} s @returns {{reach: string, os: string, studio: string}}
+ * The SSH checks' marks from a result: each 'wait' (not run), 'ok', 'warn'
+ * (added, but Studio wasn't found) or 'bad'.
+ * @param {{step?: string|null, added?: *, warnings?: {step: string}[]|null}} s @returns {{reach: string, os: string, studio: string}}
  */
 export function sshMarks(s) {
-  if (s.added) return { reach: 'ok', os: 'ok', studio: 'ok' };
+  if (s.added) return { reach: 'ok', os: 'ok', studio: (s.warnings ?? []).some((w) => w.step === 'studio') ? 'warn' : 'ok' };
   const order = ['reach', 'os', 'studio'];
   const at = order.indexOf(s.step ?? '');
   /** @type {*} */
   const out = {};
   order.forEach((k, i) => { out[k] = at < 0 ? 'wait' : i < at ? 'ok' : i === at ? 'bad' : 'wait'; });
   return out;
+}
+
+/** A SHA256 fingerprint cut for the quiet key line ("SHA256:ab12cd34…"); the full one goes on hover. @param {string|null|undefined} fp */
+export function shortKey(fp) {
+  if (!fp) return '';
+  const [algo, hash = ''] = String(fp).split(':');
+  return hash.length > KEY_SHOWN ? `${algo}:${hash.slice(0, KEY_SHOWN)}…` : String(fp);
 }
 
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
@@ -48,7 +60,8 @@ export function mount(ctx) {
   /** The pairing code: shown only from the answer that made it. */
   const code = { value: /** @type {string|null} */ (null), state: 'none', expiresAt: /** @type {string|null} */ (null), machine: /** @type {*} */ (null), busy: false, error: /** @type {string|null} */ (null), copied: false };
   /** The SSH form and its last result. */
-  const ssh = { address: '', name: '', busy: false, error: /** @type {string|null} */ (null), field: /** @type {string|null} */ (null), step: /** @type {string|null} */ (null), added: /** @type {*} */ (null) };
+  const ssh = { address: '', name: '', busy: false, error: /** @type {string|null} */ (null), field: /** @type {string|null} */ (null), step: /** @type {string|null} */ (null), added: /** @type {*} */ (null),
+    hostKey: /** @type {{type: string, fingerprint: string}|null} */ (null), warnings: /** @type {{step: string, text: string}[]} */ ([]) };
 
   const open = (/** @type {string} */ id) => ctx.navigate(`#/settings/machine/${encodeURIComponent(id)}`);
 
@@ -127,7 +140,7 @@ export function mount(ctx) {
     try {
       await post('/machines/ssh/check', body);
       const r = await post('/machines/ssh', body);
-      ssh.added = r.machine;
+      Object.assign(ssh, { added: r.machine, hostKey: r.hostKey ?? null, warnings: r.warnings ?? [] });
     } catch (e) {
       const b = /** @type {*} */ (e)?.body ?? {};
       ssh.field = b.field ?? null;
@@ -141,8 +154,11 @@ export function mount(ctx) {
   const sshTab = () => {
     const marks = sshMarks(ssh);
     const osWord = ssh.added ? (ssh.added.os === 'mac' ? 'Mac' : 'Windows PC') : 'Mac or Windows PC';
-    const row = (/** @type {string} */ mark, /** @type {string} */ text) => h('div', { class: mark === 'ok' ? 'ok' : mark === 'bad' ? 'bad' : null },
-      mark === 'wait' ? h('span', { class: 'ring', 'aria-hidden': 'true' }) : h('span', { class: `dot ${mark === 'bad' ? 'bad' : 'done'}`, 'aria-hidden': 'true' }), text);
+    const row = (/** @type {string} */ mark, /** @type {string} */ text) => h('div', { class: mark === 'wait' ? null : mark },
+      mark === 'wait' ? h('span', { class: 'ring', 'aria-hidden': 'true' }) : h('span', { class: `dot ${mark === 'bad' ? 'bad' : mark === 'warn' ? 'warn' : 'done'}`, 'aria-hidden': 'true' }), text);
+    // Quiet lines under a row: the host key (full fingerprint on hover) and what to do about a warning.
+    const sub = (/** @type {string} */ text, /** @type {string|null} */ tip = null) => h('p', { class: 'sub', 'data-tip': tip }, text);
+    const studioWarning = ssh.warnings.find((w) => w.step === 'studio');
     const input = (/** @type {'address'|'name'} */ key, /** @type {Record<string, *>} */ attrs) => h('input', {
       ...attrs, 'data-field': key, value: ssh[key], disabled: !hub || ssh.busy || Boolean(ssh.added),
       class: `field${key === 'address' ? ' mono' : ''}${ssh.field === key ? ' bad' : ''}`, 'aria-invalid': ssh.field === key ? 'true' : null,
@@ -161,7 +177,10 @@ export function mount(ctx) {
           h('label', null, 'Name', input('name', { type: 'text', placeholder: 'MacBook', autocomplete: 'off' }))),
         h('div', { class: 'keyline', 'data-tip': "Uses this PC's SSH setup" }, 'SSH key:', h('b', null, 'Automatic')),
         h('div', { class: 'checks', 'aria-label': 'Checks before adding' },
-          row(marks.reach, 'Reached address'), row(marks.os, osWord), row(marks.studio, 'Roblox Studio found'))),
+          row(marks.reach, 'Reached address'),
+          ssh.added && ssh.hostKey ? sub(`Key ${shortKey(ssh.hostKey.fingerprint)}`, `${ssh.hostKey.type} ${ssh.hostKey.fingerprint}`) : null,
+          row(marks.os, osWord), row(marks.studio, marks.studio === 'warn' ? 'Roblox Studio not found' : 'Roblox Studio found'),
+          studioWarning ? sub(studioWarning.text) : null)),
       h('div', { class: 'wdlg-f' }, line,
         h('div', { class: 'r' },
           h('button', { type: 'button', class: 'btn', onclick: () => ctx.closeOverlay() }, ssh.added ? 'Close' : 'Cancel'),

@@ -173,14 +173,21 @@ const gw = await createGateway({
     now,
     placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
     // Add a machine > SSH answers from a fake ssh: an address with "far" in it is unreachable,
-    // one with "pc" or "win" a Windows PC, anything else a Mac. New machines never connect.
+    // "moved" has a changed host key, "nostudio" is a Mac without Studio (added with a warning),
+    // one with "pc" or "win" a Windows PC, anything else a Mac. Every first contact (ssh -v)
+    // prints a host key, recorded as new, so the window shows its "Key SHA256:…" line.
+    // New machines never connect.
     addMachines: {
       start: () => {},
       run: async (/** @type {string} */ _command, /** @type {string[]} */ a) => {
         const target = String(a.at(-2) ?? '');
-        if (/far/i.test(target)) return { code: 255, stdout: '', stderr: `ssh: connect to host ${target.split('@').pop()} port 22: Connection timed out` };
-        if (/pc|win/i.test(target)) return String(a.at(-1)).startsWith('uname') ? { code: 1, stdout: '', stderr: "'uname' is not recognized" } : { code: 0, stdout: 'GATEWAY_JSON:{"os":"windows","studio":true}\n', stderr: '' };
-        return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":true}\n', stderr: '' };
+        const host = target.split('@').pop();
+        const key = a.includes('-v') ? `debug1: Server host key: ssh-ed25519 SHA256:q7Lm2XbR9sTnV4cW8yZ1aE5fH3jK6pN0uD2gB7iO4rY\nWarning: Permanently added '${host}' (ED25519) to the list of known hosts.\n` : '';
+        if (/far/i.test(target)) return { code: 255, stdout: '', stderr: `ssh: connect to host ${host} port 22: Connection timed out` };
+        if (/moved/i.test(target)) return { code: 255, stdout: '', stderr: '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.' };
+        if (/nostudio/i.test(target)) return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":false}\n', stderr: key };
+        if (/pc|win/i.test(target)) return String(a.at(-1)).startsWith('uname') ? { code: 1, stdout: '', stderr: `${key}'uname' is not recognized` } : { code: 0, stdout: 'GATEWAY_JSON:{"os":"windows","studio":true}\n', stderr: '' };
+        return { code: 0, stdout: 'Darwin\nGATEWAY_JSON:{"studio":true}\n', stderr: key };
       },
     },
     features: {

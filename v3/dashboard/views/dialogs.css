@@ -75,4 +75,7 @@
 .dot.done { background: var(--muted); }
 .checks div.ok { color: var(--ink-2); }
 .checks div.bad { color: var(--ink); }
+/* Added without Studio: the row in the theme's "needs you" amber; the quiet lines under a row (host key, what to do) stay grey. */
+.checks div.warn { color: var(--warning); }
+.checks .sub { margin: -4px 0 0 18px; font-size: 12px; color: var(--muted); align-self: flex-start; }
 .form-row .field.bad { border-color: var(--critical); }

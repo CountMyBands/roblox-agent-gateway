@@ -9,6 +9,15 @@
 // still show in activeCalls(), as an unnamed agent.
 // What leaves this module (list(), activeCalls(), latest()) holds names, times
 // and tool names only: never the session id, a header or a token.
+// Each session belongs to one machine (the user, 2026-12-04: "Each device sees
+// only the connections on its own device"): its owner is 'hub' for a session
+// on the hub's own endpoint, or 'device:<machine>' when its initialize carried
+// that paired device's token (ownerOf). list(owner) and latest(owner) answer
+// one owner's sessions only; GET /api/clients asks for the caller's own.
+// Gap: a paired device has no MCP endpoint of its own yet (its app carries
+// only the hub's link to its Studio, devices/client.js), and the hub's
+// endpoint is this PC's only; so today every session is the hub's unless an
+// agent sends a device token itself.
 // v2: none: v2 kept no list of connected clients.
 import { NETWORK_MCP_CLIENT_DISPLAY_NAMES, NETWORK_MCP_CLIENT_NAME_MAX_CHARS, NETWORK_MCP_CLIENT_STALE_MINUTES } from '../constants/network.js';
 
@@ -23,9 +32,23 @@ const MINUTE_MS = 60 * 1000;
  * @property {string} connectedAt
  * @property {string|null} lastCallAt  its last tool call
  * @property {number} seenAt         ms of its last request of any kind
+ * @property {string} owner          the machine it belongs to: HUB_OWNER or 'device:<machine>' (ownerOf)
  * @typedef {{n: number, name: string|null, version: string|null, connectedAt: string, lastCallAt: string|null, inFlight: InFlight[]}} ClientRow
  * @typedef {{tool: string, intent?: string, target?: string, client: string|null, startedAt: string}} ActiveCall
  */
+
+/** The owner of the hub's own sessions. */
+export const HUB_OWNER = 'hub';
+
+/**
+ * Whose sessions a caller sees, and whom a new session belongs to: a paired
+ * device's are its own ('device:<machine>'); the hub admin's, and a session
+ * with no device token, are the hub's.
+ * @param {{hub?: boolean, device?: string}|null|undefined} caller @returns {string}
+ */
+export function ownerOf(caller) {
+  return caller?.device ? `device:${caller.device}` : HUB_OWNER;
+}
 
 /** A client-sent string, trimmed and cut, or null. @param {*} v @returns {string|null} */
 function clean(v) {
@@ -57,26 +80,27 @@ export class Clients {
     this.calls = new Map();
     this.seq = 0;
     this.callSeq = 0;
-    /** @type {{name: string, version: string|null, at: string}|null} the latest named client heard from, kept after its session ends */
-    this.last = null;
+    /** @type {Map<string, {name: string, version: string|null, at: string}>} owner → the latest named client heard from, kept after its session ends */
+    this.last = new Map();
   }
 
   #iso() { return new Date(this.now()).toISOString(); }
 
   /** @param {Session} s @param {string} at */
   #heard(s, at) {
-    if (s.name) this.last = { name: s.name, version: s.version, at };
+    if (s.name) this.last.set(s.owner, { name: s.name, version: s.version, at });
   }
 
   /**
    * A client initialized: records its name and version under its new session id.
    * @param {string} id @param {*} clientInfo the initialize request's params.clientInfo
+   * @param {string} [owner] the machine it belongs to (ownerOf); the hub's by default
    */
-  open(id, clientInfo) {
+  open(id, clientInfo, owner = HUB_OWNER) {
     const at = this.#iso();
     this.seq += 1;
     /** @type {Session} */
-    const s = { n: this.seq, name: displayName(clientInfo), version: clean(clientInfo?.version), connectedAt: at, lastCallAt: null, seenAt: this.now() };
+    const s = { n: this.seq, name: displayName(clientInfo), version: clean(clientInfo?.version), connectedAt: at, lastCallAt: null, seenAt: this.now(), owner };
     this.sessions.set(id, s);
     this.#heard(s, at);
     this.#prune();
@@ -119,10 +143,14 @@ export class Clients {
     return Boolean(id) && this.sessions.delete(/** @type {string} */ (id));
   }
 
-  /** Connected clients, most recently heard from first. @returns {ClientRow[]} */
-  list() {
+  /**
+   * Connected clients, most recently heard from first: one owner's only, or
+   * every session when no owner is given (the gateway's own use).
+   * @param {string} [owner] @returns {ClientRow[]}
+   */
+  list(owner) {
     this.#prune();
-    const rows = [...this.sessions.entries()].map(([id, s]) => ({
+    const rows = [...this.sessions.entries()].filter(([, s]) => owner === undefined || s.owner === owner).map(([id, s]) => ({
       n: s.n, name: s.name, version: s.version, connectedAt: s.connectedAt, lastCallAt: s.lastCallAt,
       inFlight: [...this.calls.values()].filter((c) => c.session === id).map(({ session: _s, ...c }) => c),
       seenAt: s.seenAt,
@@ -130,14 +158,25 @@ export class Clients {
     return rows.sort((a, b) => b.seenAt - a.seenAt).map(({ seenAt: _t, ...r }) => r);
   }
 
+  /**
+   * What a caller of GET /api/clients sees: its own machine's sessions and
+   * latest client only (the hub admin the hub's, a device its own).
+   * @param {{hub?: boolean, device?: string}|null|undefined} caller
+   */
+  seenBy(caller) {
+    const owner = ownerOf(caller);
+    return { clients: this.list(owner), latest: this.latest(owner) };
+  }
+
   /** Every call in flight, with its client's name (null when it had no known session). @returns {ActiveCall[]} */
   activeCalls() {
     return [...this.calls.values()].map(({ session, ...c }) => ({ ...c, client: this.nameOf(session) }));
   }
 
-  /** The latest named client heard from, even after its session ended. */
-  latest() {
-    return this.last ? { ...this.last } : null;
+  /** The latest named client an owner's sessions heard from, even after its session ended. @param {string} [owner] the hub's by default */
+  latest(owner = HUB_OWNER) {
+    const l = this.last.get(owner);
+    return l ? { ...l } : null;
   }
 
   /** Drops sessions silent for NETWORK_MCP_CLIENT_STALE_MINUTES with nothing in flight. */

@@ -10,15 +10,40 @@ import { startGateway, mockMachine, tmpDir } from './helpers.mjs';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { loadMachines } from '../src/core/gateway.js';
 import { nameFrom, nameFromHost } from '../src/machines/registry.js';
-import { sshFailureLine } from '../src/machines/sshAdd.js';
+import { firstContactOptions, hostKeyOf, sshFailureLine } from '../src/machines/sshAdd.js';
 import { osFromReport } from '../src/machines/pairing.js';
 import {
   DEVICES_PAIR_CODE_MAX_ATTEMPTS, DEVICES_PAIR_CODE_MAX_ATTEMPTS_TEXT, DEVICES_PAIR_CODE_SINGLE_USE_TEXT, DEVICES_PAIR_CODE_TTL_MS, DEVICES_PAIR_CODE_TTL_MS_TEXT,
 } from '../src/constants/devices.js';
-import { MACHINES_SSH_OPTIONS, MACHINES_SSH_REMOTE_MAC, MACHINES_SSH_REMOTE_WINDOWS } from '../src/constants/machines.js';
+import {
+  MACHINES_ADD_WITHOUT_STUDIO_TEXT, MACHINES_SSH_HOST_KEY_CHANGED_TEXT, MACHINES_SSH_OPTIONS, MACHINES_SSH_REMOTE_MAC, MACHINES_SSH_REMOTE_WINDOWS, MACHINES_SSH_TRUST_ON_FIRST_USE,
+} from '../src/constants/machines.js';
+import { fill } from '../src/core/text.js';
 
 const CODE = '123456';
 const MAC_ANSWER = 'Darwin\nGATEWAY_JSON:{"studio":true}\n';
+const FINGERPRINT = 'SHA256:Zx3f9Qm2aB7cD1eF4gH5iJ6kL8mN0pQrStUvWxYz12A';
+/** What ssh -v prints on a first contact with accept-new (Windows OpenSSH and macOS print the same lines). */
+const FIRST_CONTACT = [
+  'OpenSSH_for_Windows_9.5p1, LibreSSL 3.8.2',
+  'debug1: Connecting to macmini.tail1.ts.net [100.64.0.7] port 22.',
+  'debug1: Connection established.',
+  `debug1: Server host key: ssh-ed25519 ${FINGERPRINT}`,
+  "Warning: Permanently added 'macmini.tail1.ts.net' (ED25519) to the list of known hosts.",
+  'debug1: Authentication succeeded (publickey).',
+  'debug1: channel 0: free: client-session, nchannels 1',
+].join('\r\n');
+/** A known host whose key is no longer the one in known_hosts. */
+const CHANGED_KEY = [
+  'debug1: Server host key: ssh-ed25519 SHA256:NewNewNewNewNewNewNewNewNewNewNewNewNewNewNew',
+  '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+  '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @',
+  '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@',
+  'IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!',
+  'Host key verification failed.',
+].join('\r\n');
+/** The strict host-key option, and the first-contact one. @param {string[]} args */
+const hostKeyMode = (args) => args.filter((a) => /^StrictHostKeyChecking=/.test(a));
 const WINDOWS_ANSWERS = [{ code: 1, stderr: "'uname' is not recognized as an internal or external command" }, 'GATEWAY_JSON:{"os":"windows","studio":true}\r\n'];
 
 /**
@@ -60,7 +85,9 @@ test('ssh failures become one plain line that says what to fix', () => {
   const v = { user: 'alex', host: 'mac.example' };
   assert.match(sshFailureLine('ssh: connect to host mac.example port 22: Connection timed out', v).line, /^Can't reach mac\.example\./);
   assert.match(sshFailureLine('me@mac.example: Permission denied (publickey).', v).line, /refused this PC's key/);
-  assert.match(sshFailureLine('Host key verification failed.', v).line, /^Run ssh me@mac\.example here once/);
+  assert.equal(sshFailureLine('Host key verification failed.', v).line, fill(MACHINES_SSH_HOST_KEY_CHANGED_TEXT, v));
+  assert.equal(sshFailureLine(CHANGED_KEY, v).constant, 'machines.MACHINES_SSH_HOST_KEY_CHANGED');
+  assert.equal(sshFailureLine('debug1: Connection closed by peer\nssh: connect to host x port 22: Connection refused', v).line, 'SSH is off on mac.example. Turn on Remote Login or OpenSSH Server.', '-v debug lines never match');
   assert.match(sshFailureLine('ssh: Could not resolve hostname mac.example: No such host is known.', v).line, /^Can't find mac\.example/);
   assert.match(sshFailureLine('ssh: connect to host mac.example port 22: Connection refused', v).line, /^SSH is off on mac\.example/);
   assert.match(sshFailureLine('ENOENT spawn ssh ENOENT', v).line, /no ssh program/);
@@ -215,7 +242,7 @@ test('SSH: a Mac is tested with the hub\'s own key setup and added', async () =>
     assert.equal(g.fake.calls.length, 1);
     const call = g.fake.calls[0];
     assert.equal(call.command, 'ssh-test', 'the newest SSH machine\'s ssh program');
-    assert.deepEqual(call.args.slice(0, MACHINES_SSH_OPTIONS.length), [...MACHINES_SSH_OPTIONS]);
+    assert.deepEqual(call.args.slice(0, firstContactOptions().length), firstContactOptions());
     assert.ok(call.args.includes('C:/keys/id_test') && call.args.includes('IdentitiesOnly=yes'), 'its key options');
     assert.equal(call.args.at(-2), 'igloo@macmini.tail1.ts.net');
     assert.match(call.args.at(-1), /uname -s/);
@@ -257,16 +284,99 @@ test('SSH: an unreachable host says what to fix in one line and adds nothing', a
   } finally { await g.close(); }
 });
 
-test('SSH: a machine without Studio, or not a Mac or Windows PC, is not added', async () => {
-  const g = await gateway({ answers: ['Darwin\nGATEWAY_JSON:{"studio":false}\n', 'Linux\n'] });
+test('SSH: a machine without Studio is added with a warning; one that is not a Mac or Windows PC is not', async () => {
+  const g = await gateway({ answers: ['Darwin\nGATEWAY_JSON:{"studio":false}\n', 'Linux\n', ...WINDOWS_ANSWERS.slice(0, 1), 'GATEWAY_JSON:{"os":"windows","studio":false}\r\n'] });
   try {
     const none = await g.api('POST', '/machines/ssh', { address: 'me@nostudio' });
-    assert.equal(none.body.step, 'studio');
-    assert.match(none.body.error, /^Studio isn't on nostudio/);
+    assert.equal(none.status, 201, JSON.stringify(none.body));
+    assert.equal(none.body.steps.studio, false);
+    assert.deepEqual(none.body.warnings, [{ step: 'studio', text: fill(MACHINES_ADD_WITHOUT_STUDIO_TEXT, { host: 'nostudio' }), reason: 'machines.MACHINES_ADD_WITHOUT_STUDIO' }]);
+    assert.ok(!none.body.warnings[0].text.includes('\n'), 'one line');
+    const b = g.gw.backends.get('nostudio');
+    assert.ok(b, 'added');
+    assert.equal(b.machine.transport.args.at(-1), MACHINES_SSH_REMOTE_MAC, 'it runs Studio\'s MCP once Studio is there');
+    const warned = await decisions(g, 'machines.MACHINES_ADD_WITHOUT_STUDIO');
+    assert.equal(warned.length, 1);
+    assert.equal(warned[0].machine, 'nostudio');
+    assert.match(warned[0].summary, /without Roblox Studio/);
+    assert.ok((await g.activity()).some((e) => e.type === 'machine' && e.machine === 'nostudio' && /Roblox Studio not found/.test(e.message)), 'the added line says so');
+
     const linux = await g.api('POST', '/machines/ssh', { address: 'me@linuxbox' });
     assert.equal(linux.body.step, 'os');
     assert.equal(linux.body.reason, 'machines.MACHINES_ADD_OS');
-    assert.ok(!g.gw.backends.has('nostudio') && !g.gw.backends.has('linuxbox'));
+    assert.ok(!g.gw.backends.has('linuxbox'));
+
+    const pc = await g.api('POST', '/machines/ssh', { address: 'me@bare-pc' });
+    assert.equal(pc.status, 201);
+    assert.equal(pc.body.machine.os, 'windows');
+    assert.equal(pc.body.warnings[0].step, 'studio', 'a Windows PC without mcp.bat too');
+  } finally { await g.close(); }
+});
+
+// ------------------------------------------------------------------ host keys: trust on first use, strict afterwards
+
+test('host keys: the -v line gives the fingerprint and whether this contact recorded it', () => {
+  assert.deepEqual(hostKeyOf(FIRST_CONTACT), { type: 'ssh-ed25519', fingerprint: FINGERPRINT, recorded: true });
+  assert.deepEqual(hostKeyOf(`debug1: Server host key: ecdsa-sha2-nistp256 ${FINGERPRINT}\n`), { type: 'ecdsa-sha2-nistp256', fingerprint: FINGERPRINT, recorded: false });
+  assert.equal(hostKeyOf(''), null);
+  // The first contact swaps the strict check for accept-new; nothing else changes.
+  assert.deepEqual(hostKeyMode(MACHINES_SSH_OPTIONS), ['StrictHostKeyChecking=yes']);
+  assert.deepEqual(hostKeyMode(firstContactOptions()), ['StrictHostKeyChecking=accept-new']);
+  assert.ok(MACHINES_SSH_TRUST_ON_FIRST_USE.every((o) => firstContactOptions().includes(o)));
+  assert.equal(firstContactOptions().filter((o) => o === '-o').length, MACHINES_SSH_OPTIONS.filter((o) => o === '-o').length + 1, 'plus FingerprintHash');
+});
+
+test('SSH: the first contact trusts a new host key, records it, and answers its fingerprint; the machine stays strict', async () => {
+  const g = await gateway({ answers: [{ code: 1, stdout: '', stderr: `${FIRST_CONTACT}\r\n'uname' is not recognized as an internal or external command` }, 'GATEWAY_JSON:{"os":"windows","studio":true}\r\n'] });
+  try {
+    const r = await g.api('POST', '/machines/ssh', { address: 'igloo@macmini.tail1.ts.net', name: 'Studio PC' });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.deepEqual(r.body.hostKey, { type: 'ssh-ed25519', fingerprint: FINGERPRINT, recorded: true });
+    assert.deepEqual(r.body.warnings, []);
+    // First contact: accept-new (and -v to read the key); the Windows check after it is already strict.
+    assert.deepEqual(hostKeyMode(g.fake.calls[0].args), ['StrictHostKeyChecking=accept-new']);
+    assert.ok(g.fake.calls[0].args.includes('-v'));
+    assert.deepEqual(hostKeyMode(g.fake.calls[1].args), ['StrictHostKeyChecking=yes']);
+    assert.ok(!g.fake.calls[1].args.includes('-v'));
+    // The machine's own connections (Studio link, place host, tunnels) are strict: never accept-new.
+    const args = g.gw.backends.get('studio-pc').machine.transport.args;
+    assert.deepEqual(hostKeyMode(args), ['StrictHostKeyChecking=yes']);
+    assert.ok(!args.includes('-v'));
+    // Activity: the trust, with the fingerprint, and the add line.
+    const trusted = await decisions(g, 'machines.MACHINES_SSH_TRUST_ON_FIRST_USE');
+    assert.equal(trusted.length, 1);
+    assert.equal(trusted[0].action, 'approve');
+    assert.equal(trusted[0].detail.hostKey, FINGERPRINT);
+    assert.ok(trusted[0].summary.includes(FINGERPRINT));
+    assert.ok((await g.activity()).some((e) => e.type === 'machine' && e.machine === 'studio-pc' && e.message.includes(FINGERPRINT)));
+  } finally { await g.close(); }
+});
+
+test('SSH: a host already known answers its fingerprint without a new trust', async () => {
+  const g = await gateway({ answers: [{ code: 0, stdout: MAC_ANSWER, stderr: `debug1: Server host key: ssh-ed25519 ${FINGERPRINT}\r\n` }] });
+  try {
+    const r = await g.api('POST', '/machines/ssh', { address: 'me@known-mac' });
+    assert.equal(r.status, 201);
+    assert.deepEqual(r.body.hostKey, { type: 'ssh-ed25519', fingerprint: FINGERPRINT, recorded: false });
+    assert.equal((await decisions(g, 'machines.MACHINES_SSH_TRUST_ON_FIRST_USE')).length, 0);
+  } finally { await g.close(); }
+});
+
+test('SSH: a changed host key is refused with one line and never replaced', async () => {
+  const g = await gateway({ answers: [{ code: 255, stdout: '', stderr: CHANGED_KEY }] });
+  try {
+    const r = await g.api('POST', '/machines/ssh', { address: 'me@moved.example' });
+    assert.equal(r.status, 400);
+    assert.equal(r.body.step, 'reach');
+    assert.equal(r.body.error, fill(MACHINES_SSH_HOST_KEY_CHANGED_TEXT, { user: 'me', host: 'moved.example' }));
+    assert.equal(r.body.reason, 'machines.MACHINES_SSH_HOST_KEY_CHANGED');
+    assert.ok(!r.body.error.includes('\n'));
+    assert.ok(!g.gw.backends.has('moved'));
+    assert.equal(g.fake.calls.length, 1, 'no second try, no other way round the check');
+    assert.ok(!g.fake.calls[0].args.some((a) => /StrictHostKeyChecking=no|UserKnownHostsFile/i.test(a)), 'the key is never replaced or bypassed');
+    const d = await decisions(g, 'machines.MACHINES_SSH_HOST_KEY_CHANGED');
+    assert.equal(d.length, 1);
+    assert.equal(d[0].action, 'refuse');
   } finally { await g.close(); }
 });
 
@@ -331,4 +441,7 @@ test('the window\'s helpers: minutes left and the SSH check marks', async () => 
   assert.deepEqual(A.sshMarks({ step: 'reach' }), { reach: 'bad', os: 'wait', studio: 'wait' });
   assert.deepEqual(A.sshMarks({ step: 'studio' }), { reach: 'ok', os: 'ok', studio: 'bad' });
   assert.deepEqual(A.sshMarks({ added: { id: 'x' } }), { reach: 'ok', os: 'ok', studio: 'ok' });
+  assert.deepEqual(A.sshMarks({ added: { id: 'x' }, warnings: [{ step: 'studio' }] }), { reach: 'ok', os: 'ok', studio: 'warn' });
+  assert.equal(A.shortKey(FINGERPRINT), 'SHA256:Zx3f9Qm2…');
+  assert.equal(A.shortKey(null), '');
 });

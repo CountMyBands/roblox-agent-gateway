@@ -6,7 +6,9 @@
 // Each POST gets a fresh MCP server, so the instructions always reflect the
 // rules and machine states of the moment. An initialize is answered with an
 // Mcp-Session-Id that only names the client (router.clients, clients.js) for
-// Connect and Activity; DELETE /mcp with it ends the session.
+// Connect and Activity; DELETE /mcp with it ends the session. The session
+// belongs to the hub, or to a paired device when its initialize carries that
+// device's token (clients.js ownerOf), so each machine lists only its own.
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
 import express from 'express';
 import path from 'node:path';
@@ -17,6 +19,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { instructions } from './instructions.js';
 import { errorText } from '../machines/backend.js';
+import { ownerOf } from './clients.js';
 import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT } from '../constants/network.js';
 
 /**
@@ -63,11 +66,12 @@ function hostName(hostHeader) {
 }
 
 /**
- * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router}} o
- *   port overrides the rule (tests pass 0 for any free port); api: the dashboard API (api.js), mounted at /api
+ * @param {{rules: Registry, router: Router, activity: Activity, version: string, port?: number, api?: import('express').Router, auth?: {callerOf: (req: *) => Promise<*>}|null}} o
+ *   port overrides the rule (tests pass 0 for any free port); api: the dashboard API (api.js), mounted at /api;
+ *   auth (auth.js): tells a device's session from the hub's at initialize; without it every session is the hub's
  * @returns {Promise<RunningServer>}
  */
-export async function startServer({ rules, router, activity, version, port, api }) {
+export async function startServer({ rules, router, activity, version, port, api, auth = null }) {
   const app = express();
   app.disable('x-powered-by');
 
@@ -97,7 +101,9 @@ export async function startServer({ rules, router, activity, version, port, api 
     if (init) {
       session = randomUUID();
       res.setHeader(SESSION_HEADER, session);
-      router.clients.open(session, init.params?.clientInfo);
+      // Whose session: a paired device's when it sent that device's token, else the hub's.
+      const caller = auth ? await auth.callerOf(req).catch(() => null) : null;
+      router.clients.open(session, init.params?.clientInfo, ownerOf(caller));
     } else {
       router.clients.seen(session);
     }

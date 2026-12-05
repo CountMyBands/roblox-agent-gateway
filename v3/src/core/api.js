@@ -363,7 +363,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // ------------------------------------------------------------ connected agents (names only: never a session id, header or token)
 
-  api.get('/clients', need('any'), route(() => ({ clients: router.clients.list(), latest: router.clients.latest() })));
+  // Each machine sees only its own connections: the hub admin the hub's, a paired device its own (clients.js ownerOf).
+  api.get('/clients', need('any'), route((_req, res) => router.clients.seenBy(callerOf(res))));
 
   // Every tool name, for the Settings Tools grids: each machine's Studio tools
   // (its live or cached list) and the gateway's own listed tools. Read-only.
