@@ -216,6 +216,29 @@
 .up-scr-lbl { font-weight: 600; color: var(--ink); }
 .up-scr-v { font-weight: 600; }
 .up-scr-sum { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+
+/* Staged tiles during confirm / upload: stay visible, subtly dimmed with a calm corner mark */
+.up-tile:disabled { cursor: default; }
+.up-tile.staged-ok .up-tile-box { border-color: var(--line-2); }
+.up-tile.staged-ok .up-art, .up-tile.staged-ok .up-glyph { opacity: .68; }
+.up-tile.staged-ok .up-tile-name { color: var(--muted); }
+.up-tile.staged-no .up-tile-box { border-color: var(--line); }
+.up-tile.staged-no .up-art, .up-tile.staged-no .up-glyph { opacity: .35; }
+.up-tile.staged-no .up-tile-name { color: var(--faint); text-decoration: line-through; }
+.up-staged-ic {
+  position: absolute; top: 8px; right: 8px; width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--page) 88%, transparent); color: var(--ink-2);
+}
+.up-staged-ic svg { width: 13px; height: 13px; }
+.up-staged-ic.no { color: var(--muted); }
+
+/* Centred Upload anyway confirm dialog */
+.up-confirm-scrim { z-index: 80; }
+.up-confirm-b { display: flex; flex-direction: column; gap: 10px; }
+.up-confirm-p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+.up-confirm-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .up-hist-meta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hair); }
 .up-hist-acts { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
 .up-hist-acts .btn { flex: 1; height: 38px; justify-content: center; }

@@ -423,12 +423,15 @@ export async function mount(ctx) {
       h('div', { class: 'up-rail-list' }, reqs.map((r) => {
         const c = countsOf(r, stagedOf(r.id));
         const busy = S.busy.get(String(r.id));
+        const askHere = Boolean(S.ask && String(S.ask.id) === String(r.id));
+        const ready = askHere || (c.decided > 0 && c.waiting === 0);
         const partial = c.decided > 0;
         const sub = busy ? [busy]
           : c.screening ? [`${c.total} ${c.total === 1 ? 'item' : 'items'} · screening…`]
-            : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
-              : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.waiting} waiting · ${c.uploaded} uploaded · ${ago(r.createdAt)}`]
-                : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
+            : ready ? [h('span', { class: 'dot warn' }), 'Ready to upload']
+              : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
+                : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.waiting} waiting · ${c.uploaded} uploaded · ${ago(r.createdAt)}`]
+                  : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
         const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
           class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; draw(); },
@@ -449,16 +452,24 @@ export async function mount(ctx) {
     const partial = c.decided > 0;
     const canDecide = !S.viewOnly && !busy && !request.blocked;
     const rows = visibleRows(request);
+    const ask = S.ask && String(S.ask.id) === String(request.id) ? S.ask : null;
+    const allDecided = c.decided > 0 && c.waiting === 0;
+    const approvedCount = [...staged.values()].filter((v) => v === 'approve').length;
+    const readyToUpload = Boolean(ask || allDecided);
+    const showStagedGrid = Boolean(ask || busy || allDecided);
+    const gridRows = showStagedGrid ? waitingRows(request) : rows;
     if (S.sel && S.sel.i !== null && !waitingRows(request, staged).some((r) => r.i === S.sel?.i)) S.sel.i = null;
-    const selRow = S.sel?.i !== null && S.sel?.i !== undefined ? waitingRows(request, staged).find((r) => r.i === S.sel?.i) : null;
+    const selRow = !showStagedGrid && S.sel?.i !== null && S.sel?.i !== undefined ? waitingRows(request, staged).find((r) => r.i === S.sel?.i) : null;
 
     const head = h('div', { class: 'up-head' },
       h('div', { class: 'up-head-l' },
         h('div', { class: 'up-head-t' },
           h('h2', null, request.title || `Request ${request.id}`),
-          partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
-            : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
-              : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
+          busy ? h('span', { class: 'tag' }, busy)
+            : readyToUpload ? h('span', { class: 'tag' }, approvedCount ? 'Ready to upload' : 'Ready to decline')
+              : partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
+                : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
+                  : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
         // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
         h('div', { class: 'up-head-sub' },
           h('span', { class: 'up-head-facts' }, [gameOf(request), creatorOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`].filter(Boolean).join(' · ')),
@@ -467,14 +478,13 @@ export async function mount(ctx) {
             h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),
       S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
         : h('div', { class: 'up-head-acts' },
-          busy ? h('span', { class: 'muted' }, busy) : null,
-          // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
-          rows.length ? [
-            h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline', rows) }, `Decline all ${rows.length}`),
-            h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
-          ] : null));
+          busy || ask ? null
+            // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
+            : rows.length ? [
+              h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline', rows) }, `Decline all ${rows.length}`),
+              h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
+            ] : null));
 
-    const ask = S.ask && String(S.ask.id) === String(request.id) ? S.ask : null;
     const or = request.ownerReview;
     const orTone = or?.verdict === 'caution' ? 'warn' : 'bad';
     const notes = [
@@ -484,47 +494,90 @@ export async function mount(ctx) {
           h('span', { class: `up-scr-ic ${orTone}`, 'aria-hidden': 'true' }, warnIcon()),
           h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${orTone}` }, or.verdict || 'flagged'))),
         or.reason ? h('p', { class: 'up-scr-sum' }, or.reason) : null) : null,
-      ask ? h('div', { class: 'up-note up-note-ask' }, h('b', null, or?.confirm ?? 'Upload anyway?'),
-        h('div', { class: 'up-note-acts' },
-          h('button', { class: 'btn small', onclick: () => { S.ask = null; stagedOf(request.id).clear(); draw(); } }, 'Cancel'),
-          h('button', { class: 'btn small up-danger', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway'))) : null,
       // An alt's key: approving also grants the game Use of it, which can't be undone (KEYS_AUTO_GRANT_DEFAULT, UPLOADS_ALT_KEY_TEXT.granted).
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-note' }, h('span', { class: 'up-note-msg' }, request.grant.text)) : null,
       request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), h('span', { class: 'up-note-msg' }, request.blockedReason || 'This request cannot be uploaded.')) : null,
       failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), h('span', { class: 'up-note-msg' }, failure)) : null,
     ];
 
-    const bar = partial
+    const uploadN = approvedCount || c.total;
+    const bar = busy
       ? h('div', { class: 'up-bar' },
-        h('span', { class: 'up-pbar', 'aria-hidden': 'true' },
-          h('i', { class: 'done', style: { width: `${(100 * c.decided) / Math.max(1, c.total)}%` } }),
-          h('i', { class: 'wait', style: { width: `${(100 * c.waiting) / Math.max(1, c.total)}%` } })),
-        h('span', { class: 'up-ptxt' }, h('b', null, `${c.decided} decided · ${c.waiting} waiting for you`),
-          c.leftOut ? ` · the screening left ${c.leftOut} out` : '', ' · nothing uploads until the last one is decided'),
-        staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null)
-      : h('div', { class: 'up-bar' },
-        h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-          [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
-        selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
+        h('span', { class: 'up-pbar', 'aria-hidden': 'true' }, h('i', { class: 'done', style: { width: '100%' } })),
+        h('span', { class: 'up-ptxt' }, h('b', null, busy === 'Uploading…' ? `Uploading ${uploadN} ${uploadN === 1 ? 'image' : 'images'}…` : busy)))
+      : ask
+        ? h('div', { class: 'up-bar' },
+          h('span', { class: 'up-pbar', 'aria-hidden': 'true' }, h('i', { class: 'done', style: { width: '100%' } })),
+          h('span', { class: 'up-ptxt' }, h('b', null, `Confirm to upload ${uploadN} ${uploadN === 1 ? 'image' : 'images'}`)))
+        : partial
+          ? h('div', { class: 'up-bar' },
+            h('span', { class: 'up-pbar', 'aria-hidden': 'true' },
+              h('i', { class: 'done', style: { width: `${(100 * c.decided) / Math.max(1, c.total)}%` } }),
+              h('i', { class: 'wait', style: { width: `${(100 * c.waiting) / Math.max(1, c.total)}%` } })),
+            h('span', { class: 'up-ptxt' }, h('b', null, `${c.decided} decided · ${c.waiting} waiting for you`),
+              c.leftOut ? ` · the screening left ${c.leftOut} out` : '', ' · nothing uploads until the last one is decided'),
+            staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null)
+          : h('div', { class: 'up-bar' },
+            h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
+              [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
+            selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
 
     const grid = h('div', { class: 'up-grid-wrap' },
-      rows.length ? h('div', { class: 'up-grid' }, rows.map((r) => tile(r, request, selRow?.i === r.i, () => { S.sel = { id: request.id, i: r.i }; drawBody(); })))
+      gridRows.length ? h('div', { class: 'up-grid' }, gridRows.map((r) => tile(
+        r, request, selRow?.i === r.i,
+        () => { if (!showStagedGrid) { S.sel = { id: request.id, i: r.i }; drawBody(); } },
+        { choice: showStagedGrid ? (staged.get(r.i) ?? null) : null, locked: showStagedGrid },
+      )))
         : h('div', { class: 'empty' }, S.filter === 'all' ? 'Nothing left on this request.' : 'None here.'));
 
     return h('section', { class: 'up-ws' }, head, notes,
       h('div', { class: `up-split${selRow ? ' has-insp' : ''}` },
         h('div', { class: 'up-grid-pane' }, bar, grid),
-        selRow ? inspector(request, selRow, canDecide) : null));
+        selRow ? inspector(request, selRow, canDecide) : null),
+      ask ? confirmDialog(request, ask, uploadN) : null);
   }
 
-  /** @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
-  /** A flagged tile: its stroke turns amber (caution) or red (flagged) and one icon sits in the corner, no word. @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
-  function tile(r, request, on, pick) {
+  /** Centred confirm dialog when uploading over a screening verdict (UPLOADS_OWNER_REVIEW). */
+  function confirmDialog(request, ask, count) {
+    const or = request.ownerReview;
+    const tone = or?.verdict === 'caution' ? 'warn' : 'bad';
+    const cancel = () => { S.ask = null; stagedOf(request.id).clear(); draw(); };
+    return h('div', { class: 'scrim up-confirm-scrim', onclick: (e) => { if (e.target === e.currentTarget) cancel(); } },
+      h('div', { class: 'window dlg wdlg narrow up-confirm-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'up-confirm-t' },
+        h('div', { class: 'wdlg-h' },
+          h('h2', { id: 'up-confirm-t' }, `Upload ${count} ${count === 1 ? 'image' : 'images'} anyway?`),
+          h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Cancel', onclick: cancel }, icon('close'))),
+        h('div', { class: 'wdlg-b up-confirm-b' },
+          h('div', { class: 'up-scr-h' },
+            h('span', { class: `up-scr-ic ${tone}`, 'aria-hidden': 'true' }, warnIcon()),
+            h('span', { class: 'up-scr-lbl' }, 'Screening: ', h('span', { class: `up-scr-v ${tone}` }, or?.verdict || 'flagged'))),
+          or?.reason ? h('p', { class: 'up-confirm-p' }, or.reason) : null,
+          request.grant?.auto && request.grant.text ? h('p', { class: 'up-confirm-note' }, request.grant.text) : null),
+        h('div', { class: 'wdlg-f' },
+          h('span'),
+          h('div', { class: 'r' },
+            h('button', { type: 'button', class: 'btn', onclick: cancel }, 'Cancel'),
+            h('button', { type: 'button', class: 'btn primary', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway')))));
+  }
+
+  /** A flagged tile: its stroke turns amber (caution) or red (flagged) and one icon sits in the corner, no word; while confirming/uploading, approved/declined tiles stay visible with a calm check/cross mark. */
+  function tile(r, request, on, pick, { choice = null, locked = false } = {}) {
     const flag = flagOf(r.verdict);
     const reason = flag ? (request?.ownerReview?.flagged?.find((f) => f.index === r.i)?.reason || noteOf(request, r.i)) : '';
-    const tip = flag ? [r.fileName, flag.word, reason].filter(Boolean).join(' · ') : r.fileName;
-    return h('button', { class: `up-tile${on ? ' sel' : ''}`, onclick: pick, 'aria-pressed': String(on), 'data-i': r.i, title: tip },
-      h('span', { class: `up-tile-box${flag ? ` ${flag.cls}` : ''}` }, thumb(r.url, r.kind), flag ? h('span', { class: 'up-vic', 'aria-label': flag.word }, warnIcon()) : null),
+    const tip = choice === 'approve'
+      ? `${r.fileName} · Approved (waiting to upload)`
+      : choice === 'decline'
+        ? `${r.fileName} · Declined`
+        : flag ? [r.fileName, flag.word, reason].filter(Boolean).join(' · ') : r.fileName;
+    const cls = `up-tile${on ? ' sel' : ''}${choice === 'approve' ? ' staged-ok' : choice === 'decline' ? ' staged-no' : ''}`;
+    const boxCls = `up-tile-box${!choice && flag ? ` ${flag.cls}` : ''}`;
+    const badge = choice === 'approve'
+      ? h('span', { class: 'up-staged-ic', 'aria-label': 'Approved' }, checkIcon())
+      : choice === 'decline'
+        ? h('span', { class: 'up-staged-ic no', 'aria-label': 'Declined' }, closeIcon())
+        : flag ? h('span', { class: 'up-vic', 'aria-label': flag.word }, warnIcon()) : null;
+    return h('button', { class: cls, onclick: pick, disabled: locked || null, 'aria-pressed': String(on), 'data-i': r.i, title: tip },
+      h('span', { class: boxCls }, thumb(r.url, r.kind), badge),
       h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)));
   }
 
@@ -640,6 +693,10 @@ export async function mount(ctx) {
       return;
     }
     if (S.tab !== 'waiting') return;
+    if (S.ask) {
+      if (e.key === 'Escape') { e.preventDefault(); stagedOf(S.ask.id).clear(); S.ask = null; draw(); }
+      return;
+    }
     const request = current();
     if (!request) return;
     const list = visibleRows(request);
