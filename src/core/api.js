@@ -248,8 +248,21 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const result = await closeTool.handler({ target_studio_id: String(req.body?.target_studio_id ?? ''), ...(confirm ? { user_studio: true, discard_unsaved: true } : {}) }, {});
     const out = result?.structuredContent ?? result;
     const needsConfirm = !out?.ok && ['not_opened_by_gateway', 'unsaved_changes'].includes(out?.reason);
+    // The confirm dialog names the exact window it will close (orchestrator, 2026-12-05): its name, machine and process.
+    let window;
+    if (needsConfirm) {
+      const id = String(req.body?.target_studio_id ?? '');
+      const s = studios.studios.snapshot().find((w) => w.target_studio_id === id);
+      const machine = s ? router.backends.get(s.machine) : null;
+      const proc = await studios.studios.processOf(id).catch(() => null);
+      window = {
+        target_studio_id: id, name: s?.name ?? null, machine: s?.machine ?? null, machineLabel: machine?.label ?? s?.machine ?? null,
+        place: s?.place ? { id: s.place.placeId ?? null, name: s.place.name ?? null } : null,
+        ...(proc && 'pid' in proc ? { pid: proc.pid, age: proc.age } : {}), openedAt: s?.openedAt ?? null,
+      };
+    }
     res.status(out?.ok ? OK : needsConfirm ? CONFLICT : out?.reason === 'bad_target' ? BAD_REQUEST : out?.status === 'refused' ? CONFLICT : FAILED)
-      .json({ ...out, ...(needsConfirm ? { needsConfirm: true } : {}) });
+      .json({ ...out, ...(needsConfirm ? { needsConfirm: true, window } : {}) });
   }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).

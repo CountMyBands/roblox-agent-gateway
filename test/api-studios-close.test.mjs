@@ -23,6 +23,10 @@ test("a window the gateway didn't open asks for the dashboard's confirm first, a
   assert.equal(first.status, 409);
   assert.equal(first.body.needsConfirm, true);
   assert.equal(first.body.reason, 'not_opened_by_gateway');
+  assert.equal(first.body.window.name, 'Hollow Game (placeId: 4417301)', 'the confirm names the exact window');
+  assert.equal(first.body.window.machine, 'win');
+  assert.equal(first.body.window.machineLabel, 'win label', "the machine's own label");
+  assert.equal(first.body.window.pid, pid);
   assert.equal(host.stops.length, 0, 'nothing closes before the confirm');
   const confirmed = await m.api('POST', '/studios/close', { target_studio_id: 'win:harbor', confirm: true });
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
