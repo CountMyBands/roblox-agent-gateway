@@ -161,6 +161,8 @@ export async function mount(ctx) {
   };
   /** @type {Map<string, Promise<string>>} */
   const blobs = new Map();
+  /** @type {Map<string, string>} machine id → its label, for the detail panel */
+  const machineLabels = new Map();
   let lastJson = '';
   let alive = true;
 
@@ -205,6 +207,7 @@ export async function mount(ctx) {
       const st = await get('/status');
       const hub = (st?.machines ?? []).find((m) => m.name === st.hub);
       S.where = hub?.label || st?.hub || '';
+      for (const m of st?.machines ?? []) machineLabels.set(m.name, m.label || m.name);
     } catch { /* the label is optional */ }
   }
 
@@ -382,18 +385,32 @@ export async function mount(ctx) {
         h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
 
     const grid = h('div', { class: 'up-grid-wrap' },
-      rows.length ? h('div', { class: `up-grid${rows.length <= 18 ? ' big' : ''}` }, rows.map((r) => tile(r, request, selRow?.i === r.i, () => { S.sel = { id: request.id, i: r.i }; drawBody(); })))
+      rows.length ? h('div', { class: 'up-grid' }, rows.map((r) => tile(r, request, selRow?.i === r.i, () => { S.sel = { id: request.id, i: r.i }; drawBody(); })))
         : h('div', { class: 'empty' }, S.filter === 'all' ? 'Nothing left on this request.' : 'None here.'));
 
     return h('section', { class: 'up-ws' }, head, notes, bar, grid, selRow ? detail(request, selRow, canDecide) : null);
   }
 
   /** @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
+  /** A flagged tile: its stroke turns amber (caution) or red (flagged) and one icon sits in the corner, no word. @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
   function tile(r, request, on, pick) {
-    const tag = r.verdict === 'violation' ? h('span', { class: 'up-vtag bad' }, 'Flagged') : r.verdict === 'caution' ? h('span', { class: 'up-vtag' }, 'Caution') : null;
-    return h('button', { class: `up-tile${on ? ' sel' : ''}`, onclick: pick, 'aria-pressed': String(on), 'data-i': r.i, title: r.fileName },
-      h('span', { class: `up-tile-box${tag ? ' has-tag' : ''}` }, thumb(r.url, r.kind), tag),
+    const flag = flagOf(r.verdict);
+    return h('button', { class: `up-tile${on ? ' sel' : ''}`, onclick: pick, 'aria-pressed': String(on), 'data-i': r.i, title: flag ? `${r.fileName} · ${flag.word}` : r.fileName },
+      h('span', { class: `up-tile-box${flag ? ` ${flag.cls}` : ''}` }, thumb(r.url, r.kind), flag ? h('span', { class: 'up-vic', 'aria-label': flag.word }, warnIcon()) : null),
       h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)));
+  }
+
+  /** The request's facts, for the detail panel: where it goes, who asked, when. @param {*} request */
+  function requestFacts(request) {
+    const field = (label) => (request.fields ?? []).find((f) => f.label === label)?.value ?? '';
+    const machine = request.project?.machine ? machineLabels.get(request.project.machine) ?? request.project.machine : '';
+    return [
+      ['Game', [gameOf(request), machine].filter(Boolean).join(' · ')],
+      ['Uploads to', String(field('Creator')).replace(/ · from the place$/, '')],
+      ['Account', field('Uploads as') || request.account || ''],
+      ['Asked by', request.model || ''],
+      ['Asked', request.createdAt ? when(request.createdAt) : ''],
+    ].filter(([, v]) => v);
   }
 
   function detail(request, r, canDecide) {
@@ -402,15 +419,18 @@ export async function mount(ctx) {
     const flaggedAfter = [...all.slice(pos + 1), ...all.slice(0, pos)].find((x) => isFlagged(x.verdict));
     const prev = all[(pos - 1 + all.length) % all.length];
     const note = noteOf(request, r.i);
-    const verdictTag = r.verdict === 'violation' ? h('span', { class: 'tag bad' }, 'Flagged') : r.verdict === 'caution' ? h('span', { class: 'tag warn' }, 'Caution') : null;
+    const flag = flagOf(r.verdict);
     const partial = countsOf(request, stagedOf(request.id)).decided > 0;
     const go = (x) => { if (x) { S.sel = { id: request.id, i: x.i }; drawBody(); scrollToTile(x.i); } };
-    return h('div', { class: 'up-detail', role: 'region', 'aria-label': 'Selected image' },
-      h('div', { class: 'up-detail-prev' }, thumb(r.url, r.kind, 'up-big'), verdictTag ? h('span', { class: `up-vtag${r.verdict === 'violation' ? ' bad' : ''}` }, verdictTag.textContent) : null),
+    return h('div', { class: `up-detail${flag ? ` ${flag.cls}` : ''}`, role: 'region', 'aria-label': 'Selected image' },
+      h('button', { class: `up-detail-prev${flag ? ` ${flag.cls}` : ''}`, title: 'Show it full size', onclick: () => lightbox(r) }, thumb(r.url, r.kind, 'up-big')),
       h('div', { class: 'up-detail-info' },
-        h('div', { class: 'up-detail-t' }, h('h3', null, r.fileName || r.name), verdictTag),
+        h('div', { class: 'up-detail-t' }, h('h3', null, r.fileName || r.name)),
         h('div', { class: 'up-detail-meta' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes, `${partial ? 'Waiting image' : 'Image'} ${pos + 1} of ${all.length}`].filter(Boolean).join(' · ')),
-        note ? h('div', { class: 'up-detail-note' }, note) : null,
+        note ? h('div', { class: `up-why${flag ? ` ${flag.cls}` : ''}` },
+          flag ? warnIcon('up-why-ic') : null,
+          h('div', null, h('div', { class: 'up-why-l' }, flag ? 'Flagged for' : 'Screening'), h('div', { class: 'up-why-t' }, note))) : null,
+        h('dl', { class: 'up-facts' }, requestFacts(request).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', { title: v }, v)))),
         h('div', { class: 'up-detail-nav' },
           h('button', { class: 'btn small', disabled: all.length < 2 || null, onclick: () => go(prev) }, '← Prev'),
           flaggedAfter ? h('button', { class: 'btn small', onclick: () => go(flaggedAfter) }, 'Next flagged →')
@@ -419,6 +439,17 @@ export async function mount(ctx) {
         h('span', { class: 'muted' }, `This image (${pos + 1} / ${all.length})`),
         h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'approve') }, 'Approve image'),
         h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'decline') }, 'Decline image')));
+  }
+
+  /** The image full size over the page; a click or Escape closes it. @param {{url: string|null, kind: string, fileName?: string, name: string, dimensions?: string}} r */
+  function lightbox(r) {
+    const close = () => { box.remove(); document.removeEventListener('keydown', onKey, true); };
+    const onKey = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
+    const box = h('div', { class: 'up-lightbox', role: 'dialog', 'aria-label': r.fileName || r.name, onclick: close },
+      thumb(r.url, r.kind, 'up-lb-img'),
+      h('div', { class: 'up-lb-cap' }, [r.fileName || r.name, (r.dimensions ?? '').replace(' x ', ' × ')].filter(Boolean).join(' · ')));
+    document.addEventListener('keydown', onKey, true);
+    document.body.append(box);
   }
 
   function scrollToTile(i) {
@@ -473,6 +504,11 @@ export async function mount(ctx) {
 
 // ------------------------------------------------------------------ small helpers
 
+/** How a flagged image looks: amber (caution) or red (flagged) stroke and v2's warning triangle. @param {string|null} v */
+export const flagOf = (v) => (v === 'violation' ? { cls: 'flag-bad', word: 'Flagged' } : v === 'caution' ? { cls: 'flag-warn', word: 'Caution' } : null);
+/** The old (v2) gateway's warning triangle, as its banners drew it. @param {string} [cls] */
+const warnIcon = (cls = '') => svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, class: cls, 'aria-hidden': 'true' },
+  svg('path', { d: 'M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z' }));
 const stripExt = (name) => String(name).replace(/\.[a-z0-9]{2,5}$/i, '');
 const kindWord = (kind) => ({ image: 'Image', audio: 'Audio', video: 'Video' }[kind] ?? 'File');
 /** "PNG" from image/png. @param {*} r */

@@ -61,17 +61,23 @@
 
 /* The thumbnail grid */
 .up-grid-wrap { flex: 1; min-height: 0; overflow: auto; padding: 14px 24px 16px; }
-.up-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 12px 10px; }
-.up-grid.big { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px 12px; }
+.up-grid, .up-grid.big { display: grid; grid-template-columns: repeat(auto-fill, minmax(224px, 1fr)); gap: 20px 18px; }
 .up-tile { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
 .up-tile:focus-visible { outline: none; }
-.up-tile-box { position: relative; aspect-ratio: 5 / 4; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 7px; border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 12px 12px; }
+.up-tile-box { position: relative; aspect-ratio: 1 / 1; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 7px; border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 12px 12px; }
 .up-tile:hover .up-tile-box { border-color: var(--muted); }
 .up-tile.sel .up-tile-box, .up-tile:focus-visible .up-tile-box { outline: 2px solid var(--accent); outline-offset: 2px; }
-.up-art { max-width: 74%; max-height: 74%; object-fit: contain; display: block; }
+.up-art { width: 72%; height: 72%; object-fit: contain; display: block; image-rendering: auto; }
 .up-tile-box.has-tag .up-art { max-height: 62%; margin-top: 12px; }
+/* Flagged: the tile's own stroke turns amber or red, one icon in the corner (the user, 2026-12-04) */
+.up-tile-box.flag-warn { border: 2px solid var(--warning); }
+.up-tile-box.flag-bad { border: 2px solid var(--critical); }
+.up-vic { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--page); }
+.up-vic svg { width: 17px; height: 17px; }
+.flag-warn .up-vic { color: var(--warning); }
+.flag-bad .up-vic { color: var(--critical); }
 .up-glyph { width: 46%; height: 46%; max-width: none; max-height: none; color: var(--ink-2); }
-.up-tile-name { font-size: 12px; color: var(--ink-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.up-tile-name { font-size: 13px; color: var(--ink-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
 .up-tile.sel .up-tile-name { color: var(--ink); font-weight: 600; }
 
 /* Verdict corner tag: never a coloured border, so selection and verdict both show */
@@ -79,15 +85,33 @@
 .up-vtag.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 16%, var(--page)); }
 
 /* The bottom detail panel */
-.up-detail { flex: none; display: flex; align-items: center; gap: 20px; padding: 16px 24px; min-height: 164px; background: var(--panel); border-top: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .34); }
-.up-detail-prev { position: relative; width: 132px; height: 132px; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 14px 14px; }
-.up-detail-prev.small { width: 86px; height: 72px; }
-.up-big { max-width: 84%; max-height: 84%; object-fit: contain; display: block; }
+.up-detail { flex: none; display: flex; align-items: center; gap: 24px; padding: 18px 24px; min-height: 236px; background: var(--panel); border-top: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .34); }
+.up-detail-prev { position: relative; width: 200px; height: 200px; padding: 0; cursor: zoom-in; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 14px 14px; }
+.up-detail-prev.small { width: 86px; height: 72px; cursor: default; }
+.up-detail-prev.flag-warn { border: 2px solid var(--warning); }
+.up-detail-prev.flag-bad { border: 2px solid var(--critical); }
+.up-big { width: 76%; height: 76%; object-fit: contain; display: block; }
 .up-detail-prev .up-glyph { width: 56%; height: 56%; }
 .up-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .up-detail-t { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .up-detail-t h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-detail-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Why the screening flagged it: v2's warning banner (public/assets.css .banner.warn / .danger) */
+.up-why { display: flex; gap: 10px; align-items: flex-start; max-width: 640px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--raised); }
+.up-why.flag-warn { background: color-mix(in srgb, var(--warning) 10%, var(--panel)); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+.up-why.flag-bad { background: color-mix(in srgb, var(--critical) 12%, var(--panel)); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
+.up-why-ic { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--muted); }
+.up-why.flag-warn .up-why-ic { color: var(--warning); }
+.up-why.flag-bad .up-why-ic { color: var(--critical); }
+.up-why-l { font-size: 12px; color: var(--muted); }
+.up-why-t { font-size: 13.5px; color: var(--ink); line-height: 1.45; }
+.up-facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 2px 0 0; }
+.up-facts div { min-width: 0; max-width: 260px; }
+.up-facts dt { font-size: 12px; color: var(--muted); }
+.up-facts dd { margin: 1px 0 0; font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-lightbox { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(10, 11, 14, .86); cursor: zoom-out; }
+.up-lb-img { width: min(70vh, 70vw); height: min(70vh, 70vw); object-fit: contain; border-radius: var(--radius); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 20px 20px; }
+.up-lb-cap { font-size: 13px; color: var(--ink-2); }
 .up-detail-note { font-size: 13px; color: var(--desc); line-height: 1.45; max-width: 520px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .up-detail-nav { display: flex; gap: 8px; margin-top: 4px; }
 .up-detail-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: 162px; padding-left: 16px; border-left: 1px solid var(--hair); font-size: 12px; font-variant-numeric: tabular-nums; }
