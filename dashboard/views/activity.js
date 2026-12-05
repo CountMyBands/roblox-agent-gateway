@@ -18,13 +18,24 @@ const IDLE_GAP = 3 * MIN; // no call for this long reads as Idle (opening and wa
 
 // ------------------------------------------------------------------ the model (pure, tested)
 
+const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
+const RAW_STUDIO_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
+
 /** Machine labels and each Studio's place name, from the Devices map (or /api/status). @param {*} map @param {*} [status] */
 export function labelsFrom(map, status) {
   const machines = new Map();
   for (const m of status?.machines ?? []) machines.set(m.name, m.label || m.name);
   for (const m of map?.machines ?? []) machines.set(m.id, m.label || m.id);
   const studios = new Map();
-  for (const s of map?.studios ?? []) studios.set(s.id, s.place?.name || s.name || '');
+  for (const s of map?.studios ?? []) {
+    let label = '';
+    for (const raw of [s.place?.name, s.name]) {
+      if (typeof raw !== 'string') continue;
+      const clean = raw.trim().replace(PLACE_ID_SUFFIX, '').trim();
+      if (clean && clean !== s.id && !RAW_STUDIO_ID.test(clean)) { label = clean; break; }
+    }
+    studios.set(s.id, label);
+  }
   return { machines, studios };
 }
 

@@ -22,7 +22,7 @@ import { NotConnected, errorText, isServerError, isTimeout } from '../../machine
 import { fill, textOf, textResult } from '../../core/text.js';
 import { createHealth, realClock } from './health.js';
 import { createPlaces } from './places.js';
-import { cleanPlaceName, describeUnknownStudio, isGenericPlaceName, resolveStudios } from './identity.js';
+import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
   HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MARKED_QUARANTINED_TEXT,
@@ -586,14 +586,15 @@ export function createFeature(ctx) {
         Object.assign(s, { since: h.since, lastError: h.lastError, quarantined: h.quarantined, ...(h.quarantinedUntil ? { quarantinedUntil: h.quarantinedUntil } : {}) });
         // The last place it reported, marked stale: it may have changed since.
         const stale = entry?.info || entry?.lastGood?.info || null;
-        s.place = stale;
+        if (stale) {
+          const clean = cleanPlaceName(stale.name, s.listedName);
+          s.place = clean ? { ...stale, name: clean } : stale;
+        } else {
+          s.place = null;
+        }
         if (stale && entry) { s.placeStale = true; s.placeCheckedAt = new Date(entry.info ? entry.checkedAt : /** @type {*} */ (entry.lastGood).checkedAt).toISOString(); }
       } else {
-        Object.assign(s, places.summary(fullId));
-      }
-      if (s.place && isGenericPlaceName(s.place.name)) {
-        const clean = cleanPlaceName(s.place.name, s.listedName);
-        if (clean) s.place = { ...s.place, name: clean };
+        Object.assign(s, placeSummaryOf(fullId, s.listedName));
       }
       s.agentPlay = agentPlay(rules, s.machine);
       const firstSeenAt = listed.get(s.machine)?.get(fullId)?.firstSeenAt;
@@ -608,7 +609,8 @@ export function createFeature(ctx) {
       const kids = childrenByParent.get(fullId);
       if (kids?.length) s.playSessions = kids;
       if (res?.agentName) s.name = res.agentName;
-      s.name ||= s.place?.name || entry?.reportedName
+      else if (res?.displayName && res.owner !== 'testCopy' && res.owner !== 'unknown') s.name = res.displayName;
+      s.name = stripPlaceIdSuffix(s.name) || s.place?.name || stripPlaceIdSuffix(entry?.reportedName)
         || describeUnknownStudio({ unresponsive: h.state !== 'ok', identity, listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null });
       delete s.listedName;
       s.testCopy = Boolean(hooks.testCopyOf?.(fullId));
@@ -723,6 +725,18 @@ export function createFeature(ctx) {
   /** @param {string} fullId */
   const isListed = (fullId) => { const m = machineOf(fullId); return Boolean(m && listed.get(m)?.has(fullId)); };
 
+  /** The place summary for a Studio, with its published place title normalized against StudioMCP's listed name. @param {string} fullId @param {string|null} [listedNameOverride] */
+  function placeSummaryOf(fullId, listedNameOverride) {
+    const summary = places.summary(fullId);
+    if (summary.place) {
+      const machine = machineOf(fullId);
+      const listedName = listedNameOverride !== undefined ? listedNameOverride : (machine ? listed.get(machine)?.get(fullId)?.name ?? null : null);
+      const clean = cleanPlaceName(summary.place.name, listedName);
+      if (clean) summary.place = { ...summary.place, name: clean };
+    }
+    return summary;
+  }
+
   /** @param {string} fullId @returns {'gone'|'quarantined'|'unresponsive'|'busy'|'idle'} */
   function status(fullId) {
     if (!isListed(fullId)) return 'gone';
@@ -789,11 +803,7 @@ export function createFeature(ctx) {
         const entry = places.get(fullId);
         const res = resolved.get(fullId);
         const opened = windowOpenedAt(fullId);
-        const placeSummary = places.summary(fullId);
-        if (placeSummary.place && isGenericPlaceName(placeSummary.place.name)) {
-          const clean = cleanPlaceName(placeSummary.place.name, s.name);
-          if (clean) placeSummary.place = { ...placeSummary.place, name: clean };
-        }
+        const placeSummary = placeSummaryOf(fullId, s.name);
         return {
           target_studio_id: fullId, machine,
           name: res?.agentName || s.name || res?.displayName || placeSummary.place?.name || entry?.reportedName || null,
@@ -834,7 +844,7 @@ export function createFeature(ctx) {
     isUnresponsive: (fullId) => health.unresponsive(fullId),
     healthSummary: () => health.summary(),
     /** @param {string} fullId */
-    place: (fullId) => places.summary(fullId),
+    place: (fullId) => placeSummaryOf(fullId),
     /** @param {string} fullId */
     placeEntry: (fullId) => places.get(fullId),
     /** @param {string} fullId */

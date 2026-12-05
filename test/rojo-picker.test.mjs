@@ -22,12 +22,13 @@ globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const H = await import('../dashboard/views/hostRojo.js');
 
 const PROJECT = JSON.stringify({ name: 'x', tree: { $className: 'DataModel' } });
-/** Writes files below a root. @param {string} root @param {string[]} rels */
+/** Writes files below a root. @param {string} root @param {(string|[string, string])[]} rels */
 function files(root, rels) {
-  for (const rel of rels) {
+  for (const entry of rels) {
+    const [rel, name] = Array.isArray(entry) ? entry : [entry, 'x'];
     const f = path.join(root, ...rel.split('/'));
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, PROJECT);
+    fs.writeFileSync(f, JSON.stringify({ name, tree: { $className: 'DataModel' } }));
   }
 }
 
@@ -35,9 +36,10 @@ function files(root, rels) {
 function hubHome() {
   const home = tmpDir();
   files(path.join(home, 'Documents', 'GitHub'), [
-    'Hollow-Game/default.project.json',
-    'Prairie-Fort/game.project.json', 'Prairie-Fort/lobby.project.json',
-    'UI/_skill_work/lab.project.json',
+    ['Hollow-Game/default.project.json', 'Hollow Game'],
+    ['Prairie-Fort/game.project.json', '[Game] Prairie Fort'],
+    ['Prairie-Fort/lobby.project.json', '[Lobby] Prairie Fort'],
+    ['UI/_skill_work/lab.project.json', 'ui-lab-sync'],
     'Deep/a/b/too-deep.project.json',
     'node_modules/pkg/default.project.json',
     '.cache/x/default.project.json',
@@ -66,7 +68,8 @@ test('the hub: recent projects first (the gateway\'s own, then ones added before
     'Documents/GitHub/Prairie-Fort/lobby.project.json',
     'Documents/GitHub/UI/_skill_work/lab.project.json',
   ], 'not Hollow Game again, not too deep, not in node_modules or a hidden folder');
-  assert.equal(out.found.find((f) => f.file === 'lobby.project.json').name, 'Prairie-Fort', 'named after its folder');
+  assert.equal(out.found.find((f) => f.file === 'lobby.project.json').name, '[Lobby] Prairie Fort', 'named from the project file, not its folder');
+  assert.equal(out.found.find((f) => f.file === 'game.project.json').name, '[Game] Prairie Fort', 'each project file keeps its own name');
   assert.equal(out.home, home);
   assert.equal(out.sep, '\\');
   assert.equal(out.cloneFolder, path.join(home, 'Documents', 'GitHub'));
@@ -113,8 +116,8 @@ test('git links: https, ssh and git@ only, never one carrying a password or toke
 
 test('the Mac over SSH: found projects, autocomplete inside its home, and a clone that lands beside the other repos', async () => {
   const mac = new FakeRemoteHost({ machine: 'agent' });
-  mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json');
-  mac.project('/Users/tester/Games/prairie-fort/default.project.json');
+  mac.project('/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', { name: 'Hollow Game' });
+  mac.project('/Users/tester/Games/prairie-fort/default.project.json', { name: '[Game] Prairie Fort' });
   mac.project('/Users/tester/Documents/GitHub/Hollow-Game/Packages/_Index/x/default.project.json');
   mac.repo('https://github.com/someone/Obby-Rush.git', { 'default.project.json': PROJECT, 'src/init.luau': '' });
   mac.repo('git@github.com:someone/Two.git', { 'game.project.json': PROJECT, 'lobby.project.json': PROJECT });
@@ -123,7 +126,10 @@ test('the Mac over SSH: found projects, autocomplete inside its home, and a clon
   const picker = createPicker({ hub: () => 'win', host: () => ({ kind: 'ssh', os: 'mac', via: sshVia(machine) }), projects: () => [], activity, run: mac.run, dataDir: tmpDir() });
 
   const out = /** @type {*} */ (await picker.detect('agent'));
-  assert.deepEqual(out.found.map((f) => f.projectPath), ['/Users/tester/Documents/GitHub/Hollow-Game/default.project.json', '/Users/tester/Games/prairie-fort/default.project.json'], 'not inside Packages');
+  assert.deepEqual(out.found.map((f) => [f.name, f.projectPath]), [
+    ['Hollow Game', '/Users/tester/Documents/GitHub/Hollow-Game/default.project.json'],
+    ['[Game] Prairie Fort', '/Users/tester/Games/prairie-fort/default.project.json'],
+  ], 'named from each project file on the Mac, not its folder, and not inside Packages');
   assert.deepEqual([out.home, out.sep, out.cloneFolder], ['/Users/tester', '/', '/Users/tester/Documents/GitHub']);
   assert.ok(mac.calls.every((c) => c.script.startsWith(': rojo-')), 'every command says what it is');
 
@@ -181,7 +187,8 @@ test('through the API: the hub reads its own disk; the Mac over SSH, a clone and
 
   const hub = await g.api('GET', '/rojo/picker/win');
   assert.equal(hub.status, 200, hub.text);
-  assert.ok(hub.body.found.some((f) => f.name === 'Prairie-Fort'));
+  assert.ok(hub.body.found.some((f) => f.name === '[Game] Prairie Fort'));
+  assert.ok(hub.body.found.some((f) => f.name === '[Lobby] Prairie Fort'));
   const ls = await g.api('GET', `/rojo/picker/win/list?dir=${encodeURIComponent('~/Documents/GitHub')}`);
   assert.equal(ls.status, 200, ls.text);
   assert.ok(ls.body.entries.length <= ROJO_PICKER_LIST_MAX);
@@ -189,7 +196,7 @@ test('through the API: the hub reads its own disk; the Mac over SSH, a clone and
 
   const agent = await g.api('GET', '/rojo/picker/agent');
   assert.equal(agent.status, 200, agent.text);
-  assert.deepEqual(agent.body.found.map((f) => f.name), ['Hollow-Game']);
+  assert.deepEqual(agent.body.found.map((f) => f.name), ['hollow-game']);
   assert.equal((await g.api('GET', '/rojo/picker/nobody')).status, 404);
 
   const cloned = await g.api('POST', '/rojo/picker/agent/clone', { url: 'https://github.com/someone/Obby-Rush.git' });

@@ -238,6 +238,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return { ok: true, studioId: who.fullId ?? null, ...view(who, body) };
   }
 
+  /** Clean human name for a Studio window in Activity events. @param {string} fullId */
+  const studioLabel = (fullId) => windowView(fullId).name || fullId;
+  /** Project display name from its id (from its .project.json "name"). @param {string} id */
+  const projectLabel = (id) => projects.find(id).project?.name ?? id;
+
   /** @param {*} body */
   function report(body) {
     const who = resolve(body);
@@ -269,7 +274,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         try {
           sync.claim({ target, project, by: 'plugin' });
           sync.back(project.id);
-          activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} started syncing ${project.name} in Studio` });
+          activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` });
         } catch (e) {
           if (!(e instanceof RuleRefusal)) throw e;
           action = 'disconnect';
@@ -283,7 +288,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       const { release } = project && project.id === held ? sync.dropped(target, project) : { release: true };
       if (release && leases.release(held, target.fullId)) {
         sync.changed();
-        activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} stopped syncing ${held} in Studio` });
+        activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} stopped syncing ${project?.name ?? projectLabel(held)} in Studio` });
       }
     } else if (connected && connected === held) {
       sync.connectDone(target.fullId);
@@ -338,7 +343,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         return { ok: false, error: ready.error };
       }
     }
-    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} is syncing ${project.name} from Studio${claimed.link === 'thisPC' ? '' : ` (over ${claimed.link})`}${byUser ? ' (moved there by the user)' : ''}` });
+    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} is syncing ${project.name} from Studio${claimed.link === 'thisPC' ? '' : ` (over ${claimed.link})`}${byUser ? ' (moved there by the user)' : ''}` });
     const pub = projects.publicProject(project);
     return { ok: true, studioId: target.fullId, outcome: claimed.outcome, project: { id: pub.id, name: pub.name, host: pub.host, port: pub.port } };
   }
@@ -353,7 +358,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     for (const p of released) sync.forgetDown(p);
     if (released.length) {
       sync.changed();
-      activity.event({ type: 'rojo', machine: who.machine, studio: fullId, message: `${fullId} stopped syncing ${released.join(', ')} from Studio` });
+      activity.event({ type: 'rojo', machine: who.machine, studio: fullId, message: `${studioLabel(fullId)} stopped syncing ${released.map(projectLabel).join(', ')} from Studio` });
     }
     return { ok: true, released };
   }

@@ -361,7 +361,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: pub.host, port: pub.port });
     connecting.delete(target.fullId);
     if (run.error) return failed(run.error);
-    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
+    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
     back(project.id);
     return { report: run.report, lease, previous, link };
   }
@@ -429,7 +429,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     for (const p of released) forgetDown(p);
     if (released.length) {
       changed();
-      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} disconnected from ${released.join(', ')}` });
+      const names = released.map((id) => projects.find(id).project?.name ?? id).join(', ');
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} disconnected from ${names}` });
     }
     return { report: run.report, released };
   }

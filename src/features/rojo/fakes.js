@@ -235,7 +235,12 @@ export class FakeRemoteHost {
       if (op === 'find') {
         const roots = ROJO_PICKER_PROJECT_FOLDERS.mac.map((f) => `${this.home}/${f.slice(2)}`);
         const found = roots.flatMap((root) => this.projectsBelow(root, ROJO_PICKER_SCAN_DEPTH + 1)).slice(0, ROJO_PICKER_SCAN_MAX);
-        return mark({ home: b64(this.home), b64: b64(found.join('\n')) });
+        const withNames = found.map((f) => {
+          let name = '';
+          try { const j = JSON.parse(this.files.get(f) ?? '{}'); if (typeof j?.name === 'string') name = j.name.trim(); } catch { /* ignore */ }
+          return `${f}\t${name}`;
+        });
+        return mark({ home: b64(this.home), b64: b64(withNames.join('\n')) });
       }
       if (op === 'ls') {
         const dir = quoted(/d='((?:[^']|'\\'')*)'/) ?? '';

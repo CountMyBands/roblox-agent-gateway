@@ -25,6 +25,8 @@ globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', o
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const { buildModel, readableStudioName } = await import('../dashboard/views/devices.js');
+const { labelsFrom } = await import('../dashboard/views/activity.js');
+import { resolveStudios } from '../src/features/studios/identity.js';
 
 const HARBOR_PLACE_ID = 100000000000001;
 const JUNGLE_BASE_PLACE_ID = 100000000000002;
@@ -264,11 +266,13 @@ rl.on('line', (line) => {
   assert.equal(conn.status, 200, JSON.stringify(conn.body));
   assert.equal(conn.body.studioId, 'win:9d47dd84', 'connect binds to Jungle Base, never Hollow Game');
 
-  // 1. Agents' list_roblox_studios agrees.
+  // 1. Agents' list_roblox_studios agrees and shows published place titles without "(placeId: ...)".
   const listedRes = await gw.call('list_roblox_studios', {});
   const listedJson = JSON.parse(listedRes.content[0].text);
   const listedHollow = listedJson.studios.find((s) => s.target_studio_id === 'win:581aa022');
   const listedJb = listedJson.studios.find((s) => s.target_studio_id === 'win:9d47dd84');
+  assert.equal(listedHollow.name, 'its too soon for that', 'published place title, not Rojo-overwritten game.Name or (placeId: ...)');
+  assert.equal(listedJb.name, 'Jungle Base', 'published place title without (placeId: ...)');
   assert.equal(listedHollow.rojo, undefined, 'Hollow Game does not claim Jungle Base Rojo project');
   assert.deepEqual(listedJb.rojo, [jbProj.id], 'Jungle Base window reports Jungle Base Rojo project');
 
@@ -331,7 +335,7 @@ rl.on('line', (line) => {
 
   assert.doesNotMatch(ui.cardText, /placeId:/i, 'Windows PC card never shows raw placeId');
   assert.deepEqual(ui.studioNames.find((s) => s.row === 'studio:win:9d47dd84')?.text, 'Jungle Base');
-  assert.deepEqual(ui.studioNames.find((s) => s.row === 'studio:win:581aa022')?.text, 'Hollow Game');
+  assert.deepEqual(ui.studioNames.find((s) => s.row === 'studio:win:581aa022')?.text, 'its too soon for that');
   const activeChoice = ui.panelChoices.find((c) => c.on);
   assert.ok(activeChoice, 'one choice is active in the project panel');
   assert.match(activeChoice.title, /Jungle Base/, 'active choice in project panel is Jungle Base, not Hollow Game');
@@ -340,6 +344,69 @@ rl.on('line', (line) => {
   assert.ok(ui.wireEndY !== null && ui.jbMidY !== null && ui.harborMidY !== null, 'wire and both studio rows rendered');
   assert.ok(Math.abs(ui.wireEndY - ui.jbMidY) < Math.abs(ui.wireEndY - ui.harborMidY),
     `Syncing wire should land on Jungle Base (midY=${ui.jbMidY}), not Hollow Game (midY=${ui.harborMidY}); wireEndY=${ui.wireEndY}`);
+});
+
+test('naming rule (the user 10:43 UTC): Studio window = published place title (file name only for unpublished), Rojo project = project file "name" (never folder name)', async (t) => {
+  // 1. resolveStudios: published place never uses file name or (placeId: ...); unpublished falls back to file name.
+  const resolved = resolveStudios([
+    { target_studio_id: 'win:pub', listedName: `its too soon for that (placeId: ${HARBOR_PLACE_ID})`, placeId: HARBOR_PLACE_ID, placeName: 'Hollow Game', hadEdit: true },
+    { target_studio_id: 'win:pub-file', listedName: 'draft.rbxl', placeId: 999999, placeName: 'draft.rbxl', reportedName: 'draft.rbxl', hadEdit: true },
+    { target_studio_id: 'win:unpub', listedName: 'local-sandbox.rbxl', unpublished: true, hadEdit: true },
+  ], [
+    { pid: 101, placeId: HARBOR_PLACE_ID, title: 'its too soon for that - Roblox Studio' },
+    { pid: 102, placeId: 999999, title: 'My Published Place - Roblox Studio', file: 'C:\\Games\\draft.rbxl' },
+    { pid: 103, file: 'C:\\Games\\local-sandbox.rbxl', title: 'local-sandbox.rbxl - Roblox Studio' },
+  ]);
+  assert.equal(resolved.get('win:pub').displayName, 'its too soon for that');
+  assert.equal(resolved.get('win:pub-file').displayName, 'My Published Place', 'published place uses place title, never its .rbxl file name');
+  assert.equal(resolved.get('win:pub-file').agentName, null);
+  assert.equal(resolved.get('win:unpub').displayName, 'local-sandbox.rbxl', 'unpublished place falls back to its file name');
+
+  // 2. Activity labelsFrom strips (placeId: ...) and raw studio ids.
+  const labels = labelsFrom({
+    machines: [{ id: 'win', label: 'Windows PC' }],
+    studios: [
+      { id: 'win:581aa022', name: `its too soon for that (placeId: ${HARBOR_PLACE_ID})`, place: null },
+      { id: 'agent:84261289-fca0-4b02-a8f3-be5cc0b5eca7', name: 'agent:84261289-fca0-4b02-a8f3-be5cc0b5eca7', place: null },
+    ],
+  });
+  assert.equal(labels.studios.get('win:581aa022'), 'its too soon for that');
+  assert.equal(labels.studios.get('agent:84261289-fca0-4b02-a8f3-be5cc0b5eca7'), '');
+
+  // 3. Rojo projects: stale folder name in rojo-projects.json refreshes to project file "name", live edits reflect immediately, and picker uses project file "name".
+  const dataDir = fs.mkdtempSync(path.join(tmpDir(), 'rojo-naming-'));
+  const homeDir = fs.mkdtempSync(path.join(tmpDir(), 'rojo-naming-home-'));
+  t.after(() => { fs.rmSync(dataDir, { recursive: true, force: true }); fs.rmSync(homeDir, { recursive: true, force: true }); });
+  const gh = path.join(homeDir, 'Documents', 'GitHub');
+  fs.mkdirSync(path.join(gh, 'Diamond-Dig'), { recursive: true });
+  fs.mkdirSync(path.join(gh, 'Prairie-Fort'), { recursive: true });
+  const digFile = path.join(gh, 'Diamond-Dig', 'game.project.json');
+  const orchardGame = path.join(gh, 'Prairie-Fort', 'game.project.json');
+  const orchardLobby = path.join(gh, 'Prairie-Fort', 'lobby.project.json');
+  fs.writeFileSync(digFile, JSON.stringify({ name: 'Diamond Dig', servePlaceIds: [100000000000031], tree: { $className: 'DataModel' } }));
+  fs.writeFileSync(orchardGame, JSON.stringify({ name: '[Game] Prairie Fort', servePlaceIds: [10000000000032], tree: { $className: 'DataModel' } }));
+  fs.writeFileSync(orchardLobby, JSON.stringify({ name: '[Lobby] Prairie Fort', servePlaceIds: [100000000000033], tree: { $className: 'DataModel' } }));
+  // Seed rojo-projects.json with stale folder name "Diamond-Dig".
+  fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({
+    projects: [{ id: 'diamond-dig-1ee6b81', name: 'Diamond-Dig', projectPath: digFile, port: 34903, desiredRunning: false }],
+  }, null, 2));
+
+  const w = await createRojoWorld({ dataDir, deps: { pickerHome: homeDir, pickerOs: 'windows' } });
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  assert.equal(w.feature.api.list()[0].name, 'Diamond Dig', 'load() replaces stale folder name with .project.json "name"');
+  const persisted = JSON.parse(fs.readFileSync(path.join(dataDir, 'rojo-projects.json'), 'utf8'));
+  assert.equal(persisted.projects[0].name, 'Diamond Dig', 'refreshed name is saved back to rojo-projects.json');
+
+  const detected = await w.feature.api.pickerDetect('win');
+  assert.deepEqual(detected.found.map((f) => f.name).sort(), ['[Game] Prairie Fort', '[Lobby] Prairie Fort'], 'picker names discovered files from their .project.json "name", not their folder');
+
+  // Live edit to .project.json "name" updates publicProject immediately (advance mtime so cache invalidates).
+  fs.writeFileSync(digFile, JSON.stringify({ name: 'Diamond Dig v2', servePlaceIds: [100000000000031], tree: { $className: 'DataModel' } }));
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(digFile, future, future);
+  assert.equal(w.feature.api.list()[0].name, 'Diamond Dig v2');
 });
 
 test('a lease whose window has a place its project does not serve is forgotten (kept from a mis-matched build across a restart), so the project syncs into its own window; the window keeps its own sync', async (t) => {

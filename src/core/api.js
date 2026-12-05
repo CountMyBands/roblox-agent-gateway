@@ -306,7 +306,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       const machine = s ? router.backends.get(s.machine) : null;
       const proc = await studios.studios.processOf(id).catch(() => null);
       window = {
-        target_studio_id: id, name: s?.name ?? null, machine: s?.machine ?? null, machineLabel: machine?.label ?? s?.machine ?? null,
+        target_studio_id: id, name: s?.displayName || stripPlaceIdSuffix(s?.name) || null, machine: s?.machine ?? null, machineLabel: machine?.label ?? s?.machine ?? null,
         place: s?.place ? { id: s.place.placeId ?? null, name: s.place.name ?? null } : null,
         ...(proc && 'pid' in proc ? { pid: proc.pid, age: proc.age } : {}), openedAt: s?.openedAt ?? null,
       };

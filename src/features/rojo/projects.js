@@ -79,15 +79,31 @@ function parseJsonc(text) {
 /** @param {string} file */
 const readJson = (file) => parseJsonc(fs.readFileSync(file, 'utf8'));
 
-/** The project's own name, else its file's. @param {string} file */
-export function projectName(file) {
+/** @type {Map<string, {mtime: number, name: string|null}>} */
+const nameCache = new Map();
+/**
+ * The "name" field in a local .project.json file (cached by mtime), or null
+ * when the file is missing, malformed, or omits "name".
+ * @param {string} file @returns {string|null}
+ */
+export function projectNameFromFile(file) {
+  let mtime;
+  try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
+  const cached = nameCache.get(file);
+  if (cached?.mtime === mtime) return cached.name;
+  /** @type {string|null} */
+  let name = null;
   try {
     const value = readJson(file);
-    if (typeof value.name === 'string' && value.name.trim()) return value.name.trim();
-  } catch {
-    // A malformed project still gets a name; Rojo reports the error when it starts.
-  }
-  return path.basename(file).replace(PROJECT_FILE, '');
+    if (typeof value?.name === 'string' && value.name.trim()) name = value.name.trim();
+  } catch { /* malformed: Rojo reports it when it starts */ }
+  nameCache.set(file, { mtime, name });
+  return name;
+}
+
+/** The project's own name, else its file's. @param {string} file */
+export function projectName(file) {
+  return projectNameFromFile(file) ?? path.basename(file).replace(PROJECT_FILE, '');
 }
 
 /** @type {Map<string, {mtime: number, ids: number[]|null}>} */
@@ -201,6 +217,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     }
     /** @type {Set<number>} */
     const used = new Set();
+    let renamed = false;
     for (const entry of raw?.projects || []) {
       if (!entry?.projectPath) continue;
       const host = typeof entry.host === 'string' && entry.host ? entry.host : null;
@@ -209,8 +226,11 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       const port = Number(entry.port) || nextPort(used);
       used.add(port);
       const id = entry.id || stableId(projectPath);
+      const fileOwnedName = host ? null : projectNameFromFile(projectPath);
+      const name = fileOwnedName || entry.name || (host ? path.posix.basename(projectPath).replace(PROJECT_FILE, '') : projectName(projectPath));
+      if (fileOwnedName && entry.name && fileOwnedName !== entry.name) renamed = true;
       projects.set(id, {
-        id, name: entry.name || (host ? path.posix.basename(projectPath).replace(PROJECT_FILE, '') : projectName(projectPath)), projectPath,
+        id, name, projectPath,
         folderPath: host ? path.posix.dirname(projectPath) : path.dirname(projectPath), port, host,
         placeIds: Array.isArray(entry.placeIds) ? entry.placeIds.map(Number).filter((/** @type {number} */ n) => Number.isSafeInteger(n) && n > 0) : null,
         address: typeof entry.address === 'string' && entry.address ? entry.address : null,
@@ -220,7 +240,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       });
     }
     loaded = true;
-    if (!fs.existsSync(configPath)) save();
+    if (!fs.existsSync(configPath) || renamed) save();
   }
 
   function save() {
@@ -450,6 +470,11 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** @param {Project} p */
   function publicProject(p) {
+    // Always reflect the "name" in a local project file (never a stale folder name).
+    if (!isRemote(p)) {
+      const liveName = projectNameFromFile(p.projectPath);
+      if (liveName && liveName !== p.name) p.name = liveName;
+    }
     return {
       id: p.id,
       name: p.name,

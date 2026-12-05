@@ -73,12 +73,15 @@ test('parseProcessRole reads StartServer, StartClient (StudioPlayer_N), EditFile
   assert.equal(claimsProcess({ target_studio_id: 'agent:srv', file: 'jungle-base-20261205-101706.v3.rbxl', playSessionRole: 'server' }, byPid[35153]), true);
 });
 
-test('cleanPlaceName replaces generic Place1/Game with the StudioMCP listed title, preserving real game names', () => {
+test('cleanPlaceName prefers the published Roblox place title from StudioMCP over Rojo-overwritten game.Name, generic Place1/Game, and file names', () => {
   assert.equal(isGenericPlaceName('Place1'), true);
   assert.equal(isGenericPlaceName('Game'), true);
   assert.equal(isGenericPlaceName('Hollow Game'), false);
   assert.equal(cleanPlaceName('Place1', "mainaccount's Place (placeId: 10000000000003)"), "mainaccount's Place");
-  assert.equal(cleanPlaceName('Hollow Game', 'its too soon for that (placeId: 100000000000001)'), 'Hollow Game');
+  assert.equal(cleanPlaceName('Hollow Game', 'its too soon for that (placeId: 100000000000001)'), 'its too soon for that');
+  assert.equal(cleanPlaceName('Hollow Game', 'Hollow Game (placeId: 4417301)'), 'Hollow Game');
+  assert.equal(cleanPlaceName('Hollow Game', 'Place1 (placeId: 555)'), 'Hollow Game');
+  assert.equal(cleanPlaceName('copy.rbxl', 'Jungle Base (placeId: 100000000000002)'), 'Jungle Base');
   assert.equal(cleanPlaceName('Place1', null), 'Place1');
   assert.equal(playSessionLabel('server', null, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Server)');
   assert.equal(playSessionLabel('client', 2, 'CarPackOnline 2-client feel'), 'CarPackOnline 2-client feel (Player 2)');

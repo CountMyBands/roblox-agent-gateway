@@ -23,6 +23,7 @@ import { maySync } from '../../core/rojoAccess.js';
 import { osOf } from '../../machines/placeHost.js';
 import { RojoLeases } from '../../core/rojoLease.js';
 import { quoted } from '../../core/text.js';
+import { stripPlaceIdSuffix } from '../studios/identity.js';
 import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
 import { createManager } from './manager.js';
@@ -628,7 +629,7 @@ export function createFeature(ctx) {
       freed.push(id);
       activity.decide({
         ...why, action: 'refuse', machine: holder.machine, studio: holder.studioId,
-        summary: `Stopped the Rojo sync of '${project.name}' in ${holder.label ?? holder.studioId} on '${holder.machine}' after a settings change: ${no?.rule ? no.summary : why.summary}`,
+        summary: `Stopped the Rojo sync of '${project.name}' in ${stripPlaceIdSuffix(holder.label) ?? holder.studioId} on '${holder.machine}' after a settings change: ${no?.rule ? no.summary : why.summary}`,
         detail: { ...(why.detail ?? {}), project: id, link },
       });
     }

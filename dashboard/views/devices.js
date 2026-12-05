@@ -352,7 +352,7 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
     { k: 'PID', v: pid ? String(pid) : proc ? 'Not found' : '…', mono: Boolean(pid), tip: !pid && proc?.problem ? String(proc.problem) : null },
     { k: 'Up', v: up ?? '—' },
     { k: 'Machine', v: (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label || machineId },
-    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : 'Place'), sub: placeId ? String(placeId) : null } : null,
+    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : readableStudioName(s, id) || 'Place'), sub: placeId ? String(placeId) : null } : null,
     c?.file ? { k: 'File', v: c.file, mono: true, wrap: true } : null,
     rojo.length ? { k: 'Rojo', v: `Syncing ${rojo.join(', ')}` } : null,
   ].filter(Boolean);
@@ -408,7 +408,8 @@ export function windowActions(map, id, { hub, now, publish }) {
  * @param {string} name the panel's name for it @param {*} w the 409's window, or null @returns {string}
  */
 export function closeAskText(name, w) {
-  return `Close '${w?.name || name}'${w?.machineLabel ? ` on ${w.machineLabel}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
+  const clean = typeof w?.name === 'string' ? w.name.replace(PLACE_ID_SUFFIX, '').trim() : '';
+  return `Close '${clean || name}'${w?.machineLabel ? ` on ${w.machineLabel}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
 }
 
 /**

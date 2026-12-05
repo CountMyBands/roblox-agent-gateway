@@ -23,7 +23,7 @@ test("a window the gateway didn't open asks for the dashboard's confirm first, a
   assert.equal(first.status, 409);
   assert.equal(first.body.needsConfirm, true);
   assert.equal(first.body.reason, 'not_opened_by_gateway');
-  assert.equal(first.body.window.name, 'Hollow Game (placeId: 4417301)', 'the confirm names the exact window');
+  assert.equal(first.body.window.name, 'Hollow Game', 'the confirm names the place cleanly without (placeId: ...)');
   assert.equal(first.body.window.machine, 'win');
   assert.equal(first.body.window.machineLabel, 'win label', "the machine's own label");
   assert.equal(first.body.window.pid, pid);

@@ -28,6 +28,8 @@ const MINUTE = 60; // not-a-rule: seconds per minute
 const HOUR = 60; // not-a-rule: minutes per hour
 const DAY = 24; // not-a-rule: hours per day
 const GENERIC_PLACE_NAME = /^(?:place\d*|game)$/i;
+const PLACE_FILE_NAME = /\.rbxlx?$/i;
+const FALLBACK_PLACE_ID_NAME = /^Place\s+\d+$/i;
 const PLAYER_NAME = /^player\s*(\d+)$/i;
 const STUDIO_PLAYER_INSTANCE = /^studioplayer_(\d+)$/i;
 
@@ -67,14 +69,19 @@ export function listedPlaceTitle(listedName) {
 }
 
 /**
- * Clean human-readable place name: prefers the StudioMCP listed title when the
- * DataModel reports Roblox's generic "Place1" or "Game".
+ * Clean human-readable place name (the place's published title on Roblox):
+ * prefers StudioMCP's "<Published Title> (placeId: N)" title when present and
+ * non-generic (game.Name is often overwritten by Rojo or left as "Place1"),
+ * and never returns a .rbxl file name or "(placeId: N)" suffix.
  * @param {string|null|undefined} placeName @param {string|null|undefined} listedName @returns {string|null}
  */
 export function cleanPlaceName(placeName, listedName) {
   const listed = listedPlaceTitle(listedName);
-  const place = typeof placeName === 'string' ? stripPlaceIdSuffix(placeName) : null;
-  if (place && !isGenericPlaceName(place)) return place;
+  const hasListedPlaceId = Boolean(placeFromListedName(listedName).placeId);
+  const rawPlace = typeof placeName === 'string' ? stripPlaceIdSuffix(placeName) : null;
+  const place = rawPlace && !PLACE_FILE_NAME.test(rawPlace) ? rawPlace : null;
+  if (hasListedPlaceId && listed && !isGenericPlaceName(listed)) return listed;
+  if (place && !isGenericPlaceName(place) && !FALLBACK_PLACE_ID_NAME.test(place)) return place;
   if (listed && !isGenericPlaceName(listed)) return listed;
   return place || listed || null;
 }
@@ -527,8 +534,18 @@ export function resolveStudios(studios, processes) {
       displayName = 'Studio Start Page';
       agentName = 'Studio Start Page';
     } else if (owner === 'user' || owner === 'agent') {
-      displayName = cleanPlace || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || s.reportedName || 'Studio window';
-      if (fileName) agentName = fileName;
+      const isPublished = Boolean(posInt(s.placeId) || posInt(fromName.placeId));
+      const cleanReported = s.reportedName && !PLACE_FILE_NAME.test(String(s.reportedName)) ? stripPlaceIdSuffix(s.reportedName) : null;
+      const procTitle = (() => {
+        const title = String(proc?.title || '').replace(/\s+-\s+Roblox Studio$/i, '').trim();
+        return title && lower(title) !== 'roblox studio' && !PLACE_FILE_NAME.test(title) ? stripPlaceIdSuffix(title) : null;
+      })();
+      if (isPublished) {
+        displayName = cleanPlace || procTitle || cleanReported || 'Studio window';
+      } else {
+        displayName = cleanPlace || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || stripPlaceIdSuffix(s.reportedName) || 'Studio window';
+        if (fileName) agentName = fileName;
+      }
     } else {
       const fromProc = proc ? processPlaceName(proc) : null;
       displayName = fromProc

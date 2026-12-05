@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { MARK, extractResult, shQuote, sshVia } from '../../machines/hosts/common.js';
 import { checkRemotePath } from './remote.js';
+import { projectNameFromFile } from './projects.js';
 import {
   ROJO_PICKER_CLONE_FOLDER, ROJO_PICKER_CLONE_TIMEOUT_MS, ROJO_PICKER_GIT_URL_PATTERN, ROJO_PICKER_HOME_ONLY, ROJO_PICKER_LIST_MAX,
   ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_RECENT_FILE, ROJO_PICKER_RECENT_MAX, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX,
@@ -89,11 +90,12 @@ function findProjects(root, levels) {
 
 /** The scripts, exported for tests and for people reading Activity. */
 export const scripts = {
-  /** The project files under the usual folders, and the home folder. */
+  /** The project files under the usual folders (with each file's "name" field), and the home folder. */
   find: () => [
     ': rojo-find',
     `r=$(for f in ${ROJO_PICKER_PROJECT_FOLDERS.mac.map((f) => (f.startsWith('~/') ? `"$HOME"/${shQuote(f.slice(2))}` : shQuote(f))).join(' ')}; do [ -d "$f" ] && ${findProjects('"$f"', ROJO_PICKER_SCAN_DEPTH)}; done | head -n ${ROJO_PICKER_SCAN_MAX})`,
-    answer({ home: b64Of('printf %s "$HOME"'), b64: b64Of('printf %s "$r"') }),
+    `m=$(printf '%s\\n' "$r" | while IFS= read -r f; do [ -n "$f" ] || continue; n=$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$f" 2>/dev/null | head -n 1); printf '%s\\t%s\\n' "$f" "$n"; done)`,
+    answer({ home: b64Of('printf %s "$HOME"'), b64: b64Of('printf %s "$m"') }),
   ].join('; '),
   /** One folder's entries: d/<name> for a folder, f/<name> for a project file. @param {string} dir @param {boolean} anywhere */
   list: (dir, anywhere) => [
@@ -207,11 +209,12 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     return extractResult(stdout);
   }
 
-  /** An offered project from a path. @param {string} file @param {'windows'|'mac'} osName */
-  const offered = (file, osName) => {
+  /** An offered project from a path, using its project file's "name" when available. @param {string} file @param {'windows'|'mac'} osName @param {string|null} [ownName] */
+  const offered = (file, osName, ownName = null) => {
     const p = osName === 'windows' ? path.win32 : path.posix;
     const folder = p.dirname(file);
-    return { name: p.basename(folder), file: p.basename(file), projectPath: file, folder };
+    const trimmed = typeof ownName === 'string' && ownName.trim() ? ownName.trim() : null;
+    return { name: trimmed || p.basename(folder), file: p.basename(file), projectPath: file, folder };
   };
 
   /**
@@ -221,18 +224,22 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
   async function detect(machine) {
     const h = host(machine);
     if ('error' in h) return h;
-    /** @type {string[]} */
+    /** @type {{file: string, name: string|null}[]} */
     let files;
     /** @type {string} */
     let home;
     try {
       if (h.kind === 'local') {
         home = h.home;
-        files = await walk(ROJO_PICKER_PROJECT_FOLDERS[h.os].map((f) => expand(f, home, h.os)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
+        const foundPaths = await walk(ROJO_PICKER_PROJECT_FOLDERS[h.os].map((f) => expand(f, home, h.os)), ROJO_PICKER_SCAN_DEPTH, { max: ROJO_PICKER_SCAN_MAX, maxFolders: ROJO_PICKER_SCAN_MAX_FOLDERS, top: true });
+        files = foundPaths.map((file) => ({ file, name: projectNameFromFile(file) }));
       } else {
         const out = await call(h, scripts.find());
         home = unb64(out.home);
-        files = lines(unb64(out.b64));
+        files = lines(unb64(out.b64)).map((entry) => {
+          const tab = entry.indexOf('\t');
+          return tab >= 0 ? { file: entry.slice(0, tab), name: entry.slice(tab + 1).trim() || null } : { file: entry, name: null };
+        });
       }
     } catch (e) {
       return { error: `Could not look for projects on '${machine}': ${e instanceof Error ? e.message : e}` };
@@ -240,14 +247,15 @@ export function createPicker({ hub, host, projects, activity, run, dataDir, now 
     const fold = (/** @type {string} */ s) => (h.os === 'windows' ? s.toLowerCase() : s);
     const known = knownOn(machine);
     /** @type {Offered[]} */
-    const recent = known.map((p) => ({ ...offered(p.projectPath, h.os), name: p.name, id: p.id, state: p.state, known: true }));
+    const recent = known.map((p) => ({ ...offered(p.projectPath, h.os, p.name), id: p.id, state: p.state, known: true }));
     const seen = new Set(recent.map((r) => fold(r.projectPath)));
     for (const r of readRecent()[machine] ?? []) {
       if (seen.has(fold(r.projectPath))) continue;
       seen.add(fold(r.projectPath));
-      recent.push({ ...offered(r.projectPath, h.os), name: r.name });
+      const freshName = h.kind === 'local' ? projectNameFromFile(r.projectPath) : null;
+      recent.push(offered(r.projectPath, h.os, freshName || r.name));
     }
-    const found = files.filter((f) => !seen.has(fold(f))).map((f) => offered(f, h.os));
+    const found = files.filter((f) => !seen.has(fold(f.file))).map((f) => offered(f.file, h.os, f.name));
     const sep = h.os === 'windows' ? '\\' : '/';
     return {
       machine, os: h.os, home, sep,
