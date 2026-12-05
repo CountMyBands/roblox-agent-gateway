@@ -1117,6 +1117,22 @@ export const UPLOADS_NOTIFY_BRING_TO_FRONT = false;
 export const UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS = true;
 
 /**
+ * The owner may review a request the screening declined himself: the hub's History offers "Review it myself" on it, which reopens it as pending in Waiting (same files, no re-file), the screening's verdict and reasons in red. Approving it then asks UPLOADS_OWNER_REVIEW_CONFIRM_TEXT once and is a Decision with the user as the decider. Per request, never a switch: the decline rail stays on for everything else.
+ *
+ * Why: The screening called the user's own blood decals (request 929) a violation and declined them, with no way for him to judge them himself short of turning screening off for everything.
+ * Same for everyone: only the hub's dashboard can reopen or approve over the screening; no agent tool reaches it.
+ * Applies to: upload_images, upload_audios, upload_videos (media batches the screening declined whole; a batch that inserts into Studio is filed again instead)
+ * Learned from: 2026-12-05, the user via the orchestrator (request 929)
+ */
+export const UPLOADS_OWNER_REVIEW = true;
+
+/** The one confirm before approving a request reopened over the screening (UPLOADS_OWNER_REVIEW). */
+export const UPLOADS_OWNER_REVIEW_CONFIRM_TEXT = 'The screening called this a violation. Upload anyway?';
+
+/** The red banner on a reopened request: the screening's verdict and why ({verdict}, {reason}) (UPLOADS_OWNER_REVIEW). */
+export const UPLOADS_OWNER_REVIEW_BANNER_TEXT = 'The screening called this a {verdict} and declined it: {reason} You reopened it to decide yourself.';
+
+/**
  * Leave out only the flagged images.
  *
  * Why: One bad image should not block the other 49; the whole request is declined only when nothing would be left.

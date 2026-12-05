@@ -340,13 +340,27 @@ export class RequestQueue extends EventEmitter {
     return request;
   }
 
+  /**
+   * Back to pending, with a runner again: the owner reviewing a request the screening declined
+   * (UPLOADS_OWNER_REVIEW). Its TTL counts from now (reopenedAt).
+   * @param {*} id @param {Runner} runner @param {Record<string, *>} [patch]
+   */
+  reopen(id, runner, patch = {}) {
+    const request = this.get(id);
+    if (!request) throw new Error(`No request ${id}.`);
+    if (request.state !== 'denied') throw new Error(`Request ${id} is ${request.state}, not declined.`);
+    this.runners.set(request.id, runner);
+    this.update(request, { ...patch, state: 'pending', decidedAt: null, finishedAt: null, denyReason: null, decidedBy: null, reopenedAt: this.iso() });
+    return request;
+  }
+
   /** Expires pending requests older than the TTL. Returns the ones it expired. */
   sweep() {
     const hours = this.ttlHours();
     const cutoff = this.now() - hours * HOUR_MS;
     const expired = [];
     for (const request of this.pending()) {
-      if (Date.parse(request.createdAt) < cutoff) {
+      if (Date.parse(request.reopenedAt || request.createdAt) < cutoff) {
         this.runners.delete(request.id);
         this.update(request, { state: 'expired', finishedAt: this.iso(), error: `Nobody decided within ${hours}h, so this expired untouched.` });
         expired.push(request);

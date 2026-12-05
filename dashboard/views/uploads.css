@@ -200,3 +200,7 @@
 .up-hd-out .up-hd-s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-hd > .btn { margin-left: auto; }
 .up-bad { display: inline-flex; align-items: center; gap: 6px; }
+/* "Review it myself": the screening's reasons, one per flagged file (UPLOADS_OWNER_REVIEW). */
+.up-note.bad > span { flex: 1; color: var(--critical); }
+.up-or-list { margin: 4px 0 0; padding-left: 16px; color: var(--ink-2); }
+.btn.up-danger { border-color: var(--critical); color: var(--critical); }

@@ -152,7 +152,7 @@ export function deciderOf(request, out) {
  * Each says plainly what happened (the user): decision is the outcome word,
  * how the short why under it: "On its own" or "You approved" for an upload,
  * the reason for a decline, cancel or failure.
- * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, decision: string, how: string, bad: boolean, by: string, asked: string, at: string|null, assetId: string|null}[]}
+ * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, decision: string, how: string, bad: boolean, by: string, asked: string, at: string|null, assetId: string|null, reviewable: boolean}[]}
  */
 export function historyItems(history, pending = []) {
   const items = [];
@@ -160,6 +160,8 @@ export function historyItems(history, pending = []) {
     key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
     decision, how: howOf(request, decision, by, res, out), bad: decision === 'Declined' || decision === 'Failed', by, asked: request.model || '', at,
     assetId: res?.ok && res.id ? String(res.id) : null,
+    // The screening declined the whole request: the hub may reopen it to decide itself (UPLOADS_OWNER_REVIEW).
+    reviewable: Boolean(request.ownerReviewable),
   });
   for (const request of pending ?? []) {
     const early = earlyOf(request);
@@ -243,6 +245,8 @@ export async function mount(ctx) {
     /** @type {Map<string, string>} */ busy: new Map(),
     /** @type {Map<string, string>} */ failures: new Map(),
     viewOnly: false, where: '',
+    reviewError: '',
+    /** @type {null|{id: *, decision: *}} the one confirm before approving over the screening (UPLOADS_OWNER_REVIEW) */ ask: null,
     scrollSel: rest[2] !== undefined,
   };
   /** @type {Map<string, Promise<string>>} */
@@ -308,14 +312,17 @@ export async function mount(ctx) {
   }
 
   /** @param {*} request @param {{kind: 'decline'} | {kind: 'approve', declineImages: number[]}} decision */
-  async function send(request, decision) {
+  async function send(request, decision, { confirmed = false } = {}) {
     const k = String(request.id);
+    // Reopened over the screening: one confirm before it goes up (UPLOADS_OWNER_REVIEW).
+    if (decision.kind === 'approve' && request.ownerReview && !confirmed) { S.ask = { id: request.id, decision }; draw(); return; }
+    S.ask = null;
     S.busy.set(k, decision.kind === 'decline' ? 'Declining…' : 'Uploading…');
     S.failures.delete(k);
     draw();
     try {
       if (decision.kind === 'decline') await post(`/uploads/requests/${request.id}/decline`, {});
-      else await post(`/uploads/requests/${request.id}/approve`, { declineImages: decision.declineImages });
+      else await post(`/uploads/requests/${request.id}/approve`, { declineImages: decision.declineImages, ...(request.ownerReview ? { confirmOverride: true } : {}) });
       S.staged.delete(k);
       if (String(S.sel?.id) === k) S.sel = null;
     } catch (e) {
@@ -462,7 +469,15 @@ export async function mount(ctx) {
             h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
           ] : null));
 
+    const ask = S.ask && String(S.ask.id) === String(request.id) ? S.ask : null;
     const notes = [
+      // Reopened over the screening: its verdict and reasons in red, and the one confirm (UPLOADS_OWNER_REVIEW).
+      request.ownerReview ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, `Screening: ${request.ownerReview.verdict}`),
+        h('span', null, request.ownerReview.reason,
+          (request.ownerReview.flagged ?? []).length ? h('ul', { class: 'up-or-list' }, request.ownerReview.flagged.map((f) => h('li', null, `${stripExt(f.label ?? `file ${f.index + 1}`)}: ${f.reason ?? f.verdict}`))) : null)) : null,
+      ask ? h('div', { class: 'up-note bad' }, h('b', null, request.ownerReview?.confirm ?? 'Upload anyway?'),
+        h('button', { class: 'btn small', onclick: () => { S.ask = null; stagedOf(request.id).clear(); draw(); } }, 'Cancel'),
+        h('button', { class: 'btn small up-danger', onclick: () => send(request, ask.decision, { confirmed: true }) }, 'Upload anyway')) : null,
       request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), request.blockedReason || 'This request cannot be uploaded.') : null,
       failure ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Failed'), failure) : null,
     ];
@@ -668,7 +683,24 @@ export async function mount(ctx) {
       x.assetId ? cell('Asset ID', `rbxassetid://${x.assetId}`, 'mono') : null,
       cell('When', x.at ? when(x.at) : '—'),
       cell('Asked by', x.asked || '—'),
-      x.assetId ? h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID') : null);
+      x.assetId ? h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID') : null,
+      x.reviewable && isHub() ? h('button', { class: 'btn small', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null,
+      S.reviewError ? h('div', { class: 'up-hd-s up-bad' }, S.reviewError) : null);
+  }
+
+  /** "Review it myself" (UPLOADS_OWNER_REVIEW): reopens the declined request in Waiting, the same files, nothing re-filed. @param {*} id */
+  async function reviewMyself(id) {
+    S.reviewError = '';
+    try {
+      await post(`/uploads/requests/${id}/review-myself`, {});
+      S.tab = 'waiting'; S.histSel = null; S.sel = { id, i: null }; S.filter = 'all';
+      stagedOf(id).clear();
+    } catch (e) {
+      S.reviewError = e?.message || 'It could not be reopened.';
+    }
+    lastJson = '';
+    await load();
+    draw();
   }
 
   // ------------------------------------------------------------ start

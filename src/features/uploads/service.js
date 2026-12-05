@@ -48,6 +48,7 @@ import {
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
   UPLOADS_LEDGER_DUPLICATE_CONTENT, UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT, UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS, UPLOADS_UPLOAD_CLEAR_AT_ONCE,
+  UPLOADS_OWNER_REVIEW, UPLOADS_OWNER_REVIEW_BANNER_TEXT, UPLOADS_OWNER_REVIEW_CONFIRM_TEXT,
   UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
   UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
   UPLOADS_ALT_KEY_WARN_EXPERIENCE,
@@ -580,6 +581,58 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   // ------------------------------------------------------- media uploads
 
+  /**
+   * What uploads an approved media batch: each job (asset, name, description, probe.hash) in turn, the ones the
+   * screening already sent or left out skipped. Built when the request is made, and again from the stored request
+   * when the owner reopens one the screening declined (UPLOADS_OWNER_REVIEW).
+   * @param {{spec: *, assetType: string, jobs: *[], place: *, insertParent: *, target: *}} o
+   */
+  function mediaRunner({ spec, assetType, jobs, place, insertParent, target }) {
+    return async (approved, progress, media) => {
+      const nowCreds = await requireCredentials(place, spec.type, {}, approved);
+      const results = [];
+      for (const [index, job] of jobs.entries()) {
+        // Uploaded (or tried) earlier on its own, when the screening called it clear: handed back as it was, never sent twice.
+        const earlier = approved.partial?.byIndex?.[index];
+        if (earlier) { results.push(earlier); continue; }
+        // A partial run sends only the files it was given (runPart).
+        if (approved.runOnly && !approved.runOnly.includes(index)) continue;
+        const skipped = screenedOut(approved, index);
+        if (skipped) { results.push({ index, asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
+        progress(`Uploading ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
+        try {
+          const assetId = await roblox.createAsset({
+            apiKey: nowCreds.apiKey, assetType, displayName: job.name, description: job.description, creator: /** @type {*} */ (nowCreds.creator),
+            filePath: approved.files[index], fileContent: media[index],
+            onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
+          });
+          ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
+          /** @type {Record<string, *>} */
+          const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
+          // An alt's asset this experience can't use from another owner: granted now when the Keys tab says so (ownership).
+          const granted = await grantIfAuto(nowCreds, assetId);
+          if (granted) entry.grant = granted;
+          // The upload is permanent whatever happens next, so a failed
+          // insert is reported on the entry, never as a failed upload.
+          if (insertParent) {
+            progress(`Inserting ${job.name} into ${insertParent.resolved} in ${target.fullId}...`);
+            try {
+              const inserted = await studio.insertAsset(target, { assetId, name: job.name, parentPath: insertParent.path });
+              entry.inserted = { ok: true, path: inserted.path, className: inserted.className, meshParts: inserted.meshParts };
+            } catch (error) {
+              entry.inserted = { ok: false, error: errorText(error) };
+            }
+          }
+          results.push(entry);
+        } catch (error) {
+          results.push({ index, asset: job.asset, name: job.name, ok: false, error: errorText(error) });
+        }
+      }
+      approved.grant = grantOf(nowCreds, results);
+      return summarize(results, nowCreds.label);
+    }
+  }
+
   /** One card, one decision, every file on it. @param {string} tool @param {*} args */
   async function mediaBatchRequest(tool, args) {
     const spec = MEDIA_TOOLS[tool];
@@ -658,49 +711,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
           bytesLabel: job.probe.bytesLabel, description: job.description, url: null,
         })),
         preview: null,
-      }, async (approved, progress, media) => {
-        const nowCreds = await requireCredentials(place, spec.type, {}, approved);
-        const results = [];
-        for (const [index, job] of jobs.entries()) {
-          // Uploaded (or tried) earlier on its own, when the screening called it clear: handed back as it was, never sent twice.
-          const earlier = approved.partial?.byIndex?.[index];
-          if (earlier) { results.push(earlier); continue; }
-          // A partial run sends only the files it was given (runPart).
-          if (approved.runOnly && !approved.runOnly.includes(index)) continue;
-          const skipped = screenedOut(approved, index);
-          if (skipped) { results.push({ index, asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
-          progress(`Uploading ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
-          try {
-            const assetId = await roblox.createAsset({
-              apiKey: nowCreds.apiKey, assetType, displayName: job.name, description: job.description, creator: /** @type {*} */ (nowCreds.creator),
-              filePath: approved.files[index], fileContent: media[index],
-              onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
-            });
-            ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
-            /** @type {Record<string, *>} */
-            const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
-            // An alt's asset this experience can't use from another owner: granted now when the Keys tab says so (ownership).
-            const granted = await grantIfAuto(nowCreds, assetId);
-            if (granted) entry.grant = granted;
-            // The upload is permanent whatever happens next, so a failed
-            // insert is reported on the entry, never as a failed upload.
-            if (insertParent) {
-              progress(`Inserting ${job.name} into ${insertParent.resolved} in ${context.target.fullId}...`);
-              try {
-                const inserted = await studio.insertAsset(context.target, { assetId, name: job.name, parentPath: insertParent.path });
-                entry.inserted = { ok: true, path: inserted.path, className: inserted.className, meshParts: inserted.meshParts };
-              } catch (error) {
-                entry.inserted = { ok: false, error: errorText(error) };
-              }
-            }
-            results.push(entry);
-          } catch (error) {
-            results.push({ index, asset: job.asset, name: job.name, ok: false, error: errorText(error) });
-          }
-        }
-        approved.grant = grantOf(nowCreds, results);
-        return summarize(results, nowCreds.label);
-      });
+      }, mediaRunner({ spec, assetType, jobs, place, insertParent, target: context.target }));
 
       for (const row of request.batch) row.url = fileUrl(request.id, row.index);
       const kinds = new Set(request.batch.map((/** @type {*} */ row) => row.kind));
@@ -1583,13 +1594,44 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return { accounts: list, active: list.find((account) => account?.isActive) || null, keyUses: ACCOUNTS_KEYS_USES.map((id) => ({ id, label: /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[id] || id })) };
   }
 
+  // ------------------------------------------------- the owner's own review
+
+  /**
+   * Why a request can't be reopened for the owner's own review, or null (UPLOADS_OWNER_REVIEW): only a media batch
+   * the screening declined whole, whose saved copies are still there.
+   * @param {UploadRequest|null} request @returns {string|null}
+   */
+  function ownerReviewProblem(request) {
+    if (!UPLOADS_OWNER_REVIEW) return 'reviewing a declined request yourself is off';
+    if (!request) return 'there is no such request';
+    if (request.state !== 'denied' || request.decidedBy !== 'screening') return `request #${request.id} was not declined by the screening`;
+    const spec = MEDIA_TOOLS[request.tool];
+    if (!spec || request.batchKind !== 'media') return `request #${request.id} is not an image, audio or video batch`;
+    if (spec.insert) return `request #${request.id} inserts what it uploads into a Studio, so it has to be filed again`;
+    const files = Array.isArray(request.files) ? request.files : [];
+    if (!files.length || !files.every((file) => fs.existsSync(file))) return `the gateway no longer has request #${request.id}'s files, so it has to be filed again`;
+    if (!request.project?.universeId) return `request #${request.id} names no place`;
+    return null;
+  }
+
+  /** The runner a reopened request uploads with, rebuilt from what it stored. @param {UploadRequest} request */
+  function revivedRunner(request) {
+    const spec = MEDIA_TOOLS[request.tool];
+    const jobs = (request.batch || []).map((/** @type {*} */ row, /** @type {number} */ i) => ({ asset: row.asset, name: row.name, description: row.description, probe: { hash: request.fileHashes?.[i] } }));
+    return mediaRunner({ spec, assetType: spec.assetType, jobs, place: request.project, insertParent: null, target: null });
+  }
+
+  // A reopened request still waiting when the gateway restarted gets its runner back (the others fail as before).
+  for (const request of queue.pending()) if (request.ownerReview && MEDIA_TOOLS[request.tool]) queue.runners.set(request.id, revivedRunner(request));
+
   const api = {
     events,
     /** Pending requests (oldest first), recent history (newest first) and the badge count. */
     list() {
       return {
         pending: structuredClone(queue.pending()),
-        history: structuredClone(queue.history().slice(0, UPLOADS_HISTORY_DASHBOARD_ROWS)),
+        // ownerReviewable: History offers "Review it myself" on it (UPLOADS_OWNER_REVIEW).
+        history: structuredClone(queue.history().slice(0, UPLOADS_HISTORY_DASHBOARD_ROWS)).map((/** @type {*} */ r) => (ownerReviewProblem(r) ? r : { ...r, ownerReviewable: true })),
         needsYou: needsYouCount(),
         locked: Boolean(rules.get('uploads.locked')) || forcedLock,
         forcedLock,
@@ -1624,10 +1666,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
      * Declining every file declines the request.
      * @param {*} id @param {{caller: Caller, edits?: Record<string, *>, declineImages?: number[], reason?: string}} o
      */
-    async approve(id, { caller, edits = {}, declineImages = [], reason = '' }) {
+    async approve(id, { caller, edits = {}, declineImages = [], reason = '', confirmOverride = false }) {
       const who = approver(caller, 'approve', id);
       const request = queue.get(id);
       if (!request) throw new Error(`No request ${id}.`);
+      // Reopened over the screening (UPLOADS_OWNER_REVIEW): only the hub, only after the one confirm.
+      if (request.ownerReview && request.state === 'pending') {
+        if (who !== 'hub') throw new Error(`Request ${id} was reopened over the screening; only the hub's dashboard may approve it.`);
+        if (confirmOverride !== true) throw new Error(`${UPLOADS_OWNER_REVIEW_CONFIRM_TEXT} (confirm on the hub's dashboard)`);
+      }
       const files = Array.isArray(request.files) ? request.files.length : 0;
       const left = [...new Set((Array.isArray(declineImages) ? declineImages : []).map(Number))];
       const bad = left.filter((i) => !Number.isInteger(i) || i < 0 || i >= files);
@@ -1650,8 +1697,36 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       }
       // Recorded before the upload runs, so the record survives a crash mid-upload.
       activity.event({ type: 'upload-approved', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}` });
+      if (request.ownerReview) {
+        activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'approve', machine: request.project?.machine, summary: `You approved upload request #${request.id} yourself on the hub, although the screening called it a ${request.ownerReview.verdict}`, detail: { id: request.id, decider: 'you, on the hub', declined: left } });
+      }
       const done = await queue.approve(id, edits, { decidedBy: 'user', approvedBy: who });
       return structuredClone(done);
+    },
+    /**
+     * "Review it myself" (UPLOADS_OWNER_REVIEW), hub only: a request the screening declined goes back to Waiting as
+     * pending, same files, its verdict and reasons in red, never decided again by the screening.
+     * @param {*} id @param {{caller: Caller}} o
+     */
+    reviewMyself(id, { caller }) {
+      if (caller?.hub !== true) {
+        throw new RuleRefusal(activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'refuse', machine: caller?.device, summary: `Refused to reopen upload request #${id}: only the hub's dashboard may review a declined request itself`, detail: { id, device: caller?.device ?? null } }));
+      }
+      const request = queue.get(id);
+      const problem = ownerReviewProblem(request);
+      if (problem || !request) throw new Error(`Request ${id} can't be reopened: ${problem}.`);
+      const review = request.review || {};
+      const verdict = String(review.verdict || 'violation');
+      const reason = String(request.denyReason || review.summary || 'no reason given').trim();
+      const flagged = (Array.isArray(review.images) ? review.images : []).filter((/** @type {*} */ e) => e?.verdict && e.verdict !== 'clear').map((/** @type {*} */ e) => ({ index: e.index, label: e.label, verdict: e.verdict, reason: e.reason }));
+      const text = fill(UPLOADS_OWNER_REVIEW_BANNER_TEXT, { verdict, reason: /[.!?]$/.test(reason) ? reason : `${reason}.` });
+      queue.reopen(id, revivedRunner(request), {
+        noAutoDecide: true,
+        ownerReview: { at: new Date(now()).toISOString(), verdict, reason, flagged, confirm: UPLOADS_OWNER_REVIEW_CONFIRM_TEXT },
+        banners: [{ level: 'danger', text }, ...(request.banners || []).filter((/** @type {*} */ b) => b?.text !== text)],
+      });
+      activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `You reopened upload request #${request.id} on the hub to review it yourself: the screening had declined it (${verdict})`, detail: { id: request.id, decider: 'you, on the hub', verdict, flagged: flagged.length } });
+      return structuredClone(request);
     },
     /** @param {*} id @param {{caller: Caller, reason?: string}} o */
     decline(id, { caller, reason = '' }) {

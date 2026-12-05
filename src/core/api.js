@@ -350,8 +350,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     res.sendFile(f.path, { dotfiles: 'allow' });
   });
   api.post('/uploads/requests/:id/approve', need('any'), full('send uploads to Roblox'), route((req, res) => uploads.api.approve(req.params.id, {
-    caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '',
+    caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '', confirmOverride: req.body?.confirmOverride === true,
   })));
+  // "Review it myself" (UPLOADS_OWNER_REVIEW): the hub's dashboard only; no agent tool reaches it.
+  api.post('/uploads/requests/:id/review-myself', need('hub', 'review a declined upload yourself'), route((req, res) => uploads.api.reviewMyself(req.params.id, { caller: callerOf(res) })));
   api.post('/uploads/requests/:id/decline', need('any'), route((req, res) => uploads.api.decline(req.params.id, { caller: callerOf(res), reason: req.body?.reason ?? '' })));
 
   // ------------------------------------------------------------ history and playtests

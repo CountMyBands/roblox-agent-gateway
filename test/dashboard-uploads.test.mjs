@@ -44,6 +44,8 @@ test('partial upload: images that went up on their own leave the grid and the co
   assert.deepEqual(hist.map((x) => [x.i, x.decision, x.assetId]), [[1, 'Declined', null], [2, 'Declined', null], [0, 'Uploaded', '555'], [3, 'Uploaded', '556']]);
   assert.deepEqual([hist[2].by, hist[2].how], ['Screening (clear)', 'On its own']);
   assert.equal(hist[1].how, 'gore', 'a left-out file says why');
+  assert.equal(hist.every((x) => x.reviewable === false), true);
+  assert.equal(U.historyItems([{ ...declined, ownerReviewable: true }]).every((x) => x.reviewable), true, 'History offers "Review it myself" on a request the screening declined (UPLOADS_OWNER_REVIEW)');
 });
 
 test('History holds what went up too (the user, 2026-12-05): early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
