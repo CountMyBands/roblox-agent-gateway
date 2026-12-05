@@ -5,8 +5,8 @@
 // shown is the gateway's own; this file only decides where each rule sits and
 // the short line under its name. Writes go to POST /api/settings; Reset and
 // Undo go to POST /api/settings/revert (recorded as a gateway decision); a
-// failed write shows its error under the row. The footer's "N changed" opens
-// Recent changes (#/settings/changes), each with Undo. A rule not placed below
+// failed write shows its error under the row. "Recent changes" at the foot of
+// the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
 import { h, render, icon, svg, ago, rojoMark } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
@@ -174,16 +174,6 @@ export function words(type, v) {
   if (type.kind === 'number' || type.kind === 'duration') { const s = shown(type, v); return `${s.text}${s.unit ? ` ${s.unit}` : ''}`; }
   if (Array.isArray(v)) return v.length ? v.join(', ') : 'none';
   return CHOICE_LABEL[v] ?? String(v);
-}
-
-/** How many values differ from their defaults: global ones plus each machine's own. @param {*} settings */
-export function changedCount(settings) {
-  let n = 0;
-  for (const r of settings?.rules ?? []) {
-    if (r.global?.changed) n += 1;
-    for (const e of Object.values(r.machines ?? {})) if (e.from === 'machine' && e.changed) n += 1;
-  }
-  return n;
 }
 
 /** "Off on Windows PC and Second PC." for a global rule some machines set differently, or null. @param {*} rule @param {(id: string) => string} nameOf */
@@ -736,7 +726,9 @@ export async function mount(ctx) {
       ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
         m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       item('#/add-machine', icon('plus'), 'Add a machine', false, null),
-      h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'));
+      h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'),
+      // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
+      item('#/settings/changes', icon('activity'), 'Recent changes', !q && r.page === 'changes', null));
   }
 
   function crumbs() {
@@ -776,7 +768,6 @@ export async function mount(ctx) {
     const scroll = root.querySelector('.set-body')?.scrollTop ?? 0;
     const hadDialog = Boolean(root.querySelector('.hub-dlg'));
 
-    const n = changedCount(cache.settings);
     render(root, h('div', { class: 'scrim set-scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
       h('div', { class: 'window set-win', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Settings' },
         h('aside', { class: 'set-side' },
@@ -787,8 +778,7 @@ export async function mount(ctx) {
               onkeydown: (e) => { if (e.key === 'Escape' && st.query) { e.stopPropagation(); st.query = ''; draw(); } },
             }),
             h('kbd', null, '/')),
-          nav(),
-          cache.settings ? h('a', { class: `set-foot${st.route.page === 'changes' && !st.query.trim() ? ' on' : ''}`, href: '#/settings/changes', 'data-tip': 'Recent changes, with Undo' }, h('b', null, `${n} changed`), ' from default') : null),
+          nav()),
         h('section', { class: 'set-main' },
           h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
             h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', 'data-tip': 'Close · Esc', onclick: () => ctx.closeOverlay() }, icon('close')))),

@@ -99,12 +99,7 @@ test('tools group off ones first, then by purpose, with a filter', () => {
   assert.deepEqual(S.toolGroups(names, [], 'nothing'), []);
 });
 
-test('changed count, search and routes', () => {
-  const settings = { rules: [
-    { global: { changed: true, from: 'user' }, machines: { a: { changed: true, from: 'machine' }, b: { changed: true, from: 'user' } } },
-    { machines: { a: { changed: false, from: 'machine' } } },
-  ] };
-  assert.equal(S.changedCount(settings), 2);
+test('search and routes', () => {
   assert.ok(S.matches('gap launch', 'Gap between Studio launches'));
   assert.ok(!S.matches('gap rojo', 'Gap between Studio launches'));
   assert.deepEqual(S.parseRoute(['machine', 'the user%27s%20MacBook']), { page: null, machine: "MacBook" });

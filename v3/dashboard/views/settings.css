@@ -24,10 +24,6 @@
 .set-nav-i[href="#/add-machine"] { color: var(--muted); }
 .set-hub { height: 19px; }
 .set-off { font-size: 12px; color: var(--muted); }
-.set-foot { padding: 10px 10px 0; font-size: 12px; color: var(--muted); }
-.set-foot b { color: var(--ink-2); font-weight: 600; }
-a.set-foot { display: block; margin: 0 2px; padding: 8px 8px; border-radius: var(--radius-sm); text-decoration: none; }
-a.set-foot:hover, a.set-foot.on { background: var(--raised); color: var(--ink-2); }
 
 /* Right column */
 .set-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
