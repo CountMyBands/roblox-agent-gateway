@@ -3,7 +3,9 @@
 // machine, and one column per machine grouped by project (Rojo project →
 // the place's Studio → its test copies). List: the same data as a plain,
 // accessible list. Click a machine for what it is, how it connects and
-// what's open; click a Rojo project to choose which window it syncs into.
+// what's open, and (the hub only) "Host a Rojo project here" where it may
+// host (hostRojo.js); click a Rojo project, on whichever machine hosts it, to
+// choose which window it syncs into.
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden).
 import { h, render, icon, rojoMark, poll, svg, ago, STATUS } from '../ui.js';
 import { get, post, isHub } from '../api.js';
@@ -169,6 +171,29 @@ export function buildModel(map, now = Date.now()) {
   return { columns, syncs, gateway: map.gateway ?? {}, hub: map.hub };
 }
 
+/**
+ * What clicking a row opens: a Rojo project (on whichever machine hosts it)
+ * opens its picker; other rows open nothing.
+ * @param {*} r a model row @returns {{kind: 'project', id: string}|null}
+ */
+export function rowTarget(r) {
+  return r?.kind === 'rojo' ? { kind: 'project', id: r.id } : null;
+}
+
+/**
+ * The "Host a Rojo project here" row in a machine's side panel. Only the hub
+ * adds projects, so a paired device sees nothing; a machine that may host
+ * (rojo.mayHost: the map's 'rojoHost' role) gets the button; any other a quiet
+ * disabled row whose tooltip says where to allow it.
+ * @param {*} column a buildModel column @param {{hub: boolean}} o
+ * @returns {null|{enabled: true, href: string}|{enabled: false, tip: string}}
+ */
+export function hostAction(column, { hub }) {
+  if (!hub || !column) return null;
+  if (column.machine?.roles?.includes('rojoHost')) return { enabled: true, href: `#/host-rojo/${encodeURIComponent(column.id)}` };
+  return { enabled: false, tip: `Allow it in Settings › ${column.label} › Machine may host Rojo projects` };
+}
+
 // ------------------------------------------------------------ the view
 
 /** @param {*} ctx */
@@ -327,7 +352,7 @@ export async function mount(ctx) {
     if (r.kind === 'rojo') {
       return h('button', {
         class: `dv-row pj ${r.holder ? 'use' : tone === 'crit' ? 'crit' : 'idle'}${r.inlineHolder ? ' syncsrc' : ''}`, 'data-row': `rojo:${r.id}`,
-        'aria-label': `Rojo project ${r.name}: choose the window it syncs into`, onclick: (e) => { e.stopPropagation(); openPanel({ kind: 'project', id: r.id }); },
+        'aria-label': `Rojo project ${r.name}: choose the window it syncs into`, onclick: (e) => { e.stopPropagation(); openPanel(/** @type {*} */ (rowTarget(r))); },
       }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, r.port ? h('span', { class: 'mono' }, `:${r.port}`) : null, word ? h('span', { class: 'sep' }, '·') : null, word));
     }
     const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
@@ -415,7 +440,7 @@ export async function mount(ctx) {
         h('ul', null, g.rows.map((r) => h('li', { class: r.nested ? 'nested' : null },
           r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
           r.kind === 'rojo'
-            ? h('button', { class: 'dv-lproj', onclick: () => openPanel({ kind: 'project', id: r.id }) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
+            ? h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
             : h('span', null, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
           h('span', { class: 'r' },
             r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
@@ -433,7 +458,7 @@ export async function mount(ctx) {
     if (panel.kind === 'project') void loadPicker(panel.id);
   }
   function closePanel() { panel = null; lastSig = ''; draw(); if (!moved) requestAnimationFrame(fit); }
-  const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !location.hash.includes('settings') && !location.hash.includes('add-machine') && !location.hash.includes('connect')) closePanel(); };
+  const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !['settings', 'add-machine', 'connect', 'host-rojo'].some((o) => location.hash.includes(o))) closePanel(); };
   document.addEventListener('keydown', onKey);
 
   /** Reads the project's windows; a failed read shows its message, an earlier refusal stays until the next choice. @param {string} id */
@@ -480,6 +505,8 @@ export async function mount(ctx) {
       if (!what.length) what.push('Agents can work in its Studios');
       const signWord = m.signIn === 'signed_out' ? 'Signed out' : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked yet';
       const rows = c.groups.flatMap((g) => g.rows.map((r) => ({ ...r, group: g.name })));
+      const host = hostAction(c, { hub: isHub() });
+      const hostLabel = [rojoMark(13), 'Host a Rojo project here'];
       render(panelEl,
         head(icon(c.laptop ? 'laptop' : 'monitor'), c.label, c.hub ? 'Hub · This PC' : linkText(m.reach)),
         h('div', { class: 'dv-pbody' },
@@ -495,7 +522,12 @@ export async function mount(ctx) {
           rows.length ? h('ul', { class: 'dv-open' }, rows.map((r) => h('li', null,
             r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
             h('span', { class: 'nm' }, r.name, r.kind === 'rojo' && r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null),
-            h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.')));
+            h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.'),
+          // Hosting a Rojo project on this machine: the hub's action, a small dialog (#/host-rojo/<machine>, hostRojo.js).
+          host ? h('div', { class: 'dv-host' }, host.enabled
+            ? h('button', { class: 'btn', onclick: () => ctx.navigate(host.href) }, hostLabel)
+            // The tip sits on a wrapper: a disabled button gets no hover.
+            : h('span', { class: 'dv-host-off', tabindex: 0, 'data-tip': host.tip }, h('button', { class: 'btn', disabled: true }, hostLabel))) : null));
       return;
     }
     // A Rojo project: which window it syncs into.
@@ -514,7 +546,7 @@ export async function mount(ctx) {
     const windows = picker?.windows ?? [];
     const holderId = picker?.holder?.target_studio_id ?? null;
     render(panelEl,
-      head(icon('folder'), h('span', null, entry?.name ?? panel.id, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null), h('span', { class: 'rojo-sub' }, rojoMark(12), `Rojo project · ${hostLabel}`)),
+      head(icon('folder'), h('span', null, entry?.name ?? panel.id, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null), h('span', { class: 'rojo-sub', 'data-tip': hostLabel ? `Its folder and Rojo server are on ${hostLabel}` : null }, rojoMark(12), hostLabel ? `Rojo project · on ${hostLabel}` : 'Rojo project')),
       h('div', { class: 'dv-pbody' },
         h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted' }, '1 at a time')),
         !picker && !panel.error ? h('p', { class: 'muted' }, 'Loading…') : null,

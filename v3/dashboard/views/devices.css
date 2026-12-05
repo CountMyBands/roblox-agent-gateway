@@ -226,3 +226,15 @@ button.dv-row:hover { background: var(--surface-3); }
 .dv-row .nm2 { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
 .dv-row .from { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dv-row.from .r { flex: none; }
+
+/* A machine's side panel: "Host a Rojo project here" (the hub only). Disabled where the machine may not host; the tip says where to allow it. */
+.dv-host { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.dv-host .btn { gap: 8px; }
+.dv-host-off { display: inline-flex; border-radius: var(--radius-sm); }
+.dv-host-off[data-tip]::after { white-space: normal; width: 260px; left: 0; transform: none; }
+
+/* Host a Rojo project (hostRojo.js, #/host-rojo/<machine>): one text box, one button, one line. */
+.hr-title { display: flex; align-items: center; gap: 10px; }
+.hr-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.hr-field { height: 34px; width: 100%; box-sizing: border-box; }
+.hr-field[disabled] { opacity: .6; }

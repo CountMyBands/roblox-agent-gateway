@@ -15,6 +15,7 @@ const OVERLAYS = {
   settings: () => import('./views/settings.js'),
   connect: () => import('./views/connect.js'),
   'add-machine': () => import('./views/addMachine.js'),
+  'host-rojo': () => import('./views/hostRojo.js'),
 };
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));

@@ -9,12 +9,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MOCK, mockMachine, startGateway, tmpDir } from './helpers.mjs';
+import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
 
 // The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
 globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
 globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
 const D = await import('../dashboard/views/devices.js');
+const H = await import('../dashboard/views/hostRojo.js');
 
 const NOW = Date.parse('2026-12-04T12:00:00Z');
 const HARBOR = { id: 4417301, universeId: 1, name: 'Hollow Game' };
@@ -141,6 +143,56 @@ test('the model: a Rojo project with no window of its place gets its own group; 
   assert.equal(win.state.sub, '3 Rojo · 2 Studios');
 });
 
+test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with the same row, wire and status; clicking it opens its picker', () => {
+  const map = sampleMap();
+  map.machines[0].roles = ['playtests', 'rojoHost'];
+  map.rojo.push({ project: 'harbor-mac-1a2b', name: 'hollow-game', host: 'agent', port: 34880, state: 'running', holder: { studioId: 'agent:harbor' }, also: [], syncing: { target_studio_id: 'agent:harbor', machine: 'agent', name: 'Hollow Game', userStudio: true }, placeIds: [4417301] });
+  const m = D.buildModel(map, NOW);
+  const mac = m.columns.find((c) => c.id === 'agent');
+  const harbor = mac.groups.find((g) => g.name === 'Hollow Game');
+  assert.deepEqual(harbor.rows.map((r) => [r.kind, r.id]), [['rojo', 'harbor-mac-1a2b'], ['studio', 'agent:harbor']], 'in its host\'s column, with its holder right below it');
+  const row = harbor.rows[0];
+  assert.equal(row.port, 34880);
+  assert.equal(row.inlineHolder, true);
+  assert.equal(row.holderLabel, "MacBook · Hollow Game");
+  assert.deepEqual(D.rowTarget(row), { kind: 'project', id: 'harbor-mac-1a2b' }, 'a click opens that project\'s picker');
+  assert.equal(D.rowTarget(harbor.rows[1]), null, 'a window row opens nothing');
+  assert.ok(m.syncs.some((s) => s.host === 'agent' && s.from === 'harbor-mac-1a2b' && s.to === 'agent:harbor'), 'the Syncing wire');
+  assert.ok(!m.columns[0].groups.flatMap((g) => g.rows).some((r) => r.id === 'harbor-mac-1a2b'), 'never in the hub\'s column');
+  // A stopped one on the Mac says so, as on the hub.
+  map.rojo.at(-1).state = 'stopped'; map.rojo.at(-1).holder = null; map.rojo.at(-1).syncing = null;
+  const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).find((r) => r.kind === 'rojo');
+  assert.equal(stopped.status.word, 'Stopped');
+});
+
+test('the side panel: "Host a Rojo project here" only on the hub\'s dashboard; a button where the machine may host, else a quiet disabled row saying where to allow it', () => {
+  const map = sampleMap();
+  map.machines[0].roles = ['playtests', 'rojoHost'];
+  const m = D.buildModel(map, NOW);
+  const col = (/** @type {string} */ id) => m.columns.find((c) => c.id === id);
+  assert.deepEqual(D.hostAction(col('agent'), { hub: true }), { enabled: true, href: '#/host-rojo/agent' });
+  assert.deepEqual(D.hostAction(col('win'), { hub: true }), { enabled: true, href: '#/host-rojo/win' });
+  const igloo = D.hostAction(col('igloo'), { hub: true });
+  assert.equal(igloo.enabled, false);
+  assert.match(igloo.tip, /^Allow it in Settings › Second PC › /);
+  for (const id of ['agent', 'win', 'igloo']) assert.equal(D.hostAction(col(id), { hub: false }), null, 'a paired device never sees it');
+});
+
+test('the Host dialog posts {machine, projectPath, start} and shows one line: Added, a refusal to fix, or Watching only', async () => {
+  /** @type {*[]} */
+  const sent = [];
+  const ok = await H.addProject({ machine: 'agent', projectPath: '  /Users/tester/Games/harbor/default.project.json ', post: async (path, body) => { sent.push([path, body]); return { project: { name: 'hollow-game', projectPath: body.projectPath } }; } });
+  assert.deepEqual(sent, [['/rojo/projects', { machine: 'agent', projectPath: '/Users/tester/Games/harbor/default.project.json', start: true }]]);
+  assert.deepEqual(H.resultLine(ok), { text: 'Added', name: 'hollow-game', tip: '/Users/tester/Games/harbor/default.project.json', tone: 'done' });
+  const fail = (status, error) => async () => { throw Object.assign(new Error(error), { status, body: { error } }); };
+  const bad = H.resultLine(await H.addProject({ machine: 'agent', projectPath: '/x/none.project.json', post: fail(400, "There is no project file at /x/none.project.json on 'agent'.") }));
+  assert.deepEqual([bad.tone, bad.text], ['bad', "There is no project file at /x/none.project.json on 'agent'."]);
+  const watching = H.resultLine(await H.addProject({ machine: 'agent', projectPath: '/x/a.project.json', post: fail(409, 'Refused ... (tools.GATEWAY_MODE)') }));
+  assert.equal(watching.tone, 'calm', 'no red for watching only');
+  assert.match(watching.text, /^Watching only: /);
+  assert.match(watching.tip, /GATEWAY_MODE/, 'the full refusal on hover');
+});
+
 // ------------------------------------------------------------ the API fields, from a real gateway
 
 /** @type {Awaited<ReturnType<typeof startGateway>>} */
@@ -223,4 +275,64 @@ test('watching only (observe mode): the dashboard may not move a Rojo sync or se
   } finally {
     router.mode = was;
   }
+});
+
+test('a project hosted on the Mac, end to end: added through the API, served there, drawn in the Mac\'s column, its picker lists every machine\'s windows; observe mode refuses the add (409) and the dialog says Watching only', async (t) => {
+  const HARBOR_FILE = '/Users/tester/Games/hollow-game/default.project.json';
+  const mac = new FakeRemoteHost({ machine: 'agent' });
+  mac.project(HARBOR_FILE, { name: 'hollow-game', servePlaceIds: [HARBOR.id] });
+  const place = { placeId: HARBOR.id, universeId: 7, creatorId: 9, creatorType: 'Group', name: 'Hollow Game' };
+  const ssh = (/** @type {string} */ id, /** @type {string} */ label, /** @type {Record<string, string>} */ env) => ({ id, label, enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, `${id}.tail1234.ts.net`], env: { MOCK_NAME: id, ...env } } });
+  const m = await startGateway([
+    mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
+    ssh('agent', "MacBook", { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }),
+    ssh('igloo', "Second PC", { MOCK_STUDIOS: '[{"id":"pc","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ pc: place }) }),
+  ], {
+    mode: 'full',
+    values: [{ rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' }, { rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' }],
+    deps: { features: { rojo: { run: mac.run } } },
+  });
+  t.after(() => m.close());
+  await m.call('list_roblox_studios', {});
+
+  const added = await m.api('POST', '/rojo/projects', H.hostBody('agent', HARBOR_FILE));
+  assert.equal(added.status, 201, added.text);
+  const id = added.body.project.id;
+  assert.equal(added.body.project.machine, 'agent');
+  assert.deepEqual(mac.serving(), [added.body.project.port], 'served on the Mac, nothing on this PC');
+
+  const moved = await m.api('POST', `/rojo/projects/${id}/sync`, { action: 'move', target_studio_id: 'agent:harbor' });
+  assert.equal(moved.status, 200, moved.text);
+  const map = (await m.api('GET', '/devices-map')).body;
+  const roles = Object.fromEntries(map.machines.map((x) => [x.id, x.roles]));
+  assert.ok(roles.agent.includes('rojoHost') && roles.win.includes('rojoHost') && !roles.igloo.includes('rojoHost'));
+  const model = D.buildModel(map);
+  const row = model.columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).find((r) => r.kind === 'rojo');
+  assert.equal(row?.id, id, "the Mac's project in the Mac's column");
+  assert.deepEqual(D.rowTarget(row), { kind: 'project', id });
+  assert.deepEqual(model.syncs.map((s) => [s.host, s.to]), [['agent', 'agent:harbor']]);
+  assert.equal(D.hostAction(model.columns.find((c) => c.id === 'agent'), { hub: true })?.enabled, true);
+  assert.equal(D.hostAction(model.columns.find((c) => c.id === 'igloo'), { hub: true })?.enabled, false);
+
+  // The picker: windows on every machine; the one that can't reach it says why.
+  const picker = (await m.api('GET', `/rojo/projects/${id}/windows`)).body;
+  assert.equal(picker.project.machine, 'agent', 'the picker names the host');
+  const w = Object.fromEntries(picker.windows.map((x) => [x.target_studio_id, x]));
+  assert.equal(w['agent:harbor'].holds, true);
+  assert.equal(w['igloo:pc'].allowed, false);
+  assert.ok(w['igloo:pc'].why, 'a refused window says why (on hover)');
+
+  // Watching only: the add is refused, here and on the hub when it would start a server.
+  m.gw.router.mode = 'observe';
+  const viaApi = async (/** @type {string} */ path, /** @type {*} */ body) => {
+    const r = await m.api('POST', path, body);
+    if (r.status >= 400) throw Object.assign(new Error(r.body?.error ?? r.text), { status: r.status, body: r.body });
+    return r.body;
+  };
+  const out = await H.addProject({ machine: 'agent', projectPath: '/Users/tester/Games/other/default.project.json', post: viaApi });
+  assert.deepEqual([out.ok, /** @type {*} */ (out).status], [false, 409]);
+  assert.match(H.resultLine(out).text, /^Watching only: /);
+  const hub = await m.api('POST', '/rojo/projects', H.hostBody('win', 'C:/nowhere/default.project.json'));
+  assert.equal(hub.status, 409, 'starting a server on the hub is refused too');
+  assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });

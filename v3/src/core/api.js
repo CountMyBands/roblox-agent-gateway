@@ -287,7 +287,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     };
     const otherMachine = (/** @type {*} */ m) => m != null && m !== '' && String(m) !== router.hub();
     // body.machine: a project whose folder is on that machine, served there (features/rojo/remote.js); default this PC.
-    api.post('/rojo/projects', need('hub', 'add Rojo projects'), fullWhen('add Rojo projects on another machine', (req) => otherMachine(req.body?.machine)), route(async (req, res) => {
+    // body.start: true starts its server, which serves files as /start does, so it is behind full() on this PC too.
+    api.post('/rojo/projects', need('hub', 'add Rojo projects'), fullWhen('add and start Rojo projects', (req) => otherMachine(req.body?.machine) || req.body?.start === true), route(async (req, res) => {
       const out = await R.add({ projectPath: req.body?.projectPath, start: req.body?.start === true, machine: req.body?.machine });
       send(res, out, out?.existing ? undefined : CREATED);
     }));
