@@ -122,6 +122,35 @@ test('two processes showing the same place are never guessed between', async () 
   assert.equal(s.hosts.get('win').stops.length, 0);
 });
 
+test('several processes on one gateway copy file are that copy: all of them close (agent:af92694c, 2026-12-05)', async () => {
+  const s = await setup();
+  const file = '/Users/j/.rag/places/jungle-base-20261205-064810.rbxl';
+  s.studios.add('win', { id: 'stray', name: 'jungle-base-20261205-064810.rbxl', placeId: null });
+  const a = s.hosts.get('win').addProcess({ file }, 300);
+  const b = s.hosts.get('win').addProcess({ file }, 200);
+  const r = await s.close({ target_studio_id: 'win:stray', user_studio: true, discard_unsaved: true });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual([r.pid, ...r.also_closed].sort(), [a, b].sort());
+  assert.equal(s.hosts.get('win').stops.length, 2);
+});
+
+test("a Windows copy folder counts too; the user's own file with a copy-like name in another folder never does", async () => {
+  const win = await setup();
+  const copy = 'C:\\Users\\j\\AppData\\Local\\RAG\\places\\hollow-game-20261205-063412.rbxl';
+  win.studios.add('win', { id: 'c', name: 'hollow-game-20261205-063412.rbxl', placeId: null });
+  win.hosts.get('win').addProcess({ file: copy }, 300);
+  win.hosts.get('win').addProcess({ file: copy }, 200);
+  assert.equal((await win.close({ target_studio_id: 'win:c', user_studio: true, discard_unsaved: true })).ok, true);
+  const mine = await setup();
+  const own = '/Users/j/Documents/jungle-base-20261205-064810.rbxl';
+  mine.studios.add('win', { id: 'm', name: 'jungle-base-20261205-064810.rbxl', placeId: null });
+  mine.hosts.get('win').addProcess({ file: own }, 300);
+  mine.hosts.get('win').addProcess({ file: own }, 200);
+  const r = await mine.close({ target_studio_id: 'win:m', user_studio: true, discard_unsaved: true });
+  assert.equal(r.status, 'failed');
+  assert.equal(mine.hosts.get('win').stops.length, 0);
+});
+
 test('bad targets and close_test_copy on a non-copy are refused', async () => {
   const s = await setup();
   assert.equal((await s.close({ target_studio_id: 'nocolon' })).reason, 'bad_target');

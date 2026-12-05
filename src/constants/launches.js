@@ -355,6 +355,15 @@ export const STUDIO_CLOSE_TEAM_CREATE_IS_SAVED = true;
 export const STUDIO_CLOSE_EXACT_PROCESS_ONLY = true;
 
 /**
+ * A gateway test copy's file, v2's or v3's: several processes showing one such file are all closed.
+ *
+ * Why: A copy is a throwaway file the gateway made, in its own places folder; when Studio was started on it more than once (a retried launch, a window v2 opened before the cut-over), every process showing it is that same copy, so STUDIO_CLOSE_EXACT_PROCESS_ONLY's "cannot tell which" left it open for good (agent:af92694c, 2026-12-05). A place of the user's never matches: only these folders and the dated copy names.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: close_studio, the dashboard's Close
+ */
+export const STUDIO_CLOSE_COPY_FILE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}(?:-\\d+)?(?:\\.v3)?\\.rbxlx?$';
+
+/**
  * Wait before force-killing on a Mac (ms).
  *
  * Why: Studio on a Mac ignores SIGTERM, so it gets SIGKILL after this; on Windows the close is always Stop-Process -Force.

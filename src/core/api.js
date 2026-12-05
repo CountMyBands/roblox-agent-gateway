@@ -237,6 +237,20 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   api.get('/devices-map', need('any'), route(() => devicesMap()));
   // One Studio's OS process for its Devices panel, asked when the panel opens: {pid, age} (seconds it has run) or {problem}.
   api.get('/studio-process', need('any'), route((req) => studios.studios.processOf(String(req.query.id ?? ''))));
+  // Devices' Close (the user, 2026-12-05): any Studio window the gateway sees, through close_studio's own checks. A test
+  // copy closes at once. Any other window answers 409 needsConfirm until the dashboard's confirm dialog sends
+  // confirm: true, which stands for user_studio and discard_unsaved (the user closing his own window, edits and all).
+  // Never while a playtest runs there (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
+  api.post('/studios/close', need('hub', 'close Studio windows'), full('close Studio windows'), route(async (req, res) => {
+    const closeTool = router.features.get('close_studio');
+    if (!closeTool) { res.status(NOT_FOUND).json({ error: 'close_studio is not available on this gateway' }); return; }
+    const confirm = req.body?.confirm === true;
+    const result = await closeTool.handler({ target_studio_id: String(req.body?.target_studio_id ?? ''), ...(confirm ? { user_studio: true, discard_unsaved: true } : {}) }, {});
+    const out = result?.structuredContent ?? result;
+    const needsConfirm = !out?.ok && ['not_opened_by_gateway', 'unsaved_changes'].includes(out?.reason);
+    res.status(out?.ok ? OK : needsConfirm ? CONFLICT : out?.reason === 'bad_target' ? BAD_REQUEST : out?.status === 'refused' ? CONFLICT : FAILED)
+      .json({ ...out, ...(needsConfirm ? { needsConfirm: true } : {}) });
+  }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).
   if (features.devices) { const deviceTools = features.devices; api.get('/devices', need('any'), route(() => deviceTools.list())); }

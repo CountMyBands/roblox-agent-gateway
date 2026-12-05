@@ -22,7 +22,7 @@ import { claimsProcess } from './processMatch.js';
 import { fill } from '../../core/text.js';
 import { sameFile } from '../../machines/placeHost.js';
 import {
-  STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
+  STUDIO_CLOSE_COPY_FILE_PATTERN, STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
   STUDIO_LAUNCH_PID_REUSE_SLACK_MS,
 } from '../../constants/launches.js';
 
@@ -44,6 +44,7 @@ import {
  */
 
 const SECOND = 1000;
+const COPY_FILE = new RegExp(STUDIO_CLOSE_COPY_FILE_PATTERN, 'i');
 
 /** What each unsaved_work value means, for the answer. @param {string} unsaved */
 export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} */ ({
@@ -89,7 +90,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
    * launched (unless the OS gave that number to a younger process, or it
    * shows another place); otherwise the one process whose place matches.
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
-   * @returns {{proc: PlaceProcess}|{gone: true}|{problem: string}}
+   * Several processes on one gateway copy file (STUDIO_CLOSE_COPY_FILE_PATTERN) are that copy: all of them close.
+   * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
    */
   function findProcess(procs, id, opened, alive) {
     if (opened?.launched && opened.pid) {
@@ -105,6 +107,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     if (matches.length === 1) return { proc: matches[0] };
     if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
     if (!STUDIO_CLOSE_EXACT_PROCESS_ONLY) return { proc: matches[0] };
+    const files = new Set(matches.map((p) => (p.file && COPY_FILE.test(String(p.file)) ? String(p.file).toLowerCase() : null)));
+    if (files.size === 1 && !files.has(null)) return { proc: matches[0], also: matches.slice(1) };
     return { problem: `${matches.length} Studio processes on that machine show this window's place (pids ${matches.map((p) => p.pid).join(', ')}), so the gateway cannot tell which one is this window` };
   }
 
@@ -161,6 +165,9 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     try { procs = await reach.host.listStudioProcesses(); } catch (e) {
       return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not list the Studios on '${machine}': ${e instanceof Error ? e.message : e}` });
     }
+    // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here
+    // (a launch lists it); on a machine the gateway never launches on (the hub) that never happened, so list it now.
+    if (!ours) await studios.listOn(machine).catch(() => null);
     const found = findProcess(procs, id, opened, Boolean(state));
     if ('problem' in found) {
       const d = activity.decide({ constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine, studio: id, summary: `Could not close ${id}: ${found.problem}`, agentText: `Could not find the Studio process for '${id}': ${found.problem}. Ask the user to close that window.` });
@@ -171,17 +178,19 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       return reply({ ok: true, target_studio_id: id, closed: false, opened_by_gateway: ours, message: 'That Studio window is already closed.' });
     }
     const { proc } = found;
-    try { await reach.host.stopStudio(proc.pid); } catch (e) {
+    const also = found.also ?? [];
+    try { for (const p of [proc, ...also]) await reach.host.stopStudio(p.pid); } catch (e) {
       return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: `Could not close the Studio (pid ${proc.pid}) on '${machine}': ${e instanceof Error ? e.message : e}` });
     }
     const unsaved = risky ? 'discarded' : assessed.unsaved;
     launcher.markClosed(id, `closed by close_studio (unsaved work: ${unsaved})`);
-    activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${proc.pid}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}` });
+    activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${[proc, ...also].map((p) => p.pid).join(', ')}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}` });
     return reply({
       ok: true,
       target_studio_id: id,
       closed: true,
       pid: proc.pid,
+      ...(also.length ? { also_closed: also.map((p) => p.pid), also_note: 'Studio was showing this copy in more than one process; all of them were closed.' } : {}),
       opened_by_gateway: ours,
       unsaved_work: unsaved,
       unsaved_note: unsaved === 'discarded' ? `${describeUnsaved('discarded')} Why it was risky: ${assessed.why}.` : describeUnsaved(unsaved),
