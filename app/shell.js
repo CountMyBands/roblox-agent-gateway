@@ -28,6 +28,7 @@
 // Every Electron API comes in as `electron` and every process, network and gateway piece in `deps`,
 // so the tests drive the whole startup with fakes and no window opens.
 // v2: electron/main.cjs.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +37,8 @@ import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
 import { trayStatus } from '../src/core/tray.js';
 import { hubBase } from '../src/devices/client.js';
+import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
+import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_SINGLE_INSTANCE,
@@ -63,6 +66,7 @@ const argOf = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && a
 const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', off: '#898781' }; // the tray's fallback dots, v2's colours
 const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
 const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
+const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
  * This PC as the hub's first machine, as v2's shipped config.json had it (APP_FIRST_RUN_SEED_CONFIG).
@@ -441,6 +445,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       const paired = await device.client.pair({ hubUrl: pairHub, code: pairCode });
       log(`Paired with ${hubBase(pairHub)} as '${paired.machine}'.`);
     }
+    pinWindowToHub();
     windowOrigin = gatewayOrigin = await pickHubOrigin();
     windowAllowed = true;
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
@@ -455,6 +460,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     updater = deps.createUpdater({
       isPackaged: app.isPackaged, version, dataDir, run: deps.run,
       hubOrigin: () => gatewayOrigin,
+      fetch: hubFetch,
       token: async () => (await readPairing())?.token ?? null,
       log: (/** @type {string} */ line) => log(`[update] ${line}`),
       quit: () => quitApp('quit'),
@@ -465,12 +471,40 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     void syncLaunchAtLogin();
   }
 
+  /** The app's own requests to the hub: https:// hub addresses only through TLS pinned to the hub's certificate (DEVICES_LINK_TLS). */
+  const hubFetch = pinnedFetch({
+    pin: async () => normalPin((await readPairing())?.hubPin),
+    fallback: (url, init) => deps.fetch(url, init),
+    ...(deps.tlsConnect ? { connect: deps.tlsConnect } : {}),
+  });
+
+  /**
+   * The window trusts the hub's https address only with the pinned certificate (DEVICES_LINK_TLS): its own check,
+   * since the certificate is the hub's own (no CA). Any other host is Chromium's to judge.
+   */
+  function pinWindowToHub() {
+    const ses = electron.session?.defaultSession;
+    if (!ses?.setCertificateVerifyProc) return;
+    ses.setCertificateVerifyProc((/** @type {*} */ request, /** @type {(code: number) => void} */ callback) => {
+      let hubHost = null;
+      try { hubHost = windowOrigin ? new URL(windowOrigin).hostname.replace(/^\[|\]$/g, '') : null; } catch { hubHost = null; }
+      if (!hubHost || request.hostname !== hubHost) { callback(CERT.chromium); return; }
+      void readPairing().then((p) => {
+        let got = null;
+        try { got = normalPin(new crypto.X509Certificate(request.certificate.data).fingerprint256); } catch { got = null; }
+        const want = normalPin(p?.hubPin);
+        callback(want && got === want ? CERT.trust : CERT.refuse);
+      }, () => callback(CERT.refuse));
+    });
+  }
+
   /** The hub's addresses, best first: the routes the hub named (the LAN before Tailscale), then the paired address. */
   async function hubOrigins() {
     const p = await readPairing();
     if (!p) return [];
     const fromRoutes = (p.routes ?? []).map((r) => { try { return hubBase(r.url); } catch { return null; } }).filter(Boolean);
-    return [...new Set([...fromRoutes, hubBase(p.hubUrl)])];
+    // Over the LAN, once the hub's port speaks TLS: https only, pinned (DEVICES_LINK_TLS; hubFetch and the window's check).
+    return [...new Set([...fromRoutes, hubBase(p.hubUrl)].map((o) => (tlsFor(/** @type {string} */ (o), p) ? secureUrl(/** @type {string} */ (o)) : o)))];
   }
 
   /** The first of them that answers this device's token. */
@@ -479,7 +513,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const origins = await hubOrigins();
     for (const origin of origins) {
       try {
-        const res = await deps.fetch(`${origin}/api/connect`, { headers: { authorization: `Bearer ${p?.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+        const res = await hubFetch(`${origin}/api/connect`, { headers: { authorization: `Bearer ${p?.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
         if (res.ok) return origin;
       } catch { /* the next one */ }
     }
@@ -609,7 +643,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const p = await readPairing();
     if (!p || !gatewayOrigin) return null;
     try {
-      const res = await deps.fetch(`${gatewayOrigin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubFetch(`${gatewayOrigin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
       return res.ok ? await res.json() : null;
     } catch { return null; }
   }
@@ -722,7 +756,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     const p = await readPairing();
     if (!p || !gatewayOrigin) return null;
     try {
-      const res = await deps.fetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      const res = await hubFetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
       if (!res.ok) return null;
       const rule = (await res.json())?.rules?.find((/** @type {*} */ r) => r.id === 'app.launchAtLogin');
       const v = rule?.machines?.[p.machine]?.value;

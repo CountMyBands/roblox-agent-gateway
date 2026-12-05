@@ -159,6 +159,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     hub: { name: 'agent-gateway', version: VERSION },
     // Each welcome carries the hub certificate's pin, so a machine paired before pins gets it (ROJO_LINKS_LAN_ENCRYPTED).
     hubPin: () => hubCertRef?.pin() ?? null,
+    // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
+    hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
   });
 

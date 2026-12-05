@@ -20,6 +20,18 @@ name, the same prefix as its target Studio IDs. The Devices page shows each one'
 | **Tailscale** | The app dials `ws://<hub>.ts.net:4760/devices` from anywhere; the hub publishes its device port with `tailscale serve --http=4760` (tailnet only; WireGuard encrypts it). |
 | **Manual** | A `ws://` or `wss://` URL added in Settings > Devices. |
 
+**The LAN is encrypted** (`DEVICES_LINK_TLS`, the user: right after the cut-over). The device
+port speaks TLS with the hub's own certificate next to plain HTTP (the first byte tells
+them apart), so v2's app, older v3 apps and Tailscale's `serve --http` keep working. Each
+welcome tells an app that holds the hub's pin that the port speaks TLS; the app keeps
+that with its pairing (`hubTls`), moves its LAN link over at once, and from then on uses
+the LAN only through TLS pinned to the hub's certificate: its link, its own requests
+(`/api/connect`, the tray, updates) and its window (Electron's certificate check, by
+pin). Nothing is sent before the pin matches. A LAN route that fails TLS (a wrong
+certificate, an older hub) is given up, never retried in the clear: the app moves to
+Tailscale, and a machine reached over SSH keeps its SSH link either way. Loopback and the
+tailnet stay as they are. `list_devices` shows `tls: true` for a link that came in over TLS.
+
 The client tries them top to bottom and reconnects through the first that works; the
 one carrying it is marked **In use**. Opening a route gives up after 5 seconds, so a LAN
 address away from home falls through to Tailscale quickly; while on a lower route the

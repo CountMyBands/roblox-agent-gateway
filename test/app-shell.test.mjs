@@ -8,13 +8,16 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
+import https from 'node:https';
 import path from 'node:path';
+import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { APP_DESKTOP_LOG_FILE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 
 const TOKEN = 'fake/admin+token';
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -441,6 +444,50 @@ test('a v2 pairing that cannot be carried over (no keychain) still makes a devic
   assert.match(logOf(e), /v2 pairing not adopted/);
   await shell.quit('quit');
   await timers.runAll();
+});
+
+test('device mode over the LAN to a hub that speaks TLS: https only, its requests and its window pinned to the hub certificate (DEVICES_LINK_TLS)', async () => {
+  const e = fakeElectron();
+  let verify = null;
+  e.electron.session = { defaultSession: { setCertificateVerifyProc: (fn) => { verify = fn; } } };
+  const cert = makeSelfSignedCert();
+  // The hub: a TLS server with its certificate, on loopback; the app reaches it as hub.test:4760.
+  const seen = [];
+  const server = https.createServer({ key: cert.key, cert: cert.cert }, (req, res) => {
+    seen.push([req.url, req.headers.authorization]);
+    res.writeHead(req.url === '/api/connect' ? 200 : 404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ machines: [], approvals: 0, signIn: [] }));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  try {
+    const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [], hubPin: cert.pin, hubTls: true };
+    const plain = [];
+    const deps = {
+      createSecretStore: () => ({ has: async () => true, get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+      run: async () => ({ code: 0 }),
+      startDevice: async () => ({ client: { pair: async () => ({}) }, stop: async () => {} }),
+      createPlaceHost: () => ({}),
+      createUpdater: (o) => { deps.updaterFetch = o.fetch; return { start: () => {}, stop: () => {}, check: async () => {} }; },
+      fetch: async (url) => { plain.push(String(url)); return { ok: false }; },
+      tlsConnect: (o) => tls.connect({ ...o, host: '127.0.0.1', port, servername: undefined }),
+    };
+    const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+    shell.prepare();
+    await shell.start();
+    await tick(); await tick();
+    assert.equal(shell.state.gatewayOrigin, 'https://hub.test:4760', 'the LAN address over TLS');
+    assert.equal(e.windows[0].urls[0], `https://hub.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+    assert.deepEqual(seen[0], ['/api/connect', `Bearer ${pairing.token}`], 'the token went over the pinned TLS connection');
+    assert.deepEqual(plain, [], 'nothing to the hub in the clear');
+    assert.equal(deps.updaterFetch !== undefined, true, 'the updater fetches through the same pinned path');
+    // The window: the hub's certificate is trusted by its pin, another one refused, other hosts left to Chromium.
+    const answer = (request) => new Promise((resolve) => verify(request, resolve));
+    assert.equal(await answer({ hostname: 'hub.test', certificate: { data: cert.cert } }), 0);
+    assert.equal(await answer({ hostname: 'hub.test', certificate: { data: makeSelfSignedCert().cert } }), -2);
+    assert.equal(await answer({ hostname: 'example.com', certificate: { data: makeSelfSignedCert().cert } }), -3);
+    await shell.quit('quit');
+  } finally { await new Promise((r) => server.close(r)); }
 });
 
 test('device mode: a pairing starts the device side and opens the hub dashboard at #device=', async () => {

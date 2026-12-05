@@ -8,6 +8,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createRulesApplier } from '../src/core/rulesApplied.js';
@@ -89,10 +90,11 @@ test('G4: devices.allowLan opens and closes the device port\'s LAN listener at o
 test('G15: an error on the device port after it listens is logged, never thrown at the process', async (t) => {
   const rules = createRegistry();
   const activity = new Activity(rules);
-  /** @type {http.Server[]} */
+  // The device port listens with one TCP server per address (TLS and plain HTTP behind it: DEVICES_LINK_TLS).
+  /** @type {net.Server[]} */
   const servers = [];
-  const real = http.createServer;
-  mock.method(http, 'createServer', (...args) => { const s = real(...args); servers.push(s); return s; });
+  const real = net.createServer;
+  mock.method(net, 'createServer', (...args) => { const s = real(...args); servers.push(s); return s; });
   t.after(() => mock.restoreAll());
   const link = createDeviceLink({ machines: () => new Map(), activity, rules, authorize: async () => null });
   try {

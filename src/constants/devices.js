@@ -90,6 +90,15 @@ export const DEVICES_HUB_URL_PREFER = Object.freeze(['tailscale', 'lan']);
  */
 export const DEVICES_LISTEN_RETRY_MS = 5000;
 
+/**
+ * The device port speaks TLS too, with the hub's certificate, and an app that holds the hub's pin talks to it over the LAN only that way.
+ *
+ * Why: the user (2026-12-04, a: right after the cut-over): the link between the hub and a paired machine carries that machine's token, its agents' calls and its files; on the LAN it went in the clear. The port serves TLS and plain HTTP side by side (the first byte tells them apart), so older apps, v2's and Tailscale's serve keep working; each welcome tells a pinned app the port speaks TLS, and from then on that app reaches the hub over the LAN only through TLS pinned to the hub's certificate (tls/hubCert.js: no CA, no warnings), its link, its requests and its window alike. A LAN connection that fails TLS is never retried in the clear: the app moves to its next route (Tailscale, itself encrypted), and machines reached over SSH keep their SSH link whatever happens here.
+ * v2: none (v2's device link was plain ws:// on the LAN)
+ * Applies to: Devices
+ */
+export const DEVICES_LINK_TLS = true;
+
 // ---------------------------------------------------------------- pairing and tokens
 
 /**

@@ -66,7 +66,8 @@ import { fill } from '../core/text.js';
 import { pluginsFolder } from '../features/rojo/adapters.js';
 import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import { createRojoForwards } from './rojoForward.js';
-import { normalPin } from '../tls/hubCert.js';
+import { PinMismatch, normalPin, pinnedConnect } from '../tls/hubCert.js';
+import { hostPort, secureUrl, tlsFor } from './hubTls.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
@@ -77,8 +78,9 @@ import {
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
  * @typedef {import('../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../machines/backend.js').Transport} Transport
- * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null}} Pairing
- *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync
+ * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null, hubTls?: boolean}} Pairing
+ *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync;
+ *   hubTls: the hub said its device port speaks TLS (DEVICES_LINK_TLS): from then on the LAN only over TLS pinned to hubPin
  * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, machine?: string}} LinkState
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
@@ -128,6 +130,7 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   fetch?: typeof fetch,
  *   connect?: (url: string, options: WebSocket.ClientOptions) => WebSocket,
  *   rojoForward?: {connect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket, localPort?: (port: number) => number},
+ *   tlsConnect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket,
  *   now?: () => number,
  * }} o
  *   studioMcp: how this machine's StudioMCP starts ({command, args, env}); placeHost: this machine's own place host
@@ -139,7 +142,7 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  */
 export function createDeviceClient({
   secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
-  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {},
+  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {}, tlsConnect = undefined,
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
@@ -206,6 +209,7 @@ export function createDeviceClient({
   /** Forgets the pairing here (the hub unpairs on its side). */
   async function forget() {
     hubPin = null;
+    tlsKnown = null;
     await forwards.close();
     await secrets.delete(DEVICES_CLIENT_PAIRING_SECRET_NAME);
     try { socket?.close(); } catch { /* gone */ }
@@ -244,6 +248,8 @@ export function createDeviceClient({
   let hubTakesAgents = false;
   /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
   let hubPin = null;
+  /** @type {string|null} the pin of a hub that said its port speaks TLS, this run (so a pairing not yet rewritten never dials the LAN in the clear) */
+  let tlsKnown = null;
   const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
   /** Whether the hub's welcome said this machine is reached over SSH, its app listed only (DEVICES_LINK_SSH_PRESENCE_ONLY). */
   let presence = false;
@@ -449,11 +455,33 @@ export function createDeviceClient({
   }
 
   /**
-   * One connection on one route, until it closes.
+   * One connection on one route, until it closes. A LAN route to a hub that speaks TLS (DEVICES_LINK_TLS) goes only
+   * over TLS pinned to the hub's certificate, set up before a byte of the link is sent; when that fails the route is
+   * given up (the loop tries the next one, Tailscale), never dialled in the clear.
    * @param {{kind: string, url: string}} route @param {Pairing} p
    * @returns {Promise<{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}>}
    */
-  function dial(route, p) {
+  async function dial(route, p) {
+    if (!tlsFor(route.url, p)) return dialOn(route, p, route.url, {});
+    /** @type {import('node:tls').TLSSocket} */
+    let secured;
+    try {
+      secured = await pinnedConnect({ ...hostPort(secureUrl(route.url)), pin: p.hubPin ?? null, timeoutMs: connectTimeoutMs, ...(tlsConnect ? { connect: tlsConnect } : {}) });
+    } catch (e) {
+      const why = errorText(e);
+      log(`${route.kind} ${route.url}: no TLS (${why}); trying the next route, never the LAN in the clear`);
+      return { welcomed: false, rejected: null, switched: false, reason: e instanceof PinMismatch ? why : 'could not connect over TLS', lasted: 0 };
+    }
+    return dialOn(route, p, secureUrl(route.url), { createConnection: () => secured });
+  }
+
+  /**
+   * dial() on one address: the link until it closes.
+   * @param {{kind: string, url: string}} route @param {Pairing} p @param {string} url @param {Partial<WebSocket.ClientOptions>} extra
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}>}
+   */
+  function dialOn(route, p, url, extra) {
+    const secure = url !== route.url;
     return new Promise((resolve) => {
       let welcomed = false;
       let switched = false;
@@ -467,7 +495,7 @@ export function createDeviceClient({
       let lastHeard = now();
       /** @type {NodeJS.Timeout|null} */
       let watchdog = null;
-      const ws = connect(route.url, { headers: { authorization: `Bearer ${p.token}` }, maxPayload: maxBytes, handshakeTimeout: connectTimeoutMs });
+      const ws = connect(url, { headers: { authorization: `Bearer ${p.token}` }, maxPayload: maxBytes, handshakeTimeout: connectTimeoutMs, ...extra });
       socket = ws;
       const send = (/** @type {*} */ message) => sendOn(ws, message);
       const helloTimer = setTimeout(() => { if (!welcomed) ws.terminate(); }, connectTimeoutMs + DEVICES_HELLO_TIMEOUT_MS);
@@ -513,8 +541,15 @@ export function createDeviceClient({
             watchdog.unref?.();
             if (Array.isArray(m.routes)) named = m.routes;
             void keepRoutes(p, m.routes);
-            void keepPin(p, m.hubCert);
-            log(`connected to the hub via ${route.kind} as '${m.machine ?? p.machine}'`);
+            // The pin first, then the word that the port speaks TLS (both write the pairing). A LAN link still in
+            // the clear then moves to TLS at once.
+            void keepPin(p, m.hubCert).then(() => keepTls(p, m.hubCert)).then(() => {
+              if (secure || switched || ws.readyState !== ws.OPEN || !tlsFor(route.url, p)) return;
+              switched = true;
+              log(`the hub's device port speaks TLS; moving the ${route.kind} link to it`);
+              ws.close();
+            });
+            log(`connected to the hub via ${route.kind}${secure ? ' (TLS, pinned)' : ''} as '${m.machine ?? p.machine}'`);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine) });
             // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
             better = setInterval(() => {
@@ -522,7 +557,7 @@ export function createDeviceClient({
                 const ahead = routesOf({ ...p, routes: named }).filter((r) => order(r.kind) < order(route.kind) && r.url !== route.url);
                 for (const r of ahead) {
                   if (switched || ws.readyState !== ws.OPEN) return;
-                  if (await answers(r.url)) {
+                  if (await answers(r.url, p)) {
                     switched = true;
                     log(`${r.kind} answers again; moving to it from ${route.kind}`);
                     ws.close();
@@ -575,8 +610,18 @@ export function createDeviceClient({
     });
   }
 
-  /** Whether a route's hub answers at all (any HTTP status will do). @param {string} url */
-  async function answers(url) {
+  /**
+   * Whether a route's hub answers at all (any HTTP status will do); a route that goes over TLS answers when its
+   * certificate is the pinned one. @param {string} url @param {Pairing} p
+   */
+  async function answers(url, p) {
+    if (tlsFor(url, p)) {
+      try {
+        const s = await pinnedConnect({ ...hostPort(secureUrl(url)), pin: p.hubPin ?? null, timeoutMs: probeMs, ...(tlsConnect ? { connect: tlsConnect } : {}) });
+        s.destroy();
+        return true;
+      } catch { return false; }
+    }
     try {
       await doFetch(url.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(probeMs) });
       return true;
@@ -613,6 +658,24 @@ export function createDeviceClient({
       if (current && current.token === p.token && !normalPin(current.hubPin)) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, hubPin: pin }));
       log("kept the hub's certificate pin for encrypted LAN sync");
     } catch (e) { log(`could not keep the hub's certificate pin: ${errorText(e)}`); }
+  }
+
+  /**
+   * The hub's word that its device port speaks TLS (DEVICES_LINK_TLS), kept with the pairing when it comes with the
+   * pin this machine already trusts. Kept for good: the LAN is never used in the clear again by this pairing.
+   * @param {Pairing} p @param {*} given
+   */
+  async function keepTls(p, given) {
+    if (given?.tls !== true || p.hubTls === true) return;
+    const pin = normalPin(given?.sha256);
+    if (!pin || pin !== normalPin(p.hubPin)) return;
+    p.hubTls = true;
+    tlsKnown = pin;
+    try {
+      const current = await readPairing();
+      if (current && current.token === p.token && normalPin(current.hubPin) === pin) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, hubTls: true }));
+      log("the hub's device port speaks TLS: the LAN goes only over TLS pinned to its certificate from now on");
+    } catch (e) { log(`could not keep that the hub speaks TLS: ${errorText(e)}`); }
   }
 
   /** Keeps the routes the hub named for the next time. @param {Pairing} p @param {*} routes */
@@ -652,6 +715,7 @@ export function createDeviceClient({
         if (stopped) return;
         setState({ state: 'connecting', route: route.kind, machine: p.machine });
         hubPin = normalPin(p.hubPin);
+        if (tlsKnown && hubPin === tlsKnown) p.hubTls = true;
         outcome = await dial(route, p);
         if (outcome.welcomed || outcome.rejected) break;
       }

@@ -1,0 +1,195 @@
+// TLS on the device port (DEVICES_LINK_TLS; src/machines/deviceLink.js listenOn,
+// src/devices/client.js dial, src/devices/hubTls.js). The hub is the full gateway
+// on loopback ports the OS picks; the device is the real device client. TLS is
+// for the LAN only (never loopback or the tailnet), so the device reaches the
+// hub as "hub.lan", which the test's connect functions map to 127.0.0.1.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import tls from 'node:tls';
+import WebSocket from 'ws';
+import { createGateway } from '../src/core/gateway.js';
+import { createDeviceClient } from '../src/devices/client.js';
+import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
+import { makeSelfSignedCert, pinOf } from '../src/tls/hubCert.js';
+import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
+import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_HUB_CERT_FILE } from '../src/constants/network.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_LINK_PATH } from '../src/constants/devices.js';
+import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+
+const CODE = '515151';
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 600, missedHeartbeats: 8 };
+const LAN = 'hub.lan';
+
+async function hub() {
+  const dataDir = tmpDir();
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir, port: 0, devicePort: 0, mode: 'full',
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+  });
+  const base = gw.url.replace(/\/mcp$/, '');
+  const res = await fetch(`${base}/api/devices/pairing`, { method: 'POST', headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+  assert.equal(res.status, 201);
+  const pin = pinOf(fs.readFileSync(path.join(dataDir, NETWORK_HUB_CERT_FILE), 'utf8'));
+  const port = gw.devices.listening.port;
+  return { gw, pin, port, loopback: `http://127.0.0.1:${port}` };
+}
+
+/** The real device client, reaching "hub.lan" on loopback; every plain and TLS dial is recorded. */
+function device(name) {
+  const secrets = new MemorySecretStore();
+  const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }));
+  const lines = [];
+  const dials = [];
+  const client = createDeviceClient({
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l),
+    studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([]) } },
+    connect: (url, options) => {
+      dials.push({ url, tls: Boolean(options.createConnection) });
+      return new WebSocket(options.createConnection ? url : url.replace(LAN, '127.0.0.1'), options);
+    },
+    tlsConnect: (o) => { dials.push({ tlsTo: o.host }); return tls.connect({ ...o, host: '127.0.0.1', servername: undefined }); },
+    fetch: (url, init) => fetch(String(url).replace(LAN, '127.0.0.1'), init),
+  });
+  const stored = async () => JSON.parse(await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME));
+  /** The pairing as if it had been made over the LAN at "hub.lan". */
+  const onLan = async (port, extra = {}) => {
+    const p = await stored();
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...p, hubUrl: `http://${LAN}:${port}`, routes: [], ...extra }));
+  };
+  return { client, secrets, lines, dials, stored, onLan };
+}
+
+test('tlsFor: the LAN only, once the hub said its port speaks TLS and a pin is kept; never loopback or the tailnet', () => {
+  const p = { hubTls: true, hubPin: 'a'.repeat(64) };
+  assert.equal(tlsFor('ws://192.168.50.11:4760/x', p), true);
+  assert.equal(tlsFor('http://hub.lan:4760', p), true);
+  assert.equal(tlsFor('ws://127.0.0.1:4760/x', p), false, 'loopback');
+  assert.equal(tlsFor('ws://localhost:4760/x', p), false);
+  assert.equal(tlsFor('ws://work-pc.tail0a1b2c.ts.net:4760/x', p), false, 'the tailnet is encrypted already');
+  assert.equal(tlsFor('ws://100.88.12.34:4760/x', p), false, 'a Tailscale address');
+  assert.equal(tlsFor('wss://192.168.50.11:4760/x', p), false, 'already TLS');
+  assert.equal(tlsFor('ws://192.168.50.11:4760/x', { hubPin: p.hubPin }), false, 'the hub has not said it speaks TLS');
+  assert.equal(tlsFor('ws://192.168.50.11:4760/x', { hubTls: true }), false, 'no pin, no TLS (and no CA in its place)');
+  assert.equal(secureUrl('ws://h:1/x'), 'wss://h:1/x');
+  assert.equal(secureUrl('http://h:1'), 'https://h:1');
+});
+
+test('one device port, both ways: plain HTTP as before, TLS with the hub\'s certificate; a pinned fetch gets through, a wrong pin sends nothing', async () => {
+  const { gw, pin, port, loopback } = await hub();
+  try {
+    // Plain, as older apps, v2's and Tailscale's serve use it.
+    const plain = await fetch(`${loopback}/api/connect`);
+    assert.equal(plain.status, 401, 'the plain port still answers (no token, refused)');
+    // TLS on the same port, pinned.
+    const mapTo = (o) => tls.connect({ ...o, host: '127.0.0.1', servername: undefined });
+    const pinned = pinnedFetch({ pin: () => pin, connect: mapTo, fallback: () => { throw new Error('an https hub address never falls back'); } });
+    const res = await pinned(`https://${LAN}:${port}/api/connect`, { headers: { authorization: 'Bearer nope' } });
+    assert.equal(res.status, 401);
+    assert.match(await res.text(), /NETWORK_GUARD_DASHBOARD_TOKEN/, 'the device port itself answered, over TLS');
+    // A big body both ways (the first chunk is peeked and handed on, never lost).
+    const big = 'x'.repeat(200_000);
+    const viaTls = await pinned(`https://${LAN}:${port}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: '000000', pad: big }) });
+    const viaPlain = await fetch(`${loopback}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: '000000', pad: big }) });
+    assert.equal(viaTls.status, viaPlain.status, 'the same answer over TLS and plain');
+    // The wrong pin: refused before a byte of the request goes out.
+    let seen = 0;
+    const spy = (o) => { const s = mapTo(o); const write = s.write.bind(s); s.write = (...a) => { seen++; return write(...a); }; return s; };
+    const wrong = pinnedFetch({ pin: () => pinOf(makeSelfSignedCert().cert), connect: spy });
+    await assert.rejects(wrong(`https://${LAN}:${port}/api/connect`, { headers: { authorization: 'Bearer secret-token' } }), /not the one this machine was paired with/);
+    assert.equal(seen, 0, 'nothing was written to a hub with the wrong certificate');
+    // A broken TLS handshake (a scanner): that connection ends, the port stays up for everyone else.
+    await new Promise((resolve) => {
+      const raw = net.connect(port, '127.0.0.1', () => raw.end(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x05, 1, 2, 3, 4, 5])));
+      raw.on('close', resolve); raw.on('error', resolve); raw.resume();
+    });
+    assert.equal((await fetch(`${loopback}/api/connect`)).status, 401, 'still answering');
+  } finally { await gw.close(); }
+});
+
+test('a pinned app on the LAN moves its link to TLS as soon as the hub says its port speaks it, and stays there', async () => {
+  const h = await hub();
+  const d = device('mac-tls');
+  try {
+    await d.client.pair({ hubUrl: h.loopback, code: CODE });
+    await d.onLan(h.port);
+    d.client.start();
+    await waitFor(() => d.lines.some((l) => /connected to the hub via manual \(TLS, pinned\)/.test(l)), 8000, 'the link over TLS');
+    assert.ok(d.lines.some((l) => /moving the manual link to it/.test(l)), 'the plain link moved over at once');
+    assert.equal((await d.stored()).hubTls, true, 'kept with the pairing');
+    assert.equal(d.client.state.state, 'connected');
+    // It works over TLS: the hub asks the device something and gets the answer.
+    const info = await h.gw.devices.call('mac-tls', 'ping', {});
+    assert.equal(info.pong, true);
+    assert.equal(h.gw.devices.describe('mac-tls').tls, true, 'the hub sees the link as TLS');
+
+    // A reconnect goes straight to TLS: no plain dial to the LAN again.
+    const before = d.dials.length;
+    d.client.reconnect();
+    await waitFor(() => d.dials.length > before && d.client.state.state === 'connected', 8000, 'connected again');
+    assert.ok(d.dials.slice(before).every((x) => x.tlsTo === LAN || x.tls === true), `every dial after is TLS: ${JSON.stringify(d.dials.slice(before))}`);
+  } finally {
+    await d.client.stop();
+    await h.gw.close();
+  }
+});
+
+test('a hub that shows another certificate is never sent the link in the clear: the LAN route is given up', async () => {
+  const h = await hub();
+  const d = device('mac-mitm');
+  try {
+    await d.client.pair({ hubUrl: h.loopback, code: CODE });
+    // This pairing trusts a different certificate, and knows the port speaks TLS.
+    await d.onLan(h.port, { hubPin: pinOf(makeSelfSignedCert().cert), hubTls: true });
+    d.client.start();
+    await waitFor(() => d.lines.some((l) => /never the LAN in the clear/.test(l)), 8000, 'the TLS refusal');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(!d.dials.some((x) => x.url && !x.tls), `no plain dial: ${JSON.stringify(d.dials)}`);
+    assert.notEqual(d.client.state.state, 'connected');
+    assert.ok(d.lines.some((l) => /not the one this machine was paired with/.test(l)));
+  } finally {
+    await d.client.stop();
+    await h.gw.close();
+  }
+});
+
+test('the welcome says the port speaks TLS only with the pin, and only to a machine paired by code', async () => {
+  const h = await hub();
+  const d = device('mac-welcome');
+  try {
+    await d.client.pair({ hubUrl: h.loopback, code: CODE });
+    // On loopback the app never upgrades, but it still learns the hub speaks TLS.
+    d.client.start();
+    await waitFor(async () => (await d.stored()).hubTls === true, 8000, 'kept that the hub speaks TLS');
+    assert.ok(d.dials.every((x) => !x.tls && !x.tlsTo), 'loopback stays plain');
+    assert.ok(d.lines.some((l) => /connected to the hub via manual as/.test(l)));
+  } finally {
+    await d.client.stop();
+    await h.gw.close();
+  }
+});
+
+test('a hub without TLS (an older one) leaves a TLS-pinned app on its next route, never plain on the LAN', async () => {
+  // A plain WebSocket "hub" that would accept anything.
+  const server = http.createServer();
+  const plainHits = [];
+  server.on('upgrade', (req, socket) => { plainHits.push(req.url); socket.destroy(); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = /** @type {*} */ (server.address()).port;
+  const d = device('mac-old-hub');
+  try {
+    const pin = pinOf(makeSelfSignedCert().cert);
+    await d.secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: `http://${LAN}:${port}`, machine: 'mac-old-hub', token: 'fake-token', routes: [{ kind: 'lan', url: `ws://${LAN}:${port}${DEVICES_LINK_PATH}` }], hubPin: pin, hubTls: true }));
+    d.client.start();
+    await waitFor(() => d.lines.filter((l) => /never the LAN in the clear/.test(l)).length >= 2, 8000, 'TLS tried and given up');
+    assert.deepEqual(plainHits, [], 'nothing reached the old hub in the clear');
+  } finally {
+    await d.client.stop();
+    await new Promise((r) => server.close(r));
+  }
+});

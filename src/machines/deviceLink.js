@@ -80,6 +80,8 @@
 //   both         ping/pong, request/response: the same frames
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
 import http from 'node:http';
+import net from 'node:net';
+import tls from 'node:tls';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,11 +94,12 @@ import { fill } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
 import { besidePort } from '../core/beside.js';
 import { Decision } from '../rules/decision.js';
+import { serverOptions } from '../tls/hubCert.js';
 import {
   DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_TAILSCALE_PUBLISH,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
+  DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO, DEVICES_V3_DEV_PORT,
   DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_V2_CLIENTS_ACCEPTED, DEVICES_V2_CLIENTS_ACCEPTED_TEXT,
 } from '../constants/devices.js';
@@ -113,6 +116,7 @@ import {
  * @typedef {import('../core/auth.js').Caller} Caller
  * @typedef {import('./placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('./backend.js').Link} Link
+ * @typedef {net.Server & {closeAllConnections?: () => void}} DevicePortServer  the device port on one address (listenOn)
  * @typedef {import('ws').WebSocket} Socket
  * @typedef {import('./hosts/common.js').Run} Run
  * @typedef {import('../core/agentEndpoint.js').LinkRequest} LinkRequest
@@ -128,6 +132,7 @@ import {
  * @property {boolean} presence               an app on a machine the hub reaches over SSH (v2's, or v3's: DEVICES_LINK_SSH_PRESENCE_ONLY):
  *   listed and asked only for what it advertised; never a Studio link, a place host or agent calls
  * @property {string|null} route              the route its hello says it dialled ('lan', 'tailscale', 'manual'), when it says
+ * @property {boolean} tls                    its link came in over TLS on the device port (DEVICES_LINK_TLS)
  * @property {Record<string, string>} client  its hello's client details (strings only), for list_devices
  * @property {Record<string, *>|null} info   its system info, when it answered
  * @property {string|null} address           where it connected from
@@ -142,6 +147,7 @@ import {
 
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const CLOSE_NORMAL = 1000; // not-a-rule: WebSocket close code
+const TLS_HANDSHAKE = 0x16; // not-a-rule: the first byte of a TLS connection (a handshake record)
 const CLOSE_POLICY = 1008; // not-a-rule: WebSocket close code (policy violation)
 const CLOSE_REASON_BYTES = 120; // not-a-rule: a WebSocket close reason holds at most 123 bytes
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
@@ -246,9 +252,11 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   now?: () => number,
  *   lanAt?: () => string|null,
  *   hubPin?: () => string|null,
+ *   hubTls?: () => Promise<import('../tls/hubCert.js').HubCert|null>,
  * }} o
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
  *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
+ *   hubTls: the hub's certificate (tls/hubCert.js), served on the device port beside plain HTTP (DEVICES_LINK_TLS); null: plain only
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
  *   pairing: the code exchange POST /api/pair answers on the device port;
  *   agents: answers a device's agents' MCP requests (agentEndpoint.js handleLink, as that device); without it they are refused;
@@ -256,7 +264,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null, hubTls = async () => null }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -639,6 +647,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /** @param {http.IncomingMessage} req */
   const address = (req) => req.socket.remoteAddress ?? null;
+  /** @type {WeakSet<Socket>} links that came in over TLS (DEVICES_LINK_TLS) */
+  const overTls = new WeakSet();
 
   /**
    * A hello that passed: the connection becomes the machine's session (the newest wins), it is welcomed,
@@ -654,7 +664,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     /** @type {Session} */
     const session = {
       machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
-      app, v2, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null,
+      app, v2, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null, tls: overTls.has(socket),
     };
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     lastRefusal = '';
@@ -685,7 +695,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const welcome = (session) => {
     // A machine paired by code gets the hub certificate's pin (encrypted LAN sync, ROJO_LINKS_LAN_ENCRYPTED); v2's app and presence links don't sync.
     const pin = session.presence || session.v2 ? null : hubPin();
-    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin } } : {}) };
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin, ...(tlsServed ? { tls: true } : {}) } } : {}) };
   };
 
   /** Tells every connected app the routes changed: {type:'routes'}, or a new welcome for v2's app, which reads only that. */
@@ -700,6 +710,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    * @param {Socket} socket @param {string|null} machine @param {http.IncomingMessage} req @param {boolean} [presence]
    */
   function accept(socket, machine, req, presence = false) {
+    if (/** @type {*} */ (req.socket).encrypted) overTls.add(socket);
     /** @type {Session|null} */
     let session = null;
     /** @type {number|null} */
@@ -858,18 +869,49 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   serveDashboard(app);
   app.use((_req, res) => { res.status(NOT_FOUND).json({ error: "This is the hub's device port: the gateway app on a paired machine connects here." }); });
 
-  /** @param {number} port @param {string} host @returns {Promise<{server: http.Server|null, error: *}>} */
-  function listenOn(port, host) {
+  /** Whether the device port serves TLS this run (DEVICES_LINK_TLS and a certificate); the welcome says so to pinned apps. */
+  let tlsServed = false;
+
+  /**
+   * The device port on one address: one TCP listener that hands each connection to TLS (the hub's certificate,
+   * DEVICES_LINK_TLS) when its first byte opens a TLS handshake, else to plain HTTP. One port, both ways: apps that
+   * pinned the hub's certificate speak TLS on the LAN; older apps, v2's and Tailscale's serve keep plain HTTP.
+   * @param {number} port @param {string} host @returns {Promise<{server: DevicePortServer|null, error: *}>}
+   */
+  async function listenOn(port, host) {
+    /** @type {import('../tls/hubCert.js').HubCert|null} */
+    let cert = null;
+    if (DEVICES_LINK_TLS) {
+      try { cert = await hubTls(); } catch (e) { activity.event({ type: 'device', message: `device port without TLS: ${errorText(e)}` }); }
+    }
     return new Promise((resolve) => {
       const server = http.createServer(app);
       server.on('upgrade', (req, socket, head) => { void handleUpgrade(req, socket, head); });
+      const secure = cert ? tls.createServer(serverOptions(cert), (socket) => { server.emit('connection', socket); }) : null;
+      // A failed handshake (a scanner, a wrong client) ends that connection only.
+      secure?.on('tlsClientError', (_e, socket) => { socket.destroy(); });
+      /** @type {Set<net.Socket>} */
+      const open = new Set();
+      const front = /** @type {DevicePortServer} */ (net.createServer((socket) => {
+        open.add(socket);
+        socket.once('close', () => open.delete(socket));
+        socket.on('error', () => socket.destroy());
+        socket.once('data', (chunk) => {
+          socket.pause();
+          socket.unshift(chunk);
+          (secure && chunk[0] === TLS_HANDSHAKE ? secure : server).emit('connection', socket);
+          process.nextTick(() => socket.resume());
+        });
+      }));
+      front.closeAllConnections = () => { server.closeAllConnections?.(); for (const socket of open) socket.destroy(); };
       const failed = (/** @type {*} */ error) => resolve({ server: null, error });
-      server.once('error', failed);
-      server.listen(port, host, () => {
-        server.off('error', failed);
+      front.once('error', failed);
+      front.listen(port, host, () => {
+        front.off('error', failed);
+        if (secure) tlsServed = true;
         // Errors after it listens (accept failing with EMFILE, say) are logged, never thrown at the process.
-        server.on('error', (e) => { activity.event({ type: 'device', message: `device port on ${host}:${port}: ${errorText(e)}` }); });
-        resolve({ server, error: null });
+        front.on('error', (e) => { activity.event({ type: 'device', message: `device port on ${host}:${port}: ${errorText(e)}` }); });
+        resolve({ server: front, error: null });
       });
     });
   }
@@ -1044,7 +1086,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     return Object.fromEntries([...machines().values()].filter((b) => b.machine?.transport?.kind === 'device').map((b) => {
       const s = sessions.get(b.id);
       return [b.id, s
-        ? { connected: true, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(), app: s.app, info: s.info, address: s.address }
+        ? { connected: true, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(), app: s.app, info: s.info, address: s.address, tls: s.tls }
         : { connected: false, lastGone: lastGone.get(b.id) ?? null }];
     }));
   }
@@ -1058,7 +1100,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const s = sessions.get(machine);
     if (!s) return { connected: false, lastGone: lastGone.get(machine) ?? null };
     return {
-      connected: true, v2: s.v2, presence: s.presence, route: s.route, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
+      connected: true, v2: s.v2, presence: s.presence, route: s.route, tls: s.tls, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
       client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info,
     };
   }
@@ -1077,7 +1119,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     for (const session of [...sessions.values()]) closeSession(session, 'the hub is stopping', { code: CLOSE_NORMAL });
     for (const ws of wss.clients) ws.terminate();
     await Promise.all(Object.values(servers).filter(Boolean).map((s) => new Promise((resolve) => {
-      const server = /** @type {http.Server} */ (s);
+      const server = /** @type {DevicePortServer} */ (s);
       server.closeAllConnections?.();
       server.close(() => resolve(undefined));
     })));
