@@ -305,6 +305,19 @@ export function windowActions(map, id, { hub, now, publish }) {
 }
 
 /**
+ * What a refused or failed Close says (POST /api/studios/close): a playtest
+ * there in plain words; any other error as the route gives it, without its
+ * "(fixed in code: ...)" tail, which is for agents.
+ * @param {*} e the ApiError (status, message, body) @returns {string}
+ */
+export function closeErrorText(e) {
+  if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
+  const text = String(e?.body?.error ?? e?.message ?? '');
+  const cut = text.indexOf(' (fixed in code');
+  return (cut >= 0 ? text.slice(0, cut) : text) || 'It could not be closed';
+}
+
+/**
  * The "Host a Rojo project here" row in a machine's side panel. Only the hub
  * adds projects, so a paired device sees nothing; a machine that may host
  * (rojo.mayHost: the map's 'rojoHost' role) gets the button; any other a quiet
@@ -680,7 +693,7 @@ export async function mount(ctx) {
         if (panel?.kind !== 'studio' || panel.id !== id) return;
         // The close route wants a yes first (the user's own window, or unsaved edits in a copy): ask, as for his windows.
         if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) { panel.ask = 'stop'; break; }
-        panel.said = { ok: false, text: e?.message ?? 'It did not work' };
+        panel.said = { ok: false, text: step === 'stop' ? closeErrorText(e) : e?.message ?? 'It did not work' };
         break;
       }
     }

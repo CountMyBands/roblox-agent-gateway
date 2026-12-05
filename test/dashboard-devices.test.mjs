@@ -404,6 +404,14 @@ test('a project hosted on the Mac, end to end: added through the API, served the
   assert.equal((await m.api('POST', '/rojo/projects', { projectPath: 'C:/nowhere/x.txt' })).status, 400, 'adding without starting still answers for itself');
 });
 
+test('Close (POST /api/studios/close): a playtest says so plainly; a failure shows the route\'s error without its "(fixed in code" tail', () => {
+  const err = (/** @type {number} */ status, /** @type {*} */ body) => Object.assign(new Error(body.error ?? 'x'), { status, body });
+  assert.equal(D.closeErrorText(err(409, { ok: false, reason: 'playtest_running', error: 'refused: a playtest is running (fixed in code: STUDIO_CLOSE_NOT_DURING_PLAYTEST)' })), 'A playtest is running in this window');
+  assert.equal(D.closeErrorText(err(500, { ok: false, status: 'failed', error: "No Studio process on 'agent' matches it (fixed in code: closer.js)" })), "No Studio process on 'agent' matches it");
+  assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
+  assert.equal(D.closeErrorText({}), 'It could not be closed');
+});
+
 test("a window panel's buttons (the user): Save, Publish, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {
   const map = sampleMap();
   const by = (a) => Object.fromEntries(a.actions.map((x) => [x.key, [x.off, x.confirm]]));
