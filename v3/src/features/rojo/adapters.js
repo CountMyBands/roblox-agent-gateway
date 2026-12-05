@@ -257,12 +257,14 @@ export function pluginsFolder(env = process.env, { platform = process.platform, 
 }
 
 /**
- * The sh script that writes the plugin into a Mac's plugins folder
- * (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin, and
- * answers `<MARK>true` once the file is in place. No agent text reaches it.
+ * The sh script that writes a plugin file (Rojo Multiplex by default, or the
+ * gateway's own) into a Mac's plugins folder (ROJO_PLUGIN_INSTALL_FOLDER_MAC),
+ * its bytes coming in raw on stdin, and answers `<MARK>true` once the file is
+ * in place. No agent text reaches it.
+ * @param {string} [fileName]
  */
-export function macPluginInstallScript() {
+export function macPluginInstallScript(fileName = ROJO_PLUGIN_FILE_NAME) {
   const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
-  const part = shQuote(`${ROJO_PLUGIN_FILE_NAME}.part`);
-  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(ROJO_PLUGIN_FILE_NAME)} && echo ${MARK}true`;
+  const part = shQuote(`${fileName}.part`);
+  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(fileName)} && echo ${MARK}true`;
 }

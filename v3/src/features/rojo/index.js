@@ -8,6 +8,8 @@
 //   links.js     how a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN)
 //   tunnel.js    one ssh -R forward, retried on its own
 //   manager.js   the plugin API (HTTP, loopback only)
+//   pluginApi.js the gateway's own plugin's side of it (plugin/: main.luau, model.js)
+//   remote.js    `rojo serve` on a machine other than the hub, over its SSH link
 // The leases are kept in ROJO_LEASES_FILE across restarts (ROJO_LEASES_KEEP_ACROSS_RESTARTS).
 //   adapters.js  processes, probes, the Rojo program and plugin files (fakes.js in tests)
 // v2: lib/rojo-projects.js, lib/rojo-tools.js; server.js:2789-2829, 3024, 3296-3324.
@@ -23,12 +25,16 @@ import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
 import { createManager } from './manager.js';
 import { createLinks } from './links.js';
+import { createRemoteProcesses } from './remote.js';
+import { createPluginApi } from './pluginApi.js';
+import { pluginModel } from './plugin/model.js';
 import { bundledPlugin, hubAddresses, macPluginInstallScript, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
-  ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT, ROJO_PLUGIN_FILE_NAME,
-  ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PLUGIN_INSTALL_TIMEOUT_MS, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT, ROJO_START_WAIT_MAX_SECONDS,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
+  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PLUGIN_INSTALL_TIMEOUT_MS, ROJO_PLUGIN_MANAGED, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
+  ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
 } from '../../constants/rojo.js';
 
 /**
@@ -41,7 +47,7 @@ import {
  * @property {number|null} [managerPort]        the plugin API's port; default ROJO_MANAGER_V3_DEV_PORT while v3 runs beside v2, else ROJO_MANAGER_PORT; 0 = any free port; null = no plugin API
  * @property {string|null} [pluginFile]         the plugin to install; default the bundled one
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
- * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine over SSH (tests: a fake); unset: no remote install
+ * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
  * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
  * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
  * @property {NodeJS.ProcessEnv} [env]
@@ -70,12 +76,38 @@ export function createFeature(ctx) {
   const managerPort = deps.managerPort === undefined ? (ROJO_MANAGER_V3_DEV_PORT ?? ROJO_MANAGER_PORT) : deps.managerPort;
   const leases = deps.leases ?? new RojoLeases({ rules });
   const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
+
+  /** One remote host's processes per SSH transport, made on first use. @type {Map<string, {key: string, procs: import('./remote.js').RemoteProcesses}>} */
+  const remoteHosts = new Map();
+  /**
+   * A machine's Rojo processes over its SSH link (remote.js), or why it has
+   * none: unknown, not reached over SSH, not a Mac (ROJO_REMOTE_HOST_OS), or
+   * no process runner.
+   * @param {string} machine @returns {import('./remote.js').RemoteProcesses|{error: string}}
+   */
+  function remoteFor(machine) {
+    const backend = router.backends?.get(machine);
+    if (!backend) return { error: `Unknown machine '${machine}'.` };
+    if (!backend.remote) return { error: `'${machine}' is not reached over SSH, so the gateway can't run Rojo there.` };
+    const os = osOf(backend.machine, rules, true);
+    if (!os || !ROJO_REMOTE_HOST_OS.includes(os)) {
+      return { error: `Hosting a Rojo project on '${machine}' over SSH is built for Macs only${os ? '' : " (its OS is unknown: set the machine's OS in Settings)"}.` };
+    }
+    if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${machine}' to run Rojo there.` };
+    const key = JSON.stringify([backend.machine.transport?.command, backend.machine.transport?.args]);
+    const cached = remoteHosts.get(machine);
+    if (cached?.key === key) return cached.procs;
+    const procs = createRemoteProcesses({ machine: backend.machine, run: deps.run });
+    remoteHosts.set(machine, { key, procs });
+    return procs;
+  }
+
   const projects = createProjects({
     rules, activity, router, dataDir, now, processes: deps.processes ?? realProcesses,
     rojoCommand: deps.rojoCommand ?? (() => resolveRojoCommand({ dataDir, env: deps.env })),
-    sleep, managerPort: managerPort ?? ROJO_MANAGER_PORT,
-    // Every polling pass frees leases whose windows have been gone too long.
-    onTick: () => { sync.sweep(); },
+    sleep, managerPort: managerPort ?? ROJO_MANAGER_PORT, remote: remoteFor,
+    // Every polling pass frees leases whose windows have been gone too long, and keeps the tunnels in line (a machine allowed to sync since).
+    onTick: () => { sync.sweep(); void links.reconcile(leases.list()); },
   });
   const links = createLinks({
     rules, activity, router, projects, now, sleep, managerPort, ...(deps.spawn ? { spawn: deps.spawn } : {}),
@@ -147,6 +179,7 @@ export function createFeature(ctx) {
   }
 
   const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow, links, onChange: leasesChanged } });
+  const plugin = createPluginApi({ activity, router, projects, leases, sync, links });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)
 
@@ -160,11 +193,24 @@ export function createFeature(ctx) {
   const refused = (d) => ({ error: d.forAgent(), refused: true, reason: d.rule ?? d.constant });
 
   /**
-   * Installs the bundled plugin into Studio's plugins folder on a machine:
-   * this PC (the default, or a machine that is not remote) by copying it, a
-   * Mac over its SSH link through the process runner
-   * (ROJO_PLUGIN_INSTALL_FOLDER_MAC). A remote Windows machine is not built.
-   * @param {{machine?: *}} [o] @returns {Promise<{installed: string, machine: string|null}|{error: string}>}
+   * The gateway's own plugin for a machine (ROJO_PLUGIN_MANAGED): its
+   * machine id, and the port it finds the plugin API on from there (this
+   * PC's own port; another machine reaches it at ROJO_MANAGER_PORT over SSH).
+   * @param {string|null} machine @param {boolean} remote
+   */
+  const gatewayPlugin = (machine, remote) => pluginModel({
+    port: remote ? ROJO_MANAGER_PORT : (manager?.port() ?? managerPort ?? ROJO_MANAGER_PORT) || ROJO_MANAGER_PORT,
+    machine: machine ?? router.hub?.() ?? '',
+  });
+
+  /**
+   * Installs the plugins into Studio's plugins folder on a machine: the
+   * bundled Rojo Multiplex (the sync engine) and, with ROJO_PLUGIN_MANAGED,
+   * the gateway's own plugin written for that machine. This PC (the default,
+   * or a machine that is not remote) by writing the files, a Mac over its SSH
+   * link through the process runner (ROJO_PLUGIN_INSTALL_FOLDER_MAC). A remote
+   * Windows machine is not built.
+   * @param {{machine?: *}} [o] @returns {Promise<{installed: string, gatewayPlugin?: string, machine: string|null}|{error: string}>}
    */
   async function installPlugin({ machine } = {}) {
     const file = deps.pluginFile === undefined ? bundledPlugin() : deps.pluginFile;
@@ -178,34 +224,73 @@ export function createFeature(ctx) {
       const destination = path.join(dir, ROJO_PLUGIN_FILE_NAME);
       fs.copyFileSync(file, destination);
       activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed the Rojo Multiplex plugin at ${destination}` });
-      return { installed: destination, machine: id ?? router.hub?.() ?? null };
+      const where = id ?? router.hub?.() ?? null;
+      if (!ROJO_PLUGIN_MANAGED) return { installed: destination, machine: where };
+      const own = path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME);
+      fs.writeFileSync(`${own}.part`, gatewayPlugin(where, false), 'utf8');
+      fs.renameSync(`${own}.part`, own);
+      activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed the gateway's Rojo plugin at ${own}` });
+      return { installed: destination, gatewayPlugin: own, machine: where };
     }
     const os = osOf(backend.machine, rules, true);
     if (os !== 'mac') {
       return { error: `Installing the Rojo plugin on '${id}' over SSH is built for Macs only${os ? '' : " (its OS is unknown: set the machine's OS in Settings)"}. Install it there by hand.` };
     }
     if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${id}' to install the Rojo plugin.` };
-    try {
-      const [command, args] = sshVia(backend.machine)(macPluginInstallScript());
-      const r = await deps.run(command, args, { input: fs.readFileSync(file), timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
-      if (!saidTrue(r.stdout)) return { error: `Installing the Rojo plugin on '${id}' failed: ${r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`)}` };
-    } catch (e) {
-      return { error: `Installing the Rojo plugin on '${id}' failed: ${e instanceof Error ? e.message : e}` };
-    }
+    const run = deps.run;
+    /** @param {string} name @param {Buffer} bytes */
+    const send = async (name, bytes) => {
+      try {
+        const [command, args] = sshVia(backend.machine)(macPluginInstallScript(name));
+        const r = await run(command, args, { input: bytes, timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
+        if (!saidTrue(r.stdout)) return `Installing the Rojo plugin on '${id}' failed: ${r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`)}`;
+      } catch (e) {
+        return `Installing the Rojo plugin on '${id}' failed: ${e instanceof Error ? e.message : e}`;
+      }
+      return null;
+    };
+    const failed = await send(ROJO_PLUGIN_FILE_NAME, fs.readFileSync(file));
+    if (failed) return { error: failed };
     const destination = `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${ROJO_PLUGIN_FILE_NAME}`;
     activity.event({ type: 'rojo', machine: id, message: `installed the Rojo Multiplex plugin on '${id}' at ${destination}` });
-    return { installed: destination, machine: id };
+    if (!ROJO_PLUGIN_MANAGED) return { installed: destination, machine: id };
+    const ownFailed = await send(ROJO_GATEWAY_PLUGIN_FILE_NAME, Buffer.from(gatewayPlugin(id, true), 'utf8'));
+    if (ownFailed) return { error: ownFailed };
+    const own = `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${ROJO_GATEWAY_PLUGIN_FILE_NAME}`;
+    activity.event({ type: 'rojo', machine: id, message: `installed the gateway's Rojo plugin on '${id}' at ${own}` });
+    return { installed: destination, gatewayPlugin: own, machine: id };
+  }
+
+  /** A project on another machine: that machine must be one Rojo can run on over SSH. @param {string} host @param {*} projectPath @param {boolean} start */
+  async function addOn(host, projectPath, start) {
+    const procs = remoteFor(host);
+    if ('error' in procs) return { error: procs.error, ...(router.backends?.get(host) ? {} : { notFound: true }) };
+    return projects.addRemote(host, projectPath, { start });
   }
 
   const api = {
     list: () => projects.list(),
     summary: () => ({ ...projects.summary(), machines: sync.syncMachines() }),
-    /** @param {{projectPath?: *, start?: boolean}} o */
-    add({ projectPath, start = false }) {
-      const out = projects.add(projectPath, { start });
-      if (out.refusal) return refused(out.refusal);
-      return out;
+    /**
+     * Adds a project on this PC (answered at once), or (machine: another
+     * machine) one whose folder is there, answered once that machine has
+     * been asked: its server then runs there, over its SSH link.
+     * @param {{projectPath?: *, start?: boolean, machine?: *}} o
+     */
+    add({ projectPath, start = false, machine }) {
+      /** @param {*} out */
+      const answer = (out) => (out.refusal ? refused(out.refusal) : out);
+      const host = machine == null || machine === '' ? null : String(machine);
+      if (host && host !== router.hub?.()) return addOn(host, projectPath, start).then(answer);
+      return answer(projects.add(projectPath, { start }));
     },
+    /** The machine a project's server runs on when it is not this PC, else null. @param {string} id */
+    remoteHost(id) {
+      const project = byId(id);
+      return project && projects.isRemote(project) ? project.host : null;
+    },
+    /** The gateway's own plugin (pluginApi.js). */
+    plugin,
     /** @param {string} id @param {'start'|'stop'|'restart'} action */
     async act(id, action) {
       const project = byId(id);
@@ -221,7 +306,7 @@ export function createFeature(ctx) {
     async remove(id) {
       const project = byId(id);
       if (!project) return unknown();
-      await projects.remove(project);
+      if (!(await projects.remove(project))) return { error: project.detail ?? `Could not stop ${project.name}'s server.` };
       return { removed: project.id };
     },
     /** @param {string} id */
@@ -292,7 +377,7 @@ export function createFeature(ctx) {
     if (found.error) return reply({ error: found.error });
     const project = found.project;
     if (action === 'remove') {
-      await projects.remove(project);
+      if (!(await projects.remove(project))) return reply({ error: project.detail ?? `Could not stop ${project.name}'s server.` });
       return reply({ ok: true, action, removed: project.id, name: project.name });
     }
     if (action === 'stop') {
@@ -366,7 +451,7 @@ export function createFeature(ctx) {
     },
     {
       name: 'rojo_project',
-      get description() { return `Add, remove, start, stop or restart a Rojo project served on the hub PC; started projects stay running until stopped. remove leaves its files untouched. ${ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT}`; },
+      get description() { return `Add, remove, start, stop or restart a Rojo project served on the hub PC (or on the machine the user added it on); started projects stay running until stopped. remove leaves its files untouched. ${ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT}`; },
       inputSchema: {
         type: 'object',
         properties: {

@@ -11,23 +11,29 @@
 // Only a process that is still Rojo is ever adopted or stopped
 // (ROJO_KILL_ONLY_REAL_ROJO).
 //
-// v3: each project has a host machine. Projects are served from this PC's
-// disk, so the host is the hub, and only while rojo.mayHost lets it host.
-// Every process call goes through `processes` (adapters.js; tests: fakes.js).
+// v3: each project has a host machine (RojoProject.hostMachineId, §5.5), and
+// is served only while rojo.mayHost lets that machine host. A project added
+// from this PC's disk is hosted on the hub (host null); one added on another
+// machine (addRemote) is served there, over its SSH link (remote.js): started,
+// checked (every ROJO_REMOTE_CHECK_MS once running), adopted and stopped the
+// same way. Every process call goes through `processes` (this PC; adapters.js)
+// or the host's remote processes (tests: fakes.js).
 // v2: lib/rojo-projects.js (createRojoProjects without the HTTP router).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mayHost } from '../../core/rojoAccess.js';
 import { quoted } from '../../core/text.js';
+import { checkRemotePath } from './remote.js';
 import {
   ROJO_ADOPT_ACROSS_RESTARTS, ROJO_ERROR_LOG_LINES, ROJO_IDLE_POLL_MS, ROJO_KILL_ONLY_REAL_ROJO, ROJO_LAST_OUTPUT_LINES, ROJO_LOGS_FOLDER, ROJO_MANAGER_PORT,
-  ROJO_MAX_LOG_BYTES, ROJO_MAX_LOG_LINES, ROJO_POLL_MS, ROJO_PORTS_FIRST, ROJO_PROJECTS_FILE, ROJO_RESTART_CRASHED, ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS,
-  ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
+  ROJO_MAX_LOG_BYTES, ROJO_MAX_LOG_LINES, ROJO_POLL_MS, ROJO_PORTS_FIRST, ROJO_PROJECTS_FILE, ROJO_REMOTE_CHECK_MS, ROJO_REMOTE_COMMAND, ROJO_RESTART_CRASHED,
+  ROJO_RESTART_MAX_MS, ROJO_RESTART_MIN_MS, ROJO_SERVE_ADDRESS, ROJO_START_TIMEOUT_MS, ROJO_STOP_ON_QUIT, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
+ * @typedef {import('./remote.js').RemoteProcesses} RemoteProcesses
  * @typedef {import('./adapters.js').ServerInfo} ServerInfo
  * @typedef {import('../../rules/decision.js').DecisionInit} DecisionInit
  *
@@ -37,7 +43,12 @@ import {
  * @property {string} projectPath
  * @property {string} folderPath
  * @property {number} port
- * @property {string|null} host       machine that serves it; null = the hub
+ * @property {string|null} host       machine that serves it; null = the hub (a project added from this PC's disk)
+ * @property {number[]|null} [placeIds]  a remote project's servePlaceIds, read when it was added (a hub project's are read from its file)
+ * @property {Promise<void>|null} [launching]  a remote start under way (its pid comes back over SSH)
+ * @property {number} [checkedAt]     when a remote server was last checked
+ * @property {boolean} [unreachable]  the last remote check could not reach its host
+ * @property {string|null} [remoteLast]  the last log line read from a remote server's log
  * @property {string|null} address    what its server listens on when not loopback: a Tailscale or LAN address while
  *                                    a sync over that link holds it (links.js); null = ROJO_SERVE_ADDRESS
  * @property {boolean} desiredRunning
@@ -101,10 +112,14 @@ export function projectPlaceIds(file) {
   return ids;
 }
 
-/** Same ids as Rojo Multiplex and v2, so imported projects keep theirs. @param {string} file */
-export function stableId(file) {
-  const label = projectName(file).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'; // not-a-rule: id characters, as v2
-  const hash = createHash('sha1').update(file.toLowerCase()).digest('hex').slice(0, 7); // not-a-rule: id hash width, as v2 and Rojo Multiplex
+/**
+ * Same ids as Rojo Multiplex and v2, so imported projects keep theirs. A
+ * remote project's id hashes its machine and path, with the name read there.
+ * @param {string} file @param {{name?: string, machine?: string}} [o]
+ */
+export function stableId(file, { name, machine } = {}) {
+  const label = (name ?? projectName(file)).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project'; // not-a-rule: id characters, as v2
+  const hash = createHash('sha1').update(machine ? `${machine}:${file}` : file.toLowerCase()).digest('hex').slice(0, 7); // not-a-rule: id hash width, as v2 and Rojo Multiplex
   return `${label}-${hash}`;
 }
 
@@ -117,9 +132,11 @@ const cleanLine = (value) => String(value).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,
  *   router: {hub: () => string|null, enabled: () => {id: string}[]},
  *   dataDir: string, processes: RojoProcesses, rojoCommand: string|(() => string), now?: () => number,
  *   sleep?: (ms: number) => Promise<void>, managerPort?: number, onTick?: () => void,
- * }} o  onTick: called after every polling pass (the feature sweeps its leases there)
+ *   remote?: (machine: string) => RemoteProcesses|{error: string},
+ * }} o  onTick: called after every polling pass (the feature sweeps its leases there);
+ *   remote: a machine's processes over its SSH link (remote.js), or why it has none
  */
-export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT, onTick = () => {} }) {
+export function createProjects({ rules, activity, router, dataDir, processes, rojoCommand, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), managerPort = ROJO_MANAGER_PORT, onTick = () => {}, remote = () => ({ error: 'this gateway serves Rojo projects on this PC only' }) }) {
   const configPath = path.join(dataDir, ROJO_PROJECTS_FILE);
   const logsDir = path.join(dataDir, ...ROJO_LOGS_FOLDER);
   fs.mkdirSync(logsDir, { recursive: true });
@@ -133,6 +150,22 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   let loaded = false;
 
   const hostOf = (/** @type {Project} */ p) => p.host ?? router.hub();
+  /** Whether a project is served on another machine (over its SSH link). @param {Project} p */
+  const isRemote = (p) => Boolean(p.host) && p.host !== router.hub();
+
+  /**
+   * The processes a project's server runs among: this PC's, or its host's
+   * over SSH. A host the gateway can't reach that way answers an adapter
+   * whose every call fails with why, so the project shows the error.
+   * @param {Project} p @returns {RojoProcesses & Partial<import('./remote.js').RemoteExtras>}
+   */
+  function procsFor(p) {
+    if (!isRemote(p)) return processes;
+    const r = remote(/** @type {string} */ (p.host));
+    if (!('error' in r)) return r;
+    const fail = async () => { throw new Error(r.error); };
+    return { remote: true, machine: /** @type {string} */ (p.host), spawn: () => { const started = fail(); started.catch(() => {}); return { pid: null, started, onError: (fn) => { started.catch(fn); } }; }, alive: () => false, isRojo: fail, kill: fail, probe: fail, check: fail, read: fail, logOf: () => '' };
+  }
   /** @type {string|null} */
   let resolved = null;
   /** The Rojo program, found on first use (finding the bundled one copies it into the data folder). */
@@ -170,13 +203,16 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     const used = new Set();
     for (const entry of raw?.projects || []) {
       if (!entry?.projectPath) continue;
-      const projectPath = path.resolve(entry.projectPath);
+      const host = typeof entry.host === 'string' && entry.host ? entry.host : null;
+      // A remote project's path is the host's (POSIX); this PC's is resolved here.
+      const projectPath = host ? String(entry.projectPath) : path.resolve(entry.projectPath);
       const port = Number(entry.port) || nextPort(used);
       used.add(port);
       const id = entry.id || stableId(projectPath);
       projects.set(id, {
-        id, name: entry.name || projectName(projectPath), projectPath, folderPath: path.dirname(projectPath), port,
-        host: typeof entry.host === 'string' ? entry.host : null,
+        id, name: entry.name || (host ? path.posix.basename(projectPath).replace(PROJECT_FILE, '') : projectName(projectPath)), projectPath,
+        folderPath: host ? path.posix.dirname(projectPath) : path.dirname(projectPath), port, host,
+        placeIds: Array.isArray(entry.placeIds) ? entry.placeIds.map(Number).filter((/** @type {number} */ n) => Number.isSafeInteger(n) && n > 0) : null,
         address: typeof entry.address === 'string' && entry.address ? entry.address : null,
         desiredRunning: entry.desiredRunning === true, pid: Number(entry.pid) || null,
         state: 'stopped', detail: null, server: null, startedAt: entry.startedAt || null, failures: 0, retryAt: 0,
@@ -192,6 +228,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       projects: [...projects.values()].map((p) => ({
         id: p.id, name: p.name, projectPath: p.projectPath, port: p.port, desiredRunning: p.desiredRunning,
         ...(p.host ? { host: p.host } : {}),
+        ...(p.host && p.placeIds ? { placeIds: p.placeIds } : {}),
         ...(p.address ? { address: p.address } : {}),
         ...(p.pid ? { pid: p.pid, startedAt: p.startedAt } : {}),
       })),
@@ -242,7 +279,9 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
 
   /** @param {Project} project */
   function launch(project) {
-    if (project.pid && processes.alive(project.pid)) return;
+    const procs = procsFor(project);
+    if (project.launching) return;
+    if (project.pid && procs.alive(project.pid)) return;
     const refusal = hostRefusal(project);
     if (refusal) {
       project.state = 'error';
@@ -252,32 +291,83 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       return;
     }
     project.hostRefused = null;
-    if (!fs.existsSync(project.projectPath)) {
+    // A remote host checks the file itself when it starts the server.
+    if (!procs.remote && !fs.existsSync(project.projectPath)) {
       project.state = 'error';
       project.detail = `The project file is gone: ${project.projectPath}`;
       return;
     }
     const args = ['serve', project.projectPath, '--address', project.address ?? ROJO_SERVE_ADDRESS, '--port', String(project.port)];
-    const program = command();
-    note(project, 'gateway', `Starting: ${program} ${args.join(' ')}`);
-    const child = processes.spawn({ command: program, args, cwd: project.folderPath, logPath: project.logPath });
+    const program = procs.remote ? ROJO_REMOTE_COMMAND : command();
+    note(project, 'gateway', `Starting${procs.remote ? ` on '${project.host}'` : ''}: ${program} ${args.join(' ')}`);
+    const child = procs.spawn({ command: program, args, cwd: project.folderPath, logPath: project.logPath });
     child.onError((e) => {
       project.state = 'error';
-      project.detail = `Could not launch Rojo (${program}): ${e.message}`;
+      project.detail = procs.remote ? `Could not start Rojo on '${project.host}': ${e.message}` : `Could not launch Rojo (${program}): ${e.message}`;
       note(project, 'gateway', project.detail);
+      if (procs.remote) {
+        // Each try is an SSH command: the next waits with the crash backoff instead of every polling pass.
+        project.failures += 1;
+        project.retryAt = now() + Math.min(ROJO_RESTART_MIN_MS * 2 ** (project.failures - 1), ROJO_RESTART_MAX_MS);
+      }
     });
     project.pid = child.pid || null;
     project.startedAt = now();
     project.timedOutNoted = false;
     project.state = 'starting';
     project.detail = 'Starting Rojo...';
+    // A remote start answers its pid over SSH.
+    const started = /** @type {{started?: Promise<number>}} */ (child).started;
+    if (started) {
+      /** @type {Promise<void>} */
+      const launching = started.then((pid) => {
+        if (project.launching !== launching) return;
+        project.pid = pid;
+        project.startedAt = now();
+        project.checkedAt = 0;
+        save();
+      }, () => {}).finally(() => { if (project.launching === launching) project.launching = null; });
+      project.launching = launching;
+    }
     save();
+  }
+
+  /**
+   * A server's state in one go: this PC's probe and pid, or a remote host's
+   * check over SSH (every ROJO_REMOTE_CHECK_MS once running). null: nothing
+   * to read now (a remote start under way, a running remote server checked
+   * recently, or its host can't be reached: the detail says so).
+   * @param {Project} project @returns {Promise<{server: ServerInfo|null, alive: boolean}|null>}
+   */
+  async function readServer(project) {
+    const procs = procsFor(project);
+    if (!procs.remote || !procs.check) {
+      return { server: await procs.probe(project.port, project.address ?? ROJO_SERVE_ADDRESS), alive: procs.alive(project.pid) };
+    }
+    if (project.launching) return null;
+    const recent = Boolean(project.checkedAt) && now() - /** @type {number} */ (project.checkedAt) < ROJO_REMOTE_CHECK_MS;
+    if (recent && (project.state === 'running' || project.unreachable)) return null;
+    project.checkedAt = now();
+    try {
+      const st = await procs.check(project.pid, project.port, path.basename(project.logPath));
+      project.unreachable = false;
+      if (st.last && st.last !== project.remoteLast) {
+        project.remoteLast = st.last;
+        note(project, 'rojo', st.last);
+      }
+      return { server: st.server, alive: st.alive };
+    } catch (e) {
+      project.unreachable = true;
+      if (project.pid || project.desiredRunning) project.detail = `Can't reach '${project.host}' to check its Rojo server: ${e instanceof Error ? e.message : e}`;
+      return null;
+    }
   }
 
   /** One project: what answers, restart if it should run and died, forget dead pids. @param {Project} project */
   async function refreshOne(project) {
-    const server = await processes.probe(project.port, project.address ?? ROJO_SERVE_ADDRESS);
-    const alive = processes.alive(project.pid);
+    const read = await readServer(project);
+    if (!read) return;
+    const { server, alive } = read;
     if (server) {
       if (project.state !== 'running') note(project, 'gateway', `Serving ${server.projectName || project.name} on port ${project.port} (Rojo ${server.serverVersion || '?'})`);
       project.state = 'running';
@@ -372,7 +462,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       detail: p.detail,
       pid: p.pid,
       desiredRunning: p.desiredRunning,
-      placeIds: projectPlaceIds(p.projectPath) ?? p.server?.expectedPlaceIds ?? null,
+      placeIds: (isRemote(p) ? p.placeIds : projectPlaceIds(p.projectPath)) ?? p.server?.expectedPlaceIds ?? null,
+      ...(isRemote(p) ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
     };
   }
@@ -452,6 +543,58 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   /**
+   * Adds a project whose folder is on another machine (an SSH machine that
+   * may host, rojo.mayHost): its file is read there to name it, and its server
+   * runs there. The caller has checked the machine (index.js).
+   * @param {string} machine @param {*} rawPath @param {{start?: boolean}} [o]
+   * @returns {Promise<{project: ReturnType<typeof publicProject>, existing?: boolean, error?: undefined, refusal?: undefined}|{error: string, refusal?: import('../../rules/decision.js').Decision}>}
+   */
+  async function addRemote(machine, rawPath, { start = false } = {}) {
+    /** @type {string} */
+    let projectPath;
+    try { projectPath = checkRemotePath(rawPath); } catch (e) { return { error: `${e instanceof Error ? e.message : e}. Give the absolute path of a .project.json on '${machine}'.` }; }
+    if (!PROJECT_FILE.test(projectPath)) return { error: 'Choose a .project.json or .project.jsonc file.' };
+    const existing = [...projects.values()].find((p) => p.host === machine && p.projectPath === projectPath);
+    if (existing) {
+      if (start) {
+        const refused = setRunning(existing, true);
+        if (refused) return { error: refused.forAgent(), refusal: refused };
+      }
+      return { project: publicProject(existing), existing: true };
+    }
+    const fileName = path.posix.basename(projectPath).replace(PROJECT_FILE, '');
+    const refusal = hostRefusal(/** @type {Project} */ ({ name: fileName, host: machine }));
+    if (refusal) { const d = activity.decide(refusal); return { error: d.forAgent(), refusal: d }; }
+    const procs = remote(machine);
+    if ('error' in procs) return { error: procs.error };
+    /** @type {string|null} */
+    let text;
+    try { text = await procs.read(projectPath); } catch (e) { return { error: `Could not read ${projectPath} on '${machine}': ${e instanceof Error ? e.message : e}` }; }
+    if (text === null) return { error: `There is no project file at ${projectPath} on '${machine}'.` };
+    /** @type {*} */
+    let value;
+    try { value = parseJsonc(text); } catch (e) { return { error: `The project file is not valid JSON: ${e instanceof Error ? e.message : e}` }; }
+    const name = typeof value?.name === 'string' && value.name.trim() ? value.name.trim() : fileName;
+    const placeIds = Array.isArray(value?.servePlaceIds) ? value.servePlaceIds.map(Number).filter((/** @type {number} */ id) => Number.isSafeInteger(id) && id > 0) : null;
+    const id = stableId(projectPath, { name, machine });
+    /** @type {Project} */
+    const project = {
+      id, name, projectPath, folderPath: path.posix.dirname(projectPath), port: nextPort(), host: machine, placeIds, address: null,
+      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, failures: 0, retryAt: 0,
+      logPath: path.join(logsDir, `${id}.log`),
+    };
+    projects.set(id, project);
+    note(project, 'gateway', `Added ${projectPath} on '${machine}', port ${project.port}`);
+    save();
+    activity.event({ type: 'rojo', machine, message: `added project ${name} (${projectPath}) on '${machine}', port ${project.port}` });
+    if (start) {
+      const refused = setRunning(project, true);
+      if (refused) return { error: refused.forAgent(), refusal: refused };
+    }
+    return { project: publicProject(project) };
+  }
+
+  /**
    * Wants it running (starts it now) or not. Starting is refused while its
    * host may not host: the refusal is returned (and in Activity).
    * @param {Project} project @param {boolean} running
@@ -482,9 +625,22 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     project.pid = null;
     project.startedAt = null;
     if (pid) {
-      if (!ROJO_KILL_ONLY_REAL_ROJO || await processes.isRojo(pid)) await processes.kill(pid);
-      else if (processes.alive(pid)) {
-        activity.decide({ constant: 'rojo.ROJO_KILL_ONLY_REAL_ROJO', action: 'skip', machine: hostOf(project) ?? undefined, summary: `Left pid ${pid} running while stopping Rojo project '${project.name}': it is no longer Rojo`, detail: { project: project.id, pid } });
+      const procs = procsFor(project);
+      try {
+        if (!ROJO_KILL_ONLY_REAL_ROJO || await procs.isRojo(pid)) await procs.kill(pid);
+        else if (procs.alive(pid)) {
+          activity.decide({ constant: 'rojo.ROJO_KILL_ONLY_REAL_ROJO', action: 'skip', machine: hostOf(project) ?? undefined, summary: `Left pid ${pid} running while stopping Rojo project '${project.name}': it is no longer Rojo`, detail: { project: project.id, pid } });
+        }
+      } catch (e) {
+        // A remote host that can't be reached: its server may still run there, so its pid is kept for the next stop.
+        const why = `Could not stop Rojo (pid ${pid}) on '${hostOf(project)}': ${e instanceof Error ? e.message : e}`;
+        note(project, 'gateway', why);
+        activity.event({ type: 'rojo', machine: hostOf(project) ?? undefined, message: why });
+        project.pid = pid;
+        project.state = 'error';
+        project.detail = why;
+        save();
+        return;
       }
     }
     project.state = 'stopped';
@@ -529,12 +685,18 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     return true;
   }
 
-  /** @param {Project} project */
+  /**
+   * Stops its server and forgets it. A remote server that could not be
+   * stopped (its host unreachable) keeps the project, so it is not lost.
+   * @param {Project} project @returns {Promise<boolean>} whether it was removed
+   */
   async function remove(project) {
     await stop(project);
+    if (project.pid) return false;
     projects.delete(project.id);
     save();
     activity.event({ type: 'rojo', message: `removed project ${project.name} (${project.projectPath})` });
+    return true;
   }
 
   /**
@@ -571,8 +733,15 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     await Promise.all([...projects.values()].map(async (project) => {
       if (!project.pid) return;
       const where = { machine: hostOf(project) ?? undefined };
-      if (!(await processes.isRojo(project.pid))) {
-        if (processes.alive(project.pid)) activity.decide({ constant: 'rojo.ROJO_KILL_ONLY_REAL_ROJO', action: 'skip', ...where, summary: `Forgot pid ${project.pid} of Rojo project '${project.name}': that process is no longer Rojo`, detail: { project: project.id, pid: project.pid } });
+      const procs = procsFor(project);
+      let rojo;
+      try { rojo = await procs.isRojo(project.pid); } catch (e) {
+        // Its host can't be reached now: the pid is kept and checked on the next pass.
+        note(project, 'gateway', `Could not check pid ${project.pid} on '${hostOf(project)}' yet: ${e instanceof Error ? e.message : e}`);
+        return;
+      }
+      if (!rojo) {
+        if (procs.alive(project.pid)) activity.decide({ constant: 'rojo.ROJO_KILL_ONLY_REAL_ROJO', action: 'skip', ...where, summary: `Forgot pid ${project.pid} of Rojo project '${project.name}': that process is no longer Rojo`, detail: { project: project.id, pid: project.pid } });
         project.pid = null;
         project.startedAt = null;
       } else if (ROJO_ADOPT_ACROSS_RESTARTS) {
@@ -607,8 +776,8 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
   }
 
   return {
-    load, start, shutdown, refresh, list, find, add, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
-    hostOf, hostRefusal, configPath,
+    load, start, shutdown, refresh, list, find, add, addRemote, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
+    hostOf, hostRefusal, isRemote, configPath,
     /** Every project's id (the leases list idle projects too). */
     ids: () => [...projects.keys()],
     get loaded() { return loaded; },

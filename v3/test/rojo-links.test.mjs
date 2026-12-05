@@ -16,7 +16,7 @@ import { tunnelArgs } from '../src/features/rojo/tunnel.js';
 import { macPluginInstallScript, hubAddresses, pluginsFolder } from '../src/features/rojo/adapters.js';
 import {
   ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_LEASES_FILE, ROJO_LEASES_SCHEMA_VERSION, ROJO_LINKS_PREFERENCE, ROJO_MANAGER_PORT,
-  ROJO_PLUGIN_FILE_NAME, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_UP_WAIT_MS,
+  ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_PLUGIN_FILE_NAME, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_UP_WAIT_MS,
 } from '../src/constants/rojo.js';
 import { STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
 
@@ -211,7 +211,11 @@ test('the manager port rides along for the plugin\'s project list, once per mach
   assert.deepEqual(ssh.live().sort(), [forwardOf(w.sim.port), forwardOf(5871, ROJO_MANAGER_PORT)].sort());
   leases.release(w.sim.id, 'agent:mac2');
   await links.reconcile(leases.list());
-  assert.deepEqual(ssh.live(), []);
+  // The gateway's own plugin (ROJO_PLUGIN_MANAGED) keeps the list reachable on a machine whose Studios may sync.
+  assert.deepEqual(ssh.live(), [forwardOf(5871, ROJO_MANAGER_PORT)]);
+  w.rules.useValues({ machines: { agent: { 'rojo.maySync': 'no' } } });
+  await links.reconcile(leases.list());
+  assert.deepEqual(ssh.live(), [], 'none once its Studios may not sync');
   assert.deepEqual(tunnelArgs(['-T', 'u@h', 'StudioMCP'], { port: 5871, remotePort: ROJO_MANAGER_PORT }), ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', forwardOf(5871, ROJO_MANAGER_PORT), '-T', 'u@h']);
   links.stop();
 });
@@ -226,8 +230,11 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   fs.writeFileSync(plugin, 'PLUGIN-BYTES');
   const w2 = await createRojoWorld({ dataDir: w.dataDir, deps: { run, pluginFile: plugin } });
   const out = await w2.feature.api.installPlugin({ machine: 'agent' });
-  assert.deepEqual(out, { installed: `~/Documents/Roblox/Plugins/${ROJO_PLUGIN_FILE_NAME}`, machine: 'agent' });
-  assert.equal(runs.length, 1);
+  assert.deepEqual(out, { installed: `~/Documents/Roblox/Plugins/${ROJO_PLUGIN_FILE_NAME}`, gatewayPlugin: `~/Documents/Roblox/Plugins/${ROJO_GATEWAY_PLUGIN_FILE_NAME}`, machine: 'agent' });
+  assert.equal(runs.length, 2, "Rojo Multiplex, then the gateway's own plugin written for the Mac");
+  assert.equal(runs[1].args[2], macPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME));
+  assert.match(String(runs[1].input), /^<roblox [^>]*version="4">/);
+  assert.match(String(runs[1].input), new RegExp(`PORT = ${ROJO_MANAGER_PORT},\\n\\tMACHINE = "agent",`), 'it finds the gateway at the forwarded plugin port and knows its machine');
   assert.equal(runs[0].command, 'ssh');
   assert.deepEqual(runs[0].args.slice(0, 2), ['-T', 'me@agent']);
   assert.equal(runs[0].args[2], macPluginInstallScript());
@@ -243,7 +250,7 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   assert.match((await norun.feature.api.installPlugin({ machine: 'agent' })).error, /no process runner/);
   const winRemote = await createRojoWorld({ dataDir: w.dataDir, values: { machines: { agent: { 'machines.os': 'windows' } } }, deps: { pluginFile: plugin, run } });
   assert.match((await winRemote.feature.api.installPlugin({ machine: 'agent' })).error, /built for Macs only/);
-  assert.equal(runs.length, 1);
+  assert.equal(runs.length, 2);
 
   assert.equal(pluginsFolder({}, { platform: 'darwin', home: '/Users/tester' }), path.join('/Users/tester', 'Documents', 'Roblox', 'Plugins'));
 });

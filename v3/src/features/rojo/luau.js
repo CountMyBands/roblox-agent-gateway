@@ -3,17 +3,27 @@
 // to drive the Rojo Multiplex plugin's automation folder,
 // CoreGui.RojoMultiplex: connect (starting the server and accepting the
 // initial sync without the confirmation prompt), disconnect, or status.
+// It also stamps the window's gateway id into the gateway's own plugin's
+// folder (ROJO_GATEWAY_PLUGIN_FOLDER), so that plugin knows which window it
+// is in (features/rojo/pluginApi.js).
 // Placeholders __NAME__ are filled with quoted literals (luauString) or
 // trusted numbers and booleans, never raw agent text.
 // v2: lib/rojo-tools.js LUAU_CONNECT.
-import { ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT, ROJO_PLUGIN_MISSING_TEXT } from '../../constants/rojo.js';
+import {
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
+  ROJO_PLUGIN_MISSING_TEXT,
+} from '../../constants/rojo.js';
 
 /** What a failing script prints before its reason. */
 export const ROJO_ERROR = 'ROJO_ERROR:';
 
 export const LUAU_CONNECT = String.raw`
 local HttpService = game:GetService("HttpService")
-local folder = game:GetService("CoreGui"):FindFirstChild("RojoMultiplex")
+local gateway = game:GetService("CoreGui"):FindFirstChild(__GATEWAY_FOLDER__)
+if gateway then
+	gateway:SetAttribute("StudioId", __STUDIO__)
+end
+local folder = game:GetService("CoreGui"):FindFirstChild(__ENGINE_FOLDER__)
 if not folder then
 	return "ROJO_ERROR: " .. __MISSING__
 end
@@ -48,10 +58,14 @@ export const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g,
 
 /**
  * The script for one action.
- * @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number}} o
+ * @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, studioId?: string}} o
+ *   studioId: the window's target_studio_id, stamped into the gateway's plugin folder
  */
-export function connectScript(action, { project = '', timeoutSeconds }) {
+export function connectScript(action, { project = '', timeoutSeconds, studioId = '' }) {
   return fillLuau(LUAU_CONNECT, {
+    GATEWAY_FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
+    ENGINE_FOLDER: luauString(ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER),
+    STUDIO: luauString(studioId),
     ACTION: luauString(action),
     PROJECT: luauString(project),
     TIMEOUT: String(Number(timeoutSeconds)),

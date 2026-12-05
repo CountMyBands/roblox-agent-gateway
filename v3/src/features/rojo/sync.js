@@ -10,7 +10,8 @@
 //
 // The Studio side runs the plugin's automation script (luau.js) through the
 // router's execute_luau, so every routing rule, time limit and refusal
-// applies. Which machines may sync and host comes from src/core/rojoAccess.js
+// applies. claim() is the lease half alone: the gateway's own plugin
+// (pluginApi.js) takes leases through it under the same rules. Which machines may sync and host comes from src/core/rojoAccess.js
 // (rojo.maySync, rojo.mayHost, rojo.links.allowed). A Studio on another
 // machine is reached over the link links.js picks (SSH tunnel first, then
 // Tailscale or LAN when allowed); each lease records its link, and every
@@ -21,7 +22,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { maySync, syncRefusal } from '../../core/rojoAccess.js';
 import { textOf } from '../../core/text.js';
 import { connectScript, readReport } from './luau.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO } from '../../constants/rojo.js';
+import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../../constants/rojo.js';
 
 const SECOND = 1000;
 
@@ -59,6 +60,8 @@ const SECOND = 1000;
  */
 export function createSync({ rules, activity, router, projects, leases, now = Date.now, deps = {} }) {
   const snapshot = () => { try { return deps.studios?.snapshot() ?? []; } catch { return []; } };
+  /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
+  const connecting = new Map();
   /** @param {string} fullId */
   const rowOf = (fullId) => snapshot().find((s) => s.target_studio_id === fullId) ?? null;
 
@@ -150,7 +153,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @param {string} fullId @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, forward?: Forward}} o
    */
   async function send(fullId, action, { project, timeoutSeconds, forward = router.forward.bind(router) }) {
-    const code = connectScript(action, { project, timeoutSeconds });
+    const code = connectScript(action, { project, timeoutSeconds, studioId: fullId });
     // The script waits up to timeoutSeconds in Studio; the call gets a margin on top, as in v2.
     const timeoutMs = (timeoutSeconds + ROJO_CONNECT_CALL_MARGIN_SECONDS) * SECOND;
     const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
@@ -165,6 +168,56 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @param {{target: Target, project: Project, takeover?: boolean, by?: string, timeoutSeconds: number, forward?: Forward}} o
    */
   async function connect({ target, project, takeover = false, by = 'agent', timeoutSeconds, forward }) {
+    const { lease, outcome, choice, link } = claim({ target, project, takeover, by });
+    /** @type {{target_studio_id: string, disconnected: boolean, error?: string}|null} */
+    let previous = null;
+    if (outcome === 'takenOver' && lease.detail?.previousId) {
+      const prev = await send(lease.detail.previousId, 'disconnect', { timeoutSeconds, forward });
+      previous = { target_studio_id: lease.detail.previousId, disconnected: !prev.error, ...(prev.error ? { error: prev.error } : {}) };
+    }
+    /** @param {string} error */
+    const failed = (error) => {
+      if (outcome !== 'already' && leases.release(project.id, target.fullId)) changed();
+      return { error, lease, previous, link };
+    };
+    if (deps.links) {
+      const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
+      if (ready.error) return failed(ready.error);
+    }
+    expectSync(target.fullId);
+    const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward });
+    connecting.delete(target.fullId);
+    if (run.error) return failed(run.error);
+    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
+    return { report: run.report, lease, previous, link };
+  }
+
+  /**
+   * A window's sync is being set up: for ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS
+   * its plugin's "not connected" reports leave the lease alone.
+   * @param {string} fullId
+   */
+  function expectSync(fullId) {
+    connecting.set(fullId, now() + ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS * SECOND);
+  }
+
+  /** @param {string} fullId */
+  function isConnecting(fullId) {
+    const until = connecting.get(fullId);
+    if (until === undefined) return false;
+    if (now() < until) return true;
+    connecting.delete(fullId);
+    return false;
+  }
+
+  /**
+   * Takes a window's lease on a project under every rule (who may sync, the
+   * link, the user's own Studio, one window at a time, takeover only when
+   * asked), without touching Studio. Throws a RuleRefusal for a refusal
+   * (recorded in Activity); a grant is recorded and saved.
+   * @param {{target: Target, project: Project, takeover?: boolean, by?: string}} o
+   */
+  function claim({ target, project, takeover = false, by = 'agent' }) {
     const refusal = accessRefusal(project, target);
     if (refusal) refuse(refusal);
     sweep();
@@ -181,27 +234,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const link = /** @type {import('../../core/rojoAccess.js').RojoLink} */ (choice.link);
     const lease = record(leases.acquire(project.id, windowRef(target.fullId), { takeover, by, now: now(), link }));
     if (lease.action === 'refuse') throw new RuleRefusal(lease);
+    /** @type {string|undefined} */
     const outcome = lease.detail?.outcome;
     changed();
-    /** @type {{target_studio_id: string, disconnected: boolean, error?: string}|null} */
-    let previous = null;
-    if (outcome === 'takenOver' && lease.detail?.previousId) {
-      const prev = await send(lease.detail.previousId, 'disconnect', { timeoutSeconds, forward });
-      previous = { target_studio_id: lease.detail.previousId, disconnected: !prev.error, ...(prev.error ? { error: prev.error } : {}) };
-    }
-    /** @param {string} error */
-    const failed = (error) => {
-      if (outcome !== 'already' && leases.release(project.id, target.fullId)) changed();
-      return { error, lease, previous, link };
-    };
-    if (deps.links) {
-      const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
-      if (ready.error) return failed(ready.error);
-    }
-    const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward });
-    if (run.error) return failed(run.error);
-    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
-    return { report: run.report, lease, previous, link };
+    return { lease, outcome, choice, link };
   }
 
   /**
@@ -336,7 +372,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
+    /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
+    snapshot,
+    /** The window reported its sync (or let it go): its grace ends. @param {string} fullId */
+    connectDone(fullId) { connecting.delete(fullId); },
     /** Whether the Studio list has this window now. @param {string} fullId */
     isListed: (fullId) => Boolean(rowOf(fullId)),
     /** A Studio left its machine's list: start its grace clock, record any project freed. @param {string} fullId */

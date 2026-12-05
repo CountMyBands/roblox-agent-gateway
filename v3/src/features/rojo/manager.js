@@ -1,7 +1,9 @@
 // @ts-check
 // The Rojo plugin API: the Rojo Multiplex plugin in Studio reads the project
 // list from http://127.0.0.1:ROJO_MANAGER_PORT/api/projects and starts or
-// stops projects there. Same routes and answers as v2's manager port.
+// stops projects there. Same routes and answers as v2's manager port. The
+// gateway's own plugin reports and asks here too: POST /api/plugin/report,
+// /api/plugin/connect and /api/plugin/disconnect (pluginApi.js).
 //
 // It answers only to a loopback Host (NETWORK_GUARD_LOOPBACK_HOST) and takes
 // changes only without an Origin or from a loopback one
@@ -59,6 +61,7 @@ const clean = (body) => {
  * @property {(id: string) => *} logs
  * @property {(id: string) => *} clearLogs
  * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
+ * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *}} [plugin]  the gateway's own plugin (pluginApi.js)
  */
 
 /**
@@ -89,10 +92,27 @@ export function pluginRouter({ api, activity }) {
   router.options(/.*/, (_req, res) => { res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS').set('Access-Control-Allow-Headers', 'content-type').sendStatus(NO_CONTENT); });
   router.get('/projects', (_req, res) => { res.json({ version: 1, projects: api.list() }); });
   router.get('/status', (_req, res) => { res.json({ ok: true, projects: api.list() }); });
-  router.post('/projects', express.json(), (req, res) => {
-    const out = api.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
-    res.status(statusOf(out, out.existing ? OK : CREATED)).json(clean(out));
+  router.post('/projects', express.json(), async (req, res) => {
+    try {
+      // The plugin adds projects on this PC only: a project on another machine is added from the dashboard.
+      const out = await api.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
+      res.status(statusOf(out, out.existing ? OK : CREATED)).json(clean(out));
+    } catch (e) {
+      res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+    }
   });
+  // The gateway's own plugin: what it syncs, and its Connect and Disconnect.
+  for (const action of /** @type {const} */ (['report', 'connect', 'disconnect'])) {
+    router.post(`/plugin/${action}`, express.json(), async (req, res) => {
+      if (!api.plugin) { res.status(NOT_FOUND).json({ error: 'Not found' }); return; }
+      try {
+        const out = await api.plugin[action](req.body ?? {});
+        res.status(statusOf(out)).json(clean(out));
+      } catch (e) {
+        res.status(FAILED).json({ error: e instanceof Error ? e.message : String(e) });
+      }
+    });
+  }
   router.post('/plugin/install', async (_req, res) => {
     try {
       const out = await api.installPlugin();

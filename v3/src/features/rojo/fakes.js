@@ -2,9 +2,11 @@
 // Fakes for the Rojo feature's tests: Rojo processes that start, serve, crash
 // and get killed on command (no process is ever started, no port opened), and
 // Studio machines whose Rojo Multiplex plugin answers rojo_connect's script
-// (no Studio is ever touched), and ssh for the SSH tunnels (FakeSsh: no ssh is
-// ever run). Used by test/rojo-*.test.mjs.
+// (no Studio is ever touched), ssh for the SSH tunnels (FakeSsh: no ssh is
+// ever run), and a Mac that hosts Rojo projects over SSH (FakeRemoteHost: its
+// files and processes are in memory). Used by test/rojo-*.test.mjs.
 import { EventEmitter } from 'node:events';
+import { STUDIO_HOST_RESULT_MARK } from '../../constants/launches.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -105,8 +107,12 @@ export class FakeSsh {
     };
   }
 
-  /** ssh says the forward is up. @param {FakeSsh['runs'][number]} run */
-  up(run) { if (!run.exited) run.proc.stderr.emit('data', `debug1: remote forward success for: listen ${this.forward(run)}\n`); }
+  /** ssh says the forward is up (a local forward says it listens). @param {FakeSsh['runs'][number]} run */
+  up(run) {
+    if (run.exited) return;
+    if (run.args.includes('-L')) run.proc.stderr.emit('data', `debug1: Local forwarding listening on 127.0.0.1 port ${this.forward(run).split(':')[1]}.\n`);
+    else run.proc.stderr.emit('data', `debug1: remote forward success for: listen ${this.forward(run)}\n`);
+  }
 
   /** The connection drops. @param {FakeSsh['runs'][number]} run @param {string} [why] */
   drop(run, why = 'Connection reset by peer') {
@@ -116,11 +122,79 @@ export class FakeSsh {
     run.proc.emit('exit', 255); // not-a-rule: ssh's exit code for a lost connection
   }
 
-  /** The -R value of a run ('127.0.0.1:34900:127.0.0.1:34900'). @param {FakeSsh['runs'][number]} run */
-  forward(run) { return run.args[run.args.indexOf('-R') + 1]; }
+  /** The -R (or -L) value of a run ('127.0.0.1:34900:127.0.0.1:34900'). @param {FakeSsh['runs'][number]} run */
+  forward(run) { const at = run.args.includes('-L') ? run.args.indexOf('-L') : run.args.indexOf('-R'); return run.args[at + 1]; }
+
+  /** The forwards of every ssh still running, with their direction ('R 127.0.0.1:...', 'L 127.0.0.1:...'). */
+  liveWithDirection() { return this.runs.filter((r) => !r.exited).map((r) => `${r.args.includes('-L') ? 'L' : 'R'} ${this.forward(r)}`); }
 
   /** The forwards of every ssh still running. */
   live() { return this.runs.filter((r) => !r.exited).map((r) => this.forward(r)); }
+}
+
+/**
+ * A Mac reached over SSH that hosts Rojo projects: a process runner (the
+ * `run` place hosts and the Rojo feature get) that answers remote.js's sh
+ * commands from memory. Its project files are `files`; its Rojo servers are a
+ * FakeRojoProcesses of its own (`procs`). reachable = false answers like ssh
+ * to a machine that is off.
+ */
+export class FakeRemoteHost {
+  /** @param {{machine?: string}} [o] */
+  constructor({ machine = 'agent' } = {}) {
+    this.machine = machine;
+    this.reachable = true;
+    /** @type {Map<string, string>} path → text */
+    this.files = new Map();
+    this.procs = new FakeRojoProcesses({ firstPid: 7000 }); // not-a-rule: fake pids
+    /** @type {{op: string, script: string, input: Buffer|null}[]} */
+    this.calls = [];
+    const p = this.procs.adapter();
+    const mark = (/** @type {*} */ value) => ({ code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}${JSON.stringify(value)}\n`, stderr: '' });
+    /** @type {import('../../machines/hosts/common.js').Run} */
+    this.run = async (command, args, o = {}) => {
+      const script = String(args.at(-1) ?? '');
+      const op = /^: rojo-(\w+)/.exec(script)?.[1] ?? (script.includes('cat >') ? 'install' : 'other');
+      this.calls.push({ op, script, input: o.input ?? null });
+      if (!this.reachable) return { code: 255, stdout: '', stderr: `ssh: connect to host ${machine} port 22: Connection refused` }; // not-a-rule: ssh's exit code for a lost connection
+      const num = (/** @type {string} */ name) => Number(new RegExp(`${name}=(\\d+)`).exec(script)?.[1] ?? 0);
+      const quoted = (/** @type {RegExp} */ re) => { const m = re.exec(script); return m ? m[1].replace(/'\\''/g, "'") : null; };
+      if (op === 'read') {
+        const file = quoted(/f='((?:[^']|'\\'')*)'/);
+        const text = file ? this.files.get(file) : undefined;
+        return mark(text === undefined ? { missing: true } : { b64: Buffer.from(text).toString('base64') });
+      }
+      if (op === 'start') {
+        const file = quoted(/serve '((?:[^']|'\\'')*)'/);
+        if (!file || !this.files.has(file)) return mark({ error: 'the project file is gone' });
+        const port = num('port');
+        const child = this.procs.spawn({ command: 'rojo', args: ['serve', file, '--address', '127.0.0.1', '--port', String(port)], cwd: quoted(/cd '((?:[^']|'\\'')*)'/) ?? '', logPath: '' });
+        return mark({ pid: child.pid });
+      }
+      if (op === 'check') {
+        const pid = num('pid');
+        const proc = pid ? this.procs.procs.get(pid) : null;
+        const info = await this.procs.probe(num('port'));
+        return mark({ comm: proc?.alive ? (proc.rojo ? '/Users/tester/.rokit/bin/rojo' : 'node') : '', body: info ? Buffer.from(JSON.stringify(info)).toString('base64') : '', last: proc?.alive ? `Rojo server listening on port ${num('port')}` : '' });
+      }
+      if (op === 'isrojo') {
+        const proc = this.procs.procs.get(num('pid'));
+        return mark({ comm: proc?.alive ? (proc.rojo ? 'rojo' : 'node') : '' });
+      }
+      if (op === 'kill') { await p.kill(num('pid')); return mark({ ok: true }); }
+      if (op === 'install') return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}true\n`, stderr: '' };
+      return { code: 1, stdout: '', stderr: `the fake host has no answer for: ${script.slice(0, 80)}` }; // not-a-rule: message width
+    };
+  }
+
+  /** A project file there; returns its path. @param {string} file @param {{name?: string, servePlaceIds?: number[]}} [p] */
+  project(file, p = {}) {
+    this.files.set(file, JSON.stringify({ name: p.name ?? 'project', ...(p.servePlaceIds ? { servePlaceIds: p.servePlaceIds } : {}), tree: { $className: 'DataModel' } }));
+    return file;
+  }
+
+  /** The live Rojo servers there, as their ports. */
+  serving() { return [...this.procs.procs.values()].filter((x) => x.alive).map((x) => x.port); }
 }
 
 /**
@@ -202,7 +276,8 @@ export class FakePluginStudios {
  *   machines?: {id: string, remote?: boolean, enabled?: boolean}[], values?: *, mode?: 'observe'|'full',
  *   serveOnSpawn?: boolean, managerPort?: number|null, gatewayWindows?: string[], dataDir?: string,
  *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, ssh?: FakeSsh, addresses?: {tailscale: string|null, lan: string|null}, deps?: Record<string, *>,
- * }} [o]  addresses: this PC's tailnet and LAN addresses (default none)
+ *   remote?: FakeRemoteHost,
+ * }} [o]  addresses: this PC's tailnet and LAN addresses (default none); remote: a Mac hosting projects (its run is the feature's process runner)
  */
 export async function createRojoWorld(o = {}) {
   const [{ createRegistry }, { Activity }, { Router }, { createFeature }, fs, os, path] = await Promise.all([
@@ -230,13 +305,14 @@ export async function createRojoWorld(o = {}) {
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
       spawn: ssh.spawn, addresses: () => addresses,
+      ...(o.remote ? { run: o.remote.run } : {}),
       ...o.deps,
     },
   });
   router.use({ tools: /** @type {*} */ (feature.tools) });
   const reposDir = path.join(dataDir, 'repos');
   return {
-    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows,
+    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows, remote: o.remote ?? null,
     /** @param {string} name @param {Record<string, *>} [args] */
     call: async (name, args = {}) => {
       const r = await router.call(name, { intent: 'test', ...args });

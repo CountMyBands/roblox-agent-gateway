@@ -307,7 +307,7 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove dis
 /**
  * Tunnel the plugin port too.
  *
- * Why: The Rojo Multiplex plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself.
+ * Why: The Rojo Multiplex plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). With ROJO_PLUGIN_MANAGED the gateway's plugin needs it too, so it is kept to every SSH machine whose Studios may sync.
  * v2: new in v3
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect
@@ -444,14 +444,14 @@ export const ROJO_STOP_ON_QUIT = true;
 /**
  * Gateway's own Rojo plugin in every Studio.
  *
- * Why: The gateway installs and controls its own Rojo client plugin in each Studio it manages, so it knows and decides which window syncs which project; off until that plugin ships.
- * Same for everyone: a release switch: off until the gateway's own Rojo plugin ships, on from that release.
+ * Why: The gateway installs its own plugin (features/rojo/plugin/) beside Rojo Multiplex in each Studio, so every sync, also one started by hand in Studio, goes through the gateway's leases: the gateway knows and decides which window syncs which project. On: the plugin install writes both files, and the plugin API keeps its project list reachable on every SSH machine whose Studios may sync. Off is the fallback (Rojo Multiplex alone, as v2): turn it off here if the gateway's plugin misbehaves, then reinstall the plugin.
+ * Same for everyone: a release switch: on from the v3 release; off only as the fallback.
  * v2: new in v3 (v2 installs Rojo Multiplex on the hub from the Projects page)
  * Learned from: 2026-12-04 the user: the gateway manages its own Rojo plugin
  * Applies to: rojo_connect, Projects, Map
  * Was the rule rojo.plugin.managed (a setting until 2026-12-04).
  */
-export const ROJO_PLUGIN_MANAGED = false;
+export const ROJO_PLUGIN_MANAGED = true;
 
 /**
  * Accept the initial sync automatically.
@@ -658,3 +658,183 @@ export const ROJO_CONNECT_KEEP_USER_STUDIO_TEXT = "Rojo project '{project}' is s
  * Applies to: rojo_connect
  */
 export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;
+
+// ------------------------------------------- the gateway's own Rojo plugin (features/rojo/plugin/, pluginApi.js)
+
+/**
+ * The gateway's plugin file name, in Studio's plugins folder.
+ *
+ * Why: The plugin is generated as Roblox's XML model format (no build tool), which Studio loads from its plugins folder like a .rbxm; it sits beside RojoMultiplex.rbxm, which stays the sync engine.
+ * v2: none (docs/rebuild/rojo-plugin.md)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_FILE_NAME = 'AgentGatewayRojo.rbxmx';
+
+/**
+ * The gateway's plugin version.
+ *
+ * Why: The plugin reports it; an older one than this gateway writes is told to ask for a Studio restart after the plugin is reinstalled. Raise it whenever plugin/main.luau or its contract with pluginApi.js changes.
+ * v2: none
+ * Applies to: rojo_connect, Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_VERSION = 1;
+
+/**
+ * The gateway's plugin folder in Studio's CoreGui.
+ *
+ * Why: The plugin keeps its report there as attributes (session, window id, project, message), so execute_luau can read it and rojo_connect's script can stamp the window's gateway id into it; no new transport is needed.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const ROJO_GATEWAY_PLUGIN_FOLDER = 'AgentGatewayRojo';
+
+/**
+ * Rojo Multiplex's automation folder in Studio's CoreGui (the sync engine).
+ *
+ * Why: The gateway's plugin, like rojo_connect, connects and disconnects through Rojo Multiplex's Connect, Disconnect and GetStatus functions there; Multiplex does the syncing itself.
+ * v2: lib/rojo-tools.js:16 (CoreGui.RojoMultiplex)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER = 'RojoMultiplex';
+
+/**
+ * How often the gateway's plugin reports to the gateway (s).
+ *
+ * Why: A window whose lease was taken over or released disconnects within seconds, and a sync started by hand is checked against the leases as quickly; one small loopback request every few seconds is light.
+ * v2: none
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_GATEWAY_PLUGIN_REPORT_SECONDS = 3;
+
+/**
+ * A sync started by hand waits for the person's click on the initial sync.
+ *
+ * Why: Someone is at that Studio, so Rojo's own confirmation stays; only agents' syncs (ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC) accept it themselves.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT = false;
+
+/**
+ * How long a granted lease waits for its window to report the sync (s).
+ *
+ * Why: Between the lease and the plugin's first "connected" report Rojo is still connecting; a "not connected" report in that time must not free the lease. The longest connect plus its call margin.
+ * v2: none
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = ROJO_CONNECT_TIMEOUT_MAX_SECONDS + ROJO_CONNECT_CALL_MARGIN_SECONDS;
+
+/**
+ * Only a window the gateway can name may sync through its plugin.
+ *
+ * Why: A lease names its window; a sync in a window the gateway cannot tell apart (two unpublished places on one machine, say) could not be recorded, so it is refused and disconnected instead of syncing unseen.
+ * v2: none (v2 never saw hand-made syncs)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT.
+ */
+export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY = true;
+
+/**
+ * What the plugin is told when ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY acts; {placeholders} are filled in at runtime.
+ */
+export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT = "The gateway can't tell which Studio window this is on '{machine}' ({why}), so it can't sync here by hand. Sync it from the gateway's Devices page.";
+
+// ------------------------------------------- projects hosted on another machine (features/rojo/remote.js)
+
+/**
+ * Operating systems a project may be hosted on over SSH.
+ *
+ * Why: A remote host's `rojo serve` is started, checked and stopped with sh commands over the machine's own SSH link; Macs are the SSH machines today, and a remote Windows host would need PowerShell scripts that are not written.
+ * v2: none (v2 hosts on the hub only)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, Projects
+ */
+export const ROJO_REMOTE_HOST_OS = Object.freeze(['mac']);
+
+/**
+ * The Rojo program on a remote host.
+ *
+ * Why: Run from the project's folder so a Rokit, Aftman or Foreman shim picks the Rojo that project pins, as on the hub.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_REMOTE_COMMAND = 'rojo';
+
+/**
+ * Folders put before PATH on a remote host.
+ *
+ * Why: A command over SSH runs without the login shell's PATH, so the usual homes of Rojo and its toolchain managers are added.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, rojo_connect
+ */
+export const ROJO_REMOTE_PATH = '$HOME/.rokit/bin:$HOME/.aftman/bin:$HOME/.foreman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin';
+
+/**
+ * Server logs folder on a remote host.
+ *
+ * Why: A remote server's output stays on its host, one log per project; the gateway copies its last line into the project's log on the hub at each check.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_project, Projects
+ */
+export const ROJO_REMOTE_LOGS_FOLDER = '~/Library/Logs/AgentGateway/rojo';
+
+/**
+ * Time limit of one SSH command to a remote host (ms).
+ *
+ * Why: Starting, checking or stopping a server is one short command; a stuck SSH link must not hold the polling pass or the dashboard.
+ * v2: none
+ * Applies to: rojo_project, rojo_connect, Projects
+ */
+export const ROJO_REMOTE_CALL_TIMEOUT_MS = 20_000;
+
+/**
+ * Check a running remote server every (ms).
+ *
+ * Why: Each check is an SSH command; a running server is checked at this pace instead of every polling pass, to keep the gateway light (a starting or failing one is checked every pass).
+ * v2: none
+ * Learned from: 2026-11-18, lightweight resources
+ * Applies to: rojo_projects, rojo_connect
+ */
+export const ROJO_REMOTE_CHECK_MS = 30_000;
+
+/**
+ * Links a project hosted on another machine can use.
+ *
+ * Why: From a remote host the gateway can carry a project only to the hub, over an SSH forward on the host's own link (ssh -L, the reverse of the hub's tunnels). It does not know the host's tailnet or LAN address, and does not chain tunnels to a third machine, so those syncs are refused.
+ * v2: none
+ * Applies to: rojo_connect, Map
+ * Agents are told: ROJO_REMOTE_HOST_LINKS_TEXT.
+ */
+export const ROJO_REMOTE_HOST_LINKS = Object.freeze(['sshTunnel']);
+
+/**
+ * What agents are told when ROJO_REMOTE_HOST_LINKS acts; {placeholders} are filled in at runtime.
+ */
+export const ROJO_REMOTE_HOST_LINKS_TEXT = "Rojo project '{project}' is hosted on '{host}', and a project hosted there reaches only Studios on '{host}' itself or on the hub '{hub}' (over an SSH tunnel). Use a Studio on '{host}' or '{hub}'.";
+
+/**
+ * The SSH tunnel's ssh arguments when the project's host is the remote machine.
+ *
+ * Why: The reverse of ROJO_TUNNEL_SSH_ARGS: a local forward over the host's SSH link, so a Studio on the hub connects to localhost:<port> and the server stays on loopback on its host.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect, Map
+ */
+export const ROJO_TUNNEL_SSH_ARGS_LOCAL = '-v -N -o ExitOnForwardFailure=yes -L 127.0.0.1:{port}:127.0.0.1:{remotePort}';
+
+/**
+ * What ssh -v prints once a local forward listens.
+ *
+ * Why: The local forward is up once ssh says it listens; the remote forward's line (TRANSFER_FORWARD_UP_PATTERN) never comes for it.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const ROJO_TUNNEL_LOCAL_UP_PATTERN = 'local forwarding listening on';
