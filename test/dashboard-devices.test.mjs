@@ -410,6 +410,10 @@ test('Close (POST /api/studios/close): a playtest says so plainly; a failure sho
   assert.equal(D.closeErrorText(err(500, { ok: false, status: 'failed', error: "No Studio process on 'agent' matches it (fixed in code: closer.js)" })), "No Studio process on 'agent' matches it");
   assert.equal(D.closeErrorText(err(400, { error: 'bad target' })), 'bad target');
   assert.equal(D.closeErrorText({}), 'It could not be closed');
+  // The confirm names the exact window from the 409's window (rebuild worker, cef8ac0).
+  assert.equal(D.closeAskText('Jungle Base', { target_studio_id: 'agent:6553', name: 'Jungle Base', machine: 'agent', machineLabel: "MacBook", place: { id: 100000000000002, name: 'Jungle Base' }, pid: 6553, age: 60, openedAt: null }), "Close 'Jungle Base' on MacBook (pid 6553)?");
+  assert.equal(D.closeAskText('Hollow Game', { name: null, machineLabel: 'Windows PC' }), "Close 'Hollow Game' on Windows PC?", 'no pid when the process was not found');
+  assert.equal(D.closeAskText('Hollow Game', null), "Close 'Hollow Game'?");
 });
 
 test("a window panel's buttons (the user): Save, Publish, Restart, Close; the user's own windows confirm first, copies do not; each says why it can't run", () => {

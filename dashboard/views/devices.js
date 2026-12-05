@@ -305,6 +305,16 @@ export function windowActions(map, id, { hub, now, publish }) {
 }
 
 /**
+ * The Close confirm's question, naming the exact window from the route's 409
+ * (body.window: name, machineLabel, pid), e.g. "Close 'Jungle Base' on the user's
+ * MacBook (pid 6553)?". Before the route has answered: the panel's name.
+ * @param {string} name the panel's name for it @param {*} w the 409's window, or null @returns {string}
+ */
+export function closeAskText(name, w) {
+  return `Close '${w?.name || name}'${w?.machineLabel ? ` on ${w.machineLabel}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
+}
+
+/**
  * What a refused or failed Close says (POST /api/studios/close): a playtest
  * there in plain words; any other error as the route gives it, without its
  * "(fixed in code: ...)" tail, which is for agents.
@@ -613,17 +623,17 @@ export async function mount(ctx) {
       const verb = asking.key === 'stop' ? 'Close' : 'Restart';
       return h('div', { class: 'dv-acts' },
         h('div', { class: 'dv-ask' },
-          h('p', null, h('b', null, `${verb} ${a.name}?`), ' Unsaved changes are lost.'),
+          h('p', null, h('b', null, asking.key === 'stop' ? closeAskText(a.name, p.closeWin) : `${verb} ${a.name}?`), ' Unsaved changes are lost.'),
           h('div', { class: 'dv-ask-b' },
             h('button', { class: 'btn', disabled: Boolean(a.actions[0].off), 'data-tip': a.actions[0].off || null, onclick: () => act(id, asking.key, { saveFirst: true, confirmed: true }) }, 'Save first'),
             h('button', { class: 'btn', onclick: () => act(id, asking.key, { confirmed: true }) }, `${verb} anyway`),
-            h('button', { class: 'btn', onclick: () => { p.ask = null; draw(); } }, 'Cancel'))));
+            h('button', { class: 'btn', onclick: () => { p.ask = null; p.closeWin = null; draw(); } }, 'Cancel'))));
     }
     return h('div', { class: 'dv-acts' },
       h('div', { class: 'dv-act-b' }, a.actions.map((x) => {
         const button = h('button', {
           class: 'btn', disabled: Boolean(x.off || p.busy),
-          onclick: () => { if (x.confirm) { p.ask = x.key; p.said = null; draw(); } else void act(id, x.key); },
+          onclick: () => { if (x.confirm && x.key !== 'stop') { p.ask = x.key; p.said = null; draw(); } else void act(id, x.key); },
         }, p.busy === x.key ? busyWord[x.key] : x.label);
         // The reason sits on a wrapper: a disabled button gets no hover.
         return x.off ? h('span', { class: 'dv-act-off', tabindex: 0, 'data-tip': x.off }, button) : button;
@@ -638,12 +648,12 @@ export async function mount(ctx) {
     if (!panel) return null;
     if (panel.kind === 'project') return [panel.kind, panel.id, panel.error, panel.busy, JSON.stringify(panel.picker)];
     // A window's panel: its process, its file and the minute (the uptime ticks).
-    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), JSON.stringify(panel.publish), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
+    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), JSON.stringify(panel.publish), JSON.stringify(panel.closeWin ?? null), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
     return [panel.kind, panel.id];
   }
   /** @param {*} p */
   function openPanel(p) {
-    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null, publish: undefined } : p;
+    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null, publish: undefined, closeWin: null } : p;
     lastSig = '';
     draw();
     if (!moved) requestAnimationFrame(fit);
@@ -692,7 +702,8 @@ export async function mount(ctx) {
       } catch (e) {
         if (panel?.kind !== 'studio' || panel.id !== id) return;
         // The close route wants a yes first (the user's own window, or unsaved edits in a copy): ask, as for his windows.
-        if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) { panel.ask = 'stop'; break; }
+        // (Its window names the exact one in the confirm: name, machine, pid.)
+        if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) { panel.ask = 'stop'; panel.closeWin = e.body.window ?? null; break; }
         panel.said = { ok: false, text: step === 'stop' ? closeErrorText(e) : e?.message ?? 'It did not work' };
         break;
       }
