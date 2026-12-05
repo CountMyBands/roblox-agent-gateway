@@ -65,6 +65,16 @@ export const NETWORK_LOOPBACK_ONLY = true;
  */
 export const NETWORK_JSON_BODY_LIMIT_BYTES = 1_048_576;
 
+/**
+ * A long tool call says it is still running every (ms).
+ *
+ * Why: An agent's MCP client gives up on a call whose answer stream is silent for 300 s (Node's fetch body timeout), and a queued run_playtest can wait longer than that. While any call runs, the gateway sends a progress notification on its stream (with the client's progressToken), or a debug log message when the client sent none, saying what the call is doing.
+ * v2: none (v2 sent nothing while a call ran)
+ * Applies to: every tool call; run_playtest, open_test_copy and wait_for_playtest wait longest
+ * Learned from: Jungle Base workers, 2026-12-05 (every queued run_playtest from Claude Code failed after 300 s silent)
+ */
+export const NETWORK_MCP_KEEPALIVE_MS = 20_000;
+
 // ------------------------------------------------------------ who may call the admin API
 
 /**

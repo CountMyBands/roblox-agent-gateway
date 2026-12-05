@@ -195,6 +195,8 @@ export function createFeature(ctx) {
       const value = valueOf(reply);
       const target = value?.opened?.target_studio_id;
       if (!value?.ok || !target || value.opened?.status !== 'connected') {
+        // A window that opened but is no use to the run is closed now, not left for the idle sweep.
+        if (target) await closeCopy(String(target), label).catch(() => {});
         const why = value?.error || value?.opened?.error || value?.opened?.message || (reply?.content ? textOf(reply) : JSON.stringify(reply ?? null));
         throw new Error(`could not open a test copy: ${String(why).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
       }
@@ -223,7 +225,7 @@ export function createFeature(ctx) {
 
   /**
    * Open, inject, units (when asked), suites (when any), clip, close.
-   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void}} callCtx
    * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
    */
   async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, device, orientation, clip, onOpened }) {
@@ -233,10 +235,13 @@ export function createFeature(ctx) {
     const out = {};
     let mark = now();
     const lap = (/** @type {string} */ key) => { timing[key] = round((now() - mark) / SECOND); mark = now(); };
+    const say = (/** @type {string} */ text) => callCtx.progress?.(text);
+    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) say(`waiting for a copy slot (${running} scripted copies open, the most at once)`);
     await takeSlot(label);
     /** @type {string|null} */
     let target = null;
     try {
+      say(`opening a test copy of ${project.name}`);
       const opened = await openCopy(project, label, callCtx);
       target = opened.target;
       openCopies.add(target);
@@ -245,11 +250,13 @@ export function createFeature(ctx) {
       out.target_studio_id = target;
       lap('open');
 
+      say(`writing the tests into ${target}`);
       const injected = await luau(target, injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
       if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
       lap('inject');
 
       if (unit) {
+        say(`running the unit tests in ${target}`);
         const ran = await luau(target, unitLuau(filter), 'Edit', PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS);
         let report = null;
         try { report = JSON.parse(ran.text); } catch { /* not a report */ }
@@ -258,6 +265,7 @@ export function createFeature(ctx) {
       }
 
       if (suites.length) {
+        say(`waiting for a Play turn on ${target}`);
         let turn = await callPlay('wait_for_playtest', { target_studio_id: target, label, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
         const ticket = valueOf(turn.result)?.ticket;
         let granted = valueOf(turn.result)?.status === 'granted';
@@ -271,6 +279,7 @@ export function createFeature(ctx) {
           if (set.isError) out.deviceError = set.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
         }
         const playStart = now() / SECOND;
+        say(`playing suites ${suites.join(', ')} in ${target}`);
         const started = await callPlay('start_stop_play', { target_studio_id: target, is_start: true });
         if (started.isError && !/READY/.test(started.text)) throw new Error(`Play did not start: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         try {
@@ -345,7 +354,7 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------ one game
 
   /**
-   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void}} callCtx
    * @param {(target: string) => void} onOpened
    */
   async function runProject(project, args, callCtx, onOpened) {
@@ -397,14 +406,21 @@ export function createFeature(ctx) {
     return out;
   }
 
-  /** @param {Record<string, *>[]} results */
-  function writeReport(results) {
-    const when = new Date(now());
+  /**
+   * Where a run's report goes, fixed when the run starts so it can be named while the run is going.
+   * @param {string} game the project's name, or 'all' @param {number} startedAt @param {string} id the run's id
+   */
+  function reportBase(game, startedAt, id) {
+    const when = new Date(startedAt);
     const stamp = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}`;
-    const name = results.length === 1 ? String(results[0].project?.name || 'game').replace(/[^A-Za-z0-9-]+/g, '-') : 'all'; // not-a-rule: file-name pattern
-    const dir = reportDir();
-    files.mkdir(dir);
-    const base = path.join(dir, `${name}-${stamp}`);
+    const name = String(game || 'game').replace(/[^A-Za-z0-9-]+/g, '-'); // not-a-rule: file-name pattern
+    return path.join(reportDir(), `${name}-${stamp}-${id.replace(/^run_/, '')}`);
+  }
+
+  /** @param {Record<string, *>[]} results @param {string} base from reportBase */
+  function writeReport(results, base) {
+    const when = new Date(now());
+    files.mkdir(path.dirname(base));
     files.writeFile(`${base}.md`, reportMarkdown(results, { when }));
     files.writeFile(`${base}.json`, `${JSON.stringify(results, null, 2)}\n`);
     return { markdown: `${base}.md`, json: `${base}.json` };
@@ -432,6 +448,44 @@ export function createFeature(ctx) {
 
   /** @type {TestRun[]} newest first */
   const recent = [];
+  /** @type {Map<string, Record<string, *>>} a recent run's whole answer, by run id (result_of) */
+  const answers = new Map();
+  /** @type {Map<string, string>} the MCP session that started a recent run, by run id (result_of: 'last') */
+  const sessions = new Map();
+  /** Forgets answers and sessions of runs no longer in recent. */
+  const prune = () => {
+    const keep = new Set(recent.map((r) => r.id));
+    for (const id of [...answers.keys()]) if (!keep.has(id)) answers.delete(id);
+    for (const id of [...sessions.keys()]) if (!keep.has(id)) sessions.delete(id);
+  };
+
+  /**
+   * result_of: an earlier run's answer, for an agent whose call was cut off before it came back.
+   * A run id, or 'last': the newest run of the project from this agent's session (else anyone's).
+   * @param {string} which @param {string} query the project asked for @param {{session?: string}} callCtx
+   * @returns {{value: Record<string, *>, isError: boolean}}
+   */
+  function resultOf(which, query, callCtx) {
+    // Runs are kept under the project's name (or 'all'); the agent may have named it by id or label.
+    const found = query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
+    const name = (found && 'project' in found ? found.project.name : query).toLowerCase();
+    const ofProject = (/** @type {TestRun} */ r) => r.project.toLowerCase() === name;
+    /** @type {TestRun|undefined} */
+    let run;
+    if (which === 'last') {
+      const mine = recent.filter((r) => ofProject(r));
+      run = mine.find((r) => callCtx.session && sessions.get(r.id) === callCtx.session) ?? mine[0];
+    } else run = recent.find((r) => r.id === which);
+    if (!run) {
+      const known = recent.filter((r) => ofProject(r)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
+      return { value: { ok: false, error: `No recent run_playtest ${which === 'last' ? `of ${query}` : which}. ${known.length ? `Recent runs: ${known.join('; ')}.` : 'None is kept for it.'}` }, isError: true };
+    }
+    if (run.state === 'running') {
+      return { value: { ok: true, run: run.id, state: 'running', startedAt: run.startedAt, copies: run.copies, ...(run.report ? { report: run.report } : {}), note: `Still running; call run_playtest with result_of: '${run.id}' again later.` }, isError: false };
+    }
+    const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
+    return { value: { ...value, run: run.id, state: run.state }, isError: !value.ok };
+  }
   /** @param {Record<string, *>} r @returns {RunGame} */
   const gameOf = (r) => ({
     project: String(r.project?.name ?? r.project ?? ''), ok: Boolean(r.ok), ...(r.untested ? { untested: String(r.untested) } : {}),
@@ -442,12 +496,13 @@ export function createFeature(ctx) {
   });
 
   /**
-   * @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, session?: string, progress?: (text: string) => void}} callCtx
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
     const query = String(args.project ?? '').trim();
     if (!query) return { value: { ok: false, error: "Name the project (see rojo_projects), or 'all'." }, isError: true };
+    if (typeof args.result_of === 'string' && args.result_of.trim()) return resultOf(args.result_of.trim(), query, callCtx);
     /** @type {Project[]} */
     let projects;
     if (query.toLowerCase() === 'all') projects = allProjects();
@@ -463,8 +518,19 @@ export function createFeature(ctx) {
       project: projects.length === 1 ? projects[0].name : 'all', state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
     };
+    // The report's name is fixed now, so the run can say where it will be while it runs.
+    const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
+    if (base) record.report = { markdown: `${base}.md`, json: `${base}.json` };
     recent.unshift(record);
     recent.splice(PLAYTESTS_SCRIPTED_RECENT_RUNS);
+    if (callCtx.session) sessions.set(record.id, callCtx.session);
+    prune();
+    // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of).
+    const tail = base ? ` (report: ${base}.md)` : '';
+    const send = callCtx.progress;
+    const progress = (/** @type {string} */ text) => send?.(`${record.id}: ${text}${tail}`);
+    progress('starting');
+    callCtx = { ...callCtx, progress };
     activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
     const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
     /** @type {Record<string, *>[]} */
@@ -475,7 +541,7 @@ export function createFeature(ctx) {
       if (projects.length === 1) {
         const result = await runProject(projects[0], args, callCtx, onOpened);
         results = [result];
-        if (args.report === true) result.report = writeReport([result]);
+        if (base) result.report = writeReport([result], base);
         value = result;
       } else {
         results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || PLAYTESTS_SCRIPTED_MAX_COPIES }, callCtx, onOpened)
@@ -488,12 +554,16 @@ export function createFeature(ctx) {
           passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds })),
           no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
         };
-        if (args.report === true) value.report = writeReport(results);
+        if (base) value.report = writeReport(results, base);
       }
     } catch (e) {
       value = { ok: false, error: e instanceof Error ? e.message : String(e) };
       results = [{ project: { name: record.project }, ...value }];
+      // report: true writes one even for a run that broke, so the agent finds an answer there.
+      if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
     }
+    value.run = record.id;
+    answers.set(record.id, value);
     record.games = results.map(gameOf);
     record.finishedAt = new Date(now()).toISOString();
     record.seconds = round((now() - startedAt) / SECOND);
@@ -519,12 +589,13 @@ export function createFeature(ctx) {
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
         verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
+        result_of: { type: 'string', description: "Instead of running: an earlier run's answer, by its run id (in every progress message and answer), or 'last' for your newest run of project. For a call that was cut off." },
       },
       required: ['project'],
       additionalProperties: false,
     },
     readOnly: false,
-    /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] @returns {Promise<ToolResult>} */
+    /** @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, session?: string, progress?: (text: string) => void}} [callCtx] @returns {Promise<ToolResult>} */
     async handler(args, callCtx) {
       const normalized = { ...(args ?? {}) };
       if (Array.isArray(normalized.suites) && normalized.suites.length === 0) normalized.unit = normalized.unit !== false;

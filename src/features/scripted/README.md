@@ -2,6 +2,8 @@
 
 One tool call runs a game's whole scripted check: a fresh test copy (through the test-copies feature, named by the run's label `PLAYTESTS_SCRIPTED_RUN_LABEL`), the test harness and tests written in from the repo on disk, units in Edit, then a turn in the playtest queue, Play, the suites through the harness, console errors, Play stopped and the copy closed. Suites can be spread over up to `PLAYTESTS_SCRIPTED_MAX_COPIES` copies at once. `report: true` writes a release-check report (`.md` and `.json`) to the folder the `playtests.scripted.reportDir` setting names (empty: `release-checks` in the gateway's data folder, `PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR`). v2: `lib/scripted-playtests.js`.
 
+A run never stops because its caller went away: it finishes, closes its copies and keeps its answer. While it runs, the call's keep-alive (`NETWORK_MCP_KEEPALIVE_MS`, `src/core/keepAlive.js`) says `<run id>: <what it is doing>` every 20 s, with the report's path when `report: true` (the name is fixed when the run starts, and the report is written even when the run breaks). The answer carries `run` too. `result_of: '<run id>'` or `'last'` (your session's newest run of `project`) answers with that run's result instead of starting one, or `state: 'running'` while it goes on. A copy that opened but did not connect in time is closed at once.
+
 - `index.js`: the tool, the copy slots and open gap, one run, the recent-runs list.
 - `harness.js`: finds the harness and tests on disk, builds the Luau, summarises and writes the report.
 - `luau/*.luau`: the Studio code. `--@include <name>` pulls in a fragment, and `__NAME__` placeholders are filled with quoted literals or constants.

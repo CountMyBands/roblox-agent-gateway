@@ -18,6 +18,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { instructions } from './instructions.js';
+import { keepAlive } from './keepAlive.js';
 import { errorText } from '../machines/backend.js';
 
 /**
@@ -41,14 +42,23 @@ const FAILED = 500; // not-a-rule: HTTP status
 export const sessionIdOf = (v) => (typeof v === 'string' && SESSION_ID.test(v) ? v : undefined);
 
 /**
- * @param {{rules: Registry, router: Router, version: string}} o
+ * @param {{rules: Registry, router: Router, version: string, keepAliveMs?: number}} o  keepAliveMs: tests only (default NETWORK_MCP_KEEPALIVE_MS)
  */
-export function createAgentEndpoint({ rules, router, version }) {
+export function createAgentEndpoint({ rules, router, version, keepAliveMs }) {
   /** A fresh MCP server for one request. @param {string|undefined} session the request's MCP session, naming its client */
   const makeMcpServer = (session) => {
-    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {} }, instructions: instructions(rules, router) });
+    // logging: the keep-alive's fallback (keepAlive.js) is a debug log message when the client sent no progressToken.
+    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {}, logging: {} }, instructions: instructions(rules, router) });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: /** @type {*} */ (router.tools()) }));
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => /** @type {*} */ (router.call(params.name, params.arguments ?? {}, { session })));
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+      // NETWORK_MCP_KEEPALIVE_MS: a silent stream is dropped by the client after 300 s, so a long call keeps talking.
+      const keep = keepAlive({ tool: params.name, progressToken: params._meta?.progressToken, send: (n) => extra.sendNotification(/** @type {*} */ (n)), ...(keepAliveMs ? { everyMs: keepAliveMs } : {}) });
+      try {
+        return /** @type {*} */ (await router.call(params.name, params.arguments ?? {}, { session, progress: keep.say }));
+      } finally {
+        keep.stop();
+      }
+    });
     return server;
   };
 

@@ -63,6 +63,8 @@ import {
  * @typedef {object} CallCtx
  * @property {string} [intent]                  the call's intent (stripped from args)
  * @property {Record<string, *>} rawArgs        the call as the agent sent it
+ * @property {string} [session]                the MCP session it came in, naming the client
+ * @property {(text: string) => void} [progress] says what a long call is doing; sent on its stream (keepAlive.js)
  * @property {(name: string, args: Record<string, *>, o?: ForwardOptions) => Promise<ToolResult>} forward  sends a Studio call as the router forwards Studio tools
  *
  * @typedef {object} ForwardOptions  how a gateway tool sends one Studio call (Router.forward)
@@ -367,16 +369,17 @@ export class Router {
    * Decision's text, naming the rule. While it runs it is one of
    * activeCalls(); its Activity entry carries the client's name.
    * @param {string} name @param {Record<string, *>} [rawArgs]
-   * @param {{session?: string}} [o] session: the MCP session it came in (server.js), naming the client
+   * @param {{session?: string, progress?: (text: string) => void}} [o] session: the MCP session it came in (server.js), naming the client;
+   *   progress: what a long call is doing, for its keep-alive (agentEndpoint.js, NETWORK_MCP_KEEPALIVE_MS)
    * @returns {Promise<ToolResult>}
    */
-  async call(name, rawArgs = {}, { session } = {}) {
+  async call(name, rawArgs = {}, { session, progress } = {}) {
     // The intent is for History only; no machine or Studio sees it.
     const { intent, ...args } = rawArgs ?? {};
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
     const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}) });
     try {
-      return await this.#run(name, rawArgs ?? {}, args, intent, target, session);
+      return await this.#run(name, rawArgs ?? {}, args, intent, target, session, progress);
     } finally {
       this.clients.end(handle);
     }
@@ -390,16 +393,16 @@ export class Router {
   /**
    * One call's work for call(): hooks, the call, saved images, the Activity entry.
    * @param {string} name @param {Record<string, *>} raw @param {Record<string, *>} args @param {*} intent
-   * @param {string|null} target @param {string|undefined} session @returns {Promise<ToolResult>}
+   * @param {string|null} target @param {string|undefined} session @param {((text: string) => void)|undefined} progress @returns {Promise<ToolResult>}
    */
-  async #run(name, raw, args, intent, target, session) {
+  async #run(name, raw, args, intent, target, session, progress) {
     const startedAt = Date.now();
     // Every call naming a test copy resets its idle clock, before and after (TEST_COPIES_TOUCH_ON_EVERY_CALL).
     if (target) this.#hook(() => this.hooks.touch?.(target));
     /** @type {ToolResult} */
     let result;
     try {
-      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw });
+      result = await this.#call(name, args, { ...(typeof intent === 'string' ? { intent } : {}), rawArgs: raw, ...(session ? { session } : {}), ...(progress ? { progress } : {}) });
     } catch (e) {
       result = e instanceof RuleRefusal ? textResult(e.message, true) : textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
     }

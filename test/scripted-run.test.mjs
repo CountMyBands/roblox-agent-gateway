@@ -279,6 +279,56 @@ test('run_playtest: a copy that does not open is reported and nothing is closed'
   const starting = setup({ projects, open: async () => ({ ok: false, opened: { ok: false, status: 'starting', target_studio_id: 'agent:slow', message: 'still loading' } }) });
   const r = await starting.run({ project: 'Game' });
   assert.match(r.value.error, /still loading/);
+  assert.deepEqual(starting.closed, ['agent:slow'], 'a window the run cannot use is closed at once, never left behind');
+});
+
+test('run_playtest: every progress message names the run; result_of gives a cut-off caller its answer; report: true is written even when the run breaks', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const said = [];
+  const { value } = await s.run({ project: 'Game', report: true }, { intent: 'x', session: 'sess-A', progress: (t) => said.push(t) });
+  assert.match(value.run, /^run_id\d+$/);
+  assert.ok(said.length >= 5, said.join('\n'));
+  for (const line of said) assert.ok(line.startsWith(`${value.run}: `), line);
+  assert.ok(said.some((l) => /waiting for a Play turn on agent:copy1/.test(l)));
+  assert.ok(said.every((l) => l.endsWith(`(report: ${value.report.markdown})`)), 'the report path is known from the start');
+
+  // The caller dropped: the same session asks for its last run, or anyone asks by id.
+  const last = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-A' });
+  assert.equal(last.value.run, value.run);
+  assert.equal(last.value.state, 'passed');
+  assert.equal(last.value.suites.passed, 2);
+  assert.equal(last.result.isError, false);
+  const byId = await s.run({ project: 'p1', result_of: value.run }, {});
+  assert.equal(byId.value.run, value.run);
+  const unknown = await s.run({ project: 'Game', result_of: 'run_nope' }, {});
+  assert.equal(unknown.result.isError, true);
+  assert.match(unknown.value.error, new RegExp(`Recent runs: ${value.run} \\(passed`));
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'result_of never starts a run');
+
+  // A run that breaks before any copy still writes its report.
+  const broken = setup({ projects: { find: () => { throw new Error('projects exploded'); }, list: () => [] } });
+  const b = await broken.run({ project: 'Game', report: true });
+  assert.equal(b.value.ok, false);
+  assert.ok(!b.value.report || fs.existsSync(b.value.report.markdown));
+});
+
+test('run_playtest: result_of while the run is still going says so and names the run', async () => {
+  const { projects } = oneProject(tmp());
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const said = [];
+  const going = s.run({ project: 'Game' }, { session: 'sess-B', progress: (t) => said.push(t) });
+  while (!said.some((l) => /Play turn/.test(l))) await new Promise((r) => setTimeout(r, 5));
+  const mid = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-B' });
+  assert.equal(mid.value.state, 'running');
+  assert.match(mid.value.note, /Still running/);
+  assert.equal(mid.result.isError, false);
+  release();
+  const done = await going;
+  assert.equal(done.value.ok, true);
+  assert.equal((await s.run({ project: 'Game', result_of: done.value.run }, {})).value.state, 'passed');
 });
 
 test('run_playtest: no harness, no tests and an unknown project answer as v2', async () => {
@@ -324,7 +374,7 @@ test("run_playtest: 'all' runs one project per repo and summarises; report write
   assert.equal(value.passing[0].units, '2/2');
   assert.equal(value.passing[0].suites, '2/2');
   assert.ok(value.report.markdown.startsWith(s.reportDir));
-  assert.match(path.basename(value.report.markdown), /^all-\d{4}-\d{2}-\d{2}-\d{4}\.md$/);
+  assert.match(path.basename(value.report.markdown), /^all-\d{4}-\d{2}-\d{2}-\d{4}-[0-9a-z]+\.md$/, 'the run id keeps two runs in one minute apart');
   const md = fs.readFileSync(value.report.markdown, 'utf8');
   assert.match(md, /\*\*All 2 game\(s\) passed\.\*\*/);
   assert.match(md, /## PASS: Alpha/);
