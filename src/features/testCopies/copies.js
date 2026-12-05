@@ -776,6 +776,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   async function sweep() {
     if (sweepBlocked()) return [];
+    // Launches the previous process left unfinished are watched again before the strays are judged (STUDIO_LAUNCH_RESUME_AFTER_RESTART).
+    launcher.resumeLeftover?.((machine) => router.backends.get(machine)?.state === 'connected');
     const machinesNow = router.enabled().map((/** @type {*} */ b) => b.id);
     const withStrays = sweeps++ % TEST_COPIES_STRAY_SWEEP_EVERY === 0;
     const listedAt = now();

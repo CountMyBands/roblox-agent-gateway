@@ -385,6 +385,19 @@ export const STUDIO_CLOSE_MAC_KILL_GRACE_MS = 3000;
  */
 export const STUDIO_CLOSE_TEST_COPY_ALIAS = true;
 
+/**
+ * Pick up the launches an earlier gateway process left unfinished.
+ *
+ * Why: A Studio launched just before a restart connects after the old process has gone. Nobody in the new
+ * process watches its launch, so the window shows up unidentified, its test copy holds a slot as "starting"
+ * for good, and only the stray sweep ends it. With this on, the new process watches each such launch once its
+ * machine is connected, exactly as open_place would have: the window is adopted when it connects, and
+ * a test copy that never connects is closed (TEST_COPIES_CLOSE_ABANDONED).
+ * Learned from: 2026-12-05, a Mac copy opened during a deploy (jungle-base, pid 28674) stayed unidentified
+ * Applies to: open_place, open_test_copy, the test-copy sweep
+ */
+export const STUDIO_LAUNCH_RESUME_AFTER_RESTART = true;
+
 // ------------------------------------------------------------ launch records and checks (v3 features/launch)
 
 /**

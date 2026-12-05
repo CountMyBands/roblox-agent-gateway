@@ -30,7 +30,7 @@ import {
   STUDIO_LAUNCH_ONE_PER_MACHINE_AT_ONCE, STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_LAUNCH_PLACE_FILE_RULES, STUDIO_LAUNCH_PLACE_FILE_RULES_TEXT,
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
-  STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS,
+  STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -118,6 +118,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /** @type {LaunchRecord[]} */
   let records = [];
   try { records = JSON.parse(fs.readFileSync(file, 'utf8')).records || []; } catch { records = []; }
+  // Launches an earlier process left unfinished (STUDIO_LAUNCH_RESUME_AFTER_RESTART): resumeLeftover() watches them.
+  const leftover = new Set(records.filter((r) => !TERMINAL.has(r.outcome)));
   /** @type {Map<string, Promise<Outcome>>} */
   const deciding = new Map();
   /** @type {Map<string, {record: LaunchRecord, promise: Promise<LaunchRecord>, label: string}>} */
@@ -622,6 +624,38 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return [...watches.values()].some(({ record }) => record.machine === machine && sameFile(record.place?.file, placeFile));
   }
 
+  /**
+   * STUDIO_LAUNCH_RESUME_AFTER_RESTART: watches every launch an earlier process
+   * left unfinished, on the machines that are ready, as open_place would have.
+   * The window is adopted when it connects; a test copy that never does is
+   * closed. Each is picked up once; machines not ready yet wait for the next call.
+   * @param {(machine: string) => boolean} [ready] the machine's Studio MCP is connected
+   * @returns {string[]} the keys picked up now
+   */
+  function resumeLeftover(ready = () => true) {
+    /** @type {string[]} */
+    const picked = [];
+    if (!STUDIO_LAUNCH_RESUME_AFTER_RESTART || stopped()) return picked;
+    for (const record of [...leftover]) {
+      if (TERMINAL.has(record.outcome) || !records.includes(record)) { leftover.delete(record); continue; }
+      if (!ready(record.machine)) continue;
+      const reach = hostFor(record.machine);
+      if ('problem' in reach) continue;
+      leftover.delete(record);
+      const place = record.place || {};
+      /** @type {Spec} */
+      const spec = place.file
+        ? { machine: record.machine, file: place.file, ...(record.testCopy ? { testCopy: true } : {}) }
+        : { machine: record.machine, placeId: /** @type {number} */ (place.place_id), universeId: place.universe_id ?? null };
+      if (!spec.file && !spec.placeId) continue;
+      if (record.outcome === 'launching') { record.outcome = 'starting'; save(); }
+      activity.event({ type: 'open-place', machine: record.machine, message: `${record.key}: picked up after a restart${record.pid ? ` (pid ${record.pid})` : ''}; watching it until it connects` });
+      watch(record.key, spec, reach.host, reach.label, record);
+      picked.push(record.key);
+    }
+    return picked;
+  }
+
   /** For gateway_status. */
   function summary() {
     return {
@@ -634,7 +668,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, summary,
+    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, resumeLeftover, summary,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); },
     shutdown() { stopping.abort(); },
