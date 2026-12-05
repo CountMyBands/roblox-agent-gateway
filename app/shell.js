@@ -60,11 +60,16 @@ import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
 /** @param {string[]} argv @returns {'--restart'|'--stop'|'--quit'|null} */
 export const lifecycleFlag = (argv) => /** @type {*} */ (LIFECYCLE.find((flag) => argv.includes(flag)) ?? null);
-/** `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null. @param {string[]} argv */
+/**
+ * `--repair-device=<machine>` or `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null.
+ * Chromium moves a second start's plain arguments after the switches it adds, so the name is the first non-switch after the flag.
+ * @param {string[]} argv
+ */
 export const repairTarget = (argv) => {
+  const joined = argv.find((a) => a.startsWith('--repair-device='));
   const at = argv.indexOf('--repair-device');
-  const name = at >= 0 ? String(argv[at + 1] ?? '') : '';
-  return /^[\w-]+$/.test(name) ? name : null;
+  const name = joined ? joined.slice('--repair-device='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
+  return /^\w[\w-]*$/.test(name) ? name : null;
 };
 /** @param {string[]} argv @param {string} name */
 const argOf = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };

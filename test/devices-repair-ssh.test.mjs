@@ -73,4 +73,8 @@ test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag 
   assert.equal(repairTarget(['app.exe', '--repair-device', 'agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--repair-device', 'a;rm -rf /']), null);
   assert.equal(repairTarget(['app.exe', '--hidden']), null);
+  // A second start as Chromium hands it over: its own switches land between the flag and the name.
+  assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files', '--original-process-start-time=1', 'agent']), 'agent');
+  assert.equal(repairTarget(['app.exe', '--allow-file-access-from-files', '--repair-device=agent']), 'agent');
+  assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files']), null);
 });
