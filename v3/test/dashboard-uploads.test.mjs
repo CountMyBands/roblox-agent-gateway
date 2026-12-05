@@ -33,6 +33,21 @@ test('verdicts and notes come per image from the screening', () => {
   assert.equal(U.verdictOf({ ...r, review: { state: 'done', verdict: 'clear' } }, 2), 'clear', 'a clear request without per-image verdicts is clear everywhere');
 });
 
+test('the grid puts flagged first (red, then amber, then the rest), each in request order (the user, 2026-12-04)', () => {
+  assert.deepEqual(U.waitingRows(request()).map((x) => x.i), [2, 1, 0, 3]);
+  assert.deepEqual(['violation', 'caution', 'clear', null].map(U.flagRank), [0, 1, 2, 2]);
+});
+
+test("the detail shows v2's flag text: severity, category, image label, then the reason", () => {
+  const concerns = [{ image: 'Image 2: icon_1.png', area: 'Intellectual Property Violations', detail: 'looks like a known brand', severity: 'medium', index: 1 },
+    { image: 'Image 3: icon_2.png', area: 'Violent Content and Gore', detail: 'gore', severity: 'high', index: 2 }];
+  const r = request({ review: { ...request().review, concerns } });
+  assert.deepEqual(U.concernsOf(r, 1), [{ severity: 'medium', area: 'Intellectual Property Violations', image: 'Image 2: icon_1.png', detail: 'looks like a known brand' }], "only this image's concerns");
+  assert.deepEqual(U.concernsOf(request(), 1), [{ severity: 'caution', area: '', image: 'icon_1.png', detail: 'a skull' }], 'no concern of its own: its verdict and reason');
+  assert.deepEqual(U.concernsOf(r, 0), [], 'a clear image has none');
+  assert.deepEqual(U.concernsOf({ ...r, review: { state: 'running' } }, 1), [], 'nothing while it runs');
+});
+
 test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
   const r = request();
   assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, leftOut: 0, staged: 0, decided: 0, screening: false });

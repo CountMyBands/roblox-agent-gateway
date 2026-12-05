@@ -72,8 +72,11 @@
 /* Flagged: the tile's own stroke turns amber or red, one icon in the corner (the user, 2026-12-04) */
 .up-tile-box.flag-warn { border: 2px solid var(--warning); }
 .up-tile-box.flag-bad { border: 2px solid var(--critical); }
-.up-vic { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--page); }
-.up-vic svg { width: 17px; height: 17px; }
+/* A selected flagged tile keeps one outline: its flag stroke turns the selection colour (the user, 2026-12-04). */
+.up-tile.sel .up-tile-box.flag-warn, .up-tile.sel .up-tile-box.flag-bad { outline: none; border-color: var(--accent); }
+/* Only the triangle with its "!" in the corner. */
+.up-vic { position: absolute; top: 8px; right: 8px; display: flex; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .8)); }
+.up-vic svg { width: 20px; height: 20px; }
 .flag-warn .up-vic { color: var(--warning); }
 .flag-bad .up-vic { color: var(--critical); }
 .up-glyph { width: 46%; height: 46%; max-width: none; max-height: none; color: var(--ink-2); }
@@ -96,15 +99,17 @@
 .up-detail-t { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .up-detail-t h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-detail-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* Why the screening flagged it: v2's warning banner (public/assets.css .banner.warn / .danger) */
-.up-why { display: flex; gap: 10px; align-items: flex-start; max-width: 640px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--raised); }
-.up-why.flag-warn { background: color-mix(in srgb, var(--warning) 10%, var(--panel)); border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
-.up-why.flag-bad { background: color-mix(in srgb, var(--critical) 12%, var(--panel)); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
-.up-why-ic { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--muted); }
-.up-why.flag-warn .up-why-ic { color: var(--warning); }
-.up-why.flag-bad .up-why-ic { color: var(--critical); }
-.up-why-l { font-size: 12px; color: var(--muted); }
-.up-why-t { font-size: 13.5px; color: var(--ink); line-height: 1.45; }
+/* What the screening flagged: v2's flag text (public/assets.css .vd, .rv-list, .rv-text): the severity
+   in its colour, the category in bold, the image label in grey monospace, the reason under it (the user, 2026-12-04). */
+.up-detail .rv-list { list-style: none; margin: 0; padding: 0; max-width: 680px; display: flex; flex-direction: column; gap: 10px; }
+.up-detail .rv-list li { font-size: 14px; line-height: 1.45; }
+.up-detail .vd { font-weight: 700; color: var(--muted); text-transform: capitalize; }
+.up-detail .vd.violation, .up-detail .vd.high { color: var(--critical); }
+.up-detail .vd.caution, .up-detail .vd.medium { color: var(--warning); }
+.up-detail .vd.clear { color: var(--good); }
+.up-detail .rv-list .area { margin-left: 8px; color: var(--ink); font-weight: 600; }
+.up-detail .rv-list .img { margin-left: 8px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+.up-detail .rv-text { margin-top: 2px; font-size: 14px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; max-width: 680px; }
 .up-facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 2px 0 0; }
 .up-facts div { min-width: 0; max-width: 260px; }
 .up-facts dt { font-size: 12px; color: var(--muted); }

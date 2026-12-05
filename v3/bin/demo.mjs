@@ -177,6 +177,9 @@ roblox.routes.places = (/** @type {*} */ call) => {
 const CAUTION = new Set(['skull_badge', 'blood_drop', 'knife_icon', 'bomb_icon', 'warning_sign', 'graffiti_tag', 'skull_rock', 'mine_bomb', 'rust_dagger', 'blood_spatter', 'warn_post', 'wall_tag_01', 'scope_mark', 'red_splash', 'cave_skull', 'blade_decal', 'hazard_spray', 'blast_mark']);
 const REASONS = { skull: 'A skull may read as gore at small sizes', blood: 'Red splatter may trip Roblox\'s gore moderation', knife: 'A blade on its own can read as a weapon ad', bomb: 'Explosives imagery is a judgement call', tag: 'Graffiti text needs a look for hidden words' };
 const reasonFor = (/** @type {string} */ label) => Object.entries(REASONS).find(([k]) => label.includes(k))?.[1] ?? 'Worth a quick look before it goes up';
+// The standard each one falls under, named as Roblox's Community Standards name them (the screening's "area").
+const AREAS = { skull: 'Violent Content and Gore', blood: 'Violent Content and Gore', knife: 'Weapons', bomb: 'Violent Extremism', tag: 'Spam and Misleading Content', blade: 'Weapons', blast: 'Violent Extremism', mine: 'Violent Extremism', dagger: 'Weapons' };
+const areaFor = (/** @type {string} */ label) => Object.entries(AREAS).find(([k]) => label.includes(k))?.[1] ?? 'Discrimination, Slurs and Hate Speech';
 const provider = fakeProvider((call) => {
   const labels = call.prompt.match(/Image \d+: (.+)/g).map((l) => l.replace(/^Image \d+: /, ''));
   const images = labels.map((label, i) => {
@@ -184,7 +187,11 @@ const provider = fakeProvider((call) => {
     return CAUTION.has(stem) ? { image: i + 1, verdict: 'caution', reason: reasonFor(stem) } : { image: i + 1, verdict: 'clear', reason: '' };
   });
   const caution = images.some((x) => x.verdict === 'caution');
-  return { verdict: caution ? 'caution' : 'clear', summary: caution ? 'Most are fine; a few need a person to look' : 'All fine', worstCase: 'none found', concerns: [], images };
+  const concerns = images.filter((x) => x.verdict === 'caution').map((x) => {
+    const name = labels[x.image - 1].split(/[\\/]/).pop();
+    return { image: `Image ${x.image}: ${name}`, area: areaFor(name.replace(/\.[a-z]+$/i, '')), severity: 'medium', detail: x.reason };
+  });
+  return { verdict: caution ? 'caution' : 'clear', summary: caution ? 'Most are fine; a few need a person to look' : 'All fine', worstCase: 'none found', concerns, images };
 });
 
 // Launches land in pretend Studio windows (the copies), on pretend machines.

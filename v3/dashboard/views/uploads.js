@@ -59,13 +59,34 @@ export function rowsOf(request) {
 
 const isFlagged = (v) => v === 'violation' || v === 'caution';
 
+/** Where a verdict sorts: flagged (red) first, then caution (amber), then the rest (the user, 2026-12-04). @param {string|null} v */
+export const flagRank = (v) => (v === 'violation' ? 0 : v === 'caution' ? 1 : 2);
+
 /**
  * The rows still waiting on a person: not left out by the screening, not
- * staged here. @param {*} request @param {Map<number, 'approve'|'decline'>} [staged]
+ * staged here; flagged first, then caution, then the rest, each in request order.
+ * @param {*} request @param {Map<number, 'approve'|'decline'>} [staged]
  */
 export function waitingRows(request, staged = new Map()) {
   const out = new Set((request?.screenedOut ?? []).map((e) => e.index));
-  return rowsOf(request).filter((r) => !out.has(r.i) && !staged.has(r.i));
+  return rowsOf(request).filter((r) => !out.has(r.i) && !staged.has(r.i)).sort((a, b) => flagRank(a.verdict) - flagRank(b.verdict) || a.pos - b.pos);
+}
+
+/**
+ * The screening's concerns about one file, as v2's detail listed them: severity,
+ * the standard it falls under (area), the image's label and the reason. When the
+ * screening gave no concern of its own for the file, one line from its verdict and reason.
+ * @param {*} request @param {number} i @returns {{severity: string, area: string, image: string, detail: string}[]}
+ */
+export function concernsOf(request, i) {
+  const review = request?.review;
+  if (review?.state !== 'done') return [];
+  const own = (Array.isArray(review.concerns) ? review.concerns : []).filter((c) => c && c.index === i);
+  if (own.length) return own.map((c) => ({ severity: String(c.severity || ''), area: String(c.area || ''), image: String(c.image || ''), detail: String(c.detail || '') }));
+  const v = verdictOf(request, i);
+  if (!isFlagged(v)) return [];
+  const label = (Array.isArray(review.images) ? review.images.find((e) => e.index === i) : null)?.label ?? '';
+  return [{ severity: v === 'violation' ? 'violation' : 'caution', area: '', image: String(label), detail: noteOf(request, i) }];
 }
 
 /** Counts for the list, the header and the filter chips. @param {*} request @param {Map<number, string>} [staged] */
@@ -419,6 +440,7 @@ export async function mount(ctx) {
     const flaggedAfter = [...all.slice(pos + 1), ...all.slice(0, pos)].find((x) => isFlagged(x.verdict));
     const prev = all[(pos - 1 + all.length) % all.length];
     const note = noteOf(request, r.i);
+    const concerns = concernsOf(request, r.i);
     const flag = flagOf(r.verdict);
     const partial = countsOf(request, stagedOf(request.id)).decided > 0;
     const go = (x) => { if (x) { S.sel = { id: request.id, i: x.i }; drawBody(); scrollToTile(x.i); } };
@@ -427,9 +449,11 @@ export async function mount(ctx) {
       h('div', { class: 'up-detail-info' },
         h('div', { class: 'up-detail-t' }, h('h3', null, r.fileName || r.name)),
         h('div', { class: 'up-detail-meta' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes, `${partial ? 'Waiting image' : 'Image'} ${pos + 1} of ${all.length}`].filter(Boolean).join(' · ')),
-        note ? h('div', { class: `up-why${flag ? ` ${flag.cls}` : ''}` },
-          flag ? warnIcon('up-why-ic') : null,
-          h('div', null, h('div', { class: 'up-why-l' }, flag ? 'Flagged for' : 'Screening'), h('div', { class: 'up-why-t' }, note))) : null,
+        // v2's flag text (public/assets.js screeningHtml): severity, category, image label; the reason under it.
+        concerns.length ? h('ul', { class: 'rv-list' }, concerns.map((c) => h('li', null,
+          h('span', { class: `vd ${c.severity}` }, c.severity), c.area ? h('span', { class: 'area' }, c.area) : null, c.image ? h('span', { class: 'img' }, c.image) : null,
+          c.detail ? h('div', { class: 'rv-text' }, c.detail) : null)))
+          : note ? h('div', { class: 'rv-text' }, note) : null,
         h('dl', { class: 'up-facts' }, requestFacts(request).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', { title: v }, v)))),
         h('div', { class: 'up-detail-nav' },
           h('button', { class: 'btn small', disabled: all.length < 2 || null, onclick: () => go(prev) }, '← Prev'),
