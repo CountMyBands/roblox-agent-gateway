@@ -302,7 +302,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
     api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
-      // body.machine: install on that machine (a Mac over its SSH link); default this PC.
+      // body.machine: install on that machine (a Mac or Windows machine over its SSH link, or a paired one through its app); default this PC.
       const out = await R.installPlugin({ machine: req.body?.machine });
       res.status(out.error ? FAILED : OK).json(out);
     }));

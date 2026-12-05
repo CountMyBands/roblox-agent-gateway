@@ -1,20 +1,24 @@
 --[[
-	One project in the gateway panel: its name, the machine that hosts it,
-	and one button. The project's row grows in place for what is going on:
+	One project under "Other projects" in the gateway panel (Gemini's layout):
+	its name, the machine that hosts it, and one button. A project this
+	window syncs is not a row: it is the ActiveCard on top.
 
 	  free              "Sync"
-	  another window    a grey line naming it, and "Move here" (when this
-	                    window may take it)
-	  this window       the red Syncing pill ("Agent syncing" when an agent
-	                    connected it), "from <machine>", a quiet line with the
-	                    last changes that opens Rojo's own details, Disconnect
-	  confirming        "Move the sync here? It stops in <window>." with
-	                    Cancel and the one amber Move here
+	  another window    "Move here" (when this window may take it), and
+	                    under a thin line the window that has it:
+	                    "In <machine> › <window>" (grey: a sync
+	                    elsewhere is not news)
+	  confirming        the row grows in place: "Move <project> here?", the
+	                    holder's window, "Stops it there and syncs here.",
+	                    Cancel and the one amber Move here. Grey
+	                    border, no dot: amber is only that button.
 	  can't             no button; the reason is the row's tooltip
 
-	props: project (from the gateway's list), here, agent, confirming, faded,
-	enabled, note, changes ({count, at, warning}), transparency, and the
-	callbacks onSync, onAskMove, onCancelMove, onMove, onDisconnect, onDetails.
+	A row at rest is only name + host: a free project needs no label.
+
+	props: project (from the gateway's list), confirming, faded, enabled,
+	note, transparency, and the callbacks onSync, onAskMove, onCancelMove,
+	onMove.
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -26,10 +30,11 @@ local Roact = require(Packages.Roact)
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
 local Button = require(script.Parent.Button)
-local SyncPill = require(script.Parent.SyncPill)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
+
+local BUTTON_ROOM = 100
 
 local function label(theme, props)
 	return e("TextLabel", {
@@ -39,6 +44,7 @@ local function label(theme, props)
 		TextColor3 = props.color or theme.SubTextColor,
 		TextTransparency = props.transparency,
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = props.yAlign or Enum.TextYAlignment.Center,
 		TextTruncate = if props.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
 		TextWrapped = props.wrap == true,
 		AutomaticSize = if props.wrap then Enum.AutomaticSize.Y else Enum.AutomaticSize.None,
@@ -57,6 +63,16 @@ local function windowName(holder)
 	return `{holder.machineLabel or holder.machine} › {holder.name or holder.studioId}`
 end
 
+local function divider(theme, transparency, order)
+	return e("Frame", {
+		Size = UDim2.new(1, 0, 0, 1),
+		LayoutOrder = order,
+		BackgroundColor3 = theme.BorderedContainer.BorderColor,
+		BackgroundTransparency = transparency,
+		BorderSizePixel = 0,
+	})
+end
+
 return function(props)
 	local project = props.project
 	local holder = project.holder
@@ -66,146 +82,54 @@ return function(props)
 		end)
 		else props.transparency
 	local enabled = props.enabled and not props.faded
+	local name = project.name or project.id
 
 	return Theme.with(function(theme)
 		local children = {}
 		local order = 0
-		local function add(name, element)
+		local function add(key, element)
 			order += 1
-			children[name] = element
-			return order
+			children[key] = element
 		end
 
-		-- Top: name, host, and the one button (or the pill).
-		local action = nil
-		if props.here then
-			action = e(SyncPill, {
-				text = if props.agent then "Agent syncing" else "Syncing",
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-			})
-		elseif props.confirming then
-			action = nil
-		elseif project.action == "sync" then
-			action = e(Button, {
-				text = "Sync",
-				enabled = enabled,
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-				onClick = function()
-					props.onSync(project)
-				end,
-			})
-		elseif project.action == "move" then
-			action = e(Button, {
-				text = "Move here",
-				enabled = enabled,
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-				onClick = function()
-					props.onAskMove(project)
-				end,
-			})
-		end
-
-		local host = project.hostLabel or project.machine or ""
-		local sub = if props.here then `from {host}` else host
-		if project.state and project.state ~= "running" then
-			sub ..= ` · {project.state}`
-		end
-
-		add("Top", e("Frame", {
-			Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
-			LayoutOrder = order + 1,
-			BackgroundTransparency = 1,
-		}, {
-			Name = label(theme, {
-				text = project.name or project.id,
+		if props.confirming then
+			-- Move here, asked: which window has it, what happens, Cancel or Move here.
+			add("Ask", label(theme, {
+				text = `Move {name} here?`,
 				bold = true,
 				size = theme.TextSize.Body,
 				color = theme.TextColor,
 				transparency = transparency,
-				sizeUDim = UDim2.new(1, -100, 0, style.LineHeight),
-			}),
-			Sub = label(theme, {
-				text = sub,
-				transparency = transparency,
-				sizeUDim = UDim2.new(1, -100, 0, style.LineHeight),
-				position = UDim2.new(0, 0, 0, style.LineHeight + 2),
-			}),
-			Action = action,
-		}))
-
-		-- Held by another window: name it (grey: a sync elsewhere is not news).
-		if holder and not props.here and not props.confirming then
-			add("Holder", label(theme, {
-				text = "In " .. windowName(holder),
-				transparency = transparency,
 				layoutOrder = order + 1,
+				sizeUDim = UDim2.new(1, 0, 0, style.TitleHeight),
 			}))
-		end
-
-		-- Syncing here: the last changes (Rojo's own details) and Disconnect.
-		if props.here then
-			local changes = props.changes or {}
-			local text = if changes.count and changes.count > 0
-				then `{changes.count} change{if changes.count == 1 then "" else "s"}, {changes.at} ›`
-				else "Details ›"
-			add("Syncing", e("Frame", {
-				Size = UDim2.new(1, 0, 0, style.ButtonHeight + 8),
+			add("Holder", e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.InsetHeight),
 				LayoutOrder = order + 1,
-				BackgroundTransparency = 1,
+				BackgroundColor3 = theme.BackgroundColor,
+				BackgroundTransparency = transparency,
 			}, {
-				Line = e("Frame", {
-					Size = UDim2.new(1, 0, 0, 1),
-					BackgroundColor3 = theme.BorderedContainer.BorderColor,
-					BackgroundTransparency = transparency,
-					BorderSizePixel = 0,
+				Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner) }),
+				Stroke = e("UIStroke", {
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					Color = theme.BorderedContainer.BorderColor,
+					Transparency = transparency,
 				}),
-				Changes = e("TextButton", {
-					Text = text,
-					FontFace = theme.Font.Main,
-					TextSize = theme.TextSize.Small,
-					-- Amber only when Rojo could not apply something: someone should look.
-					TextColor3 = if changes.warning then style.Amber else theme.SubTextColor,
-					TextTransparency = transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					AutoButtonColor = false,
-					BackgroundTransparency = 1,
-					Size = UDim2.new(0.6, 0, 0, style.ButtonHeight),
-					Position = UDim2.new(0, 0, 1, 0),
-					AnchorPoint = Vector2.new(0, 1),
-					[Roact.Event.Activated] = function()
-						props.onDetails()
-					end,
-				}, {
-					Tip = e(Tooltip.Trigger, { text = "Rojo's sync details" }),
+				Padding = e("UIPadding", {
+					PaddingLeft = UDim.new(0, 10),
+					PaddingRight = UDim.new(0, 10),
 				}),
-				Disconnect = e(Button, {
-					text = "Disconnect",
-					position = UDim2.new(1, 0, 1, 0),
-					anchorPoint = Vector2.new(1, 1),
+				Window = label(theme, {
+					text = windowName(holder),
+					color = theme.TextColor,
 					transparency = transparency,
-					onClick = props.onDisconnect,
+					sizeUDim = UDim2.new(1, 0, 1, 0),
 				}),
-			}))
-		end
-
-		-- Move here, asked: say what happens, then Cancel or the amber Move here.
-		if props.confirming then
-			local own = if holder and holder.userStudio then " (your own window)" else ""
-			add("Ask", label(theme, {
-				text = "Move the sync here?",
-				bold = true,
-				color = theme.TextColor,
-				transparency = transparency,
-				layoutOrder = order + 1,
 			}))
 			add("Stops", label(theme, {
-				text = `It stops in {windowName(holder)}{own}.`,
+				text = if holder and holder.userStudio
+					then "Stops your own window there, syncs here."
+					else "Stops it there and syncs here.",
 				wrap = true,
 				transparency = transparency,
 				layoutOrder = order + 1,
@@ -239,6 +163,63 @@ return function(props)
 					end,
 				}),
 			}))
+		else
+			-- At rest: name and host on the left, the one button on the right.
+			local action = nil
+			if project.action == "sync" or project.action == "move" then
+				local move = project.action == "move"
+				action = e(Button, {
+					text = if move then "Move here" else "Sync",
+					enabled = enabled,
+					position = UDim2.new(1, 0, 0.5, 0),
+					anchorPoint = Vector2.new(1, 0.5),
+					transparency = transparency,
+					onClick = function()
+						if move then
+							props.onAskMove(project)
+						else
+							props.onSync(project)
+						end
+					end,
+				})
+			end
+
+			local sub = project.hostLabel or project.machine or ""
+			if project.state and project.state ~= "running" then
+				sub ..= ` · {project.state}`
+			end
+
+			add("Top", e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
+				LayoutOrder = order + 1,
+				BackgroundTransparency = 1,
+			}, {
+				Name = label(theme, {
+					text = name,
+					bold = true,
+					size = theme.TextSize.Body,
+					color = theme.TextColor,
+					transparency = transparency,
+					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
+				}),
+				Host = label(theme, {
+					text = sub,
+					transparency = transparency,
+					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
+					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
+				}),
+				Action = action,
+			}))
+
+			-- Held by another window: name it, quietly, under a thin line.
+			if holder then
+				add("HeldLine", divider(theme, transparency, order + 1))
+				add("Held", label(theme, {
+					text = "In " .. windowName(holder),
+					transparency = transparency,
+					layoutOrder = order + 1,
+				}))
+			end
 		end
 
 		-- What the gateway said about this row (a refusal, a failed sync).
@@ -255,7 +236,7 @@ return function(props)
 		children.Layout = e("UIListLayout", {
 			FillDirection = Enum.FillDirection.Vertical,
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 8),
 		})
 		children.Padding = e("UIPadding", {
 			PaddingTop = UDim.new(0, style.RowPadding),
@@ -266,7 +247,7 @@ return function(props)
 		children.Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner + 2) })
 		children.Stroke = e("UIStroke", {
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Color = if props.confirming then style.Amber else theme.BorderedContainer.BorderColor,
+			Color = theme.BorderedContainer.BorderColor,
 			Transparency = transparency,
 		})
 		-- Why this window can't sync it (or what the gateway knows of it), as the row's tooltip.

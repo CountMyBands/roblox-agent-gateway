@@ -223,8 +223,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
-      // The process runner installs the Rojo plugin on a Mac over its SSH link (only real entry points pass one).
+      // The process runner installs the Rojo plugin on a Mac or Windows machine over its SSH link (only real entry points pass one).
       ...(deps.run ? { run: deps.run } : {}),
+      // A machine paired by code gets the plugin through its app, over the device link.
+      devices,
       ...fd.rojo,
     },
   });

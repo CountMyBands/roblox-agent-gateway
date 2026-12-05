@@ -16,6 +16,11 @@
 //                               processes, launch, stop, write a place, sign-in
 //                               logs, captures); bytes cross in pieces of
 //                               DEVICES_LINK_CHUNK_BYTES
+//   plugin.installChunk / plugin.install
+//                               the gateway's Studio plugin for this machine
+//                               (features/rojo/install.js), in pieces, then
+//                               written into this machine's plugins folder;
+//                               only the plugin file names the gateway writes
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -39,6 +44,8 @@ import WebSocket from 'ws';
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { studioMcpTransport, errorText } from '../machines/backend.js';
 import { fill } from '../core/text.js';
+import { pluginsFolder } from '../features/rojo/adapters.js';
+import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
 import {
   DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
@@ -86,6 +93,7 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   secrets: SecretStore,
  *   studioMcp: Transport,
  *   placeHost?: PlaceHost|null,
+ *   pluginsDir?: string|null,
  *   version?: string,
  *   hostname?: string,
  *   platform?: string,
@@ -98,10 +106,11 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  * }} o
  *   studioMcp: how this machine's StudioMCP starts ({command, args, env}); placeHost: this machine's own place host
  *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost);
+ *   pluginsDir: this machine's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER(_MAC) (tests: a temp folder)
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, version = '', hostname = os.hostname(), platform = process.platform,
+  secrets, studioMcp, placeHost = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
   timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now,
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
@@ -299,6 +308,28 @@ export function createDeviceClient({
   /** @param {*} v */
   const int = (v) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new Error(`not a piece number: ${v}`); return n; };
 
+  /** One piece of a file the hub sends (a place, the plugin), kept until the last. @param {*} p @param {string} what */
+  function takePiece(p, what) {
+    dropAbandoned();
+    const id = String(p.upload ?? '');
+    const parts = uploads.get(id)?.parts ?? [];
+    // A piece out of order means the hub's upload went wrong: drop what came, it won't be finished.
+    if (int(p.index) !== parts.length) { uploads.delete(id); throw new Error(`${what} piece ${p.index} came out of order`); }
+    parts.push(Buffer.from(String(p.data ?? ''), 'base64'));
+    uploads.set(id, { parts, at: now() });
+    return {};
+  }
+
+  /** The whole file the pieces made, checked against its size and count. @param {*} p @param {string} what */
+  function takeUpload(p, what) {
+    const id = String(p.upload ?? '');
+    const parts = uploads.get(id)?.parts ?? [];
+    uploads.delete(id);
+    const bytes = Buffer.concat(parts);
+    if (parts.length !== int(p.pieces) || bytes.length !== int(p.size)) throw new Error(`the ${what} arrived with ${bytes.length} bytes in ${parts.length} pieces, not ${p.size} in ${p.pieces}`);
+    return bytes;
+  }
+
   /** @type {Record<string, (params: *) => Promise<*>|*>} */
   const METHODS = {
     ping: () => ({ pong: true, at: now() }),
@@ -310,23 +341,19 @@ export function createDeviceClient({
     'host.launch': (p) => host().launch(p.spec ?? {}, { background: p.background === true }),
     'host.stopStudio': async (p) => { await host().stopStudio(p.pid, { file: p.file ?? null }); return {}; },
     'host.scanSignIn': () => host().scanSignIn(),
-    'host.writePlaceChunk': (p) => {
-      dropAbandoned();
-      const id = String(p.upload ?? '');
-      const parts = uploads.get(id)?.parts ?? [];
-      // A piece out of order means the hub's upload went wrong: drop what came, it won't be finished.
-      if (int(p.index) !== parts.length) { uploads.delete(id); throw new Error(`place piece ${p.index} came out of order`); }
-      parts.push(Buffer.from(String(p.data ?? ''), 'base64'));
-      uploads.set(id, { parts, at: now() });
-      return {};
-    },
+    'host.writePlaceChunk': (p) => takePiece(p, 'place'),
     'host.writePlace': async (p) => {
-      const id = String(p.upload ?? '');
-      const parts = uploads.get(id)?.parts ?? [];
-      uploads.delete(id);
-      const bytes = Buffer.concat(parts);
-      if (parts.length !== int(p.pieces) || bytes.length !== int(p.size)) throw new Error(`the place arrived with ${bytes.length} bytes in ${parts.length} pieces, not ${p.size} in ${p.pieces}`);
+      const bytes = takeUpload(p, 'place');
       return host().writePlace(String(p.name ?? ''), bytes);
+    },
+    'plugin.installChunk': (p) => takePiece(p, 'plugin'),
+    // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
+    'plugin.install': (p) => {
+      const bytes = takeUpload(p, 'plugin');
+      const remove = Array.isArray(p.remove) ? p.remove.map(checkPluginName) : [];
+      const out = writePluginFiles({ dir: pluginsDir ?? pluginsFolder(), name: checkPluginName(p.name), bytes, remove });
+      log(`installed the gateway's Studio plugin at ${out.installed}`);
+      return out;
     },
     'host.readCapture': async (p) => {
       const read = host().readCapture;

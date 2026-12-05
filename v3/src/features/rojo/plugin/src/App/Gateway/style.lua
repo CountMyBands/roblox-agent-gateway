@@ -1,8 +1,9 @@
 --[[
 	The gateway panel's look in one place, so it can be restyled without
 	touching the components: sizes, and the few colours on top of Studio's
-	theme. Calm: grey when fine, Rojo red (theme.BrandColor) only for a sync
-	in this window, amber only where the person must decide.
+	theme. Calm: grey when fine, Rojo red (theme.BrandColor) only for the
+	Syncing pill of a sync in this window, amber only on the Move here that
+	confirms a move.
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -19,9 +20,11 @@ return {
 	RowPadding = 12,
 	ButtonHeight = 24,
 	LineHeight = 18,
+	TitleHeight = 22,
 	FooterHeight = 28,
-	HeaderHeight = 30,
+	HeaderHeight = 32,
 	SectionHeight = 22,
+	InsetHeight = 28,
 	Corner = 4,
 
 	-- Rows that are not part of a decision fade while one is open.

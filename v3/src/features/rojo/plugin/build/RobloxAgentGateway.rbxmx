@@ -114112,6 +114112,192 @@ return VirtualScroller
           </Properties>
           <Item class="ModuleScript" referent="113">
             <Properties>
+              <string name="Name">ActiveCard</string>
+              <string name="Source"><![CDATA[--[[
+	The project this window syncs, pinned in one card at the top of the panel
+	(Gemini's layout). A person's sync: the project's name, a quiet "This
+	window" on the right, "Served from <machine>". An agent's: the title reads
+	"Agent syncing <project>" (words only, no icon). Under a thin line:
+	Disconnect, and a quiet "Details · 2m ›" that opens Rojo's own
+	patch/diff/error pages (amber only when Rojo could not apply something).
+	The red Syncing pill is in the panel's header, not here.
+
+	props: project (from the gateway's list), agent, note, changes ({ago,
+	warning}), faded, transparency, and the callbacks onDisconnect, onDetails.
+]]
+
+local Rojo = script:FindFirstAncestor("Rojo")
+local Plugin = Rojo.Plugin
+local Packages = Rojo.Packages
+
+local Roact = require(Packages.Roact)
+
+local Theme = require(Plugin.App.Theme)
+local Tooltip = require(Plugin.App.Components.Tooltip)
+local Button = require(script.Parent.Button)
+local style = require(script.Parent.style)
+
+local e = Roact.createElement
+
+local THIS_WINDOW = 90
+
+return function(props)
+	local project = props.project
+	local transparency = if props.faded
+		then props.transparency:map(function(t)
+			return t + (1 - t) * style.FadeWhileConfirming
+		end)
+		else props.transparency
+
+	return Theme.with(function(theme)
+		local name = project.name or project.id
+		local host = project.hostLabel or project.machine or ""
+		local served = `Served from {host}`
+		if project.state and project.state ~= "running" then
+			served ..= ` · {project.state}`
+		end
+		local changes = props.changes or {}
+		local details = if changes.ago then `Details · {changes.ago} ›` else "Details ›"
+
+		local children = {
+			Layout = e("UIListLayout", {
+				FillDirection = Enum.FillDirection.Vertical,
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				Padding = UDim.new(0, 8),
+			}),
+			Padding = e("UIPadding", {
+				PaddingTop = UDim.new(0, style.RowPadding),
+				PaddingBottom = UDim.new(0, style.RowPadding),
+				PaddingLeft = UDim.new(0, style.RowPadding),
+				PaddingRight = UDim.new(0, style.RowPadding),
+			}),
+			Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner + 2) }),
+			Stroke = e("UIStroke", {
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				Color = theme.BorderedContainer.BorderColor,
+				Transparency = transparency,
+			}),
+
+			Top = e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.TitleHeight + style.LineHeight + 2),
+				LayoutOrder = 1,
+				BackgroundTransparency = 1,
+			}, {
+				Title = e("TextLabel", {
+					Text = if props.agent then `Agent syncing {name}` else name,
+					FontFace = theme.Font.Bold,
+					TextSize = theme.TextSize.Medium,
+					TextColor3 = theme.TextColor,
+					TextTransparency = transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					Size = UDim2.new(1, if props.agent then 0 else -THIS_WINDOW, 0, style.TitleHeight),
+					BackgroundTransparency = 1,
+				}),
+				-- A person's sync names where it is; an agent's title already says it.
+				Here = if props.agent
+					then nil
+					else e("TextLabel", {
+						Text = "This window",
+						FontFace = theme.Font.Main,
+						TextSize = theme.TextSize.Small,
+						TextColor3 = theme.SubTextColor,
+						TextTransparency = transparency,
+						TextXAlignment = Enum.TextXAlignment.Right,
+						Size = UDim2.new(0, THIS_WINDOW, 0, style.TitleHeight),
+						Position = UDim2.new(1, 0, 0, 0),
+						AnchorPoint = Vector2.new(1, 0),
+						BackgroundTransparency = 1,
+					}),
+				Served = e("TextLabel", {
+					Text = served,
+					FontFace = theme.Font.Main,
+					TextSize = theme.TextSize.Small,
+					TextColor3 = theme.SubTextColor,
+					TextTransparency = transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					Size = UDim2.new(1, 0, 0, style.LineHeight),
+					Position = UDim2.new(0, 0, 0, style.TitleHeight + 2),
+					BackgroundTransparency = 1,
+				}),
+			}),
+
+			Line = e("Frame", {
+				Size = UDim2.new(1, 0, 0, 1),
+				LayoutOrder = 2,
+				BackgroundColor3 = theme.BorderedContainer.BorderColor,
+				BackgroundTransparency = transparency,
+				BorderSizePixel = 0,
+			}),
+
+			Actions = e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.ButtonHeight),
+				LayoutOrder = 3,
+				BackgroundTransparency = 1,
+			}, {
+				Disconnect = e(Button, {
+					text = "Disconnect",
+					enabled = not props.faded,
+					position = UDim2.new(0, 0, 0, 0),
+					transparency = transparency,
+					onClick = props.onDisconnect,
+				}),
+				Details = e("TextButton", {
+					Text = details,
+					FontFace = theme.Font.Main,
+					TextSize = theme.TextSize.Small,
+					-- Amber only when Rojo could not apply something: someone should look.
+					TextColor3 = if changes.warning then style.Amber else theme.SubTextColor,
+					TextTransparency = transparency,
+					TextXAlignment = Enum.TextXAlignment.Right,
+					AutoButtonColor = false,
+					BackgroundTransparency = 1,
+					Size = UDim2.new(0.5, 0, 1, 0),
+					Position = UDim2.new(1, 0, 0, 0),
+					AnchorPoint = Vector2.new(1, 0),
+					[Roact.Event.Activated] = function()
+						if not props.faded then
+							props.onDetails()
+						end
+					end,
+				}, {
+					Tip = e(Tooltip.Trigger, { text = "Rojo's sync details" }),
+				}),
+			}),
+
+			-- What the gateway said about this sync (a refusal, a failed sync).
+			Note = if props.note
+				then e("TextLabel", {
+					Text = props.note,
+					FontFace = theme.Font.Main,
+					TextSize = theme.TextSize.Small,
+					TextColor3 = theme.SubTextColor,
+					TextTransparency = transparency,
+					TextWrapped = true,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					AutomaticSize = Enum.AutomaticSize.Y,
+					Size = UDim2.new(1, 0, 0, 0),
+					LayoutOrder = 4,
+					BackgroundTransparency = 1,
+				})
+				else nil,
+		}
+
+		return e("Frame", {
+			Size = UDim2.new(1, 0, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundColor3 = theme.BorderedContainer.BackgroundColor,
+			BackgroundTransparency = transparency,
+			LayoutOrder = props.layoutOrder,
+		}, children)
+	end)
+end
+]]></string>
+            </Properties>
+          </Item>
+          <Item class="ModuleScript" referent="114">
+            <Properties>
               <string name="Name">Button</string>
               <string name="Source"><![CDATA[--[[
 	A small flat button for the gateway panel: grey border, text in Studio's
@@ -114173,26 +114359,30 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="114">
+          <Item class="ModuleScript" referent="115">
             <Properties>
               <string name="Name">ProjectRow</string>
               <string name="Source"><![CDATA[--[[
-	One project in the gateway panel: its name, the machine that hosts it,
-	and one button. The project's row grows in place for what is going on:
+	One project under "Other projects" in the gateway panel (Gemini's layout):
+	its name, the machine that hosts it, and one button. A project this
+	window syncs is not a row: it is the ActiveCard on top.
 
 	  free              "Sync"
-	  another window    a grey line naming it, and "Move here" (when this
-	                    window may take it)
-	  this window       the red Syncing pill ("Agent syncing" when an agent
-	                    connected it), "from <machine>", a quiet line with the
-	                    last changes that opens Rojo's own details, Disconnect
-	  confirming        "Move the sync here? It stops in <window>." with
-	                    Cancel and the one amber Move here
+	  another window    "Move here" (when this window may take it), and
+	                    under a thin line the window that has it:
+	                    "In <machine> › <window>" (grey: a sync
+	                    elsewhere is not news)
+	  confirming        the row grows in place: "Move <project> here?", the
+	                    holder's window, "Stops it there and syncs here.",
+	                    Cancel and the one amber Move here. Grey
+	                    border, no dot: amber is only that button.
 	  can't             no button; the reason is the row's tooltip
 
-	props: project (from the gateway's list), here, agent, confirming, faded,
-	enabled, note, changes ({count, at, warning}), transparency, and the
-	callbacks onSync, onAskMove, onCancelMove, onMove, onDisconnect, onDetails.
+	A row at rest is only name + host: a free project needs no label.
+
+	props: project (from the gateway's list), confirming, faded, enabled,
+	note, transparency, and the callbacks onSync, onAskMove, onCancelMove,
+	onMove.
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -114204,10 +114394,11 @@ local Roact = require(Packages.Roact)
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
 local Button = require(script.Parent.Button)
-local SyncPill = require(script.Parent.SyncPill)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
+
+local BUTTON_ROOM = 100
 
 local function label(theme, props)
 	return e("TextLabel", {
@@ -114217,6 +114408,7 @@ local function label(theme, props)
 		TextColor3 = props.color or theme.SubTextColor,
 		TextTransparency = props.transparency,
 		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = props.yAlign or Enum.TextYAlignment.Center,
 		TextTruncate = if props.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
 		TextWrapped = props.wrap == true,
 		AutomaticSize = if props.wrap then Enum.AutomaticSize.Y else Enum.AutomaticSize.None,
@@ -114235,6 +114427,16 @@ local function windowName(holder)
 	return `{holder.machineLabel or holder.machine} › {holder.name or holder.studioId}`
 end
 
+local function divider(theme, transparency, order)
+	return e("Frame", {
+		Size = UDim2.new(1, 0, 0, 1),
+		LayoutOrder = order,
+		BackgroundColor3 = theme.BorderedContainer.BorderColor,
+		BackgroundTransparency = transparency,
+		BorderSizePixel = 0,
+	})
+end
+
 return function(props)
 	local project = props.project
 	local holder = project.holder
@@ -114244,146 +114446,54 @@ return function(props)
 		end)
 		else props.transparency
 	local enabled = props.enabled and not props.faded
+	local name = project.name or project.id
 
 	return Theme.with(function(theme)
 		local children = {}
 		local order = 0
-		local function add(name, element)
+		local function add(key, element)
 			order += 1
-			children[name] = element
-			return order
+			children[key] = element
 		end
 
-		-- Top: name, host, and the one button (or the pill).
-		local action = nil
-		if props.here then
-			action = e(SyncPill, {
-				text = if props.agent then "Agent syncing" else "Syncing",
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-			})
-		elseif props.confirming then
-			action = nil
-		elseif project.action == "sync" then
-			action = e(Button, {
-				text = "Sync",
-				enabled = enabled,
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-				onClick = function()
-					props.onSync(project)
-				end,
-			})
-		elseif project.action == "move" then
-			action = e(Button, {
-				text = "Move here",
-				enabled = enabled,
-				position = UDim2.new(1, 0, 0, 0),
-				anchorPoint = Vector2.new(1, 0),
-				transparency = transparency,
-				onClick = function()
-					props.onAskMove(project)
-				end,
-			})
-		end
-
-		local host = project.hostLabel or project.machine or ""
-		local sub = if props.here then `from {host}` else host
-		if project.state and project.state ~= "running" then
-			sub ..= ` · {project.state}`
-		end
-
-		add("Top", e("Frame", {
-			Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
-			LayoutOrder = order + 1,
-			BackgroundTransparency = 1,
-		}, {
-			Name = label(theme, {
-				text = project.name or project.id,
+		if props.confirming then
+			-- Move here, asked: which window has it, what happens, Cancel or Move here.
+			add("Ask", label(theme, {
+				text = `Move {name} here?`,
 				bold = true,
 				size = theme.TextSize.Body,
 				color = theme.TextColor,
 				transparency = transparency,
-				sizeUDim = UDim2.new(1, -100, 0, style.LineHeight),
-			}),
-			Sub = label(theme, {
-				text = sub,
-				transparency = transparency,
-				sizeUDim = UDim2.new(1, -100, 0, style.LineHeight),
-				position = UDim2.new(0, 0, 0, style.LineHeight + 2),
-			}),
-			Action = action,
-		}))
-
-		-- Held by another window: name it (grey: a sync elsewhere is not news).
-		if holder and not props.here and not props.confirming then
-			add("Holder", label(theme, {
-				text = "In " .. windowName(holder),
-				transparency = transparency,
 				layoutOrder = order + 1,
+				sizeUDim = UDim2.new(1, 0, 0, style.TitleHeight),
 			}))
-		end
-
-		-- Syncing here: the last changes (Rojo's own details) and Disconnect.
-		if props.here then
-			local changes = props.changes or {}
-			local text = if changes.count and changes.count > 0
-				then `{changes.count} change{if changes.count == 1 then "" else "s"}, {changes.at} ›`
-				else "Details ›"
-			add("Syncing", e("Frame", {
-				Size = UDim2.new(1, 0, 0, style.ButtonHeight + 8),
+			add("Holder", e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.InsetHeight),
 				LayoutOrder = order + 1,
-				BackgroundTransparency = 1,
+				BackgroundColor3 = theme.BackgroundColor,
+				BackgroundTransparency = transparency,
 			}, {
-				Line = e("Frame", {
-					Size = UDim2.new(1, 0, 0, 1),
-					BackgroundColor3 = theme.BorderedContainer.BorderColor,
-					BackgroundTransparency = transparency,
-					BorderSizePixel = 0,
+				Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner) }),
+				Stroke = e("UIStroke", {
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					Color = theme.BorderedContainer.BorderColor,
+					Transparency = transparency,
 				}),
-				Changes = e("TextButton", {
-					Text = text,
-					FontFace = theme.Font.Main,
-					TextSize = theme.TextSize.Small,
-					-- Amber only when Rojo could not apply something: someone should look.
-					TextColor3 = if changes.warning then style.Amber else theme.SubTextColor,
-					TextTransparency = transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					AutoButtonColor = false,
-					BackgroundTransparency = 1,
-					Size = UDim2.new(0.6, 0, 0, style.ButtonHeight),
-					Position = UDim2.new(0, 0, 1, 0),
-					AnchorPoint = Vector2.new(0, 1),
-					[Roact.Event.Activated] = function()
-						props.onDetails()
-					end,
-				}, {
-					Tip = e(Tooltip.Trigger, { text = "Rojo's sync details" }),
+				Padding = e("UIPadding", {
+					PaddingLeft = UDim.new(0, 10),
+					PaddingRight = UDim.new(0, 10),
 				}),
-				Disconnect = e(Button, {
-					text = "Disconnect",
-					position = UDim2.new(1, 0, 1, 0),
-					anchorPoint = Vector2.new(1, 1),
+				Window = label(theme, {
+					text = windowName(holder),
+					color = theme.TextColor,
 					transparency = transparency,
-					onClick = props.onDisconnect,
+					sizeUDim = UDim2.new(1, 0, 1, 0),
 				}),
-			}))
-		end
-
-		-- Move here, asked: say what happens, then Cancel or the amber Move here.
-		if props.confirming then
-			local own = if holder and holder.userStudio then " (your own window)" else ""
-			add("Ask", label(theme, {
-				text = "Move the sync here?",
-				bold = true,
-				color = theme.TextColor,
-				transparency = transparency,
-				layoutOrder = order + 1,
 			}))
 			add("Stops", label(theme, {
-				text = `It stops in {windowName(holder)}{own}.`,
+				text = if holder and holder.userStudio
+					then "Stops your own window there, syncs here."
+					else "Stops it there and syncs here.",
 				wrap = true,
 				transparency = transparency,
 				layoutOrder = order + 1,
@@ -114417,6 +114527,63 @@ return function(props)
 					end,
 				}),
 			}))
+		else
+			-- At rest: name and host on the left, the one button on the right.
+			local action = nil
+			if project.action == "sync" or project.action == "move" then
+				local move = project.action == "move"
+				action = e(Button, {
+					text = if move then "Move here" else "Sync",
+					enabled = enabled,
+					position = UDim2.new(1, 0, 0.5, 0),
+					anchorPoint = Vector2.new(1, 0.5),
+					transparency = transparency,
+					onClick = function()
+						if move then
+							props.onAskMove(project)
+						else
+							props.onSync(project)
+						end
+					end,
+				})
+			end
+
+			local sub = project.hostLabel or project.machine or ""
+			if project.state and project.state ~= "running" then
+				sub ..= ` · {project.state}`
+			end
+
+			add("Top", e("Frame", {
+				Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
+				LayoutOrder = order + 1,
+				BackgroundTransparency = 1,
+			}, {
+				Name = label(theme, {
+					text = name,
+					bold = true,
+					size = theme.TextSize.Body,
+					color = theme.TextColor,
+					transparency = transparency,
+					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
+				}),
+				Host = label(theme, {
+					text = sub,
+					transparency = transparency,
+					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
+					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
+				}),
+				Action = action,
+			}))
+
+			-- Held by another window: name it, quietly, under a thin line.
+			if holder then
+				add("HeldLine", divider(theme, transparency, order + 1))
+				add("Held", label(theme, {
+					text = "In " .. windowName(holder),
+					transparency = transparency,
+					layoutOrder = order + 1,
+				}))
+			end
 		end
 
 		-- What the gateway said about this row (a refusal, a failed sync).
@@ -114433,7 +114600,7 @@ return function(props)
 		children.Layout = e("UIListLayout", {
 			FillDirection = Enum.FillDirection.Vertical,
 			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 6),
+			Padding = UDim.new(0, 8),
 		})
 		children.Padding = e("UIPadding", {
 			PaddingTop = UDim.new(0, style.RowPadding),
@@ -114444,7 +114611,7 @@ return function(props)
 		children.Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner + 2) })
 		children.Stroke = e("UIStroke", {
 			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			Color = if props.confirming then style.Amber else theme.BorderedContainer.BorderColor,
+			Color = theme.BorderedContainer.BorderColor,
 			Transparency = transparency,
 		})
 		-- Why this window can't sync it (or what the gateway knows of it), as the row's tooltip.
@@ -114464,15 +114631,26 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="115">
+          <Item class="ModuleScript" referent="116">
             <Properties>
               <string name="Name">ProjectsPage</string>
               <string name="Source"><![CDATA[--[[
-	The gateway panel's one page: every Rojo project the gateway knows, on
-	any machine. The place's own projects come first ("This place"), the rest
-	under "Other places"; each is a ProjectRow with one button. While a Move
-	here is being confirmed the other rows fade and do nothing. The bottom
-	line is the gateway's status (StatusLine).
+	The gateway panel's one page (Gemini's layout): every Rojo project the
+	gateway knows, on any machine.
+
+	  header        the red Syncing pill (R mark + "Syncing") while this
+	                window syncs, else "Projects <count>"
+	  ActiveCard    the project this window syncs (a person's or an
+	                agent's), pinned on top
+	  ProjectRow    every other project, the place's own first, under
+	                "Other projects" when a card is above them; while a Move
+	                here is being confirmed the other rows and the card fade
+	                and do nothing
+	  StatusLine    this window's name as the gateway sees it and the gear;
+	                when the gateway is down, "Can't reach the gateway" and
+	                Retry (the buttons go grey)
+
+	No refresh button: the panel polls (App's report loop).
 
 	props (from App): projects, online, window, holds, note, confirmMove,
 	syncingId, patchData, transparency, and the callbacks onSync, onAskMove,
@@ -114486,21 +114664,36 @@ local Packages = Rojo.Packages
 local Roact = require(Packages.Roact)
 
 local PatchSet = require(Plugin.PatchSet)
+local timeUtil = require(Plugin.timeUtil)
 local Theme = require(Plugin.App.Theme)
+local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
+local ActiveCard = require(script.Parent.ActiveCard)
 local ProjectRow = require(script.Parent.ProjectRow)
 local StatusLine = require(script.Parent.StatusLine)
+local SyncPill = require(script.Parent.SyncPill)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
 
--- The last changes Rojo applied here, for the syncing row's quiet line.
+-- Rojo's own age units, one letter each: "now", "2m", "3h", "5d".
+local SHORT_UNIT = { year = "y", month = "mo", week = "w", day = "d", hour = "h", minute = "m" }
+
+local function shortAge(seconds: number): string
+	for _, unit in timeUtil.AGE_UNITS do
+		if seconds >= unit[1] then
+			return `{math.floor(seconds / unit[1])}{SHORT_UNIT[unit[2]]}`
+		end
+	end
+	return "now"
+end
+
+-- The last changes Rojo applied here, for the card's quiet Details line.
 local function changesOf(patchData)
-	if patchData == nil or patchData.patch == nil then
+	if patchData == nil or patchData.timestamp == nil then
 		return nil
 	end
 	return {
-		count = PatchSet.countInstances(patchData.patch),
-		at = os.date("%H:%M", patchData.timestamp),
+		ago = shortAge(math.max(0, os.time() - patchData.timestamp)),
 		warning = patchData.unapplied ~= nil and not PatchSet.isEmpty(patchData.unapplied),
 	}
 end
@@ -114512,7 +114705,7 @@ return function(props)
 	local note = props.note
 
 	return Theme.with(function(theme)
-		local function section(text, order)
+		local function caption(text, order)
 			return e("TextLabel", {
 				Text = text,
 				FontFace = theme.Font.Main,
@@ -114527,32 +114720,22 @@ return function(props)
 			})
 		end
 
-		local function row(project, order)
-			local here = project.action == "here" or (holds ~= nil and holds.id == project.id)
-			return e(ProjectRow, {
-				project = project,
-				here = here,
-				agent = here and holds ~= nil and holds.by == "agent",
-				confirming = confirming == project.id,
-				faded = confirming ~= nil and confirming ~= project.id,
-				enabled = props.online ~= false,
-				note = if note and note.project == project.id then note.text else nil,
-				changes = if here and props.syncingId == project.id then changesOf(props.patchData) else nil,
-				layoutOrder = order,
-				transparency = props.transparency,
-				onSync = props.onSync,
-				onAskMove = props.onAskMove,
-				onCancelMove = props.onCancelMove,
-				onMove = props.onMove,
-				onDisconnect = props.onDisconnect,
-				onDetails = props.onDetails,
-			})
+		local function noteFor(project)
+			return if note and note.project == project.id then note.text else nil
 		end
 
+		-- The project this window syncs (one per window), and the rest: the
+		-- place's own first.
+		local active = nil
 		local mine, others = {}, {}
 		for _, project in projects do
-			table.insert(if project.placeMatches then mine else others, project)
+			if active == nil and (project.action == "here" or (holds ~= nil and holds.id == project.id)) then
+				active = project
+			else
+				table.insert(if project.placeMatches then mine else others, project)
+			end
 		end
+		local rest = table.move(others, 1, #others, #mine + 1, mine)
 
 		local list = {}
 		local order = 0
@@ -114560,20 +114743,40 @@ return function(props)
 			order += 1
 			list[key] = element
 		end
-		if #mine > 0 then
-			put("ThisPlace", section("This place", order + 1))
-			for _, project in mine do
-				put("P_" .. project.id, row(project, order + 1))
+
+		if active then
+			put("Active", e(ActiveCard, {
+				project = active,
+				agent = holds ~= nil and holds.id == active.id and holds.by == "agent",
+				note = noteFor(active),
+				changes = if props.syncingId == active.id then changesOf(props.patchData) else nil,
+				faded = confirming ~= nil,
+				layoutOrder = order + 1,
+				transparency = props.transparency,
+				onDisconnect = props.onDisconnect,
+				onDetails = props.onDetails,
+			}))
+			if #rest > 0 then
+				put("Others", caption("Other projects", order + 1))
 			end
 		end
-		if #others > 0 then
-			put("OtherPlaces", section(if #mine > 0 then "Other places" else "Projects", order + 1))
-			for _, project in others do
-				put("P_" .. project.id, row(project, order + 1))
-			end
+		for _, project in rest do
+			put("P_" .. project.id, e(ProjectRow, {
+				project = project,
+				confirming = confirming == project.id,
+				faded = confirming ~= nil and confirming ~= project.id,
+				enabled = props.online ~= false,
+				note = noteFor(project),
+				layoutOrder = order + 1,
+				transparency = props.transparency,
+				onSync = props.onSync,
+				onAskMove = props.onAskMove,
+				onCancelMove = props.onCancelMove,
+				onMove = props.onMove,
+			}))
 		end
 		if #projects == 0 and props.online then
-			put("Empty", section("No Rojo projects in the gateway yet", order + 1))
+			put("Empty", caption("No Rojo projects in the gateway yet", order + 1))
 		end
 		-- A note that is not about one row (the gateway refused this plugin, say).
 		if note and note.project == nil then
@@ -114597,16 +114800,58 @@ return function(props)
 			Padding = UDim.new(0, style.RowGap),
 		})
 		list.Padding = e("UIPadding", {
-			PaddingRight = UDim.new(0, 2),
+			PaddingTop = UDim.new(0, 1),
+			PaddingLeft = UDim.new(0, 1),
+			PaddingRight = UDim.new(0, 3),
 			PaddingBottom = UDim.new(0, style.RowGap),
 		})
+
+		-- Header: the pill while this window syncs, else "Projects <count>".
+		local header
+		if active then
+			header = {
+				Pill = e(SyncPill, {
+					text = "Syncing",
+					position = UDim2.new(0, 0, 0.5, 0),
+					anchorPoint = Vector2.new(0, 0.5),
+					transparency = props.transparency,
+				}),
+			}
+		else
+			local title = getTextBoundsAsync("Projects", theme.Font.Bold, theme.TextSize.Medium, math.huge)
+			header = {
+				Title = e("TextLabel", {
+					Text = "Projects",
+					FontFace = theme.Font.Bold,
+					TextSize = theme.TextSize.Medium,
+					TextColor3 = theme.TextColor,
+					TextTransparency = props.transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					Size = UDim2.new(0, title.X + 2, 1, 0),
+					BackgroundTransparency = 1,
+				}),
+				Count = if #projects > 0
+					then e("TextLabel", {
+						Text = tostring(#projects),
+						FontFace = theme.Font.Main,
+						TextSize = theme.TextSize.Small,
+						TextColor3 = theme.SubTextColor,
+						TextTransparency = props.transparency,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						Size = UDim2.new(0, 40, 1, 0),
+						Position = UDim2.new(0, title.X + 8, 0, 0),
+						BackgroundTransparency = 1,
+					})
+					else nil,
+			}
+		end
 
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
 		}, {
 			Padding = e("UIPadding", {
-				PaddingTop = UDim.new(0, style.Padding),
+				PaddingTop = UDim.new(0, 8),
 				PaddingBottom = UDim.new(0, 4),
 				PaddingLeft = UDim.new(0, style.Padding),
 				PaddingRight = UDim.new(0, style.Padding),
@@ -114615,32 +114860,11 @@ return function(props)
 			Header = e("Frame", {
 				Size = UDim2.new(1, 0, 0, style.HeaderHeight),
 				BackgroundTransparency = 1,
-			}, {
-				Mark = e("ImageLabel", {
-					Image = style.RojoMark,
-					ImageColor3 = theme.BrandColor,
-					ImageTransparency = props.transparency,
-					Size = UDim2.new(0, 18, 0, 18),
-					Position = UDim2.new(0, 0, 0.5, 0),
-					AnchorPoint = Vector2.new(0, 0.5),
-					BackgroundTransparency = 1,
-				}),
-				Title = e("TextLabel", {
-					Text = "Projects",
-					FontFace = theme.Font.Bold,
-					TextSize = theme.TextSize.Medium,
-					TextColor3 = theme.TextColor,
-					TextTransparency = props.transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					Size = UDim2.new(1, -26, 1, 0),
-					Position = UDim2.new(0, 26, 0, 0),
-					BackgroundTransparency = 1,
-				}),
-			}),
+			}, header),
 
 			List = e("ScrollingFrame", {
-				Size = UDim2.new(1, 0, 1, -(style.HeaderHeight + style.FooterHeight + 4)),
-				Position = UDim2.new(0, 0, 0, style.HeaderHeight + 2),
+				Size = UDim2.new(1, 0, 1, -(style.HeaderHeight + style.FooterHeight + 10)),
+				Position = UDim2.new(0, 0, 0, style.HeaderHeight + 6),
 				CanvasSize = UDim2.new(0, 0, 0, 0),
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
 				ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -114663,7 +114887,7 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="116">
+          <Item class="ModuleScript" referent="117">
             <Properties>
               <string name="Name">StatusLine</string>
               <string name="Source"><![CDATA[--[[
@@ -114770,13 +114994,13 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="117">
+          <Item class="ModuleScript" referent="118">
             <Properties>
               <string name="Name">SyncPill</string>
               <string name="Source"><![CDATA[--[[
-	The one red thing in the panel: a Rojo-red outlined pill with the R mark,
-	on the row this window syncs ("Syncing", or "Agent syncing" when an agent
-	connected it). Never shown for a sync in another window.
+	The one red thing in the panel: a Rojo-red outlined pill with the R mark
+	and "Syncing", in the panel's header while this window syncs (a person's
+	sync or an agent's). Never shown for a sync in another window.
 	props: text, position, anchorPoint, transparency
 ]]
 
@@ -114793,13 +115017,13 @@ local style = require(script.Parent.style)
 local e = Roact.createElement
 
 local MARK = 14
-local HEIGHT = 22
+local HEIGHT = 24
 
 return function(props)
 	return Theme.with(function(theme)
-		local text = getTextBoundsAsync(props.text, theme.Font.Main, theme.TextSize.Small, math.huge)
+		local text = getTextBoundsAsync(props.text, theme.Font.Bold, theme.TextSize.Small, math.huge)
 		return e("Frame", {
-			Size = UDim2.new(0, text.X + MARK + 22, 0, HEIGHT),
+			Size = UDim2.new(0, text.X + MARK + 24, 0, HEIGHT),
 			Position = props.position,
 			AnchorPoint = props.anchorPoint,
 			BackgroundTransparency = 1,
@@ -114808,6 +115032,7 @@ return function(props)
 			Stroke = e("UIStroke", {
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 				Color = theme.BrandColor,
+				Thickness = 1.5,
 				Transparency = props.transparency,
 			}),
 			Mark = e("ImageLabel", {
@@ -114815,18 +115040,18 @@ return function(props)
 				ImageColor3 = theme.BrandColor,
 				ImageTransparency = props.transparency,
 				Size = UDim2.new(0, MARK, 0, MARK),
-				Position = UDim2.new(0, 7, 0.5, 0),
+				Position = UDim2.new(0, 8, 0.5, 0),
 				AnchorPoint = Vector2.new(0, 0.5),
 				BackgroundTransparency = 1,
 			}),
 			Text = e("TextLabel", {
 				Text = props.text,
-				FontFace = theme.Font.Main,
+				FontFace = theme.Font.Bold,
 				TextSize = theme.TextSize.Small,
 				TextColor3 = theme.TextColor,
 				TextTransparency = props.transparency,
-				Size = UDim2.new(1, -(MARK + 12), 1, 0),
-				Position = UDim2.new(0, MARK + 10, 0, 0),
+				Size = UDim2.new(1, -(MARK + 13), 1, 0),
+				Position = UDim2.new(0, MARK + 13, 0, 0),
 				TextXAlignment = Enum.TextXAlignment.Left,
 				BackgroundTransparency = 1,
 			}),
@@ -114836,14 +115061,15 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="118">
+          <Item class="ModuleScript" referent="119">
             <Properties>
               <string name="Name">style</string>
               <string name="Source"><![CDATA[--[[
 	The gateway panel's look in one place, so it can be restyled without
 	touching the components: sizes, and the few colours on top of Studio's
-	theme. Calm: grey when fine, Rojo red (theme.BrandColor) only for a sync
-	in this window, amber only where the person must decide.
+	theme. Calm: grey when fine, Rojo red (theme.BrandColor) only for the
+	Syncing pill of a sync in this window, amber only on the Move here that
+	confirms a move.
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -114860,9 +115086,11 @@ return {
 	RowPadding = 12,
 	ButtonHeight = 24,
 	LineHeight = 18,
+	TitleHeight = 22,
 	FooterHeight = 28,
-	HeaderHeight = 30,
+	HeaderHeight = 32,
 	SectionHeight = 22,
+	InsetHeight = 28,
 	Corner = 4,
 
 	-- Rows that are not part of a decision fade while one is open.
@@ -114875,7 +115103,7 @@ return {
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="119">
+        <Item class="ModuleScript" referent="120">
           <Properties>
             <string name="Name">Page</string>
             <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -114953,7 +115181,7 @@ return Page
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="120">
+        <Item class="ModuleScript" referent="121">
           <Properties>
             <string name="Name">StatusPages</string>
             <string name="Source"><![CDATA[return {
@@ -114965,7 +115193,7 @@ return Page
 }
 ]]></string>
           </Properties>
-          <Item class="ModuleScript" referent="121">
+          <Item class="ModuleScript" referent="122">
             <Properties>
               <string name="Name">Confirming</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -115218,7 +115446,7 @@ return ConfirmingPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="122">
+          <Item class="ModuleScript" referent="123">
             <Properties>
               <string name="Name">Connected</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -115863,7 +116091,7 @@ return ConnectedPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="123">
+          <Item class="ModuleScript" referent="124">
             <Properties>
               <string name="Name">Connecting</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -115916,7 +116144,7 @@ return ConnectingPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="124">
+          <Item class="ModuleScript" referent="125">
             <Properties>
               <string name="Name">Error</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116097,7 +116325,7 @@ return ErrorPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="125">
+          <Item class="ModuleScript" referent="126">
             <Properties>
               <string name="Name">Settings</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116375,7 +116603,7 @@ end
 return SettingsPage
 ]]></string>
             </Properties>
-            <Item class="ModuleScript" referent="126">
+            <Item class="ModuleScript" referent="127">
               <Properties>
                 <string name="Name">Setting</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116635,7 +116863,7 @@ return Setting
             </Item>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="127">
+        <Item class="ModuleScript" referent="128">
           <Properties>
             <string name="Name">Theme</string>
             <string name="Source"><![CDATA[--[[
@@ -116908,7 +117136,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="128">
+        <Item class="ModuleScript" referent="129">
           <Properties>
             <string name="Name">bindingUtil</string>
             <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116973,7 +117201,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="129">
+        <Item class="ModuleScript" referent="130">
           <Properties>
             <string name="Name">getTextBoundsAsync</string>
             <string name="Source"><![CDATA[local TextService = game:GetService("TextService")
@@ -117021,7 +117249,7 @@ return getTextBoundsAsync
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="130">
+      <Item class="ModuleScript" referent="131">
         <Properties>
           <string name="Name">Assets</string>
           <string name="Source"><![CDATA[local strict = require(script.Parent.strict)
@@ -117113,7 +117341,7 @@ return Assets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="131">
+      <Item class="ModuleScript" referent="132">
         <Properties>
           <string name="Name">ChangeBatcher</string>
           <string name="Source"><![CDATA[--[[
@@ -117199,7 +117427,7 @@ end
 return ChangeBatcher
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="132">
+        <Item class="ModuleScript" referent="133">
           <Properties>
             <string name="Name">createPatchSet</string>
             <string name="Source"><![CDATA[--[[
@@ -117246,7 +117474,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="133">
+        <Item class="ModuleScript" referent="134">
           <Properties>
             <string name="Name">encodePatchUpdate</string>
             <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Parent.Packages
@@ -117292,7 +117520,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="134">
+        <Item class="ModuleScript" referent="135">
           <Properties>
             <string name="Name">encodeProperty</string>
             <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Parent.Packages
@@ -117321,7 +117549,7 @@ end
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="135">
+      <Item class="ModuleScript" referent="136">
         <Properties>
           <string name="Name">Config</string>
           <string name="Source"><![CDATA[local strict = require(script.Parent.strict)
@@ -117357,7 +117585,7 @@ return strict("Config", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="136">
+      <Item class="ModuleScript" referent="137">
         <Properties>
           <string name="Name">Dictionary</string>
           <string name="Source"><![CDATA[--[[
@@ -117396,7 +117624,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="137">
+      <Item class="ModuleScript" referent="138">
         <Properties>
           <string name="Name">Gateway</string>
           <string name="Source"><![CDATA[--[[
@@ -117511,7 +117739,7 @@ return Gateway
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="138">
+      <Item class="ModuleScript" referent="139">
         <Properties>
           <string name="Name">GatewayAuth</string>
           <string name="Source"><![CDATA[--[[
@@ -117548,7 +117776,7 @@ return GatewayAuth
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="139">
+      <Item class="ModuleScript" referent="140">
         <Properties>
           <string name="Name">GatewayConfig</string>
           <string name="Source"><![CDATA[--[[
@@ -117575,7 +117803,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="140">
+      <Item class="ModuleScript" referent="141">
         <Properties>
           <string name="Name">InstanceMap</string>
           <string name="Source"><![CDATA[local RunService = game:GetService("RunService")
@@ -117822,7 +118050,7 @@ return InstanceMap
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="141">
+      <Item class="ModuleScript" referent="142">
         <Properties>
           <string name="Name">PatchSet</string>
           <string name="Source"><![CDATA[--[[
@@ -118238,7 +118466,7 @@ return PatchSet
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="142">
+      <Item class="ModuleScript" referent="143">
         <Properties>
           <string name="Name">PatchTree</string>
           <string name="Source"><![CDATA[--[[
@@ -118782,7 +119010,7 @@ return PatchTree
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="143">
+      <Item class="ModuleScript" referent="144">
         <Properties>
           <string name="Name">Reconciler</string>
           <string name="Source"><![CDATA[--[[
@@ -118839,7 +119067,7 @@ end
 return Reconciler
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="144">
+        <Item class="ModuleScript" referent="145">
           <Properties>
             <string name="Name">Error</string>
             <string name="Source"><![CDATA[--[[
@@ -118883,7 +119111,7 @@ return Error
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="145">
+        <Item class="ModuleScript" referent="146">
           <Properties>
             <string name="Name">applyPatch</string>
             <string name="Source"><![CDATA[--[[
@@ -119129,7 +119357,7 @@ return applyPatch
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="146">
+        <Item class="ModuleScript" referent="147">
           <Properties>
             <string name="Name">countMatchingProperties</string>
             <string name="Source"><![CDATA[--[[
@@ -119179,7 +119407,7 @@ return countMatchingProperties
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="147">
+        <Item class="ModuleScript" referent="148">
           <Properties>
             <string name="Name">decodeValue</string>
             <string name="Source"><![CDATA[--[[
@@ -119228,7 +119456,7 @@ return decodeValue
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="148">
+        <Item class="ModuleScript" referent="149">
           <Properties>
             <string name="Name">diff</string>
             <string name="Source"><![CDATA[--[[
@@ -119423,7 +119651,7 @@ return diff
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="149">
+        <Item class="ModuleScript" referent="150">
           <Properties>
             <string name="Name">getProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -119494,7 +119722,7 @@ return getProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="150">
+        <Item class="ModuleScript" referent="151">
           <Properties>
             <string name="Name">hydrate</string>
             <string name="Source"><![CDATA[--[[
@@ -119688,7 +119916,7 @@ return hydrate
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="151">
+        <Item class="ModuleScript" referent="152">
           <Properties>
             <string name="Name">reify</string>
             <string name="Source"><![CDATA[--[[
@@ -119847,7 +120075,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="152">
+        <Item class="ModuleScript" referent="153">
           <Properties>
             <string name="Name">setProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -119905,7 +120133,7 @@ return setProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="153">
+        <Item class="ModuleScript" referent="154">
           <Properties>
             <string name="Name">trueEquals</string>
             <string name="Source"><![CDATA[--[[
@@ -120012,7 +120240,7 @@ return trueEquals
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="154">
+      <Item class="ModuleScript" referent="155">
         <Properties>
           <string name="Name">ServeSession</string>
           <string name="Source"><![CDATA[local StudioService = game:GetService("StudioService")
@@ -120609,7 +120837,7 @@ return ServeSession
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="155">
+      <Item class="ModuleScript" referent="156">
         <Properties>
           <string name="Name">Settings</string>
           <string name="Source"><![CDATA[--[[
@@ -120740,7 +120968,7 @@ return Settings
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="156">
+      <Item class="ModuleScript" referent="157">
         <Properties>
           <string name="Name">Timer</string>
           <string name="Source"><![CDATA[local Settings = require(script.Parent.Settings)
@@ -120803,7 +121031,7 @@ return Timer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="157">
+      <Item class="ModuleScript" referent="158">
         <Properties>
           <string name="Name">Types</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -120922,7 +121150,7 @@ return strict("Types", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="158">
+      <Item class="ModuleScript" referent="159">
         <Properties>
           <string name="Name">Version</string>
           <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -121161,7 +121389,7 @@ return Version
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="159">
+      <Item class="ModuleScript" referent="160">
         <Properties>
           <string name="Name">ignorePlaceIds</string>
           <string name="Source"><![CDATA[--[[
@@ -121194,7 +121422,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="160">
+      <Item class="ModuleScript" referent="161">
         <Properties>
           <string name="Name">invariant</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121230,7 +121458,7 @@ return invariant
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="161">
+      <Item class="ModuleScript" referent="162">
         <Properties>
           <string name="Name">orderSwaps</string>
           <string name="Source"><![CDATA[--[[
@@ -121280,7 +121508,7 @@ return orderSwaps
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="162">
+      <Item class="ModuleScript" referent="163">
         <Properties>
           <string name="Name">placeProjects</string>
           <string name="Source"><![CDATA[--[[
@@ -121329,7 +121557,7 @@ return placeProjects
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="163">
+      <Item class="ModuleScript" referent="164">
         <Properties>
           <string name="Name">preloadAssets</string>
           <string name="Source"><![CDATA[local ContentProvider = game:GetService("ContentProvider")
@@ -121368,7 +121596,7 @@ return preloadAssets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="164">
+      <Item class="ModuleScript" referent="165">
         <Properties>
           <string name="Name">soundPlayer</string>
           <string name="Source"><![CDATA[-- Sounds only play in Edit mode when parented to a plugin widget, for some reason
@@ -121412,7 +121640,7 @@ return SoundPlayer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="165">
+      <Item class="ModuleScript" referent="166">
         <Properties>
           <string name="Name">strict</string>
           <string name="Source"><![CDATA[local function strictInner(name, target)
@@ -121442,7 +121670,7 @@ end
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="166">
+      <Item class="ModuleScript" referent="167">
         <Properties>
           <string name="Name">timeUtil</string>
           <string name="Source"><![CDATA[local timeUtil = {}
@@ -121480,7 +121708,7 @@ return timeUtil
         </Properties>
       </Item>
     </Item>
-    <Item class="StringValue" referent="167">
+    <Item class="StringValue" referent="168">
       <Properties>
         <string name="Name">Version</string>
         <string name="Value">7.7.1</string>

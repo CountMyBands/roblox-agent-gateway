@@ -55,7 +55,7 @@ No Origin check (rebuild plan §3.3). A request proves its caller with a token (
 | `DELETE /api/rojo/projects/:id` | hub | `{removed}`. A project hosted on another machine, or one whose server runs: refused in observe mode (409; a stopped hub project can still be removed); `{error}` (400) when its server there could not be stopped (the project stays) |
 | `GET /api/rojo/projects/:id/logs` | any | `{project, lines, logPath}` |
 | `DELETE /api/rojo/projects/:id/logs` | hub | `{ok, lines: []}` |
-| `POST /api/rojo/plugin/install` | hub | body `{machine?}`: this PC by default, or that machine (a Mac, over its SSH link). Writes the gateway's one plugin (`RobloxAgentGateway.rbxmx`, with that machine's own secret) and removes the old Rojo Multiplex and `AgentGatewayRojo.rbxmx` files. `{installed, removed, machine}`, or `{error}` (500); 409 in observe mode |
+| `POST /api/rojo/plugin/install` | hub | body `{machine?}`: this PC by default, or that machine (a Mac or Windows machine over its SSH link, the bytes on stdin; a machine paired by code through its app). Writes the gateway's one plugin (`RobloxAgentGateway.rbxmx`, with that machine's own secret) and removes the old Rojo Multiplex and `AgentGatewayRojo.rbxmx` files. `{installed, removed, machine}`, or `{error}` (500); 409 in observe mode |
 | `GET /api/rojo/projects/:id/windows` | any | the project picker: `{project, holder, windows}` (`features/rojo/README.md`) |
 | `POST /api/rojo/projects/:id/sync` | hub | body `{action: 'move'\|'disconnect'\|'none', target_studio_id?}`. `{ok, action, holder, previous?, released?}`. A move is the user's: it may take a project from any window, the user's own included. |
 

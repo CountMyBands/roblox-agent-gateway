@@ -123,8 +123,28 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   for (const name of ['ServeSession', 'ApiContext', 'Config', 'Settings', 'Gateway', 'GatewayAuth', CONFIG_MODULE, 'placeProjects']) {
     assert.equal(child(plugin, name).cls, 'ModuleScript', name);
   }
-  for (const name of ['ProjectsPage', 'ProjectRow', 'SyncPill', 'StatusLine', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
+  for (const name of ['ProjectsPage', 'ActiveCard', 'ProjectRow', 'SyncPill', 'StatusLine', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
   assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, 'the gateway\'s list replaces it');
+
+  // The panel is Gemini's layout (the user, B): the sync here pinned in one card on top, the rest under
+  // "Other projects", Move here confirmed in its row; the red pill (R mark + "Syncing") in the header.
+  const panel = (name) => child(plugin, 'App', 'Gateway', name).props.Source;
+  const page = panel('ProjectsPage');
+  assert.match(page, /e\(ActiveCard, \{/);
+  assert.match(page, /caption\("Other projects"/);
+  assert.match(page, /e\(SyncPill, \{\s*text = "Syncing"/, 'the header shows the pill while this window syncs');
+  assert.match(page, /Text = "Projects"/, 'else "Projects" and the count');
+  assert.doesNotMatch(page, /"This place"|"Other places"/, 'no place sections (Fable\'s layout)');
+  const card = panel('ActiveCard');
+  for (const text of ['"This window"', '`Served from {host}`', '`Agent syncing {name}`', '`Details · {changes.ago} ›`', 'text = "Disconnect"']) assert.ok(card.includes(text), text);
+  assert.doesNotMatch(card, /SyncPill|ImageLabel|ImageButton/, 'no icon in the card: the R mark is only on the header\'s pill');
+  const row = panel('ProjectRow');
+  for (const text of ['`Move {name} here?`', '"Stops it there and syncs here."', 'text = "Move here"', 'text = "Cancel"', '"In " .. windowName(holder)']) assert.ok(row.includes(text), text);
+  assert.equal(row.match(/style\.Amber/g)?.length, 1, 'amber only on the confirm\'s Move here: no amber border or dot');
+  for (const source of [page, card, row]) {
+    assert.doesNotMatch(source, /Not syncing|Spinner|Refresh/, 'no "Not syncing" labels, spinners or refresh button');
+  }
+  assert.equal(child(plugin, CONFIG_MODULE).props.Source.match(/NAME = "([^"]+)"/)?.[1], 'Gateway', 'the dock tab and toolbar say "Gateway"');
   const names = [];
   const walk = (n) => { names.push(n.props.Name); n.children.forEach(walk); };
   walk(rojo);

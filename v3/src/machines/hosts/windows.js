@@ -168,6 +168,19 @@ $s=[Console]::OpenStandardOutput()
 $s.Write($b,0,$b.Length)
 $s.Flush()`;
 
+/**
+ * How a PowerShell script runs on a Windows machine over its ssh link, the
+ * way every script here does: `powershell <STUDIO_HOST_POWERSHELL_ARGS>
+ * <encoded script>` as the remote command, which reads the same whether that
+ * machine's OpenSSH default shell is cmd or PowerShell (no quotes, no
+ * special characters). For other features' scripts (the Rojo plugin install).
+ * @param {import('../backend.js').Machine} machine @returns {(script: string) => [string, string[]]}
+ */
+export function powershellVia(machine) {
+  const ssh = sshVia(machine);
+  return (script) => ssh(`${STUDIO_HOST_POWERSHELL_REMOTE} ${[...STUDIO_HOST_POWERSHELL_ARGS, encodePowerShell(script)].join(' ')}`);
+}
+
 // ------------------------------------------------------------ parsing
 
 /**

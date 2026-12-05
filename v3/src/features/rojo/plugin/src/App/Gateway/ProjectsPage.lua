@@ -1,9 +1,20 @@
 --[[
-	The gateway panel's one page: every Rojo project the gateway knows, on
-	any machine. The place's own projects come first ("This place"), the rest
-	under "Other places"; each is a ProjectRow with one button. While a Move
-	here is being confirmed the other rows fade and do nothing. The bottom
-	line is the gateway's status (StatusLine).
+	The gateway panel's one page (Gemini's layout): every Rojo project the
+	gateway knows, on any machine.
+
+	  header        the red Syncing pill (R mark + "Syncing") while this
+	                window syncs, else "Projects <count>"
+	  ActiveCard    the project this window syncs (a person's or an
+	                agent's), pinned on top
+	  ProjectRow    every other project, the place's own first, under
+	                "Other projects" when a card is above them; while a Move
+	                here is being confirmed the other rows and the card fade
+	                and do nothing
+	  StatusLine    this window's name as the gateway sees it and the gear;
+	                when the gateway is down, "Can't reach the gateway" and
+	                Retry (the buttons go grey)
+
+	No refresh button: the panel polls (App's report loop).
 
 	props (from App): projects, online, window, holds, note, confirmMove,
 	syncingId, patchData, transparency, and the callbacks onSync, onAskMove,
@@ -17,21 +28,36 @@ local Packages = Rojo.Packages
 local Roact = require(Packages.Roact)
 
 local PatchSet = require(Plugin.PatchSet)
+local timeUtil = require(Plugin.timeUtil)
 local Theme = require(Plugin.App.Theme)
+local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
+local ActiveCard = require(script.Parent.ActiveCard)
 local ProjectRow = require(script.Parent.ProjectRow)
 local StatusLine = require(script.Parent.StatusLine)
+local SyncPill = require(script.Parent.SyncPill)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
 
--- The last changes Rojo applied here, for the syncing row's quiet line.
+-- Rojo's own age units, one letter each: "now", "2m", "3h", "5d".
+local SHORT_UNIT = { year = "y", month = "mo", week = "w", day = "d", hour = "h", minute = "m" }
+
+local function shortAge(seconds: number): string
+	for _, unit in timeUtil.AGE_UNITS do
+		if seconds >= unit[1] then
+			return `{math.floor(seconds / unit[1])}{SHORT_UNIT[unit[2]]}`
+		end
+	end
+	return "now"
+end
+
+-- The last changes Rojo applied here, for the card's quiet Details line.
 local function changesOf(patchData)
-	if patchData == nil or patchData.patch == nil then
+	if patchData == nil or patchData.timestamp == nil then
 		return nil
 	end
 	return {
-		count = PatchSet.countInstances(patchData.patch),
-		at = os.date("%H:%M", patchData.timestamp),
+		ago = shortAge(math.max(0, os.time() - patchData.timestamp)),
 		warning = patchData.unapplied ~= nil and not PatchSet.isEmpty(patchData.unapplied),
 	}
 end
@@ -43,7 +69,7 @@ return function(props)
 	local note = props.note
 
 	return Theme.with(function(theme)
-		local function section(text, order)
+		local function caption(text, order)
 			return e("TextLabel", {
 				Text = text,
 				FontFace = theme.Font.Main,
@@ -58,32 +84,22 @@ return function(props)
 			})
 		end
 
-		local function row(project, order)
-			local here = project.action == "here" or (holds ~= nil and holds.id == project.id)
-			return e(ProjectRow, {
-				project = project,
-				here = here,
-				agent = here and holds ~= nil and holds.by == "agent",
-				confirming = confirming == project.id,
-				faded = confirming ~= nil and confirming ~= project.id,
-				enabled = props.online ~= false,
-				note = if note and note.project == project.id then note.text else nil,
-				changes = if here and props.syncingId == project.id then changesOf(props.patchData) else nil,
-				layoutOrder = order,
-				transparency = props.transparency,
-				onSync = props.onSync,
-				onAskMove = props.onAskMove,
-				onCancelMove = props.onCancelMove,
-				onMove = props.onMove,
-				onDisconnect = props.onDisconnect,
-				onDetails = props.onDetails,
-			})
+		local function noteFor(project)
+			return if note and note.project == project.id then note.text else nil
 		end
 
+		-- The project this window syncs (one per window), and the rest: the
+		-- place's own first.
+		local active = nil
 		local mine, others = {}, {}
 		for _, project in projects do
-			table.insert(if project.placeMatches then mine else others, project)
+			if active == nil and (project.action == "here" or (holds ~= nil and holds.id == project.id)) then
+				active = project
+			else
+				table.insert(if project.placeMatches then mine else others, project)
+			end
 		end
+		local rest = table.move(others, 1, #others, #mine + 1, mine)
 
 		local list = {}
 		local order = 0
@@ -91,20 +107,40 @@ return function(props)
 			order += 1
 			list[key] = element
 		end
-		if #mine > 0 then
-			put("ThisPlace", section("This place", order + 1))
-			for _, project in mine do
-				put("P_" .. project.id, row(project, order + 1))
+
+		if active then
+			put("Active", e(ActiveCard, {
+				project = active,
+				agent = holds ~= nil and holds.id == active.id and holds.by == "agent",
+				note = noteFor(active),
+				changes = if props.syncingId == active.id then changesOf(props.patchData) else nil,
+				faded = confirming ~= nil,
+				layoutOrder = order + 1,
+				transparency = props.transparency,
+				onDisconnect = props.onDisconnect,
+				onDetails = props.onDetails,
+			}))
+			if #rest > 0 then
+				put("Others", caption("Other projects", order + 1))
 			end
 		end
-		if #others > 0 then
-			put("OtherPlaces", section(if #mine > 0 then "Other places" else "Projects", order + 1))
-			for _, project in others do
-				put("P_" .. project.id, row(project, order + 1))
-			end
+		for _, project in rest do
+			put("P_" .. project.id, e(ProjectRow, {
+				project = project,
+				confirming = confirming == project.id,
+				faded = confirming ~= nil and confirming ~= project.id,
+				enabled = props.online ~= false,
+				note = noteFor(project),
+				layoutOrder = order + 1,
+				transparency = props.transparency,
+				onSync = props.onSync,
+				onAskMove = props.onAskMove,
+				onCancelMove = props.onCancelMove,
+				onMove = props.onMove,
+			}))
 		end
 		if #projects == 0 and props.online then
-			put("Empty", section("No Rojo projects in the gateway yet", order + 1))
+			put("Empty", caption("No Rojo projects in the gateway yet", order + 1))
 		end
 		-- A note that is not about one row (the gateway refused this plugin, say).
 		if note and note.project == nil then
@@ -128,16 +164,58 @@ return function(props)
 			Padding = UDim.new(0, style.RowGap),
 		})
 		list.Padding = e("UIPadding", {
-			PaddingRight = UDim.new(0, 2),
+			PaddingTop = UDim.new(0, 1),
+			PaddingLeft = UDim.new(0, 1),
+			PaddingRight = UDim.new(0, 3),
 			PaddingBottom = UDim.new(0, style.RowGap),
 		})
+
+		-- Header: the pill while this window syncs, else "Projects <count>".
+		local header
+		if active then
+			header = {
+				Pill = e(SyncPill, {
+					text = "Syncing",
+					position = UDim2.new(0, 0, 0.5, 0),
+					anchorPoint = Vector2.new(0, 0.5),
+					transparency = props.transparency,
+				}),
+			}
+		else
+			local title = getTextBoundsAsync("Projects", theme.Font.Bold, theme.TextSize.Medium, math.huge)
+			header = {
+				Title = e("TextLabel", {
+					Text = "Projects",
+					FontFace = theme.Font.Bold,
+					TextSize = theme.TextSize.Medium,
+					TextColor3 = theme.TextColor,
+					TextTransparency = props.transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					Size = UDim2.new(0, title.X + 2, 1, 0),
+					BackgroundTransparency = 1,
+				}),
+				Count = if #projects > 0
+					then e("TextLabel", {
+						Text = tostring(#projects),
+						FontFace = theme.Font.Main,
+						TextSize = theme.TextSize.Small,
+						TextColor3 = theme.SubTextColor,
+						TextTransparency = props.transparency,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						Size = UDim2.new(0, 40, 1, 0),
+						Position = UDim2.new(0, title.X + 8, 0, 0),
+						BackgroundTransparency = 1,
+					})
+					else nil,
+			}
+		end
 
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
 		}, {
 			Padding = e("UIPadding", {
-				PaddingTop = UDim.new(0, style.Padding),
+				PaddingTop = UDim.new(0, 8),
 				PaddingBottom = UDim.new(0, 4),
 				PaddingLeft = UDim.new(0, style.Padding),
 				PaddingRight = UDim.new(0, style.Padding),
@@ -146,32 +224,11 @@ return function(props)
 			Header = e("Frame", {
 				Size = UDim2.new(1, 0, 0, style.HeaderHeight),
 				BackgroundTransparency = 1,
-			}, {
-				Mark = e("ImageLabel", {
-					Image = style.RojoMark,
-					ImageColor3 = theme.BrandColor,
-					ImageTransparency = props.transparency,
-					Size = UDim2.new(0, 18, 0, 18),
-					Position = UDim2.new(0, 0, 0.5, 0),
-					AnchorPoint = Vector2.new(0, 0.5),
-					BackgroundTransparency = 1,
-				}),
-				Title = e("TextLabel", {
-					Text = "Projects",
-					FontFace = theme.Font.Bold,
-					TextSize = theme.TextSize.Medium,
-					TextColor3 = theme.TextColor,
-					TextTransparency = props.transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					Size = UDim2.new(1, -26, 1, 0),
-					Position = UDim2.new(0, 26, 0, 0),
-					BackgroundTransparency = 1,
-				}),
-			}),
+			}, header),
 
 			List = e("ScrollingFrame", {
-				Size = UDim2.new(1, 0, 1, -(style.HeaderHeight + style.FooterHeight + 4)),
-				Position = UDim2.new(0, 0, 0, style.HeaderHeight + 2),
+				Size = UDim2.new(1, 0, 1, -(style.HeaderHeight + style.FooterHeight + 10)),
+				Position = UDim2.new(0, 0, 0, style.HeaderHeight + 6),
 				CanvasSize = UDim2.new(0, 0, 0, 0),
 				AutomaticCanvasSize = Enum.AutomaticSize.Y,
 				ScrollingDirection = Enum.ScrollingDirection.Y,

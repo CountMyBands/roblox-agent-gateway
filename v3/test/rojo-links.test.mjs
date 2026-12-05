@@ -290,7 +290,7 @@ test('the manager port rides along for the plugin\'s project list, once per mach
 
 // ------------------------------------------------------------ the plugin on the target machine
 
-test('the plugin installs on a Mac over its SSH link through the process runner; a remote Windows machine is not built', async () => {
+test('the plugin installs on a Mac over its SSH link through the process runner; a remote machine whose OS is unknown is refused', async () => {
   const runs = [];
   const run = async (command, args, o) => { runs.push({ command, args, input: o.input, timeoutMs: o.timeoutMs }); return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}true
 `, stderr: '' }; };
@@ -319,8 +319,10 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   assert.match((await failing.feature.api.installPlugin({ machine: 'agent' })).error, /failed: ssh: connect to host agent port 22: Connection refused/);
   const norun = await createRojoWorld({ dataDir: w.dataDir });
   assert.match((await norun.feature.api.installPlugin({ machine: 'agent' })).error, /no process runner/);
-  const winRemote = await createRojoWorld({ dataDir: w.dataDir, values: { machines: { agent: { 'machines.os': 'windows' } } }, deps: { run } });
-  assert.match((await winRemote.feature.api.installPlugin({ machine: 'agent' })).error, /built for Macs only/);
+  // Windows over SSH: test/rojo-install-remote.test.mjs. An OS the gateway can't tell is refused before anything runs.
+  const unknownOs = await createRojoWorld({ dataDir: w.dataDir, deps: { run } });
+  unknownOs.router.backends.get('agent').machine.transport.args = ['-T', 'me@agent', 'StudioMCP'];
+  assert.match((await unknownOs.feature.api.installPlugin({ machine: 'agent' })).error, /needs its OS \(Mac or Windows\): set the machine's OS in Settings/);
   assert.equal(runs.length, 1);
 
   assert.equal(pluginsFolder({}, { platform: 'darwin', home: '/Users/tester' }), path.join('/Users/tester', 'Documents', 'Roblox', 'Plugins'));

@@ -20,7 +20,6 @@ import path from 'node:path';
 import { RuleRefusal } from '../../rules/decision.js';
 import { maySync } from '../../core/rojoAccess.js';
 import { osOf } from '../../machines/placeHost.js';
-import { saidTrue, sshVia } from '../../machines/hosts/common.js';
 import { RojoLeases } from '../../core/rojoLease.js';
 import { quoted } from '../../core/text.js';
 import { createProjects } from './projects.js';
@@ -31,12 +30,13 @@ import { createRemoteProcesses } from './remote.js';
 import { createPluginApi } from './pluginApi.js';
 import { createPluginSecrets } from './pluginSecrets.js';
 import { PLUGIN_BUILD, pluginModel } from './plugin/model.js';
-import { bundledPlugin, hubAddresses, macPluginInstallScript, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
+import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
+import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
-  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_INSTALL_FOLDER_MAC, ROJO_PLUGIN_INSTALL_TIMEOUT_MS, ROJO_PLUGIN_MANAGED, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
+  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
 } from '../../constants/rojo.js';
 
@@ -53,6 +53,7 @@ import {
  * @property {import('../../secrets/index.js').SecretStore} [secrets]  where the machines' plugin secrets are kept (hashed); default one in memory (this run only)
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
  * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
+ * @property {{call: (machine: string, method: string, params?: *) => Promise<*>}} [devices]  the device link (machines/deviceLink.js), for installing the plugin on a machine paired by code through its app; unset: not there
  * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
  * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
  * @property {(o: import('./relay.js').RelayOptions) => import('./relay.js').Relay} [relay]  makes the Tailscale/LAN relays; default relay.js (tests: fakes, or one on loopback)
@@ -223,8 +224,10 @@ export function createFeature(ctx) {
    * (ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, those exact names only); without it
    * (the fallback) Rojo Multiplex alone, as v2, and the gateway's plugin
    * removed. This PC (the default, or a machine that is not remote) by
-   * writing the file, a Mac over its SSH link through the process runner
-   * (ROJO_PLUGIN_INSTALL_FOLDER_MAC). A remote Windows machine is not built.
+   * writing the file; a Mac (ROJO_PLUGIN_INSTALL_FOLDER_MAC) or a Windows
+   * machine (ROJO_PLUGIN_INSTALL_FOLDER, that user's) over its SSH link
+   * through the process runner; a machine paired by code through its app,
+   * over the device link (install.js).
    * @param {{machine?: *}} [o] @returns {Promise<{installed: string, removed: string[], machine: string|null}|{error: string}>}
    */
   async function installPlugin({ machine } = {}) {
@@ -246,34 +249,33 @@ export function createFeature(ctx) {
       : fs.readFileSync(file));
     if (!backend?.remote) {
       const where = id ?? router.hub?.() ?? '';
-      const dir = deps.pluginsDir ?? pluginsFolder(deps.env);
-      fs.mkdirSync(dir, { recursive: true });
-      const destination = path.join(dir, name);
-      fs.writeFileSync(`${destination}.part`, await bytesFor(where, false));
-      fs.renameSync(`${destination}.part`, destination);
-      const removed = old.map((n) => path.join(dir, n)).filter((f) => {
-        try { fs.rmSync(f); return true; } catch { return false; }
-      });
+      const { installed: destination, removed } = writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false), remove: old });
       activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed ${what} at ${destination}${removed.length ? ` (removed ${removed.map((f) => path.basename(f)).join(', ')})` : ''}` });
       return { installed: destination, removed, machine: where || null };
     }
-    const os = osOf(backend.machine, rules, true);
-    if (os !== 'mac') {
-      return { error: `Installing the Rojo plugin on '${id}' over SSH is built for Macs only${os ? '' : " (its OS is unknown: set the machine's OS in Settings)"}. Install it there by hand.` };
-    }
-    if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${id}' to install the Rojo plugin.` };
     const remoteId = /** @type {string} */ (id);
-    try {
-      const [command, args] = sshVia(backend.machine)(macPluginInstallScript(name, old));
-      const r = await deps.run(command, args, { input: await bytesFor(remoteId, true), timeoutMs: ROJO_PLUGIN_INSTALL_TIMEOUT_MS });
-      if (!saidTrue(r.stdout)) return { error: `Installing the Rojo plugin on '${id}' failed: ${r.problem ?? (String(r.stderr || '').trim() || `exit code ${r.code}`)}` };
-    } catch (e) {
-      return { error: `Installing the Rojo plugin on '${id}' failed: ${e instanceof Error ? e.message : e}` };
+    /** @param {*} e */
+    const failed = (e) => ({ error: `Installing the Rojo plugin on '${id}' failed: ${e instanceof Error ? e.message : e}` });
+    /** @type {import('./install.js').Installed} */
+    let out;
+    if (backend.machine?.transport?.kind === 'device') {
+      // A machine paired by code: its app writes the file there.
+      if (!deps.devices) return { error: `The gateway has no device link, so it cannot reach '${id}' to install the Rojo plugin.` };
+      try {
+        out = await installOverDeviceLink({ devices: deps.devices, machine: remoteId, name, remove: old, bytes: await bytesFor(remoteId, true) });
+      } catch (e) { return failed(e); }
+    } else {
+      const os = osOf(backend.machine, rules, true);
+      if (os !== 'mac' && os !== 'windows') {
+        return { error: `Installing the Rojo plugin on '${id}' over SSH needs its OS (Mac or Windows): set the machine's OS in Settings, or install it there by hand.` };
+      }
+      if (!deps.run) return { error: `The gateway has no process runner, so it cannot reach '${id}' to install the Rojo plugin.` };
+      try {
+        out = await installOverSsh({ machine: backend.machine, os, run: deps.run, name, remove: old, bytes: await bytesFor(remoteId, true) });
+      } catch (e) { return failed(e); }
     }
-    const destination = `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${name}`;
-    activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${destination}` });
-    // The script removes the old names that are there; it does not say which, so all are listed as gone.
-    return { installed: destination, removed: old.map((n) => `${ROJO_PLUGIN_INSTALL_FOLDER_MAC}/${n}`), machine: remoteId };
+    activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${out.installed}${out.removed.length ? ` (removed ${out.removed.map((f) => f.split(/[\\/]/).pop()).join(', ')})` : ''}` });
+    return { installed: out.installed, removed: out.removed, machine: remoteId };
   }
 
   /** A project on another machine: that machine must be one Rojo can run on over SSH. @param {string} host @param {*} projectPath @param {boolean} start */
