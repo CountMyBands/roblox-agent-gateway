@@ -16,12 +16,22 @@
 //                               processes, launch, stop, write a place, sign-in
 //                               logs, captures); bytes cross in pieces of
 //                               DEVICES_LINK_CHUNK_BYTES
+// The one thing it starts on the link: its agents' MCP calls
+// (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
+// app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
+// resolves with the hub's answer; with no link it fails at once
+// (DEVICES_AGENT_MCP_LINK_DOWN_TEXT), and a link that drops fails the calls
+// in flight at once too.
 // A dropped link is dialled again after DEVICES_CLIENT_RECONNECT_MIN_MS,
 // doubling to DEVICES_CLIENT_RECONNECT_MAX_MS; a refusal (unpaired, wrong
 // protocol) waits DEVICES_CLIENT_REFUSED_PAUSE_MS. Routes are tried in
-// DEVICES_ROUTE_ORDER: the ones the hub's welcome named, then the address it
-// was paired with. The hub silent for DEVICES_MISSED_HEARTBEATS beats ends the
-// connection. Nothing here logs the token.
+// DEVICES_ROUTE_ORDER: the ones the hub's welcome named (the LAN, then the
+// tailnet), then the address it was paired with. While connected on a lesser
+// route, the better ones are probed every DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS
+// (DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS each); when one answers the app
+// reconnects through it at once (back on the LAN when it gets home). The hub
+// silent for DEVICES_MISSED_HEARTBEATS beats ends the connection. Nothing here
+// logs the token.
 // v2: client/rag-client.mjs (runSocket, dial, session, METHODS), electron/main.cjs (device mode).
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -30,7 +40,7 @@ import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { studioMcpTransport, errorText } from '../machines/backend.js';
 import { fill } from '../core/text.js';
 import {
-  DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
@@ -41,9 +51,21 @@ import {
  * @typedef {import('../machines/backend.js').Transport} Transport
  * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}} Pairing
  * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, machine?: string}} LinkState
- * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number}} ClientTiming
+ * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
+ * @typedef {{method: string, headers: Record<string, string>, body?: *}} AgentRequest   one HTTP request from an agent on this machine
+ * @typedef {{status: number, headers: Record<string, string>, body: string}} AgentReply
  */
+
+/** An agent call that could not reach the hub; message is DEVICES_AGENT_MCP_LINK_DOWN_TEXT. */
+export class LinkDown extends Error {
+  /** @param {string} reason */
+  constructor(reason) {
+    super(fill(DEVICES_AGENT_MCP_LINK_DOWN_TEXT, { reason }));
+    this.name = 'LinkDown';
+    this.reason = reason;
+  }
+}
 
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
@@ -71,21 +93,27 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   log?: (line: string) => void,
  *   onState?: (s: LinkState) => void,
  *   fetch?: typeof fetch,
+ *   connect?: (url: string, options: WebSocket.ClientOptions) => WebSocket,
  *   now?: () => number,
  * }} o
  *   studioMcp: how this machine's StudioMCP starts ({command, args, env}); placeHost: this machine's own place host
- *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost)
+ *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost);
+ *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
  */
 export function createDeviceClient({
   secrets, studioMcp, placeHost = null, version = '', hostname = os.hostname(), platform = process.platform,
-  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, now = Date.now,
+  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now,
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
   const refusedPauseMs = timing.refusedPauseMs ?? DEVICES_CLIENT_REFUSED_PAUSE_MS;
   const connectTimeoutMs = timing.connectTimeoutMs ?? DEVICES_CLIENT_CONNECT_TIMEOUT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
+  const betterEveryMs = timing.betterRouteCheckMs ?? DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS;
+  const probeMs = timing.betterRouteProbeMs ?? DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS;
   const maxBytes = DEVICES_MAX_MESSAGE_MB * MB;
+  /** @type {string|null} this machine's agent endpoint (agentMcp.js), told to the hub in the hello */
+  let agentMcpUrl = null;
 
   /** @type {LinkState} */
   let state = { state: 'unpaired' };
@@ -142,9 +170,11 @@ export function createDeviceClient({
     try { socket?.close(); } catch { /* gone */ }
   }
 
+  /** @param {string} kind */
+  const order = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
+
   /** The routes to try, best first: the hub's (DEVICES_ROUTE_ORDER), then the paired address. @param {Pairing} p */
   function routesOf(p) {
-    const order = (/** @type {string} */ kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
     const given = (p.routes ?? []).filter((r) => r && /^wss?:\/\//.test(String(r.url)));
     const all = [...given, { kind: 'manual', url: linkUrl(p.hubUrl) }].sort((a, b) => order(a.kind) - order(b.kind));
     return all.filter((r, i) => all.findIndex((x) => x.url === r.url) === i);
@@ -160,6 +190,51 @@ export function createDeviceClient({
   const reads = new Map();
   /** @type {((message: *) => void)|null} sends on the current connection */
   let sendNow = null;
+  /** Whether the hub's welcome said it takes agent calls. */
+  let hubTakesAgents = false;
+  /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
+  const agentCalls = new Map();
+  let nextAgentId = 1;
+
+  /** Why agent calls cannot go now, in a few words. */
+  function downReason() {
+    switch (state.state) {
+      case 'unpaired': return 'this machine is not paired';
+      case 'connecting': return state.reason ?? 'still connecting';
+      case 'stopped': return 'the app stopped its link';
+      case 'connected': return 'the hub does not take agent calls; update it';
+      default: return state.reason ?? 'not connected';
+    }
+  }
+
+  /** Fails every agent call waiting for the hub, at once. @param {string} reason */
+  function failAgentCalls(reason) {
+    for (const c of agentCalls.values()) c.reject(new LinkDown(reason));
+    agentCalls.clear();
+  }
+
+  /**
+   * One HTTP request from an agent on this machine, passed to the hub over
+   * the link (DEVICES_AGENT_MCP_VIA_LINK). Throws LinkDown at once while there
+   * is no link, or when it drops before the answer.
+   * @param {AgentRequest} req @returns {Promise<AgentReply>}
+   */
+  function agent(req) {
+    const send = sendNow;
+    if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
+    const id = nextAgentId++;
+    return new Promise((resolve, reject) => {
+      agentCalls.set(id, { resolve, reject });
+      const message = { type: 'agent', id, method: String(req.method ?? 'POST'), headers: req.headers ?? {}, body: req.body };
+      const text = JSON.stringify(message);
+      if (Buffer.byteLength(text) > maxBytes) {
+        agentCalls.delete(id);
+        reject(Object.assign(new Error(fill(DEVICES_MAX_MESSAGE_MB_TEXT, { mb: (Buffer.byteLength(text) / MB).toFixed(1), max: DEVICES_MAX_MESSAGE_MB })), { status: 413 })); // not-a-rule: HTTP status
+        return;
+      }
+      send(message);
+    });
+  }
 
   const host = () => {
     if (!placeHost) throw new Error('this app has no place host');
@@ -285,18 +360,23 @@ export function createDeviceClient({
   /**
    * One connection on one route, until it closes.
    * @param {{kind: string, url: string}} route @param {Pairing} p
-   * @returns {Promise<{welcomed: boolean, rejected: string|null, reason: string, lasted: number}>}
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}>}
    */
   function dial(route, p) {
     return new Promise((resolve) => {
       let welcomed = false;
+      let switched = false;
+      /** @type {NodeJS.Timeout|null} */
+      let better = null;
+      /** @type {{kind: string, url: string}[]} the routes the hub named on this connection */
+      let named = p.routes ?? [];
       /** @type {string|null} */
       let rejected = null;
       let openedAt = 0;
       let lastHeard = now();
       /** @type {NodeJS.Timeout|null} */
       let watchdog = null;
-      const ws = new WebSocket(route.url, { headers: { authorization: `Bearer ${p.token}` }, maxPayload: maxBytes, handshakeTimeout: connectTimeoutMs });
+      const ws = connect(route.url, { headers: { authorization: `Bearer ${p.token}` }, maxPayload: maxBytes, handshakeTimeout: connectTimeoutMs });
       socket = ws;
       const send = (/** @type {*} */ message) => sendOn(ws, message);
       const helloTimer = setTimeout(() => { if (!welcomed) ws.terminate(); }, connectTimeoutMs + DEVICES_HELLO_TIMEOUT_MS);
@@ -321,6 +401,7 @@ export function createDeviceClient({
         send({
           type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, hostname, os: platform,
           client: { version, platform, arch: process.arch }, capabilities: Object.keys(METHODS),
+          ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
         });
       });
       ws.on('message', (data) => {
@@ -334,12 +415,40 @@ export function createDeviceClient({
             welcomed = true;
             clearTimeout(helloTimer);
             sendNow = send;
+            hubTakesAgents = m.agents === true;
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
             watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
             watchdog.unref?.();
+            if (Array.isArray(m.routes)) named = m.routes;
             void keepRoutes(p, m.routes);
             log(`connected to the hub via ${route.kind} as '${m.machine ?? p.machine}'`);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine) });
+            // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
+            better = setInterval(() => {
+              void (async () => {
+                const ahead = routesOf({ ...p, routes: named }).filter((r) => order(r.kind) < order(route.kind) && r.url !== route.url);
+                for (const r of ahead) {
+                  if (switched || ws.readyState !== ws.OPEN) return;
+                  if (await answers(r.url)) {
+                    switched = true;
+                    log(`${r.kind} answers again; moving to it from ${route.kind}`);
+                    ws.close();
+                    return;
+                  }
+                }
+              })();
+            }, betterEveryMs);
+            better.unref?.();
+            return;
+          }
+          case 'routes':
+            if (Array.isArray(m.routes)) { named = m.routes; void keepRoutes(p, m.routes); }
+            return;
+          case 'agent-reply': {
+            const c = agentCalls.get(Number(m.id));
+            if (!c) return;
+            agentCalls.delete(Number(m.id));
+            c.resolve({ status: Number(m.status) || 500, headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: typeof m.body === 'string' ? m.body : '' }); // not-a-rule: HTTP status
             return;
           }
           case 'reject':
@@ -361,15 +470,24 @@ export function createDeviceClient({
       ws.on('close', () => {
         clearTimeout(helloTimer);
         if (watchdog) clearInterval(watchdog);
-        if (sendNow === send) sendNow = null;
+        if (better) clearInterval(better);
+        if (sendNow === send) { sendNow = null; hubTakesAgents = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call'); }
         if (socket === ws) socket = null;
         // The hub's sessions die with the link: stop this StudioMCP, drop pieces in flight.
         void closeMcp();
         uploads.clear();
         reads.clear();
-        resolve({ welcomed, rejected, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), lasted: openedAt ? now() - openedAt : 0 });
+        resolve({ welcomed, rejected, switched, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), lasted: openedAt ? now() - openedAt : 0 });
       });
     });
+  }
+
+  /** Whether a route's hub answers at all (any HTTP status will do). @param {string} url */
+  async function answers(url) {
+    try {
+      await doFetch(url.replace(/^ws/, 'http'), { signal: AbortSignal.timeout(probeMs) });
+      return true;
+    } catch { return false; }
   }
 
   /** One request from the hub, answered. @param {*} m @param {(message: *) => void} send */
@@ -415,7 +533,7 @@ export function createDeviceClient({
         await pause(refusedPauseMs);
         continue;
       }
-      /** @type {{welcomed: boolean, rejected: string|null, reason: string, lasted: number}|null} */
+      /** @type {{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}|null} */
       let outcome = null;
       for (const route of routesOf(p)) {
         if (stopped) return;
@@ -430,6 +548,8 @@ export function createDeviceClient({
         await pause(refusedPauseMs);
         continue;
       }
+      // Moving to a better route: at once, from the top.
+      if (outcome?.switched) { backoff = reconnectMinMs; continue; }
       // A connection that lasted starts the gaps over.
       if (outcome?.welcomed && outcome.lasted >= reconnectMaxMs) backoff = reconnectMinMs;
       setState({ state: 'disconnected', reason: outcome?.reason ?? 'no route answered', machine: p.machine });
@@ -439,7 +559,11 @@ export function createDeviceClient({
   }
 
   return {
-    pair, forget,
+    pair, forget, agent,
+    /** The agent endpoint's address on this machine (agentMcp.js), told to the hub from the next hello on. @param {string|null} url */
+    setAgentMcpUrl(url) { agentMcpUrl = url; },
+    /** @returns {string|null} */
+    get agentMcpUrl() { return agentMcpUrl; },
     /** Keeps this machine connected to its hub until stop(). */
     start() {
       if (!stopped) return;
@@ -451,6 +575,7 @@ export function createDeviceClient({
       stopped = true;
       wake?.();
       try { socket?.terminate(); } catch { /* gone */ }
+      failAgentCalls('the app stopped its link');
       await closeMcp();
       await running;
       running = null;

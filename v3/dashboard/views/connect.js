@@ -2,8 +2,11 @@
 // with this gateway's real MCP URL. The footer polls GET /api/clients: grey
 // "Waiting for …" until an agent has called in, then "Connected · <its name> ·
 // <ago>" (the client it names, whichever tab is open). Never animated.
+// On a paired machine (the dashboard served on the hub's device port) the line
+// carries that machine's own agent address, from GET /api/connect: agents
+// there connect to its app, which passes their calls to the hub.
 import { h, render, icon, ago, poll, svg } from '../ui.js';
-import { get } from '../api.js';
+import { get, isHub } from '../api.js';
 
 const POLL_MS = 3000;
 
@@ -28,6 +31,17 @@ export function mcpUrl(loc = location) {
 }
 
 /**
+ * The address agents on this machine use: the hub's own on the hub; on a
+ * paired machine its app's (GET /api/connect on the device port). A server
+ * without that route (the hub's own port) means this is the hub after all.
+ * @param {() => Promise<*>} [ask] @returns {Promise<string|null>}
+ */
+export async function ownMcpUrl(ask = () => get('/connect')) {
+  if (isHub()) return mcpUrl();
+  try { return (await ask())?.mcpUrl ?? null; } catch (e) { return /** @type {*} */ (e)?.status === 404 ? mcpUrl() : null; }
+}
+
+/**
  * The client the footer names: the connected one heard from last, else the
  * latest one ever heard from; null until an agent has called in.
  * @param {{clients?: {name: string|null, lastCallAt: string|null, connectedAt: string}[], latest?: {name: string, at: string}|null}|null} answer GET /api/clients
@@ -46,6 +60,8 @@ export function mount(ctx) {
   let copied = false; let timer = 0;
   /** @type {{name: string, at: string}|null} */
   let seen = null;
+  /** The address to show: known at once on the hub, asked for on a paired machine. */
+  let url = /** @type {string|null|undefined} */ (isHub() ? mcpUrl() : undefined);
 
   /** The footer line: grey "Waiting for …", or "Connected · <name> · <ago>" once an agent has called in. */
   const statusLine = () => (seen
@@ -53,8 +69,7 @@ export function mount(ctx) {
     : h('div', { class: 'wait', role: 'status' }, h('span', { class: 'ring', 'aria-hidden': 'true' }), `Waiting for ${tab.id === 'other' ? 'your agent' : tab.label}`));
 
   const draw = () => {
-    const url = mcpUrl();
-    const line = tab.line(url);
+    const line = url ? tab.line(url) : url === undefined ? '…' : 'No agent address on this machine';
     render(root, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
       h('div', { class: 'window dlg wdlg', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'connect-t' },
         h('div', { class: 'wdlg-h' }, h('h2', { id: 'connect-t' }, 'Connect an agent'),
@@ -65,8 +80,8 @@ export function mount(ctx) {
         }, c.label))),
         h('div', { class: 'wdlg-b', role: 'tabpanel' },
           h('div', { class: 'cmd' }, h('code', { id: 'connect-line' }, line),
-            h('button', { type: 'button', class: 'btn', onclick: () => copy(line) }, copied ? 'Copied' : 'Copy')),
-          h('div', { class: 'hint' }, tab.hint)),
+            h('button', { type: 'button', class: 'btn', disabled: !url, onclick: () => copy(line) }, copied ? 'Copied' : 'Copy')),
+          h('div', { class: 'hint' }, url === null ? 'Agents here connect through the app on this machine' : tab.hint)),
         h('div', { class: 'wdlg-f' },
           statusLine(),
           h('div', { class: 'r' }, h('button', { type: 'button', class: 'btn primary', onclick: () => ctx.closeOverlay() }, 'Done'))))));
@@ -85,6 +100,21 @@ export function mount(ctx) {
 
   draw();
   /** @type {HTMLElement|null} */ (root.querySelector('.tabs .on'))?.focus();
+  let alive = true;
+  if (url === undefined) {
+    void ownMcpUrl().then((u) => {
+      url = u;
+      if (!alive) return;
+      // Redraw only the line and its button, so focus stays on the tab.
+      const line = url ? tab.line(url) : 'No agent address on this machine';
+      const code = root.querySelector('#connect-line');
+      if (!code) { draw(); return; }
+      code.textContent = line;
+      const btn = /** @type {HTMLButtonElement|null} */ (root.querySelector('.cmd .btn'));
+      if (btn) { btn.disabled = !url; btn.onclick = () => copy(line); }
+      if (!url) { const hint = root.querySelector('.wdlg-b .hint'); if (hint) hint.textContent = 'Agents here connect through the app on this machine'; }
+    });
+  }
   let last = '';
   const stop = poll(async () => {
     const next = connectedClient(await get('/clients').catch(() => null));
@@ -94,5 +124,5 @@ export function mount(ctx) {
     // Redraw only the footer line, so focus and the Copy button stay put.
     root.querySelector('.wdlg-f .wait')?.replaceWith(statusLine());
   }, POLL_MS);
-  return () => { clearTimeout(timer); stop(); };
+  return () => { alive = false; clearTimeout(timer); stop(); };
 }

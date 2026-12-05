@@ -19,6 +19,12 @@
 //     own place host there; place files and captures cross in pieces of
 //     DEVICES_LINK_CHUNK_BYTES;
 //   - ping and info (system info, DEVICES_SHARE_SYSTEM_INFO).
+// The one thing the app starts: its agents' MCP calls (DEVICES_AGENT_MCP_VIA_LINK).
+// An agent on that machine calls the app's own endpoint there
+// (devices/agentMcp.js); the app passes each HTTP request on as {type:'agent'}
+// and the hub answers it with its own agent endpoint (core/agentEndpoint.js),
+// as that device: the same tools, rules, observe-mode refusals and Activity,
+// and the session is the device's own (clients.js).
 // Heartbeats every DEVICES_HEARTBEAT_MS; DEVICES_MISSED_HEARTBEATS silent
 // beats close the link. A message over DEVICES_MAX_MESSAGE_MB closes it too.
 // When the link closes the machine's Backend goes down with
@@ -26,18 +32,34 @@
 // at once. Unpairing drops the link (drop()).
 //
 // The device port also answers POST /api/pair (the code exchange, pairing.js),
-// so a machine on the network can pair; nothing else, and never the admin
-// API: the admin header means nothing here.
+// so a machine on the network can pair, and serves the hub's dashboard to
+// paired machines (v2's way): the static files with the strict CSP, and /api
+// for a device token only (Authorization: Bearer). The admin header means
+// nothing here (it is dropped before anything reads it), so the API's own
+// need('hub'|'any') rules refuse hub-only actions and approving uploads takes
+// devices.canApprove. GET /api/connect tells a device's Connect window its
+// own agent address.
+//
+// Tailscale (DEVICES_TAILSCALE_PUBLISH): once the port is open on this PC the
+// hub runs `tailscale serve --bg --http=<port> http://127.0.0.1:<port>`
+// through the injected process runner, so apps reach it from anywhere on the
+// tailnet; it is unpublished only when the app quits
+// (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY). The welcome names the routes
+// (LAN, tailnet) and hubUrl() the address the Add a machine > Code window
+// offers (DEVICES_HUB_URL_PREFER).
 //
 // Messages (JSON text frames; DEVICES_PROTOCOL_VERSION):
-//   app → hub  {type:'hello', protocol, machine?, hostname, os, client:{version, platform, arch}, capabilities}
-//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes} | {type:'reject', reason, constant}
+//   app → hub  {type:'hello', protocol, machine?, hostname, os, client:{version, platform, arch}, capabilities, agentMcp?}
+//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, agents} | {type:'reject', reason, constant}
+//   hub → app  {type:'routes', routes}                  (the routes changed: Tailscale published)
+//   app → hub  {type:'agent', id, method, headers, body} hub → app {type:'agent-reply', id, status, headers, body}
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import express from 'express';
 import { WebSocketServer } from 'ws';
@@ -45,14 +67,21 @@ import { JSONRPCMessageSchema } from '@modelcontextprotocol/sdk/types.js';
 import { NotConnected, errorText } from './backend.js';
 import { osOf } from './placeHost.js';
 import { fill } from '../core/text.js';
+import { serveDashboard } from '../core/server.js';
+import { Decision } from '../rules/decision.js';
 import {
-  DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
+  DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_TAILSCALE_PUBLISH,
+  DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO, DEVICES_V3_DEV_PORT,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
-import { NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LAN_ADDRESS } from '../constants/network.js';
+import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LAN_ADDRESS } from '../constants/network.js';
+import {
+  TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX, TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS,
+  TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS,
+} from '../constants/transfer.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -61,13 +90,16 @@ import { NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LAN_ADDRESS } from '../constants
  * @typedef {import('./placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('./backend.js').Link} Link
  * @typedef {import('ws').WebSocket} Socket
+ * @typedef {import('./hosts/common.js').Run} Run
+ * @typedef {import('../core/agentEndpoint.js').LinkRequest} LinkRequest
+ * @typedef {import('../core/agentEndpoint.js').LinkReply} LinkReply
  *
  * @typedef {object} Session  one app's live connection
  * @property {string} machine
  * @property {Socket} socket
  * @property {number} connectedAt
  * @property {number} lastHeard
- * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[]}} app  what its hello said
+ * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[], agentMcp: string|null}} app  what its hello said (agentMcp: its agents' own endpoint there)
  * @property {Record<string, *>|null} info   its system info, when it answered
  * @property {string|null} address           where it connected from
  * @property {Map<number, {resolve: (v: *) => void, reject: (e: Error) => void, timer: NodeJS.Timeout}>} pending
@@ -90,6 +122,9 @@ const CREATED = 201; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
 const ID_BYTES = 8; // not-a-rule: width of a transfer id
 const SHOWN_CHARS = 200; // not-a-rule: how much of a device's own text Activity shows
+const UNAVAILABLE = 503; // not-a-rule: HTTP status
+const FAILED = 500; // not-a-rule: HTTP status
+const RPC_INTERNAL = -32603; // not-a-rule: JSON-RPC internal error code
 const TOO_BIG = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'; // the ws library's code for a message over maxPayload
 
 /** @param {number} bytes */
@@ -101,6 +136,25 @@ const waiting = (machine) => fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machin
 /** @param {*} data */
 function parse(data) {
   try { return JSON.parse(String(data)); } catch { return null; }
+}
+/** An HTTP answer carrying one JSON-RPC error, for an agent's call that could not be run. @param {number} status @param {string} message @returns {LinkReply} */
+const rpcFailure = (status, message) => ({ status, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: RPC_INTERNAL, message } }) });
+/** A device's agent address as its hello gave it: http on this machine's loopback, path /mcp; else null. @param {*} v */
+function agentAddress(v) {
+  try {
+    const u = new URL(String(v));
+    return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) && u.pathname === '/mcp' && !u.search && !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+}
+/** Where an agent on a paired device connects when its app has not said (DEVICES_AGENT_MCP_PORT). */
+export const defaultAgentAddress = () => `http://127.0.0.1:${DEVICES_AGENT_MCP_V3_DEV_PORT ?? DEVICES_AGENT_MCP_PORT}/mcp`;
+
+/** The Tailscale CLI on this PC (TRANSFER_TAILSCALE_BINARY, else its usual install places, else PATH). */
+function tailscaleBinary() {
+  const candidates = process.platform === 'win32'
+    ? TRANSFER_TAILSCALE_CANDIDATES_WINDOWS.map((c) => c.replace('%ProgramFiles%', process.env.ProgramFiles || 'C:\\Program Files'))
+    : TRANSFER_TAILSCALE_CANDIDATES_UNIX;
+  return TRANSFER_TAILSCALE_BINARY ?? candidates.find((c) => { try { return fs.existsSync(c); } catch { return false; } }) ?? 'tailscale';
 }
 
 /**
@@ -155,14 +209,21 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   rules: Registry,
  *   authorize: (req: http.IncomingMessage) => Promise<Caller|null>,
  *   pairing?: () => (import('./pairing.js').Pairing|null),
+ *   agents?: ((machine: string, req: LinkRequest) => Promise<LinkReply>)|null,
+ *   dashboard?: () => (import('express').Router|null),
+ *   tailscale?: {run?: Run|null, skip?: {constant: string, why: string}|null},
  *   hub?: {name: string, version: string},
  *   timing?: Timing,
  *   now?: () => number,
  * }} o
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
- *   pairing: the code exchange POST /api/pair answers on the device port
+ *   pairing: the code exchange POST /api/pair answers on the device port;
+ *   agents: answers a device's agents' MCP requests (agentEndpoint.js handleLink, as that device); without it they are refused;
+ *   dashboard: the dashboard API (api.js), served on the device port to device tokens; without it only the static files;
+ *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
+ *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -174,6 +235,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const sessions = new Map();
   /** @type {Map<string, {at: string, reason: string}>} why each machine's app last went away */
   const lastGone = new Map();
+  /** @type {Map<string, string>} each machine's agent address, as its app last said */
+  const agentAt = new Map();
+  /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
+  const tailnet = { state: 'pending', host: null };
   /** The last refusal recorded: an app that keeps trying is recorded once, not every DEVICES_CLIENT_REFUSED_PAUSE_MS, until one connects. */
   let lastRefusal = '';
   let nextId = 1;
@@ -400,6 +465,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         session.channels.get(m.channel)?.gone(`the Studio MCP server on '${session.machine}' stopped${said}`);
         return;
       }
+      case 'agent':
+        // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
+        void agentCall(session, m);
+        return;
       case 'request': {
         // DEVICES_HUB_DRIVEN_ONLY: the app answers; it never asks.
         if (!session.toldHubDriven) {
@@ -410,6 +479,27 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         return;
       }
       default:
+    }
+  }
+
+  /**
+   * One HTTP request from an agent on a paired device, answered by the hub's
+   * agent endpoint as that device. An answer too big for the link becomes an
+   * error for that call only.
+   * @param {Session} session @param {*} m
+   */
+  async function agentCall(session, m) {
+    const id = m.id;
+    /** @type {LinkReply} */
+    let reply;
+    if (!agents) reply = rpcFailure(UNAVAILABLE, "This hub does not take agent calls from its devices' apps.");
+    else {
+      try {
+        reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body });
+      } catch (e) { reply = rpcFailure(FAILED, errorText(e)); }
+    }
+    try { sendTo(session, { type: 'agent-reply', id, ...reply }); } catch (e) {
+      if (!(e instanceof NotConnected)) trySend(session, { type: 'agent-reply', id, ...rpcFailure(FAILED, errorText(e)) });
     }
   }
 
@@ -450,8 +540,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         os: typeof m.os === 'string' ? m.os.slice(0, SHOWN_CHARS) : null,
         version: typeof client.version === 'string' ? client.version.slice(0, SHOWN_CHARS) : null,
         capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [],
+        agentMcp: agentAddress(m.agentMcp),
       },
     };
+    if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     lastRefusal = '';
     // DEVICES_ONE_CONNECTION_PER_DEVICE: the newest wins, as in v2.
     const old = sessions.get(machine);
@@ -460,7 +552,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       closeSession(old, 'replaced by a newer connection');
       activity.decide({ constant: 'devices.DEVICES_ONE_CONNECTION_PER_DEVICE', action: 'close', machine, summary: `Closed '${machine}''s older device link: its app connected again`, detail: { machine } });
     }
-    trySend(session, { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine, heartbeatMs, routes: routes() });
+    trySend(session, { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine, heartbeatMs, routes: routes(), agents: Boolean(agents) });
     activity.event({ type: 'device', machine, message: `app connected (${[session.app.hostname, session.app.os, session.app.version && `app ${session.app.version}`].filter(Boolean).join(', ') || 'no details'})` });
     // System info for list_devices; a slow answer is simply skipped.
     if (DEVICES_SHARE_SYSTEM_INFO) {
@@ -571,6 +663,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   const app = express();
   app.disable('x-powered-by');
+  // The admin header opens nothing here: it is dropped before anything reads it.
+  app.use((req, _res, next) => { delete req.headers[NETWORK_ADMIN_TOKEN_HEADER]; next(); });
   // Pairing by code from another machine (pairing.js); refusals are one plain line.
   app.post('/api/pair', express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }), (req, res) => {
     const p = pairing();
@@ -580,6 +674,34 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       (e) => { res.status(Number.isInteger(e?.status) ? e.status : BAD_REQUEST).json({ error: errorText(e), ...(e?.reason ? { reason: e.reason } : {}) }); },
     );
   });
+  // The dashboard's API, for a paired machine's token only (Authorization: Bearer). A
+  // missing or unknown token is refused here, the open reads (activity, status) included.
+  /** @type {string} */
+  let lastApiRefusal = '';
+  app.use('/api', (req, res, next) => {
+    Promise.resolve().then(() => authorize(req)).catch(() => null).then((caller) => {
+      if (caller?.device) { res.locals.device = caller.device; next(); return; }
+      // A page that keeps polling without a token is recorded once per address in a row.
+      const key = req.socket.remoteAddress ?? '';
+      const init = /** @type {const} */ ({ constant: 'network.NETWORK_GUARD_DASHBOARD_TOKEN', action: 'refuse', summary: `Refused ${req.method} /api${req.path} on the device port: no valid device token`, detail: { path: `/api${req.path}` } });
+      const d = key === lastApiRefusal ? new Decision(rules, init) : activity.decide(init);
+      lastApiRefusal = key;
+      res.status(UNAUTHORIZED).json({ error: d.forAgent(), reason: 'network.NETWORK_GUARD_DASHBOARD_TOKEN' });
+    });
+  });
+  // A device's Connect window: where agents on that machine connect (its app's own endpoint).
+  app.get('/api/connect', (_req, res) => {
+    const machine = String(res.locals.device);
+    const device = machines().get(machine)?.machine?.transport?.kind === 'device';
+    res.json({ machine, mcpUrl: sessions.get(machine)?.app.agentMcp ?? agentAt.get(machine) ?? (device ? defaultAgentAddress() : null) });
+  });
+  app.use('/api', express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }), (req, res, next) => {
+    const api = dashboard();
+    if (api) api(req, res, next); else next();
+  });
+  app.use('/api', (_req, res) => { res.status(NOT_FOUND).json({ error: 'No such route.' }); });
+  // The dashboard itself: static files only, the same strict CSP as on this PC.
+  serveDashboard(app);
   app.use((_req, res) => { res.status(NOT_FOUND).json({ error: "This is the hub's device port: the gateway app on a paired machine connects here." }); });
 
   /** @param {number} port @param {string} host @returns {Promise<{server: http.Server|null, error: *}>} */
@@ -638,12 +760,89 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     listening.port = port;
     wantLan = lan && port > 0;
     await listenAll();
+    if (servers.local) await publish().catch((e) => { tailnet.state = `failed: ${errorText(e)}`; });
     return { ...listening };
   }
 
-  /** Where the app may dial, best first (DEVICES_ROUTE_ORDER is the app's to apply). */
+  // ------------------------------------------------------------ Tailscale
+
+  const tsRun = tailscale.run ?? null;
+  /** The Tailscale CLI through the runner; a CLI that cannot start answers like a failed one. @param {string[]} args @param {number} timeoutMs */
+  const ts = async (args, timeoutMs) => {
+    if (!tsRun) return { code: null, stdout: '', stderr: 'no process runner' };
+    try { return await tsRun(tailscaleBinary(), args, { timeoutMs }); } catch (e) { return { code: null, stdout: '', stderr: errorText(e) }; }
+  };
+
+  /**
+   * Publishes the device port on the tailnet (DEVICES_TAILSCALE_PUBLISH), as
+   * v2 did: this PC's MagicDNS name (tailscale serve answers only for it,
+   * never the raw 100.x address), then `tailscale serve --bg`. Connected apps
+   * are told the new route at once.
+   */
+  async function publish() {
+    if (!DEVICES_TAILSCALE_PUBLISH) { tailnet.state = 'disabled'; return; }
+    if (tailscale.skip) {
+      tailnet.state = 'skipped';
+      activity.decide({ constant: tailscale.skip.constant, action: 'skip', summary: `Did not publish the device port on the tailnet: ${tailscale.skip.why}`, detail: { port: listening.port } });
+      return;
+    }
+    if (!tsRun) { tailnet.state = 'unavailable'; return; }
+    const status = await ts(['status', '--json'], TRANSFER_TAILSCALE_TIMEOUT_MS);
+    let host = null;
+    if (status.code === 0) {
+      try { host = String(JSON.parse(String(status.stdout))?.Self?.DNSName ?? '').replace(/\.$/, '') || null; } catch { /* not JSON */ }
+    }
+    if (!host) {
+      tailnet.state = 'unavailable';
+      activity.event({ type: 'device', message: 'no Tailscale name found on this PC; devices reach the device port on the LAN only' });
+      return;
+    }
+    const port = listening.port;
+    const r = await ts(['serve', '--bg', `--http=${port}`, `http://127.0.0.1:${port}`], TRANSFER_TAILSCALE_TIMEOUT_MS);
+    if (r.code === 0 && !r.problem) {
+      tailnet.state = 'published';
+      tailnet.host = host;
+      activity.event({ type: 'device', message: `device port published on the tailnet as ${host}:${port}` });
+      for (const session of sessions.values()) trySend(session, { type: 'routes', routes: routes() });
+    } else {
+      tailnet.state = `failed: ${String(r.problem || r.stderr || `exit ${r.code}`).trim().slice(0, SHOWN_CHARS)}`;
+      activity.event({ type: 'device', message: `tailscale serve failed for the device port (${tailnet.state.slice('failed: '.length)})` });
+    }
+  }
+
+  /** Takes the device port off the tailnet: on quit, or on every stop when DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY is off. @param {boolean} quitting */
+  async function unpublish(quitting) {
+    if (tailnet.state !== 'published' || !(quitting || !DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY)) return;
+    await ts(['serve', `--http=${listening.port}`, 'off'], TRANSFER_TAILSCALE_UNPUBLISH_TIMEOUT_MS);
+    tailnet.state = 'pending';
+    tailnet.host = null;
+  }
+
+  /** @param {string} kind */
+  const routeRank = (kind) => { const i = DEVICES_ROUTE_ORDER.indexOf(kind); return i < 0 ? DEVICES_ROUTE_ORDER.length : i; };
+
+  /** Where the app may dial, best first (DEVICES_ROUTE_ORDER): the LAN, then the tailnet. */
   function routes() {
-    return listening.lan && listening.port ? [{ kind: 'lan', url: `ws://${listening.lan}:${listening.port}${DEVICES_LINK_PATH}` }] : [];
+    /** @type {{kind: string, url: string}[]} */
+    const out = [];
+    if (listening.lan && listening.port) out.push({ kind: 'lan', url: `ws://${listening.lan}:${listening.port}${DEVICES_LINK_PATH}` });
+    if (tailnet.state === 'published' && tailnet.host && listening.port) out.push({ kind: 'tailscale', url: `ws://${tailnet.host}:${listening.port}${DEVICES_LINK_PATH}` });
+    return out.sort((a, b) => routeRank(a.kind) - routeRank(b.kind));
+  }
+
+  /**
+   * The hub address a new device is given (Add a machine > Code), by
+   * DEVICES_HUB_URL_PREFER: the tailnet works from anywhere, then the LAN.
+   * null while neither is open (the device port on this PC only).
+   * @returns {{kind: string, url: string}|null}
+   */
+  function hubUrl() {
+    if (!listening.port) return null;
+    for (const kind of DEVICES_HUB_URL_PREFER) {
+      if (kind === 'tailscale' && tailnet.state === 'published' && tailnet.host) return { kind, url: `http://${tailnet.host}:${listening.port}` };
+      if (kind === 'lan' && listening.lan) return { kind, url: `http://${listening.lan}:${listening.port}` };
+    }
+    return null;
   }
 
   /**
@@ -668,9 +867,15 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     }));
   }
 
-  /** Stops the link: every app is told the hub is going, the port closes. */
-  async function close() {
+  /**
+   * Stops the link: every app is told the hub is going, the port closes. The
+   * tailnet publication stays for the next gateway unless the app is quitting
+   * (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY).
+   * @param {{quitting?: boolean}} [o]
+   */
+  async function close({ quitting = false } = {}) {
     closing = true;
+    await unpublish(quitting).catch(() => {});
     clearInterval(beat);
     if (retry) clearTimeout(retry);
     for (const session of [...sessions.values()]) closeSession(session, 'the hub is stopping', { code: CLOSE_NORMAL });
@@ -685,7 +890,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, close, transport, placeHost, call, drop, status, routes,
+    listen, close, transport, placeHost, call, drop, status, routes, hubUrl,
+    /** The device port on the tailnet: {state, host}. */
+    get tailnet() { return { ...tailnet }; },
     /** Whether a machine's app is connected now. @param {string} machine */
     connected: (machine) => sessions.has(machine),
     /** Where the device port listens ({port, local, lan}). */

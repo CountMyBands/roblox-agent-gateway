@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // The device side of the device link, for development runs: what the gateway
-// app runs on a machine paired by code (src/devices/client.js). It pairs with
-// the hub's code when one is given, then keeps this machine connected so the
-// hub reaches its Studio through it, until Ctrl+C.
+// app runs on a machine paired by code (src/devices/index.js startDevice(): the
+// device client and this machine's agent endpoint). It pairs with the hub's
+// code when one is given, then keeps this machine connected so the hub reaches
+// its Studio through it, and agents here reach the hub through it, until Ctrl+C.
 //
-//   node bin/device.mjs --hub <http://hub:port> [--code <123456>] [--data <folder>] [--studio-mcp <command>]
+//   node bin/device.mjs --hub <http://hub:port> [--code <123456>] [--data <folder>] [--studio-mcp <command>] [--agent-port <n>]
 //
 // --hub   the hub's device port (bin/dev.mjs prints it; DEVICES_V3_DEV_PORT until the cut-over)
 // --code  the code from the hub's Add a machine > Code window (pairs first)
 // --studio-mcp  this machine's StudioMCP; default: the one Studio installs
 //         (MACHINES_SSH_REMOTE_MAC on a Mac, %LOCALAPPDATA%\Roblox\mcp.bat on Windows)
+// --agent-port  where agents on this machine connect (http://127.0.0.1:<n>/mcp);
+//         default DEVICES_AGENT_MCP_V3_DEV_PORT (5761) until the cut-over
 //
 // The pairing (with its token) is kept only in the secret store
 // (SECRETS_STORE). Outside the desktop app the OS keychain cannot be used, so
@@ -18,7 +21,7 @@
 // through the real process runner, as bin/dev.mjs does on the hub.
 import os from 'node:os';
 import path from 'node:path';
-import { createDeviceClient } from '../src/devices/client.js';
+import { startDevice } from '../src/devices/index.js';
 import { createPlaceHost } from '../src/machines/placeHost.js';
 import { createProcessRunner } from '../src/machines/hosts/run.js';
 import { createSecretStore, MemorySecretStore } from '../src/secrets/index.js';
@@ -31,6 +34,7 @@ const args = process.argv.slice(2);
 const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const hubUrl = opt('--hub');
 const code = opt('--code');
+const agentPort = opt('--agent-port');
 const dataDir = path.resolve(opt('--data') ?? path.join(os.homedir(), '.agent-gateway-v3-device'));
 const hostOs = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : null;
 const studioMcpPath = opt('--studio-mcp')
@@ -52,22 +56,24 @@ async function secretStore() {
 const secrets = await secretStore();
 const studioMcp = /** @type {const} */ ({ kind: 'local', command: studioMcpPath, args: [], env: {} });
 const placeHost = hostOs ? createPlaceHost({ machine: { id: os.hostname(), transport: studioMcp }, os: hostOs, remote: false, run: createProcessRunner() }) : null;
-const client = createDeviceClient({
+if (code && !hubUrl) { console.error('Give the hub with --hub <http://hub:port>.'); process.exit(2); }
+const device = await startDevice({
   secrets, studioMcp, placeHost, version: VERSION,
+  ...(agentPort ? { agentMcpPort: Number(agentPort) } : {}),
   log: (line) => console.log(line),
   onState: (s) => console.log(`link: ${s.state}${s.route ? ` via ${s.route}` : ''}${s.reason ? ` (${s.reason})` : ''}`),
 });
+const { client } = device;
 
 if (code) {
-  if (!hubUrl) { console.error('Give the hub with --hub <http://hub:port>.'); process.exit(2); }
-  const paired = await client.pair({ hubUrl, code }).catch((e) => { console.error(`Pairing failed: ${e.message}`); process.exit(1); });
+  const paired = await client.pair({ hubUrl: /** @type {string} */ (hubUrl), code }).catch(async (e) => { console.error(`Pairing failed: ${e.message}`); await device.stop(); process.exit(1); });
   console.log(`Paired as '${paired.machine}'.`);
 } else if (!(await client.paired())) {
   console.error('Not paired yet: run again with --hub <http://hub:port> --code <the code on the hub>.');
+  await device.stop();
   process.exit(2);
 }
-client.start();
 
-const stop = async () => { await client.stop(); process.exit(0); };
+const stop = async () => { await device.stop(); process.exit(0); };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

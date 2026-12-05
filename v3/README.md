@@ -27,7 +27,7 @@ npm test
 npm run check
 ```
 
-`node bin/dev.mjs` runs the gateway (observe mode, dev ports); `node bin/demo.mjs` runs it on fakes for the dashboard. A machine paired by code (Add a machine > Code) is reached through the gateway app on it: the hub opens the device port (`DEVICES_V3_DEV_PORT` until the cut-over) and the app runs `src/devices/client.js` (`node bin/device.mjs --hub <url> --code <code>` in dev runs). See "The device port" in `src/core/API.md`.
+`node bin/dev.mjs` runs the gateway (observe mode, dev ports); `node bin/demo.mjs` runs it on fakes for the dashboard. A machine paired by code (Add a machine > Code) is reached through the gateway app on it: the hub opens the device port (`DEVICES_V3_DEV_PORT` until the cut-over) and the app runs `startDevice()` from `src/devices/index.js` (`node bin/device.mjs --hub <url> --code <code>` in dev runs): the link (`client.js`) and an agent endpoint on that machine (`agentMcp.js`, `http://127.0.0.1:5761/mcp` until the cut-over) whose calls reach the hub over the link. The device port also serves the dashboard to paired machines and is published on the tailnet. See "The device port" in `src/core/API.md`.
 
 ## Licence
 

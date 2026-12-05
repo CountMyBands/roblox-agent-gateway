@@ -232,9 +232,12 @@ test('the link needs a device token of a machine paired by code; the admin heade
     assert.equal(other.out.status, 403);
     assert.equal(other.out.body.error, fill(DEVICES_LINK_APP_MACHINES_ONLY_TEXT, { machine: 'win' }));
 
-    // Only the link path upgrades; the port answers nothing else but pairing.
+    // Only the link path upgrades; the dashboard's API there takes a device token, never the admin header
+    // (devices-agents.test.mjs has the dashboard on the device port).
     const elsewhere = await fetch(`${gw.devices.base}/api/settings`, { headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
-    assert.equal(elsewhere.status, 404);
+    assert.equal(elsewhere.status, 401);
+    const upgradeOnly = await fetch(`${gw.devices.base}/elsewhere`);
+    assert.equal(upgradeOnly.status, 404);
     // The same refusal from the same address in a row is recorded once.
     assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
     assert.equal(decisions(gw, 'devices.DEVICES_LINK_APP_MACHINES_ONLY').length, 1);

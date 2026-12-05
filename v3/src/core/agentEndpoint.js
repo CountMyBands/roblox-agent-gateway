@@ -1,0 +1,119 @@
+// @ts-check
+// The agent endpoint's core, shared by the two ways an agent reaches the hub:
+// POST /mcp on this PC (server.js), and an agent on a paired device, whose
+// app passes each HTTP request over its device link (machines/deviceLink.js,
+// DEVICES_AGENT_MCP_VIA_LINK). Both get a fresh MCP server per request, with
+// the instructions of the moment, the same tools and the same router, so a
+// device's call is run exactly like a hub call: the same rules, observe-mode
+// refusals and Activity.
+//
+// Sessions: an initialize gets a new Mcp-Session-Id, which only names the
+// client (router.clients, clients.js) for Connect and Activity. Over the link
+// the session belongs to that device ('device:<machine>'), and a session id
+// of another owner counts as none, so a device can neither use nor end
+// another machine's session.
+// v2: server.js makeMcpServer(), app.post("/mcp").
+import { randomUUID } from 'node:crypto';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { instructions } from './instructions.js';
+import { errorText } from '../machines/backend.js';
+
+/**
+ * @typedef {import('../rules/registry.js').Registry} Registry
+ * @typedef {import('./router.js').Router} Router
+ * @typedef {{method: string, headers: Record<string, string>, body?: *}} LinkRequest   one HTTP request an app passed on
+ * @typedef {{status: number, headers: Record<string, string>, body: string}} LinkReply
+ */
+
+/** The Streamable HTTP session header (MCP protocol, not policy). */
+export const SESSION_HEADER = 'mcp-session-id';
+/** A session id as clients send it back: printable, bounded (the ids handed out are UUIDs). */
+const SESSION_ID = /^[\x21-\x7e]{1,128}$/; // not-a-rule: MCP spec, visible ASCII; bound for a map key
+/** Request headers a device's app passes on (the rest mean nothing to the endpoint). */
+export const AGENT_HEADERS = Object.freeze(['accept', 'content-type', 'mcp-protocol-version', SESSION_HEADER, 'last-event-id']);
+const OK = 200; // not-a-rule: HTTP status
+const NOT_ALLOWED = 405; // not-a-rule: HTTP status
+const FAILED = 500; // not-a-rule: HTTP status
+
+/** A usable session id from a header value, or undefined. @param {*} v @returns {string|undefined} */
+export const sessionIdOf = (v) => (typeof v === 'string' && SESSION_ID.test(v) ? v : undefined);
+
+/**
+ * @param {{rules: Registry, router: Router, version: string}} o
+ */
+export function createAgentEndpoint({ rules, router, version }) {
+  /** A fresh MCP server for one request. @param {string|undefined} session the request's MCP session, naming its client */
+  const makeMcpServer = (session) => {
+    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {} }, instructions: instructions(rules, router) });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: /** @type {*} */ (router.tools()) }));
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => /** @type {*} */ (router.call(params.name, params.arguments ?? {}, { session })));
+    return server;
+  };
+
+  /**
+   * Who is calling, for one request: an initialize opens a new session for
+   * owner (its id goes back in Mcp-Session-Id); anything else keeps the sent
+   * session listed. strict: a sent id of another owner counts as none.
+   * @param {*} body @param {string|undefined} sent @param {string} owner @param {{strict?: boolean}} [o]
+   * @returns {{session: string|undefined, opened: boolean}}
+   */
+  function sessionFor(body, sent, owner, { strict = false } = {}) {
+    const messages = Array.isArray(body) ? body : [body];
+    const init = messages.find((m) => m && typeof m === 'object' && m.method === 'initialize');
+    if (init) {
+      const session = randomUUID();
+      router.clients.open(session, init.params?.clientInfo, owner);
+      return { session, opened: true };
+    }
+    const session = strict && sent && !router.clients.owns(sent, owner) ? undefined : sent;
+    router.clients.seen(session);
+    return { session, opened: false };
+  }
+
+  /**
+   * One HTTP request a paired device's app passed on over its link, answered
+   * as POST/DELETE /mcp on this PC would be (stateless; JSON or one SSE
+   * answer, read whole). owner: 'device:<machine>' (clients.js ownerOf).
+   * @param {LinkRequest} req @param {{owner: string}} o @returns {Promise<LinkReply>}
+   */
+  async function handleLink(req, { owner }) {
+    const method = String(req?.method ?? '').toUpperCase();
+    /** @type {Record<string, string>} */
+    const headers = {};
+    for (const name of AGENT_HEADERS) {
+      const v = req?.headers?.[name];
+      if (typeof v === 'string') headers[name] = v;
+    }
+    const sent = sessionIdOf(headers[SESSION_HEADER]);
+    if (method === 'DELETE') {
+      const ended = Boolean(sent) && router.clients.owns(/** @type {string} */ (sent), owner) && router.clients.close(sent);
+      return ended ? { status: OK, headers: {}, body: '' } : { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint.' };
+    }
+    if (method !== 'POST') return { status: NOT_ALLOWED, headers: { 'content-type': 'text/plain' }, body: 'Stateless MCP endpoint; use POST.' };
+    const { session, opened } = sessionFor(req.body, sent, owner, { strict: true });
+    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const server = makeMcpServer(session);
+    try {
+      await server.connect(transport);
+      const response = await transport.handleRequest(new Request('http://device-link/mcp', { method: 'POST', headers, body: JSON.stringify(req.body ?? null) }), { parsedBody: req.body });
+      const body = await response.text();
+      /** @type {Record<string, string>} */
+      const out = {};
+      const type = response.headers.get('content-type');
+      if (type) out['content-type'] = type;
+      if (opened && session) out[SESSION_HEADER] = session;
+      return { status: response.status, headers: out, body };
+    } catch (e) {
+      return { status: FAILED, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: ErrorCode.InternalError, message: errorText(e) } }) };
+    } finally {
+      await transport.close().catch(() => {});
+      await server.close().catch(() => {});
+    }
+  }
+
+  return { makeMcpServer, sessionFor, handleLink };
+}
+
+/** @typedef {ReturnType<typeof createAgentEndpoint>} AgentEndpoint */

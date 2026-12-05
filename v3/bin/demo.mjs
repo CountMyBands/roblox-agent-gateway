@@ -12,25 +12,40 @@
 // MacBook" (playtests) and "Second PC" (signed out), plus "Studio-iMac", a
 // machine paired by code whose app (the real device client, in-process, with
 // its own mock Studio MCP server) is connected over the device link on a free
-// loopback port; Studios, two test
-// copies with purposes, two Rojo projects (one syncing), uploads waiting,
+// loopback port, with its own agent endpoint (an agent there has listed the
+// Studios through it) and the hub's dashboard served to it on the device
+// port. A fake Tailscale CLI says the hub is "windows-pc.your-tailnet.ts.net", so
+// Add a machine > Code offers that address; the iMac's app reaches the made-up
+// name on 127.0.0.1 (its fetch and connect map it), nothing resolves it.
+// Studios, two test
+// copies with purposes, three Rojo projects (two syncing; one hosted on the
+// MacBook, served by a fake Mac over a fake SSH link), uploads waiting,
 // Activity with gateway decisions and a couple of test runs.
 //
 //   node bin/demo.mjs [--machines 3|6] [--port <n>] [--observe] [--url-file <file.json>]
 //
 //   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
 //   --observe     switches to observe mode ("Watching only") once seeded.
-//   --url-file    also writes {admin, device, base} there as JSON.
+//   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
+//                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
+//                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
+//                 imac.connect: the same with its Connect window open (its own agent address, imac.mcp).
 //
-// It prints the dashboard URL with the admin token (#admin=...) and a paired
-// device's URL (#device=...). Ctrl+C stops it and deletes its temp folder.
+// Without --url-file it prints the dashboard URL with the admin token
+// (#admin=...) and a paired device's URL (#device=...); with it, only where the
+// tokens are. Ctrl+C stops it and deletes its temp folder.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
-import { createDeviceClient } from '../src/devices/client.js';
+import WebSocket from 'ws';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startDevice } from '../src/devices/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
+import { FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
 import { MOCK, testDeps, tmpDir, waitFor } from '../test/helpers.mjs';
 import { fakeProvider, fakeRoblox, writePng } from '../test/uploads-fakes.mjs';
@@ -42,7 +57,7 @@ const OBSERVE = args.includes('--observe');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
-const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 34871]);
+const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 5761, 34871]);
 if (RESERVED.has(PORT)) {
   console.error(`Port ${PORT} belongs to the live gateway or Rojo; the demo never uses it. Leave --port out for a free one.`);
   process.exit(2);
@@ -87,7 +102,7 @@ const machines = [
   machine('agent', "MacBook", {
     host: 'macbook.your-tailnet.ts.net',
     studios: [{ id: 'harbor', name: 'Hollow Game', place: 'harbor' }, { id: 'alley', name: 'hollow-game-copy.rbxl', place: 'harbor' }, { id: 'wave3', name: 'prairie-fort-copy.rbxl', place: 'orchard' }],
-    env: { MOCK_HARNESS: '1' },
+    env: { MOCK_HARNESS: '1', MOCK_ROJO: '1' },
   }),
   machine('igloo', "Second PC", { host: 'pc-two.your-tailnet.ts.net', studios: [{ id: 'orchard', name: 'Prairie Fort', place: 'orchard' }] }),
   ...(SIX ? [
@@ -127,6 +142,12 @@ fs.writeFileSync(path.join(dataDir, 'rojo-projects.json'), JSON.stringify({
   ],
 }, null, 2));
 
+// A Rojo project whose folder is on MacBook: a fake Mac answers the
+// gateway's SSH commands for it (reads the file, serves it), from memory.
+const MAC_PROJECT = '/Users/tester/Games/prairie-fort/default.project.json';
+const macRojo = new FakeRemoteHost({ machine: 'agent' });
+macRojo.project(MAC_PROJECT, { name: 'prairie-fort', servePlaceIds: [PLACES.orchard.placeId] });
+
 // ------------------------------------------------------------ fakes
 
 const roblox = fakeRoblox();
@@ -164,6 +185,14 @@ const now = () => Date.now() + shift;
 // run_playtest's copies: the run plays in the "Alley combat loop" copy and leaves it open.
 const scriptedCopies = { copies: { open: async (/** @type {*} */ a) => ({ ok: true, purpose: a.purpose, opened: { ok: true, status: 'connected', target_studio_id: 'agent:alley' } }) } };
 
+// The hub's made-up tailnet name: a fake Tailscale CLI (through the device link's runner) publishes the device port under it.
+const TAILNET = 'windows-pc.your-tailnet.ts.net';
+const fakeTailscale = async (/** @type {string} */ _command, /** @type {string[]} */ a) => (a[0] === 'status'
+  ? { code: 0, stdout: JSON.stringify({ Self: { DNSName: `${TAILNET}.` } }), stderr: '' }
+  : { code: 0, stdout: '', stderr: '' });
+/** The iMac's app reaches the made-up name on this PC. @param {string} url */
+const onThisPc = (url) => String(url).replace(TAILNET, '127.0.0.1');
+
 const gw = await createGateway({
   machines, dataDir, port: PORT, mode: 'full',
   // The device port on a free loopback port, for the paired "Studio-iMac".
@@ -171,6 +200,7 @@ const gw = await createGateway({
   deps: testDeps({
     fetch: roblox.fetch,
     now,
+    devices: { run: fakeTailscale },
     placeHost: (/** @type {string} */ m) => hosts.get(m) ?? null,
     // Add a machine > SSH answers from a fake ssh: an address with "far" in it is unreachable,
     // "moved" has a changed host key, "nostudio" is a Mac without Studio (added with a warning),
@@ -195,27 +225,36 @@ const gw = await createGateway({
       testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
+      rojo: { run: macRojo.run },
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),
 });
 
-// The paired machine's app (src/devices/client.js), in this process: its token stays in memory.
+// The paired machine's app (src/devices/index.js startDevice, as the app shell starts it), in this
+// process: its token stays in memory; its agent endpoint takes a free loopback port.
 const PAIRED = 'studio-imac';
 const deviceHost = new FakePlaceHost({ machine: PAIRED, os: 'mac', remote: false, clock });
-const deviceApp = createDeviceClient({
-  secrets: new MemorySecretStore(), placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin',
+const deviceSecrets = new MemorySecretStore();
+const device = await startDevice({
+  secrets: deviceSecrets, placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin', agentMcpPort: 0,
   studioMcp: {
     kind: 'local', command: process.execPath, args: [MOCK],
     env: { MOCK_NAME: PAIRED, MOCK_STUDIOS: JSON.stringify([{ id: 'obby', name: 'Obby Rush' }]), MOCK_PLACES: JSON.stringify({ obby: PLACES.obby }) },
   },
+  fetch: (url, o) => fetch(onThisPc(String(url)), o),
+  connect: (url, o) => new WebSocket(onThisPc(url), o),
 });
+const deviceApp = device.client;
+/** @type {Client|null} the iMac's agent, on its own endpoint */
+let imacAgent = null;
 
 let stopped = false;
 async function stop(code = 0) {
   if (stopped) return;
   stopped = true;
-  await deviceApp.stop().catch(() => {});
+  await imacAgent?.close().catch(() => {});
+  await device.stop().catch(() => {});
   await Promise.race([gw.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* best effort */ }
   process.exit(code);
@@ -310,6 +349,14 @@ try {
     await call('execute_luau', { target_studio_id: 'laptop:obby', datamodel_type: 'Edit', code: 'return 1', intent: 'Read the obby checkpoints' });
   }
 
+  // Rojo on the MacBook: it may host (its OS said, as Settings would), prairie-fort
+  // is added there through Devices' "Host a Rojo project here" call and syncs into the Wave 3 copy.
+  gw.store.set({ by: 'demo', rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' });
+  gw.store.set({ by: 'demo', rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' });
+  const macProject = (await api('POST', '/rojo/projects', { machine: 'agent', projectPath: MAC_PROJECT, start: true }))?.project;
+  await waitFor(async () => { await gw.features.rojo.servers?.refresh?.(); return gw.features.rojo.api.list().find((p) => p.id === macProject?.id)?.state === 'running'; }, 10000, "the MacBook's Rojo project to run").catch(() => {});
+  if (macProject) await api('POST', `/rojo/projects/${encodeURIComponent(macProject.id)}/sync`, { action: 'move', target_studio_id: 'agent:wave3' });
+
   // "Agent working": an agent's call is running in the hub's Hollow Game and in the alley copy (until the demo stops).
   const forever = () => new Promise(() => {});
   for (const id of ['win:harbor', 'agent:alley', ...(SIX ? ['build:arena'] : [])]) void gw.features.studios.studios.busyWhile(id, forever);
@@ -320,11 +367,18 @@ try {
   const code = (await api('POST', '/devices/pairing'))?.code;
   deviceHost.logSignIn('success', Date.now() - 30 * MINUTE);
   await deviceApp.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code });
-  deviceApp.start();
   await waitFor(() => gw.backends.get(PAIRED)?.state === 'connected', 30000, 'the paired machine to connect');
   await gw.features.signIn.watch.check(PAIRED, { maxAgeMs: 0 });
   await call('list_roblox_studios', { intent: 'See which Studios are open' });
   await call('execute_luau', { target_studio_id: `${PAIRED}:obby`, datamodel_type: 'Edit', code: 'return #workspace.Checkpoints:GetChildren()', intent: 'Count the obby checkpoints on the iMac' });
+  // An agent on the iMac, through its own endpoint (no token): its session is the iMac's, so its Connect window shows it.
+  const imacMcp = device.agentMcp?.url;
+  if (imacMcp) {
+    imacAgent = new Client({ name: 'claude-code', version: '2.1.0' });
+    await imacAgent.connect(new StreamableHTTPClientTransport(new URL(imacMcp)));
+    await imacAgent.callTool({ name: 'list_roblox_studios', arguments: { intent: 'See which Studios are open, from the iMac' } });
+    await imacAgent.callTool({ name: 'execute_luau', arguments: { target_studio_id: `${PAIRED}:obby`, datamodel_type: 'Edit', code: 'return workspace.Checkpoints:GetAttribute("Count")', intent: 'Check the obby checkpoints from the iMac' } });
+  }
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);
@@ -342,11 +396,25 @@ const keepAlive = setInterval(() => {
 }, 20000);
 keepAlive.unref?.();
 
-const device = await api('POST', '/devices/agent/tokens');
+const macToken = await api('POST', '/devices/agent/tokens');
+const deviceSecretsValue = await deviceSecrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME).catch(() => null);
 if (OBSERVE) gw.router.mode = 'observe';
-const urls = { base, admin: `${base}/#admin=${gw.adminToken()}`, device: device?.token ? `${base}/#device=${device.token}` : null };
-if (URL_FILE) fs.writeFileSync(path.resolve(URL_FILE), `${JSON.stringify(urls, null, 2)}\n`);
+// Studio-iMac's own view: the hub's dashboard on the device port, with the token its app holds (as its app shell opens it).
+const imacToken = (() => { try { return JSON.parse(String(deviceSecretsValue)).token; } catch { return null; } })();
+const deviceBase = gw.devices.base;
+const urls = {
+  base, admin: `${base}/#admin=${gw.adminToken()}`, device: macToken?.token ? `${base}/#device=${macToken.token}` : null,
+  devicePort: gw.devices.listening.port,
+  imac: imacToken ? { dashboard: `${deviceBase}/#device=${imacToken}`, connect: `${deviceBase}/#/connect&device=${imacToken}`, mcp: device.agentMcp?.url ?? null } : null,
+};
 console.log(`Demo gateway (${gw.router.mode} mode, ${gw.backends.size} machines, '${PAIRED}' paired by code) on ${base}`);
-console.log(`Dashboard: ${urls.admin}`);
-if (urls.device) console.log(`Device:    ${urls.device}`);
+if (URL_FILE) {
+  fs.writeFileSync(path.resolve(URL_FILE), `${JSON.stringify(urls, null, 2)}\n`);
+  console.log(`Dashboard:       ${base}/ (tokens in ${path.resolve(URL_FILE)})`);
+  console.log(`Studio-iMac:     ${deviceBase}/ (its dashboard, view-only; token in the url file); agents there: ${device.agentMcp?.url ?? 'none'}`);
+} else {
+  console.log(`Dashboard: ${urls.admin}`);
+  if (urls.device) console.log(`Device:    ${urls.device}`);
+  console.log(`Studio-iMac: ${deviceBase}/ (give --url-file for its token); agents there: ${device.agentMcp?.url ?? 'none'}`);
+}
 console.log('Ctrl+C stops it.');

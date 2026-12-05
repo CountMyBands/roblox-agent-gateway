@@ -9,16 +9,15 @@
 // Connect and Activity; DELETE /mcp with it ends the session. The session
 // belongs to the hub, or to a paired device when its initialize carries that
 // device's token (clients.js ownerOf), so each machine lists only its own.
+// The MCP server itself and the session bookkeeping are agentEndpoint.js,
+// which also answers agents on paired devices (over their device link).
 // v2: server.js makeMcpServer(), app.post("/mcp"), createRequestGuard.
 import express from 'express';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { instructions } from './instructions.js';
 import { errorText } from '../machines/backend.js';
+import { createAgentEndpoint, SESSION_HEADER, sessionIdOf } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT } from '../constants/network.js';
 
@@ -34,20 +33,31 @@ const OK = 200; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_ALLOWED = 405; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
-const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-/** The Streamable HTTP session header (MCP protocol, not policy). */
-const SESSION_HEADER = 'mcp-session-id';
-/** A session id as clients send it back: printable, bounded (the ids this server hands out are UUIDs). */
-const SESSION_ID = /^[\x21-\x7e]{1,128}$/; // not-a-rule: MCP spec, visible ASCII; bound for a map key
+export const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 /** The request's MCP session id, if it sent a usable one. @param {import('express').Request} req @returns {string|undefined} */
-const sessionOf = (req) => {
-  const v = req.headers[SESSION_HEADER];
-  return typeof v === 'string' && SESSION_ID.test(v) ? v : undefined;
-};
+const sessionOf = (req) => sessionIdOf(req.headers[SESSION_HEADER]);
 /** The dashboard's static files (v3/dashboard). They hold no secrets: the admin token reaches the page only through the URL fragment the app or dev entry point opens, never from the server. */
-const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard');
+export const DASHBOARD_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard');
 /** Content-Security-Policy for the dashboard: only its own files, no inline scripts, images also from data:/blob: (thumbnails) and Roblox's CDN (avatars, icons). */
-const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+export const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: https://*.rbxcdn.com; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+
+/**
+ * The dashboard's static files with the strict CSP, on an express app: here,
+ * and on the device port for paired machines (machines/deviceLink.js).
+ * Unknown paths fall through.
+ * @param {import('express').Express} app
+ */
+export function serveDashboard(app) {
+  app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', DASHBOARD_CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
+  app.use(express.static(DASHBOARD_DIR, { index: 'index.html', fallthrough: true }));
+}
+
+/** @param {string|undefined} hostHeader */
+export function hostName(hostHeader) {
+  const h = String(hostHeader ?? '').trim().toLowerCase();
+  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
+  return h.split(':')[0];
+}
 
 /**
  * The port v3 listens on: the dev port while it is set, else the gateway port.
@@ -56,13 +66,6 @@ const DASHBOARD_CSP = "default-src 'self'; img-src 'self' data: blob: https://*.
  */
 export function resolvePort(rules, devPort = NETWORK_V3_DEV_PORT) {
   return devPort ?? rules.get('network.port');
-}
-
-/** @param {string|undefined} hostHeader */
-function hostName(hostHeader) {
-  const h = String(hostHeader ?? '').trim().toLowerCase();
-  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1);
-  return h.split(':')[0];
 }
 
 /**
@@ -83,32 +86,20 @@ export async function startServer({ rules, router, activity, version, port, api,
   });
   app.use(express.json({ limit: NETWORK_JSON_BODY_LIMIT_BYTES }));
 
-  /** @param {string|undefined} session the request's MCP session, naming its client (clients.js) */
-  const makeMcpServer = (session) => {
-    const server = new Server({ name: 'agent-gateway', version }, { capabilities: { tools: {} }, instructions: instructions(rules, router) });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: /** @type {*} */ (router.tools()) }));
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => /** @type {*} */ (router.call(params.name, params.arguments ?? {}, { session })));
-    return server;
-  };
+  const endpoint = createAgentEndpoint({ rules, router, version });
 
   app.post('/mcp', async (req, res) => {
     // Who is calling: an initialize gets a session id in Mcp-Session-Id, which
     // the client sends back on every later request. The transport stays
     // stateless; the id only names the client (router.clients).
     const messages = Array.isArray(req.body) ? req.body : [req.body];
-    const init = messages.find((m) => m && typeof m === 'object' && m.method === 'initialize');
-    let session = sessionOf(req);
-    if (init) {
-      session = randomUUID();
-      res.setHeader(SESSION_HEADER, session);
-      // Whose session: a paired device's when it sent that device's token, else the hub's.
-      const caller = auth ? await auth.callerOf(req).catch(() => null) : null;
-      router.clients.open(session, init.params?.clientInfo, ownerOf(caller));
-    } else {
-      router.clients.seen(session);
-    }
+    const init = messages.some((m) => m && typeof m === 'object' && m.method === 'initialize');
+    // Whose session: a paired device's when its initialize sent that device's token, else the hub's.
+    const caller = init && auth ? await auth.callerOf(req).catch(() => null) : null;
+    const { session, opened } = endpoint.sessionFor(req.body, sessionOf(req), ownerOf(caller));
+    if (opened && session) res.setHeader(SESSION_HEADER, session);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    const server = makeMcpServer(session);
+    const server = endpoint.makeMcpServer(session);
     res.on('close', () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
     try {
       await server.connect(transport);
@@ -132,8 +123,7 @@ export async function startServer({ rules, router, activity, version, port, api,
   }
 
   // The dashboard: static files only, with a strict CSP. Unknown paths fall through to 404.
-  app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', DASHBOARD_CSP); res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
-  app.use(express.static(DASHBOARD_DIR, { index: 'index.html', fallthrough: true }));
+  serveDashboard(app);
 
   const host = NETWORK_LOOPBACK_ONLY ? '127.0.0.1' : '0.0.0.0';
   const listenPort = port ?? resolvePort(rules);

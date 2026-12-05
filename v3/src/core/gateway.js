@@ -36,6 +36,9 @@ import { createMachineRegistry } from '../machines/registry.js';
 import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
+import { createAgentEndpoint } from './agentEndpoint.js';
+import { ownerOf } from './clients.js';
+import { DEVICES_V3_DEV_PORT } from '../constants/devices.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
 import { undoStep } from '../features/launch/unsaved.js';
@@ -74,7 +77,8 @@ import { SECRETS_STORE } from '../constants/accounts.js';
  * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
  *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
- * @property {{timing?: import('../machines/deviceLink.js').Timing}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats
+ * @property {{timing?: import('../machines/deviceLink.js').Timing, run?: import('../machines/hosts/common.js').Run}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats;
+ *   run: the process runner for the Tailscale CLI (tests and the demo pass a fake; default deps.run, never on DEVICES_V3_DEV_PORT)
  */
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
@@ -122,10 +126,26 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let authRef = null;
   /** @type {ReturnType<typeof createPairing>|null} */
   let pairingRef = null;
+  /** @type {import('./agentEndpoint.js').AgentEndpoint|null} */
+  let endpointRef = null;
+  /** @type {import('express').Router|null} */
+  let apiRef = null;
+  // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
+  // run beside v2 (DEVICES_V3_DEV_PORT) never does, unless a fake runner is given.
+  const tailscaleRun = deps.devices?.run ?? deps.run ?? null;
+  const devRun = !deps.devices?.run && DEVICES_V3_DEV_PORT !== null && devicePort === DEVICES_V3_DEV_PORT;
   const devices = createDeviceLink({
     machines: () => routerRef?.backends ?? new Map(), activity, rules,
     authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
     pairing: () => pairingRef,
+    // Agents on a paired device: run by the hub's own agent endpoint, as that device (DEVICES_AGENT_MCP_VIA_LINK).
+    agents: async (machine, req) => {
+      if (!endpointRef) throw new Error('The hub is still starting.');
+      return endpointRef.handleLink(req, { owner: ownerOf({ device: machine }) });
+    },
+    // The dashboard on the device port, for paired machines' tokens.
+    dashboard: () => apiRef,
+    tailscale: { run: tailscaleRun, skip: devRun ? { constant: 'devices.DEVICES_V3_DEV_PORT', why: 'v3 runs beside the live gateway' } : null },
     hub: { name: 'agent-gateway', version: VERSION },
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
   });
@@ -336,7 +356,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
-    pairing: createPairing({ auth, registry: machineRegistry, activity, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;
@@ -348,6 +368,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     info: () => ({ version: VERSION, port: listening }),
     onRulesChanged: () => playtests.playtests.rulesChanged(),
   });
+  apiRef = api;
+  endpointRef = createAgentEndpoint({ rules, router, version: VERSION });
 
   for (const b of backends) b.start();
   /** @param {{name: string}} f @param {unknown} e */
@@ -366,9 +388,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // The device port, where machines paired by code connect (and pair): this PC, and the LAN when devices.allowLan.
   if (devicePort !== null) await devices.listen({ port: devicePort, lan: rules.get('devices.allowLan') !== false });
 
-  async function stopAll() {
+  /** @param {{quitting?: boolean}} [o] */
+  async function stopAll({ quitting = false } = {}) {
     unsubscribe();
-    await devices.close();
+    await devices.close({ quitting });
     for (const f of [...features].reverse()) {
       try { await /** @type {*} */ (f).stop?.(); } catch { /* stopping anyway */ }
     }
@@ -386,10 +409,15 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     /** @type {Map<string, Backend>} */
     backends: router.backends,
     url: server.url,
-    /** A gateway restart or update: the features stop, the Rojo servers keep running for the next gateway to adopt. On a real app quit call features.rojo.shutdown({quit: true}) first. */
-    async close() {
+    /**
+     * A gateway restart or update: the features stop, the Rojo servers keep running for the next gateway to adopt,
+     * and the device port stays published on the tailnet. On a real app quit call features.rojo.shutdown({quit: true})
+     * first, and close({quitting: true}), which also unpublishes it (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY).
+     * @param {{quitting?: boolean}} [o]
+     */
+    async close({ quitting = false } = {}) {
       await server.close();
-      await stopAll();
+      await stopAll({ quitting });
     },
   };
 }

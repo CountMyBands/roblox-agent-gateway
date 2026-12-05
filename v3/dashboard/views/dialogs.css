@@ -55,6 +55,7 @@
 .steps li { display: flex; align-items: center; gap: 12px; min-height: 30px; color: var(--ink-2); }
 .steps .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--line-2); font-size: 12px; color: var(--muted); flex: none; }
 .steps .btn { margin-left: auto; }
+.steps .addr { margin-left: auto; color: var(--muted); }
 
 /* Add a machine: SSH */
 .form-row { display: grid; grid-template-columns: 1fr 160px; gap: 12px; }

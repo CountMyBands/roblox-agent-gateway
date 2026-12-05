@@ -396,8 +396,10 @@ export class Router {
     }
     const machine = this.#machineOf(target);
     const client = this.clients.nameOf(session);
+    // A call from an agent on a paired device names that device (Activity's Who: "<client> · <device label>").
+    const via = this.clients.deviceOf(session);
     this.activity.event({
-      type: 'call', tool: name, ...(client ? { client } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
+      type: 'call', tool: name, ...(client ? { client } : {}), ...(via ? { via } : {}), ...(machine ? { machine, studio: target } : {}), ...(typeof intent === 'string' && intent ? { intent } : {}),
       ms: Date.now() - startedAt, isError: Boolean(result?.isError),
       message: `${name}${target ? ` on ${target}` : ''}${result?.isError ? ' (error)' : ''}`,
     });

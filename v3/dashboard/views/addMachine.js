@@ -1,7 +1,9 @@
 // Add a machine (#/add-machine[/code|ssh]): one window, Code | SSH tabs.
 // Code: the hub makes a pairing code (POST /api/devices/pairing), shows it
 // once and watches GET /api/devices/pairing until the other machine's app
-// pairs with it, or the code expires. SSH: user@host and an optional name; a
+// pairs with it, or the code expires. Beside step 2 sits the hub address the
+// app dials (the tailnet first, then the LAN), grey; none while the device
+// port is open on this PC only. SSH: user@host and an optional name; a
 // dry check of the input (POST /api/machines/ssh/check), then the test and
 // add (POST /api/machines/ssh), which reaches the machine and so is refused
 // while the gateway only watches. Every result is one line; a new machine's
@@ -50,6 +52,11 @@ export function shortKey(fp) {
   return hash.length > KEY_SHOWN ? `${algo}:${hash.slice(0, KEY_SHOWN)}…` : String(fp);
 }
 
+/** The hub address as the app takes it: host:port, without the scheme. @param {{kind: string, url: string}|null|undefined} hub */
+export function hubShown(hub) {
+  return hub?.url ? String(hub.url).replace(/^https?:\/\//, '').replace(/\/$/, '') : '';
+}
+
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
 export function mount(ctx) {
   const root = ctx.overlay();
@@ -58,7 +65,8 @@ export function mount(ctx) {
   let alive = true;
 
   /** The pairing code: shown only from the answer that made it. */
-  const code = { value: /** @type {string|null} */ (null), state: 'none', expiresAt: /** @type {string|null} */ (null), machine: /** @type {*} */ (null), busy: false, error: /** @type {string|null} */ (null), copied: false };
+  const code = { value: /** @type {string|null} */ (null), state: 'none', expiresAt: /** @type {string|null} */ (null), machine: /** @type {*} */ (null), busy: false, error: /** @type {string|null} */ (null), copied: false,
+    hub: /** @type {{kind: string, url: string}|null} */ (null) };
   /** The SSH form and its last result. */
   const ssh = { address: '', name: '', busy: false, error: /** @type {string|null} */ (null), field: /** @type {string|null} */ (null), step: /** @type {string|null} */ (null), added: /** @type {*} */ (null),
     hostKey: /** @type {{type: string, fingerprint: string}|null} */ (null), warnings: /** @type {{step: string, text: string}[]} */ ([]) };
@@ -72,7 +80,7 @@ export function mount(ctx) {
     code.busy = true; code.error = null; code.copied = false; draw();
     try {
       const r = await post('/devices/pairing');
-      Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null });
+      Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null, hub: r.hub ?? null });
     } catch (e) { code.error = e?.message ?? String(e); }
     code.busy = false;
     if (alive) draw();
@@ -81,11 +89,11 @@ export function mount(ctx) {
   async function watch() {
     if (!alive || !hub || tab.id !== 'code' || code.state !== 'waiting') return;
     const s = await get('/devices/pairing');
-    const was = `${code.state} ${minutesLeft(code.expiresAt)}`;
-    Object.assign(code, { state: s.state, expiresAt: s.expiresAt ?? code.expiresAt, machine: s.machine ?? null });
+    const was = `${code.state} ${minutesLeft(code.expiresAt)} ${hubShown(code.hub)}`;
+    Object.assign(code, { state: s.state, expiresAt: s.expiresAt ?? code.expiresAt, machine: s.machine ?? null, hub: s.hub ?? null });
     if (code.state !== 'waiting') code.value = null;
     // Redraw only when something shown changed (the state, or the minutes left).
-    if (alive && tab.id === 'code' && was !== `${code.state} ${minutesLeft(code.expiresAt)}`) draw();
+    if (alive && tab.id === 'code' && was !== `${code.state} ${minutesLeft(code.expiresAt)} ${hubShown(code.hub)}`) draw();
   }
 
   async function copy() {
@@ -124,7 +132,8 @@ export function mount(ctx) {
           h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy, 'data-tip': code.copied ? 'Copied' : null }, code.copied ? 'Copied' : 'Copy')),
         h('ol', { class: 'steps' },
           h('li', null, h('span', { class: 'num' }, '1'), 'Install the app on the other machine', soonBtn('Get link')),
-          h('li', null, h('span', { class: 'num' }, '2'), 'Open it and enter this code'))),
+          h('li', null, h('span', { class: 'num' }, '2'), 'Open it and enter this code',
+            code.hub ? h('span', { class: 'addr mono', 'data-tip': code.hub.kind === 'tailscale' ? 'The hub on your tailnet' : 'The hub on this network' }, hubShown(code.hub)) : null))),
       h('div', { class: 'wdlg-f' }, codeFoot()),
     ];
   };

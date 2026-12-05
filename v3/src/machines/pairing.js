@@ -8,7 +8,9 @@
 // after its host name, and answers a device token (auth.js, kept only as its
 // hash). Only a keyed hash of the code is kept (DEVICES_PAIR_CODES_HASHED_ONLY);
 // DEVICES_PAIR_CODE_MAX_ATTEMPTS wrong codes void it. Each pairing and each
-// refusal is a Decision in Activity.
+// refusal is a Decision in Activity. The window also shows the hub address
+// the app should dial (deviceLink.js hubUrl(): the tailnet first, then the
+// LAN, DEVICES_HUB_URL_PREFER), from issue() and status().
 // v2: lib/devices.js:604-613 (pair: a token for the device's app, view-only until the hub allows approvals),
 // scripts/install-device.mjs (the token travelled in device.json over SSH).
 import crypto from 'node:crypto';
@@ -43,10 +45,11 @@ export function osFromReport(os) {
 }
 
 /**
- * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string}} o
- *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits
+ * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null)}} o
+ *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
+ *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC
  */
-export function createPairing({ auth, registry, activity, now = Date.now, randomCode }) {
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null }) {
   const key = crypto.randomBytes(KEY_BYTES);
   /** @param {string} code */
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
@@ -68,7 +71,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
   /**
    * A new code for the hub's window, shown once; it replaces any code waiting
    * (DEVICES_PAIR_ONE_CODE_AT_A_TIME).
-   * @returns {{code: string, expiresAt: string, ttlMs: number}}
+   * @returns {{code: string, expiresAt: string, ttlMs: number, hub: {kind: string, url: string}|null}}
    */
   function issue() {
     const code = makeCode();
@@ -76,7 +79,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     pending = { hash: hashOf(code), issuedAt, expiresAt: issuedAt + DEVICES_PAIR_CODE_TTL_MS, failed: 0 };
     last = { state: 'waiting', issuedAt, expiresAt: pending.expiresAt, machine: null, at: null };
     activity.event({ type: 'device', message: `New pairing code (works once, for ${Math.round(DEVICES_PAIR_CODE_TTL_MS / 60_000)} min)` }); // not-a-rule: ms per minute
-    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS };
+    return { code, expiresAt: new Date(pending.expiresAt).toISOString(), ttlMs: DEVICES_PAIR_CODE_TTL_MS, hub: hubAddress() };
   }
 
   /** What became of the newest code, for the hub's window (never the code). */
@@ -85,7 +88,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
     return {
       state: last.state,
       expiresAt: last.expiresAt ? new Date(last.expiresAt).toISOString() : null,
-      machine: last.machine, pairedAt: last.at,
+      machine: last.machine, pairedAt: last.at, hub: hubAddress(),
     };
   }
 

@@ -14,10 +14,9 @@
 // on the hub's own endpoint, or 'device:<machine>' when its initialize carried
 // that paired device's token (ownerOf). list(owner) and latest(owner) answer
 // one owner's sessions only; GET /api/clients asks for the caller's own.
-// Gap: a paired device has no MCP endpoint of its own yet (its app carries
-// only the hub's link to its Studio, devices/client.js), and the hub's
-// endpoint is this PC's only; so today every session is the hub's unless an
-// agent sends a device token itself.
+// An agent on a paired device calls its app's own endpoint there
+// (devices/agentMcp.js), which passes each request over the device link; the
+// hub opens that session for 'device:<machine>' (agentEndpoint.js handleLink).
 // v2: none: v2 kept no list of connected clients.
 import { NETWORK_MCP_CLIENT_DISPLAY_NAMES, NETWORK_MCP_CLIENT_NAME_MAX_CHARS, NETWORK_MCP_CLIENT_STALE_MINUTES } from '../constants/network.js';
 
@@ -136,6 +135,17 @@ export class Clients {
   /** @param {number} handle */
   end(handle) {
     this.calls.delete(handle);
+  }
+
+  /** The paired device a session came through ('device:<machine>' owners), or null for the hub's. @param {string|undefined} id @returns {string|null} */
+  deviceOf(id) {
+    const owner = id ? this.sessions.get(id)?.owner : undefined;
+    return owner?.startsWith('device:') ? owner.slice('device:'.length) : null;
+  }
+
+  /** Whether a session is listed and belongs to owner. @param {string} id @param {string} owner */
+  owns(id, owner) {
+    return this.sessions.get(id)?.owner === owner;
   }
 
   /** The client ended its session (DELETE /mcp). @param {string|undefined} id @returns {boolean} whether it was known */

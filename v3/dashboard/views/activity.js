@@ -51,6 +51,26 @@ export function reasonChip(e) {
 }
 
 const isCall = (e) => e.kind === 'event' && e.type === 'call';
+
+/**
+ * Who made a tool call: the agent's name, and for an agent on a paired device
+ * that device too ("Claude Code · Studio-iMac"); a hub call is the name alone.
+ * @param {*} e @param {{machines: Map<string, string>}} labels
+ */
+export function whoCalled(e, labels) {
+  const name = e.agent || e.client || 'Agent';
+  return e.via ? `${name} · ${labels.machines.get(e.via) ?? e.via}` : name;
+}
+/**
+ * The Who cell: an agent on a paired device reads on two lines, the agent's name
+ * over a quiet device name, so neither is cut off in the narrow column.
+ */
+function whoCell(r) {
+  const [name, device] = r.kind === 'decision' ? [r.who] : r.who.split(' · ');
+  return h('span', { class: `act-who${device ? ' via' : ''}`, title: r.who },
+    r.kind === 'decision' ? shield(`act-shield${r.refused ? ' refused' : ''}`) : null,
+    device ? [h('span', { class: 'act-who-n' }, name), h('span', { class: 'act-who-d' }, device)] : name);
+}
 const CHANGE_EVENTS = new Set(['setting', 'upload-approved', 'upload-declined', 'upload-images-declined', 'device', 'run-playtest']);
 
 /** Counts for the filter chips. @param {*[]} entries */
@@ -84,7 +104,7 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
     const place = e.studio ? labels.studios.get(e.studio) ?? '' : '';
     const row = {
       key: `${n}:${e.at}`, n, kind: e.kind === 'decision' ? 'decision' : call ? 'call' : 'event',
-      who: e.kind === 'decision' ? 'Gateway' : call ? (e.agent || e.client || 'Agent') : 'Gateway',
+      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : 'Gateway',
       where: [machineLabel, place].filter(Boolean),
       text: e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message,
       mono: call && !e.intent,
@@ -260,7 +280,7 @@ export async function mount(ctx) {
     const body = rows.length ? rows.map((r) => {
       const on = S.sel?.type === 'row' && S.sel.key === r.key;
       return h('button', { class: `act-row${on ? ' on' : ''}${r.failed ? ' failed' : ''}`, 'aria-pressed': String(on), onclick: () => { S.sel = { type: 'row', key: r.key }; drawFeed(); drawRunsSel(); drawInspector(); } },
-        h('span', { class: 'act-who' }, r.kind === 'decision' ? shield(`act-shield${r.refused ? ' refused' : ''}`) : null, r.who),
+        whoCell(r),
         h('span', { class: 'act-where' }, r.where.length ? r.where.map((w, i) => [i ? h('span', { class: 'act-sep' }, '›') : null, w]) : h('span', { class: 'muted' }, '—')),
         h('span', { class: 'act-text' },
           h('span', { class: `act-text-t${r.mono ? ' mono' : ''}${r.kind === 'decision' ? ' ink' : ''}` }, r.text),

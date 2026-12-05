@@ -33,6 +33,9 @@
 .act-head { cursor: default; border-top: 0; min-height: 32px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .act-head:hover { background: transparent; }
 .act-who { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-who.via { flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.25; }
+.act-who-n, .act-who-d { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.act-who-d { color: var(--muted); font-size: 12px; font-weight: 400; }
 .act-where { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-sep { margin: 0 6px; color: var(--faint); }
 .act-text { display: flex; align-items: center; gap: 8px; min-width: 0; }

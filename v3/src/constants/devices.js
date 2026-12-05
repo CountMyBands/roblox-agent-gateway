@@ -295,7 +295,7 @@ export const DEVICES_CHANGES_NEED_BEARER = true;
 /**
  * Devices cannot call the hub.
  *
- * Why: Only the hub sends requests over the device link; a request from a device is refused.
+ * Why: Only the hub sends requests over the device link; a request from a device is refused. The device's agents' MCP calls (DEVICES_AGENT_MCP_VIA_LINK) are not requests to the hub: they reach only its agent endpoint, under the same rules as any agent.
  * v2: lib/devices.js:349-352
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: Devices, list_devices
@@ -839,3 +839,49 @@ export const DEVICES_SHARE_SYSTEM_INFO = true;
  * Was the rule devices.updates.autoInstall (a setting until 2026-12-04).
  */
 export const DEVICES_UPDATES_AUTO_INSTALL = true;
+
+// ---------------------------------------------------------------- agents on a paired device
+
+/**
+ * Where agents on a paired device connect: http://127.0.0.1:<port>/mcp, served by the gateway app on that device.
+ *
+ * Why: the user (2026-12-04): each paired device gets a local MCP endpoint. An agent there uses its own machine's address with no token in its config; the app passes every call to the hub over the device link. 4747 is the hub's own agent port, so an agent's config reads the same on every machine. Bound to 127.0.0.1 only, with the loopback Host guard (NETWORK_GUARD_LOOPBACK_HOST).
+ * v2: none: v2's device agents called <hubUrl>/mcp on the hub's device port with a token (docs/DEVICES.md; inventory-screens.md:511)
+ * Applies to: Devices, Connect
+ */
+export const DEVICES_AGENT_MCP_PORT = 4747;
+
+/**
+ * The port a paired device's agent endpoint takes while v3 is built beside v2 (null after the cut-over: DEVICES_AGENT_MCP_PORT).
+ *
+ * Why: v2 holds 4747 on the hub PC, and a dev hub (NETWORK_V3_DEV_PORT, 5747) and a dev device may run on one PC; 5761 sits beside DEVICES_V3_DEV_PORT and clashes with neither.
+ * v2: none: new in v3 (dev runs only)
+ * Applies to: Devices, Connect
+ */
+export const DEVICES_AGENT_MCP_V3_DEV_PORT = 5761;
+
+/**
+ * An agent on a paired device reaches the hub only through its app's device link, as that device.
+ *
+ * Why: The link is already authenticated by the device's token, so agents there need none. The hub runs each call exactly as one on its own endpoint (the same tools, rules, observe-mode refusals and Activity) and the session belongs to that device (clients.js). This is the one thing the app starts on the link; DEVICES_HUB_DRIVEN_ONLY still refuses every other request from it.
+ * v2: none: new in v3 (the user, 2026-12-04)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices, Connect
+ * Agents are told: DEVICES_AGENT_MCP_LINK_DOWN_TEXT.
+ */
+export const DEVICES_AGENT_MCP_VIA_LINK = true;
+
+/**
+ * What an agent on a paired device is told when its call cannot reach the hub (DEVICES_AGENT_MCP_VIA_LINK); {reason} says why.
+ * Why: One line, at once: the call fails fast instead of waiting for a link that is not there.
+ */
+export const DEVICES_AGENT_MCP_LINK_DOWN_TEXT = "This machine's link to the hub is down ({reason}). Agent calls work again when it reconnects.";
+
+/**
+ * How long the app's better-route check waits for each route ahead of the one in use (ms).
+ *
+ * Why: A route that has not answered in 3 s is not better; DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS says how often it looks.
+ * v2: client/rag-client.mjs:174 (answers(): AbortSignal.timeout(3000))
+ * Applies to: Devices
+ */
+export const DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS = 3000;
