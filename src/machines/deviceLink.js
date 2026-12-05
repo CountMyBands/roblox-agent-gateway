@@ -104,6 +104,7 @@ import {
   DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_V2_CLIENTS_ACCEPTED, DEVICES_V2_CLIENTS_ACCEPTED_TEXT,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
+import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE } from '../constants/app.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LAN_ADDRESS } from '../constants/network.js';
 import {
   TRANSFER_TAILSCALE_BINARY, TRANSFER_TAILSCALE_CANDIDATES_UNIX, TRANSFER_TAILSCALE_CANDIDATES_WINDOWS, TRANSFER_TAILSCALE_TIMEOUT_MS,
@@ -155,6 +156,7 @@ const FORBIDDEN = 403; // not-a-rule: HTTP status
 const NOT_FOUND = 404; // not-a-rule: HTTP status
 const CREATED = 201; // not-a-rule: HTTP status
 const BAD_REQUEST = 400; // not-a-rule: HTTP status
+const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
 const ID_BYTES = 8; // not-a-rule: width of a transfer id
 const SHOWN_CHARS = 200; // not-a-rule: how much of a device's own text Activity shows
 const UNAVAILABLE = 503; // not-a-rule: HTTP status
@@ -282,6 +284,18 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const lastFrom = new Map();
   /** @type {Map<string, string>} when the hub last refused each machine's token (Devices: "Pair again"); gone once it connects */
   const tokenRefused = new Map();
+  /** @type {Map<string, {start: number, count: number}>} each machine's app errors this minute (APP_ERRORS_TO_ACTIVITY_PER_MINUTE) */
+  const appErrorsThisMinute = new Map();
+
+  /** An error a machine's app reported, into Activity (APP_ERRORS_TO_ACTIVITY). @param {string} machine @param {*} text */
+  function appError(machine, text) {
+    if (!APP_ERRORS_TO_ACTIVITY || typeof text !== 'string' || !text.trim()) return;
+    const t = now();
+    const minute = appErrorsThisMinute.get(machine);
+    if (!minute || t - minute.start >= MINUTE_MS) appErrorsThisMinute.set(machine, { start: t, count: 1 });
+    else if (++minute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
+    activity.event({ type: 'app-error', machine, message: `The app on '${machine}' hit an error: ${text.trim().slice(0, APP_ERROR_ACTIVITY_CHARS)}` });
+  }
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };
   /** The last refusal recorded: an app that keeps trying is recorded once, not every DEVICES_CLIENT_REFUSED_PAUSE_MS, until one connects. */
@@ -527,6 +541,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
         session.channels.get(m.channel)?.gone(`the Studio MCP server on '${session.machine}' stopped${said}`);
         return;
       }
+      case 'app-error':
+        // APP_ERRORS_TO_ACTIVITY: the app on that machine hit an error; Activity shows it, at most APP_ERRORS_TO_ACTIVITY_PER_MINUTE a minute.
+        appError(session.machine, m.text);
+        return;
       case 'agent':
         // DEVICES_AGENT_MCP_VIA_LINK: an agent on that machine, run as that device.
         void agentCall(session, m);

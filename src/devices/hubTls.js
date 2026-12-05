@@ -78,16 +78,20 @@ export function pinnedFetch({ pin, fallback = fetch, connect = tls.connect }) {
     // An https:// hub address with no pin: never a CA check in its place, the pinned way only.
     const socket = await pinnedConnect({ host, port: Number(u.port) || HTTPS_PORT, pin: want, connect });
     return new Promise((resolve, reject) => {
+      const signal = init.signal ?? null;
+      const why = () => (signal?.reason instanceof Error ? signal.reason : new Error('aborted'));
+      // Timed out during the pinned connect: fail the fetch here. Destroying a request with no 'error' listener yet threw
+      // the TimeoutError at the process (the Mac's 2026-12-05 uncaught errors, the 3.0.74 error box) and never settled.
+      if (signal?.aborted) { socket.destroy(); reject(why()); return; }
       /** @type {Record<string, string>} */
       const headers = {};
       new Headers(init.headers ?? {}).forEach((value, name) => { headers[name] = value; });
       const req = http.request({ host, port: Number(u.port) || HTTPS_PORT, path: `${u.pathname}${u.search}`, method: init.method ?? 'GET', headers, createConnection: () => socket });
       // No agent: with one (even agent: false) Node dials the address itself and createConnection is never used.
-      const signal = init.signal ?? null;
-      const abort = () => { req.destroy(signal?.reason instanceof Error ? signal.reason : new Error('aborted')); };
-      if (signal?.aborted) { abort(); return; }
+      const abort = () => { req.destroy(why()); };
       signal?.addEventListener('abort', abort, { once: true });
-      req.once('error', (e) => { signal?.removeEventListener('abort', abort); socket.destroy(); reject(e); });
+      // on, not once: a second error after the first (the socket going too) must not reach the process.
+      req.on('error', (e) => { signal?.removeEventListener('abort', abort); socket.destroy(); reject(e); });
       req.once('response', (res) => {
         signal?.removeEventListener('abort', abort);
         res.once('end', () => socket.destroy());

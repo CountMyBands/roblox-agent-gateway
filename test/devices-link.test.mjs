@@ -253,6 +253,26 @@ test('the link needs a device token of a machine paired by code; the admin heade
   } finally { await gw.close(); }
 });
 
+test("APP_ERRORS_TO_ACTIVITY: a paired machine's app errors, kept while its link was down, reach the hub's Activity once it connects", async () => {
+  const { gw } = await hub();
+  const d = device();
+  try {
+    await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    d.client.reportError('Uncaught error (logged, no dialog; the app keeps running): TimeoutError: The operation was aborted due to timeout');
+    const got = () => gw.activity.list().filter((e) => e.type === 'app-error');
+    assert.equal(got().length, 0, 'nothing is sent before the link is up');
+    d.client.start();
+    await waitFor(() => got().length === 1, 15000, 'the kept error to reach Activity');
+    assert.equal(got()[0].machine, 'macbook');
+    assert.match(got()[0].message, /^The app on 'macbook' hit an error: Uncaught error .*TimeoutError/);
+    d.client.reportError('window renderer gone: crashed (exit code 5)');
+    await waitFor(() => got().length === 2, 5000, 'a live error');
+  } finally {
+    await d.client.stop();
+    await gw.close();
+  }
+});
+
 test('the Devices map says when a paired machine is down because of its pairing: pairingMissing, then pairingRejected, gone once it connects', async () => {
   const { gw, api } = await hub();
   const machineOf = async (id) => (await api('GET', '/devices-map')).body.machines.find((m) => m.id === id);

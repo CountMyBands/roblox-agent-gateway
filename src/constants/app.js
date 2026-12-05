@@ -72,6 +72,38 @@ export const APP_UNCAUGHT_LOGGED = true;
 export const APP_UNCAUGHT_STACK_CHARS = 2000;
 
 /**
+ * Every error the app hits also goes to the hub's Activity as "The app hit an error" with its text, on the hub and from every paired machine:
+ * an uncaught error or unhandled rejection, a crashed window, an Electron helper process that died, and the text of any box the app opens.
+ * A paired machine sends them over its device link, keeping the last APP_ERRORS_QUEUED_MAX while it is not connected.
+ *
+ * Why: the user: "Keep logs of the app, idk why you're not, I shouldn't have to do that." The Mac's 3.0.74 error box was only ever on his screen;
+ * desktop.log alone sits on each machine, where nobody looks until something is already broken.
+ * Applies to: the app on the hub and on every device; the hub's Activity
+ * Learned from: 2026-12-05, the Mac's frozen error box (pid 33725); the user's answer to Q1
+ */
+export const APP_ERRORS_TO_ACTIVITY = true;
+
+/** At most this many app errors a minute reach Activity from one machine (APP_ERRORS_TO_ACTIVITY); desktop.log still gets every one. */
+export const APP_ERRORS_TO_ACTIVITY_PER_MINUTE = 10;
+
+/** How many characters of an app error Activity shows (APP_ERRORS_TO_ACTIVITY); desktop.log keeps up to APP_UNCAUGHT_STACK_CHARS. */
+export const APP_ERROR_ACTIVITY_CHARS = 600;
+
+/** How many app errors a paired machine keeps for the hub while its link is down, newest kept (APP_ERRORS_TO_ACTIVITY). */
+export const APP_ERRORS_QUEUED_MAX = 10;
+
+/**
+ * desktop.log rolls over at this size: it becomes desktop.log.1 (the older ones move up), keeping APP_DESKTOP_LOG_KEEP old files.
+ *
+ * Why: The app now logs every error it hits (APP_ERRORS_TO_ACTIVITY), and desktop.log only ever grew.
+ * Applies to: desktop.log on every machine
+ */
+export const APP_DESKTOP_LOG_MAX_MB = 5;
+
+/** How many rolled-over desktop.log files are kept (desktop.log.1 newest), APP_DESKTOP_LOG_MAX_MB. */
+export const APP_DESKTOP_LOG_KEEP = 3;
+
+/**
  * Start from the shipped config.
  *
  * Why: With no config yet, the app copies the example config.json into the data folder.

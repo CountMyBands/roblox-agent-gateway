@@ -73,6 +73,7 @@ import {
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
+import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/app.js';
 
 /**
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
@@ -244,6 +245,15 @@ export function createDeviceClient({
   const inTurn = (fn) => { const run = mcpTurn.then(fn); mcpTurn = run.catch(() => {}); return run; };
   /** @type {((message: *) => void)|null} sends on the current connection */
   let sendNow = null;
+  /** @type {string[]} the app's errors not yet told to the hub (APP_ERRORS_TO_ACTIVITY), the newest APP_ERRORS_QUEUED_MAX */
+  const appErrors = [];
+  /** Tells the hub the app's errors kept while the link was down. */
+  function flushAppErrors() {
+    while (appErrors.length && sendNow) {
+      sendNow({ type: 'app-error', text: appErrors[0] });
+      appErrors.shift();
+    }
+  }
   /** Whether the hub's welcome said it takes agent calls. */
   let hubTakesAgents = false;
   /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
@@ -534,6 +544,7 @@ export function createDeviceClient({
             welcomed = true;
             clearTimeout(helloTimer);
             sendNow = send;
+            flushAppErrors();
             hubTakesAgents = m.agents === true;
             presence = m.presence === true;
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
@@ -763,6 +774,15 @@ export function createDeviceClient({
       await running;
       running = null;
       setState({ state: 'stopped' });
+    },
+    /**
+     * An error the app hit, for the hub's Activity (APP_ERRORS_TO_ACTIVITY): sent now, or kept (the newest
+     * APP_ERRORS_QUEUED_MAX) until the link is back. @param {string} text
+     */
+    reportError(text) {
+      appErrors.push(String(text).slice(0, APP_ERROR_ACTIVITY_CHARS));
+      if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
+      flushAppErrors();
     },
     /** Drops the current connection (the loop dials again): tests, and the app's Reconnect. */
     reconnect() { try { socket?.terminate(); } catch { /* gone */ } },

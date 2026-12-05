@@ -109,6 +109,19 @@ test('one device port, both ways: plain HTTP as before, TLS with the hub\'s cert
       raw.on('close', resolve); raw.on('error', resolve); raw.resume();
     });
     assert.equal((await fetch(`${loopback}/api/connect`)).status, 401, 'still answering');
+
+    // A timeout that fires during the pinned connect fails that fetch, and nothing reaches the process
+    // (it threw the TimeoutError as uncaught: the Mac's 2026-12-05 errors, 3.0.74's error box).
+    const uncaught = [];
+    const hear = (e) => uncaught.push(e);
+    process.on('uncaughtException', hear);
+    try {
+      const slow = (o) => { const s = mapTo(o); const emit = s.emit.bind(s); s.emit = (ev, ...a) => (ev === 'secureConnect' ? (setTimeout(() => emit(ev, ...a), 150), true) : emit(ev, ...a)); return s; };
+      const late = pinnedFetch({ pin: () => pin, connect: slow });
+      await assert.rejects(late(`https://${LAN}:${port}/api/connect`, { signal: AbortSignal.timeout(20) }), (e) => e.name === 'TimeoutError');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.deepEqual(uncaught.map(String), [], 'no uncaught error');
+    } finally { process.off('uncaughtException', hear); }
   } finally { await gw.close(); }
 });
 

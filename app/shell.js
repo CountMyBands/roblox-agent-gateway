@@ -40,7 +40,7 @@ import { hubBase } from '../src/devices/client.js';
 import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
-  APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
+  APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
@@ -104,6 +104,8 @@ const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b'
 const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
 const CHROMIUM_CONSOLE_ERROR = 3; // not-a-rule: Chromium's numeric console level for errors (older Electron)
 const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
+const MB = 1024 * 1024; // not-a-rule: bytes per MB
+const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -168,11 +170,58 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   // ------------------------------------------------------------ log
 
+  /** desktop.log's size so far (-1: not read yet), for the roll-over (APP_DESKTOP_LOG_MAX_MB). */
+  let logBytes = -1;
+
   /** @param {string} message */
   function log(message) {
     if (!dataDir) return;
-    try { fs.appendFileSync(path.join(dataDir, APP_DESKTOP_LOG_FILE), `[${new Date().toISOString()}] ${String(message).trim()}\n`); } catch { /* nowhere to write */ }
+    const file = path.join(dataDir, APP_DESKTOP_LOG_FILE);
+    const line = `[${new Date().toISOString()}] ${String(message).trim()}\n`;
+    try {
+      if (logBytes < 0) { try { logBytes = fs.statSync(file).size; } catch { logBytes = 0; } }
+      if (logBytes > 0 && logBytes + Buffer.byteLength(line) > APP_DESKTOP_LOG_MAX_MB * MB) {
+        // Roll over: desktop.log.1 is the newest old one; beyond APP_DESKTOP_LOG_KEEP they go.
+        fs.rmSync(`${file}.${APP_DESKTOP_LOG_KEEP}`, { force: true });
+        for (let i = APP_DESKTOP_LOG_KEEP - 1; i >= 1; i--) { try { fs.renameSync(`${file}.${i}`, `${file}.${i + 1}`); } catch { /* none yet */ } }
+        fs.renameSync(file, `${file}.1`);
+        logBytes = 0;
+      }
+      fs.appendFileSync(file, line);
+      logBytes += Buffer.byteLength(line);
+    } catch { /* nowhere to write */ }
   }
+
+  // ------------------------------------------------------------ errors (APP_ERRORS_TO_ACTIVITY)
+
+  /** @type {string[]} errors waiting for the hub's Activity (before the gateway or the device link is up) */
+  const appErrors = [];
+  const appErrorMinute = { start: 0, count: 0 };
+
+  /** An error the app hit, for the hub's Activity: here, or through the device link. @param {string} text */
+  function appError(text) {
+    if (!APP_ERRORS_TO_ACTIVITY) return;
+    const t = Date.now();
+    if (t - appErrorMinute.start >= MINUTE_MS) Object.assign(appErrorMinute, { start: t, count: 0 });
+    if (++appErrorMinute.count > APP_ERRORS_TO_ACTIVITY_PER_MINUTE) return;
+    appErrors.push(String(text).trim().slice(0, APP_ERROR_ACTIVITY_CHARS));
+    if (appErrors.length > APP_ERRORS_QUEUED_MAX) appErrors.splice(0, appErrors.length - APP_ERRORS_QUEUED_MAX);
+    flushAppErrors();
+  }
+
+  /** Hands kept errors on once there is somewhere to send them (the hub's gateway, or the device link). */
+  function flushAppErrors() {
+    if (!gw && !device?.client?.reportError) return;
+    for (const text of appErrors.splice(0)) {
+      try {
+        if (gw) gw.activity.event({ type: 'app-error', message: `The app hit an error: ${text}` });
+        else device.client.reportError(text);
+      } catch { /* Activity is not up: desktop.log has it */ }
+    }
+  }
+
+  /** Logs an error to desktop.log and tells Activity. @param {string} text */
+  const logError = (text) => { log(text); appError(text); };
 
   // ------------------------------------------------------------ before ready
 
@@ -184,9 +233,27 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     fs.mkdirSync(dataDir, { recursive: true });
     // APP_UNCAUGHT_LOGGED: a listener here is what keeps Electron from opening its blocking error box.
     if (APP_UNCAUGHT_LOGGED && proc) {
-      const logUncaught = (/** @type {string} */ kind) => (/** @type {*} */ e) => log(`${kind} (logged, no dialog; the app keeps running): ${String(e?.stack ?? e).slice(0, APP_UNCAUGHT_STACK_CHARS)}`);
+      const logUncaught = (/** @type {string} */ kind) => (/** @type {*} */ e) => logError(`${kind} (logged, no dialog; the app keeps running): ${String(e?.stack ?? e).slice(0, APP_UNCAUGHT_STACK_CHARS)}`);
       proc.on('uncaughtException', logUncaught('Uncaught error'));
       proc.on('unhandledRejection', logUncaught('Unhandled rejection'));
+    }
+    // APP_ERRORS_TO_ACTIVITY: an Electron helper (GPU, network, utility, a window's renderer) that died, and the text of any box the app opens.
+    app.on?.('child-process-gone', (/** @type {*} */ _event, /** @type {{type?: string, reason?: string, exitCode?: number, name?: string, serviceName?: string}} */ d) => {
+      if (!d || d.reason === 'clean-exit') return;
+      logError(`App helper process gone: ${d.name || d.serviceName || d.type || 'unknown'} (${d.reason ?? 'unknown'}${d.exitCode != null ? `, exit code ${d.exitCode}` : ''})`);
+    });
+    const dialog = electron.dialog;
+    if (APP_ERRORS_TO_ACTIVITY && dialog) {
+      for (const name of ['showErrorBox', 'showMessageBox', 'showMessageBoxSync']) {
+        const real = typeof dialog[name] === 'function' ? dialog[name].bind(dialog) : null;
+        if (!real) continue;
+        dialog[name] = (/** @type {*[]} */ ...args) => {
+          const o = args.find((a) => a && typeof a === 'object' && ('message' in a || 'title' in a));
+          const said = o ? [o.title, o.message, o.detail] : args.filter((a) => typeof a === 'string');
+          logError(`The app showed a box: ${said.filter(Boolean).join(' / ')}`);
+          return real(...args);
+        };
+      }
     }
     // Before Electron reads Local State: a fresh folder takes v2's safeStorage key, so v2's sealed keys open
     // in this process (deps.seedV2Key, src/import/unseal.js; never replaces a key v3 already has).
@@ -426,6 +493,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     }, { desktop: desktopAlert, releases });
     gw = await Promise.race([started, new Promise((_resolve, reject) => { timers.setTimeout(() => reject(new Error(`the gateway did not start within ${APP_STARTUP_GATEWAY_WAIT_MS} ms`)), APP_STARTUP_GATEWAY_WAIT_MS).unref?.(); })]);
     migration.announce(gw.activity);
+    flushAppErrors();
     // A new approval request is the one thing worth interrupting for: a notification (with sound unless
     // UPLOADS_NOTIFY_SOUND is off) and the taskbar button flashing, or the window brought forward (UPLOADS_NOTIFY_BRING_TO_FRONT).
     gw.features.uploads.api.events?.on('request', (/** @type {*} */ e) => announceRequest(e));
@@ -520,6 +588,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         if (changed) buildTrayMenu();
       },
     });
+    flushAppErrors();
     const pairHub = argOf(argv, '--pair');
     const pairCode = argOf(argv, '--code');
     if (pairHub && pairCode && !(await readPairing())) {
@@ -671,7 +740,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       log(line);
     });
     window.webContents.on('render-process-gone', (/** @type {*} */ _event, /** @type {{reason?: string, exitCode?: number}} */ details) => {
-      log(`window renderer gone: ${details?.reason ?? 'unknown'}${details?.exitCode != null ? ` (exit code ${details.exitCode})` : ''}`);
+      logError(`window renderer gone: ${details?.reason ?? 'unknown'}${details?.exitCode != null ? ` (exit code ${details.exitCode})` : ''}`);
     });
     window.webContents.on('unresponsive', () => log('window unresponsive: its page stopped answering'));
     window.webContents.on('responsive', () => log('window responsive again'));

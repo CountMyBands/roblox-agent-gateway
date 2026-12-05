@@ -14,7 +14,7 @@ import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_DESKTOP_LOG_FILE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
+import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -162,13 +162,14 @@ function hubDeps({ gw, doorway, firstRun = null }) {
   };
 }
 
-async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [] } = {}) {
+async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [], proc = null, dialog = null } = {}) {
   const e = fakeElectron({ isPackaged });
+  if (dialog) e.electron.dialog = dialog;
   const gw = fakeGateway({ launchAtLogin });
   const doorway = fakeDoorway({ active });
   const { deps, seen } = hubDeps({ gw, doorway });
   const timers = fakeTimers();
-  const shell = createShell({ electron: e.electron, deps, argv, platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers });
+  const shell = createShell({ electron: e.electron, deps, argv, platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
   assert.equal(shell.prepare(), true);
   await shell.start();
   await tick();
@@ -231,6 +232,44 @@ test('APP_UNCAUGHT_LOGGED: an error nothing caught goes to desktop.log with its 
   proc.emit('unhandledRejection', 'plain reason');
   assert.match(logOf(e), /Uncaught error \(logged, no dialog; the app keeps running\): Error: device link broke\n\s+at /);
   assert.match(logOf(e), /Unhandled rejection \(logged, no dialog; the app keeps running\): plain reason/);
+});
+
+test('APP_ERRORS_TO_ACTIVITY: errors before and after the gateway is up reach Activity; helper deaths and box text are logged; a flood is capped', async () => {
+  const proc = new EventEmitter();
+  const shown = [];
+  const dialog = { showErrorBox: (title, content) => shown.push([title, content]), showMessageBox: async (o) => { shown.push([o.title, o.message]); return { response: 0 }; } };
+  const { e, gw } = await startHub({ proc, dialog });
+  const errors = () => gw.activity.entries.filter((x) => x.type === 'app-error');
+  proc.emit('uncaughtException', new Error('TimeoutError: The operation was aborted due to timeout'));
+  assert.match(errors()[0].message, /^The app hit an error: Uncaught error \(logged, no dialog; the app keeps running\): Error: TimeoutError/);
+  e.appEvents.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 11 });
+  e.appEvents.emit('child-process-gone', {}, { type: 'Utility', name: 'Network Service', reason: 'clean-exit', exitCode: 0 });
+  assert.match(logOf(e), /App helper process gone: GPU \(crashed, exit code 11\)/);
+  assert.doesNotMatch(logOf(e), /Network Service/, 'a clean exit is not an error');
+  e.electron.dialog.showErrorBox('A JavaScript error occurred in the main process', 'Uncaught Exception: boom');
+  await e.electron.dialog.showMessageBox({ title: 'Update', message: 'Restart now?' });
+  assert.deepEqual(shown.map((x) => x[0]), ['A JavaScript error occurred in the main process', 'Update'], 'the real box still opens');
+  assert.match(logOf(e), /The app showed a box: A JavaScript error occurred in the main process \/ Uncaught Exception: boom/);
+  assert.equal(errors().length, 4);
+  for (let i = 0; i < APP_ERRORS_TO_ACTIVITY_PER_MINUTE * 2; i++) proc.emit('unhandledRejection', `again ${i}`);
+  assert.equal(errors().length, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, 'at most the cap a minute in Activity');
+  assert.match(logOf(e), new RegExp(`again ${APP_ERRORS_TO_ACTIVITY_PER_MINUTE * 2 - 1}`), 'desktop.log keeps every one');
+});
+
+test('desktop.log rolls over at APP_DESKTOP_LOG_MAX_MB, keeping APP_DESKTOP_LOG_KEEP old files', () => {
+  const e = fakeElectron();
+  const proc = new EventEmitter();
+  const shell = createShell({ electron: e.electron, deps: {}, argv: [], platform: 'darwin', assetsDir: '/a', version: 'x', timers: fakeTimers(), proc });
+  assert.equal(shell.prepare(), true);
+  const file = path.join(e.dataDir, APP_DESKTOP_LOG_FILE);
+  for (let n = 1; n <= APP_DESKTOP_LOG_KEEP; n++) fs.writeFileSync(`${file}.${n}`, `old ${n}`);
+  fs.writeFileSync(file, 'x'.repeat(APP_DESKTOP_LOG_MAX_MB * 1024 * 1024));
+  proc.emit('unhandledRejection', 'after the roll');
+  assert.match(fs.readFileSync(file, 'utf8'), /^\[[^\]]+\] Unhandled rejection .*after the roll\n$/);
+  assert.equal(fs.statSync(`${file}.1`).size, APP_DESKTOP_LOG_MAX_MB * 1024 * 1024);
+  assert.equal(fs.readFileSync(`${file}.2`, 'utf8'), 'old 1');
+  assert.equal(fs.readFileSync(`${file}.${APP_DESKTOP_LOG_KEEP}`, 'utf8'), `old ${APP_DESKTOP_LOG_KEEP - 1}`);
+  assert.ok(!fs.existsSync(`${file}.${APP_DESKTOP_LOG_KEEP + 1}`), 'the oldest went');
 });
 
 test('hub start behind the doorway: first-run import, seeded machines file, gateway on the inner port, window on #admin', async () => {
