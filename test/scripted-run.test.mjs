@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { createFeature } from '../src/features/scripted/index.js';
+import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, partition, pollLuau, readyLuau, requestLuau, summarize, unitLuau,
 } from '../src/features/scripted/harness.js';
@@ -434,6 +435,37 @@ test('run_playtest: clip and device go through forward; the clip path comes back
   const device = s.calls.find((c) => c.tool === 'set_emulated_device');
   assert.deepEqual(device.args, { target_studio_id: 'agent:copy1', device: 'iPhone 14', orientation: 'portrait' });
   assert.deepEqual(s.calls.filter((c) => c.tool === 'video_capture').map((c) => c.args.is_start), [true, false]);
+});
+
+test("run_playtest: a clip is copied to the hub as video_capture's are (recordings/<id>/), and the answer and report give the hub path", async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  const rules = createRegistry();
+  const MAC = '/Users/x/Library/Roblox/tmp-capture-storage/mcp/59ed9b3d';
+  const make = (hostFor) => createRecordings({ rules, activity: new Activity(rules), dataDir, hostFor });
+  // The router's recordings hook, as the gateway runs it on every video_capture stop (Studio's answer has words before its JSON).
+  const viaHook = (rec) => {
+    let n = 0;
+    return (kind, target) => (kind !== 'video_capture' ? undefined
+      : n++ === 0 ? 'recording'
+      : rec.collect({ fullId: target, machine: 'agent' }, text(`stopped ${JSON.stringify({ recording_id: '59ed9b3d', artifacts: { video: `${MAC}/wob-1.mp4`, manifest: `${MAC}/manifest.json` } })}`)));
+  };
+
+  const s = setup({ projects, studio: viaHook(make(() => ({ host: { readCapture: async (seg) => Buffer.from(`bytes of ${seg.join('/')}`) } }))) });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], clip: true, report: true });
+  const hubClip = path.join(dataDir, 'recordings', '59ed9b3d', 'wob-1.mp4');
+  assert.equal(value.clip, hubClip);
+  assert.equal(fs.readFileSync(hubClip, 'utf8'), 'bytes of mcp/59ed9b3d/wob-1.mp4');
+  assert.equal(value.copies[0].clip_warning, undefined);
+  assert.ok(fs.readFileSync(value.report.markdown, 'utf8').includes(`Clip: ${hubClip}`), 'the report names the hub copy');
+  assert.equal(JSON.parse(fs.readFileSync(value.report.json, 'utf8'))[0].clip, hubClip);
+
+  // A machine the hub cannot read from: the Mac path comes back, with why, in the answer and the report.
+  const down = setup({ projects, studio: viaHook(make(() => ({ problem: "the device link to 'agent' is down" }))) });
+  const left = (await down.run({ project: 'Game', suites: ['Round'], clip: true, report: true })).value;
+  assert.equal(left.clip, `${MAC}/wob-1.mp4`);
+  assert.match(left.copies[0].clip_warning, /stayed on 'agent'.*device link to 'agent' is down/);
+  assert.match(fs.readFileSync(left.report.markdown, 'utf8'), /Clip problem: the clip stayed on 'agent'/);
 });
 
 test('run_playtest: not wired is an error, never a crash; the tool is not read-only', async () => {

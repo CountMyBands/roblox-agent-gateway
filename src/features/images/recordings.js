@@ -62,14 +62,21 @@ export function localCaptureHost() {
   return { readCapture: (segments) => fs.promises.readFile(path.join(root, ...segments)) };
 }
 
-/** video_capture's stop answer: one JSON object in the text content. @param {*} result */
-function parseStopResult(result) {
+/**
+ * video_capture's stop answer: one JSON object in the text content, alone or
+ * after a few words ("stopped {...}"), as run_playtest has always read it.
+ * @param {*} result
+ */
+export function parseStopResult(result) {
   for (const item of result?.content ?? []) {
     if (item?.type !== 'text') continue;
-    try {
-      const value = JSON.parse(item.text);
-      if (value && typeof value === 'object' && value.artifacts && typeof value.artifacts === 'object') return value;
-    } catch { /* not the stop answer */ }
+    const text = String(item.text ?? '');
+    for (const candidate of [text, text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)]) {
+      try {
+        const value = JSON.parse(candidate);
+        if (value && typeof value === 'object' && value.artifacts && typeof value.artifacts === 'object') return value;
+      } catch { /* not the stop answer */ }
+    }
   }
   return null;
 }
@@ -103,7 +110,10 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
     recording.delete(target.fullId);
     if (result?.isError || !RECORDINGS_COPY_TO_HUB) return result;
     const parsed = parseStopResult(result);
-    if (!parsed) return result;
+    if (!parsed) {
+      activity.event({ type: 'recording', machine: target.machine, studio: target.fullId, message: 'video_capture stopped, but its answer named no files, so nothing was copied to the hub' });
+      return result;
+    }
     const reach = hostFor(target.machine);
     /** @type {string[]} */
     const warnings = [];
@@ -139,6 +149,7 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
       ...(warnings.length ? { gateway_warnings: warnings } : {}),
     };
     if (Object.keys(local).length) activity.event({ type: 'recording', machine: target.machine, studio: target.fullId, message: `video_capture ${parsed.recording_id || ''} copied to ${folder}` });
+    if (warnings.length) activity.event({ type: 'recording', machine: target.machine, studio: target.fullId, message: `video_capture ${parsed.recording_id || ''}: ${warnings.join(' ')}` });
     return { ...result, content: [{ type: 'text', text: JSON.stringify(value) }] };
   }
 

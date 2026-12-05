@@ -4,6 +4,8 @@ One tool call runs a game's whole scripted check: a fresh test copy (through the
 
 A run never stops because its caller went away: it finishes, closes its copies and keeps its answer. While it runs, the call's keep-alive (`NETWORK_MCP_KEEPALIVE_MS`, `src/core/keepAlive.js`) says `<run id>: <what it is doing>` every 20 s, with the report's path when `report: true` (the name is fixed when the run starts, and the report is written even when the run breaks). The answer carries `run` too. `result_of: '<run id>'` or `'last'` (your session's newest run of `project`) answers with that run's result instead of starting one, or `state: 'running'` while it goes on. A copy that opened but did not connect in time is closed at once.
 
+`clip: true` records the first copy's suites with Studio's own `video_capture`, sent through the router, so the recordings hook copies the clip to `<data>/recordings/<id>/` on the hub exactly as for an agent's own `video_capture` (Studio clears its capture folder later). `clip` in the answer and the report is that hub path. A clip the hub could not copy keeps the machine's path, and the copy's `clip_warning` (in the report too) says why.
+
 - `index.js`: the tool, the copy slots and open gap, one run, the recent-runs list.
 - `harness.js`: finds the harness and tests on disk, builds the Luau, summarises and writes the report.
 - `luau/*.luau`: the Studio code. `--@include <name>` pulls in a fragment, and `__NAME__` placeholders are filled with quoted literals or constants.

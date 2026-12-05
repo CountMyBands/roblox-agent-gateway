@@ -261,6 +261,8 @@ export function reportMarkdown(results, { when = new Date() } = {}) {
       for (const failure of part.failures || []) lines.push(`- ${failure.line}`);
     }
     if (game.errors?.length) { lines.push('', 'Console errors during Play:'); for (const e of game.errors) lines.push(`- ${e}`); }
+    if (game.clip) lines.push('', `Clip: ${game.clip}`);
+    for (const c of game.copies || []) if (c.clip_warning || c.clip_error) lines.push(`- Clip problem: ${c.clip_warning || c.clip_error}`);
     if (game.seconds != null) lines.push('', `Total ${game.seconds}s${game.timing ? ` (${Object.entries(game.timing).map(([k, v]) => `${k} ${v}s`).join(', ')})` : ''}.`);
     lines.push('');
   }

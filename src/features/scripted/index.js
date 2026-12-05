@@ -38,6 +38,7 @@ import {
   summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
 } from './harness.js';
 import { purposeFrom } from '../../core/testCopy.js';
+import { parseStopResult } from '../images/recordings.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -322,10 +323,13 @@ export function createFeature(ctx) {
             out.suiteReport = response?.Ok ? response.Result
               : { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] };
             if (clip && !out.clipError) {
+              // Through the router, so the recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
               const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
-              let video = null;
-              try { video = JSON.parse(stopped.text.slice(stopped.text.indexOf('{'))).artifacts?.video || null; } catch { /* no artifact */ }
+              const parsed = stopped.isError ? null : parseStopResult(stopped.result);
+              const video = typeof parsed?.artifacts?.video === 'string' ? parsed.artifacts.video : null;
               out.clip = video || stopped.text.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
+              if (video && !parsed?.machine_artifacts) out.clipWarning = `the clip was not copied to the hub; it is on '${machineOf(target)}' at ${video}, and Studio clears that folder later`;
+              else if (video && parsed?.machine_artifacts?.video === video) out.clipWarning = `the clip stayed on '${machineOf(target)}': ${(parsed.gateway_warnings ?? []).join(' ').slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`;
             }
             lap('suites');
           }
@@ -398,7 +402,7 @@ export function createFeature(ctx) {
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       seconds: round((now() - started) / SECOND),
     };
