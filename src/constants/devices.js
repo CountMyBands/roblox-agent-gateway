@@ -864,12 +864,12 @@ export const DEVICES_UPDATES_CHECK_MINUTES = 15;
 /**
  * The oldest app version a machine may be offered; older releases are held back.
  *
- * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked the user for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain; the Mac is held back until it runs one (installed by hand after the hub re-pairs it over SSH), then lowered to that build.
+ * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked the user for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain; the Mac is held back until it runs one (installed by hand after the hub re-pairs it over SSH), then lowered to that build. The Mac runs 3.0.74 since 2026-12-05 (no prompt at start), so only older builds are held.
  * v2: none (v2 devices always took the newest release)
  * Applies to: Devices, Updates
  * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66).
  */
-export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ agent: '9999.0.0' })); // every release, until the Mac runs a build with its pairing file
+export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ agent: '3.0.74' })); // the first build with its pairing file, installed on the Mac 2026-12-05
 
 /**
  * Where devices get updates.

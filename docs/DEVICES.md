@@ -160,7 +160,7 @@ the machine's other tokens; the token never leaves the hub's process but on that
 
 A machine in `DEVICES_UPDATES_HOLD_BELOW` (the Mac, `agent`) is offered no release older
 than its minimum: `/api/updates` answers `latest: null, held: true` and its downloads 404,
-so its app stays on the build it has until a release with the pairing file is ready. A self-signed Mac app has no Apple Team ID, so the keychain
+so it never goes back to a build that reads its pairing from the keychain (the Mac's minimum is 3.0.74, the first with the pairing file). A self-signed Mac app has no Apple Team ID, so the keychain
 trusts each build rather than the signer, and every new build would ask for keychain
 access again.
 
