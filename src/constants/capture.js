@@ -361,11 +361,12 @@ export const MAC_PERMISSIONS_ACCESSIBILITY_PANE = 'x-apple.systempreferences:com
 /**
  * Permissions window width (px).
  *
- * Why: Fits its two switches and their one-line captions; it cannot be resized.
- * v2: electron/mac-access.cjs:110-118 (620 x 660)
+ * Why: Fits its two rows (name, state, button) and a short caption each; it cannot be resized. The content size,
+ * without the title bar.
+ * v2: electron/mac-access.cjs:110-118 (620 x 660, a text wall since redesigned)
  * Applies to: the app shell (Mac)
  */
-export const MAC_PERMISSIONS_WINDOW_WIDTH = 620;
+export const MAC_PERMISSIONS_WINDOW_WIDTH = 520;
 
 /**
  * Permissions window height (px).
@@ -374,7 +375,7 @@ export const MAC_PERMISSIONS_WINDOW_WIDTH = 620;
  * v2: electron/mac-access.cjs:110-118
  * Applies to: the app shell (Mac)
  */
-export const MAC_PERMISSIONS_WINDOW_HEIGHT = 660;
+export const MAC_PERMISSIONS_WINDOW_HEIGHT = 320;
 
 // ---------------------------------------------------------------- added with the v3 images feature
 

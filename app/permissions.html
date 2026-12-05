@@ -5,96 +5,419 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Roblox Agent Gateway Permissions</title>
 <style>
-  :root { color-scheme: dark; --bg: #18191e; --panel: #22242b; --line: #33363f; --text: #ecedf0; --dim: #a3a6b0; --good: #2fbf71; --warn: #f2b33d; --accent: #4a8cff; }
+  :root {
+    color-scheme: dark;
+    --page: #18191e;
+    --panel: #1e2025;
+    --raised: #26282d;
+    --surface-3: #2e3036;
+    --line: #26282d;
+    --line-2: #35373b;
+    --hair: rgba(255, 255, 255, 0.06);
+    --ink: #f1f1f2;
+    --ink-2: #c9c9cb;
+    --muted: #8b8c90;
+    --faint: #6b6c70;
+    --accent: #34d399;
+    --warning: #f5b83d;
+    --radius: 8px;
+    --radius-sm: 6px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  }
+
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 26px 28px 22px; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-user-select: none; }
-  h1 { font-size: 19px; margin: 0 0 6px; }
-  p { margin: 0 0 12px; color: var(--dim); }
-  .row { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 12px 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 14px; align-items: center; }
-  .row h2 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  .row .path { grid-column: 1; color: var(--dim); font-size: 12.5px; }
-  .row .path b { color: var(--text); font-weight: 600; }
-  .row .why { grid-column: 1 / -1; color: var(--dim); font-size: 12.5px; margin-top: 4px; }
-  .row button { grid-row: 1 / 3; grid-column: 2; }
-  .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
-  .pill.on { background: rgba(47, 191, 113, .16); color: var(--good); }
-  .pill.off { background: rgba(242, 179, 61, .16); color: var(--warn); }
-  button { font: inherit; font-weight: 600; border-radius: 7px; border: 1px solid var(--line); background: #2c2f38; color: var(--text); padding: 7px 14px; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: white; }
-  button:disabled { opacity: .45; cursor: default; }
-  .note { font-size: 12.5px; color: var(--dim); border-top: 1px solid var(--line); padding-top: 12px; margin-top: 16px; }
-  .note b { color: var(--text); }
-  .warn { color: var(--warn); }
-  .footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; }
-  .footer span { font-size: 12px; color: var(--dim); }
-  .done { display: none; color: var(--good); font-weight: 600; margin: 4px 0 0; }
-  body.all .done { display: block; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--page);
+    color: var(--ink-2);
+    font: 14px/1.4 var(--font);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Header */
+  .head {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 20px 24px 0;
+  }
+  .app-icon {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    display: block;
+  }
+  .head-text { min-width: 0; }
+  .head h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .summary {
+    margin: 2px 0 0;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .summary-ic {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--accent);
+    display: none;
+  }
+  body.all .summary { color: var(--ink-2); }
+  body.all .summary-ic { display: inline-block; }
+
+  /* Body */
+  .body {
+    flex: 1;
+    min-height: 0;
+    padding: 18px 24px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Permission rows card */
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 12px;
+    min-height: 64px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--hair);
+  }
+  .card > .row:first-child { border-top: 0; }
+
+  .row-info { min-width: 0; }
+  .row-name {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+  .row.on .row-name {
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+  .row-cap {
+    margin-top: 2px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: var(--muted);
+  }
+
+  /* State indicator: amber pill when Off, calm grey when On */
+  .state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .state.off {
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+  }
+  .state.on {
+    color: var(--muted);
+    background: transparent;
+    padding: 0 4px;
+  }
+  .state .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--warning);
+    flex: none;
+  }
+  .state .chk {
+    width: 13px;
+    height: 13px;
+    color: var(--muted);
+    flex: none;
+  }
+  .state.off .chk,
+  .state.on .dot { display: none; }
+
+  /* Controls */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-2);
+    background: var(--raised);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-3); }
+  .btn.primary {
+    background: var(--ink);
+    color: var(--page);
+    border-color: var(--ink);
+    font-weight: 600;
+  }
+  .btn.primary:hover:not(:disabled) { background: #ffffff; }
+  .btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .btn.ghost:hover:not(:disabled) {
+    background: var(--raised);
+    color: var(--ink);
+  }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .row .btn { min-width: 88px; }
+
+  /* Signature notice (hidden when stable) */
+  .sig {
+    display: none;
+    align-items: center;
+    gap: 7px;
+    padding: 0 2px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: var(--warning);
+  }
+  .sig.show { display: flex; }
+  .sig svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+
+  /* Footer */
+  .foot {
+    margin-top: auto;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 24px;
+    border-top: 1px solid var(--line);
+    background: var(--page);
+  }
+  .version {
+    font-size: 12px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .foot-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
 </style>
 </head>
 <body>
-  <h1>Allow Roblox Agent Gateway</h1>
-  <p>Agents take screenshots of Roblox Studio on this Mac through this app, and only this app. macOS needs two switches, both on <b>Roblox Agent Gateway</b> in System Settings &gt; Privacy &amp; Security.</p>
+  <header class="head">
+    <svg class="app-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" aria-hidden="true">
+      <defs>
+        <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26282f"/><stop offset="1" stop-color="#121215"/></linearGradient>
+        <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dffb0"/><stop offset="1" stop-color="#18a84f"/></linearGradient>
+      </defs>
+      <rect width="128" height="128" rx="22" fill="url(#tile)"/>
+      <rect x=".75" y=".75" width="126.5" height="126.5" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
+      <g fill="url(#mark)" transform="translate(64 64) rotate(15)">
+        <path d="M-32.5 -32.5 H32.5 V-9.25 H-9.25 V1.75 H-32.5 Z"/>
+        <path d="M32.5 32.5 H-32.5 V9.25 H9.25 V-1.75 H32.5 Z"/>
+      </g>
+    </svg>
+    <div class="head-text">
+      <h1>Roblox Agent Gateway</h1>
+      <p class="summary">
+        <svg class="summary-ic" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span id="summary-text">macOS permissions</span>
+      </p>
+    </div>
+  </header>
 
-  <div class="row" id="screen">
-    <h2>Screen &amp; System Audio Recording <span class="pill off">Off</span></h2>
-    <div class="path">Privacy &amp; Security &gt; Screen &amp; System Audio Recording &gt; <b>Roblox Agent Gateway</b>: on</div>
-    <button class="primary" data-kind="screen">Open Settings</button>
-    <div class="why">Screenshots of Studio windows. If macOS offers <b>Quit &amp; Reopen</b>, choose it; the app comes straight back.</div>
-  </div>
+  <main class="body">
+    <section class="card" aria-label="macOS permissions">
+      <div class="row off" id="screen">
+        <div class="row-info">
+          <div class="row-name">Screen &amp; System Audio Recording</div>
+          <div class="row-cap">Screenshots of Studio</div>
+        </div>
+        <span class="state off" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <svg class="chk" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="state-lbl">Off</span>
+        </span>
+        <button class="btn primary" type="button" data-kind="screen">Turn On…</button>
+      </div>
 
-  <div class="row" id="accessibility">
-    <h2>Accessibility <span class="pill off">Off</span></h2>
-    <div class="path">Privacy &amp; Security &gt; Accessibility &gt; <b>Roblox Agent Gateway</b>: on</div>
-    <button class="primary" data-kind="accessibility">Open Settings</button>
-    <div class="why">Mouse and keyboard input into Studio menus and dialogs that Studio's own tools cannot reach.</div>
-  </div>
+      <div class="row off" id="accessibility">
+        <div class="row-info">
+          <div class="row-name">Accessibility</div>
+          <div class="row-cap">Keeps Studio in the background</div>
+        </div>
+        <span class="state off" aria-live="polite">
+          <span class="dot" aria-hidden="true"></span>
+          <svg class="chk" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3.5 8.5L6.5 11.5L12.5 4.75" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="state-lbl">Off</span>
+        </span>
+        <button class="btn primary" type="button" data-kind="accessibility">Turn On…</button>
+      </div>
+    </section>
 
-  <div class="done">Both are on. You can close this window.</div>
+    <div class="sig" id="signature" role="alert">
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M8 2.25L14.25 13.25H1.75L8 2.25Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+        <path d="M8 6.25V9.25" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+        <circle cx="8" cy="11.35" r="0.7" fill="currentColor"/>
+      </svg>
+      <span id="signature-text">Signature changed — restart to fix.</span>
+    </div>
+  </main>
 
-  <div class="note">
-    <b>Not needed any more:</b> if those lists show <b>RAG Screen Recorder</b> or <b>sshd-keygen-wrapper</b>, select it and click <b>&minus;</b> (or switch it off). The gateway no longer records or types through them.
-    <div id="signature"></div>
-  </div>
-
-  <div class="footer">
-    <span id="version"></span>
-    <div><button id="relaunch">Restart App</button> <button id="close">Close</button></div>
-  </div>
+  <footer class="foot">
+    <span class="version" id="version"></span>
+    <div class="foot-actions">
+      <button class="btn" type="button" id="relaunch" title="Quit and reopen Roblox Agent Gateway">Restart</button>
+      <button class="btn" type="button" id="close">Close</button>
+    </div>
+  </footer>
 
 <script>
   const api = window.ragPermissions;
-  const set = (id, on) => {
-    const pill = document.querySelector(`#${id} .pill`);
-    pill.className = `pill ${on ? "on" : "off"}`;
-    pill.textContent = on ? "On" : "Off";
-    const button = document.querySelector(`#${id} button`);
-    button.textContent = on ? "Open Settings" : "Turn On…";
+  const summaryText = document.getElementById("summary-text");
+  const sigEl = document.getElementById("signature");
+  const sigText = document.getElementById("signature-text");
+  const versionEl = document.getElementById("version");
+  const relaunchBtn = document.getElementById("relaunch");
+  const closeBtn = document.getElementById("close");
+
+  let pollTimer = null;
+
+  function setRow(id, granted) {
+    const on = Boolean(granted);
+    const row = document.getElementById(id);
+    row.classList.toggle("on", on);
+    row.classList.toggle("off", !on);
+
+    const state = row.querySelector(".state");
+    state.className = `state ${on ? "on" : "off"}`;
+    state.querySelector(".state-lbl").textContent = on ? "On" : "Off";
+
+    const button = row.querySelector("button[data-kind]");
+    button.textContent = on ? "Settings" : "Turn On…";
     button.classList.toggle("primary", !on);
-  };
+    button.classList.toggle("ghost", on);
+  }
+
+  function applyStatus(s) {
+    if (!s) return;
+    const screenOn = Boolean(s.screenRecording);
+    const accessOn = Boolean(s.accessibility);
+    const allGranted = Boolean(s.allGranted ?? (screenOn && accessOn));
+    const sigUnstable = s.signature?.stable === false;
+
+    setRow("screen", screenOn);
+    setRow("accessibility", accessOn);
+    document.body.classList.toggle("all", allGranted && !sigUnstable);
+
+    const offCount = (screenOn ? 0 : 1) + (accessOn ? 0 : 1);
+    if (allGranted) {
+      summaryText.textContent = sigUnstable
+        ? "Both permissions are on. Restart to finish."
+        : "Both permissions are on. You can close this window.";
+    } else if (offCount === 2) {
+      summaryText.textContent = "Turn on both in System Settings.";
+    } else {
+      summaryText.textContent = "1 permission left in System Settings.";
+    }
+
+    sigEl.classList.toggle("show", sigUnstable);
+    sigEl.title = sigUnstable && s.signature?.detail ? s.signature.detail : "";
+    if (sigUnstable) sigText.textContent = "Signature changed — restart to fix.";
+
+    closeBtn.classList.toggle("primary", allGranted && !sigUnstable);
+    relaunchBtn.classList.toggle("primary", allGranted && sigUnstable);
+
+    versionEl.textContent = s.app?.version ? String(s.app.version) : "";
+
+    if (!pollTimer && Number(s.refreshMs) > 0) {
+      pollTimer = setInterval(refresh, Number(s.refreshMs));
+    }
+  }
+
   async function refresh() {
+    if (!api?.status) return;
     let s;
     try { s = await api.status(); } catch { return; }
-    set("screen", s.screenRecording);
-    set("accessibility", s.accessibility);
-    document.body.classList.toggle("all", Boolean(s.allGranted));
-    const sig = document.getElementById("signature");
-    sig.className = s.signature?.stable ? "" : "warn";
-    sig.textContent = s.signature?.stable ? "" : `Signature: ${s.signature?.detail || "unknown"} Restart the app to fix it.`;
-    sig.style.marginTop = sig.textContent ? "8px" : "0";
-    document.getElementById("version").textContent = `Roblox Agent Gateway ${s.app?.version || ""}`;
+    applyStatus(s);
   }
+
   for (const button of document.querySelectorAll("button[data-kind]")) {
     button.addEventListener("click", async () => {
+      if (!api?.request) return;
       button.disabled = true;
-      try { await api.request(button.dataset.kind); } finally { button.disabled = false; void refresh(); }
+      try {
+        const s = await api.request(button.dataset.kind);
+        if (s) applyStatus(s);
+      } catch {
+        // Ignore; refresh reconciles current state below.
+      } finally {
+        button.disabled = false;
+        void refresh();
+      }
     });
   }
-  document.getElementById("relaunch").addEventListener("click", () => api.relaunch());
-  document.getElementById("close").addEventListener("click", () => api.close());
-  api.onChanged(refresh);
+
+  relaunchBtn.addEventListener("click", () => api?.relaunch?.());
+  closeBtn.addEventListener("click", () => api?.close?.());
+
+  if (api?.onChanged) api.onChanged(refresh);
   window.addEventListener("focus", refresh);
-  // How often it looks again: MAC_PERMISSIONS_REFRESH_MS, sent with the status (app/macAccess.js).
-  api.status().then((s) => setInterval(refresh, s.refreshMs)).catch(() => {});
   void refresh();
 </script>
 </body>

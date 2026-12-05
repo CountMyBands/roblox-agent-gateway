@@ -134,7 +134,7 @@ export function createMacAccess({ electron, dataDir, run, spawn, log = () => {},
     const reveal = () => { if (focus) { window.show(); window.focus(); app.focus?.({ steal: true }); } else window.showInactive(); };
     if (window && !window.isDestroyed()) { if (focus || !window.isVisible()) reveal(); window.webContents.send('rag-permissions:changed'); return; }
     window = new BrowserWindow({
-      width: MAC_PERMISSIONS_WINDOW_WIDTH, height: MAC_PERMISSIONS_WINDOW_HEIGHT, resizable: false, minimizable: false, fullscreenable: false,
+      width: MAC_PERMISSIONS_WINDOW_WIDTH, height: MAC_PERMISSIONS_WINDOW_HEIGHT, useContentSize: true, resizable: false, minimizable: false, fullscreenable: false,
       title: 'Roblox Agent Gateway Permissions', backgroundColor: '#18191e', show: false, ...(icon ? { icon } : {}),
       webPreferences: { preload: path.join(HERE, 'permissionsPreload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
