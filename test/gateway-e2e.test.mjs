@@ -129,17 +129,22 @@ test('settings: written through the API, read back with where each value comes f
   assert.equal((await g.api('POST', '/settings', { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', reset: true })).status, 200);
 });
 
-test('accounts: saved by the hub through the API, never returning a secret', async () => {
-  const saved = await g.api('POST', '/accounts', { label: 'Main', userId: '111', key: { value: 'KEY-GENERAL', uses: [] } });
+test('keys: saved by the hub through the API, never returning a secret; no accounts routes', async () => {
+  // In every upload slot: only a slot's key signs, and the Generic key only with scopes this test can't check (no network).
+  const saved = await g.api('POST', '/keys', { label: 'Main', value: 'KEY-GENERAL', uses: ['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place'] });
   assert.equal(saved.status, 200, saved.text);
-  const list = await g.api('GET', '/accounts');
-  assert.equal(list.body.accounts.length, 1);
+  const list = await g.api('GET', '/keys');
+  assert.equal(list.body.keys.length, 1);
   assert.ok(!JSON.stringify(list.body).includes('KEY-GENERAL'), 'the key never leaves');
-  assert.equal(list.body.accounts[0].keys[0].set, true);
+  assert.equal(list.body.keys[0].set, true);
   const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
-  const refused = await g.api('POST', '/accounts', { label: 'Sneaky' }, { as: device });
-  assert.equal(refused.status, 403);
-  assert.equal(refused.body.reason, 'accounts.ACCOUNTS_CHANGE_ONLY_FROM_HUB');
+  for (const [method, route, body] of [['GET', '/keys'], ['POST', '/keys', { value: 'Sneaky' }]]) {
+    const refused = await g.api(method, route, body, { as: device });
+    assert.equal(refused.status, 403, `${method} ${route}`);
+    assert.match(refused.body.error, /DEVICES_HUB_ONLY_ACTIONS/);
+  }
+  // the user 2026-12-05: no accounts layer.
+  assert.equal((await g.api('GET', '/accounts')).status, 404);
 });
 
 test('open_test_copy records its purpose from the intent, and the copy appears on the Devices map under its place', async () => {

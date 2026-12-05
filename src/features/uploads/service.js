@@ -235,6 +235,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       label: described?.label || 'no account selected',
       userId: described?.userId ? String(described.userId) : null,
       apiKey: await accounts.keyFor(account, use),
+      keyWhy: await accounts.whyNoKey(account, use),
       cookie: cookieAllowed ? await accounts.cookieFor(account) : '',
       cookieAllowed,
       creator: place ? { type: place.creatorType === 'Group' ? 'group' : 'user', id: String(place.creatorId) } : null,
@@ -244,7 +245,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /** What is missing, phrased for a person. Never thrown at request time. @param {*} credentials @param {{cookie?: boolean}} [needs] */
   function credentialProblems(credentials, { cookie = false } = {}) {
     const problems = [];
-    if (!credentials.apiKey) problems.push('no Open Cloud API key on the active account for this kind of asset');
+    if (!credentials.apiKey) problems.push(credentials.keyWhy || 'no Open Cloud API key for this kind of asset');
     if (cookie && !credentials.cookie) {
       problems.push(credentials.cookieAllowed ? 'no .ROBLOSECURITY cookie on the active account (badge icons need one)' : 'a .ROBLOSECURITY cookie is not allowed in Settings (badge icons need one)');
     }
@@ -259,6 +260,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     const credentials = await credentialsNow(place, kind);
     const problems = credentialProblems(credentials, needs);
     if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));
+    // The Keys tab's "last used": the key that signs this kind of upload, now that it is about to leave.
+    try { await accounts.markUsed(accounts.active(), kind ? /** @type {Record<string, string>} */ (ACCOUNTS_USE_FOR_TYPE)[kind] || null : null); } catch { /* a note, never a reason to stop */ }
     return credentials;
   }
 
@@ -1535,14 +1538,6 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         }
         activity.event({ type: 'account', message: `Account ${input?.id ? 'updated' : 'added'}: ${account.label || account.id}` });
         return { account: await accounts.describe(accounts.get(account.id)), ...(await accountsView()) };
-      },
-      /** @param {string} id @param {{caller: Caller}} o */
-      async activate(id, { caller }) {
-        requireHub(caller, 'switch the active account');
-        const account = accounts.setActive(id);
-        activity.event({ type: 'account', message: `Uploads now sign as ${account.label || account.id}` });
-        events.emit('changed', null);
-        return accountsView();
       },
       /** @param {string} id @param {{caller: Caller}} o */
       async remove(id, { caller }) {

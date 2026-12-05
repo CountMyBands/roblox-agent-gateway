@@ -40,11 +40,11 @@ export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'mod
 /**
  * Which key signs a request.
  *
- * Why: A key marked for that kind of request first, then a key marked for everything, then the old single key.
- * v2: lib/assets/accounts.js:149-155
+ * Why: One slot per job, Generic covers the gaps (the user): the key in that use's slot, else the Generic Open Cloud key when its last check has the scopes the use needs, else none (the upload is refused, saying why). No other key signs by default; a key in no slot is moved into an empty Generic slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC).
+ * v2: lib/assets/accounts.js:149-155 (scoped, general, legacyApiKey)
  * Was the fixed rule accounts.keys.pickOrder.
  */
-export const ACCOUNTS_KEYS_PICK_ORDER = Object.freeze(['scoped', 'general', 'legacyApiKey']);
+export const ACCOUNTS_KEYS_PICK_ORDER = Object.freeze(['scoped', 'generic']);
 
 /**
  * A user's place needs that user's key.
@@ -171,3 +171,88 @@ export const SECRETS_STORE = 'osKeychain';
  * Was the rule accounts.cookie.allowed (a setting until 2026-12-04).
  */
 export const ACCOUNTS_COOKIE_ALLOWED = true;
+
+// ------------------------------------------------------------ the Keys tab
+// One home for every secret the gateway uses (the user, 2026-12-05: "We need a
+// keys tab"). Values are never shown (ACCOUNTS_SECRETS_NEVER_SHOWN).
+
+/**
+ * Open Cloud key introspection: what an API key may do, and whose it is.
+ *
+ * Why: "Check permissions" shows each key's real permissions (green chips) instead of what someone remembers ticking on the Creator Dashboard.
+ * v2: none: v2 showed only "Saved · N characters"
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Keys (POST /api/keys/:id/check)
+ */
+export const KEYS_INTROSPECT_URL = 'https://apis.roblox.com/api-keys/v1/introspect';
+
+/**
+ * Longest wait for a key check (ms).
+ *
+ * Why: Roblox answers introspection in well under a second; fifteen seconds covers a slow line without leaving the button spinning.
+ * v2: none
+ * Applies to: Keys (POST /api/keys/:id/check)
+ */
+export const KEYS_CHECK_TIMEOUT_MS = 15_000;
+
+/**
+ * The Open Cloud permissions each use of a key needs (scope name and operation, as introspection names them).
+ *
+ * Why: A key marked for an upload kind but missing its permission fails only when an upload is approved; the Keys tab shows the missing one as a grey chip first.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS): Roblox's scopes reference (create.roblox.com/docs/cloud/reference/scopes): asset uploads need asset write (and read for the operation), game passes game-pass write, developer products developer-product write, badges legacy-universe.badge write, place downloads legacy-asset manage, publishing universe-places write.
+ * Applies to: Keys
+ */
+export const KEYS_SCOPES_FOR_USE = Object.freeze({
+  image: [['asset', 'read'], ['asset', 'write']],
+  audio: [['asset', 'read'], ['asset', 'write']],
+  video: [['asset', 'read'], ['asset', 'write']],
+  model: [['asset', 'read'], ['asset', 'write']],
+  animation: [['asset', 'read'], ['asset', 'write']],
+  gamepass: [['game-pass', 'write']],
+  product: [['developer-product', 'write']],
+  badge: [['legacy-universe.badge', 'write']],
+  place: [['legacy-asset', 'manage'], ['universe-places', 'write']],
+});
+
+/**
+ * The gateway's own secrets the Keys tab lists, read-only: the secret's name (or, ending in '.', its prefix) and what it is.
+ *
+ * Why: the user wants one place that shows every secret; these are made and rotated by the gateway itself, so they show only what they are and when they were set.
+ * v2: none
+ * Applies to: Keys
+ */
+export const KEYS_GATEWAY_SECRETS = Object.freeze([
+  { name: 'gateway.adminToken', what: 'Dashboard key for this PC' },
+  { name: 'gateway.hubCertKey', what: 'Hub certificate key' },
+  { name: 'devices.token.', what: 'Paired device' },
+  { name: 'transfer:relayToken', what: 'Model transfer relay' },
+  { name: 'device.pairing', what: 'Pairing with the hub' },
+]);
+
+/**
+ * The Keys tab's Generic Open Cloud slot: a key pinned to it signs agents' Open Cloud calls (open_cloud_invoke) and every upload whose own slot is empty; empty, those Open Cloud calls keep Studio's own sign-in.
+ *
+ * Why: the user (2026-12-05): "we can just have a generic Open Cloud key option that you can drag into each of the things we'd use keys for". Order for every use: its own slot, then this one, then (non-upload Open Cloud calls only) Studio's sign-in (ACCOUNTS_KEYS_PICK_ORDER).
+ * v2: none
+ * Applies to: Keys, open_cloud_invoke
+ */
+export const KEYS_GENERIC_USE = 'openCloud';
+
+/**
+ * A key in no slot goes into the Generic Open Cloud slot when that slot is empty: v2's "marked for everything" key and the first key added.
+ *
+ * Why: Only a slot's key signs (ACCOUNTS_KEYS_PICK_ORDER), so a key in no slot would sign nothing; this keeps the keys carried from v2 and a first pasted key working, and shows it where the user can drag it out.
+ * v2: lib/assets/accounts.js:149-155 (the general key)
+ * Applies to: Keys, uploads
+ */
+export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = true;
+
+/**
+ * The generic slot's name in the Keys tab.
+ *
+ * Why: the user's words for it.
+ * v2: none
+ * Applies to: Keys
+ */
+export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';

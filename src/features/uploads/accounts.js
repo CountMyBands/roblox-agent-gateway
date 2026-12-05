@@ -16,12 +16,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import {
-  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES,
+  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, KEYS_GENERIC_USE, KEYS_UNSLOTTED_KEY_FILLS_GENERIC,
 } from '../../constants/accounts.js';
 
 /**
  * @typedef {import('../../secrets/index.js').SecretStore} SecretStore
- * @typedef {{id: string, label: string, uses: string[]}} KeyRecord
+ * @typedef {{id: string, label: string, uses: string[], lastUsedAt?: string}} KeyRecord
  * @typedef {{id: string, label: string, userId: string, identity: {id: string, name?: string, displayName?: string}|null, keys: KeyRecord[], createdAt: string, cookieValid?: boolean|null, cookieCheckedAt?: string|null}} Account
  * @typedef {{id?: string, label?: string, userId?: string, cookie?: string, clearCookie?: boolean, identity?: *, cookieValid?: boolean|null, cookieCheckedAt?: string|null,
  *   key?: {id?: string, label?: string, uses?: string[], value?: string, remove?: boolean}}} AccountInput
@@ -56,7 +56,29 @@ export class AccountStore {
     this.accounts = [];
     /** @type {string|null} */
     this.activeId = null;
+    /**
+     * Whether the Generic Open Cloud key may sign a use whose slot is empty
+     * (the Keys feature sets it: its last check has the use's scopes). Unset,
+     * it may. @type {((key: KeyRecord, use: string) => Promise<{ok: boolean, why?: string}>)|null}
+     */
+    this.genericCovers = null;
     this.load();
+    if (this.fillGeneric()) this.save();
+  }
+
+  /**
+   * A key in no slot goes into the Generic Open Cloud slot when nothing is
+   * there (KEYS_UNSLOTTED_KEY_FILLS_GENERIC): v2's general key, a first key.
+   * The active account's keys first. True when a key moved.
+   */
+  fillGeneric() {
+    if (!KEYS_UNSLOTTED_KEY_FILLS_GENERIC) return false;
+    const all = [this.active(), ...this.accounts].filter(Boolean).flatMap((/** @type {*} */ a) => a.keys ?? []);
+    if (all.some((key) => key.uses?.includes(KEYS_GENERIC_USE))) return false;
+    const loose = all.find((key) => !key.uses?.length);
+    if (!loose) return false;
+    loose.uses = [KEYS_GENERIC_USE];
+    return true;
   }
 
   load() {
@@ -129,12 +151,16 @@ export class AccountStore {
         if (id) await this.secrets.delete(secretName.key(account.id, id));
       } else {
         let key = account.keys.find((entry) => entry.id === id);
+        const added = !key;
         if (!key) {
           key = { id: crypto.randomUUID(), label: '', uses: [] };
           account.keys.push(key);
         }
         if (label !== undefined) key.label = String(label).trim();
-        if (Array.isArray(uses)) key.uses = uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use));
+        // The Keys tab's Generic Open Cloud slot is a use too (KEYS_GENERIC_USE): the fallback for an empty slot (ACCOUNTS_KEYS_PICK_ORDER).
+        if (Array.isArray(uses)) key.uses = uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use) || use === KEYS_GENERIC_USE);
+        // A new key in no slot fills an empty Generic slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC).
+        if (added && !key.uses.length && KEYS_UNSLOTTED_KEY_FILLS_GENERIC && ![...this.accounts, account].some((a) => a.keys?.some((k) => k.uses?.includes(KEYS_GENERIC_USE)))) key.uses = [KEYS_GENERIC_USE];
         if (value && clean(value)) await this.secrets.set(secretName.key(account.id, key.id), clean(value));
       }
     }
@@ -157,25 +183,62 @@ export class AccountStore {
   }
 
   /**
-   * The key to sign a kind of request with, in ACCOUNTS_KEYS_PICK_ORDER: one
-   * marked for that use, else one marked for everything. '' when none.
+   * The key to sign a kind of request with, in ACCOUNTS_KEYS_PICK_ORDER: the
+   * one in that use's slot, else the Generic Open Cloud one when it has the
+   * use's scopes. '' when none (whyNoKey says why).
    * @param {Account|null} account @param {string|null} use
    */
   async keyFor(account, use) {
-    if (!account) return '';
+    const key = await this.pick(account, use);
+    return key && account ? (await this.secrets.get(secretName.key(account.id, key.id))) || '' : '';
+  }
+
+  /**
+   * Marks the key that signs this kind of request as used now: the Keys tab's
+   * "last used". Called where something actually leaves for Roblox (approval,
+   * a place download or publish), never for a status check.
+   * @param {Account|null} account @param {string|null} use
+   */
+  async markUsed(account, use) {
+    const key = await this.pick(account, use);
+    if (!key) return;
+    key.lastUsedAt = new Date(this.now()).toISOString();
+    this.save();
+  }
+
+  /** The key record keyFor picks, or null. @param {Account|null} account @param {string|null} use @returns {Promise<KeyRecord|null>} */
+  async pick(account, use) {
+    if (!account) return null;
     const withValue = [];
     for (const key of account.keys || []) if (await this.secrets.has(secretName.key(account.id, key.id))) withValue.push(key);
-    /** @type {Record<string, () => KeyRecord|undefined>} */
+    /** @type {Record<string, () => Promise<KeyRecord|undefined>>} */
     const pickers = {
-      scoped: () => (use ? withValue.find((key) => key.uses?.includes(use)) : undefined),
-      general: () => withValue.find((key) => !key.uses?.length),
-      legacyApiKey: () => undefined, // v2's lone apiKey: the v2 import turns it into a general key
+      scoped: async () => (use ? withValue.find((key) => key.uses?.includes(use)) : undefined),
+      generic: async () => {
+        const key = withValue.find((k) => k.uses?.includes(KEYS_GENERIC_USE));
+        if (!key || !use || use === KEYS_GENERIC_USE) return key;
+        return !this.genericCovers || (await this.genericCovers(key, use)).ok ? key : undefined;
+      },
     };
     for (const step of ACCOUNTS_KEYS_PICK_ORDER) {
-      const key = pickers[step]?.();
-      if (key) return (await this.secrets.get(secretName.key(account.id, key.id))) || '';
+      const key = await pickers[step]?.();
+      if (key) return key;
     }
-    return '';
+    return null;
+  }
+
+  /**
+   * Why nothing signs a use, for a person: no key in its slot, and the
+   * Generic Open Cloud slot empty or its key without the scopes. '' when a key
+   * does. @param {Account|null} account @param {string|null} use
+   */
+  async whyNoKey(account, use) {
+    if (await this.pick(account, use)) return '';
+    const slot = use ? `no key in the ${use} slot` : 'no key for this';
+    const generic = (account?.keys ?? []).find((k) => k.uses?.includes(KEYS_GENERIC_USE));
+    if (!generic || !(await this.secrets.has(secretName.key(account?.id ?? '', generic.id)))) return `${slot}, and the Generic Open Cloud slot is empty`;
+    const covers = this.genericCovers && use ? await this.genericCovers(generic, use) : { ok: true };
+    return `${slot}, and the Generic Open Cloud key "${generic.label || 'Unnamed key'}" ${covers.why || 'cannot sign it'}`;
   }
 
   /** @param {Account|null} account */
@@ -193,7 +256,7 @@ export class AccountStore {
     const keys = [];
     for (const key of account.keys || []) {
       const secret = describeSecret(await this.secrets.meta(secretName.key(account.id, key.id)), now);
-      keys.push({ id: key.id, label: key.label || '', uses: key.uses || [], present: secret.set, ...secret });
+      keys.push({ id: key.id, label: key.label || '', uses: key.uses || [], present: secret.set, lastUsedAt: key.lastUsedAt || null, ...secret });
     }
     const cookie = describeSecret(await this.secrets.meta(secretName.cookie(account.id)), now);
     return {

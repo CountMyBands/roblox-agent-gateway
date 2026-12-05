@@ -61,7 +61,7 @@ test('a blank secret keeps what is stored; a key can be relabelled or removed; r
   assert.equal((await u.feature.api.accounts.list()).accounts.length, 0);
 });
 
-test('a key marked for a kind of upload signs it before a general key', async () => {
+test('a key marked for a kind of upload signs it before the Generic one (the first key, in no slot, fills the empty Generic slot)', async () => {
   const u = await makeUploads();
   const { account } = await u.feature.api.accounts.save({ label: 'A', key: { value: 'GENERAL' } }, u.hub);
   await u.feature.api.accounts.save({ id: account.id, key: { value: 'PRODUCTS-ONLY', uses: ['product'] } }, u.hub);
@@ -70,16 +70,6 @@ test('a key marked for a kind of upload signs it before a general key', async ()
   assert.equal(await store.keyFor(store.active(), 'image'), 'GENERAL');
   await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
   assert.equal(u.roblox.calls.find((c) => /developer-products$/.test(c.path) && c.method === 'POST').headers['x-api-key'], 'PRODUCTS-ONLY');
-});
-
-test('switching the active account switches who uploads sign as', async () => {
-  const u = await makeUploads();
-  await u.feature.api.accounts.save({ label: 'First', key: { value: 'K-FIRST' } }, u.hub);
-  const second = await u.feature.api.accounts.save({ label: 'Second', key: { value: 'K-SECOND' } }, u.hub);
-  await u.feature.api.accounts.activate(second.account.id, u.hub);
-  const r = await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
-  assert.equal(r.data.account, 'Second');
-  assert.equal(u.roblox.calls.find((c) => c.method === 'POST' && /developer-products$/.test(c.path)).headers['x-api-key'], 'K-SECOND');
 });
 
 test('testing a cookie never returns it; a dead cookie is marked invalid', async () => {

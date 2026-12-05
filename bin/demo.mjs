@@ -335,8 +335,22 @@ try {
   await call('list_roblox_studios', { intent: 'See which Studios are open' });
   await waitFor(() => gw.features.studios.studios.snapshot().filter((s) => s.place).length >= connected.length, 15000, 'places to be read').catch(() => {});
 
-  // An account, so test copies can download their place.
-  await api('POST', '/accounts', { label: 'Main', userId: '111', key: { value: 'KEY-DEMO', uses: [] } });
+  // Open Cloud keys (the Keys tab), so test copies can download their place. The fake Roblox
+  // answers Open Cloud's introspection by key: the second one lacks the badge permission it is used for.
+  const DEMO_KEYS = {
+    'KEY-DEMO': { name: 'mainaccount', authorizedUserId: 10000000001, enabled: true, expired: false, scopes: [
+      { name: 'asset', operations: ['read', 'write'] }, { name: 'universe-places', operations: ['write'] }, { name: 'legacy-asset', operations: ['manage'] },
+      { name: 'game-pass', operations: ['write'] }, { name: 'developer-product', operations: ['write'] }] },
+    'KEY-DEMO-BADGES': { name: 'altaccount', authorizedUserId: 10000000001, enabled: true, expired: false, scopes: [
+      { name: 'asset', operations: ['read', 'write'] }, { name: 'game-pass', operations: ['write'], universeIds: ['6011'] }] },
+  };
+  roblox.routes.introspect = (/** @type {*} */ c) => {
+    if (c.host !== 'apis.roblox.com' || c.path !== '/api-keys/v1/introspect') return null;
+    const body = DEMO_KEYS[/** @type {keyof typeof DEMO_KEYS} */ (JSON.parse(c.text).apiKey)];
+    return new Response(JSON.stringify(body ?? { message: 'Invalid API Key' }), { status: body ? 200 : 401, headers: { 'content-type': 'application/json' } });
+  };
+  await api('POST', '/keys', { label: 'mainaccount', value: 'KEY-DEMO', uses: [] });
+  await api('POST', '/keys', { label: 'altaccount', value: 'KEY-DEMO-BADGES', uses: ['audio', 'badge', 'gamepass'] });
 
   // Two test copies on the MacBook, named by purpose.
   hosts.get('agent').plan.windowId = 'alley';

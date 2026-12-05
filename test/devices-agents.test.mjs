@@ -289,7 +289,7 @@ test('the dashboard on the device port: a device reads the views, cannot change 
     assert.ok(!page.text.includes(token));
 
     // The views' data.
-    for (const route of ['/api/status', '/api/activity', '/api/devices-map', '/api/uploads', '/api/history', '/api/playtests', '/api/settings', '/api/settings/history', '/api/clients', '/api/tools', '/api/accounts']) {
+    for (const route of ['/api/status', '/api/activity', '/api/devices-map', '/api/uploads', '/api/history', '/api/playtests', '/api/settings', '/api/settings/history', '/api/clients', '/api/tools']) {
       const r = await onDevicePort(gw, 'GET', route, { token });
       assert.equal(r.status, 200, `${route}: ${r.text.slice(0, 200)}`);
     }

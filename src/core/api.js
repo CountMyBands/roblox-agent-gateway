@@ -493,13 +493,25 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return { gateway, machines, off, names: TOOLS_PLAIN_NAMES };
   }));
 
-  // ------------------------------------------------------------ accounts (no secret ever leaves)
+  // ------------------------------------------------------------ keys (the Keys tab; never a value)
+  // the user 2026-12-05: no accounts ("I never used the users thing"): /api/accounts is gone. The keys
+  // and the cookie still sit on the uploads feature's one account, under the harbor.
 
-  api.get('/accounts', need('any'), route(() => uploads.api.accounts.list()));
-  api.post('/accounts', need('any'), route((req, res) => uploads.api.accounts.save(req.body ?? {}, { caller: callerOf(res) })));
-  api.post('/accounts/:id/activate', need('any'), route((req, res) => uploads.api.accounts.activate(req.params.id, { caller: callerOf(res) })));
-  api.post('/accounts/:id/verify', need('any'), route((req, res) => uploads.api.accounts.verify(req.params.id, { caller: callerOf(res) })));
-  api.delete('/accounts/:id', need('any'), route((req, res) => uploads.api.accounts.remove(req.params.id, { caller: callerOf(res) })));
+  if (features.keys) {
+    const keys = features.keys;
+    const hub = (/** @type {string} */ what) => need('hub', what);
+    api.get('/keys', hub('see keys'), route(() => keys.list()));
+    api.post('/keys', hub('add keys'), full('add keys'), route((req, res) => keys.add(req.body ?? {}, callerOf(res))));
+    // The cookie's routes before /keys/:id, which would take 'cookie' for an id.
+    api.post('/keys/cookie', hub('set the Roblox cookie'), full('set the Roblox cookie'), route((req, res) => keys.cookie.set(req.body?.value, callerOf(res))));
+    api.delete('/keys/cookie', hub('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
+    api.post('/keys/cookie/check', hub('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
+    // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it.
+    api.post('/keys/uses/:use', hub('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
+    api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
+    api.delete('/keys/:id', hub('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));
+    api.post('/keys/:id/check', hub('check keys'), full('check keys with Roblox'), route((req) => keys.check(req.params.id)));
+  }
 
   // ------------------------------------------------------------ device tokens
 

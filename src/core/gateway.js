@@ -52,6 +52,7 @@ import { createFeature as createSignIn } from '../features/signIn/index.js';
 import { createFeature as createLaunch } from '../features/launch/index.js';
 import { createFeature as createTestCopies } from '../features/testCopies/index.js';
 import { createFeature as createUploads } from '../features/uploads/index.js';
+import { createKeys } from '../features/keys/index.js';
 import { createFeature as createTransfer } from '../features/transfer/index.js';
 import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
@@ -228,7 +229,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       publishKey: async () => {
         const accounts = uploads?.service.accounts;
         const account = accounts?.active() ?? null;
-        return accounts && account ? accounts.keyFor(account, 'place') : '';
+        if (!accounts || !account) return '';
+        await accounts.markUsed(account, 'place').catch(() => {});
+        return accounts.keyFor(account, 'place');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
       ...fd.launch,
@@ -274,6 +277,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         const accounts = uploads?.service.accounts;
         const account = accounts?.active() ?? null;
         if (!accounts || !account) return {};
+        await accounts.markUsed(account, 'place').catch(() => {});
         return { apiKey: await accounts.keyFor(account, 'place'), cookie: await accounts.cookieFor(account) };
       },
       queueLength: (/** @type {string} */ machine) => Object.entries(playtests.playtests.summary())
@@ -290,6 +294,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // 8. Uploads, screening and accounts.
   uploads = createUploads({ ...ctx, deps: { ...shared, secrets, safeStorage: deps.safeStorage, requirePlace: (/** @type {string} */ fullId) => S.requirePlace(fullId), ...fd.uploads } });
   const U = uploads;
+  // The Keys tab: every secret in one place (the keys and cookie stay on the uploads account).
+  const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
 
   // 9. copy_instance / paste_instance / insert_instance and their relay.
   const transfer = createTransfer({
@@ -402,7 +408,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys },
     info: () => ({ version: VERSION, port: listening }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -447,7 +453,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */
