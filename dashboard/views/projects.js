@@ -239,15 +239,18 @@ export async function mount(ctx) {
           h('button', { class: 'btn small danger', onclick: () => void removeProject(p) }, 'Remove'),
           h('button', { class: 'btn small', onclick: () => { ask = null; lastSig = ''; draw(); } }, 'Cancel')))) : null;
 
+    const folderName = lastPart(p.folderPath || p.folder);
+    const showFolder = Boolean(folderName) && folderName.toLowerCase() !== String(p.name ?? '').toLowerCase();
+
     return h('li', {
       class: `pj-item${p.state === 'stopped' ? ' stopped' : ''}${sd ? (sd.retrying ? ' sync-warn' : ' sync-crit') : ''}${isHi ? ' hi' : ''}`,
       'data-project': p.id,
     },
     h('div', { class: 'pj-row' },
       icon('folder'),
-      h('div', { class: 'pj-ident' },
+      h('div', { class: 'pj-ident', title: p.folderPath || p.projectPath || null },
         h('div', { class: 'pj-name' }, p.name, p.port ? h('span', { class: 'mono muted pj-port' }, ` :${p.port}`) : null),
-        p.folder ? h('div', { class: 'pj-sub mono', title: p.projectPath }, p.folder) : null),
+        showFolder ? h('div', { class: 'pj-sub' }, folderName) : null),
       h('div', { class: 'pj-status' },
         p.holder && !sd ? h('button', {
           class: 'pj-sync-btn', type: 'button', title: p.holder.tip,
