@@ -32,7 +32,7 @@ export function createFeature(ctx) {
     if (b && !b.remote) return { host: localCaptureHost() };
     return { problem: `the gateway cannot read files on '${machine}' yet` };
   });
-  const recordings = createRecordings({ rules, activity, dataDir, hostFor, now });
+  const recordings = createRecordings({ rules, activity, dataDir, hostFor, now, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
 
   const tools = [
     {

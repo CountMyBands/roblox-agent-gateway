@@ -9,6 +9,7 @@ import { Activity } from '../src/core/activity.js';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { createFeature } from '../src/features/images/index.js';
 import { captureRelativePath } from '../src/features/images/recordings.js';
+import { RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_LAUNCH_WIPE_MS, RECORDINGS_WIPED_TEXT } from '../src/constants/capture.js';
 import { tmpDir } from './helpers.mjs';
 
 const stopResult = (artifacts, extra = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ recording_id: 'rec-1', artifacts, ...extra }) }] });
@@ -114,4 +115,75 @@ test('G16: a recording id of dots (".", "..", "../..") never names a folder outs
     assert.equal(fs.existsSync(path.join(dataDir, 'clip.mp4')), false, 'nothing written into the data folder itself');
     assert.equal(fs.existsSync(path.join(path.dirname(dataDir), 'clip.mp4')), false);
   }
+});
+
+// The real shape on agent (2026-12-05 CarPack): ~/Library/Roblox/tmp-capture-storage/mcp/<uuid>/ holds
+// manifest.json, pts.json and wob-<n>.mp4, and a Studio starting on the machine empties mcp/ ~5 s after launch.
+const UUID = '6b1f0c2e-9a4d-4f7e-8c11-2d3e4f5a6b7c';
+const REAL = `/Users/studiouser/Library/Roblox/tmp-capture-storage/mcp/${UUID}`;
+const realStop = () => stopResult({ video: `${REAL}/wob-71120000000.mp4`, manifest: `${REAL}/manifest.json`, timing: `${REAL}/pts.json` }, { recording_id: UUID });
+const MANIFEST = JSON.stringify({ schema_version: '1.0', recording_id: UUID, status: 'completed', video: { file: 'wob-71120000000.mp4', codec: 'h264' }, timing: { file: 'pts.json' } });
+
+function macFolder(files) {
+  const reads = [];
+  const captureHost = () => ({ host: { readCapture: async (segments) => {
+    reads.push(segments.join('/'));
+    const name = segments.at(-1);
+    if (!(name in files)) throw new Error(`cat: /Users/studiouser/Library/Roblox/tmp-capture-storage/${segments.join('/')}: No such file or directory`);
+    return Buffer.from(files[name]);
+  } } });
+  return { captureHost, reads };
+}
+
+test("agent's real clip folder (manifest.json, pts.json, wob-*.mp4 under mcp/<uuid>) is copied whole to the hub", async () => {
+  const { captureHost, reads } = macFolder({ 'manifest.json': MANIFEST, 'pts.json': '[0,33,66]', 'wob-71120000000.mp4': 'mp4 bytes' });
+  const rules = createRegistry();
+  const dataDir = tmpDir();
+  const feature = createFeature({ rules, activity: new Activity(rules), router: { backends: new Map() }, dataDir, deps: { captureHost } });
+  const target = { fullId: 'agent:car', machine: 'agent' };
+  feature.recordings.started(target);
+  const value = JSON.parse((await feature.recordings.collect(target, realStop())).content[0].text);
+  const folder = path.join(dataDir, 'recordings', UUID);
+  assert.deepEqual(reads.sort(), [`mcp/${UUID}/manifest.json`, `mcp/${UUID}/pts.json`, `mcp/${UUID}/wob-71120000000.mp4`]);
+  assert.equal(value.artifacts.video, path.join(folder, 'wob-71120000000.mp4'));
+  assert.equal(JSON.parse(fs.readFileSync(value.artifacts.manifest, 'utf8')).recording_id, UUID);
+  assert.equal(fs.readFileSync(value.artifacts.timing, 'utf8'), '[0,33,66]');
+  assert.equal(value.gateway_warnings, undefined);
+});
+
+test('a clip Studio already deleted (a Studio started on the machine) says so, keeps the machine path and copies what is left', async () => {
+  const { captureHost } = macFolder({ 'wob-71120000000.mp4': 'mp4 bytes' });
+  const rules = createRegistry();
+  const dataDir = tmpDir();
+  const feature = createFeature({ rules, activity: new Activity(rules), router: { backends: new Map() }, dataDir, deps: { captureHost } });
+  const target = { fullId: 'agent:car', machine: 'agent' };
+  feature.recordings.started(target);
+  const value = JSON.parse((await feature.recordings.collect(target, realStop())).content[0].text);
+  assert.equal(value.artifacts.manifest, `${REAL}/manifest.json`);
+  assert.equal(value.artifacts.video, path.join(dataDir, 'recordings', UUID, 'wob-71120000000.mp4'));
+  assert.equal(value.gateway_warnings.length, 2);
+  for (const w of value.gateway_warnings) assert.ok(w.endsWith(RECORDINGS_WIPED_TEXT), w);
+  assert.match(value.gateway_warnings[0], /^manifest: \/Users\/.*\/manifest\.json is gone from 'agent'\./);
+});
+
+test('RECORDINGS_HOLD_LAUNCHES: a recording waits out a launch on its machine; activeOn tells launches a recording runs', async () => {
+  let t = 1_000_000;
+  const slept = [];
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const feature = createFeature({ rules, activity, router: { backends: new Map() }, dataDir: tmpDir(), now: () => t, deps: { captureHost: macFolder({}).captureHost, sleep: async (ms) => { slept.push(ms); t += ms; } } });
+  const rec = feature.recordings;
+  const launches = { agent: t - 5000 };
+  rec.useLaunches({ lastLaunchOn: (m) => launches[m] ?? 0 });
+  await rec.beforeStart({ fullId: 'agent:car', machine: 'agent' });
+  assert.deepEqual(slept, [RECORDINGS_LAUNCH_WIPE_MS - 5000]);
+  assert.ok(activity.list().some((e) => e.constant === 'capture.RECORDINGS_HOLD_LAUNCHES' && e.action === 'hold'));
+  await rec.beforeStart({ fullId: 'win:x', machine: 'win' });
+  assert.equal(slept.length, 1, 'no wait where nothing launched lately');
+  assert.equal(rec.activeOn('agent'), false);
+  rec.started({ fullId: 'agent:car', machine: 'agent' });
+  assert.equal(rec.activeOn('agent'), true);
+  assert.equal(rec.activeOn('win'), false);
+  t += RECORDINGS_HOLD_ACTIVE_MAX_MS;
+  assert.equal(rec.activeOn('agent'), false, 'a recording never stopped stops holding launches');
 });

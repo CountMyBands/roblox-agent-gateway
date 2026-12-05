@@ -546,3 +546,28 @@ export const FOCUS_GUARD_ENABLED = true;
  * Was the rule macPermissions.promptAtStart (a setting until 2026-12-04).
  */
 export const MAC_PERMISSIONS_PROMPT_AT_START = true;
+
+/**
+ * A Studio launch on a machine waits while a video_capture recording runs there (up to RECORDINGS_HOLD_LAUNCH_MAX_MS), and a recording waits RECORDINGS_LAUNCH_WIPE_MS after a launch there before it starts.
+ *
+ * Why: A Studio starting empties its machine's capture folder (tmp-capture-storage/mcp), deleting any recording in progress in another Studio there, so its stop answer names files that are gone ("manifest.json: No such file or directory").
+ * Platform fact (Studio, Roblox or the OS).
+ * Learned from: 2026-12-05 ~13:54Z, CarPack's run_playtest clips lost three times on the Mac (the folder emptied 5 s after a test copy launched)
+ * Applies to: video_capture, run_playtest clip, open_place, open_test_copy
+ */
+export const RECORDINGS_HOLD_LAUNCHES = true;
+
+/** The longest a launch waits for recordings on its machine to stop (ms); then it goes ahead, and the recording may be lost (a Decision says so). */
+export const RECORDINGS_HOLD_LAUNCH_MAX_MS = 120_000;
+
+/** A recording started longer ago than this no longer holds launches (ms): one never stopped (its Studio closed or its agent forgot it) must not hold every launch on the machine. */
+export const RECORDINGS_HOLD_ACTIVE_MAX_MS = 600_000;
+
+/** How often a held launch checks whether the recordings on its machine stopped (ms). */
+export const RECORDINGS_HOLD_LAUNCH_POLL_MS = 1000;
+
+/** How long after a Studio launch on a machine a recording there waits before it starts (ms): the new Studio empties the capture folder a few seconds into its start. */
+export const RECORDINGS_LAUNCH_WIPE_MS = 20_000;
+
+/** What a recording file the gateway could not find is explained with (RECORDINGS_HOLD_LAUNCHES). */
+export const RECORDINGS_WIPED_TEXT = 'Studio deleted it: a Studio starting on that machine empties its capture folder, so record again.';

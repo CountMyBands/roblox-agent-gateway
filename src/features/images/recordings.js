@@ -23,6 +23,7 @@ import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
 import {
   RECORDINGS_CAPTURE_FOLDER_MAC, RECORDINGS_CAPTURE_FOLDER_WINDOWS, RECORDINGS_CAPTURE_ROOT, RECORDINGS_COPY_TO_HUB, RECORDINGS_FOLDER,
   RECORDINGS_ONLY_FROM_CAPTURE_FOLDER, RECORDINGS_SEGMENT_PATTERN, RECORDINGS_STOPPED_BY_PLAY_TEXT,
+  RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_HOLD_LAUNCHES, RECORDINGS_LAUNCH_WIPE_MS, RECORDINGS_WIPED_TEXT,
 } from '../../constants/capture.js';
 
 /**
@@ -83,9 +84,9 @@ export function parseStopResult(result) {
 
 /**
  * Whether agents may record on a machine is its video_capture tool switch, checked by the router before this.
- * @param {{rules: Registry, activity: Activity, dataDir: string, hostFor: HostFor, now?: () => number}} o
+ * @param {{rules: Registry, activity: Activity, dataDir: string, hostFor: HostFor, now?: () => number, sleep?: (ms: number) => Promise<void>}} o
  */
-export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now }) {
+export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now, sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const dir = path.join(dataDir, RECORDINGS_FOLDER);
   /** @type {Map<string, {machine: string, startedAt: number}>} */
   const recording = new Map();
@@ -93,6 +94,26 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
   const stoppedByPlay = new Map();
   /** @type {NodeJS.Timeout|null} */
   let sweeper = null;
+  /** When a Studio last launched on a machine (ms), from the launch feature (useLaunches). @type {(machine: string) => number} */
+  let lastLaunchOn = () => 0;
+
+  /** Whether a recording runs on a machine now: a launch there would delete it (RECORDINGS_HOLD_LAUNCHES). @param {string} machine */
+  function activeOn(machine) {
+    for (const r of recording.values()) if (r.machine === machine && now() - r.startedAt < RECORDINGS_HOLD_ACTIVE_MAX_MS) return true;
+    return false;
+  }
+
+  /**
+   * Before video_capture starts: a Studio launched on that machine in the last RECORDINGS_LAUNCH_WIPE_MS empties the
+   * capture folder a few seconds in, so wait that out first (RECORDINGS_HOLD_LAUNCHES). @param {Target} target
+   */
+  async function beforeStart(target) {
+    if (!RECORDINGS_HOLD_LAUNCHES) return;
+    const wait = lastLaunchOn(target.machine) + RECORDINGS_LAUNCH_WIPE_MS - now();
+    if (wait <= 0) return;
+    activity.decide({ constant: 'capture.RECORDINGS_HOLD_LAUNCHES', action: 'hold', machine: target.machine, studio: target.fullId, summary: `Waiting ${Math.ceil(wait / 1000)} s before recording on ${target.fullId}: a Studio just launched on '${target.machine}' and empties its capture folder as it starts`, detail: { wait } }); // not-a-rule: ms to s
+    await sleep(wait);
+  }
 
   /** After video_capture started. @param {Target} target */
   function started(target) {
@@ -138,7 +159,8 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
         fs.writeFileSync(out, bytes);
         local[kind] = out;
       } catch (e) {
-        warnings.push(`${kind}: could not be copied from '${target.machine}' (${errorText(e)}); it is there at ${file}.`);
+        const gone = /ENOENT|No such file/i.test(errorText(e));
+        warnings.push(gone ? `${kind}: ${file} is gone from '${target.machine}'. ${RECORDINGS_WIPED_TEXT}` : `${kind}: could not be copied from '${target.machine}' (${errorText(e)}); it is there at ${file}.`);
       }
     }
     const value = {
@@ -218,5 +240,9 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
     };
   }
 
-  return { dir, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary };
+  return {
+    dir, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary, activeOn, beforeStart,
+    /** Binds when Studios last launched on each machine (the launch feature's lastLaunchOn). @param {{lastLaunchOn: (machine: string) => number}} o */
+    useLaunches(o) { lastLaunchOn = o.lastLaunchOn; },
+  };
 }

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
+import { RECORDINGS_HOLD_LAUNCH_MAX_MS } from '../src/constants/capture.js';
 import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
@@ -81,6 +82,22 @@ test('launches on one machine are spaced by studio.launch.gapMs; other machines 
   const hold = s.decisions().find((d) => d.rule === 'studio.launch.gapMs');
   assert.equal(hold.action, 'hold');
   assert.equal(hold.machine, 'win');
+});
+
+test('RECORDINGS_HOLD_LAUNCHES: no Studio starts on a machine while a recording runs there (it would empty the capture folder)', async () => {
+  let recordingUntil = 0;
+  const s = await setup({ deps: { captureBusy: (m) => m === 'agent' && s.clock.now() < recordingUntil } });
+  recordingUntil = s.clock.now() + 40000;
+  const t0 = s.clock.now();
+  await Promise.all([s.open({ machine: 'agent', place_id: 1 }), s.open({ machine: 'win', place_id: 2 })]);
+  assert.ok(s.hosts.get('agent').launches[0].at >= recordingUntil, `agent launched ${s.hosts.get('agent').launches[0].at - t0} ms in, before the recording stopped`);
+  assert.ok(s.hosts.get('win').launches[0].at - t0 < 40000, 'another machine is not held');
+  assert.ok(s.decisions().some((d) => d.constant === 'capture.RECORDINGS_HOLD_LAUNCHES' && d.action === 'hold' && d.machine === 'agent'));
+  recordingUntil = Infinity;
+  const t1 = s.clock.now();
+  await s.open({ machine: 'agent', place_id: 3 });
+  assert.ok(s.hosts.get('agent').launches[1].at - t1 >= RECORDINGS_HOLD_LAUNCH_MAX_MS, 'held up to the cap');
+  assert.ok(s.decisions().some((d) => d.constant === 'capture.RECORDINGS_HOLD_LAUNCHES' && d.action === 'other'), 'giving up is a Decision');
 });
 
 test('the gap is per machine: 0 on one machine means no wait there', async () => {
