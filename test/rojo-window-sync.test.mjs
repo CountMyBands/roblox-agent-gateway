@@ -341,3 +341,57 @@ rl.on('line', (line) => {
   assert.ok(Math.abs(ui.wireEndY - ui.jbMidY) < Math.abs(ui.wireEndY - ui.harborMidY),
     `Syncing wire should land on Jungle Base (midY=${ui.jbMidY}), not Hollow Game (midY=${ui.harborMidY}); wireEndY=${ui.wireEndY}`);
 });
+
+test('a lease whose window has a place its project does not serve is forgotten (kept from a mis-matched build across a restart), so the project syncs into its own window; the window keeps its own sync', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: `its too soon for that (placeId: ${HARBOR_PLACE_ID})`, placeId: HARBOR_PLACE_ID });
+  w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JUNGLE_BASE_PLACE_ID})`, placeId: JUNGLE_BASE_PLACE_ID });
+  w.studios.add('win:copy', { name: 'jungle-base-copy.rbxl', placeId: 0 });
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE_ID] }) }).project;
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JUNGLE_BASE_PLACE_ID] }) }).project;
+  const lab = w.feature.api.add({ projectPath: w.project('lab', { name: 'Lab' }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  // As on 2026-12-05: Jungle Base's lease sits on the user's Hollow window (a plugin matched to the wrong window, saved and restored).
+  w.feature.leases.acquire(jb.id, { id: 'win:harbor', machine: 'win', label: 'its too soon for that' }, { by: 'plugin', now: w.clock.now() });
+  w.feature.leases.acquire(lab.id, { id: 'win:copy', machine: 'win' }, { by: 'agent', now: w.clock.now() });
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:harbor');
+
+  w.feature.sync.sweep();
+  assert.equal(w.feature.leases.holderOf(jb.id), null, 'the wrong record is forgotten');
+  assert.equal(w.feature.leases.holderOf(lab.id)?.studioId, 'win:copy', 'an unpublished window and a project with no servePlaceIds are kept');
+  const d = w.activity.list().find((e) => e.constant === 'rojo.ROJO_LEASES_DROP_PLACE_MISMATCH');
+  assert.match(d.summary, new RegExp(`Forgot that its too soon for that syncs 'Jungle Base': that window has place ${HARBOR_PLACE_ID} open`));
+
+  // The sweep runs inside every claim too: Jungle Base now goes to its own window, and Hollow Game to the user's window.
+  const own = (/** @type {*} */ p) => w.feature.servers.find(p.id).project;
+  w.feature.sync.claim({ target: { fullId: 'win:jb', machine: 'win' }, project: own(jb) });
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
+  w.feature.sync.claim({ target: { fullId: 'win:harbor', machine: 'win' }, project: own(harbor), by: 'plugin' });
+  w.feature.sync.sweep();
+  assert.equal(w.feature.leases.holderOf(harbor.id)?.studioId, 'win:harbor', 'a matching lease stays');
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb');
+});
+
+test('after a restart, a sync restored onto the wrong window re-attaches to its own: the plugin syncing Jungle Base is kept, never told to disconnect (2026-12-05, 11:44)', async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: `its too soon for that (placeId: ${HARBOR_PLACE_ID})`, placeId: HARBOR_PLACE_ID });
+  w.studios.add('win:jb', { name: `Jungle Base (placeId: ${JUNGLE_BASE_PLACE_ID})`, placeId: JUNGLE_BASE_PLACE_ID });
+  w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR_PLACE_ID] }) });
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JUNGLE_BASE_PLACE_ID] }) }).project;
+  // What the restart restored: the lease a build without the placeId check had put on the user's Hollow window (its plugin
+  // session was matched there, so before the restart every report agreed and the sync kept working).
+  const { restored } = w.feature.leases.restore([{ project: jb.id, studioId: 'win:harbor', machine: 'win', label: 'its too soon for that', since: w.clock.now(), by: 'plugin', link: 'thisPC' }], { now: w.clock.now(), isListed: () => true });
+  assert.equal(restored.length, 1);
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  // The new process has no session cache: Jungle Base's plugin is matched by its placeId to its real window.
+  const rep = await postPlugin(port, 'report', { session: 'sess-after-restart', machine: 'win', placeId: JUNGLE_BASE_PLACE_ID, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: jb.id }, secret);
+  assert.equal(rep.body.studioId, 'win:jb');
+  assert.equal(rep.body.action, 'keep', `the running sync is kept, not cut: ${rep.body.why ?? ''}`);
+  assert.equal(w.feature.leases.holderOf(jb.id)?.studioId, 'win:jb', 'the binding is back on its own window');
+});

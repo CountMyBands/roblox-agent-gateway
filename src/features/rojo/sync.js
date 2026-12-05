@@ -23,7 +23,7 @@ import { maySync, syncRefusal } from '../../core/rojoAccess.js';
 import { textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../../constants/rojo.js';
+import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH } from '../../constants/rojo.js';
 
 const SECOND = 1000;
 
@@ -157,12 +157,41 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * back, say) keeps its projects.
    */
   function sweep() {
-    const listed = new Set(snapshot().map((s) => s.target_studio_id));
+    const rows = snapshot();
+    const listed = new Set(rows.map((s) => s.target_studio_id));
     for (const { holder } of leases.list()) if (holder && holder.goneAt !== null && listed.has(holder.studioId)) leases.onStudioSeen(holder.studioId);
     const freed = leases.sweep(now());
     for (const d of freed) record(d);
-    if (freed.length) changed();
-    return freed.length;
+    const mismatched = dropPlaceMismatches(rows);
+    if (freed.length || mismatched) changed();
+    return freed.length + mismatched;
+  }
+
+  /**
+   * Frees every lease whose window has another place open than its project serves (ROJO_LEASES_DROP_PLACE_MISMATCH):
+   * Rojo never syncs such a place, so the lease came from a plugin matched to the wrong window. Only the record goes.
+   * @param {StudioRow[]} rows @returns {number} how many were freed
+   */
+  function dropPlaceMismatches(rows) {
+    if (!ROJO_LEASES_DROP_PLACE_MISMATCH) return 0;
+    let dropped = 0;
+    for (const { project: id, holder } of leases.list()) {
+      if (!holder) continue;
+      const windowPlace = windowPlaceId(rows.find((r) => r.target_studio_id === holder.studioId));
+      if (!windowPlace) continue;
+      const project = projects.find(id).project;
+      if (!project || project.id !== id) continue;
+      const serves = projects.publicProject(project).placeIds ?? [];
+      if (!serves.length || serves.includes(windowPlace)) continue;
+      if (!leases.release(id, holder.studioId)) continue;
+      dropped += 1;
+      activity.decide({
+        constant: 'rojo.ROJO_LEASES_DROP_PLACE_MISMATCH', action: 'other', machine: holder.machine, studio: holder.studioId,
+        summary: `Forgot that ${holder.label ?? holder.studioId} syncs '${project.name}': that window has place ${windowPlace} open, which '${project.name}' does not serve, so the record was wrong (the window's own sync is untouched)`,
+        detail: { project: id, studio: holder.studioId, windowPlaceId: windowPlace, servePlaceIds: serves.join(', ') },
+      });
+    }
+    return dropped;
   }
 
   /**

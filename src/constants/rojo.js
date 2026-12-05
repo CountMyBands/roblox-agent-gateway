@@ -433,6 +433,20 @@ export const ROJO_LEASES_SCHEMA_VERSION = 1;
  */
 export const ROJO_LEASES_KEEP_ACROSS_RESTARTS = true;
 
+/**
+ * A lease whose window has a different place open than every place its project serves (servePlaceIds; both known) is freed.
+ *
+ * Why: Rojo refuses to sync a place its project does not serve, so such a lease is never a real sync: it comes from a
+ * plugin matched to the wrong window. One did on 2026-12-05: Jungle Base's plugin, matched to the user's own Hollow Game window
+ * by a build without the placeId check (9acb0c2), took Jungle Base's lease there at 10:37 and kept it across the restart,
+ * so every rojo_connect into Jungle Base was refused ("the user's own Studio holds it") and its test copies ran old code
+ * for over an hour. Checked on every sweep (each poll and every claim); only the gateway's record goes, the window's own
+ * sync is never touched. A window with no published place (a test copy) and a project with no servePlaceIds are kept.
+ * Applies to: rojo_connect, the Studio plugin, Map
+ * Learned from: orchestrator, 2026-12-05 ("The gateway has a stale Rojo binding")
+ */
+export const ROJO_LEASES_DROP_PLACE_MISMATCH = true;
+
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
