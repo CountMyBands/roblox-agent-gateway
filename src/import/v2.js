@@ -17,6 +17,7 @@ import { checkValue } from '../rules/define.js';
 import { Registry } from '../rules/registry.js';
 import { constant, isConstantRef } from '../constants/index.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
+import { TOOLS_MACHINE_ARGUMENT } from '../constants/tools.js';
 import { TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../constants/transfer.js';
 import { DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
 import { secretName } from '../features/uploads/accounts.js';
@@ -481,6 +482,8 @@ export function importV2(dir, registry) {
   if (cfg.backends !== undefined && !Array.isArray(cfg.backends)) unmapped('backends', undefined, 'not a list; v2 starts no machines from it');
   const names = new Set(backends.map((b) => String(b.name)));
   const remote = (/** @type {*} */ b) => b.remote === true || isSsh(b.command);
+  /** Machines with v2's openPlace: false. @type {Set<string>} */
+  const openPlaceOff = new Set();
   for (const b of backends) {
     const id = String(b.name);
     const from = (/** @type {string} */ k) => `backends[${id}].${k}`;
@@ -508,7 +511,8 @@ export function importV2(dir, registry) {
     if (b.label) put('machines.label', String(b.label), { ...m, from: from('label') });
     if ('enabled' in b) put('machines.enabled', b.enabled !== false, { ...m, from: from('enabled') });
     if ('autoPick' in b) put('playtests.autoPick', b.autoPick !== false, { ...m, from: from('autoPick') });
-    if ('openPlace' in b) put('machines.allowOpenPlace', b.openPlace !== false, { ...m, from: from('openPlace') });
+    // openPlace: false becomes the machine's tool switches (machines.allowOpenPlace retired 2026-12-04), below with disabledTools.
+    if (b.openPlace === false) openPlaceOff.add(id);
     if ('remote' in b) {
       const value = b.remote === true && !isSsh(b.command) ? 'remote' : 'auto';
       put('machines.MACHINES_REMOTE', value, { ...m, from: from('remote'), note: value === 'auto' ? (isSsh(b.command) ? 'ssh command: auto already means remote' : 'v2 only reads remote: true') : undefined });
@@ -584,10 +588,19 @@ export function importV2(dir, registry) {
   // start_stop_play stays a tool switch, as in v2 (v3's own rule for it, playtests.agentPlay, was retired 2026-12-04).
   const globalList = [...globalOff].sort();
   put('tools.disabled', globalList, { from: 'disabledTools' });
+  // openPlace: false = open_place and open_test_copy off on that machine (TOOLS_MACHINE_ARGUMENT).
+  for (const machine of openPlaceOff) {
+    if (!machineOff.has(machine)) machineOff.set(machine, new Set());
+    for (const tool of TOOLS_MACHINE_ARGUMENT) machineOff.get(machine)?.add(tool);
+  }
   for (const [machine, set] of machineOff) {
     if (!set.size) continue;
     // A tool off globally is off on every machine (router.toolsOff adds the global list); the machine value holds both lists as v2 showed them.
-    put('tools.disabled', [...new Set([...globalList, ...set])].sort(), { scope: 'machine', target: machine, from: `disabledTools[${machine}:*]`, note: 'includes the tools turned off everywhere' });
+    const opened = openPlaceOff.has(machine);
+    put('tools.disabled', [...new Set([...globalList, ...set])].sort(), {
+      scope: 'machine', target: machine, from: `disabledTools[${machine}:*]${opened ? ` + backends[${machine}].openPlace` : ''}`,
+      note: `includes the tools turned off everywhere${opened ? '; openPlace: false turns open_place and open_test_copy off here' : ''}`,
+    });
   }
 
   // ------------------------------------------------------------ devices.json

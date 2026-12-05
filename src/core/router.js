@@ -24,7 +24,7 @@ import { pickPlaytestMachines } from './playtestPick.js';
 import { Clients } from './clients.js';
 import {
   GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
-  TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
+  TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
 import {
@@ -435,8 +435,10 @@ export class Router {
   /** @param {string} name @param {Record<string, *>} args @param {Omit<CallCtx, 'forward'>} callCtx @returns {Promise<ToolResult>} */
   async #call(name, args, callCtx) {
     const r = this.rules;
-    const machine = this.#machineOf(args.target_studio_id);
-    const studio = machine ? String(args.target_studio_id) : undefined;
+    // TOOLS_MACHINE_ARGUMENT: open_place and open_test_copy name their machine in `machine`.
+    const named = TOOLS_MACHINE_ARGUMENT.includes(name) && typeof args.machine === 'string' && this.backends.has(args.machine.trim()) ? args.machine.trim() : undefined;
+    const machine = this.#machineOf(args.target_studio_id) ?? named;
+    const studio = machine && !named ? String(args.target_studio_id) : undefined;
     const tool = name;
     if (TOOLS_SHADOWED.includes(name)) {
       this.#refuse({ constant: 'tools.TOOLS_SHADOWED', machine, studio, summary: `Refused '${name}': replaced by the gateway's own tool`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });

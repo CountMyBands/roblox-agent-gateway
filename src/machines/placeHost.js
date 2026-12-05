@@ -195,7 +195,7 @@ export function realPlaceHosts({ rules, run, ...rest }) {
  * A machine's Studio processes through a hostFor (the launch feature's), for
  * the studios feature's deps.listStudioProcesses: null when the machine
  * can't be reached, so the studios feature names windows without it.
- * @param {() => ((machine: string, o?: {launch?: boolean}) => Reach|NoReach)|null|undefined} hostFor  read at call time
+ * @param {() => ((machine: string) => Reach|NoReach)|null|undefined} hostFor  read at call time
  * @returns {(machine: string) => Promise<PlaceProcess[]>|null}
  */
 export function studioProcessLister(hostFor) {
@@ -208,27 +208,25 @@ export function studioProcessLister(hostFor) {
 // ------------------------------------------------------------ choosing a machine's host
 
 /**
- * Builds hostFor(machine, {launch}): the machine's PlaceHost and label, or
- * the Decision that says why it can't be reached. launch: true for
- * open_place, which also needs machines.allowOpenPlace on.
+ * Builds hostFor(machine): the machine's PlaceHost and label, or the
+ * Decision that says why it can't be reached. Whether agents may open
+ * places there is the machine's tool switches, which the router checks
+ * (TOOLS_MACHINE_ARGUMENT); the gateway's own relaunches never go through it.
  * @param {{router: {backends: Map<string, *>, enabled: () => *[]}, rules: Registry, make?: (machine: string, backend: *) => PlaceHost|null} & HostDeps} o
  *   make: tests' and the integrator's way to supply hosts (the fake, or realPlaceHosts); null or absent = the real adapter with o.run
  *   (no run: the NotYetPorted stubs)
- * @returns {(machine: string, o?: {launch?: boolean}) => Reach|NoReach}
+ * @returns {(machine: string) => Reach|NoReach}
  */
 export function placeHostResolver({ router, rules, make, ...hostDeps }) {
   /** @type {Map<string, PlaceHost>} */
   const made = new Map();
-  return (machine, { launch = false } = {}) => {
+  return (machine) => {
     const backend = router.backends.get(machine);
     if (!backend || !backend.enabled) {
       const names = router.enabled().map((b) => `'${b.id}'`).join(', ') || 'none';
       return { problem: { rule: 'machines.enabled', machine, summary: `Machine '${machine}' is not enabled`, agentText: `Machine '${machine}' is not enabled in the gateway. Machines: ${names}.`, detail: { machine } } };
     }
     const label = backend.label;
-    if (launch && rules.get('machines.allowOpenPlace', { machine }) === false) {
-      return { problem: { rule: 'machines.allowOpenPlace', machine, summary: `Refused to open a place on '${machine}': opening places is turned off there`, detail: { machine, label } } };
-    }
     let host = made.get(machine) ?? make?.(machine, backend) ?? null;
     if (!host) {
       const remote = Boolean(backend.remote);

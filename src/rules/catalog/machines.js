@@ -1,8 +1,9 @@
 // @ts-check
 // Machine roles and what agents may do on each machine: which machine is the
 // hub (always behind Change hub…, MACHINES_HUB_LOCKED), and each machine's
-// name, OS, on/off and whether agents may open places there. Where
-// playtests go is in playtests.js. Everything else about machines is fixed
+// name, OS and on/off. Whether agents may open places on a machine is its
+// tool switches (open_place, open_test_copy; machines.allowOpenPlace until
+// 2026-12-04, store.js RETIRED_TO_TOOL_SWITCH). Where playtests go is in playtests.js. Everything else about machines is fixed
 // in src/constants/machines.js.
 import { defineRule, t } from '../define.js';
 
@@ -44,14 +45,5 @@ export default [
     why: 'Launching, killing, log reading and file delivery all differ per OS; auto guesses from the Studio MCP command, and a machine it cannot place needs this set.',
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'lib/place-hosts.js:358-365 (os key; local = process.platform; remote: .app/ or /Applications/ = mac, mcp.bat, %LOCALAPPDATA% or \\Roblox = windows)',
-  }),
-  defineRule({
-    id: 'machines.allowOpenPlace', title: 'Agents may open places', group,
-    type: t.switch(), default: true, scopes: ['machine'],
-    why: 'Stops agents launching Studio on a machine where only the user opens places.',
-    applies: 'immediately', level: 'essential',
-    agentText: "Opening places is turned off for machine '{machine}' ({label}). Ask the user to open it.",
-    appliesTo: ['open_place', 'open_test_copy'],
-    v2: 'server.js:1963-1967 (backend openPlace: false)',
   }),
 ];

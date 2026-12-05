@@ -28,7 +28,7 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  *
  * @typedef {object} LaunchDeps
  * @property {(machine: string, backend: *) => import('../../machines/placeHost.js').PlaceHost|null} [placeHost]  supplies a machine's place host (tests: the fake)
- * @property {(machine: string, o?: {launch?: boolean}) => import('../../machines/placeHost.js').Reach|import('../../machines/placeHost.js').NoReach} [hostFor]
+ * @property {(machine: string) => import('../../machines/placeHost.js').Reach|import('../../machines/placeHost.js').NoReach} [hostFor]
  * @property {import('./studios.js').StudioAccess} [studios]       default: over the router's backends
  * @property {(fullId: string) => Promise<number|null>|number|null} [placeOf]  the studios feature's probed place per window
  * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null: none, e.g. in tests)

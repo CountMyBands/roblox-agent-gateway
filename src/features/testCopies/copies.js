@@ -102,7 +102,7 @@ async function defaultGitState(folder) {
  * @param {*} o.router                 hub(), enabled(), playtestMachines(), pickPlaytestMachines()
  * @param {string} o.dataDir
  * @param {Launcher} o.launcher        the launch feature's launcher
- * @param {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} o.hostFor
+ * @param {(machine: string) => Reach|NoReach} o.hostFor
  * @param {StudioAccess} o.studios
  * @param {SignInWatch|null} [o.signIn]
  * @param {() => number} [o.now]
@@ -458,7 +458,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** @type {Reach} */
     let reach;
     if (args.open === false) {
-      machine = asked || router.playtestMachines()[0] || hub;
+      // TOOLS_MACHINE_ARGUMENT: not to a machine whose tool switches turn open_test_copy off (a named one the router refused already).
+      machine = asked || router.playtestMachines().find((/** @type {string} */ id) => !router.toolsOff(id).here.includes('open_test_copy')) || hub;
       const r = hostFor(machine);
       if ('problem' in r) return refuse(r.problem);
       reach = r;

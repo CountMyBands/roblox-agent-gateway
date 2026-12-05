@@ -90,40 +90,100 @@
 .up-vtag { position: absolute; top: 5px; right: 5px; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 999px; font-weight: 600; color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, var(--page)); }
 .up-vtag.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 16%, var(--page)); }
 
-/* The bottom detail panel */
+/* History and Uploaded: the bottom detail strip */
 .up-detail { flex: none; display: flex; align-items: center; gap: 24px; padding: 18px 24px; min-height: 236px; background: var(--panel); border-top: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .34); }
-.up-detail-prev { position: relative; width: 200px; height: 200px; padding: 0; cursor: zoom-in; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 14px 14px; }
+.up-detail-prev { position: relative; width: 200px; height: 200px; padding: 0; flex: none; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 14px 14px; }
 .up-detail-prev.small { width: 86px; height: 72px; cursor: default; }
-.up-detail-prev.flag-warn { border: 2px solid var(--warning); }
-.up-detail-prev.flag-bad { border: 2px solid var(--critical); }
 .up-big { width: 76%; height: 76%; object-fit: contain; display: block; }
 .up-detail-prev .up-glyph { width: 56%; height: 56%; }
-.up-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.up-detail-t { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.up-detail-t h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.up-detail-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-/* What the screening flagged: v2's flag text (public/assets.css .vd, .rv-list, .rv-text): the severity
-   in its colour, the category in bold, the image label in grey monospace, the reason under it (the user, 2026-12-04). */
-.up-detail .rv-list { list-style: none; margin: 0; padding: 0; max-width: 680px; display: flex; flex-direction: column; gap: 10px; }
-.up-detail .rv-list li { font-size: 14px; line-height: 1.45; }
-.up-detail .vd { font-weight: 700; color: var(--muted); text-transform: capitalize; }
-.up-detail .vd.violation, .up-detail .vd.high { color: var(--critical); }
-.up-detail .vd.caution, .up-detail .vd.medium { color: var(--warning); }
-.up-detail .vd.clear { color: var(--good); }
-.up-detail .rv-list .area { margin-left: 8px; color: var(--ink); font-weight: 600; }
-.up-detail .rv-list .img { margin-left: 8px; font-family: var(--mono); font-size: 13px; color: var(--muted); }
-.up-detail .rv-text { margin-top: 2px; font-size: 14px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; max-width: 680px; }
-.up-facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 2px 0 0; }
-.up-facts div { min-width: 0; max-width: 260px; }
-.up-facts dt { font-size: 12px; color: var(--muted); }
-.up-facts dd { margin: 1px 0 0; font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-lightbox { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(10, 11, 14, .86); cursor: zoom-out; }
 .up-lb-img { width: min(70vh, 70vw); height: min(70vh, 70vw); object-fit: contain; border-radius: var(--radius); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 20px 20px; }
 .up-lb-cap { font-size: 13px; color: var(--ink-2); }
-.up-detail-note { font-size: 13px; color: var(--desc); line-height: 1.45; max-width: 520px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.up-detail-nav { display: flex; gap: 8px; margin-top: 4px; }
-.up-detail-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; width: 162px; padding-left: 16px; border-left: 1px solid var(--hair); font-size: 12px; font-variant-numeric: tabular-nums; }
-.up-detail-acts .btn { width: 146px; height: 32px; justify-content: center; }
+
+/* Waiting: the grid and the selected image side by side (the user picked Gemini's design, 2026-12-05). */
+.up-split { flex: 1; min-height: 0; display: flex; }
+.up-grid-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* While the panel is open the tiles may shrink so three fit across (the user: yes, 2026-12-05). */
+.up-split.has-insp .up-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
+
+/* The request's facts once, in the header; the full set behind Details */
+.up-head-sub { display: flex; align-items: center; gap: 10px; }
+.up-head-facts { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-disc { position: relative; flex: none; }
+.up-disc summary { list-style: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
+.up-disc summary::-webkit-details-marker { display: none; }
+.up-disc summary svg { width: 11px; height: 11px; transition: transform .12s; }
+.up-disc[open] summary svg { transform: rotate(180deg); }
+.up-disc summary:hover, .up-disc[open] summary { color: var(--ink); background: var(--raised); }
+.up-disc-pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; width: 340px; margin: 0; padding: 14px 16px; display: grid; grid-template-columns: 92px 1fr; gap: 8px 14px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--raised); box-shadow: 0 16px 40px rgba(0, 0, 0, .52); font-size: 12.5px; white-space: normal; }
+.up-disc-pop dt { color: var(--muted); }
+.up-disc-pop dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+
+/* The panel */
+.up-insp { width: 428px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-2); }
+.up-insp-bar { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 18px 0 24px; border-bottom: 1px solid var(--line); }
+.up-stepper { display: inline-flex; align-items: center; gap: 8px; }
+.up-step-btn { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--raised); color: var(--ink-2); font-size: 13px; cursor: pointer; }
+.up-step-btn:hover:not(:disabled) { background: var(--surface-3); color: var(--ink); }
+.up-step-btn:disabled { opacity: .45; cursor: default; }
+.up-pos { padding: 0 4px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.up-pos b { color: var(--ink); font-weight: 600; }
+.up-close-btn { height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.up-close-btn:hover { background: var(--raised); color: var(--ink); }
+.up-close-btn svg { width: 14px; height: 14px; }
+.up-insp-body { flex: 1; min-height: 0; overflow: auto; padding: 20px 24px 24px; display: flex; flex-direction: column; }
+
+/* 1. the image, big */
+.up-stage { position: relative; width: 100%; aspect-ratio: 1 / 1; flex: none; padding: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius); border: 1px solid var(--line-2); background: repeating-conic-gradient(var(--raised) 0% 25%, var(--panel) 0% 50%) 50% / 16px 16px; cursor: zoom-in; }
+.up-stage.flag-warn { border: 2px solid var(--warning); }
+.up-stage.flag-bad { border: 2px solid var(--critical); }
+.up-stage-img { width: 72%; height: 72%; object-fit: contain; display: block; }
+.up-stage .up-glyph { width: 46%; height: 46%; }
+.up-zoom-chip { position: absolute; right: 10px; bottom: 10px; height: 24px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(24, 25, 30, .78); color: var(--muted); font: 11px var(--mono); pointer-events: none; }
+.up-stage:hover .up-zoom-chip { color: var(--ink); }
+.up-zoom-chip svg { width: 12px; height: 12px; }
+
+/* 2. one name, the file's size quiet */
+.up-ident { margin-top: 16px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.up-fname { margin: 0; min-width: 0; font-size: 15.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-fspec { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* 3. the verdict, once. A fixed height, so Decline and Approve never move between images. */
+.up-verdict { position: relative; overflow: hidden; margin-top: 14px; height: 92px; flex: none; box-sizing: border-box; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--raised); }
+.up-verdict.flag-warn, .up-verdict.flag-bad { padding-left: 18px; }
+.up-verdict.flag-warn { background: color-mix(in srgb, var(--warning) 7%, var(--raised)); border-color: color-mix(in srgb, var(--warning) 24%, var(--line-2)); }
+.up-verdict.flag-bad { background: color-mix(in srgb, var(--critical) 8%, var(--raised)); border-color: color-mix(in srgb, var(--critical) 28%, var(--line-2)); }
+.up-verdict.flag-warn::before, .up-verdict.flag-bad::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--warning); }
+.up-verdict.flag-bad::before { background: var(--critical); }
+.up-v-head { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; line-height: 1.3; }
+.up-v-head svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.flag-warn .up-v-head svg, .flag-warn .up-v-sev { color: var(--warning); }
+.flag-bad .up-v-head svg, .flag-bad .up-v-sev { color: var(--critical); }
+.up-v-sev { font-weight: 600; color: var(--ink-2); }
+.up-v-dot { color: var(--faint); }
+.up-v-cat { min-width: 0; color: var(--ink-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.up-v-reason { margin: 7px 0 0; font-size: 15px; line-height: 1.4; font-weight: 500; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.up-v-reason.clear-note { margin-top: 5px; font-size: 13.5px; font-weight: 400; color: var(--muted); }
+.up-v-more { position: absolute; right: 12px; top: 13px; font-size: 11.5px; color: var(--muted); cursor: default; }
+
+/* 4. decide, right under it */
+.up-decide { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.up-act-btn { height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; border-radius: 7px; border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); font: 500 14px var(--font); cursor: pointer; }
+.up-act-btn:hover:not(:disabled) { background: var(--surface-3); }
+.up-act-btn.primary { background: var(--ink); border-color: var(--ink); color: var(--page); font-weight: 600; }
+.up-act-btn.primary:hover:not(:disabled) { background: #fff; }
+.up-act-btn:disabled { opacity: .5; cursor: default; }
+.up-insp-viewonly { margin-top: 16px; display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); }
+.up-insp-viewonly svg { width: 14px; height: 14px; }
+
+/* 5. jump to the next flagged one */
+.up-skip-row { margin-top: 10px; display: flex; justify-content: center; }
+.up-skip-btn { height: 32px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font: 500 12.5px var(--font); cursor: pointer; }
+.up-skip-btn:hover { background: var(--raised); color: var(--ink); }
+
+/* Keys, quiet, on the controls they press */
+.up .kbd { font: 500 11px/1 var(--mono); padding: 3px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .06); color: var(--muted); }
+.up-act-btn.primary .kbd { background: rgba(24, 25, 30, .10); border-color: rgba(24, 25, 30, .14); color: rgba(24, 25, 30, .62); }
 
 /* History detail: only what it was, the decision, who decided, when, the asset id */
 .up-hd { min-height: 108px; gap: 28px; }

@@ -54,7 +54,7 @@ export const APPROVAL_TYPES = [
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
-  { title: 'Permissions', rows: ['devices.canApprove', 'machines.allowOpenPlace'] },
+  { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
   { title: 'Tools', rows: ['@tools'] },
@@ -99,7 +99,7 @@ const LINE = {
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes, where projects are hosted.' : 'Auto: no, only where projects are hosted.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
   // Title-only rows on a machine page.
-  'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.allowOpenPlace': null, 'testCopies.maxPerMachine': null,
+  'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'testCopies.maxPerMachine': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
 

@@ -156,13 +156,16 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(m.win['devices.canApprove'], undefined, 'the hub PC always approves; nothing to carry');
   assert.equal(m.agent['devices.canApprove'], undefined, 'saved as false: the default');
   assert.equal(m.spare['machines.enabled'], false);
-  assert.equal(m.spare['machines.allowOpenPlace'], false);
+  // openPlace: false = the machine's open_place and open_test_copy switches off (machines.allowOpenPlace retired 2026-12-04).
+  assert.ok(['open_place', 'open_test_copy'].every((x) => m.spare['tools.disabled'].includes(x)), 'openPlace: false turns both tools off on spare');
+  assert.equal(m.spare['machines.allowOpenPlace'], undefined, 'never the retired rule');
+  assert.ok(!(m.win['tools.disabled'] ?? []).includes('open_place'), 'only there');
   assert.equal(m.spare['machines.os'], 'windows');
   // remote: true on a local command and relayForward: false have no setting in v3 (fixed in code)
   assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].remote').reason, 'fixed in code (constants/machines.js MACHINES_REMOTE)');
   assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].relayForward').reason, 'fixed in code (constants/transfer.js TRANSFER_FORWARD_ENABLED)');
   // Only Play and shadowed tools were off per machine: Play stays a tool switch, so win and igloo get a list (the global one plus start_stop_play).
-  for (const machine of ['agent', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: nothing off of its own`);
+  for (const machine of ['agent']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: nothing off of its own`);
   for (const machine of ['win', 'igloo']) assert.deepEqual(m[machine]['tools.disabled'], ['start_stop_play', 'upload_models', 'upload_videos'], `${machine}: Play off there`);
 
   assert.deepEqual(r.unmapped.map((u) => u.key).sort(), [

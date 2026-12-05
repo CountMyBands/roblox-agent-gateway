@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -51,26 +51,40 @@ export class RuleLocked extends Error {
 /**
  * Rules retired because a tool switch already does their job (the user, 2026-12-04: "remove settings
  * that are already other settings"), and that switch's tool: a stored "off" becomes the tool turned
- * off (tools.disabled) at the same scope, so nothing behaves differently.
+ * off (tools.disabled) at the same scope, so nothing behaves differently. Schema 2 retired the
+ * first two; schema 3 machines.allowOpenPlace (the user, 2026-12-04: "Per-machine tool switches take over").
  */
-export const RETIRED_TO_TOOL_SWITCH = Object.freeze({ 'playtests.agentPlay': 'start_stop_play', 'recordings.allowed': 'video_capture' });
+export const RETIRED_TO_TOOL_SWITCH = Object.freeze({
+  'playtests.agentPlay': ['start_stop_play'],
+  'recordings.allowed': ['video_capture'],
+  'machines.allowOpenPlace': ['open_place', 'open_test_copy'],
+});
 
 /**
  * Moves retired rules' values onto tools.disabled in one scope's map (global, or one machine's).
- * A machine's list adds to the global one (router.toolsOff), so a machine with no list of its own gets just the tool.
- * @param {Record<string, *>|undefined} map
+ * A machine's list adds to the global one (router.toolsOff), so a machine with no list of its own gets just the tools.
+ * @param {Record<string, *>|undefined} map @param {string[]} ids the RETIRED_TO_TOOL_SWITCH ids this step retires
  */
-function retireToToolSwitch(map) {
+function retireToToolSwitch(map, ids) {
   if (!map) return;
-  for (const [id, tool] of Object.entries(RETIRED_TO_TOOL_SWITCH)) {
+  for (const id of ids) {
     if (!(id in map)) continue;
     if (map[id] === false) {
       const off = Array.isArray(map['tools.disabled']) ? map['tools.disabled'] : [];
-      map['tools.disabled'] = [...new Set([...off, tool])].sort();
+      map['tools.disabled'] = [...new Set([...off, ...RETIRED_TO_TOOL_SWITCH[/** @type {keyof RETIRED_TO_TOOL_SWITCH} */ (id)]])].sort();
     }
     delete map[id];
   }
 }
+
+/** One migration step that retires `ids` onto their tool switches in every scope. @param {number} to @param {string[]} ids */
+const retiring = (to, ids) => (/** @type {any} */ f) => {
+  const values = f.values ?? {};
+  retireToToolSwitch(values.global, ids);
+  for (const map of Object.values(values.machines ?? {})) retireToToolSwitch(map, ids);
+  for (const map of Object.values(values.places ?? {})) retireToToolSwitch(map, ids);
+  return { ...f, schemaVersion: to, values };
+};
 
 /** Ordered migrations: index n upgrades schemaVersion n to n+1. */
 /** @type {((f: any) => any)[]} */
@@ -78,13 +92,9 @@ const MIGRATIONS = [
   // 0 → 1: files written before schemaVersion existed.
   (f) => ({ schemaVersion: 1, values: f.values ?? {}, migrations: f.migrations ?? [] }),
   // 1 → 2: playtests.agentPlay and recordings.allowed retired onto their tool switches (RETIRED_TO_TOOL_SWITCH).
-  (f) => {
-    const values = f.values ?? {};
-    retireToToolSwitch(values.global);
-    for (const map of Object.values(values.machines ?? {})) retireToToolSwitch(map);
-    for (const map of Object.values(values.places ?? {})) retireToToolSwitch(map);
-    return { ...f, schemaVersion: 2, values };
-  },
+  retiring(2, ['playtests.agentPlay', 'recordings.allowed']),
+  // 2 → 3: machines.allowOpenPlace off becomes open_place and open_test_copy off on that machine.
+  retiring(3, ['machines.allowOpenPlace']),
 ];
 
 export class RuleStore {

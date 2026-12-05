@@ -289,3 +289,14 @@ export const TOOLS_INTENT_REQUIRED = true;
  * Was the agentText of the rule tools.intent.required.
  */
 export const TOOLS_INTENT_REQUIRED_TEXT = "One specific sentence on why you make this call, shown to the user in History, e.g. 'Check the door opens'.";
+
+/**
+ * Gateway tools that name their machine in a `machine` argument rather than a target_studio_id.
+ *
+ * Why: a machine's own tool switches (tools.disabled on that machine) must also stop these tools there; without a target_studio_id the router reads the machine from this argument. open_test_copy's automatic pick also passes over a machine where it is off. The gateway's own launches (restarting a Studio it opened) do not go through the router, so they keep working.
+ * Same for everyone: which tools take a machine argument is fixed by their schemas.
+ * v2: server.js:1963-1967 (backend openPlace: false stopped both tools per machine; v3 uses the machine's tool switches instead)
+ * Learned from: the user, 2026-12-04: "Per-machine tool switches take over" (machines.allowOpenPlace removed)
+ * Applies to: open_place, open_test_copy
+ */
+export const TOOLS_MACHINE_ARGUMENT = Object.freeze(['open_place', 'open_test_copy']);

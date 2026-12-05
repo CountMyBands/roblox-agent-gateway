@@ -174,12 +174,13 @@ test('bad arguments are refused naming the constant, before any machine is touch
   assert.equal(s.hosts.get('win').launches.length, 0);
 });
 
-test('an unknown place, a turned-off machine and machines.allowOpenPlace are refused', async () => {
-  const s = await setup({ values: { machines: { agent: { 'machines.allowOpenPlace': false } } } });
+test("an unknown place and a turned-off machine are refused; a machine's open_place switch does not stop the gateway's own launches", async () => {
+  // The router refuses agents' open_place there (test/router.test.mjs); the launcher itself, as the gateway's relaunches use it, still opens.
+  const s = await setup({ values: { machines: { agent: { 'tools.disabled': ['open_place', 'open_test_copy'] } } } });
   const none = await s.open({ machine: 'win', place_id: 404 });
   assert.match(none.message, /Roblox has no place 404/);
-  const off = await s.open({ machine: 'agent', place_id: 1 });
-  assert.match(off.message, /Opening places is turned off for machine 'agent' \(agent label\)/);
+  const own = await s.open({ machine: 'agent', place_id: 1 });
+  assert.equal(own.status, 'connected', own.message);
   const unknown = await s.open({ machine: 'mars', place_id: 1 });
   assert.match(unknown.message, /Machine 'mars' is not enabled in the gateway\. Machines: 'win', 'agent'/);
 });

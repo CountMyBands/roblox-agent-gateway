@@ -14,12 +14,15 @@
 //   No machine allows playtests (a fresh install, as v2 with no
 //   playtestMachine): the copy goes to the hub, or to the machine the agent
 //   names, after the sign-in and room checks (PLAYTESTS_HUB_WHEN_NONE_ALLOWED).
-//   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES).
+//   A signed-out machine never takes one (SIGN_IN_REFUSE_LAUNCHES), nor one
+//   whose tool switches turn open_test_copy off (TOOLS_MACHINE_ARGUMENT).
 //
 // v2: lib/test-copies.js toolOpen() 243-273; server.js playtestMachine().
 import { fill, quoted } from './text.js';
 import { AGENT_TEXT_INSTRUCTIONS_HUB_UNNAMED, AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../constants/agentText.js';
 import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
+
+const COPY_TOOL = 'open_test_copy';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -54,6 +57,7 @@ import { SIGN_IN_ONLY_USER_CLEARS_TEXT } from '../constants/signIn.js';
  * @returns {Pick}
  */
 export function pickPlaytestMachines({ rules, machines, hub, asked }) {
+  const toolOff = (/** @type {string} */ machine) => [...rules.get('tools.disabled'), ...rules.get('tools.disabled', { machine })].includes(COPY_TOOL);
   const byId = new Map(machines.map((m) => [m.id, m]));
   const allowed = machines.filter((m) => m.enabled && rules.get('playtests.allowed', { machine: m.id }) === true);
   const name = String(asked ?? '').trim();
@@ -98,6 +102,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     /** @param {{rule: string}|{constant: string}} why @param {string} reason @param {Record<string, *>} detail */
     const skip = (why, reason, detail) =>
       ({ machine: m.id, reason, decision: /** @type {DecisionInit} */ ({ ...why, action: 'skip', machine: m.id, summary: `Passed over '${m.id}' for a test copy: ${reason}`, detail: { machine: m.id, label: m.label || m.id, hub: hubText, ...detail } }) });
+    // TOOLS_MACHINE_ARGUMENT: a machine whose tool switches turn open_test_copy off never takes a copy.
+    if (toolOff(m.id)) return skip({ rule: 'tools.disabled' }, `'${m.id}' has open_test_copy turned off`, { tool: COPY_TOOL });
     if (checks.connected && m.state !== 'connected') return skip({ constant: 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN' }, `'${m.id}' is not connected`, { state: m.state });
     if (checks.autoPick && rules.get('playtests.autoPick', ctx) === false) return skip({ rule: 'playtests.autoPick' }, `'${m.id}' has autoPick off`, {});
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });

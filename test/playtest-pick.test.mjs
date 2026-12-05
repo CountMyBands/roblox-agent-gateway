@@ -118,3 +118,15 @@ test("a test copy's purpose: explicit purpose or label, else the intent, one lin
   assert.equal(purposeFrom({ intent: 'x'.repeat(max) }), 'x'.repeat(max), 'exactly the limit is kept whole');
   assert.equal(purposeFrom({ intent: 'Check the door opens' }, 10), 'Check the…');
 });
+
+test("a machine whose tool switches turn open_test_copy off never takes a copy, picked or named (TOOLS_MACHINE_ARGUMENT)", () => {
+  const r = rules({ machines: { ...allow('agent', 'igloo'), agent: { 'playtests.allowed': true, 'tools.disabled': ['open_test_copy'] } } });
+  const p = pick(r);
+  assert.deepEqual(p.candidates, ['igloo']);
+  assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule, s.decision.detail.tool]), [['agent', 'tools.disabled', 'open_test_copy']]);
+  const named = pick(r, { asked: 'agent' });
+  assert.equal(named.refusal.rule, 'tools.disabled');
+  assert.match(named.refusal.summary, /'agent' has open_test_copy turned off/);
+  const everywhere = rules({ global: { 'tools.disabled': ['open_test_copy'] } });
+  assert.equal(pick(everywhere).refusal.rule, 'tools.disabled', 'off everywhere: not even the hub');
+});

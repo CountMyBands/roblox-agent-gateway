@@ -22,7 +22,7 @@ import { GATEWAY_MODE } from '../../constants/tools.js';
  * @typedef {import('../../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../../machines/placeHost.js').Reach} Reach
  * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
- * @typedef {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} HostFor
+ * @typedef {(machine: string) => Reach|NoReach} HostFor
  *
  * @typedef {object} Skipped  what observe mode stopped
  * @property {string} summary        for Activity, e.g. "Did not close test copy agent:1: observe mode"

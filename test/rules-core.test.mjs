@@ -92,13 +92,29 @@ test('schema 2: "Agents may start Play" and "Agents may record video here" (reti
   assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
   assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3]]);
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
   const r = s.registry;
   assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
   assert.equal(r.list().some((x) => x.id === 'recordings.allowed'), false);
   // Reopening is a no-op.
   assert.deepEqual(new RuleStore(dir, createRegistry()).data.values, v);
+});
+
+test('schema 3: "Agents may open places" (retired) becomes open_place and open_test_copy turned off on that machine', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 2, migrations: [], values: {
+    global: { 'tools.disabled': ['upload_videos'] },
+    machines: { mac: { 'machines.allowOpenPlace': false, 'tools.disabled': ['execute_luau'] }, pc: { 'machines.allowOpenPlace': false }, win: { 'machines.allowOpenPlace': true } },
+  } }));
+  const s = new RuleStore(dir, createRegistry());
+  const v = s.data.values;
+  assert.deepEqual(v.global, { 'tools.disabled': ['upload_videos'] }, 'nothing changes everywhere');
+  assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'open_place', 'open_test_copy'] });
+  assert.deepEqual(v.machines.pc, { 'tools.disabled': ['open_place', 'open_test_copy'] });
+  assert.deepEqual(v.machines.win, {}, 'an "on" is just dropped');
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3]]);
+  assert.equal(s.registry.list().some((x) => x.id === 'machines.allowOpenPlace'), false, 'the rule is gone from the catalog');
 });
 
 test('decisions name their rule and fill the agent text', () => {

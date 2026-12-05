@@ -51,7 +51,7 @@ test('settings that only exist on a machine have no global value', () => {
   const r = createRegistry();
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
-    'app.launchAtLogin', 'devices.canApprove', 'machines.allowOpenPlace', 'machines.enabled', 'machines.label', 'machines.os',
+    'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.label', 'machines.os',
     'playtests.allowed', 'playtests.autoPick', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
@@ -70,8 +70,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // constant, not a rule; 32 settings after the cut. 36 since the screening
   // engine and fallback engine (Claude Code or Codex) became choices: people
   // have one program or the other (the user, 2026-12-04), both under Advanced. 34 since
-  // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1).
-  assert.ok(list.length <= 34, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1). 33 since
+  // "Agents may open places" became open_place and open_test_copy's switches per machine.
+  assert.ok(list.length <= 33, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

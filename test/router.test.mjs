@@ -192,3 +192,19 @@ test('the default port: the dev port while it is set, else the gateway port rule
   r.useValues({ global: { 'network.port': 4800 } });
   assert.equal(resolvePort(r, null), 4800);
 });
+
+test("a machine's tool switches stop open_place and open_test_copy there through their machine argument (TOOLS_MACHINE_ARGUMENT)", async (t) => {
+  g.gw.router.mode = 'full';
+  t.after(() => { g.gw.router.mode = GATEWAY_MODE; });
+  await withRules(t, [{ rule: 'tools.disabled', scope: 'machine', target: 'test-mac', value: ['open_place', 'open_test_copy'] }]);
+  for (const [tool, args] of [['open_place', { machine: 'test-mac', place_id: 1 }], ['open_test_copy', { machine: ' test-mac ', project: 'Hollow' }]]) {
+    const r = await g.call(tool, { ...args, intent: 'try' });
+    assert.equal(r.isError, true, tool);
+    assert.ok(textOf(r).startsWith(`Tool '${tool}' is disabled on machine 'test-mac' (test-mac label)`), textOf(r));
+    assert.ok(textOf(r).endsWith('(rule: Tools turned off)'), textOf(r));
+    const d = (await decisions('tools.disabled')).at(-1);
+    assert.deepEqual([d.action, d.machine, d.detail.tool], ['refuse', 'test-mac', tool]);
+  }
+  const elsewhere = await g.call('open_place', { machine: 'main-pc', place_id: 1, intent: 'try' });
+  assert.doesNotMatch(textOf(elsewhere), /is disabled on machine/, 'another machine is not stopped by it');
+});

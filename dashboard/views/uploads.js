@@ -429,7 +429,12 @@ export async function mount(ctx) {
           partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
             : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
               : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
-        h('div', { class: 'up-head-sub' }, [gameOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`, partial ? `${c.total} originally requested` : null].filter(Boolean).join(' · '))),
+        // The facts are the same for every image, so they live here once; the full set behind Details (the user's pick, Gemini's design).
+        h('div', { class: 'up-head-sub' },
+          h('span', { class: 'up-head-facts' }, [gameOf(request), creatorOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`].filter(Boolean).join(' · ')),
+          h('details', { class: 'up-disc' },
+            h('summary', null, 'Details', svg('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 4.5 6 7.5 9 4.5' }))),
+            h('dl', { class: 'up-disc-pop' }, requestFacts(request).flatMap(([k, v]) => [h('dt', null, k), h('dd', { title: v }, v)]))))),
       S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
         : h('div', { class: 'up-head-acts' },
           busy ? h('span', { class: 'muted' }, busy) : null,
@@ -454,14 +459,17 @@ export async function mount(ctx) {
         staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null)
       : h('div', { class: 'up-bar' },
         h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-          [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; drawBody(); } }, label))),
-        h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
+          [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
+        selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide it on its own'));
 
     const grid = h('div', { class: 'up-grid-wrap' },
       rows.length ? h('div', { class: 'up-grid' }, rows.map((r) => tile(r, request, selRow?.i === r.i, () => { S.sel = { id: request.id, i: r.i }; drawBody(); })))
         : h('div', { class: 'empty' }, S.filter === 'all' ? 'Nothing left on this request.' : 'None here.'));
 
-    return h('section', { class: 'up-ws' }, head, notes, bar, grid, selRow ? detail(request, selRow, canDecide) : null);
+    return h('section', { class: 'up-ws' }, head, notes,
+      h('div', { class: `up-split${selRow ? ' has-insp' : ''}` },
+        h('div', { class: 'up-grid-pane' }, bar, grid),
+        selRow ? inspector(request, selRow, canDecide) : null));
   }
 
   /** @param {*} r @param {*} request @param {boolean} on @param {() => void} pick */
@@ -473,48 +481,120 @@ export async function mount(ctx) {
       h('span', { class: 'up-tile-name' }, stripExt(r.fileName || r.name)));
   }
 
-  /** The request's facts, for the detail panel: where it goes, who asked, when. @param {*} request */
+  const fieldOf = (request, label) => (request.fields ?? []).find((f) => f.label === label)?.value ?? '';
+  /** Who the upload is created under, short ("Fake Group"). @param {*} request */
+  const creatorOf = (request) => String(fieldOf(request, 'Creator')).replace(/ · from the place$/, '').replace(/\s*\((group|user) \d+\)$/i, '');
+
+  /** The request's facts, behind the header's Details: where it goes, who asked, when. @param {*} request */
   function requestFacts(request) {
-    const field = (label) => (request.fields ?? []).find((f) => f.label === label)?.value ?? '';
     const machine = request.project?.machine ? machineLabels.get(request.project.machine) ?? request.project.machine : '';
     return [
       ['Game', [gameOf(request), machine].filter(Boolean).join(' · ')],
-      ['Uploads to', String(field('Creator')).replace(/ · from the place$/, '')],
-      ['Account', field('Uploads as') || request.account || ''],
+      ['Uploads to', String(fieldOf(request, 'Creator')).replace(/ · from the place$/, '')],
+      ['Account', fieldOf(request, 'Uploads as') || request.account || ''],
       ['Asked by', request.model || ''],
       ['Asked', request.createdAt ? when(request.createdAt) : ''],
     ].filter(([, v]) => v);
   }
 
-  function detail(request, r, canDecide) {
+  /** Moves the selection to another waiting image and keeps its tile in view. @param {*} request @param {*} row */
+  function pick(request, row) {
+    if (!row) return;
+    S.sel = { id: request.id, i: row.i };
+    drawBody();
+    scrollToTile(row.i);
+  }
+
+  /** The next flagged image after this one, among all that wait (any filter). @param {*} request @param {number} i */
+  function nextFlagged(request, i) {
     const all = waitingRows(request, stagedOf(request.id));
-    const pos = all.findIndex((x) => x.i === r.i);
-    const flaggedAfter = [...all.slice(pos + 1), ...all.slice(0, pos)].find((x) => isFlagged(x.verdict));
-    const prev = all[(pos - 1 + all.length) % all.length];
-    const note = noteOf(request, r.i);
-    const concerns = concernsOf(request, r.i);
+    const at = all.findIndex((x) => x.i === i);
+    return [...all.slice(at + 1), ...all.slice(0, Math.max(at, 0))].find((x) => isFlagged(x.verdict) && x.i !== i) ?? null;
+  }
+
+  /**
+   * The selected image, in a panel on the right (the user picked Gemini's design,
+   * 2026-12-05): the image big, one name, the verdict said once (the reason is
+   * the headline), Decline / Approve in a spot that never moves, Next flagged.
+   * One position, counted in the filter on screen; keys on the controls.
+   */
+  function inspector(request, r, canDecide) {
+    const list = visibleRows(request);
+    const pos = list.findIndex((x) => x.i === r.i);
+    const step = (by) => list.length && pick(request, list[(Math.max(pos, 0) + by + list.length) % list.length]);
     const flag = flagOf(r.verdict);
-    const partial = countsOf(request, stagedOf(request.id)).decided > 0;
-    const go = (x) => { if (x) { S.sel = { id: request.id, i: x.i }; drawBody(); scrollToTile(x.i); } };
-    return h('div', { class: `up-detail${flag ? ` ${flag.cls}` : ''}`, role: 'region', 'aria-label': 'Selected image' },
-      h('button', { class: `up-detail-prev${flag ? ` ${flag.cls}` : ''}`, title: 'Show it full size', onclick: () => lightbox(r) }, thumb(r.url, r.kind, 'up-big')),
-      h('div', { class: 'up-detail-info' },
-        h('div', { class: 'up-detail-t' }, h('h3', null, r.fileName || r.name)),
-        h('div', { class: 'up-detail-meta' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes, `${partial ? 'Waiting image' : 'Image'} ${pos + 1} of ${all.length}`].filter(Boolean).join(' · ')),
-        // v2's flag text (public/assets.js screeningHtml): severity, category, image label; the reason under it.
-        concerns.length ? h('ul', { class: 'rv-list' }, concerns.map((c) => h('li', null,
-          h('span', { class: `vd ${c.severity}` }, c.severity), c.area ? h('span', { class: 'area' }, c.area) : null, c.image ? h('span', { class: 'img' }, c.image) : null,
-          c.detail ? h('div', { class: 'rv-text' }, c.detail) : null)))
-          : note ? h('div', { class: 'rv-text' }, note) : null,
-        h('dl', { class: 'up-facts' }, requestFacts(request).map(([k, v]) => h('div', null, h('dt', null, k), h('dd', { title: v }, v)))),
-        h('div', { class: 'up-detail-nav' },
-          h('button', { class: 'btn small', disabled: all.length < 2 || null, onclick: () => go(prev) }, '← Prev'),
-          flaggedAfter ? h('button', { class: 'btn small', onclick: () => go(flaggedAfter) }, 'Next flagged →')
-            : h('button', { class: 'btn small', disabled: all.length < 2 || null, onclick: () => go(all[(pos + 1) % all.length]) }, 'Next →'))),
-      S.viewOnly ? null : h('div', { class: 'up-detail-acts' },
-        h('span', { class: 'muted' }, `This image (${pos + 1} / ${all.length})`),
-        h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'approve') }, 'Approve image'),
-        h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'decline') }, 'Decline image')));
+    const nextFlag = nextFlagged(request, r.i);
+    const close = () => { S.sel = { id: request.id, i: null }; drawBody(); };
+    return h('aside', { class: 'up-insp', role: 'region', 'aria-label': 'Selected image' },
+      h('div', { class: 'up-insp-bar' },
+        h('div', { class: 'up-stepper' },
+          h('button', { class: 'up-step-btn', title: 'Previous (←)', 'aria-label': 'Previous image', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
+          h('span', { class: 'up-pos' }, h('b', null, String(pos + 1)), ` of ${list.length}`),
+          h('button', { class: 'up-step-btn', title: 'Next (→)', 'aria-label': 'Next image', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
+        h('button', { class: 'up-close-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
+      h('div', { class: 'up-insp-body' },
+        h('button', { class: `up-stage${flag ? ` ${flag.cls}` : ''}`, title: 'Full size (Space)', onclick: () => lightbox(r) },
+          thumb(r.url, r.kind, 'up-stage-img'),
+          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
+        h('div', { class: 'up-ident' },
+          h('h3', { class: 'up-fname', title: r.fileName || r.name }, r.fileName || r.name),
+          h('span', { class: 'up-fspec' }, [r.dimensions.replace(' x ', ' × '), typeWord(r), r.bytes].filter(Boolean).join(' · '))),
+        verdictCard(request, r, flag),
+        S.viewOnly ? h('div', { class: 'up-insp-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
+          : h('div', { class: 'up-decide' },
+            h('button', { class: 'up-act-btn', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'decline') }, 'Decline', h('kbd', { class: 'kbd' }, 'D')),
+            h('button', { class: 'up-act-btn primary', disabled: !canDecide || null, onclick: () => decideOne(request, r.i, 'approve') }, 'Approve', h('kbd', { class: 'kbd' }, 'A'))),
+        nextFlag ? h('div', { class: 'up-skip-row' }, h('button', { class: 'up-skip-btn', onclick: () => pick(request, nextFlag) }, 'Next flagged', h('kbd', { class: 'kbd' }, 'F'))) : null));
+  }
+
+  /** What the screening said, once: severity and category small, the reason as the headline; a calm grey card when clear. */
+  function verdictCard(request, r, flag) {
+    if (flag) {
+      const concerns = concernsOf(request, r.i).sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+      const top = concerns[0] ?? { severity: '', area: '', detail: noteOf(request, r.i) };
+      const sev = top.severity && top.severity !== 'caution' && top.severity !== 'violation' ? top.severity : flag.word;
+      const more = concerns.slice(1);
+      return h('div', { class: `up-verdict ${flag.cls}` },
+        h('div', { class: 'up-v-head' }, warnIcon(),
+          h('span', { class: 'up-v-sev' }, sev.charAt(0).toUpperCase() + sev.slice(1)),
+          top.area ? [h('span', { class: 'up-v-dot' }, '·'), h('span', { class: 'up-v-cat' }, top.area)] : null),
+        h('p', { class: 'up-v-reason' }, top.detail || noteOf(request, r.i) || 'Flagged by the screening'),
+        more.length ? h('div', { class: 'up-v-more', title: more.map((c) => [c.severity, c.area, c.detail].filter(Boolean).join(' · ')).join('\n') }, `+${more.length} more`) : null);
+    }
+    const state = request.review?.state;
+    const [title, note] = r.verdict === 'clear' ? ['Clear', 'No issues found by screening.']
+      : state === 'running' ? ['Screening…', 'Still looking at this one.']
+        : ['Not screened', 'The screening could not look at it; yours to judge.'];
+    return h('div', { class: 'up-verdict' },
+      h('div', { class: 'up-v-head' }, r.verdict === 'clear' ? checkIcon() : null, h('span', { class: 'up-v-sev' }, title)),
+      h('p', { class: 'up-v-reason clear-note' }, note));
+  }
+
+  /** The keys on the panel's controls: ←/→, A, D, F, Space, Esc. @param {KeyboardEvent} e */
+  function onKey(e) {
+    if (!alive || S.tab !== 'waiting' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const target = /** @type {*} */ (e.target);
+    if (target?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('.up-lightbox')) return;
+    const request = current();
+    if (!request) return;
+    const list = visibleRows(request);
+    const sel = S.sel?.i !== null && S.sel?.i !== undefined ? waitingRows(request, stagedOf(request.id)).find((x) => x.i === S.sel?.i) ?? null : null;
+    const at = sel ? list.findIndex((x) => x.i === sel.i) : -1;
+    const canDecide = !S.viewOnly && !S.busy.get(String(request.id)) && !request.blocked;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      if (!list.length) return;
+      e.preventDefault();
+      const by = e.key === 'ArrowRight' ? 1 : -1;
+      pick(request, list[at < 0 ? (by > 0 ? 0 : list.length - 1) : (at + by + list.length) % list.length]);
+      return;
+    }
+    if (!sel) return;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (key === 'a' && canDecide) { e.preventDefault(); decideOne(request, sel.i, 'approve'); }
+    else if (key === 'd' && canDecide) { e.preventDefault(); decideOne(request, sel.i, 'decline'); }
+    else if (key === 'f') { e.preventDefault(); pick(request, nextFlagged(request, sel.i)); }
+    else if (key === ' ') { e.preventDefault(); lightbox(sel); }
+    else if (key === 'Escape') { e.preventDefault(); S.sel = { id: request.id, i: null }; drawBody(); }
   }
 
   /** The image full size over the page; a click or Escape closes it. @param {{url: string|null, kind: string, fileName?: string, name: string, dimensions?: string}} r */
@@ -602,9 +682,11 @@ export async function mount(ctx) {
   await whereLabel();
   await load();
   const stop = poll(load, POLL_MS);
+  document.addEventListener('keydown', onKey);
   return () => {
     alive = false;
     stop();
+    document.removeEventListener('keydown', onKey);
     for (const p of blobs.values()) p.then((u) => URL.revokeObjectURL(u), () => {});
   };
 }
@@ -616,6 +698,11 @@ export const flagOf = (v) => (v === 'violation' ? { cls: 'flag-bad', word: 'Flag
 /** The old (v2) gateway's warning triangle, as its banners drew it. @param {string} [cls] */
 const warnIcon = (cls = '') => svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, class: cls, 'aria-hidden': 'true' },
   svg('path', { d: 'M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z' }));
+/** Concern severities, worst first in a sort. @param {string} s */
+const severityRank = (s) => ({ high: 3, violation: 3, medium: 2, caution: 2, low: 1 }[s] ?? 0);
+const checkIcon = () => svg('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M5 12.5l4.5 4.5L19 7.5' }));
+const closeIcon = () => svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M4 4l8 8M12 4l-8 8' }));
+const zoomIcon = () => svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: 'M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3' }));
 const stripExt = (name) => String(name).replace(/\.[a-z0-9]{2,5}$/i, '');
 const kindWord = (kind) => ({ image: 'Image', audio: 'Audio', video: 'Video' }[kind] ?? 'File');
 /** "PNG" from image/png. @param {*} r */

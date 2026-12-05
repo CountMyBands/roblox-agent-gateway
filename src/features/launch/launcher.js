@@ -102,7 +102,7 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {object} o
  * @param {Registry} o.rules
  * @param {Activity} o.activity
- * @param {(machine: string, o?: {launch?: boolean}) => Reach|NoReach} o.hostFor
+ * @param {(machine: string) => Reach|NoReach} o.hostFor
  * @param {StudioAccess} o.studios
  * @param {SignInWatch|null} [o.signIn]   null: no sign-in watch (tests)
  * @param {string} o.dataDir
@@ -530,7 +530,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
     if (observing) return answer('refused', spec, { message: observing.forAgent() });
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
-    const reach = hostFor(spec.machine, { launch: true });
+    const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
     const requested = Number(args.wait_seconds);
     const waitMs = given(args.wait_seconds) && Number.isFinite(requested) ? Math.min(Math.max(0, requested * SECOND), STUDIO_LAUNCH_MAX_WAIT_MS) : STUDIO_LAUNCH_WAIT_MS;
