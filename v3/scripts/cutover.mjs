@@ -473,13 +473,19 @@ async function main() {
   }
 
   const p = plan(repo);
+  // --override-idle "<why>": the owner chose to cut over while v2 is busy (precondition 4); what is busy is listed, not refused.
+  const overrideIdle = opt('--override-idle');
+  if (args.includes('--override-idle') && !overrideIdle) { console.error('[cutover] --override-idle needs a reason in quotes (who decided, and why).'); return 2; }
   if ((forReal || planOnly) && ownCheckout) {
+    const idle = /** @type {string[]} */ ([]);
     const copies = await openV2TestCopies();
-    if ('ids' in copies && copies.ids.length) p.ready.push(`v2 has ${copies.ids.length} test copy(ies) open (${copies.ids.join(', ')}): v3 can't see them, so close them first (close_studio) or wait for them to close`);
+    if ('ids' in copies && copies.ids.length) idle.push(`v2 has ${copies.ids.length} test copy(ies) open (${copies.ids.join(', ')}): v3 can't see them, so close them first (close_studio) or wait for them to close`);
     else if ('unknown' in copies) p.notes.push(`could not read v2's open test copies (${copies.unknown}): check gateway_status by hand, none may be open`);
     const flight = await v2InFlight();
-    if ('busy' in flight && flight.busy.length) p.ready.push(`v2 is not idle: ${flight.busy.join('; ')}`);
+    if ('busy' in flight && flight.busy.length) idle.push(`v2 is not idle: ${flight.busy.join('; ')}`);
     else if ('unknown' in flight) p.notes.push(`could not read v2's gateway_status (${flight.unknown}): check by hand that nothing is in flight`);
+    if (overrideIdle) for (const item of idle) p.notes.push(`OVERRIDDEN (${overrideIdle}): ${item}`);
+    else p.ready.push(...idle);
   }
   if (p.refuse.length) { console.error(`[cutover] refused, nothing changed:\n- ${p.refuse.join('\n- ')}`); return 1; }
   if (p.ready.length) {

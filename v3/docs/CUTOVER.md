@@ -107,3 +107,7 @@ v3's own folder (`agent-gateway-v3`) stays for the next try; the import only fil
   - Activity's refusal entries that still say "watching only".
   - A no-op import re-run should not write a `before-v2-import` backup folder.
 - **Keep v2's data folder** (`%APPDATA%/roblox-agent-gateway`). It is the rollback, and the imported upload request cards read their images from its `snapshots/` (parity N3). Delete it only once no imported request is pending and the history it shows is no longer wanted.
+
+## Cut-over log
+
+- 2026-12-05, the user: "Just do it now." He overrode precondition 4 for the test copies and playtests other projects were running on agent ('Jungle Base' run_playtest, 'gang worker: crew Home capture'). Run with `cutover.mjs --for-real --override-idle "<reason>"`: what was busy is listed as OVERRIDDEN notes instead of refused. v2's leftover test copies were closed through v2 (close_studio) right before `npm run update`, so none were orphaned (N2). The upload that had been waiting cleared before the switch.
