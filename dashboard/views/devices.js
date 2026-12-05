@@ -692,7 +692,11 @@ export async function mount(ctx) {
           r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
           r.kind === 'rojo'
             ? h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
-            : h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
+            : h('button', { class: `dv-lproj${r.from ? ' two' : ''}`, onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) },
+              // A copy's title, then its game (muted), as on the map.
+              r.from ? h('span', { class: 'nm' }, r.name) : r.name,
+              r.from ? h('span', { class: 'from muted', title: r.fromWhere ?? r.from }, r.from) : null,
+              r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
           h('span', { class: 'r' },
             r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
             r.kind === 'rojo' ? null : r.sessionNote ? h('span', { class: 'muted', 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null,
