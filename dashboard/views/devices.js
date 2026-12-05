@@ -9,14 +9,13 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, STATUS } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, humanError, showToast, notifyShell, STATUS } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const POLL_MS = 3000;
-const ZOOM_MIN = 0.3;
+const ZOOM_MIN = 0.35;
 const ZOOM_MAX = 1.6;
-const MODE_KEY = 'rag.devices.mode';
-const PANEL_W = 390; // the side panel's width (devices.css .dv-panel)
+const PANEL_W = 408; // 384px floating overlay + 24px clearance
 
 // ------------------------------------------------------------ the model (pure: tested in test/dashboard-devices.test.mjs)
 
@@ -164,6 +163,10 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
 export function buildModel(map, now = Date.now()) {
   const studios = new Map((map.studios ?? []).map((s) => [s.id, s]));
   const rojo = map.rojo ?? [];
+  const syncDownByStudio = new Map();
+  for (const r of rojo) {
+    if (r.syncDown?.studioId) syncDownByStudio.set(r.syncDown.studioId, { ...r.syncDown, project: r.project, projectName: r.name || r.project });
+  }
   const holderOf = (/** @type {*} */ r) => r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id ?? null;
   /** A project key's name: a window's place, else a Rojo project's name. @param {string|null} key */
   const nameOf = (key) => {
@@ -222,18 +225,25 @@ export function buildModel(map, now = Date.now()) {
         const s = studios.get(id);
         const holds = rojo.filter((r) => holderOf(r) === id).map((r) => r.project);
         const sessionNote = playSessionNote(sessionsFor(id, null, s));
+        const sd = syncDownByStudio.get(id) ?? null;
+        const baseStatus = windowStatus(s, { now });
+        const status = sd && baseStatus.tone !== 'crit'
+          ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Rojo sync to ${sd.projectName} dropped; reconnecting` : `Rojo sync to ${sd.projectName} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
+          : baseStatus;
         placed.add(id);
         studioCount += 1;
-        return { kind: 'studio', id, name: readableStudioName(s, id), status: windowStatus(s, { now }), holds, sessionNote, studio: s ?? null };
+        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null };
       };
       for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
         const holder = holderOf(r);
         const running = r.state === 'running';
+        const sd = r.syncDown ?? null;
         const status = r.state === 'error' ? { word: 'Failed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
-          : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
-            : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
-        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, status, holder, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${readableStudioName(studios.get(holder) ?? { name: r.syncing?.name }, holder)}` : null });
-        if (holder) g.active = true;
+          : sd ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Sync to ${sd.label || sd.studioId} dropped; reconnecting` : `Sync to ${sd.label || sd.studioId} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
+            : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
+              : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
+        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${readableStudioName(studios.get(holder) ?? { name: r.syncing?.name }, holder)}` : null });
+        if (holder || sd) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
         if (holder && (g.source.studios ?? []).includes(holder) && !folded.has(holder)) {
           g.rows.at(-1).inlineHolder = true;
@@ -246,9 +256,14 @@ export function buildModel(map, now = Date.now()) {
         const s = studios.get(c.target);
         const sessions = sessionsFor(c.target, c, s);
         const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
+        const sd = syncDownByStudio.get(c.target) ?? null;
+        const baseStatus = windowStatus(studioForStatus, { copy: c, now });
+        const status = sd && baseStatus.tone !== 'crit'
+          ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Rojo sync to ${sd.projectName} dropped; reconnecting` : `Rojo sync to ${sd.projectName} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
+          : baseStatus;
         copyCount += 1;
         placed.add(c.target);
-        return { kind: 'copy', id: c.target, name: c.purpose || readableStudioName(s, c.target) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status: windowStatus(studioForStatus, { copy: c, now }), sessionNote: playSessionNote(sessions), studio: s ?? null };
+        return { kind: 'copy', id: c.target, name: c.purpose || readableStudioName(s, c.target) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -272,7 +287,7 @@ export function buildModel(map, now = Date.now()) {
     // window and projects that are syncing"): a group shows when it has a
     // window or copy, a project syncing, or a Rojo server that failed (it needs
     // him). Idle and stopped projects stay in the side panel and the pickers.
-    const shows = (/** @type {*} */ g) => g.rows.some((/** @type {*} */ r) => r.kind !== 'rojo' || r.holder || r.status?.tone === 'crit');
+    const shows = (/** @type {*} */ g) => g.rows.some((/** @type {*} */ r) => r.kind !== 'rojo' || r.holder || r.status?.tone === 'crit' || r.status?.tone === 'warn');
     const filled = groups.filter((g) => g.rows.length);
     const hidden = filled.filter((g) => !shows(g));
     // Separate lists (the user, 2026-12-05): the machine's Rojo projects, its
@@ -476,193 +491,384 @@ export function syncChoices(picker, map, labelOf) {
   return { choices, refused };
 }
 
-// ------------------------------------------------------------ the view
+// ------------------------------------------------------------ the view (Map only; C's map + A's 384px panel)
+
+/** Recent agent activity for one window/copy/machine: latest agent, intent, timestamp. */
+function latestAgentFor(entries, { studioId = null, machineId = null }) {
+  for (let i = (entries ?? []).length - 1; i >= 0; i -= 1) {
+    const e = entries[i];
+    if (e.kind !== 'event' || e.type !== 'call') continue;
+    if (studioId && e.studio !== studioId) continue;
+    if (!studioId && machineId && e.machine !== machineId) continue;
+    if (e.tool === 'list_roblox_studios') continue;
+    return {
+      agent: e.agent || e.client || 'Claude Code',
+      summary: e.intent || e.tool || 'Working in Studio',
+      at: e.at,
+      failed: Boolean(e.isError),
+    };
+  }
+  return null;
+}
 
 /** @param {*} ctx */
 export async function mount(ctx) {
   ctx.setTitle('Devices');
   const view = ctx.view();
   /** @type {*} */ let data = null;
+  /** @type {*[]} */ let activityEntries = [];
   /** @type {string|null} */ let error = null;
-  let mode = sessionStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'map';
-  /** @type {null|{kind: 'machine', id: string}|{kind: 'project', id: string, picker: *, error: string|null, busy: boolean}|{kind: 'studio', id: string, proc: *}} */
-  let panel = null;
-  let zoom = 1; let px = 0; let py = 0; let moved = false; let lastSig = ''; let lastCount = -1;
+  /** @type {null|{kind: 'machine'|'rojo'|'studio'|'copy', id: string, picker?: *, proc?: *, publish?: *, ask?: *, busy?: string|null, said?: *, prev?: *}} */
+  let sel = null;
+  let zoom = 1; let px = 0; let py = 0; let fittedOnce = false; let lastSig = '';
+  let alive = true;
 
   const root = h('div', { class: 'dv' });
   const canvas = h('div', { class: 'dv-canvas', role: 'region', 'aria-label': 'Devices map' });
   const scene = h('div', { class: 'dv-scene' });
   canvas.append(scene);
-  const pct = h('button', { class: 'pct', 'data-tip': 'Back to 100%', onclick: () => zoomAt(1 / zoom) }, '100%');
+  const pct = h('button', { class: 'pct', 'data-tip': 'Reset to 100%', onclick: () => zoomAt(1 / zoom) }, '100%');
   const legend = h('div', { class: 'dv-legend' },
-    h('span', null, svg('svg', { width: 22, height: 6 }, svg('path', { d: 'M0 3H22', class: 'lg-active' })), 'Active'),
-    h('span', null, svg('svg', { width: 22, height: 6 }, svg('path', { d: 'M0 3H22', class: 'lg-standby' })), 'Standby'),
-    h('span', null, svg('svg', { width: 26, height: 8 }, svg('circle', { cx: 3, cy: 4, r: 2.6, class: 'lg-rojo-f' }), svg('path', { d: 'M5 4H20', class: 'lg-rojo' }), svg('path', { d: 'M25 4l-5.5-3.2v6.4z', class: 'lg-rojo-f' })), 'Rojo sync (1 window)'),
-    h('span', null, h('i', { class: 'lg-err' }), 'Error'),
-    h('span', null, h('i', { class: 'lg-pill' }), 'Machine link'),
+    h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-active' })), 'Active'),
+    h('span', null, svg('svg', { width: 20, height: 6 }, svg('path', { d: 'M0 3H20', class: 'lg-standby' })), 'Standby'),
+    h('span', null, svg('svg', { width: 24, height: 8 }, svg('circle', { cx: 3, cy: 4, r: 2.3, class: 'lg-rojo-f' }), svg('path', { d: 'M5 4H18', class: 'lg-rojo' }), svg('path', { d: 'M23 4l-5-3v6z', class: 'lg-rojo-f' })), 'Rojo sync'),
+    h('span', null, h('i', { class: 'lg-err' }), 'Needs attention'),
     h('div', { class: 'dv-zoom' },
       h('button', { 'aria-label': 'Zoom out', onclick: () => zoomAt(1 / 1.2) }, '−'),
       pct,
       h('button', { 'aria-label': 'Zoom in', onclick: () => zoomAt(1.2) }, '+'),
-      h('button', { class: 'fit', onclick: () => { moved = false; fit(); } }, icon('fit'), 'Fit')));
-  const listEl = h('div', { class: 'dv-list' });
+      h('button', { class: 'fit', onclick: () => { fittedOnce = false; fit(); } }, icon('fit'), 'Fit')));
   const panelEl = h('aside', { class: 'dv-panel', 'aria-label': 'Details' });
-  root.append(canvas, legend, listEl, panelEl);
+  root.append(canvas, legend, panelEl);
   render(view, root);
 
-  // ---------------------------------------------------------- top bar
+  // Top bar: Map only — + Add machine on hub (no List toggle, no duplicate Settings button)
   const drawActions = () => render(ctx.actions(),
-    // Only the hub pairs machines: a paired device's dashboard has no Add machine (the user's default, 2026-12-04).
-    isHub() ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null,
-    h('button', { class: 'btn', onclick: () => ctx.navigate('#/settings') }, 'Settings ›'),
-    h('div', { class: 'seg', role: 'group', 'aria-label': 'View' },
-      h('button', { class: mode === 'map' ? 'on' : null, 'aria-pressed': String(mode === 'map'), onclick: () => setMode('map') }, 'Map'),
-      h('button', { class: mode === 'list' ? 'on' : null, 'aria-pressed': String(mode === 'list'), onclick: () => setMode('list') }, 'List')));
-  const setMode = (/** @type {'map'|'list'} */ m) => { mode = m; sessionStorage.setItem(MODE_KEY, m); lastSig = ''; drawActions(); draw(); };
+    isHub() ? h('button', { class: 'btn', onclick: () => ctx.navigate('#/add-machine') }, '+ Add machine') : null);
   drawActions();
 
-  // ---------------------------------------------------------- pan and zoom
+  // Pan & zoom (NEVER shrinks when selecting a node!)
   const apply = () => {
     scene.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px) scale(${zoom})`;
     pct.textContent = `${Math.round(zoom * 100)}%`;
   };
-  /** Zooms by factor around a canvas point (default: the canvas centre). */
   function zoomAt(factor, cx = canvas.clientWidth / 2, cy = canvas.clientHeight / 2) {
     const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom * factor));
     px = cx - ((cx - px) * z) / zoom;
     py = cy - ((cy - py) * z) / zoom;
-    zoom = z; moved = true; apply();
+    zoom = z; apply();
+  }
+  function panIntoClearArea(el) {
+    if (!el || !el.isConnected) return;
+    const cr = canvas.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    if (!er.width && !er.height) return;
+    const safeRight = cr.right - PANEL_W - 16;
+    if (er.right > safeRight) {
+      px -= (er.right - safeRight);
+      apply();
+    } else if (er.left < cr.left + 16) {
+      px += (cr.left + 16 - er.left);
+      apply();
+    }
   }
   function fit() {
-    const cw = canvas.clientWidth - (panel ? PANEL_W : 0); const ch = canvas.clientHeight - 56;
+    const cw = canvas.clientWidth; const ch = canvas.clientHeight - 52;
     const sw = scene.offsetWidth; const sh = scene.offsetHeight;
     if (!cw || !sw) return;
-    zoom = Math.min(1, Math.max(ZOOM_MIN, Math.min((cw - 48) / sw, (ch - 24) / sh)));
+    zoom = Math.min(1, Math.max(ZOOM_MIN, Math.min((cw - 48) / sw, (ch - 32) / sh)));
     px = (cw - sw * zoom) / 2;
-    py = Math.max(12, Math.min(28, (ch - sh * zoom) / 2));
+    py = Math.max(16, Math.min(36, (ch - sh * zoom) / 2));
+    fittedOnce = true;
     apply();
+    if (sel) {
+      const live = scene.querySelector('.dv-col.sel, .dv-row.sel')?.closest('.dv-col') ?? null;
+      if (live) panIntoClearArea(live);
+    }
   }
+
   let drag = null; let dragMoved = false;
   canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || /** @type {HTMLElement} */ (e.target).closest('button, a')) return;
     drag = { x: e.clientX, y: e.clientY, px, py }; dragMoved = false;
   });
-  const onMove = (/** @type {PointerEvent} */ e) => {
+  const onMove = (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
     if (!dragMoved && Math.hypot(dx, dy) < 4) return;
-    dragMoved = true; moved = true;
-    canvas.classList.add('dragging');
+    dragMoved = true; canvas.classList.add('dragging');
     px = drag.px + dx; py = drag.py + dy; apply();
   };
   const onUp = () => { drag = null; canvas.classList.remove('dragging'); };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
-  canvas.addEventListener('click', (e) => { if (dragMoved) { e.stopPropagation(); e.preventDefault(); dragMoved = false; } }, true);
+  canvas.addEventListener('click', (e) => {
+    if (dragMoved) { e.stopPropagation(); e.preventDefault(); dragMoved = false; return; }
+    if (!/** @type {HTMLElement} */ (e.target).closest('.dv-col, .dv-lk, .dv-gw') && sel) dismissSel();
+  });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = canvas.getBoundingClientRect();
     if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
-    else { px -= e.deltaX; py -= e.deltaY; moved = true; apply(); }
+    else { px -= e.deltaX; py -= e.deltaY; apply(); }
   }, { passive: false });
-  const onResize = () => { if (!moved) fit(); };
+  const onResize = () => { fit(); };
   window.addEventListener('resize', onResize);
 
-  // ---------------------------------------------------------- data
-  async function refresh() {
-    try { data = await get('/devices-map'); error = null; } catch (e) { error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read the machines.'; }
-    draw();
-    if (panel?.kind === 'project' && !panel.busy) await loadPicker(panel.id);
+  function hashFor(s) {
+    if (!s) return '#/devices';
+    const seg = s.kind === 'studio' ? 'window' : s.kind;
+    return `#/devices/${seg}/${encodeURIComponent(s.id)}`;
   }
-  const stop = poll(refresh, POLL_MS);
-  // From the Projects page: #/devices/project/<id> opens that project's picker.
-  if (ctx.rest?.[0] === 'project' && ctx.rest[1]) openPanel({ kind: 'project', id: decodeURIComponent(ctx.rest[1]) });
+
+  function applyRoute(rest) {
+    if (!rest?.length) return;
+    const kindMap = { machine: 'machine', rojo: 'rojo', project: 'rojo', window: 'studio', studio: 'studio', copy: 'copy' };
+    const k = kindMap[rest[0]];
+    const id = rest[1] ? decodeURIComponent(rest[1]) : null;
+    if (k && id) selectThing(k, id, { fromRoute: true });
+  }
+
+  function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
+    if (!fromRoute && sel?.kind === kind && sel?.id === id) { dismissSel(); return; }
+    sel = { kind, id, picker: null, proc: null, publish: undefined, ask: null, busy: null, said: null, prev, techOpen: false };
+    if (!fromRoute) {
+      const target = hashFor(sel);
+      if (location.hash !== target) history.pushState(null, '', target);
+    }
+    lastSig = '';
+    draw();
+    requestAnimationFrame(() => {
+      const live = scene.querySelector('.dv-col.sel, .dv-row.sel')?.closest('.dv-col') ?? null;
+      if (live) panIntoClearArea(live);
+    });
+    if (kind === 'rojo') void loadPicker(id);
+    if (kind === 'studio' || kind === 'copy') {
+      void loadProcess(id);
+      if (isHub() && kind === 'studio') void loadPublish(id);
+    }
+  }
+
+  function dismissSel() {
+    sel = null;
+    if (location.hash !== '#/devices') history.replaceState(null, '', '#/devices');
+    lastSig = '';
+    draw();
+  }
+
+  const onSubroute = (e) => {
+    const r = e.detail;
+    if (r?.tab === 'devices') {
+      if (!r.rest?.length) { sel = null; lastSig = ''; draw(); }
+      else applyRoute(r.rest);
+    }
+  };
+  window.addEventListener('rag:subroute', onSubroute);
+
+  const onKey = (e) => {
+    if (e.key === 'Escape' && sel && !document.querySelector('#overlay .scrim') && !document.querySelector('#jump .jump-scrim')) {
+      if (sel.ask) { sel.ask = null; lastSig = ''; draw(); }
+      else if (sel.prev) { const p = sel.prev; selectThing(p.kind, p.id); }
+      else dismissSel();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+
+  // Data loading
+  async function loadPicker(id) {
+    try {
+      const picker = await get(`/rojo/projects/${encodeURIComponent(id)}/windows`);
+      if (sel?.kind === 'rojo' && sel.id === id) { sel.picker = picker; lastSig = ''; draw(); }
+    } catch (e) {
+      if (sel?.kind === 'rojo' && sel.id === id) { sel.said = { ok: false, text: humanError(e) }; lastSig = ''; draw(); }
+    }
+  }
+  async function loadProcess(id) {
+    try {
+      const proc = await get(`/studio-process?id=${encodeURIComponent(id)}`);
+      if ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === id) { sel.proc = { ...proc, at: Date.now() }; lastSig = ''; draw(); }
+    } catch { /* fallback to map pid */ }
+  }
+  async function loadPublish(id) {
+    try {
+      const out = (await get(`/studio-action/check?id=${encodeURIComponent(id)}`))?.publish ?? { off: null };
+      if (sel?.kind === 'studio' && sel.id === id) { sel.publish = out; lastSig = ''; draw(); }
+    } catch { /* ignore */ }
+  }
+
+  async function refresh() {
+    try {
+      const [m, act] = await Promise.all([get('/devices-map'), get('/activity').catch(() => null)]);
+      data = m; error = null;
+      if (act?.entries) activityEntries = act.entries;
+      if (sel && (sel.kind === 'copy' || sel.kind === 'studio')) {
+        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || (data.testCopies ?? []).some((c) => c.target === sel.id);
+        if (!exists) { dismissSel(); return; }
+      }
+    } catch (e) {
+      error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
+    }
+    if (alive) draw();
+    if (sel?.kind === 'rojo' && !sel.busy) void loadPicker(sel.id);
+  }
+
+  // Actions
+  async function runStudioAction(id, action, { saveFirst = false, confirmed = false, displayName = 'window' } = {}) {
+    if (!sel || sel.id !== id) return;
+    sel.ask = null; sel.said = null;
+    const steps = saveFirst ? ['save', action] : [action];
+    for (const step of steps) {
+      sel.busy = step; lastSig = ''; draw();
+      try {
+        const out = step === 'stop'
+          ? await post('/studios/close', { target_studio_id: id, ...(confirmed ? { confirm: true } : {}) })
+          : await post('/studio-action', { id, action: step });
+        if (!sel || sel.id !== id) return;
+        if (step === 'stop') {
+          showToast(`Closed ${displayName}`);
+          notifyShell();
+          dismissSel();
+          void refresh();
+          return;
+        }
+        if (step === 'restart' && out.target_studio_id) sel.id = out.target_studio_id;
+        showToast(out.message || 'Done');
+      } catch (e) {
+        if (!sel || sel.id !== id) return;
+        if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) {
+          sel.ask = { kind: 'stop', win: e.body.window ?? null };
+          break;
+        }
+        sel.said = { ok: false, text: step === 'stop' ? closeErrorText(e) : humanError(e, 'That did not work.') };
+        break;
+      }
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    void refresh();
+  }
+
+  async function runRojoServer(id, verb) {
+    if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
+    sel.busy = verb; sel.said = null; sel.ask = null; lastSig = ''; draw();
+    try {
+      await post(`/rojo/projects/${encodeURIComponent(id)}/${verb}`, {});
+      showToast(verb === 'stop' ? `Stopped ${id}` : verb === 'start' ? `Started ${id}` : `Restarted ${id}`);
+      notifyShell();
+    } catch (e) {
+      if (sel) sel.said = { ok: false, text: humanError(e) };
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    void refresh();
+  }
+
+  async function runRojoSync(id, body) {
+    if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
+    sel.busy = 'sync'; sel.said = null; sel.ask = null; lastSig = ''; draw();
+    try {
+      await post(`/rojo/projects/${encodeURIComponent(id)}/sync`, body);
+      showToast(body.action === 'move' ? 'Sync moved' : 'Sync disconnected');
+      notifyShell();
+    } catch (e) {
+      if (sel) sel.said = { ok: false, text: humanError(e) };
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    await refresh();
+  }
 
   function draw() {
     const now = Date.now();
     const model = data ? buildModel(data, now) : null;
-    const sig = JSON.stringify([mode, error, model && model.columns.map((c) => [c.id, c.label, c.state, c.link?.state, c.groups.map((g) => [g.name, g.rows.map((r) => [r.kind, r.id, r.name, r.status?.word, r.sessionNote?.text ?? null, r.port, r.holder, r.nested])])]), model?.gateway, panelSig()]);
+    const sig = JSON.stringify([error, model?.columns.map((c) => [c.id, c.state, c.groups.map((g) => [g.key, g.rows.map((r) => [r.id, r.name, r.status?.word, r.holder, r.from, r.sessionNote?.text])])]), sel?.kind, sel?.id, sel?.busy, sel?.ask, sel?.said, sel?.proc?.pid, sel?.publish, sel?.picker?.holder?.target_studio_id, sel?.picker?.windows?.length, activityEntries.length]);
     if (sig === lastSig) return;
     lastSig = sig;
-    root.classList.toggle('list-mode', mode === 'list');
     if (!model) {
-      render(scene); render(listEl, h('div', { class: 'empty' }, error ?? 'Loading…'));
-      root.classList.add('list-mode');
-      drawPanel(null);
+      render(scene, h('div', { class: 'empty' }, error ?? 'Loading…'));
+      root.classList.remove('panel-open');
       return;
     }
-    if (mode === 'map') {
-      drawMap(model);
-      if (!moved && model.columns.length !== lastCount) requestAnimationFrame(fit);
-      lastCount = model.columns.length;
-    } else drawList(model);
-    drawPanel(model);
+    drawMap(model);
+    if (!fittedOnce) requestAnimationFrame(fit);
+    drawOverlayPanel(model);
   }
 
-  // ---------------------------------------------------------- the map
-  /** @param {ReturnType<typeof buildModel>} model */
   function drawMap(model) {
-    const gw = model.gateway;
-    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'), h('span', { class: 'sep' }, '·'), h('span', { class: 'mono' }, `${gw.host ?? '127.0.0.1'}:${gw.port ?? ''}`));
-    const cols = h('div', { class: 'dv-cols' }, model.columns.map(column));
+    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'), h('span', { class: 'sep' }, '·'), h('span', { class: 'sub' }, `${model.columns.length} machines`));
+    const cols = h('div', { class: 'dv-cols' }, model.columns.map((c) => mapColumn(c)));
     const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
     const pills = h('div', { class: 'dv-pills' });
     render(scene, gwNode, cols, wires, pills);
     const drawWires = () => wire(model, gwNode, cols, wires, pills);
     drawWires();
-    document.fonts?.ready.then(() => { if (scene.contains(gwNode)) { drawWires(); if (!moved) fit(); } });
+    document.fonts?.ready.then(() => { if (scene.contains(gwNode)) drawWires(); });
   }
 
-  /** @param {*} c a column */
-  function column(c) {
+  function mapColumn(c) {
     const st = c.state;
-    return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}`, 'data-machine': c.id },
-      h('button', { class: 'dv-mhead', 'aria-label': `${c.label}: details`, onclick: () => openPanel({ kind: 'machine', id: c.id }) },
-        h('div', { class: 'r1' }, icon(c.laptop ? 'laptop' : 'monitor'), h('span', { class: 'nm' }, c.label), c.hub ? h('span', { class: 'tag rt', 'data-tip': 'The hub: your own PC, where your Studio and repos live' }, 'Hub') : null),
+    const isSel = sel?.kind === 'machine' && sel.id === c.id;
+    return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
+      h('div', { class: 'dv-mhead-wrap' },
+        h('button', {
+          class: 'dv-mhead', 'aria-label': `${c.label}: details`,
+          onclick: () => selectThing('machine', c.id),
+        },
+        h('div', { class: 'r1' }, icon(c.laptop ? 'laptop' : 'monitor'), h('span', { class: 'nm' }, c.label), c.hub ? h('span', { class: 'tag rt' }, 'Hub') : null),
         st.error
           ? h('div', { class: 'r2 crit' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': st.error.tip }, st.error.word))
           : h('div', { class: 'r2' }, st.sub)),
+        h('button', {
+          class: 'dv-qbtn', type: 'button', title: `${c.label} settings`, 'aria-label': `${c.label} settings`,
+          onclick: (e) => { e.stopPropagation(); ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`); },
+        }, icon('settings'))),
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           h('div', { class: 'dv-ghead' }, g.name),
-          g.rows.map((r) => row(r)))) : h('div', { class: 'dv-none' }, st.offline ? 'Can\'t see its Studios' : 'No Studio open')));
+          g.rows.map((r) => mapRow(r)))) : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
   }
 
-  /** One row of a column. @param {*} r */
-  function row(r) {
+  function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
+    const isSel = sel && ((r.kind === 'rojo' && sel.kind === 'rojo' && sel.id === r.id) || (r.kind === 'studio' && sel.kind === 'studio' && sel.id === r.id) || (r.kind === 'copy' && sel.kind === 'copy' && sel.id === r.id));
     const word = r.status?.word
-      ? h('span', { class: `st${tone === 'crit' ? ' crit' : ''}`, tabindex: 0, 'data-tip': r.status.tip }, tone === 'crit' ? h('span', { class: 'dot bad' }) : null, r.status.word)
+      ? h('span', { class: `st${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`, 'data-tip': r.status.tip },
+        tone === 'crit' ? h('span', { class: 'dot bad' }) : tone === 'warn' ? h('span', { class: 'dot warn' }) : null, r.status.word)
       : null;
+
     if (r.kind === 'rojo') {
-      return h('button', {
-        class: `dv-row pj ${r.holder ? 'use' : tone === 'crit' ? 'crit' : 'idle'}${r.inlineHolder ? ' syncsrc' : ''}`, 'data-row': `rojo:${r.id}`,
-        'aria-label': `Rojo project ${r.name}: choose the window it syncs into`, onclick: (e) => { e.stopPropagation(); openPanel(/** @type {*} */ (rowTarget(r))); },
-      }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, r.port ? h('span', { class: 'mono' }, `:${r.port}`) : null, word ? h('span', { class: 'sep' }, '·') : null, word));
+      const btn = h('button', {
+        class: `dv-row pj ${tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : r.holder ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
+        'data-row': `rojo:${r.id}`,
+        onclick: (e) => { e.stopPropagation(); selectThing('rojo', r.id); },
+      }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, word));
+      return h('div', { class: 'dv-row-wrap' }, btn,
+        h('button', {
+          class: 'dv-qbtn', type: 'button', title: 'Open in Projects', 'aria-label': `Open ${r.name} in Projects`,
+          onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/projects/${encodeURIComponent(r.id)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/rojo/${encodeURIComponent(r.id)}` }); },
+        }, icon('arrowUpRight')));
     }
-    const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
-    const on = panel?.kind === 'studio' && panel.id === r.id;
-    const el = h('button', {
-      class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}${r.from ? ' from' : ''}${on ? ' on' : ''}`, 'data-row': `studio:${r.id}`,
-      'aria-label': `${r.kind === 'copy' ? 'Playtest copy' : 'Studio'} ${r.name}: details`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openPanel(/** @type {*} */ (rowTarget(r))); },
+
+    const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
+    const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
+    const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
+    const btn = h('button', {
+      class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
+      'data-row': `studio:${r.id}`,
+      onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
     },
-      r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
-      r.from ? h('span', { class: 'nm2' },
-        h('span', { class: 'nm' }, r.name),
-        h('span', { class: 'from', title: r.sessionNote ? `${r.from} · ${r.sessionNote.text}` : r.from },
-          r.from,
-          r.sessionNote ? h('span', { class: 'sep' }, ' · ') : null,
-          r.sessionNote ? h('span', { class: 'sess', 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null))
-        : h('span', { class: 'nm' }, r.name),
-      h('span', { class: 'r' }, !r.from && r.sessionNote ? h('span', { class: 'tag sess', tabindex: 0, 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null, updateTag(r.studio), word));
-    return el;
+    r.kind === 'copy' ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),
+    h('span', { class: 'r' }, updateTag(r.studio), word));
+
+    return h('div', { class: 'dv-row-wrap' }, btn,
+      tone === 'use' || r.kind === 'copy' ? h('button', {
+        class: 'dv-qbtn', type: 'button', title: 'View in Activity', 'aria-label': `View ${r.name} in Activity`,
+        onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/activity?studio=${encodeURIComponent(r.id)}&label=${encodeURIComponent(r.name)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/${kindKey === 'studio' ? 'window' : 'copy'}/${encodeURIComponent(r.id)}` }); },
+      }, icon('activity')) : null);
   }
 
-  /** Measures the laid-out scene (untransformed offsets) and draws every wire and pill. */
   function wire(model, gwNode, cols, wires, pills) {
-    const off = (/** @type {HTMLElement} */ el) => {
+    const off = (el) => {
       let x = 0; let y = 0; let n = el;
-      while (n && n !== scene) { x += n.offsetLeft; y += n.offsetTop; n = /** @type {HTMLElement} */ (n.offsetParent); }
+      while (n && n !== scene) { x += n.offsetLeft; y += n.offsetTop; n = n.offsetParent; }
       return { x, y, w: el.offsetWidth, h: el.offsetHeight };
     };
     wires.replaceChildren(); pills.replaceChildren();
@@ -674,7 +880,7 @@ export async function mount(ctx) {
     colEls.forEach((el, i) => {
       const c = model.columns[i];
       if (!c.link) return;
-      const b = off(/** @type {HTMLElement} */ (el));
+      const b = off(el);
       const sx = g.x + g.w / 2 + (i - (n - 1) / 2) * step; const sy = g.y + g.h;
       const ex = b.x + b.w / 2; const ey = b.y;
       const dy = Math.max(30, (ey - sy) / 2);
@@ -682,325 +888,300 @@ export async function mount(ctx) {
       wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      const tip = c.link.state === 'inUse' ? 'An agent is working on this machine now' : c.link.state === 'offline' ? 'Not connected' : 'Connected, nothing running';
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': tip }, linkText(c.machine.reach)));
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, linkText(c.machine.reach)));
     });
-    // Rojo: one wire from the project to the one window that holds it.
     for (const s of model.syncs) {
       const from = scene.querySelector(`[data-row="rojo:${CSS.escape(s.from)}"]`);
       const to = scene.querySelector(`[data-row="studio:${CSS.escape(s.to)}"]`);
       if (!from || !to) continue;
-      const a = off(/** @type {HTMLElement} */ (from)); const b = off(/** @type {HTMLElement} */ (to));
+      const a = off(from); const b = off(to);
+      const hi = (sel?.kind === 'rojo' && sel.id === s.from) || ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === s.to);
       let d; let mx; let my;
-      if (from.classList.contains('syncsrc') && from.nextElementSibling === to) {
-        // Straight down to the window right below it.
-        const x = a.x + a.w / 2; const y1 = a.y + a.h; const y2 = b.y;
-        d = `M ${x} ${y1 + 3} V ${y2 - 7}`; mx = x; my = (y1 + y2) / 2;
-        wires.append(svg('circle', { cx: x, cy: y1, r: 3.4, class: 'rojo-f' }));
-        wires.append(svg('path', { class: 'rojo-f', d: `M ${x} ${y2} l -4.4 -7.5 h 8.8 z` }));
-      } else if (Math.abs(a.x - b.x) < 4) {
-        // Same column, elsewhere: around the right edge.
+      if (Math.abs(a.x - b.x) < 8) {
         const x = a.x + a.w; const y1 = a.y + a.h / 2; const y2 = b.y + b.h / 2;
-        d = `M ${x + 3} ${y1} C ${x + 44} ${y1}, ${x + 44} ${y2}, ${x + 7} ${y2}`; mx = x + 33; my = (y1 + y2) / 2;
-        wires.append(svg('circle', { cx: x, cy: y1, r: 3.4, class: 'rojo-f' }));
-        wires.append(svg('path', { class: 'rojo-f', d: `M ${x} ${y2} l 7.5 -4.4 v 8.8 z` }));
+        d = `M ${x + 3} ${y1} C ${x + 42} ${y1}, ${x + 42} ${y2}, ${x + 7} ${y2}`; mx = x + 31; my = (y1 + y2) / 2;
+        wires.append(svg('circle', { cx: x, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
+        wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: `M ${x} ${y2} l 7.2 -4.2 v 8.4 z` }));
       } else {
         const right = b.x > a.x;
         const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
         const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
         const k = (x2 - x1) / 2;
         d = `M ${x1 + (right ? 3 : -3)} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2 + (right ? -7 : 7)} ${y2}`; mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
-        wires.append(svg('circle', { cx: x1, cy: y1, r: 3.4, class: 'rojo-f' }));
-        wires.append(svg('path', { class: 'rojo-f', d: right ? `M ${x2} ${y2} l -7.5 -4.4 v 8.8 z` : `M ${x2} ${y2} l 7.5 -4.4 v 8.8 z` }));
+        wires.append(svg('circle', { cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
+        wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` }));
       }
-      wires.append(svg('path', { class: 'rojo', d }));
+      wires.append(svg('path', { class: `rojo${hi ? ' hi' : ''}`, d }));
       pills.append(h('button', {
-        class: 'dv-lk rojo', style: { left: `${mx}px`, top: `${my}px` }, 'data-tip': 'Rojo syncs this project into one window at a time',
-        'aria-label': `Rojo is syncing ${s.project}: choose the window`, onclick: (e) => { e.stopPropagation(); openPanel({ kind: 'project', id: s.project }); },
-      }, rojoMark(13), h('span', { class: 'lbl' }, 'Syncing')));
+        class: `dv-lk rojo${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
+        'data-tip': 'Rojo sync · click to manage',
+        onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
+      }, rojoMark(12), h('span', { class: 'lbl' }, 'Syncing')));
     }
   }
 
-  // ---------------------------------------------------------- the list
-  /** @param {ReturnType<typeof buildModel>} model */
-  function drawList(model) {
-    render(listEl, h('div', { class: 'dv-list-in' }, model.columns.map((c) => h('section', { class: `card dv-litem${c.state.error ? ' err-border' : ''}`, 'aria-label': c.label },
-      h('h2', null,
-        h('button', { class: 'dv-lname', onclick: () => openPanel({ kind: 'machine', id: c.id }) }, icon(c.laptop ? 'laptop' : 'monitor'), c.label),
-        c.hub ? h('span', { class: 'tag' }, 'Hub') : null,
-        h('span', { class: 'muted dv-lhow' }, linkText(c.machine.reach)),
-        c.state.error ? h('span', { class: 'dv-lerr' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': c.state.error.tip }, c.state.error.word)) : h('span', { class: 'muted' }, c.state.sub)),
-      c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-lgroup' },
-        h('h3', null, g.name),
-        h('ul', null, g.rows.map((r) => h('li', { class: r.nested ? 'nested' : null },
-          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
-          r.kind === 'rojo'
-            ? h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
-            : h('button', { class: `dv-lproj${r.from ? ' two' : ''}`, onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) },
-              // A copy's title, then its game (muted), as on the map.
-              r.from ? h('span', { class: 'nm' }, r.name) : r.name,
-              r.from ? h('span', { class: 'from muted', title: r.fromWhere ?? r.from }, r.from) : null,
-              r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
-          h('span', { class: 'r' },
-            r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
-            r.kind === 'rojo' ? null : r.sessionNote ? h('span', { class: 'muted', 'data-tip': r.sessionNote.tip }, r.sessionNote.text) : null,
-            r.kind === 'rojo' ? null : updateTag(r.studio),
-            r.status?.word ? h('span', { class: r.status.tone === 'crit' ? 'crit' : null, 'data-tip': r.status.tip }, r.status.word) : null)))))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios' : 'No Studio open')))));
-  }
-
-  /** The window's Save / Restart / Close row, the confirm that replaces it, and the last answer. @param {string} id */
-  function actionsRow(id) {
-    const a = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now(), publish: panel?.kind === 'studio' ? panel.publish : undefined });
-    if (!a || panel?.kind !== 'studio') return null;
-    const p = panel;
-    const busyWord = { save: 'Saving…', publish: 'Publishing…', restart: 'Restarting…', stop: 'Closing…' };
-    const said = p.said ? h('p', { class: `dv-said${p.said.ok ? '' : ' bad'}` }, p.said.text) : null;
-    const asking = p.ask ? a.actions.find((x) => x.key === p.ask) : null;
-    if (asking?.key === 'publish') {
-      // Publish saves first on its own, so there is no "Save first" here.
-      return h('div', { class: 'dv-acts' },
-        h('div', { class: 'dv-ask' },
-          h('p', null, h('b', null, `Publish ${a.name}?`), ' This updates the live game.'),
-          h('div', { class: 'dv-ask-b' },
-            h('button', { class: 'btn', onclick: () => act(id, 'publish') }, 'Publish'),
-            h('button', { class: 'btn', onclick: () => { p.ask = null; draw(); } }, 'Cancel'))));
-    }
-    if (asking) {
-      const verb = asking.key === 'stop' ? 'Close' : 'Restart';
-      return h('div', { class: 'dv-acts' },
-        h('div', { class: 'dv-ask' },
-          h('p', null, h('b', null, asking.key === 'stop' ? closeAskText(a.name, p.closeWin) : `${verb} ${a.name}?`), ' Unsaved changes are lost.'),
-          h('div', { class: 'dv-ask-b' },
-            h('button', { class: 'btn', disabled: Boolean(a.actions[0].off), 'data-tip': a.actions[0].off || null, onclick: () => act(id, asking.key, { saveFirst: true, confirmed: true }) }, 'Save first'),
-            h('button', { class: 'btn', onclick: () => act(id, asking.key, { confirmed: true }) }, `${verb} anyway`),
-            h('button', { class: 'btn', onclick: () => { p.ask = null; p.closeWin = null; draw(); } }, 'Cancel'))));
-    }
-    return h('div', { class: 'dv-acts' },
-      h('div', { class: 'dv-act-b' }, a.actions.map((x) => {
-        const button = h('button', {
-          class: 'btn', disabled: Boolean(x.off || p.busy),
-          onclick: () => { if (x.confirm && x.key !== 'stop') { p.ask = x.key; p.said = null; draw(); } else void act(id, x.key); },
-        }, p.busy === x.key ? busyWord[x.key] : x.label);
-        // The reason sits on a wrapper: a disabled button gets no hover.
-        return x.off ? h('span', { class: 'dv-act-off', tabindex: 0, 'data-tip': x.off }, button) : button;
-      })),
-      // Each reason once, as a quiet line (a hover tip alone gets cut off at the panel's edge); not the brief 'Checking…'.
-      [...new Set(a.actions.map((x) => x.off).filter((x) => x && !x.endsWith('…')))].map((why) => h('p', { class: 'dv-said muted' }, why)),
-      said);
-  }
-
-  // ---------------------------------------------------------- the side panel
-  function panelSig() {
-    if (!panel) return null;
-    if (panel.kind === 'project') return [panel.kind, panel.id, panel.error, panel.busy, JSON.stringify(panel.picker)];
-    // A window's panel: its process, its file and the minute (the uptime ticks).
-    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), panel.ask, panel.busy, JSON.stringify(panel.said), JSON.stringify(panel.publish), JSON.stringify(panel.closeWin ?? null), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null), JSON.stringify((data?.studios ?? []).find((/** @type {*} */ s) => s.id === panel?.id) ?? null)];
-    return [panel.kind, panel.id];
-  }
-  /** @param {*} p */
-  function openPanel(p) {
-    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null, ask: null, busy: null, said: null, publish: undefined, closeWin: null } : p;
-    lastSig = '';
-    draw();
-    if (!moved) requestAnimationFrame(fit);
-    if (panel.kind === 'project') void loadPicker(panel.id);
-    if (panel.kind === 'studio') { void loadProcess(panel.id); if (isHub()) void loadPublish(panel.id); }
-  }
-
-  /** The window's OS process (PID and how long it has run), read once when its panel opens. @param {string} id */
-  async function loadProcess(id) {
-    let proc;
-    try { proc = await get(`/studio-process?id=${encodeURIComponent(id)}`); } catch (e) { proc = { problem: e?.message ?? 'Could not read it' }; }
-    if (panel?.kind !== 'studio' || panel.id !== id) return;
-    panel.proc = { ...proc, at: Date.now() };
-    draw();
-  }
-  /** Asks whether Publish can be used on the window (GET /api/studio-action/check). @param {string} id */
-  async function loadPublish(id) {
-    let out;
-    try { out = (await get(`/studio-action/check?id=${encodeURIComponent(id)}`))?.publish ?? { off: null }; } catch (e) { out = { off: e?.message ?? 'Could not check the upload key' }; }
-    if (panel?.kind !== 'studio' || panel.id !== id) return;
-    panel.publish = out;
-    draw();
-  }
-  /**
-   * Runs one of the window's buttons. Save first: save, then the confirmed action. Save, Publish and Restart go
-   * through POST /api/studio-action; Close through POST /api/studios/close (the rebuild's route, close_studio's
-   * checks): confirm: true once the user said yes; a window it still wants confirmed (409 needsConfirm: his own, or
-   * unsaved edits) asks here first.
-   * @param {string} id @param {'save'|'publish'|'restart'|'stop'} action @param {{saveFirst?: boolean, confirmed?: boolean}} [o]
-   */
-  async function act(id, action, { saveFirst = false, confirmed = false } = {}) {
-    if (panel?.kind !== 'studio' || panel.id !== id) return;
-    panel.ask = null; panel.said = null;
-    const steps = saveFirst ? /** @type {const} */ (['save', action]) : [action];
-    for (const step of steps) {
-      panel.busy = step; draw();
-      try {
-        const name = windowActions(data ?? {}, id, { hub: isHub(), now: Date.now() })?.name ?? 'the window';
-        const out = step === 'stop'
-          ? await post('/studios/close', { target_studio_id: id, ...(confirmed ? { confirm: true } : {}) })
-          : await post('/studio-action', { id, action: step });
-        if (panel?.kind !== 'studio' || panel.id !== id) return;
-        panel.said = { ok: true, text: step === 'stop' ? `Closed ${name}` : out.message ?? 'Done' };
-        // A restarted window comes back under a new id: follow it once it shows.
-        if (step === 'restart' && out.target_studio_id) panel.id = out.target_studio_id;
-      } catch (e) {
-        if (panel?.kind !== 'studio' || panel.id !== id) return;
-        // The close route wants a yes first (the user's own window, or unsaved edits in a copy): ask, as for his windows.
-        // (Its window names the exact one in the confirm: name, machine, pid.)
-        if (step === 'stop' && e?.status === 409 && e?.body?.needsConfirm) { panel.ask = 'stop'; panel.closeWin = e.body.window ?? null; break; }
-        panel.said = { ok: false, text: step === 'stop' ? closeErrorText(e) : e?.message ?? 'It did not work' };
-        break;
-      }
-    }
-    panel.busy = null; draw();
-    void refresh();
-  }
-  function closePanel() { panel = null; lastSig = ''; draw(); if (!moved) requestAnimationFrame(fit); }
-  const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !['settings', 'add-machine', 'connect', 'host-rojo'].some((o) => location.hash.includes(o))) closePanel(); };
-  document.addEventListener('keydown', onKey);
-
-  /** Reads the project's windows; a failed read shows its message, an earlier refusal stays until the next choice. @param {string} id */
-  async function loadPicker(id) {
-    try {
-      const picker = await get(`/rojo/projects/${encodeURIComponent(id)}/windows`);
-      if (panel?.kind !== 'project' || panel.id !== id) return;
-      panel.picker = picker;
-    } catch (e) {
-      if (panel?.kind === 'project' && panel.id === id) panel.error = e?.message ?? 'Could not read the project.';
-    }
-    draw();
-  }
-
-  async function pick(id, body) {
-    if (panel?.kind !== 'project') return;
-    panel.busy = true; panel.error = null; lastSig = ''; draw();
-    try {
-      await post(`/rojo/projects/${encodeURIComponent(id)}/sync`, body);
-    } catch (e) {
-      if (panel?.kind === 'project') panel.error = e?.message ?? 'The gateway refused that.';
-    }
-    if (panel?.kind === 'project') panel.busy = false;
-    lastSig = '';
-    await refresh();
-  }
-
-  /** @param {ReturnType<typeof buildModel>|null} model */
-  function drawPanel(model) {
-    root.classList.toggle('panel-open', Boolean(panel && model));
-    if (!panel || !model) { render(panelEl); return; }
-    const head = (/** @type {*} */ ic, /** @type {*} */ title, /** @type {*} */ sub) => h('div', { class: 'dv-phead' },
-      h('div', { class: 'pic' }, ic), h('div', { class: 'pt' }, h('div', { class: 'ptitle' }, title), h('div', { class: 'psub' }, sub)),
-      h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: closePanel }, icon('close')));
-    if (panel.kind === 'machine') {
-      const c = model.columns.find((x) => x.id === panel.id);
-      if (!c) { render(panelEl); return; }
-      const m = c.machine;
-      const signWord = m.signIn === 'signed_out' ? 'Signed out' : m.signIn === 'signed_in' ? 'Signed in' : 'Not checked yet';
-      const rows = c.groups.flatMap((g) => g.rows);
-      const projectRows = rows.filter((r) => r.kind === 'rojo');
-      const windowRows = rows.filter((r) => r.kind !== 'rojo');
-      /** One short list: the icon, the name, the state on the right; a click opens the row's own panel. @param {*[]} list */
-      const openList = (list) => h('ul', { class: 'dv-open' }, list.map((r) => h('li', null,
-        h('button', { class: 'dv-open-b', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) },
-          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
-          h('span', { class: 'nm' }, r.name, r.kind === 'rojo' && r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null),
-          h('span', { class: `r${r.status?.tone === 'crit' ? ' crit' : ''}`, 'data-tip': r.status?.tip || null }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')))));
-      const host = hostAction(c, { hub: isHub() });
-      const hostLabel = [rojoMark(13), 'Host a Rojo project here'];
-      render(panelEl,
-        head(icon(c.laptop ? 'laptop' : 'monitor'), c.label, c.hub ? 'Hub · This PC' : linkText(m.reach)),
-        h('div', { class: 'dv-pbody' },
-          h('h3', null, 'How it connects'),
-          h('dl', { class: 'dv-kv' },
-            h('dt', null, 'Link'), h('dd', null, linkText(m.reach)),
-            h('dt', null, 'Gateway'), h('dd', null, c.state.offline && c.state.error ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), c.state.error.word) : c.state.offline ? c.state.sub : 'Connected'),
-            h('dt', null, 'Studio'), h('dd', null, m.signIn === 'signed_out' ? h('span', { class: 'crit' }, h('span', { class: 'dot bad' }), `${signWord}${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`) : signWord)),
-          m.signIn === 'signed_out' ? h('p', { class: 'dv-hint' }, `Open Roblox Studio on ${c.label} and sign in. Launches there wait until then.`) : null,
-          h('h3', null, 'Studio windows'),
-          windowRows.length ? openList(windowRows) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios right now.' : 'No Studio open.'),
-          // Active projects only (syncing, or their place open here); the rest are on the Projects page.
-          projectRows.length || c.hidden?.length || host ? h('h3', null, 'Rojo projects') : null,
-          projectRows.length ? openList(projectRows) : null,
-          c.hidden?.length ? h('a', { class: 'dv-more', href: '#/projects' }, `${c.hidden.length} more on Projects`) : null,
-          // Hosting a Rojo project on this machine: the hub's action, a small dialog (#/host-rojo/<machine>, hostRojo.js).
-          host ? h('div', { class: 'dv-host' }, host.enabled
-            ? h('button', { class: 'btn', onclick: () => ctx.navigate(host.href) }, hostLabel)
-            // The tip sits on a wrapper: a disabled button gets no hover.
-            : h('span', { class: 'dv-host-off', tabindex: 0, 'data-tip': host.tip }, h('button', { class: 'btn', disabled: true }, hostLabel))) : null));
-      return;
-    }
-    if (panel.kind === 'studio') {
-      // A Studio window or test copy: the basics, grey labels (the user, 2026-12-04).
-      const id = panel.id;
-      const r = model.columns.flatMap((c) => c.groups.flatMap((g) => g.rows)).find((x) => x.id === id && x.kind !== 'rojo');
-      const f = studioFacts(data ?? {}, id, { now: Date.now(), proc: panel.proc, from: r?.fromWhere ?? null });
-      if (!f) {
-        // After Close or Restart: what was done (a restarted window shows again once it connects).
-        render(panelEl, head(icon('studio'), 'Closed', 'Studio window'), h('div', { class: 'dv-pbody' }, h('p', { class: 'muted' }, panel.said?.ok ? `${panel.said.text}.` : 'This window is closed.')));
-        return;
-      }
-      render(panelEl,
-        head(f.copy ? icon('flask') : icon('studio'), f.title, f.copy ? 'Playtest copy' : f.startPage ? 'No place open' : 'Studio window'),
-        h('div', { class: 'dv-pbody' },
-          h('dl', { class: 'dv-kv dv-win' }, f.facts.flatMap((x) => [
-            h('dt', null, x.k),
-            h('dd', { class: x.wrap ? 'wrap' : null },
-              h('span', { class: `${x.mono ? 'mono' : ''}${x.crit ? ' crit' : ''}`.trim() || null, tabindex: x.tip ? 0 : null, 'data-tip': x.tip || null }, x.crit ? h('span', { class: 'dot bad' }) : null, x.v),
-              x.sub ? h('span', { class: 'mono muted' }, ` ${x.sub}`) : null),
-          ])),
-          actionsRow(id)));
-      return;
-    }
-    // A Rojo project: which window it syncs into.
-    const entry = (data?.rojo ?? []).find((r) => r.project === panel.id);
-    const hostLabel = model.columns.find((c) => c.id === entry?.host)?.label ?? entry?.host ?? '';
-    const picker = panel.picker;
+  function drawOverlayPanel(model) {
+    root.classList.toggle('panel-open', Boolean(sel && model));
+    if (!sel || !model) { render(panelEl); return; }
     const hub = isHub();
-    const labelOf = (/** @type {string} */ id) => model.columns.find((c) => c.id === id)?.label ?? id;
-    const disabled = panel.busy || !hub;
-    const onlyHub = hub ? null : 'Only the hub PC can move a sync';
-    const choice = (/** @type {*} */ o) => h('div', { class: `dv-choice${o.on ? ' on' : ''}${o.refused ? ' refused' : ''}` },
-      h('span', { class: `radio${o.on ? ' on' : ''}`, 'aria-hidden': 'true' }),
-      h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, o.title), h('div', { class: 'csub', 'data-tip': o.tip || null }, o.sub)),
-      o.button);
-    const holderId = picker?.holder?.target_studio_id ?? null;
-    const { choices, refused } = syncChoices(picker, data, labelOf);
-    const pid = panel.id;
+
+    // ---- 1. Machine panel
+    if (sel.kind === 'machine') {
+      const c = model.columns.find((x) => x.id === sel.id);
+      if (!c) { dismissSel(); return; }
+      const m = c.machine;
+      const rows = c.groups.flatMap((g) => g.rows);
+      const host = hostAction(c, { hub });
+      const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
+      render(panelEl,
+        h('div', { class: 'dv-phead' },
+          h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
+          h('div', { class: 'pt' },
+            h('div', { class: 'ptitle' }, c.label),
+            h('div', { class: 'psub' }, c.hub ? 'Hub · This PC' : linkText(m.reach)),
+            h('div', { class: 'dv-phead-acts' },
+              m.signIn === 'signed_out' ? h('button', { class: 'btn primary small', onclick: () => { showToast(`Re-checking ${c.label}…`); void refresh(); } }, 'Re-check sign-in') : null,
+              host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
+              h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
+          h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+        h('div', { class: 'dv-pbody' },
+          m.signIn === 'signed_out' ? h('div', { class: 'dv-alert' },
+            h('span', { class: 'dot bad' }),
+            h('div', null, h('b', null, `Studio signed out${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`), h('div', null, `Open Roblox Studio on ${c.label} and sign in. Launches and publishing wait until then.`))) : null,
+          c.state.offline && c.state.error ? h('div', { class: 'dv-alert' },
+            h('span', { class: 'dot bad' }),
+            h('div', null, h('b', null, c.state.error.word), h('div', null, 'The gateway cannot reach this machine right now.'))) : null,
+          agentInfo ? h('div', { class: 'dv-agent-box' },
+            h('div', { class: 'dv-agent-h' },
+              h('span', { class: 'dv-agent-who' }, agentInfo.agent),
+              h('span', { class: 'muted' }, localTime(agentInfo.at))),
+            h('div', { class: 'dv-agent-last' }, agentInfo.summary),
+            h('div', { class: 'dv-agent-foot' },
+              h('span', null, `Recent on ${c.label}`),
+              h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
+          rows.length ? [
+            h('h3', null, 'Running here'),
+            h('ul', { class: 'dv-open' }, rows.map((r) => {
+              const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
+              return h('li', null, h('button', { class: 'dv-open-b', onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }) },
+                r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+                h('span', { class: 'nm' }, r.name),
+                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')));
+            })),
+          ] : null));
+      return;
+    }
+
+    // ---- 2. Rojo Project panel (Option A's panel, NO "N others can't sync" line!)
+    if (sel.kind === 'rojo') {
+      const entry = (data?.rojo ?? []).find((r) => r.project === sel.id);
+      const host = model.columns.find((c) => c.id === entry?.host);
+      const picker = sel.picker;
+      const labelOf = (id) => model.columns.find((c) => c.id === id)?.label ?? id;
+      const { choices } = syncChoices(picker, data, labelOf);
+      const holderId = picker?.holder?.target_studio_id ?? null;
+      const running = entry?.state === 'running';
+      const busy = Boolean(sel.busy);
+
+      const tryMove = (ch) => {
+        if (ch.working || !ch.placeMatches) {
+          sel.ask = { kind: 'move', target: ch };
+          lastSig = ''; draw();
+          return;
+        }
+        void runRojoSync(sel.id, { action: 'move', target_studio_id: ch.id });
+      };
+
+      render(panelEl,
+        h('div', { class: 'dv-phead' },
+          h('div', { class: 'pic' }, icon('folder')),
+          h('div', { class: 'pt' },
+            h('div', { class: 'ptitle' }, entry?.name ?? sel.id, entry?.port ? h('span', { class: 'mono muted' }, `:${entry.port}`) : null),
+            h('div', { class: 'psub' },
+              rojoMark(12), 'Rojo project',
+              host ? [' · on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
+            h('div', { class: 'dv-phead-acts' },
+              !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
+              running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'restart') }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null,
+              running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => { if (holderId) { sel.ask = { kind: 'stop-rojo' }; lastSig = ''; draw(); } else void runRojoServer(sel.id, 'stop'); } }, sel.busy === 'stop' ? 'Stopping…' : 'Stop') : null,
+              h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/projects/${encodeURIComponent(sel.id)}`, { fromLabel: `${entry?.name ?? sel.id} · Devices`, fromHash: hashFor(sel) }) }, 'View in Projects ↗'))),
+          h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
+        h('div', { class: 'dv-pbody' },
+          entry?.syncDown ? h('div', { class: `dv-alert${entry.syncDown.retrying ? ' warn' : ''}` },
+            h('span', { class: `dot ${entry.syncDown.retrying ? 'warn' : 'bad'}` }),
+            h('div', null,
+              h('b', null, entry.syncDown.retrying ? `Sync to ${entry.syncDown.label || entry.syncDown.studioId} dropped · retrying` : `Sync to ${entry.syncDown.label || entry.syncDown.studioId} stopped`),
+              h('div', null, `${entry.syncDown.since ? `Down since ${localTime(entry.syncDown.since)}` : 'Down 30s+'}${Number.isFinite(entry.syncDown.tries) ? ` · ${entry.syncDown.tries} ${entry.syncDown.tries === 1 ? 'try' : 'tries'}` : ''}.`))) : null,
+          sel.ask?.kind === 'stop-rojo' ? h('div', { class: 'inline-ask' },
+            h('p', null, h('b', null, `Stop ${entry?.name ?? sel.id}?`), ' Active sync will disconnect.'),
+            h('div', { class: 'inline-ask-b' },
+              h('button', { class: 'btn small warn', onclick: () => void runRojoServer(sel.id, 'stop') }, 'Stop server'),
+              h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep running'))) : null,
+          h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted', style: { fontSize: '12px' } }, '1 at a time')),
+          sel.ask?.kind === 'move' ? h('div', { class: 'inline-ask' },
+            h('p', null,
+              h('b', null, `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?`), ' ',
+              sel.ask.target.working ? 'An agent is working in this window. ' : '',
+              !sel.ask.target.placeMatches ? 'This window is a different game.' : ''),
+            h('div', { class: 'inline-ask-b' },
+              h('button', { class: 'btn small warn', onclick: () => void runRojoSync(sel.id, { action: 'move', target_studio_id: sel.ask.target.id }) }, 'Move sync'),
+              h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel'))) : null,
+          !picker ? h('p', { class: 'muted', style: { fontSize: '12.5px', margin: 0 } }, 'Loading windows…')
+            : h('div', { class: 'dv-choices' },
+              choices.map((ch) => h('div', { class: `dv-choice${ch.holds ? ' on' : ''}` },
+                h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
+                h('div', { class: 'ct' },
+                  h('div', { class: 'ctitle' }, ch.title),
+                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.working ? ' · agent working' : ''}${!ch.placeMatches ? ' · different game' : ''}`)),
+                ch.holds
+                  ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'disconnect' }) }, 'Disconnect')
+                  : h('button', { class: `btn small${ch.placeMatches ? ' primary' : ''}`, disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
+              h('div', { class: `dv-choice${!holderId ? ' on' : ''}` },
+                h('span', { class: `radio${!holderId ? ' on' : ''}` }),
+                h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None'), h('div', { class: 'csub' }, 'Keep serving, sync no window')),
+                holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'none' }) }, 'Choose') : null)),
+          sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
+          entry?.port ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+            h('summary', null, 'Technical ▸'),
+            h('dl', { class: 'tech-kv' }, h('dt', null, 'Port'), h('dd', { class: 'mono' }, String(entry.port)), h('dt', null, 'Project ID'), h('dd', { class: 'mono' }, sel.id))) : null));
+      return;
+    }
+
+    // ---- 3. Test Copy / Studio Window panel (the user's EXACT order:
+    //   1. Less technical info at top (name, game, machine, short state)
+    //   2. Save / Publish / Restart / Close buttons
+    //   3. Divider line
+    //   4. A's "Claude Code" agent card (who is working, last action, View in Activity)
+    //   5. Technical details folded)
+    const s = (data?.studios ?? []).find((x) => x.id === sel.id) ?? null;
+    const c = (data?.testCopies ?? []).find((x) => x.target === sel.id) ?? null;
+    if (!s && !c) { dismissSel(); return; }
+    const mId = String(sel.id).slice(0, Math.max(0, String(sel.id).indexOf(':')));
+    const machine = (data?.machines ?? []).find((x) => x.id === mId);
+    const machineLabel = machine?.label || mId;
+    const machineSignedOut = machine?.signIn === 'signed_out';
+    const status = windowStatus(s, { copy: c, now: Date.now() });
+    const displayName = c ? (c.purpose || readableStudioName(s, sel.id)) : readableStudioName(s, sel.id);
+    const gameName = s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : '');
+    const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
+    const modelRow = model.columns.flatMap((col) => col.groups.flatMap((g) => g.rows)).find((r) => (r.kind === 'copy' || r.kind === 'studio') && r.id === sel.id) ?? null;
+    const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
+    const pid = sel.proc?.pid ?? s?.pid ?? c?.pid ?? null;
+    const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
+    const up = uptimeText(Number.isFinite(opened) ? (Date.now() - opened) / 1000 : null);
+    const droppedRojo = (data?.rojo ?? []).find((r) => r.syncDown?.studioId === sel.id) ?? null;
+    const syncedRojo = (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === sel.id) ?? null;
+    const agentInfo = latestAgentFor(activityEntries, { studioId: sel.id });
+    const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish });
+    const busy = Boolean(sel.busy);
+
+    const onActionClick = (act) => {
+      if (act.key === 'stop') {
+        if (status.tone === 'use') { sel.ask = { kind: 'close-active' }; lastSig = ''; draw(); return; }
+        if (act.confirm) { sel.ask = { kind: 'stop', win: null }; lastSig = ''; draw(); return; }
+        void runStudioAction(sel.id, 'stop', { displayName });
+      } else if (act.key === 'publish') {
+        sel.ask = { kind: 'publish' }; lastSig = ''; draw();
+      } else {
+        void runStudioAction(sel.id, act.key, { displayName });
+      }
+    };
+
+    const askBox = () => {
+      if (sel.ask?.kind === 'close-active') {
+        return h('div', { class: 'inline-ask' },
+          h('p', null, h('b', null, `${agentInfo?.agent || 'An agent'} is working here.`), ' Close this test copy anyway?'),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small warn', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close copy'),
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep')));
+      }
+      if (sel.ask?.kind === 'stop') {
+        return h('div', { class: 'inline-ask bad' },
+          h('p', null, h('b', null, closeAskText(displayName, sel.ask.win)), ' Unsaved changes in Studio will be lost.'),
+          h('div', { class: 'inline-ask-b' },
+            !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, displayName }) }, 'Save first') : null,
+            h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close window'),
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+      }
+      if (sel.ask?.kind === 'publish') {
+        return h('div', { class: 'inline-ask' },
+          h('p', null, h('b', null, `Publish ${displayName}?`), ' This updates the live Roblox game.'),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small primary', onclick: () => void runStudioAction(sel.id, 'publish', { displayName }) }, 'Publish'),
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+      }
+      return null;
+    };
+
+    const subBits = [
+      sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
+      gameName && gameName !== displayName ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
+      'on ',
+      h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
+    ];
+
     render(panelEl,
       h('div', { class: 'dv-phead' },
-        h('div', { class: 'pic' }, icon('folder')),
+        h('div', { class: 'pic' }, c ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
-          h('div', { class: 'ptitle' }, h('span', null, entry?.name ?? pid, entry?.port ? h('span', { class: 'mono muted' }, ` :${entry.port}`) : null)),
-          h('div', { class: 'psub' }, h('span', { class: 'rojo-sub', 'data-tip': hostLabel ? `Its folder and Rojo server are on ${hostLabel}` : null }, rojoMark(12), hostLabel ? `Rojo project · on ${hostLabel}` : 'Rojo project')),
-          // the user, 2026-12-05: "this should have a button on it, say 'View in Projects'": Projects opens with it expanded.
-          h('div', { class: 'dv-phead-acts' },
-            h('button', { class: 'btn small dv-pview', 'data-tip': 'Start, stop, logs and details on the Projects page', onclick: () => ctx.navigate(`#/projects/${encodeURIComponent(pid)}`) }, 'View in Projects ↗'))),
-        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: closePanel }, icon('close'))),
+          h('div', { class: 'ptitle', title: displayName }, displayName),
+          h('div', { class: 'psub' }, subBits),
+          h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` },
+            status.tone === 'crit' ? h('span', { class: 'dot bad' }) : status.tone === 'warn' ? h('span', { class: 'dot warn' }) : null,
+            h('span', null, startPage ? 'No place open' : status.word),
+            sessionNote ? h('span', { class: 'muted' }, `· Playtest ${sessionNote.summary}`) : null,
+            syncedRojo ? ['· ', rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project)] : null),
+          !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
+            class: 'btn small',
+            disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
+            title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
+            onclick: () => onActionClick(act),
+          }, sel.busy === act.key ? `${act.label}…` : act.label))) : null),
+        h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
       h('div', { class: 'dv-pbody' },
-        h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted' }, '1 at a time')),
-        !picker && !panel.error ? h('p', { class: 'muted' }, 'Loading…') : null,
-        picker ? h('div', { class: 'dv-choices' },
-          choices.map((c) => (c.holds
-            ? choice({ on: true, title: c.title, sub: `Syncing${picker.holder?.userStudio ? ' · your Studio' : ''}`,
-              button: h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'disconnect' }) }, 'Disconnect') })
-            : choice({ title: c.title, sub: `${c.kind}${c.working ? ' · agent working' : ''}`,
-              button: h('button', { class: `btn small${c.placeMatches ? ' primary' : ''}`, disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'move', target_studio_id: c.id }) }, 'Move here') }))),
-          choice({ on: !holderId, title: 'None', sub: 'Keep serving, sync no window',
-            button: holderId ? h('button', { class: 'btn small', disabled, 'data-tip': onlyHub, onclick: () => pick(pid, { action: 'none' }) }, 'Choose') : null })) : null,
-        // The windows it can't sync to, folded: one quiet line, each reason on hover once open.
-        picker && refused.length ? h('details', { class: 'dv-refused' },
-          h('summary', null, `${refused.length} other${refused.length === 1 ? '' : 's'} can't sync`),
-          h('ul', null, refused.map((r) => h('li', { 'data-tip': r.why, tabindex: 0 }, r.title)))) : null,
-        panel.error ? h('div', { class: 'dv-err', role: 'alert' }, h('span', { class: 'dot bad' }), h('span', null, panel.error)) : null));
+        sel.ask ? askBox() : null,
+        sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
+        droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
+          h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),
+          h('div', null,
+            h('b', null, droppedRojo.syncDown.retrying ? `${droppedRojo.name || droppedRojo.project} sync retrying` : `${droppedRojo.name || droppedRojo.project} sync down`),
+            h('div', null, droppedRojo.syncDown.retrying ? 'Reconnecting automatically.' : 'Reconnect from the project.'))) : null,
+        machineSignedOut ? h('div', { class: 'dv-alert' },
+          h('span', { class: 'dot bad' }),
+          h('div', null, h('b', null, `${machineLabel} is signed out`), h('div', null, 'Publishing and restarting wait until Studio signs back in.'))) : null,
+        // A's "Claude Code" agent card (below divider from header/buttons!)
+        h('div', { class: 'dv-agent-box' },
+          h('div', { class: 'dv-agent-h' },
+            h('span', { class: 'dv-agent-who' },
+              status.tone === 'use' ? h('span', { class: 'dot good' }) : null,
+              agentInfo ? agentInfo.agent : status.tone === 'use' ? 'Agent working' : 'No recent agent activity'),
+            agentInfo ? h('span', { class: 'muted' }, localTime(agentInfo.at)) : null),
+          agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
+          h('div', { class: 'dv-agent-foot' },
+            h('span', null, status.tone === 'use' ? 'Active in this window' : 'Idle'),
+            h('button', {
+              class: 'tcard-link',
+              onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(sel.id)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
+            }, 'View in Activity ›'))),
+        // Technical details folded cleanly at the bottom
+        h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+          h('summary', null, 'Technical ▸'),
+          h('dl', { class: 'tech-kv dv-kv' },
+            pid ? [h('dt', null, 'PID'), h('dd', { class: 'mono' }, String(pid))] : null,
+            up ? [h('dt', null, 'Up'), h('dd', null, up)] : null,
+            s?.place?.id ? [h('dt', null, 'Place ID'), h('dd', { class: 'mono' }, String(s.place.id))] : null,
+            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null))));
   }
 
+  applyRoute(ctx.rest);
+  const stop = poll(refresh, POLL_MS);
   return () => {
+    alive = false;
     stop();
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('rag:subroute', onSubroute);
     document.removeEventListener('keydown', onKey);
   };
 }

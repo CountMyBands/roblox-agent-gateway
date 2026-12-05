@@ -59,11 +59,20 @@ const ICONS = {
   fit: 'M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3',
   search: 'M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.5 10.5 14 14',
   lock: 'M4.5 7.5h7v6h-7zM6 7.5V5.5a2 2 0 0 1 4 0v2',
+  key: 'M10.5 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM6.2 7.3 2.5 11v2.5H5l1.5-1.5v-1.2h1.2',
+  check: 'M3.5 8.5 6.5 11.5 12.5 4.5',
+  copy: 'M5.5 5.5h7v8h-7zM3.5 10.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 .5.5v.5',
+  arrowUpRight: 'M5 11 11 5M6 5h5v5',
+  grip: 'M6 4.5h.01M10 4.5h.01M6 8h.01M10 8h.01M6 11.5h.01M10 11.5h.01',
+  down: 'M4.5 6.5 8 10l3.5-3.5',
+  back: 'M9.5 4.5 6 8l3.5 3.5',
+  chev: 'M6.5 4.5 10 8l-3.5 3.5',
+  warn: 'M8 5.2v3.6M8 11.2h.01M7.1 2.4 1.6 12.2a1 1 0 0 0 .9 1.5h11a1 1 0 0 0 .9-1.5L8.9 2.4a1 1 0 0 0-1.8 0z',
 };
 
 /** @param {keyof typeof ICONS} name @param {string} [cls] */
 export function icon(name, cls) {
-  return svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
+  return svg('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: cls, 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] ?? ICONS.folder }));
 }
 
 /** Rojo's real R mark (from Rojo's own brand image), as an <img>. */
@@ -79,6 +88,87 @@ export function ago(t) {
   if (s < 3600) return `${Math.round(s / 60)} min`;
   if (s < 86400) return `${Math.round(s / 3600)} h`;
   return `${Math.round(s / 86400)} d`;
+}
+
+/** Short local clock time (e.g. "2:14 PM"), never raw UTC. @param {string|number|Date} t */
+export function localTime(t) {
+  const d = new Date(t);
+  if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Local date + time ("Today, 2:14 PM" or "Dec 5, 2:14 PM"). @param {string|number|Date} t */
+export function localDateTime(t) {
+  const d = new Date(t);
+  if (!Number.isFinite(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? `Today, ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+}
+
+/** Human-friendly error text: strips "(fixed in code...)" and agent-facing prompts. @param {*} e @param {string} [fallback] */
+export function humanError(e, fallback = 'That did not work.') {
+  const raw = String(e?.body?.error ?? e?.message ?? e ?? '');
+  const clean = raw.replace(/\s*\(fixed in code[\s\S]*$/i, '').trim();
+  if (/ask the user to close/i.test(clean)) return 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
+  return clean || fallback;
+}
+
+/** Calm bottom-center toast (optional Undo button). */
+let toastTimer = 0;
+let toastHasUndo = false;
+export function clearToast({ keepUndo = true } = {}) {
+  if (keepUndo && toastHasUndo) return;
+  clearTimeout(toastTimer);
+  toastHasUndo = false;
+  const host = typeof document !== 'undefined' ? document.getElementById('toast') : null;
+  if (host) render(host);
+}
+
+/** @param {string} text @param {{undo?: () => void, ms?: number}} [opts] */
+export function showToast(text, { undo, ms } = {}) {
+  const host = typeof document !== 'undefined' ? document.getElementById('toast') : null;
+  if (!host) return;
+  clearTimeout(toastTimer);
+  toastHasUndo = Boolean(undo);
+  const ttl = ms ?? (undo ? 10000 : 2600);
+  const dismiss = () => { clearTimeout(toastTimer); toastHasUndo = false; render(host); };
+  render(host, h('div', { class: 'toast-bar', role: 'status' },
+    h('span', null, text),
+    undo ? h('button', { class: 'btn small', onclick: () => { dismiss(); undo(); } }, 'Undo') : null));
+  toastTimer = window.setTimeout(dismiss, ttl);
+}
+
+/** Safe clipboard copy with execCommand fallback and zero unhandled promise rejections. */
+export async function copyText(text, okMsg = 'Copied') {
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = String(text ?? '');
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  };
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(String(text ?? ''));
+      showToast(okMsg);
+      return true;
+    }
+  } catch { /* fall through to execCommand */ }
+  if (fallback()) { showToast(okMsg); return true; }
+  showToast('Could not copy automatically — select the text to copy.');
+  return false;
+}
+
+/** Tells app.js shell to refresh sidebar counts and triage pill immediately. */
+export function notifyShell() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('rag:refresh-shell'));
 }
 
 /** Who hears about a poll that threw (the shell, app.js: logged, and a quiet Retry). @type {(e: *) => void} */
@@ -106,7 +196,7 @@ export function poll(fn, ms) {
 /** Status words the user approved, with their hover explanations. */
 export const STATUS = {
   agentWorking: { word: 'Agent working', tip: 'An agent is working in this window right now' },
-  yours: { word: 'Yours', tip: 'Your own Studio window, not an agent\'s copy' },
+  yours: { word: 'Yours', tip: "Your own Studio window, not an agent's copy" },
   idle: { word: 'Idle', tip: 'Open, nobody is using it' },
   closesIn: (min) => ({ word: `Closes in ${min} min`, tip: `Unused playtest copy · closes by itself in ${min} min` }),
   signedOut: { word: 'Signed out', tip: 'Studio on this machine is signed out: launches wait until someone signs in' },
@@ -118,6 +208,7 @@ const NAV_ICONS = {
   devices: '<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>',
   projects: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
   uploads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  keys: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>',
   activity: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   connect: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
@@ -127,6 +218,6 @@ const NAV_ICONS = {
 /** @param {keyof typeof NAV_ICONS} name */
 export function navIcon(name) {
   const el = svg('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
-  el.innerHTML = NAV_ICONS[name];
+  el.innerHTML = NAV_ICONS[name] ?? NAV_ICONS.devices;
   return el;
 }

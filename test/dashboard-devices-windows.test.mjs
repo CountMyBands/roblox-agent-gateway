@@ -126,16 +126,20 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   const carPack = copyGroup.rows.find((r) => r.name === 'CarPackOnline 2-client feel');
   assert.match(carPack.from, /Jungle Base.*\+2 players/, 'multi-client playtest folds quietly into the copy row');
 
-  // Side panel on the 2-client test copy: real PID and Playtest summary, never "Not found".
+  // Side panel on the 2-client test copy: Playtest summary at top, real PID under Technical ▸, never "Not found".
   await page.eval(`document.querySelector('[data-row="studio:agent:dd34d7c7-b487-4575-aae5-f73825d58f65"]').click()`);
+  await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Server, Player 1, Player 2')`, 10000, 'copy panel Playtest summary');
+  await page.eval(`document.querySelector('.dv-panel .tech-fold summary')?.click()`);
   await page.waitFor(`document.querySelector('.dv-panel .dv-kv')?.innerText.includes('34875')`, 10000, 'copy panel PID');
   const copyPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
   assert.match(copyPanel, /Playtest\s+Server, Player 1, Player 2/);
   assert.match(copyPanel, /PID\s+34875/);
   assert.doesNotMatch(copyPanel, /Not found/);
 
-  // Side panel on the Start Page: exact PID 6553, "No place open", never "Not found".
+  // Side panel on the Start Page: "No place open", exact PID 6553 under Technical ▸, never "Not found".
   await page.eval(`document.querySelector('[data-row="studio:agent:84261289-fca0-4b02-a8f3-be5cc0b5eca7"]').click()`);
+  await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Studio Start Page')`, 10000, 'start page panel');
+  await page.eval(`document.querySelector('.dv-panel .tech-fold summary')?.click()`);
   await page.waitFor(`document.querySelector('.dv-panel .dv-kv')?.innerText.includes('6553')`, 10000, 'start page PID');
   const startPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
   assert.match(startPanel, /Studio Start Page/);
@@ -143,12 +147,9 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   assert.match(startPanel, /PID\s+6553/);
   assert.doesNotMatch(startPanel, /Not found/);
 
-  // List view also stays clean and folded.
-  await page.eval(`[...document.querySelectorAll('.seg button')].find((x) => x.textContent === 'List').click()`);
-  await page.waitFor(`document.querySelector('.dv-list-in')?.innerText.includes('CarPackOnline 2-client feel')`, 10000, 'list view');
-  const listText = await page.eval(`document.querySelector('.dv-list-in').innerText`);
-  assert.match(listText, /\+2 players/);
-  assert.doesNotMatch(listText, /agent:1aad7e16|agent:416442ca|agent:84261289|Place1/);
+  // Devices is Map-only (List view removed per the user's final pick).
+  const hasListToggle = await page.eval(`[...document.querySelectorAll('.seg button')].some((x) => x.textContent.trim() === 'List')`);
+  assert.equal(hasListToggle, false, 'Devices has no List view toggle');
   assert.deepEqual(page.errors, [], 'no uncaught page errors');
   assert.deepEqual(page.consoleErrors, [], 'no console errors');
 });

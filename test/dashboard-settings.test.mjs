@@ -34,6 +34,8 @@ test('G13: Start at login (app.launchAtLogin) is on the machine page now that th
   assert.ok(!S.NOT_SHOWN_YET.has('app.launchAtLogin'));
   const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
   assert.ok(connection?.rows.includes('app.launchAtLogin'), 'in the Connection section');
+  assert.ok(!connection?.rows.includes('machines.os'), 'machines.os is auto-detected, not a user setting');
+  assert.ok(S.NOT_SHOWN_YET.has('machines.os'), 'machines.os documented in NOT_SHOWN_YET');
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
   assert.ok(placed.machine.has('app.launchAtLogin'));
   assert.ok(!placed.otherMachine.includes('app.launchAtLogin'), 'not under Other too');

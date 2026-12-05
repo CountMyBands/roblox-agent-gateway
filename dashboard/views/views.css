@@ -1,7 +1,8 @@
-/* Each view owns its own stylesheet; this file only gathers them. */
+/* Each view owns its own stylesheet; this file only gathers them. Follow docs/DESIGN.md. */
 @import url("./devices.css");
 @import url("./projects.css");
 @import url("./uploads.css");
+@import url("./keys.css");
 @import url("./activity.css");
 @import url("./settings.css");
 @import url("./dialogs.css");

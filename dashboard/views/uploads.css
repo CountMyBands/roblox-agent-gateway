@@ -123,7 +123,8 @@
 .up-disc-pop dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 
 /* The panel */
-.up-insp { width: 428px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-2); }
+/* The panel — unified 384px right side panel (Devices, Waiting, and History) */
+.up-insp { width: 384px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--line-2); }
 .up-insp-bar { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 18px 0 24px; border-bottom: 1px solid var(--line); }
 .up-stepper { display: inline-flex; align-items: center; gap: 8px; }
 .up-step-btn { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--raised); color: var(--ink-2); font-size: 13px; cursor: pointer; }
@@ -203,4 +204,7 @@
 /* "Review it myself": the screening's reasons, one per flagged file (UPLOADS_OWNER_REVIEW). */
 .up-note.bad > span { flex: 1; color: var(--critical); }
 .up-or-list { margin: 4px 0 0; padding-left: 16px; color: var(--ink-2); }
+.up-hist-meta { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.up-hist-acts { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; }
+.up-hist-acts .btn { flex: 1; height: 38px; justify-content: center; }
 .btn.up-danger { border-color: var(--critical); color: var(--critical); }

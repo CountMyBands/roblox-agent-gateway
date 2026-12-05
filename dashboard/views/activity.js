@@ -5,7 +5,8 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, poll, svg } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg } from '../ui.js';
+// standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get } from '../api.js';
 
 const POLL_MS = 3000;
@@ -230,248 +231,249 @@ export const reachTag = (reach) => (reach?.kind === 'ssh' ? 'SSH' : reach?.kind 
 
 // ------------------------------------------------------------------ the view
 
+const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect']);
+const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
+  || (e.kind === 'decision' && /pair code|reconnect/i.test(String(e.constant ?? e.summary ?? '')));
+const isNeedsYou = (e) => (isCall(e) && Boolean(e.isError))
+  || (e.kind === 'decision' && !isSystemNoise(e) && (/signed out|unreachable|refused|blocked|failed|sync down|gave up|waiting|declined|invalid/i.test(String(e.summary ?? '')) || e.outcome === 'refused'));
+
 /** @param {*} ctx */
 export async function mount(ctx) {
-  const root = ctx.view();
-  const rest = ctx.rest ?? [];
-  const S = {
-    entries: /** @type {*[]} */ ([]), playtests: /** @type {*} */ (null), map: /** @type {*} */ (null), status: /** @type {*} */ (null), settings: /** @type {*} */ (null),
-    filter: /** @type {'changes'|'all'|'failed'|'decisions'} */ ('changes'), machine: '', search: '', rows: PAGE_ROWS,
-    /** @type {null | {type: 'row', key: string}} */ sel: null,
-    error: '',
-  };
-  let ticks = 0; let alive = true; let lastJson = '';
-  /** @type {Record<string, *>} */
-  let settingsPages = {};
-
   ctx.setTitle('Activity');
   render(ctx.actions());
+  const root = ctx.view();
 
-  // A skeleton drawn once, so the search box keeps its focus while the parts redraw.
-  const search = /** @type {HTMLInputElement} */ (h('input', { class: 'field act-search', type: 'search', placeholder: 'Filter…', 'aria-label': 'Filter the feed', oninput: () => { S.search = search.value; drawFeed(); } }));
-  const machineSel = /** @type {HTMLSelectElement} */ (h('select', { class: 'field act-machine', 'aria-label': 'Machine', onchange: () => { S.machine = machineSel.value; drawFeed(); } }));
-  const chips = h('div', { class: 'act-chips', role: 'group', 'aria-label': 'Show' });
-  const feed = h('div', { class: 'card act-feed' });
-  const playtests = h('div', { class: 'act-pt' });
-  const main = h('div', { class: 'act-main' },
-    h('div', { class: 'act-tools' }, chips, h('div', { class: 'act-tools-r' }, machineSel, h('label', { class: 'act-search-wrap' }, icon('search'), search))),
-    feed, playtests);
-  render(root, h('div', { class: 'act' }, main));
+  const S = {
+    entries: [],
+    playtests: null,
+    map: null,
+    settings: null,
+    filter: ['agents', 'needs', 'all', 'system'].includes(ctx.query?.get('filter')) ? ctx.query.get('filter') : 'agents',
+    machine: ctx.query?.get('machine') || '',
+    studio: ctx.query?.get('studio') || '',
+    studioLabel: ctx.query?.get('label') || '',
+    agent: ctx.query?.get('agent') || '',
+    search: '',
+    rows: PAGE_ROWS,
+    selKey: null,
+    error: '',
+  };
+  let alive = true;
+  let lastSig = '';
 
-  const labels = () => labelsFrom(S.map, S.status);
+  const searchEl = h('input', { class: 'act-search', type: 'search', placeholder: 'Filter…', oninput: (e) => { S.search = e.target.value; drawFeed(); } });
+  const machineEl = h('select', { class: 'field act-machine', 'aria-label': 'Machine', onchange: (e) => { S.machine = e.target.value; drawFeed(); } });
+  const chipsEl = h('div', { class: 'act-chips', role: 'group', 'aria-label': 'Feed filter' });
+  const activeFiltersEl = h('div', { class: 'act-active-filters' });
+  const feedEl = h('div', { class: 'card act-feed' });
+  const playtestsEl = h('div');
 
-  // ------------------------------------------------------------ data
+  render(root, h('div', { class: 'act' },
+    h('div', { class: 'act-main' },
+      h('div', { class: 'act-tools' }, chipsEl, h('div', { class: 'act-tools-r' }, machineEl, h('label', { class: 'act-search-wrap' }, icon('search'), searchEl))),
+      activeFiltersEl, feedEl, playtestsEl)));
+
+  function labels() {
+    const base = labelsFrom(S.map);
+    for (const c of S.map?.testCopies ?? []) base.studios.set(c.target, c.purpose || base.studios.get(c.target) || 'Test copy');
+    return base;
+  }
 
   async function load() {
-    const [activity, pt, map] = await Promise.all([
-      get('/activity').catch(() => null), get('/playtests').catch(() => null), get('/devices-map').catch(() => null),
+    const [act, pt, map, settings] = await Promise.all([
+      get('/activity').catch(() => null),
+      get('/playtests').catch(() => null),
+      get('/devices-map').catch(() => null),
+      S.settings ? Promise.resolve(S.settings) : get('/settings').catch(() => null),
     ]);
-    if (!map && !S.status) S.status = await get('/status').catch(() => null);
-    if (ticks % SETTINGS_EVERY === 0) S.settings = await get('/settings').catch(() => S.settings);
-    ticks += 1;
-    S.error = activity ? '' : 'Could not read Activity.';
-    const json = JSON.stringify([activity, pt, map, S.settings]);
-    // Times on screen ("3 min") move even when the data does not.
-    if (json === lastJson && ticks % 5 !== 1) return;
-    lastJson = json;
-    if (activity) S.entries = activity.entries ?? [];
+    S.error = act ? '' : 'Could not read Activity.';
+    if (act) S.entries = act.entries ?? [];
     if (pt) S.playtests = pt;
     if (map) S.map = map;
-    if (alive) draw();
+    if (settings) S.settings = settings;
+    const sig = JSON.stringify([S.entries.length, S.playtests?.copies?.length, S.map?.studios?.map((s) => [s.id, s.inUse])]);
+    if (alive && sig !== lastSig) { lastSig = sig; draw(); }
   }
 
-  // ------------------------------------------------------------ drawing
-
-  function draw() {
-    drawTools();
-    drawFeed();
-    drawPlaytests();
+  function settingRouteFor(ruleId, machineId) {
+    if (!ruleId) return machineId ? `#/settings/machine/${encodeURIComponent(machineId)}` : '#/settings';
+    if (ruleId.startsWith('uploads.') || ruleId.startsWith('screening.')) return `#/settings/uploads?highlight=${encodeURIComponent(ruleId)}`;
+    if (ruleId.startsWith('rojo.') || ruleId.startsWith('transfer.') || ruleId.startsWith('playtests.scripted')) return `#/settings/rojo?highlight=${encodeURIComponent(ruleId)}`;
+    if (ruleId.startsWith('network.') || ruleId.startsWith('devices.allowLan') || ruleId.startsWith('data.')) return `#/settings/general?highlight=${encodeURIComponent(ruleId)}`;
+    if (machineId) return `#/settings/machine/${encodeURIComponent(machineId)}?highlight=${encodeURIComponent(ruleId)}`;
+    return `#/settings/all?highlight=${encodeURIComponent(ruleId)}`;
   }
+
+  function rows() {
+    const L = labels();
+    const q = S.search.trim().toLowerCase();
+    const out = [];
+    for (let i = S.entries.length - 1; i >= 0; i -= 1) {
+      const e = S.entries[i];
+      const call = isCall(e);
+      const sys = isSystemNoise(e);
+      const needs = isNeedsYou(e);
+      if (S.filter === 'agents') {
+        if (sys) continue;
+        if (call && (e.readOnly || e.tool === 'list_roblox_studios')) continue;
+        if (!call && e.by !== 'you' && !needs) continue;
+      } else if (S.filter === 'needs') {
+        if (!needs) continue;
+      } else if (S.filter === 'system') {
+        if (!sys) continue;
+      }
+      if (S.machine && e.machine !== S.machine) continue;
+      if (S.studio && e.studio !== S.studio) continue;
+      const who = e.by === 'you' ? 'You' : call ? (e.agent || e.client || 'Agent') : e.kind === 'decision' ? 'Gateway' : 'Gateway';
+      if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
+      const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
+      const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
+      const text = e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message;
+      const chip = e.kind === 'decision' && e.rule ? (e.ruleTitle || e.rule) : null;
+      if (q && !`${who} ${machineLabel} ${place} ${text} ${chip ?? ''}`.toLowerCase().includes(q)) continue;
+      out.push({ key: `${i}:${e.at}`, who, machine: e.machine, machineLabel, studio: e.studio, place, text, chip, failed: Boolean(call && e.isError), at: e.at, entry: e });
+    }
+    return out;
+  }
+
+  function draw() { drawTools(); drawActiveFilters(); drawFeed(); drawPlaytests(); }
 
   function drawTools() {
-    const c = feedCounts(S.entries);
-    const chip = (id, label, extra) => h('button', { class: `act-chip${S.filter === id ? ' on' : ''}`, 'aria-pressed': String(S.filter === id), onclick: () => { S.filter = id; S.rows = PAGE_ROWS; drawTools(); drawFeed(); } }, extra, label);
-    render(chips,
-      chip('changes', 'Changes'),
-      chip('all', 'Everything'),
-      chip('failed', ['Failed', c.failed ? h('span', { class: 'act-n' }, String(c.failed)) : null], c.failed ? h('span', { class: 'dot bad' }) : null),
-      chip('decisions', ['Gateway decisions', c.decisions ? h('span', { class: 'act-n' }, String(c.decisions)) : null], shield('act-shield')));
-    const ms = [...labels().machines];
-    const want = S.machine;
-    render(machineSel, h('option', { value: '' }, 'All machines'), ms.map(([id, label]) => h('option', { value: id, selected: id === want || null }, label)));
-    machineSel.value = want;
+    const needsN = S.entries.filter(isNeedsYou).length;
+    const chip = (id, label, count) => h('button', {
+      class: `act-chip${S.filter === id ? ' on' : ''}`, onclick: () => {
+        S.filter = id; S.rows = PAGE_ROWS;
+        const p = new URLSearchParams(location.hash.split('?')[1] || '');
+        if (id === 'agents') p.delete('filter'); else p.set('filter', id);
+        const qs = p.toString();
+        history.replaceState(null, '', qs ? `#/activity?${qs}` : '#/activity');
+        drawTools(); drawFeed();
+      },
+    }, label, count ? h('span', { class: 'act-n' }, String(count)) : null);
+    render(chipsEl, chip('agents', 'Agents'), chip('needs', 'Needs you', needsN), chip('all', 'Everything'), chip('system', 'System'));
+    const L = labels();
+    render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
+    machineEl.value = S.machine;
+  }
+
+  function drawActiveFilters() {
+    const L = labels();
+    const list = [];
+    if (S.studio) {
+      const lbl = S.studioLabel || L.studios.get(S.studio) || 'Window';
+      list.push(h('button', { class: 'act-fchip', onclick: () => { S.studio = ''; S.studioLabel = ''; drawActiveFilters(); drawFeed(); } }, `${lbl} ×`));
+    }
+    if (S.agent) list.push(h('button', { class: 'act-fchip', onclick: () => { S.agent = ''; drawActiveFilters(); drawFeed(); } }, `${S.agent} ×`));
+    render(activeFiltersEl, list);
   }
 
   function drawFeed() {
-    const all = feedRows(S.entries, { filter: S.filter, machine: S.machine, search: S.search }, labels());
-    const rows = all.slice(0, S.rows);
-    const c = feedCounts(S.entries);
-    const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'Intent or decision'), h('span', { class: 'act-ago' }, 'Ago'));
-    const L = labels();
-    const body = rows.length ? rows.map((r) => {
-      const more = hasMore(r);
-      const on = more && S.sel?.type === 'row' && S.sel.key === r.key;
-      const row = h(more ? 'button' : 'div', { class: `act-row${more ? ' more' : ''}${on ? ' on' : ''}${r.failed ? ' failed' : ''}`, 'aria-expanded': more ? String(on) : null, onclick: more ? () => { S.sel = on ? null : { type: 'row', key: r.key }; drawFeed(); } : null },
-        whoCell(r),
-        h('span', { class: 'act-where' }, r.where.length ? r.where.map((w, i) => [i ? h('span', { class: 'act-sep' }, '›') : null, w]) : h('span', { class: 'muted' }, '—')),
-        h('span', { class: 'act-text' },
-          h('span', { class: `act-text-t${r.mono ? ' mono' : ''}${r.kind === 'decision' ? ' ink' : ''}` }, r.text),
-          r.failed ? h('span', { class: 'act-fail' }, h('span', { class: 'dot bad' }), 'Failed') : null,
-          r.chip ? h('span', { class: `act-rchip${r.chip.fixed ? ' fixed' : ''}` }, r.chip.text, r.chip.value ? h('b', null, ` · ${r.chip.value}`) : null) : null),
-        h('span', { class: 'act-ago' }, ago(r.at)));
-      return on ? [row, h('div', { class: `act-open${r.failed ? ' failed' : ''}` }, rowDetail(r, L))] : row;
-    }) : h('div', { class: 'empty act-empty' }, S.error || (S.entries.length ? 'Nothing matches.' : 'Nothing has happened yet.'));
+    const all = rows();
+    const shown = all.slice(0, S.rows);
+    const head = h('div', { class: 'act-row act-head' }, h('span', null, 'Who'), h('span', null, 'Where'), h('span', null, 'Action or decision'), h('span', { class: 'act-ago' }, 'Time'));
+    const body = shown.length ? shown.map((r) => {
+      const on = S.selKey === r.key;
+      const copyIds = new Set((S.map?.testCopies ?? []).map((c) => c.target));
+      const whereEl = r.studio
+        ? h('button', {
+          class: 'tcard-link', style: { fontSize: '12.5px' },
+          onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/devices/${copyIds.has(r.studio) ? 'copy' : 'window'}/${encodeURIComponent(r.studio)}`, { fromLabel: 'Activity', fromHash: location.hash }); },
+        }, [r.machineLabel, r.place].filter(Boolean).join(' › '))
+        : r.machine
+          ? h('button', {
+            class: 'tcard-link', style: { fontSize: '12.5px' },
+            onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/devices/machine/${encodeURIComponent(r.machine)}`, { fromLabel: 'Activity', fromHash: location.hash }); },
+          }, r.machineLabel)
+          : h('span', { class: 'muted' }, '—');
+
+      const row = h('div', {
+        class: `act-row more${on ? ' on' : ''}${r.failed ? ' failed' : ''}`, role: 'button', tabindex: 0,
+        onclick: () => { S.selKey = on ? null : r.key; drawFeed(); },
+      },
+      h('span', { class: 'act-who' }, r.failed ? h('span', { class: 'dot bad' }) : null, r.who),
+      h('span', { class: 'act-where' }, whereEl),
+      h('span', { class: 'act-text' }, h('span', { class: 'act-text-t' }, r.text), r.chip ? h('span', { class: 'act-rchip' }, r.chip) : null),
+      h('span', { class: 'act-ago', title: `${ago(r.at)} ago` }, localTime(r.at)));
+
+      if (!on) return row;
+      const e = r.entry;
+      const def = e.rule ? (S.settings?.rules ?? []).find((x) => x.id === e.rule) : null;
+      return [row, h('div', { class: 'act-open' },
+        r.failed ? h('div', { style: { fontSize: '12.5px', color: 'var(--critical)', fontWeight: 500 } }, `Failed${e.error ? `: ${e.error}` : ' — call returned an error.'}`) : null,
+        r.text && r.text.length > 52 ? h('div', { style: { fontSize: '12.5px', color: 'var(--ink-2)', lineHeight: '1.45', maxWidth: '680px' } }, r.text) : null,
+        e.rule ? h('div', { class: 'act-because' },
+          h('div', { style: { fontWeight: 600, color: 'var(--ink)' } }, e.ruleTitle || e.rule),
+          def?.why ? h('div', { style: { fontSize: '12.5px', color: 'var(--desc)' } }, def.why) : null,
+          h('div', null, h('button', {
+            class: 'btn small',
+            onclick: () => ctx.jumpTo(settingRouteFor(e.rule, e.machine), { fromLabel: 'Activity', fromHash: location.hash }),
+          }, 'Open setting ›'))) : null,
+        h('details', { class: 'tech-fold', style: { marginTop: 0, paddingTop: 0, borderTop: 0 } },
+          h('summary', null, 'Technical ▸'),
+          h('dl', { class: 'tech-kv' },
+            e.tool ? [h('dt', null, 'Tool'), h('dd', { class: 'mono' }, e.tool)] : null,
+            typeof e.ms === 'number' ? [h('dt', null, 'Duration'), h('dd', null, `${e.ms} ms`)] : null,
+            e.constant ? [h('dt', null, 'Constant'), h('dd', { class: 'mono' }, e.constant)] : null)))];
+    }) : h('div', { class: 'empty' }, S.error || 'No matching activity.');
+
     const foot = h('div', { class: 'act-foot' },
-      all.length > rows.length ? h('button', { class: 'act-more', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, '▾ Show older') : h('span'),
-      S.filter === 'changes' && c.reads ? h('span', { class: 'muted' }, `${c.reads} read-only ${c.reads === 1 ? 'call' : 'calls'} hidden`) : null);
-    render(feed, head, body, foot);
+      all.length > shown.length ? h('button', { class: 'btn small ghost', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, 'Show older') : h('span'),
+      h('span', null, `${all.length} ${all.length === 1 ? 'entry' : 'entries'}`));
+    render(feedEl, head, body, foot);
   }
 
   function drawPlaytests() {
     const pt = S.playtests;
-    const now = Date.now();
     const L = labels();
     const copies = pt?.copies ?? [];
-    const queue = pt?.queue ?? {};
+    const studiosById = new Map((S.map?.studios ?? []).map((s) => [s.id, s]));
     const machineIds = new Set(copies.map((c) => c.machine));
     for (const m of S.map?.machines ?? []) if ((m.roles ?? []).includes('playtests')) machineIds.add(m.id);
-    for (const id of Object.keys(queue)) if ((queue[id]?.waiting ?? []).length) machineIds.add(id.split(':')[0]);
-    render(playtests,
-      h('div', { class: 'act-pt-head', id: 'playtests' }, h('h2', null, 'Playtests'), h('span', { class: 'act-pt-range' }, 'Last 30 min')),
-      machineIds.size ? [...machineIds].map((id) => machineCard(id, copies.filter((c) => c.machine === id), queue, now, L, pt?.idleCloseMinutes ?? 0))
-        : h('div', { class: 'card act-none' }, 'No machine takes playtests yet.'));
-    if ((rest[0] === 'playtests' || rest[0] === 'run') && !scrolled) { scrolled = true; playtests.scrollIntoView({ block: 'start' }); }
-  }
-  let scrolled = false;
 
-  function machineCard(id, copies, queue, now, L, idleClose) {
-    const m = (S.map?.machines ?? []).find((x) => x.id === id);
-    const max = Number(ruleValue('testCopies.maxPerMachine', id)) || copies.length;
-    const warm = ruleValue('playtests.warmupSeconds', id);
-    const waiting = Object.entries(queue).filter(([sid]) => sid.split(':')[0] === id).flatMap(([sid, q]) => (q?.waiting ?? []).map((w) => ({ ...w, studio: sid })));
-    const start = now - WINDOW_PAST; const end = now + WINDOW_AHEAD;
-    const pct = (t) => `${(100 * (t - start)) / (end - start)}%`;
-    const width = (a, b) => `${(100 * (b - a)) / (end - start)}%`;
-    const open = copies.filter((c) => c.state === 'open').length;
-    return h('div', { class: 'card act-mc' },
-      h('div', { class: 'act-mc-head' },
-        icon(m?.remote ? 'laptop' : 'monitor', 'act-mc-ic'),
-        h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id),
-        m ? h('span', { class: 'tag' }, reachTag(m.reach)) : null,
-        h('span', { class: 'act-mc-r' },
-          h('span', { class: 'act-slots', 'aria-hidden': 'true' }, Array.from({ length: Math.max(max, copies.length) }, (_, i) => h('i', { class: i < copies.length ? 'on' : null }))),
-          h('span', null, h('b', null, `${copies.length} / ${max}`), ' test copies'),
-          waiting.length ? [h('span', { class: 'act-dotsep' }, '·'), h('span', null, h('b', null, String(waiting.length)), ' waiting')] : null)),
-      h('div', { class: 'act-tl' },
-        h('div', { class: 'act-lane act-axis' }, h('span'),
-          h('span', { class: 'act-track' },
-            [[WINDOW_PAST, '30 min ago'], [20 * MIN, '20'], [10 * MIN, '10']].map(([back, label]) => h('span', { class: 'act-tick', style: { left: pct(now - Number(back)) } }, label)),
-            h('span', { class: 'act-tick now', style: { left: pct(now) } }, 'now'))),
-        copies.length ? copies.map((c) => {
-          const lane = laneOf(c, S.playtests?.timeline ?? [], queue, now, idleClose);
-          const place = L.studios.get(c.target) || placeName(c);
-          const word = { edit: 'Edit', play: 'Play', idle: 'idle' }[lane.mode];
-          const by = openerOf(c, S.playtests?.timeline ?? []);
-          const mins = Math.max(0, Math.round((now - lane.since) / MIN));
-          return h('div', { class: 'act-lane' },
-            h('span', { class: 'act-lane-l' }, h('span', { class: 'act-lane-n', title: c.purpose || '' }, icon('flask', `act-flask${c.state !== 'starting' && lane.mode !== 'idle' ? ' on' : ''}`), c.purpose || 'Unnamed copy'),
-              h('span', { class: 'act-lane-s' }, [place, by, c.state === 'starting' ? 'starting' : `${word} ${mins}m`].filter(Boolean).join(' · '))),
-            h('span', { class: 'act-track' },
-              lane.segs.map((s) => h('span', { class: `act-seg ${s.kind}`, style: { left: pct(s.from), width: width(s.from, s.to) }, 'data-tip': `${{ edit: 'Edit', play: 'Play', idle: 'Idle' }[s.kind]} · ${Math.max(1, Math.round((s.to - s.from) / MIN))} min` },
-                (s.to - s.from) > 3 * MIN ? { edit: 'Edit', play: 'Play', idle: 'Idle' }[s.kind] : '')),
-              lane.closesAt && lane.closesAt > now ? h('span', { class: 'act-seg ghost', style: { left: pct(now), width: width(now, Math.min(lane.closesAt, end)) } }, `closes in ${Math.max(1, Math.round((lane.closesAt - now) / MIN))} min`) : null,
-              h('span', { class: 'act-now', style: { left: pct(now) } })));
-        }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }, h('span', { class: 'act-now', style: { left: pct(now) } }))),
-        h('div', { class: 'act-lane act-wait' },
-          h('span', { class: 'act-lane-l' }, h('span', { class: 'act-lane-n' }, 'Waiting')),
-          h('span', { class: 'act-track' },
-            waiting.length ? h('span', { class: 'act-wait-t', style: { right: `${100 - parseFloat(pct(now))}%` } },
-              waiting.map((w) => `${w.label || 'An agent'} · ${ago(w.since)}`).join('   ')) : h('span', { class: 'act-wait-none' }, open ? 'Nobody' : ''),
-            waiting.length ? h('span', { class: 'act-wait-hatch', style: { left: `calc(${pct(now)} - 14px)` } }) : null,
-            h('span', { class: 'act-now', style: { left: pct(now) } })))),
-      h('div', { class: 'act-mc-foot' },
-        h('span', { class: 'act-legend' }, h('i', { class: 'edit' }), 'Edit', h('i', { class: 'play' }), 'Play', h('i', { class: 'idle' }), 'Idle'),
-        h('span', { class: 'act-mc-facts' },
-          h('span', null, `${max} at once`),
-          warm !== undefined && warm !== null ? h('span', null, `Warm-up ${warm} s`) : null,
-          idleClose ? h('span', null, `Idle close ${idleClose} min`) : null)));
+    render(playtestsEl,
+      h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests'), h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Click any copy to inspect on Devices')),
+      machineIds.size ? [...machineIds].map((id) => {
+        const m = (S.map?.machines ?? []).find((x) => x.id === id);
+        const mine = copies.filter((c) => c.machine === id);
+        const now = Date.now(); const start = now - WINDOW_PAST;
+        const pct = (t) => `${Math.max(0, Math.min(100, (100 * (t - start)) / WINDOW_PAST))}%`;
+        return h('div', { class: 'card act-mc' },
+          h('div', { class: 'act-mc-head' },
+            icon(m?.remote ? 'laptop' : 'monitor'),
+            h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id),
+            m ? h('span', { class: 'tag' }, reachTag(m.reach)) : null,
+            h('span', { class: 'act-mc-r' }, h('b', null, String(mine.length)), ` ${mine.length === 1 ? 'test copy' : 'test copies'}`)),
+          h('div', { class: 'act-tl' },
+            h('div', { class: 'act-lane act-axis' }, h('span'),
+              h('span', { class: 'act-track' },
+                h('span', { class: 'act-tick', style: { left: '0%' } }, '30 min ago'),
+                h('span', { class: 'act-tick', style: { left: '33%' } }, '20m'),
+                h('span', { class: 'act-tick', style: { left: '66%' } }, '10m'),
+                h('span', { class: 'act-tick now', style: { left: '100%' } }, 'now'))),
+            mine.length ? mine.map((c) => {
+              const s = studiosById.get(c.target);
+              // Single source of truth with Devices: inUse = active!
+              const active = Boolean(s?.inUse);
+              const game = s?.place?.name || (c.project && !/^\d+$/.test(String(c.project)) ? c.project : 'Game');
+              const opened = Math.max(start, Date.parse(c.openedAt) || (now - 5 * MIN));
+              const stateText = active ? 'Agent working' : c.closesAt ? `Idle · closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : 'Idle';
+              const wPct = Math.max(8, (100 * (now - opened)) / WINDOW_PAST);
+              const lPct = Math.min(100 - wPct, Math.max(0, (100 * (opened - start)) / WINDOW_PAST));
+              return h('div', {
+                class: 'act-lane click', role: 'button', tabindex: 0,
+                onclick: () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: '#/activity' }),
+              },
+              h('span', { class: 'act-lane-l' },
+                h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), c.purpose || 'Test copy'),
+                h('span', { class: 'act-lane-s' }, `${game} · ${stateText}`)),
+              h('span', { class: 'act-track' },
+                h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : 'Idle'),
+                h('span', { class: 'act-now', style: { left: '100%' } })));
+            }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
+      }) : h('div', { class: 'card empty', style: { padding: '18px' } }, 'No machine takes playtests yet.'));
   }
 
-  // ------------------------------------------------------------ an opened row
-
-  const section = (title, ...kids) => h('section', { class: 'act-sec' }, h('div', { class: 'act-sec-t' }, title), kids);
-  const facts = (pairs) => h('dl', { class: 'act-facts' }, pairs.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
-
-  /** Only what the row does not already say: the setting and why, what the agent was told, the call's tool and result. */
-  function rowDetail(row, L) {
-    const e = row.entry;
-    // A long line wraps in the opened row itself (CSS), so its text is never repeated here.
-    const full = null;
-    const told = e.agentText && String(e.agentText).trim() !== String(e.summary ?? '').trim() ? e.agentText : '';
-    if (row.kind === 'decision') {
-      const def = e.rule ? (S.settings?.rules ?? []).find((r) => r.id === e.rule) : null;
-      const scope = { machine: `Set for ${L.machines.get(e.machine) ?? e.machine ?? 'this machine'}`, default: 'Default', preset: 'Default', user: 'Set by you · every machine', place: 'Set for this place' }[e.valueFrom] ?? '';
-      const href = e.rule ? settingHref(e.rule, e.machine) : null;
-      return [full,
-        h('div', { class: 'act-open-grid' },
-          e.rule ? section('Because of',
-            h('div', { class: 'act-because' },
-              h('div', { class: 'act-because-t' }, shield('act-shield'), h('span', null, e.ruleTitle || e.rule), formatValue(e.value, e.rule) ? h('span', { class: 'act-val' }, formatValue(e.value, e.rule)) : null),
-              scope ? h('div', { class: 'act-because-s' }, scope) : null,
-              def?.why ? h('p', { class: 'act-why' }, def.why) : null,
-              href ? h('a', { class: 'btn small act-open-set', href }, 'Open setting') : null))
-            : e.constant ? section('Because of',
-              h('div', { class: 'act-because' },
-                h('div', { class: 'act-because-t' }, shield('act-shield'), h('span', { class: 'mono' }, e.constant), e.value !== undefined && typeof e.value !== 'object' ? h('span', { class: 'act-val' }, String(e.value)) : null),
-                h('div', { class: 'act-because-s' }, 'Fixed: the same on every install, not a setting'))) : null,
-          told ? section('The agent was told', h('div', { class: 'act-told mono' }, told)) : null)];
-    }
-    if (row.kind === 'call') {
-      return [full, facts([
-        ['Tool', h('span', { class: 'mono' }, e.tool)],
-        ['Took', typeof e.ms === 'number' ? took(e.ms / 1000) || `${e.ms} ms` : null],
-        ['Result', e.isError ? h('span', { class: 'act-bad' }, h('span', { class: 'dot bad' }), 'Failed') : 'OK'],
-        ['Studio', e.studio ? h('span', { class: 'mono' }, e.studio) : null],
-      ])];
-    }
-    return full;
-  }
-
-  // ------------------------------------------------------------ helpers that need state
-
-  function ruleValue(id, machine) {
-    const r = (S.settings?.rules ?? []).find((x) => x.id === id);
-    if (!r) return undefined;
-    return r.machines?.[machine]?.value ?? r.global?.value ?? r.default;
-  }
-
-  function settingHref(rule, machine) {
-    for (const [page, def] of Object.entries(settingsPages)) {
-      if ((def?.sections ?? []).some((sec) => (sec.rows ?? []).includes(rule))) return `#/settings/${page}`;
-    }
-    if (machine) return `#/settings/machine/${encodeURIComponent(machine)}`;
-    return '#/settings';
-  }
-
-  // ------------------------------------------------------------ start
-
-  settingsPages = await import('./settings.js').then((m) => m.PAGES ?? {}, () => ({}));
   await load();
-  if (rest[0] === 'decision' && !S.sel) {
-    const d = feedRows(S.entries, { filter: 'decisions' }, labels())[0];
-    if (d) { S.sel = { type: 'row', key: d.key }; draw(); }
-  }
-  let first = true; // poll() runs at once; the first load already ran
-  const stop = poll(async () => { if (first) { first = false; return; } await load(); }, POLL_MS);
+  const stop = poll(load, POLL_MS);
   return () => { alive = false; stop(); };
 }
-
-// ------------------------------------------------------------------ small helpers
-
-/** The shield that marks a gateway decision. @param {string} cls */
-function shield(cls) {
-  return svg('svg', { viewBox: '0 0 16 16', class: cls, 'aria-hidden': 'true' }, svg('path', { d: 'M8 1.5 13.5 3.5v4.2c0 3.1-2.3 5.6-5.5 6.8-3.2-1.2-5.5-3.7-5.5-6.8V3.5z', fill: 'currentColor' }));
-}
-const capital = (s) => (s ? String(s)[0].toUpperCase() + String(s).slice(1) : '');
-const humanKey = (k) => capital(String(k).replace(/[-_]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase());
-const placeName = (c) => (c.project ? String(c.project) : c.placeId ? `Place ${c.placeId}` : '');

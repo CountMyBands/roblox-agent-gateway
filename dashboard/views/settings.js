@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago } from '../ui.js';
+import { h, render, icon, svg, ago, showToast, notifyShell } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -81,7 +81,7 @@ export function approvalLists(R) {
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
+  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
@@ -94,7 +94,9 @@ export const MACHINE_SECTIONS = [
  * Connection section now that the desktop app (app/shell.js) reads it.
  * @type {Map<string, string>}
  */
-export const NOT_SHOWN_YET = new Map();
+export const NOT_SHOWN_YET = new Map([
+  ['machines.os', 'Auto-detected from the machine; not shown as a user setting (the user, 2026-12-05).'],
+]);
 
 /** Rows the hub's own page leaves out: the hub is always on and always approves. */
 const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);
@@ -380,7 +382,7 @@ const cache = { settings: null, status: null, map: null, tools: null, history: n
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (h: string) => void}} ctx */
 export async function mount(ctx) {
   const root = ctx.overlay();
-  const st = { route: parseRoute(ctx.rest), query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, adding: false, focusAdd: false };
+  const st = { route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, adding: false, focusAdd: false };
   const hub = isHub();
   let alive = true;
 
@@ -410,7 +412,9 @@ export async function mount(ctx) {
       const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
       return {
         id, name: label || s?.label || mm?.label || id, hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
-        configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown', enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
+        configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
+        signedOut: mm?.signIn === 'signed_out' || s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || mm?.robloxAuth === 'signed_out' || Boolean(mm?.signedOut || s?.signedOut),
+        enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
       };
     });
   }
@@ -441,6 +445,14 @@ export async function mount(ctx) {
       else await post('/settings', { ...where, value: body.value });
       st.errors.delete(key);
       await reloadAfter(rule);
+      notifyShell();
+      const latest = cache.history?.[0];
+      if (latest && latest.rule === rule && !body.reset) {
+        const title = rules().get(rule)?.title ?? rule;
+        showToast(`Saved ${title}`, { actionLabel: 'Undo', onAction: () => { void undo(latest); } });
+      } else {
+        showToast(body.reset ? 'Reset to default' : 'Saved');
+      }
     } catch (e) {
       st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
     }
@@ -557,7 +569,7 @@ export async function mount(ctx) {
 
     let line = lineOf(rule.id, m, rule);
     if (scope === 'global') { const ov = overrideLine(rule, nameOf); if (ov) line = line ? h('span', null, line, ' ', ov) : ov; }
-    return h('div', { class: 'set-row', 'data-rule': rule.id },
+    return h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
       h('div', { class: 'set-txt' },
         h('div', { class: 'set-name', title: rule.why }, titleBits(rule, { perMachine: scope === 'global' && rule.scopes.includes('machine') })),
         line ? h('div', { class: 'set-desc' }, line) : null,
@@ -776,13 +788,21 @@ export async function mount(ctx) {
 
   function machinePage(m) {
     const R = rules(); const placed = placeRules(cache.settings.rules);
-    const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
+    const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.signedOut ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Signed out') : m.hub ? h('span', { class: 'muted' }, 'This PC')
       : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
-    const out = MACHINE_SECTIONS.map((s) => {
-      if (s.rows[0] === '@tools') return toolsSection('machine', m);
+    const out = [];
+    if (m.signedOut) {
+      out.push(h('div', { class: 'set-alert-banner', role: 'alert' },
+        h('span', { class: 'dot bad' }),
+        h('div', null,
+          h('b', null, `Roblox Studio is signed out on ${m.name}`),
+          h('span', { class: 'muted' }, 'Open Roblox Studio on that machine and sign in so agents can run playtests there again.'))));
+    }
+    for (const s of MACHINE_SECTIONS) {
+      if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
       const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id))).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
-      return section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {});
-    });
+      out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
+    }
     if (placed.otherMachine.length) out.push(section('Other', null, placed.otherMachine.map((id) => ruleRow(R.get(id), 'machine', m))));
     return out;
   }
@@ -904,7 +924,7 @@ export async function mount(ctx) {
       h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
       ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
-        m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
+        m.signedOut ? h('span', { class: 'dot bad', title: 'Signed out of Roblox Studio' }) : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       isHub() ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null, // only the hub pairs machines
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
@@ -966,6 +986,10 @@ export async function mount(ctx) {
     hubDialog(), lockDialog());
 
     root.querySelector('.set-body').scrollTop = scroll;
+    if (st.highlight && !st.didScrollHl) {
+      const hlEl = root.querySelector(`[data-rule="${CSS.escape(st.highlight)}"]`);
+      if (hlEl) { st.didScrollHl = true; hlEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    }
     const dlg = root.querySelector('.hub-dlg');
     if (dlg && !hadDialog) { /** @type {HTMLElement} */ (dlg.querySelector('[data-autofocus]'))?.focus(); return; }
     if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-add'))?.focus(); return; }

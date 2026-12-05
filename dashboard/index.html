@@ -16,10 +16,21 @@
     <div class="side-foot" id="side-foot"></div>
   </aside>
   <main class="main">
-    <header class="topbar"><h1 id="title"></h1><div class="right" id="actions"></div></header>
+    <header class="topbar">
+      <div class="topbar-l">
+        <div id="return-slot"></div>
+        <h1 id="title"></h1>
+      </div>
+      <div class="topbar-r">
+        <div id="triage-slot"></div>
+        <div class="right" id="actions"></div>
+      </div>
+    </header>
     <div id="banner"></div>
     <section class="view" id="view" tabindex="-1"></section>
   </main>
   <div id="overlay"></div>
+  <div id="jump"></div>
+  <div id="toast" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

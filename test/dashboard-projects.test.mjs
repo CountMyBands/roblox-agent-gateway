@@ -98,12 +98,13 @@ after(async () => { await b?.close(); await srv?.close(); await g?.close(); });
 
 const stateOf = async () => (await g.api('GET', '/rojo/projects')).body.projects.find((p) => p.id === projectId)?.state;
 
-test('#/projects/<id> opens that project in place; Stop, Start and Restart work from the page; Remove asks first', { skip: NO_CHROME }, async () => {
+test('#/projects/<id> highlights that project in place with inline Start, Stop, Restart and Remove (no dropdown/expand)', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=1#/projects/${encodeURIComponent(projectId)}&admin=test`);
-  await b.waitFor(`${ROW(projectId)}?.classList.contains('open') && !!${ROW(projectId)}.querySelector('.pj-drawer')`, 15000, 'the project open in place');
+  await b.waitFor(`${ROW(projectId)}?.classList.contains('hi') && !!${ROW(projectId)}.querySelector('.pj-acts button')`, 15000, 'the project highlighted with inline buttons');
   assert.equal(await b.eval('document.querySelector("#title").textContent'), 'Projects', 'never Devices');
   assert.equal(await b.eval(`location.hash`), `#/projects/${encodeURIComponent(projectId)}`);
-  const click = (label) => b.eval(`(() => { const x = [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((y) => y.textContent.trim() === ${JSON.stringify(label)}); if (!x) return 'missing'; x.click(); return 'clicked'; })()`);
+  assert.equal(await b.eval(`!!${ROW(projectId)}.querySelector('.pj-drawer')`), false, 'no dropdown drawer');
+  const click = (label) => b.eval(`(() => { const x = [...${ROW(projectId)}.querySelectorAll('button')].find((y) => y.textContent.trim() === ${JSON.stringify(label)}); if (!x) return 'missing'; x.click(); return 'clicked'; })()`);
 
   assert.notEqual(await click('Stop'), 'missing');
   await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop to stop the server');
@@ -116,29 +117,23 @@ test('#/projects/<id> opens that project in place; Stop, Start and Restart work 
   assert.notEqual(await click('Restart'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');
 
-  // The drawer's buttons are off while an action runs: wait for the Restart to finish drawing.
-  await b.waitFor(`!${ROW(projectId)}.querySelector('.pj-drawer .pj-wait') && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Remove' && !y.disabled)`, 15000, 'the Restart to finish');
+  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('button')].some((y) => y.textContent.trim() === 'Remove' && !y.disabled)`, 15000, 'the Restart to finish');
 
-  // Remove asks in place; Cancel keeps it.
+  // Remove asks inline on the row; Cancel keeps it.
   assert.notEqual(await click('Remove'), 'missing');
-  await b.waitFor(`/from RAG\\? Its files on disk are not touched/.test(${ROW(projectId)}.querySelector('.pj-ask')?.textContent ?? '')`, 5000, 'the Remove confirm');
+  await b.waitFor(`/files on disk are not touched/.test(${ROW(projectId)}.querySelector('.inline-ask')?.textContent ?? '')`, 5000, 'the Remove confirm');
   assert.notEqual(await click('Cancel'), 'missing');
-  assert.ok(await stateOf(), 'Cancel removed nothing (the project is still listed; it may still be finishing its restart)');
-
-  // A click on the row closes it; the URL follows.
-  await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
-  await b.waitFor(`!${ROW(projectId)}.classList.contains('open') && location.hash === '#/projects'`, 5000, 'the row to close');
+  assert.ok(await stateOf(), 'Cancel removed nothing');
   assert.deepEqual(b.errors, []);
 });
 
-test('the row\'s quick Stop (on hover) works without opening it', { skip: NO_CHROME }, async () => {
+test('inline Stop and Start work directly from the Projects overview row', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=2#/projects&admin=test`);
-  await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-qacts button')`, 15000, 'the row and its quick actions');
-  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].find((x) => x.textContent.trim() === 'Stop').click()`);
-  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'the quick Stop');
-  assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'it stayed closed');
-  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].some((x) => x.textContent.trim() === 'Start')`, 10000, 'the row to offer Start');
-  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-qacts button')].find((x) => x.textContent.trim() === 'Start').click()`);
-  await waitFor(async () => (await stateOf()) === 'running', 15000, 'the quick Start');
+  await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-acts button')`, 15000, 'the row and its inline actions');
+  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-acts button')].find((x) => x.textContent.trim() === 'Stop').click()`);
+  await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'inline Stop');
+  await b.waitFor(`[...${ROW(projectId)}.querySelectorAll('.pj-acts button')].some((x) => x.textContent.trim() === 'Start')`, 10000, 'the row to offer Start');
+  await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-acts button')].find((x) => x.textContent.trim() === 'Start').click()`);
+  await waitFor(async () => (await stateOf()) === 'running', 15000, 'inline Start');
   assert.deepEqual(b.errors, []);
 });

@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, notifyShell } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -159,6 +159,8 @@ export function historyItems(history, pending = []) {
   const push = (request, row, decision, by, at, res, out) => items.push({
     key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
     decision, how: howOf(request, decision, by, res, out), bad: decision === 'Declined' || decision === 'Failed', by, asked: request.model || '', at,
+    uploadedAs: request.signer?.label || request.account || '',
+    grant: request.grant || '',
     assetId: res?.ok && res.id ? String(res.id) : null,
     // The screening declined the whole request: the hub may reopen it to decide itself (UPLOADS_OWNER_REVIEW).
     reviewable: Boolean(request.ownerReviewable),
@@ -325,6 +327,7 @@ export async function mount(ctx) {
       else await post(`/uploads/requests/${request.id}/approve`, { declineImages: decision.declineImages, ...(request.ownerReview ? { confirmOverride: true } : {}) });
       S.staged.delete(k);
       if (String(S.sel?.id) === k) S.sel = null;
+      notifyShell();
     } catch (e) {
       if (e?.status === 403 && (e.body?.reason === 'devices.canApprove' || !isHub())) S.viewOnly = true;
       else S.failures.set(k, e?.message || 'The decision did not go through.');
@@ -603,11 +606,29 @@ export async function mount(ctx) {
       h('p', { class: 'up-v-reason clear-note' }, note));
   }
 
-  /** The keys on the panel's controls: ←/→, A, D, F, Space, Esc. @param {KeyboardEvent} e */
+  /** The keys on the panel's controls: ←/→, A, D, F, Space, Esc (and ←/→/Space/Esc on History). @param {KeyboardEvent} e */
   function onKey(e) {
-    if (!alive || S.tab !== 'waiting' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    if (!alive || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     const target = /** @type {*} */ (e.target);
     if (target?.closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('.up-lightbox')) return;
+    if (S.tab === 'history') {
+      const shown = historyFiltered();
+      const at = S.histSel ? shown.findIndex((x) => x.key === S.histSel) : -1;
+      const sel = at >= 0 ? shown[at] : null;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        if (!shown.length) return;
+        e.preventDefault();
+        const by = e.key === 'ArrowRight' ? 1 : -1;
+        S.histSel = shown[at < 0 ? (by > 0 ? 0 : shown.length - 1) : (at + by + shown.length) % shown.length].key;
+        drawBody();
+        return;
+      }
+      if (!sel) return;
+      if (e.key === ' ') { e.preventDefault(); lightbox(sel); }
+      else if (e.key === 'Escape') { e.preventDefault(); S.histSel = null; drawBody(); }
+      return;
+    }
+    if (S.tab !== 'waiting') return;
     const request = current();
     if (!request) return;
     const list = visibleRows(request);
@@ -645,47 +666,84 @@ export async function mount(ctx) {
     root.querySelector(`.up-tile[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
-  /** History: everything decided, as tiles (uploaded, declined, cancelled…); one opens its asset id, who decided and who asked. */
-  function historyView() {
+  function historyFiltered() {
     const all = historyItems(S.list?.history ?? [], pending());
     const q = S.search.trim().toLowerCase();
-    const shown = all.filter((x) => (S.histFilter === 'all' || (S.histFilter === 'uploaded' ? x.decision === 'Uploaded' : x.decision === 'Declined'))
+    return all.filter((x) => (S.histFilter === 'all' || (S.histFilter === 'uploaded' ? x.decision === 'Uploaded' : x.decision === 'Declined'))
       && (!q || `${x.name} ${x.game} ${x.assetId ?? ''} ${x.asked}`.toLowerCase().includes(q)));
+  }
+
+  /** History: everything decided, as tiles; opening one uses the exact same 384px right side panel as Waiting. */
+  function historyView() {
+    const all = historyItems(S.list?.history ?? [], pending());
+    const shown = historyFiltered();
     const sel = shown.find((x) => x.key === S.histSel) ?? null;
     return h('div', { class: 'up up-hist' },
       h('section', { class: 'up-ws' },
-        h('div', { class: 'up-bar' },
-          h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-            [['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', { class: S.histFilter === id ? 'on' : null, onclick: () => { S.histFilter = id; drawBody(); } }, label))),
-          h('span', { class: 'up-bar-r muted' }, `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`)),
-        h('div', { class: 'up-grid-wrap' },
-          shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
-            // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
-            const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
-            return h('button', {
-              class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: x.assetId ? `${x.name} · rbxassetid://${x.assetId}` : x.name, onclick: () => { S.histSel = x.key; drawBody(); },
-            },
-            h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
-            h('span', { class: 'up-tile-name' }, stripExt(x.name)),
-            h('span', { class: 'up-tile-sub', title: x.how }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
-          })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing decided yet.')),
-        sel ? histDetail(sel) : null));
+        h('div', { class: `up-split${sel ? ' has-insp' : ''}` },
+          h('div', { class: 'up-grid-pane' },
+            h('div', { class: 'up-bar' },
+              h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
+                [['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', { class: S.histFilter === id ? 'on' : null, onclick: () => { S.histFilter = id; drawBody(); } }, label))),
+              h('span', { class: 'up-bar-r muted' }, `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`)),
+            h('div', { class: 'up-grid-wrap' },
+              shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
+                // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
+                const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
+                return h('button', {
+                  class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: x.assetId ? `${x.name} · rbxassetid://${x.assetId}` : x.name, onclick: () => { S.histSel = x.key; drawBody(); },
+                },
+                h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
+                h('span', { class: 'up-tile-name' }, stripExt(x.name)),
+                h('span', { class: 'up-tile-sub', title: x.how }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
+              })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing decided yet.'))),
+          sel ? histInspector(shown, sel) : null)));
   }
 
-  function histDetail(x) {
-    const cell = (label, value, cls) => h('div', { class: 'up-hd-cell' }, h('div', { class: 'up-hd-l' }, label), h('div', { class: `up-hd-v ${cls ?? ''}` }, value));
-    return h('div', { class: 'up-detail up-hd', role: 'region', 'aria-label': 'Selected item' },
-      h('div', { class: 'up-detail-prev small' }, thumb(x.url, x.kind, 'up-big')),
-      h('div', { class: 'up-hd-cell wide' }, h('div', { class: 'up-hd-l' }, 'Item'), h('div', { class: 'up-hd-v' }, x.name), h('div', { class: 'up-hd-s' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
-      h('div', { class: 'up-hd-cell up-hd-out' }, h('div', { class: 'up-hd-l' }, 'Outcome'),
-        h('div', { class: 'up-hd-v' }, x.bad ? h('span', { class: 'up-bad' }, h('span', { class: 'dot bad' }), x.decision) : x.decision),
-        h('div', { class: 'up-hd-s', title: x.how }, x.how)),
-      x.assetId ? cell('Asset ID', `rbxassetid://${x.assetId}`, 'mono') : null,
-      cell('When', x.at ? when(x.at) : '—'),
-      cell('Asked by', x.asked || '—'),
-      x.assetId ? h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID') : null,
-      x.reviewable && isHub() ? h('button', { class: 'btn small', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null,
-      S.reviewError ? h('div', { class: 'up-hd-s up-bad' }, S.reviewError) : null);
+  /** Same 384px right side panel as Waiting: stepper, Space lightbox, outcome card, details, Copy Asset ID / Review it myself. */
+  function histInspector(list, x) {
+    const pos = list.findIndex((item) => item.key === x.key);
+    const step = (by) => {
+      if (!list.length) return;
+      S.histSel = list[(Math.max(pos, 0) + by + list.length) % list.length].key;
+      drawBody();
+    };
+    const close = () => { S.histSel = null; drawBody(); };
+    return h('aside', { class: 'up-insp', role: 'region', 'aria-label': 'Selected item' },
+      h('div', { class: 'up-insp-bar' },
+        h('div', { class: 'up-stepper' },
+          h('button', { class: 'up-step-btn', title: 'Previous (←)', 'aria-label': 'Previous item', disabled: list.length < 2 || null, onclick: () => step(-1) }, '←'),
+          h('span', { class: 'up-pos' }, h('b', null, String(pos + 1)), ` of ${list.length}`),
+          h('button', { class: 'up-step-btn', title: 'Next (→)', 'aria-label': 'Next item', disabled: list.length < 2 || null, onclick: () => step(1) }, '→')),
+        h('button', { class: 'up-close-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: close }, h('kbd', { class: 'kbd' }, 'Esc'), closeIcon())),
+      h('div', { class: 'up-insp-body' },
+        h('button', { class: `up-stage${x.bad ? ' flag-bad' : ''}`, title: 'Full size (Space)', onclick: () => lightbox(x) },
+          thumb(x.url, x.kind, 'up-stage-img'),
+          h('span', { class: 'up-zoom-chip' }, zoomIcon(), 'Space')),
+        h('div', { class: 'up-ident' },
+          h('h3', { class: 'up-fname', title: x.name }, x.name),
+          h('span', { class: 'up-fspec' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
+        h('div', { class: `up-verdict${x.bad ? ' flag-bad' : ''}` },
+          h('div', { class: 'up-v-head' }, x.bad ? warnIcon() : checkIcon(),
+            h('span', { class: 'up-v-sev' }, x.decision)),
+          h('p', { class: `up-v-reason${x.bad ? '' : ' clear-note'}` }, x.how || '—')),
+        h('dl', { class: 'tech-kv up-hist-meta' },
+          x.game ? [h('dt', null, 'Game'), h('dd', null, x.game)] : null,
+          x.uploadedAs ? [h('dt', null, 'Uploaded as'), h('dd', null, x.uploadedAs)] : null,
+          x.grant ? [h('dt', null, 'Game grant'), h('dd', null, x.grant)] : null,
+          h('dt', null, 'When'), h('dd', null, x.at ? when(x.at) : '—'),
+          h('dt', null, 'Asked by'), h('dd', null, x.asked || '—'),
+          x.assetId ? [h('dt', null, 'Asset ID'), h('dd', { class: 'mono' }, `rbxassetid://${x.assetId}`)] : null),
+        h('div', { class: 'up-hist-acts' },
+          x.assetId ? h('button', {
+            class: 'btn primary',
+            onclick: async (e) => {
+              const ok = await copyText(`rbxassetid://${x.assetId}`, 'Copied Asset ID');
+              if (ok) { e.currentTarget.textContent = 'Copied'; window.setTimeout(() => { if (alive) drawBody(); }, 1500); }
+            },
+          }, icon('copy'), 'Copy Asset ID') : null,
+          x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
+        S.reviewError ? h('div', { class: 'up-note bad', style: { margin: '10px 0 0' } }, h('span', { class: 'dot bad' }), S.reviewError) : null));
   }
 
   /** "Review it myself" (UPLOADS_OWNER_REVIEW): reopens the declined request in Waiting, the same files, nothing re-filed. @param {*} id */
@@ -695,6 +753,7 @@ export async function mount(ctx) {
       await post(`/uploads/requests/${id}/review-myself`, {});
       S.tab = 'waiting'; S.histSel = null; S.sel = { id, i: null }; S.filter = 'all';
       stagedOf(id).clear();
+      notifyShell();
     } catch (e) {
       S.reviewError = e?.message || 'It could not be reopened.';
     }

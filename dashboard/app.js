@@ -1,8 +1,6 @@
-// The dashboard shell: sidebar, hash routing and overlays.
-// Main tabs: Devices · Projects · Uploads · Activity. Settings and Connect sit at the
-// bottom of the sidebar and open as windows over the app (#/settings/...,
-// #/connect). Each view module exports `mount(ctx)` and returns an optional
-// cleanup function; ctx = { view, actions, setTitle, navigate, overlay }.
+// The dashboard shell: permanent 216px sidebar, hash routing, fixed-slot topbar
+// Triage Pill + Ctrl+K Jump bar, Return chip, and pop-up overlays (Settings,
+// Connect, Add machine, Host Rojo). Follow docs/DESIGN.md.
 //
 // Never a blank page (the user, 2026-12-05: "i clicked on uploads and the app
 // broke"). The title and sidebar follow the click at once. A page whose code or
@@ -10,8 +8,8 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, poll, onPollError } from './ui.js';
-import { get, signedIn, reachable } from './api.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast } from './ui.js';
+import { get, signedIn, reachable, isHub } from './api.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
 const VIEW_LOAD_TIMEOUT_MS = 8000;
@@ -19,19 +17,15 @@ const VIEW_LOAD_TIMEOUT_MS = 8000;
 const RECONNECT_BACKOFF_MS = [1000, 2000, 4000, 8000];
 /** How long a restart may take before the quiet line becomes the red alert (agents can't reach Studio). */
 const DOWN_ALERT_AFTER_MS = 60000;
-const SHELL_POLL_MS = 5000;
+const SHELL_POLL_MS = 4000;
 
-/**
- * @param {string} file the view's file name in ./views/
- * A failed import() is remembered by the browser for the life of the page, so
- * each retry asks for the module under a new query: a fresh fetch.
- */
+/** @param {string} file the view's file name in ./views/ */
 const loader = (file) => (/** @type {number} */ attempt) => import(`./views/${file}${attempt ? `?retry=${attempt}` : ''}`);
 const TABS = [
   { id: 'devices', label: 'Devices', icon: 'devices', load: loader('devices.js') },
-  // Every Rojo project by machine (the user, 2026-12-05); Devices shows only the active ones.
   { id: 'projects', label: 'Projects', icon: 'projects', load: loader('projects.js') },
   { id: 'uploads', label: 'Uploads', icon: 'uploads', load: loader('uploads.js') },
+  { id: 'keys', label: 'Keys', icon: 'keys', load: loader('keys.js') },
   { id: 'activity', label: 'Activity', icon: 'activity', load: loader('activity.js') },
 ];
 const OVERLAYS = {
@@ -42,40 +36,281 @@ const OVERLAYS = {
 };
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
-let cleanupView = null; let cleanupOverlay = null; let currentTab = null;
+let cleanupView = null; let cleanupOverlay = null; let currentTab = null; let currentSig = '';
 let uploadsWaiting = 0;
-/** When the gateway stopped answering (ms), or null while it answers. */
+let keysAlerts = 0; let keysCritical = false;
+let devicesBroken = 0;
 let downSince = null;
-/** The gateway's version from /api/status, for the sidebar's foot. */
 let gatewayVersion = null;
-/** The desktop app's doorway alert from /api/status (app/shell.js desktopAlert): the agents' port stopped answering. */
 let doorwayDown = null;
-/** The current page: 'ok', 'loading', 'offline' (waits for the gateway) or 'error' (it threw). */
 let viewState = 'loading';
-/** A page that threw after it mounted (in a poll, a click): a quiet line above it with Retry. */
 let viewProblem = null;
-/** Each mount's number: an answer for a page the user already left is dropped. */
 let mountSeq = 0;
-/** How many times a module had to be fetched again (each retry gets its own URL). */
 let attempts = 0;
+
+/** Latest shell snapshot for Triage Pill + Ctrl+K Jump Bar. */
+let shellData = { map: null, uploads: null, keys: null };
+/** Return trail for cross-tab jumps: { label, hash } | null. */
+let returnTrail = null;
+/** @type {{label: string, sub: string, hash: string, kind: string}[]} */
+const recents = [];
+let jumpOpen = false;
+let jumpQuery = '';
+let jumpIdx = 0;
+
+/** @returns {{tab: string, overlay: string|null, rest: string[], query: URLSearchParams}} */
+function parse(rawHash = location.hash) {
+  const cleaned = rawHash.replace(/^#\/?/, '');
+  const qAt = cleaned.indexOf('?');
+  const pathPart = qAt >= 0 ? cleaned.slice(0, qAt) : cleaned;
+  const query = new URLSearchParams(qAt >= 0 ? cleaned.slice(qAt + 1) : '');
+  const parts = pathPart.split('/').filter(Boolean);
+  if (parts[0] && OVERLAYS[parts[0]]) return { tab: currentTab ?? 'devices', overlay: parts[0], rest: parts.slice(1), query };
+  const tab = TABS.some((t) => t.id === parts[0]) ? parts[0] : 'devices';
+  return { tab, overlay: null, rest: parts.slice(1), query };
+}
+
+function recordRecent(label, sub, hash, kind) {
+  if (!label || !hash) return;
+  const i = recents.findIndex((x) => x.hash === hash);
+  if (i >= 0) recents.splice(i, 1);
+  recents.unshift({ label, sub, hash, kind });
+  if (recents.length > 6) recents.length = 6;
+}
+
+function jumpTo(targetHash, { fromLabel = '', fromHash = location.hash } = {}) {
+  if (fromLabel && fromHash) returnTrail = { label: fromLabel, hash: fromHash };
+  location.hash = targetHash;
+}
+
+function clearReturn() {
+  returnTrail = null;
+  drawReturn();
+}
+
+function drawReturn() {
+  const slot = $('return-slot');
+  if (!slot) return;
+  if (!returnTrail) { render(slot); return; }
+  const { label, hash } = returnTrail;
+  render(slot, h('button', {
+    class: 'return-chip', type: 'button', title: `Return to ${label}`,
+    onclick: () => { returnTrail = null; location.hash = hash; },
+  }, `← ${label}`));
+}
+
+/** Collects every active "Needs you" item across Devices, Rojo, Uploads, and Keys. */
+function needsYouItems() {
+  /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
+  const items = [];
+  for (const m of shellData.map?.machines ?? []) {
+    if (m.enabled && m.state !== 'connected') {
+      items.push({ sev: 'crit', label: `${m.label || m.id} unreachable`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+    } else if (m.signIn === 'signed_out') {
+      items.push({ sev: 'crit', label: `${m.label || m.id} signed out`, sub: 'Devices · Studio sign-in', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+    }
+  }
+  for (const r of shellData.map?.rojo ?? []) {
+    if (r.state === 'error') {
+      items.push({ sev: 'crit', label: `${r.name || r.project} failed`, sub: 'Projects', hash: `#/projects`, icon: 'folder' });
+    } else if (r.syncDown) {
+      items.push({
+        sev: r.syncDown.retrying ? 'warn' : 'crit',
+        label: `${r.name || r.project} ${r.syncDown.retrying ? 'sync retrying' : 'sync down'}`,
+        sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`,
+        hash: `#/devices/rojo/${encodeURIComponent(r.project)}`,
+        icon: 'folder',
+      });
+    }
+  }
+  if (uploadsWaiting > 0) {
+    items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
+  }
+  const slots = shellData.keys?.slots ?? [];
+  const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed' || (s.status === 'none' && !s.generic));
+  if (badSlots.length === 1) {
+    items.push({
+      sev: badSlots[0].status === 'failed' ? 'crit' : 'warn',
+      label: `${badSlots[0].label} key ${badSlots[0].status === 'missing' ? 'missing scope' : badSlots[0].status === 'none' ? 'not set' : 'needs check'}`,
+      sub: 'Keys',
+      hash: `#/keys?focus=${encodeURIComponent(badSlots[0].use)}`,
+      icon: 'key',
+    });
+  } else if (badSlots.length > 1) {
+    items.push({
+      sev: badSlots.some((s) => s.status === 'failed') ? 'crit' : 'warn',
+      label: `${badSlots.length} key slots need attention`,
+      sub: 'Keys',
+      hash: '#/keys',
+      icon: 'key',
+    });
+  }
+  if (shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false) {
+    items.push({ sev: 'crit', label: 'Roblox cookie invalid', sub: 'Keys', hash: '#/keys', icon: 'lock' });
+  }
+  items.sort((a, b) => Number(a.sev !== 'crit') - Number(b.sev !== 'crit'));
+  return items;
+}
+
+function drawTriage() {
+  const slot = $('triage-slot');
+  if (!slot) return;
+  const items = needsYouItems();
+  if (items.length) {
+    const top = items[0];
+    const more = items.length - 1;
+    render(slot, h('button', {
+      class: `triage-pill ${top.sev === 'crit' ? 'bad' : 'warn'}`, type: 'button',
+      title: 'Click or press Ctrl+K to jump to anything needing you',
+      onclick: () => openJump(),
+    },
+    h('span', { class: `dot ${top.sev === 'crit' ? 'bad' : 'warn'}` }),
+    h('span', { class: 't-txt' }, top.label),
+    more ? h('span', { class: 't-more' }, `+${more}`) : null,
+    h('kbd', { class: 'kbd' }, 'Ctrl+K')));
+  } else {
+    render(slot, h('button', {
+      class: 'jump-btn', type: 'button', onclick: () => openJump(),
+      title: 'Search or jump anywhere (Ctrl+K)',
+    }, icon('search'), h('span', null, 'Jump…'), h('kbd', { class: 'kbd' }, 'Ctrl+K')));
+  }
+}
+
+function buildJumpRows(q) {
+  const t = q.trim().toLowerCase();
+  /** @type {{group: string, rows: {label: string, sub: string, hash: string, sev?: 'crit'|'warn', ic: string}[]}[]} */
+  const groups = [];
+  const match = (label, sub) => !t || `${label} ${sub}`.toLowerCase().includes(t);
+
+  const needs = needsYouItems().filter((x) => match(x.label, x.sub));
+  if (needs.length) groups.push({ group: 'Needs you', rows: needs.map((x) => ({ label: x.label, sub: x.sub, hash: x.hash, sev: x.sev, ic: x.icon })) });
+
+  if (!t && recents.length) {
+    groups.push({ group: 'Recent', rows: recents.map((r) => ({ label: r.label, sub: r.sub, hash: r.hash, ic: r.kind || 'devices' })) });
+  }
+
+  const mLabel = (id) => (shellData.map?.machines ?? []).find((m) => m.id === id)?.label || id;
+  /** @type {{label: string, sub: string, hash: string, ic: string}[]} */
+  const things = [];
+  for (const m of shellData.map?.machines ?? []) {
+    if (match(m.label || m.id, 'machine settings devices')) {
+      things.push({ label: m.label || m.id, sub: 'Machine · Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, ic: 'monitor' });
+      if (t) things.push({ label: `${m.label || m.id} settings`, sub: 'Settings', hash: `#/settings/machine/${encodeURIComponent(m.id)}`, ic: 'settings' });
+    }
+  }
+  for (const c of shellData.map?.testCopies ?? []) {
+    const label = c.purpose || 'Test copy';
+    if (match(label, `test copy ${c.project || ''}`)) {
+      things.push({ label, sub: 'Test copy · Devices', hash: `#/devices/copy/${encodeURIComponent(c.target)}`, ic: 'flask' });
+    }
+  }
+  for (const s of shellData.map?.studios ?? []) {
+    if (s.kind === 'testCopy' || s.kind === 'playSession') continue;
+    const label = s.place?.name || s.name || 'Studio window';
+    const where = mLabel(s.machine);
+    if (match(label, `studio window ${where}`)) {
+      things.push({ label, sub: `Studio window · ${where}`, hash: `#/devices/window/${encodeURIComponent(s.id)}`, ic: 'studio' });
+    }
+  }
+  for (const r of shellData.map?.rojo ?? []) {
+    if (match(r.name || r.project, 'rojo project')) {
+      things.push({ label: r.name || r.project, sub: 'Rojo project · Devices', hash: `#/devices/rojo/${encodeURIComponent(r.project)}`, ic: 'folder' });
+    }
+  }
+  for (const k of shellData.keys?.keys ?? []) {
+    if (match(k.label, 'key api open cloud')) {
+      things.push({ label: k.label, sub: 'API key · Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}`, ic: 'key' });
+    }
+  }
+  for (const tab of TABS) {
+    if (match(tab.label, 'tab page')) things.push({ label: tab.label, sub: 'Page', hash: `#/${tab.id}`, ic: tab.icon });
+  }
+  if (match('Settings', 'rules preferences')) things.push({ label: 'Settings', sub: 'Pop-up window', hash: '#/settings', ic: 'settings' });
+  if (match('Connect', 'mcp client claude codex cursor')) things.push({ label: 'Connect', sub: 'Dialog', hash: '#/connect', ic: 'connect' });
+  if (things.length) groups.push({ group: t ? 'Matches' : 'Go to', rows: things.slice(0, t ? 12 : 8) });
+  return groups;
+}
+
+function openJump() {
+  jumpOpen = true; jumpQuery = ''; jumpIdx = 0;
+  drawJump();
+  /** @type {HTMLInputElement|null} */ ($('jump')?.querySelector('input'))?.focus();
+}
+
+function closeJump() {
+  jumpOpen = false;
+  if ($('jump')) render($('jump'));
+}
+
+function drawJump() {
+  const host = $('jump');
+  if (!host) return;
+  if (!jumpOpen) { render(host); return; }
+  const groups = buildJumpRows(jumpQuery);
+  const flat = groups.flatMap((g) => g.rows);
+  if (jumpIdx >= flat.length) jumpIdx = Math.max(0, flat.length - 1);
+  const go = (row) => {
+    const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
+    closeJump();
+    jumpTo(row.hash, { fromLabel: curLabel, fromHash: location.hash });
+  };
+  const inputEl = h('input', {
+    type: 'text', value: jumpQuery, placeholder: 'Jump to machine, window, copy, project, key, or setting…',
+    'aria-label': 'Jump to anything',
+    oninput: (e) => { jumpQuery = e.target.value; jumpIdx = 0; drawJumpList(); },
+    onkeydown: (e) => {
+      const f = buildJumpRows(jumpQuery).flatMap((g) => g.rows);
+      if (e.key === 'ArrowDown') { e.preventDefault(); jumpIdx = Math.min(f.length - 1, jumpIdx + 1); drawJumpList(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); jumpIdx = Math.max(0, jumpIdx - 1); drawJumpList(); }
+      else if (e.key === 'Enter' && f[jumpIdx]) { e.preventDefault(); go(f[jumpIdx]); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeJump(); }
+    },
+  });
+  const listEl = h('div', { class: 'jump-list', role: 'listbox' });
+  const drawJumpList = () => {
+    const gs = buildJumpRows(jumpQuery);
+    let idx = 0;
+    render(listEl, gs.length ? gs.map((g) => [
+      h('div', { class: 'jump-grp' }, g.group),
+      g.rows.map((r) => {
+        const myIdx = idx++;
+        return h('button', {
+          class: `jump-row${myIdx === jumpIdx ? ' on' : ''}`, type: 'button', role: 'option',
+          onmouseenter: () => { jumpIdx = myIdx; },
+          onclick: () => go(r),
+        },
+        r.sev ? h('span', { class: `dot ${r.sev === 'crit' ? 'bad' : 'warn'}` }) : icon(/** @type {*} */ (r.ic)),
+        h('span', { class: 'j-nm' }, r.label),
+        h('span', { class: 'j-sub' }, r.sub),
+        h('span', { class: 'j-r' }, '↵'));
+      }),
+    ]) : h('div', { class: 'empty', style: { padding: '24px' } }, 'Nothing matches.'));
+  };
+  drawJumpList();
+  render(host, h('div', { class: 'jump-scrim', onclick: (e) => { if (e.target === e.currentTarget) closeJump(); } },
+    h('div', { class: 'jump-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Jump bar' },
+      h('div', { class: 'jump-in' }, icon('search'), inputEl, h('kbd', { class: 'kbd' }, 'Esc')),
+      listEl,
+      h('div', { class: 'jump-foot' },
+        h('span', null, h('kbd', { class: 'kbd' }, '↑↓'), ' navigate'),
+        h('span', null, h('kbd', { class: 'kbd' }, '↵'), ' jump'),
+        h('span', null, h('kbd', { class: 'kbd' }, 'Esc'), ' close')))));
+}
 
 function drawSidebar() {
   const route = parse();
-  render($('nav'), TABS.map((t) => h('a', { href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null },
-    navIcon(t.icon), t.label,
-    t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null)));
+  render($('nav'), TABS.map((t) => h('a', {
+    href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null,
+    onclick: () => clearReturn(),
+  },
+  navIcon(t.icon), t.label,
+  t.id === 'devices' && devicesBroken ? h('span', { class: 'nav-dot', 'data-tip': `${devicesBroken} issue${devicesBroken === 1 ? '' : 's'}` }) : null,
+  t.id === 'uploads' && uploadsWaiting ? h('span', { class: 'count', 'data-tip': `${uploadsWaiting} waiting for you` }, String(uploadsWaiting)) : null,
+  t.id === 'keys' && keysAlerts ? h('span', { class: `count${keysCritical ? ' bad' : ''}`, 'data-tip': `${keysAlerts} key issue${keysAlerts === 1 ? '' : 's'}` }, String(keysAlerts)) : null)));
   render($('side-foot'),
     h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
     h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),
     h('div', { class: 'version' }, gatewayVersion ? `v${gatewayVersion}` : ''));
-}
-
-/** @returns {{tab: string, overlay: string|null, rest: string[]}} */
-function parse() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  if (parts[0] && OVERLAYS[parts[0]]) return { tab: currentTab ?? 'devices', overlay: parts[0], rest: parts.slice(1) };
-  const tab = TABS.some((t) => t.id === parts[0]) ? parts[0] : 'devices';
-  return { tab, overlay: null, rest: parts.slice(1) };
 }
 
 const ctxBase = {
@@ -83,22 +318,25 @@ const ctxBase = {
   actions: () => $('actions'),
   setTitle: (t) => { $('title').textContent = t; document.title = `${t} · Roblox Agent Gateway`; },
   navigate: (hash) => { location.hash = hash; },
+  jumpTo,
+  clearReturn,
+  recordRecent,
   overlay: () => $('overlay'),
   closeOverlay: () => { location.hash = `#/${currentTab ?? 'devices'}`; },
 };
 
-/** A quiet in-place state: a small grey line, an optional button. @param {string} kind @param {string} text @param {*} [button] */
+/** A quiet in-place state: a small grey line, an optional button. */
 function quiet(kind, text, button = null) {
   return h('div', { class: `view-state ${kind}`, role: 'status', 'data-state': kind }, h('span', { class: 'view-state-dot' }), h('span', null, text), button);
 }
 
-/** True when a failure means the gateway isn't answering (not a bug in the page). @param {*} e */
+/** True when a failure means the gateway isn't answering (not a bug in the page). */
 async function gatewayGone(e) {
   if (e?.status && e.status < 500) return false;
   return !(await reachable());
 }
 
-/** Loads a view module: a time limit, and on failure a fresh fetch next time. @param {(attempt: number) => Promise<*>} load */
+/** Loads a view module: a time limit, and on failure a fresh fetch next time. */
 async function loadModule(load) {
   let timer = 0;
   try {
@@ -112,15 +350,16 @@ async function loadModule(load) {
   } finally { clearTimeout(timer); }
 }
 
-/** Mounts the current tab; any failure leaves a quiet state in its place, never an empty page. @param {{tab: string, rest: string[]}} r */
+/** Mounts the current tab; any failure leaves a quiet state in its place, never an empty page. */
 async function mountTab(r) {
   const seq = ++mountSeq;
+  clearToast({ keepUndo: true });
   try { cleanupView?.(); } catch (e) { console.error('[dashboard] a page failed to clean up', e); }
   cleanupView = null; viewProblem = null;
   currentTab = r.tab;
+  currentSig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
   const tab = TABS.find((t) => t.id === r.tab) ?? TABS[0];
-  // The click shows at once: the title and the sidebar never stay on the page you left.
-  ctxBase.setTitle(tab.label); drawSidebar(); drawBanner();
+  ctxBase.setTitle(tab.label); drawSidebar(); drawReturn(); drawBanner();
   render($('actions'));
   viewState = 'loading';
   render($('view'), quiet('loading', 'Loading…'));
@@ -128,13 +367,12 @@ async function mountTab(r) {
     const mod = await loadModule(tab.load);
     if (seq !== mountSeq) return;
     render($('view'));
-    const cleanup = (await mod.mount({ ...ctxBase, rest: r.rest })) ?? null;
+    const cleanup = (await mod.mount({ ...ctxBase, rest: r.rest, query: r.query })) ?? null;
     if (seq !== mountSeq) { try { cleanup?.(); } catch { /* left already */ } return; }
     cleanupView = cleanup;
     viewState = 'ok';
   } catch (e) {
     if (seq !== mountSeq) return;
-    // Retry fetches the page's code again too (a fixed build may have arrived): a new URL, past the browser's module cache.
     attempts += 1;
     try { cleanupView?.(); } catch { /* it failed anyway */ }
     cleanupView = null;
@@ -155,7 +393,6 @@ async function mountTab(r) {
   }
 }
 
-/** Mounts the current tab again (Retry, or the gateway is back), with its code fetched again: a fixed or newly deployed build. */
 function remount() { attempts += 1; void mountTab(parse()); }
 
 async function mountOverlay(r) {
@@ -166,7 +403,7 @@ async function mountOverlay(r) {
   try {
     const mod = await loadModule(OVERLAYS[which]);
     if (parse().overlay !== which) return;
-    cleanupOverlay = (await mod.mount({ ...ctxBase, rest: r.rest })) ?? null;
+    cleanupOverlay = (await mod.mount({ ...ctxBase, rest: r.rest, query: r.query })) ?? null;
   } catch (e) {
     if (parse().overlay !== which) return;
     attempts += 1;
@@ -182,24 +419,31 @@ async function mountOverlay(r) {
 
 async function route() {
   const r = parse();
-  // The page and the window load side by side: a slow page never holds up Settings or Connect.
+  if (r.query.has('from')) {
+    const fromHash = r.query.get('from');
+    const fromLabel = r.query.get('fromLabel') || 'Back';
+    if (fromHash) returnTrail = { label: fromLabel, hash: fromHash };
+  }
+  const sig = `${r.tab}|${r.rest.join('/')}|${r.query.toString()}`;
   if (r.tab !== currentTab) void mountTab(r);
+  else if (!r.overlay && sig !== currentSig) {
+    currentSig = sig;
+    window.dispatchEvent(new CustomEvent('rag:subroute', { detail: r }));
+  }
   void mountOverlay(r);
-  drawSidebar();
+  drawSidebar(); drawReturn();
 }
 
 function drawBanner() {
   const down = downSince !== null;
   const long = down && Date.now() - /** @type {number} */ (downSince) > DOWN_ALERT_AFTER_MS;
   render($('banner'),
-    // A restart is quiet and grey; only a gateway that stays away turns red (agents can't reach Studio).
     down && long ? h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.') : null,
     down && !long && viewState === 'ok' ? h('div', { class: 'banner-quiet', role: 'status' }, h('span', { class: 'view-state-dot' }), 'Gateway restarting… reconnecting') : null,
     !down && doorwayDown ? h('div', { class: 'banner-down', role: 'alert' }, `Agents' port ${doorwayDown.port ?? ''} stopped answering. The app keeps trying to bring it back.`) : null,
     viewProblem ? h('div', { class: 'banner-quiet', role: 'status' }, 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')) : null);
 }
 
-/** The gateway answers again: the page mounts again with fresh code and data, and any open window too. */
 function back() {
   const wasDown = downSince !== null;
   downSince = null;
@@ -211,7 +455,6 @@ function back() {
 }
 
 let reconnecting = false;
-/** Checks the gateway with backoff until it answers, then mounts the page again. */
 async function reconnect() {
   if (reconnecting) return;
   reconnecting = true;
@@ -231,25 +474,34 @@ async function refreshShell() {
     gatewayVersion = typeof status?.version === 'string' ? status.version : gatewayVersion;
     if (downSince !== null || viewState === 'offline') back();
     if (signedIn()) {
-      const uploads = await get('/uploads').catch(() => null);
+      const [uploads, map, keys] = await Promise.all([
+        get('/uploads').catch(() => null),
+        get('/devices-map').catch(() => null),
+        isHub() ? get('/keys').catch(() => null) : Promise.resolve(null),
+      ]);
+      shellData = { map, uploads, keys };
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
+      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out').length
+        + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
+      const slots = keys?.slots ?? [];
+      const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed' || (s.status === 'none' && !s.generic));
+      const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
+      keysAlerts = badSlots.length + (badCookie ? 1 : 0);
+      keysCritical = badCookie || badSlots.some((s) => s.status === 'failed');
     }
   } catch {
     if (downSince === null) downSince = Date.now();
     reconnect();
   }
-  drawBanner(); drawSidebar();
+  drawBanner(); drawSidebar(); drawTriage();
 }
 
-/** A page that throws after it mounted (its poll, a click): logged, and a quiet Retry above it; the app stays up. @param {*} e */
 function pageThrew(e) {
   console.error('[dashboard] a page hit an error', e);
   if (viewState !== 'ok') return;
-  // A failed fetch while the gateway restarts is not the page's fault: the reconnect line covers it.
   void gatewayGone(e).then((gone) => {
     if (gone) { if (downSince === null) downSince = Date.now(); reconnect(); } else viewProblem = String(e?.message ?? e);
     drawBanner();
-    // A page that threw before drawing anything gets the in-place state rather than an empty body.
     if (!gone && !$('view').childElementCount) {
       viewState = 'error';
       render($('view'), quiet('error', 'This page hit an error.', h('button', { class: 'btn small', onclick: () => remount() }, 'Retry')));
@@ -257,11 +509,26 @@ function pageThrew(e) {
   });
 }
 onPollError(pageThrew);
-// Chrome's harmless ResizeObserver notice is not a page error.
 window.addEventListener('error', (ev) => { if (!/ResizeObserver loop/.test(String(ev.message))) pageThrew(ev.error ?? ev.message); });
 window.addEventListener('unhandledrejection', (ev) => pageThrew(ev.reason));
-
 window.addEventListener('hashchange', route);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && parse().overlay) ctxBase.closeOverlay(); });
+window.addEventListener('rag:refresh-shell', () => { void refreshShell(); });
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (jumpOpen) closeJump(); else openJump();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (jumpOpen) { e.preventDefault(); closeJump(); return; }
+    if (parse().overlay) { e.preventDefault(); ctxBase.closeOverlay(); return; }
+  }
+  if (e.altKey && e.key === 'ArrowLeft' && returnTrail) {
+    e.preventDefault();
+    const h0 = returnTrail.hash; returnTrail = null; location.hash = h0;
+  }
+});
+
 route();
 poll(refreshShell, SHELL_POLL_MS);
