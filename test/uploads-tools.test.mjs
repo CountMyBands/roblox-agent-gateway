@@ -11,10 +11,10 @@ import { UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_SCREENED_OUT_PREFIX } from
 
 const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }));
 
-test('the tool list: every v2 upload tool plus upload_animations, read-only flags, rule-driven descriptions', async () => {
+test('the tool list: every v2 upload tool plus upload_animations and the wrapped open_cloud_invoke, read-only flags, rule-driven descriptions', async () => {
   const u = await makeUploads();
   const names = u.feature.tools.map((t) => t.name);
-  assert.deepEqual(names.sort(), ['asset_context', 'asset_request_status', 'cancel_asset_request', 'update_badges', 'update_game_passes', 'update_products', 'upload_animations', 'upload_audios', 'upload_badges', 'upload_game_passes', 'upload_images', 'upload_meshes', 'upload_models', 'upload_products', 'upload_videos'].sort());
+  assert.deepEqual(names.sort(), ['asset_context', 'asset_request_status', 'cancel_asset_request', 'open_cloud_invoke', 'update_badges', 'update_game_passes', 'update_products', 'upload_animations', 'upload_audios', 'upload_badges', 'upload_game_passes', 'upload_images', 'upload_meshes', 'upload_models', 'upload_products', 'upload_videos'].sort());
   const ro = u.feature.tools.filter((t) => t.readOnly).map((t) => t.name).sort();
   assert.deepEqual(ro, ['asset_context', 'asset_request_status']);
   const img = u.feature.tools.find((t) => t.name === 'upload_images');

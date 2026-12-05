@@ -296,6 +296,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const U = uploads;
   // The Keys tab: every secret in one place (the keys and cookie stay on the uploads account).
   const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
+  // open_cloud_invoke signs with the Generic Open Cloud slot's key when there is one (else Studio's sign-in).
+  U.openCloud.useKeys({ genericKey: () => keys.genericKey(), recheck: async (/** @type {string} */ id) => { await keys.check(id); return keys.checkOf(id); } });
 
   // 9. copy_instance / paste_instance / insert_instance and their relay.
   const transfer = createTransfer({

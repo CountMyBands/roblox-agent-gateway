@@ -1199,3 +1199,73 @@ export const UPLOADS_ON_DECLINE_AGENT_ACTION = 'selfFix';
  * Was the agentText of the rule uploads.onDecline.agentAction.
  */
 export const UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT = 'Fix it yourself: edit each declined item to address its reason, then upload again in a new request without asking the user first. Never resend an item unchanged.';
+
+// ------------------------------------------------------------ open_cloud_invoke (src/features/uploads/openCloud.js)
+
+/**
+ * open_cloud_invoke never makes what the approval-queued upload tools make: these Open Cloud calls are refused, in both modes (a Generic Open Cloud key or Studio's sign-in), naming the gateway tool to use instead.
+ *
+ * Why: the user's standing rule is that every upload waits for his approval. Studio's own open_cloud_invoke can send files and create or change assets, developer products, game passes, badges and place versions directly, with no card, so the gateway refuses those shapes. One entry per endpoint family: method list, path pattern (without the query) and the tool to name; adding a family is one entry.
+ * v2: none (v2 forwarded open_cloud_invoke untouched)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Learned from: 2026-12-05, the Generic Open Cloud key design (orchestrator: "go with A and A")
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_GATED = Object.freeze([
+  Object.freeze({ family: 'assets', methods: Object.freeze(['POST']), path: '^/assets/v1/assets/?$', tool: 'by-asset-type' }),
+  Object.freeze({ family: 'asset updates', methods: Object.freeze(['PATCH', 'PUT']), path: '^/assets/v1/assets/[^/]+/?$', tool: 'none' }),
+  Object.freeze({ family: 'developer products', methods: Object.freeze(['POST']), path: 'developer-?products', tool: 'upload_products' }),
+  Object.freeze({ family: 'developer products', methods: Object.freeze(['PATCH', 'PUT']), path: 'developer-?products', tool: 'update_products' }),
+  Object.freeze({ family: 'game passes', methods: Object.freeze(['POST']), path: 'game-?passes', tool: 'upload_game_passes' }),
+  Object.freeze({ family: 'game passes', methods: Object.freeze(['PATCH', 'PUT']), path: 'game-?passes', tool: 'update_game_passes' }),
+  Object.freeze({ family: 'badges', methods: Object.freeze(['POST']), path: '/badges(/|$)', tool: 'upload_badges' }),
+  Object.freeze({ family: 'badges', methods: Object.freeze(['PATCH', 'PUT']), path: '/badges(/|$)', tool: 'update_badges' }),
+  Object.freeze({ family: 'place versions', methods: Object.freeze(['POST']), path: '/places/[^/]+/versions', tool: 'none' }),
+]);
+
+/** The gateway upload tool for each Assets API assetType, named when open_cloud_invoke is refused (UPLOADS_OPEN_CLOUD_GATED). */
+export const UPLOADS_OPEN_CLOUD_TOOL_FOR_ASSET_TYPE = Object.freeze({
+  Decal: 'upload_images', Image: 'upload_images', Audio: 'upload_audios', Video: 'upload_videos',
+  Model: 'upload_models', Mesh: 'upload_meshes', MeshPart: 'upload_meshes', Animation: 'upload_animations',
+});
+
+/**
+ * What agents are told when UPLOADS_OPEN_CLOUD_GATED acts; {placeholders} are filled in at runtime.
+ */
+export const UPLOADS_OPEN_CLOUD_GATED_TEXT = "open_cloud_invoke can't {what}: on this gateway that goes through an approval card. {use}";
+
+/**
+ * The only address a Generic Open Cloud key is sent to; endpoint is a path under it.
+ *
+ * Why: The key must never reach another host: no full URLs, no '//' or '\' paths, and redirects are not followed.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_ORIGIN = 'https://apis.roblox.com';
+
+/**
+ * Longest wait for one Open Cloud call signed by the Generic key (ms).
+ *
+ * Why: Open Cloud answers in seconds; a minute covers a slow line, and a call that never answers must not hold the agent.
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_TIMEOUT_MS = 60_000;
+
+/** The longest Open Cloud answer body handed back to the agent (characters); longer ones are cut with a note. */
+export const UPLOADS_OPEN_CLOUD_MAX_BODY_CHARS = 200_000;
+
+/**
+ * A key check older than this is redone before a call names scopes (ms).
+ *
+ * Why: A scope check against an old introspection could refuse a call the key can now make, or send one it no longer can; an hour keeps checks rare.
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_RECHECK_AFTER_MS = 3_600_000;
+
+/**
+ * A Generic-key call naming a scope the key lacks is refused before it is sent, never sent through Studio's sign-in instead.
+ *
+ * Why: Falling back would change, unseen, which account an agent's call runs as. The refusal names the missing scope and the key so the user can fix the key.
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_REFUSE_MISSING_SCOPES = true;

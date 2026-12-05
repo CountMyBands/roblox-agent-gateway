@@ -80,6 +80,8 @@ const tools = [
   { name: 'mock_call_counts', description: 'Test hook: how often each tool was called.', inputSchema: { type: 'object', properties: {} } },
   // MOCK_SAVE=1: save_place answers as Studio's does (the demo's window Save button).
   ...(process.env.MOCK_SAVE === '1' ? [{ name: 'save_place', description: 'Mock save.', inputSchema: { type: 'object', properties: { ...studio }, additionalProperties: false } }] : []),
+  // MOCK_OPEN_CLOUD=1: Studio's own open_cloud_invoke (signed with Studio's sign-in), answering "from studio".
+  ...(process.env.MOCK_OPEN_CLOUD === '1' ? [{ name: 'open_cloud_invoke', description: 'Mock Open Cloud call.', inputSchema: { type: 'object', properties: { method: { type: 'string' }, endpoint: { type: 'string' }, body: { type: 'string' }, scopes: { type: 'array', items: { type: 'string' } }, ...studio }, required: ['method', 'endpoint'], additionalProperties: false } }] : []),
   ...(process.env.MOCK_LEGACY === '1' ? [{ name: 'set_active_studio', description: 'Legacy pointer.', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }] : []),
 ].map((t) => ({ ...t, description: `${DESC}${t.description}` }));
 
@@ -123,6 +125,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     case 'start_stop_play':
       states.set(args.studio_id, args.is_start ? { mode: 'Play', available: ['Client', 'Server'] } : { mode: 'Edit', available: ['Edit'] });
       return text(args.is_start ? 'Started play' : 'Stopped play');
+    case 'open_cloud_invoke':
+      return text({ status: 200, body: 'from studio' }); // not-a-rule: the HTTP status Studio's tool reports
     case 'echo':
     case 'generate_mesh':
       if (args.delay_ms) await sleep(Number(args.delay_ms));

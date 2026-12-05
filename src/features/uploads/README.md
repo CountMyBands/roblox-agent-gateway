@@ -33,6 +33,12 @@ uploads.stop();  // stops it and answers every long-poll at once (before a resta
 
 `upload_images`, `upload_audios`, `upload_videos`, `upload_models`, `upload_meshes`, `upload_game_passes`, `upload_products`, `update_game_passes`, `update_products`, `upload_badges`, `update_badges`, `asset_request_status` (read-only), `cancel_asset_request`, `asset_context` (read-only), `upload_animations`.
 
+**`open_cloud_invoke`** (`openCloud.js`) wraps Studio's own tool under the same name and schema:
+- **The upload gate** (`UPLOADS_OPEN_CLOUD_GATED`, always on, with or without a key): `files`, and creating or changing assets, developer products, game passes, badges or place versions are refused, as a Decision, naming the gateway tool that does it with an approval card (`upload_audios` for an Audio asset, `update_products` for a product PATCH...). One entry per endpoint family, so another family is one line.
+- **The Generic Open Cloud key**: once the Keys tab binds its slot (`feature.openCloud.useKeys({genericKey, recheck})`), a call goes to `UPLOADS_OPEN_CLOUD_ORIGIN` signed with that key (`x-api-key`, redirects not followed, `UPLOADS_OPEN_CLOUD_TIMEOUT_MS`), and the answer is `{status, body, signed_with}`. The scopes the agent names are checked against the key's last check (redone when older than `UPLOADS_OPEN_CLOUD_RECHECK_AFTER_MS`); one it lacks is refused, never sent through Studio's sign-in (`UPLOADS_OPEN_CLOUD_REFUSE_MISSING_SCOPES`). The key's value never reaches an answer or Activity.
+- **No key**: the call is forwarded to Studio as before.
+- Every call that changes something is one Activity entry (`type: 'open-cloud'`: method, endpoint, status, who signed; never a body).
+
 Schemas and result shapes are v2's. Each tool is `{name, description, inputSchema, readOnly, handler(args)}`; `description` is a getter, so a changed rule (e.g. `uploads.autoUpload.animations`) shows in the next tool list. Handlers never throw: refusals and bad arguments come back as `{ok: false, error}` with `isError: true`, as in v2. They expect `target_studio_id` in the arguments as the agent sent it (the router must not strip it) and no `intent`.
 
 ## Partial upload and what the agent hears
