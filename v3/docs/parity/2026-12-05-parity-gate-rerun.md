@@ -37,3 +37,18 @@ How it was run:
 - **N2, minor.** v2 test copies still open at cut-over are invisible to v3: never swept, not counted in the cap, refused by close_studio. Require zero of them before cutting over.
 - **N3, minor.** "(open_without_mcp: )" when the message is empty. Request cards read their media from v2's `snapshots/`, so keep v2's folder.
 - **N5, note.** In full mode, v3 installs its plugin by itself on every machine, Second PC included (the user's Q14 b). Tell a second user.
+
+## Addendum: N4 re-check at 9ece77d (main 6d59106): GATE GREEN
+
+- **N4: PASS.**
+  - `app/doorwayControl.js` `stop()` tries v3's own token first, then v2's (`main.js` passes `%APPDATA%/roblox-agent-gateway/doorway/doorway.json`). A token the running doorway doesn't hold changes nothing.
+  - Control requests go through `oneShotFetch` (no keep-alive), and "started" means the new version answers.
+  - v2's `/stop` protocol matches: `POST /__doorway/stop`, `x-doorway-token`, `{ok:true}`.
+  - `scripts/parity-doorway-takeover.mjs` ran v2's real `lib/doorway.mjs` and v3's control as separate processes on 46747/46750. All 8 checks passed:
+    - Without v2's token, nothing moved.
+    - The takeover took 242 ms. v2 exited 0, and the routes are identical.
+    - Rollback: v3's stop freed the port, and v2's doorway started again.
+  - The live 4747/4750 (pid 16744) were untouched.
+- **N2: documented, not enforced.** `CUTOVER.md:40` requires no test copies open, but `scripts/cutover.mjs` doesn't check it. Suggested: refuse when v2's `/api/status` lists test copies.
+- **N1: PASS (doc).** `CUTOVER.md:68` names the fallback: the keys stay "waiting", with what to re-enter in Settings › Uploads.
+- **N3: PASS** (6d59106). **N5: PASS** (`CUTOVER.md:43`).
