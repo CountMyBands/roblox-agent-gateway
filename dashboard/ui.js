@@ -80,10 +80,24 @@ export function ago(t) {
   return `${Math.round(s / 86400)} d`;
 }
 
-/** Polls `fn` every `ms` while the page is visible; returns a stop function. @param {() => Promise<void>} fn @param {number} ms */
+/** Who hears about a poll that threw (the shell, app.js: logged, and a quiet Retry). @type {(e: *) => void} */
+let pollError = (e) => console.error('[dashboard] a poll hit an error', e);
+/** @param {(e: *) => void} fn */
+export function onPollError(fn) { pollError = fn; }
+
+/**
+ * Polls `fn` every `ms` while the page is visible; returns a stop function. A
+ * throw never stops the polling (the next tick may work) and is reported to the
+ * shell, which logs it and shows a quiet Retry instead of a silent stale page.
+ * @param {() => Promise<void>} fn @param {number} ms
+ */
 export function poll(fn, ms) {
   let timer = 0; let stopped = false;
-  const tick = async () => { if (stopped) return; if (!document.hidden) { try { await fn(); } catch { /* the view shows its own error state */ } } timer = window.setTimeout(tick, ms); };
+  const tick = async () => {
+    if (stopped) return;
+    if (!document.hidden) { try { await fn(); } catch (e) { if (!stopped) pollError(e); } }
+    if (!stopped) timer = window.setTimeout(tick, ms);
+  };
   tick();
   return () => { stopped = true; clearTimeout(timer); };
 }

@@ -33,12 +33,19 @@ export class ApiError extends Error {
   constructor(status, message, body) { super(message); this.status = status; this.body = body; }
 }
 
+/** A read that hasn't answered after this long fails (a gateway mid-restart can accept and never answer). Writes wait: an approve may take long. */
+const READ_TIMEOUT_MS = 20000;
+/** How long the shell's "is the gateway there?" check waits. */
+const REACHABLE_TIMEOUT_MS = 4000;
+
 /** @param {string} path @param {{method?: string, body?: *}} [o] */
 export async function api(path, o = {}) {
+  const method = o.method ?? 'GET';
   const res = await fetch(`/api${path}`, {
-    method: o.method ?? 'GET',
+    method,
     headers: { ...authHeaders(), ...(o.body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: o.body !== undefined ? JSON.stringify(o.body) : undefined,
+    ...(method === 'GET' ? { signal: AbortSignal.timeout(READ_TIMEOUT_MS) } : {}),
   });
   const text = await res.text();
   let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
@@ -51,6 +58,14 @@ export async function api(path, o = {}) {
 export const get = (p) => api(p);
 export const post = (p, body = {}) => api(p, { method: 'POST', body });
 export const del = (p) => api(p, { method: 'DELETE' });
+
+/** True when the gateway answers at all (any HTTP answer, even an error page): false while it restarts. */
+export async function reachable() {
+  try {
+    const res = await fetch('/api/status', { headers: authHeaders(), signal: AbortSignal.timeout(REACHABLE_TIMEOUT_MS), cache: 'no-store' });
+    return res.status < 500;
+  } catch { return false; }
+}
 
 /** True in the hub's own window (admin token); false on a paired device. */
 export const isHub = () => session()?.kind === 'admin';

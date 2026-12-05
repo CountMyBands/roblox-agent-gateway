@@ -120,4 +120,11 @@ button, input, select { font: inherit; color: inherit; }
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 100; display: flex; align-items: center; justify-content: center; }
 .window { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius-lg); box-shadow: 0 24px 64px rgba(0, 0, 0, .5); overflow: hidden; }
 .empty { padding: 48px 24px; text-align: center; color: var(--muted); }
+/* Never a blank page (app.js): Loading, the gateway restarting, or a page that hit an error. Small and grey: nothing for the user to do. */
+.view-state { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 48px 24px; color: var(--muted); font-size: 13px; }
+.view-state .btn { margin-left: 4px; }
+.view-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); opacity: .7; flex: none; }
+.view-state.loading .view-state-dot { display: none; }
+.banner-quiet { display: flex; align-items: center; gap: 8px; margin: 10px 24px 0; font-size: 12.5px; color: var(--muted); }
+.view-state-window { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 24px 20px; min-width: 320px; }
 .banner-down { margin: 12px 24px 0; padding: 10px 14px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--critical) 50%, transparent); background: color-mix(in srgb, var(--critical) 12%, transparent); color: var(--ink); font-weight: 600; }
