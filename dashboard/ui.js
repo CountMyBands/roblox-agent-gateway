@@ -1,4 +1,5 @@
 // Tiny DOM helpers shared by every view. No framework, no build step.
+// Follow docs/DESIGN.md.
 
 /**
  * Creates an element. Attributes starting with "on" become listeners; `class`,

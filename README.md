@@ -1,6 +1,6 @@
 # Roblox Agent Gateway
 
-One MCP endpoint for AI agents across every machine running Roblox Studio, with every rule visible and editable. The plan it was built to is [`docs/REBUILD-PLAN.md`](docs/REBUILD-PLAN.md).
+One MCP endpoint for AI agents across every machine running Roblox Studio, with every rule visible and editable. The plan it was built to is [`docs/REBUILD-PLAN.md`](docs/REBUILD-PLAN.md); the dashboard design guide is [`docs/DESIGN.md`](docs/DESIGN.md).
 
 v3 replaced v2 in one cut-over commit ([`docs/CUTOVER.md`](docs/CUTOVER.md)); the rollback point is the tag `v2-final`.
 
