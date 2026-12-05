@@ -179,15 +179,18 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
 
   /**
    * The routes under /api/updates. The API mounts them behind its own token check (need('any'); /check need('hub')).
+   * held(res) is true when the asking device's updates are held (devices.holdUpdates): it is
+   * offered no release, so its app stays on the build it has.
    * @param {{any: import('express').RequestHandler, hub: import('express').RequestHandler}} guard
+   * @param {(res: import('express').Response) => boolean} [held]
    */
-  function router(guard) {
+  function router(guard, held = () => false) {
     const r = express.Router();
     r.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-    r.get('/', guard.any, (_req, res) => { res.json(summary()); });
+    r.get('/', guard.any, (_req, res) => { res.json(held(res) ? { ...summary(), latest: null, held: true } : summary()); });
     r.post('/check', guard.hub, (_req, res) => { void check().then((s) => res.json(s)); });
     r.get('/download/:name', guard.any, (req, res) => {
-      const asset = ready?.manifest.assets.find((/** @type {*} */ entry) => entry.name === req.params.name);
+      const asset = held(res) ? null : ready?.manifest.assets.find((/** @type {*} */ entry) => entry.name === req.params.name);
       if (!ready || !asset) { res.status(NOT_FOUND).json({ error: 'no such file in the latest release' }); return; }
       res.set('x-sha256', asset.sha256);
       res.sendFile(path.join(ready.dir, asset.name));

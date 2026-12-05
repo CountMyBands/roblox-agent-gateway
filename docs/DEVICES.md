@@ -148,6 +148,12 @@ platform's zip, checks the hash again and quits; a small script then swaps the a
 place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.
 
+A machine in `DEVICES_UPDATES_HELD_MACHINES` (the Mac, `agent`, for now) is offered no
+release: `/api/updates` answers `latest: null, held: true` and its downloads 404, so its
+app stays on the build it has. A self-signed Mac app has no Apple Team ID, so the keychain
+trusts each build rather than the signer, and every new build would ask for keychain
+access again.
+
 The hub itself is not updated from releases: it is where the code is changed, and it
 deploys itself with `npm run update`. That stamps the commit it was built from (and
 whether it had uncommitted changes) into the packed app. `config.json` can set

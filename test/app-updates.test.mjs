@@ -97,6 +97,34 @@ test('releases: downloads and checks the newest release, keeps a few, refuses a 
   assert.equal(createReleases({ dataDir, releases: null, run: null }).summary().latest.version, '3.0.4');
 });
 
+test('DEVICES_UPDATES_HELD_MACHINES: a held device is offered no release and cannot download one; others still are', async () => {
+  const dataDir = temp();
+  const rel = createReleases({ dataDir, releases: fakeSource([release('3.2.0')]) });
+  await rel.check();
+  const heldMachines = new Set(['agent']);
+  const pass = (req, res, next) => { res.locals.device = req.get('x-device'); next(); };
+  const app = express();
+  app.use('/api/updates', rel.router({ any: pass, hub: pass }, (res) => heldMachines.has(res.locals.device)));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const base = `http://127.0.0.1:${server.address().port}/api/updates`;
+  const as = (device) => ({ headers: { 'x-device': device } });
+  try {
+    const held = await (await fetch(base, as('agent'))).json();
+    assert.equal(held.latest, null, 'nothing offered while held');
+    assert.equal(held.held, true);
+    const free = await (await fetch(base, as('igloo'))).json();
+    assert.equal(free.latest.version, '3.2.0');
+    const name = encodeURIComponent(free.latest.assets[0].name);
+    assert.equal((await fetch(`${base}/download/${name}`, as('agent'))).status, 404, 'a held device cannot fetch the file either');
+    assert.equal((await fetch(`${base}/download/${name}`, as('igloo'))).status, 200);
+    heldMachines.delete('agent');
+    assert.equal((await (await fetch(base, as('agent'))).json()).latest.version, '3.2.0', 'released at once when the hold is off');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
 test('the gateway serves the app: /api/updates, /api/tray and the desktop alert on /api/status', async () => {
   const dataDir = temp();
   const rel = createReleases({ dataDir, releases: fakeSource([release('3.1.0')]) });

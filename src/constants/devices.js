@@ -831,6 +831,16 @@ export const DEVICES_UPDATES_FIRST_CHECK_MS = 60_000;
 export const DEVICES_UPDATES_CHECK_MINUTES = 15;
 
 /**
+ * Machines whose app is offered no newer build.
+ *
+ * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asks the user for keychain access again, and every push to main makes a build. The Mac stays on the build it has until the user picks where its pairing lives.
+ * v2: none (v2 devices always took the newest release)
+ * Applies to: Devices, Updates
+ * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66).
+ */
+export const DEVICES_UPDATES_HELD_MACHINES = Object.freeze(['agent']);
+
+/**
  * Where devices get updates.
  *
  * Why: Devices fetch updates from the hub, which holds the release; they never need GitHub access.
