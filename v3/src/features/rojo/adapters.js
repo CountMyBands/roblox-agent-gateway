@@ -240,7 +240,7 @@ export function resolveRojoCommand({ dataDir, env = process.env }) {
   return ROJO_COMMAND ?? env.RAG_ROJO ?? env.ROJO_MULTIPLEX_ROJO ?? runnableRojo(bundledFile('rojo', process.platform === 'win32' ? 'rojo.exe' : 'rojo'), dataDir) ?? 'rojo';
 }
 
-/** The bundled plugin, or null. */
+/** The bundled Rojo Multiplex plugin (the ROJO_PLUGIN_MANAGED fallback only), or null. The gateway's own plugin is built into features/rojo/plugin/build/. */
 export const bundledPlugin = () => bundledFile('rojo', ROJO_PLUGIN_FILE_NAME);
 
 /** A ~/ folder constant as the part below the home folder. @param {string} folder */
@@ -257,14 +257,16 @@ export function pluginsFolder(env = process.env, { platform = process.platform, 
 }
 
 /**
- * The sh script that writes a plugin file (Rojo Multiplex by default, or the
- * gateway's own) into a Mac's plugins folder (ROJO_PLUGIN_INSTALL_FOLDER_MAC),
- * its bytes coming in raw on stdin, and answers `<MARK>true` once the file is
- * in place. No agent text reaches it.
- * @param {string} [fileName]
+ * The sh script that writes a plugin file (the gateway's own, or Rojo
+ * Multiplex as the fallback) into a Mac's plugins folder
+ * (ROJO_PLUGIN_INSTALL_FOLDER_MAC), its bytes coming in raw on stdin, removes
+ * the named older files there (exact names, nothing else), and answers
+ * `<MARK>true` once the file is in place. No agent text reaches it.
+ * @param {string} [fileName] @param {readonly string[]} [remove] file names to remove from that folder
  */
-export function macPluginInstallScript(fileName = ROJO_PLUGIN_FILE_NAME) {
+export function macPluginInstallScript(fileName = ROJO_PLUGIN_FILE_NAME, remove = []) {
   const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
   const part = shQuote(`${fileName}.part`);
-  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(fileName)} && echo ${MARK}true`;
+  const gone = remove.filter((n) => n && !/[/\\]/.test(n) && n !== fileName).map((n) => `"$d"/${shQuote(n)}`);
+  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(fileName)}${gone.length ? ` && rm -f ${gone.join(' ')}` : ''} && echo ${MARK}true`;
 }

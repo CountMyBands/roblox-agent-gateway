@@ -211,7 +211,7 @@ export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION = 2;
  * What agents are told when ROJO_PLUGIN_MIN_AUTOMATION_VERSION acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule rojo.plugin.minAutomationVersion.
  */
-export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT = "This Studio has an old Rojo Multiplex plugin that cannot accept the sync by itself. Install the current one from the gateway's Projects page and restart this Studio.";
+export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT = "This Studio has an old Rojo plugin that cannot accept the sync by itself. Install the gateway's plugin from the Projects page and restart this Studio.";
 
 /**
  * Web pages allowed to read the project list.
@@ -307,7 +307,7 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove dis
 /**
  * Tunnel the plugin port too.
  *
- * Why: The Rojo Multiplex plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). With ROJO_PLUGIN_MANAGED the gateway's plugin needs it too, so it is kept to every SSH machine whose Studios may sync.
+ * Why: The gateway's plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). It is kept to every SSH machine whose Studios may sync; every request through it must carry that machine's plugin secret (ROJO_PLUGIN_API_REQUIRES_SECRET).
  * v2: new in v3
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect
@@ -444,7 +444,7 @@ export const ROJO_STOP_ON_QUIT = true;
 /**
  * Gateway's own Rojo plugin in every Studio.
  *
- * Why: The gateway installs its own plugin (features/rojo/plugin/) beside Rojo Multiplex in each Studio, so every sync, also one started by hand in Studio, goes through the gateway's leases: the gateway knows and decides which window syncs which project. On: the plugin install writes both files, and the plugin API keeps its project list reachable on every SSH machine whose Studios may sync. Off is the fallback (Rojo Multiplex alone, as v2): turn it off here if the gateway's plugin misbehaves, then reinstall the plugin.
+ * Why: The gateway installs its own plugin (features/rojo/plugin/: Rojo's client with the gateway's project list, one plugin for both) in each Studio, so every sync, also one started by hand in Studio, goes through the gateway's leases: the gateway knows and decides which window syncs which project. On: the plugin install writes the gateway's plugin and removes the files the gateway installed before (ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES), and the plugin API keeps its project list reachable on every SSH machine whose Studios may sync. Off is the fallback (Rojo Multiplex alone, as v2): turn it off here if the gateway's plugin misbehaves, then reinstall the plugin.
  * Same for everyone: a release switch: on from the v3 release; off only as the fallback.
  * v2: new in v3 (v2 installs Rojo Multiplex on the hub from the Projects page)
  * Learned from: 2026-12-04 the user: the gateway manages its own Rojo plugin
@@ -631,7 +631,7 @@ export const ROJO_CONNECT_TIMEOUT_MAX_SECONDS = 90;
  * v2: lib/rojo-tools.js:16
  * Applies to: rojo_connect
  */
-export const ROJO_PLUGIN_MISSING_TEXT = "The Rojo Multiplex plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio.";
+export const ROJO_PLUGIN_MISSING_TEXT = "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio.";
 
 /**
  * Agents never take a project from the user's own Studio.
@@ -664,41 +664,120 @@ export const ROJO_CONNECT_CALL_MARGIN_SECONDS = 20;
 /**
  * The gateway's plugin file name, in Studio's plugins folder.
  *
- * Why: The plugin is generated as Roblox's XML model format (no build tool), which Studio loads from its plugins folder like a .rbxm; it sits beside RojoMultiplex.rbxm, which stays the sync engine.
- * v2: none (docs/rebuild/rojo-plugin.md)
+ * Why: One plugin, the gateway's: Rojo's client (the user's Rojo Multiplex fork, vendored in features/rojo/plugin/) with the gateway's project list and leases built in. Built with `npm run build:plugin` as Roblox's XML model format, so the install can write each machine's own settings into it; Studio loads it from its plugins folder like a .rbxm.
+ * v2: none (v2 installs RojoMultiplex.rbxm; docs/rebuild/rojo-plugin.md)
+ * Learned from: 2026-12-04 the user: one gateway plugin, RAG and Rojo together
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: Projects
  */
-export const ROJO_GATEWAY_PLUGIN_FILE_NAME = 'AgentGatewayRojo.rbxmx';
+export const ROJO_GATEWAY_PLUGIN_FILE_NAME = 'RobloxAgentGateway.rbxmx';
+
+/**
+ * Plugin files the gateway installed before, removed by its install.
+ *
+ * Why: The gateway's one plugin replaces Rojo Multiplex and the small gateway plugin v3 installed beside it; leaving them would put two Rojo panels in every Studio. Only these exact names, which the gateway (and Rojo Multiplex's own installer) wrote, are removed; the user's other plugins are never touched.
+ * v2: lib/rojo-projects.js:486 (RojoMultiplex.rbxm)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES = Object.freeze(['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx']);
+
+/**
+ * The gateway's plugin's name in Studio (dock tab and toolbar button).
+ *
+ * Why: The design council's pick (2026-12-04, Fable r18): "Gateway", what the user already calls it; the Rojo R beside "Projects" says the rest. Written into each copy at install, so renaming needs no rebuild.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_NAME = 'Gateway';
 
 /**
  * The gateway's plugin version.
  *
- * Why: The plugin reports it; an older one than this gateway writes is told to ask for a Studio restart after the plugin is reinstalled. Raise it whenever plugin/main.luau or its contract with pluginApi.js changes.
+ * Why: The plugin reports it; an older one than this gateway writes is told to ask for a Studio restart after the plugin is reinstalled. Raise it whenever the plugin or its contract with pluginApi.js changes (2: the one plugin with Rojo built in).
  * v2: none
  * Applies to: rojo_connect, Projects
  */
-export const ROJO_GATEWAY_PLUGIN_VERSION = 1;
+export const ROJO_GATEWAY_PLUGIN_VERSION = 2;
 
 /**
  * The gateway's plugin folder in Studio's CoreGui.
  *
- * Why: The plugin keeps its report there as attributes (session, window id, project, message), so execute_luau can read it and rojo_connect's script can stamp the window's gateway id into it; no new transport is needed.
- * v2: none
- * Platform fact (Studio, Roblox or the OS).
- * Applies to: rojo_connect
- */
-export const ROJO_GATEWAY_PLUGIN_FOLDER = 'AgentGatewayRojo';
-
-/**
- * Rojo Multiplex's automation folder in Studio's CoreGui (the sync engine).
- *
- * Why: The gateway's plugin, like rojo_connect, connects and disconnects through Rojo Multiplex's Connect, Disconnect and GetStatus functions there; Multiplex does the syncing itself.
+ * Why: The plugin's automation functions (Connect, Disconnect, GetStatus, ListProjects: what rojo_connect drives) and its identity for the gateway (session, window id, version) sit there; execute_luau can reach it and rojo_connect stamps the window's gateway id into it. A new name, so it never meets Rojo Multiplex's or the old gateway plugin's folder in a Studio not yet restarted.
  * v2: lib/rojo-tools.js:16 (CoreGui.RojoMultiplex)
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect
  */
-export const ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER = 'RojoMultiplex';
+export const ROJO_GATEWAY_PLUGIN_FOLDER = 'RobloxAgentGateway';
+
+/**
+ * Rojo Multiplex's automation folder in Studio's CoreGui.
+ *
+ * Why: rojo_connect also drives Rojo Multiplex when that is what a Studio runs (the ROJO_PLUGIN_MANAGED fallback, or a Studio not yet restarted after the install).
+ * v2: lib/rojo-tools.js:16 (CoreGui.RojoMultiplex)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const ROJO_PLUGIN_LEGACY_FOLDER = 'RojoMultiplex';
+
+/**
+ * The plugin's automation version (CoreGui folder attribute AutomationVersion).
+ *
+ * Why: 3: Connect takes the address the gateway picked (host, port). Rojo Multiplex is 2 (Connect takes accept); rojo_connect needs ROJO_PLUGIN_MIN_AUTOMATION_VERSION.
+ * v2: lib/rojo-tools.js:10 (2)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 3;
+
+/**
+ * The header every request from the gateway's plugin carries its machine secret in.
+ *
+ * Why: Each machine's plugin copy holds a random secret of its own (written at install, kept by the gateway only as a hash, ROJO_PLUGIN_SECRET_PREFIX). It goes on every request: to the plugin API, and to the Rojo server address the gateway hands out, so a relay in front of `rojo serve` can let in only known machines. The plugin's one place for it is plugin/src/GatewayAuth.lua.
+ * v2: none (v2's plugin port had no token)
+ * Learned from: 2026-12-04 the user: LAN sync open only to machines added to RAG
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect, Projects
+ */
+export const ROJO_PLUGIN_SECRET_HEADER = 'x-rag-plugin-secret';
+
+/**
+ * Random bytes in a machine's plugin secret.
+ *
+ * Why: 32 bytes (64 hex characters), as the admin and device tokens; unguessable over any network.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_SECRET_BYTES = 32;
+
+/**
+ * Secret store name prefix of the plugin secrets' hashes.
+ *
+ * Why: Each install's secret is kept only as its SHA-256, in the secret store under '<prefix><machine>.<hash>' (the machine as the value), the same way device tokens are kept, never in a log.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_SECRET_PREFIX = 'rojo:plugin:';
+
+/**
+ * Plugin secrets kept per machine.
+ *
+ * Why: A new install writes a new secret; the one before stays valid so the Studios still running the earlier copy keep working until they restart. Older ones are dropped.
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
+
+/**
+ * The plugin API answers only requests carrying a valid machine secret.
+ *
+ * Why: The plugin API is forwarded over SSH to every machine whose Studios may sync, and it took any window id or machine a caller named (review findings G2/N1). With the secret it knows which machine asks, pins the request to that machine, and refuses everything else (one Decision per kind of request). Only while ROJO_PLUGIN_MANAGED: Rojo Multiplex (the fallback) sends no secret.
+ * v2: none (v2's plugin port had no token)
+ * Learned from: 2026-12-04 the user: only machines added to RAG
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects
+ */
+export const ROJO_PLUGIN_API_REQUIRES_SECRET = true;
 
 /**
  * How often the gateway's plugin reports to the gateway (s).
@@ -710,13 +789,13 @@ export const ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER = 'RojoMultiplex';
 export const ROJO_GATEWAY_PLUGIN_REPORT_SECONDS = 3;
 
 /**
- * A sync started by hand waits for the person's click on the initial sync.
+ * A sync started in the panel accepts the initial sync itself when the project lists this place.
  *
- * Why: Someone is at that Studio, so Rojo's own confirmation stays; only agents' syncs (ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC) accept it themselves.
- * v2: none
+ * Why: As Rojo Multiplex did: a project whose servePlaceIds names the open place is what belongs there, so it syncs without the prompt; one picked for another place still asks, since it may be the wrong game.
+ * v2: Rojo Multiplex's plugin (place projects sync without confirmation)
  * Applies to: Projects
  */
-export const ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT = false;
+export const ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT = true;
 
 /**
  * How long a granted lease waits for its window to report the sync (s).

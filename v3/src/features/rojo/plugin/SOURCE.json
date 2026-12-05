@@ -1,0 +1,39 @@
+{
+  "what": "The gateway's Studio plugin: the Rojo plugin (client) from the user's Rojo Multiplex fork, vendored and changed to read its project list, leases and sync address from the gateway.",
+  "license": "MPL-2.0 (LICENSE.txt). Changed files are listed under changes; the packages keep their own LICENSE files.",
+  "source": {
+    "repository": "https://github.com/CountMyBands/rojo-multiplex (a fork of https://github.com/rojo-rbx/rojo)",
+    "commit": "c7300ed7e50e829e93bbac04654861a090445dce",
+    "uncommittedInSource": [
+      "plugin/src/App/StatusPages/NotConnected.lua (modified)",
+      "plugin/src/App/StatusPages/Settings/init.lua (modified)",
+      "plugin/src/App/init.lua (modified)",
+      "plugin/src/Settings.lua (modified)",
+      "plugin/src/App/AutomationApi.lua (new)",
+      "plugin/src/placeProjects.lua (new)"
+    ],
+    "note": "Copied from the working tree on 2026-12-04: the commit plus the uncommitted changes above (the automation API and place projects the bundled RojoMultiplex.rbxm was built from).",
+    "copied": ["plugin/src", "plugin/fmt", "plugin/http", "plugin/log", "plugin/rbx_dom_lua", "plugin/Version.txt", "LICENSE.txt"],
+    "packages": {
+      "Roact": "956891b70fdc5410e44e9664719cd0a9f7e6fabd (src/)",
+      "Flipper": "2d91a5ed55332a3bf50f4eba82f9c812bd2343f8 (src/)",
+      "Promise": "2c6f433903275e689ba1d48402d4a9d6fdc605a5 (lib/)",
+      "t": "1dbfccc182d5870cca5266dd6f3d81618f69fc29 (lib/)",
+      "Highlighter": "c12c488dadfcf6e7b66a14d107b74e751d08060c v0.10.0 (src/)",
+      "msgpack-luau": "40f67fc0f6eab20f8db9d3488d3d9f0928d1031b v0.3.1 (src/msgpack.lua)"
+    },
+    "leftOut": ["*.spec.lua", "Packages/Roact/src/Component.spec (tests)", "src/runTests.lua", "Packages/TestEZ (dev builds only)", "UploadDetails.json (official Rojo's publishing record)", "plugin.project.json (replaced by this folder's)"]
+  },
+  "changes": [
+    "src/GatewayConfig.lua, src/GatewayAuth.lua, src/Gateway.lua: new (each machine's settings, the machine secret on every request, the gateway's plugin API)",
+    "src/App/Gateway/*: new (the panel: ProjectsPage, ProjectRow, SyncPill, StatusLine, Button, style)",
+    "src/App/StatusPages/NotConnected.lua: removed (replaced by App/Gateway/ProjectsPage)",
+    "src/App/init.lua: project list, Sync, Move here, Disconnect and the report loop through the gateway; Rojo's update check, auto-reconnect and sync reminders left out; the Connected page behind the row's details link; toolbar and actions named Gateway",
+    "src/App/AutomationApi.lua: CoreGui folder GatewayConfig.FOLDER (version 3: Connect takes host and port), session and version attributes; projects started through the gateway",
+    "src/App/StatusPages/Connected.lua: a Projects button back to the list",
+    "src/App/StatusPages/Settings/init.lua: Auto Reconnect and Sync Reminder rows removed",
+    "src/Config.lua: managerUrl from GatewayConfig.PORT",
+    "src/ApiContext.lua, http/init.lua: every request and the WebSocket carry GatewayAuth.headers()",
+    "src/init.server.lua: UI mounted as 'Gateway Rojo UI'; the dev-build test runner removed"
+  ]
+}

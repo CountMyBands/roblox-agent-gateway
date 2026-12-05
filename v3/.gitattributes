@@ -1,0 +1,2 @@
+# The built Studio plugin is kept byte for byte as `npm run build:plugin` wrote it (its hash is in build.json).
+src/features/rojo/plugin/build/** -text

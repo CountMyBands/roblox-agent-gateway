@@ -198,8 +198,8 @@ export class FakeRemoteHost {
 }
 
 /**
- * Studio machines for a real Router, each window running a fake Rojo
- * Multiplex plugin that answers rojo_connect's script.
+ * Studio machines for a real Router, each window running a fake gateway
+ * plugin (its automation folder) that answers rojo_connect's script.
  * plugin: per window, 'missing' (no automation folder), 'old' (automation
  * version 1) or 'ok' (default).
  */
@@ -207,7 +207,7 @@ export class FakePluginStudios {
   constructor() {
     /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean}>} fullId → window */
     this.windows = new Map();
-    /** @type {{fullId: string, action: string, project: string, accept: string|null, code: string}[]} */
+    /** @type {{fullId: string, action: string, project: string, accept: string|null, host: string|null, port: number|null, code: string}[]} */
     this.scripts = [];
   }
 
@@ -250,7 +250,9 @@ export class FakePluginStudios {
     const action = /local action = "(\w+)"/.exec(code)?.[1] ?? '?';
     const project = /Connect:Invoke\(("(?:\\.|[^"\\])*")/.exec(code)?.[1];
     const accept = /accept = (\w+)/.exec(code)?.[1] ?? null;
-    this.scripts.push({ fullId, action, project: project ? JSON.parse(project) : '', accept, code });
+    const host = /host = ("(?:\\.|[^"\\])*")/.exec(code)?.[1];
+    const port = /port = (\d+)/.exec(code)?.[1];
+    this.scripts.push({ fullId, action, project: project ? JSON.parse(project) : '', accept, host: host ? JSON.parse(host) : null, port: port ? Number(port) : null, code });
     if (w.fail) return text(w.fail, true);
     if (w.plugin === 'missing') return text(`ROJO_ERROR: ${JSON.parse(/"ROJO_ERROR: " \.\. ("(?:\\.|[^"\\])*")/.exec(code)?.[1] ?? '""')}`);
     const version = w.plugin === 'old' ? 1 : 2; // not-a-rule: fake plugin automation version
@@ -280,8 +282,8 @@ export class FakePluginStudios {
  * }} [o]  addresses: this PC's tailnet and LAN addresses (default none); remote: a Mac hosting projects (its run is the feature's process runner)
  */
 export async function createRojoWorld(o = {}) {
-  const [{ createRegistry }, { Activity }, { Router }, { createFeature }, fs, os, path] = await Promise.all([
-    import('../../rules/catalog/index.js'), import('../../core/activity.js'), import('../../core/router.js'), import('./index.js'),
+  const [{ createRegistry }, { Activity }, { Router }, { createFeature }, { MemorySecretStore }, fs, os, path] = await Promise.all([
+    import('../../rules/catalog/index.js'), import('../../core/activity.js'), import('../../core/router.js'), import('./index.js'), import('../../secrets/memory.js'),
     import('node:fs'), import('node:os'), import('node:path'),
   ]);
   const machines = o.machines ?? [{ id: 'win' }, { id: 'agent', remote: true }];
@@ -297,11 +299,14 @@ export async function createRojoWorld(o = {}) {
   let t = Date.parse('2026-12-04T10:00:00Z');
   const clock = { now: () => t, advance: (/** @type {number} */ ms) => { t += ms; } };
   const gatewayWindows = new Set(o.gatewayWindows ?? []);
+  // The fake keychain: the machines' plugin secrets (hashed) go here.
+  const secrets = new MemorySecretStore({ now: clock.now });
   const feature = createFeature({
     rules, activity, router, dataDir, now: clock.now,
     deps: {
       processes: procs.adapter(), rojoCommand: 'rojo-fake', managerPort: o.managerPort === undefined ? null : o.managerPort,
-      pluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), studios,
+      // The checked-in built plugin (read only); legacyPluginFile: no Rojo Multiplex.
+      legacyPluginFile: null, pluginsDir: path.join(dataDir, 'plugins'), studios, secrets,
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
       spawn: ssh.spawn, addresses: () => addresses,
@@ -312,7 +317,7 @@ export async function createRojoWorld(o = {}) {
   router.use({ tools: /** @type {*} */ (feature.tools) });
   const reposDir = path.join(dataDir, 'repos');
   return {
-    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows, remote: o.remote ?? null,
+    rules, activity, router, studios, procs, ssh, dataDir, clock, feature, gatewayWindows, secrets, remote: o.remote ?? null,
     /** @param {string} name @param {Record<string, *>} [args] */
     call: async (name, args = {}) => {
       const r = await router.call(name, { intent: 'test', ...args });

@@ -1,16 +1,18 @@
 // @ts-check
 // The Luau rojo_connect runs in a Studio (through Studio's own execute_luau)
-// to drive the Rojo Multiplex plugin's automation folder,
-// CoreGui.RojoMultiplex: connect (starting the server and accepting the
-// initial sync without the confirmation prompt), disconnect, or status.
-// It also stamps the window's gateway id into the gateway's own plugin's
-// folder (ROJO_GATEWAY_PLUGIN_FOLDER), so that plugin knows which window it
-// is in (features/rojo/pluginApi.js).
+// to drive the gateway's plugin's automation folder,
+// CoreGui[ROJO_GATEWAY_PLUGIN_FOLDER]: connect (starting the server, to the
+// address the gateway picked, and accepting the initial sync without the
+// confirmation prompt), disconnect, or status. It also stamps the window's
+// gateway id into that folder, so the plugin knows which window it is in
+// (features/rojo/pluginApi.js). A Studio still running Rojo Multiplex
+// (CoreGui[ROJO_PLUGIN_LEGACY_FOLDER]: the ROJO_PLUGIN_MANAGED fallback, or
+// not restarted since the install) is driven the same way.
 // Placeholders __NAME__ are filled with quoted literals (luauString) or
 // trusted numbers and booleans, never raw agent text.
 // v2: lib/rojo-tools.js LUAU_CONNECT.
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
   ROJO_PLUGIN_MISSING_TEXT,
 } from '../../constants/rojo.js';
 
@@ -19,11 +21,13 @@ export const ROJO_ERROR = 'ROJO_ERROR:';
 
 export const LUAU_CONNECT = String.raw`
 local HttpService = game:GetService("HttpService")
-local gateway = game:GetService("CoreGui"):FindFirstChild(__GATEWAY_FOLDER__)
-if gateway then
-	gateway:SetAttribute("StudioId", __STUDIO__)
+local CoreGui = game:GetService("CoreGui")
+local folder = CoreGui:FindFirstChild(__GATEWAY_FOLDER__)
+if folder then
+	folder:SetAttribute("StudioId", __STUDIO__)
+else
+	folder = CoreGui:FindFirstChild(__LEGACY_FOLDER__)
 end
-local folder = game:GetService("CoreGui"):FindFirstChild(__ENGINE_FOLDER__)
 if not folder then
 	return "ROJO_ERROR: " .. __MISSING__
 end
@@ -34,7 +38,7 @@ local ok, result = pcall(function()
 		if version < __NEEDED__ then
 			error(__OLD__, 0)
 		end
-		return folder.Connect:Invoke(__PROJECT__, { start = true, accept = __ACCEPT__, timeout = __TIMEOUT__ })
+		return folder.Connect:Invoke(__PROJECT__, { start = true, accept = __ACCEPT__, timeout = __TIMEOUT__, host = __HOST__, port = __PORT__ })
 	elseif action == "disconnect" then
 		local was = folder.GetStatus:Invoke()
 		local disconnected = folder.Disconnect:Invoke()
@@ -58,13 +62,17 @@ export const fillLuau = (template, values) => template.replace(/__([A-Z_]+)__/g,
 
 /**
  * The script for one action.
- * @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, studioId?: string}} o
- *   studioId: the window's target_studio_id, stamped into the gateway's plugin folder
+ * @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, studioId?: string, host?: string|null, port?: number|null}} o
+ *   studioId: the window's target_studio_id, stamped into the gateway's plugin folder;
+ *   host, port: the address the gateway picked for this window (nil: the project list's)
  */
-export function connectScript(action, { project = '', timeoutSeconds, studioId = '' }) {
+export function connectScript(action, { project = '', timeoutSeconds, studioId = '', host = null, port = null }) {
+  const p = Number(port);
   return fillLuau(LUAU_CONNECT, {
     GATEWAY_FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
-    ENGINE_FOLDER: luauString(ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER),
+    LEGACY_FOLDER: luauString(ROJO_PLUGIN_LEGACY_FOLDER),
+    HOST: host ? luauString(host) : 'nil',
+    PORT: port != null && Number.isSafeInteger(p) && p > 0 ? String(p) : 'nil',
     STUDIO: luauString(studioId),
     ACTION: luauString(action),
     PROJECT: luauString(project),

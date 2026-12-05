@@ -1,30 +1,37 @@
 // @ts-check
-// The gateway's side of its own Rojo plugin (plugin/main.luau), served on the
-// plugin API (manager.js: POST /api/plugin/report, /connect, /disconnect).
-// The leases stay the one record of who syncs what:
+// The gateway's side of its own Studio plugin (plugin/: Rojo's client with
+// the gateway's project list), served on the plugin API (manager.js:
+// POST /api/plugin/projects, /report, /connect, /disconnect). The leases stay
+// the one record of who syncs what:
 //
+//   projects    every project the gateway knows, on any machine: its host
+//               machine, who syncs it, and what this window may do (action:
+//               sync, here, move, none, with why). The panel groups them.
 //   report      every few seconds the plugin says what Rojo syncs in its
-//               window. A sync the window holds is kept; one started by hand
-//               (Multiplex's own widget) takes the lease under the same rules
-//               as agents (sync.claim, by 'plugin'), or is told to disconnect,
-//               saying why ("Synced to MacBook › Hollow Game now"); a
-//               lease whose window stopped syncing is released. The answer
-//               also offers the project for the window's place.
-//   connect     the plugin's Connect: the lease first (one window at a time,
-//               takeover only when asked, never from the user's own Studio:
-//               ROJO_CONNECT_KEEP_USER_STUDIO), the links readied, then the
-//               plugin connects Rojo Multiplex to that project only.
-//   disconnect  the plugin's Disconnect: the window's leases go.
+//               window. A sync the window holds is kept; one the gateway did
+//               not grant takes the lease under the same rules as agents
+//               (sync.claim, by 'plugin'), or is told to disconnect, saying
+//               why ("Synced to MacBook › Hollow Game now"); a lease
+//               whose window stopped syncing is released. The answer carries
+//               the project list too, so the panel stays current.
+//   connect     the panel's Sync or Move here: the lease first (one window at
+//               a time, takeover only when asked, never from the user's own
+//               Studio for an agent: ROJO_CONNECT_KEEP_USER_STUDIO; the user
+//               may move it from their own window with an explicit confirm,
+//               recorded by: 'user'), the links readied, then the address the
+//               plugin connects to (this PC, SSH tunnel, Tailscale or LAN).
+//   disconnect  the panel's Disconnect: the window's leases go.
 //
-// The plugin names its machine (written into each machine's copy at install)
-// and its place. Which window it is comes from the id rojo_connect stamps into
+// The machine comes from the plugin's secret (manager.js pins it; the body's
+// machine only without ROJO_PLUGIN_API_REQUIRES_SECRET), the place from the
+// plugin. Which window it is comes from the id rojo_connect stamps into
 // its folder, else the session it was matched to before, else the one listed
 // window on that machine with its place (or, failing that, its name, or the
 // only window there). A window it can't name can't hold a lease, so its sync
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
 import { RuleRefusal } from '../../rules/decision.js';
 import {
-  ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_VERSION,
+  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 
 const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
@@ -112,32 +119,67 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return d.agentText;
   }
 
+  /** A window as the panel names it. @param {string} fullId */
+  function windowView(fullId) {
+    const machine = machineOf(fullId);
+    const row = sync.snapshot().find((r) => r.target_studio_id === fullId);
+    return { studioId: fullId, machine, machineLabel: labelOf(machine), name: row?.name ?? null };
+  }
+
   /**
-   * The project the plugin's Connect offers: the one the window holds, else
-   * the one project serving its place. heldBy: who has it now; canTakeOver:
-   * whether this window may take it (only from a window the gateway opened).
-   * @param {{fullId: string, machine: string}} target @param {*} placeId
+   * Every project, for the panel in one window (or none it can name): the
+   * machine hosting it (machine, hostLabel), who syncs it, and what this
+   * window may do:
+   *   here  this window syncs it (by: 'agent', 'plugin' or 'user')
+   *   sync  nobody does: Sync
+   *   move  another window does, and this one may take it with Move here
+   *         (from a window the gateway opened; or, from the user's own
+   *         window, the user's own other window, with a confirm)
+   *   none  it can't sync here; why says so
+   * @param {{fullId: string, machine: string}|null} target @param {*} placeId @param {string} [noWindow]
    */
-  function offerFor(target, placeId) {
-    const held = sync.projectsOf(target.fullId)[0];
-    const list = projects.list();
-    const mine = held ? list.find((p) => p.id === held) : null;
-    if (mine) return { offer: { id: mine.id, name: mine.name }, canTakeOver: false, message: null };
-    const id = Number(placeId) || 0;
-    const serving = id > 0 ? list.filter((p) => (p.placeIds ?? []).includes(id)) : [];
-    if (serving.length !== 1) return { offer: null, canTakeOver: false, message: null };
-    const pub = serving[0];
-    const found = projects.find(pub.id).project;
-    if (!found) return { offer: null, canTakeOver: false, message: null };
-    const no = sync.accessRefusal(found, target);
-    if (no) return { offer: null, canTakeOver: false, message: `Can't sync ${pub.name} here` };
-    const holder = leases.holderOf(pub.id);
-    if (!holder) return { offer: { id: pub.id, name: pub.name }, canTakeOver: false, message: null };
+  function listFor(target, placeId, noWindow = "The gateway can't tell which window this is") {
+    const place = Number(placeId) || 0;
+    return projects.list().map((/** @type {*} */ p) => {
+      const holder = leases.holderOf(p.id);
+      const holderGateway = holder ? sync.gatewayWindow(holder.studioId) : false;
+      const base = {
+        // machine: where it is hosted; host and port: Rojo's address as the project list gives it (the sync's own comes from connect).
+        id: p.id, name: p.name, label: p.label, machine: p.machine, hostLabel: labelOf(p.machine), host: p.host, port: p.port, state: p.state,
+        placeIds: p.placeIds ?? [], placeMatches: place > 0 && (p.placeIds ?? []).includes(place),
+        holder: holder ? { ...windowView(holder.studioId), name: holder.label ?? windowView(holder.studioId).name, userStudio: !holderGateway, by: holder.by } : null,
+      };
+      if (!target) return { ...base, action: 'none', why: noWindow };
+      if (holder?.studioId === target.fullId) return { ...base, action: 'here' };
+      const found = projects.find(p.id).project;
+      const no = found ? sync.accessRefusal(found, target) : { summary: 'Unknown project' };
+      if (no) return { ...base, action: 'none', why: no.summary };
+      if (!holder) return { ...base, action: 'sync' };
+      const where = `Synced to ${labelOf(holder.machine)} › ${holder.label ?? holder.studioId} now`;
+      if (ROJO_CONNECT_TAKEOVER !== 'onRequest') return { ...base, action: 'none', why: where };
+      // Agents never take the user's own Studio's sync: a window the gateway opened can't move it here.
+      if (!holderGateway && sync.gatewayWindow(target.fullId)) return { ...base, action: 'none', why: `${where}; only the user moves it from their own Studio` };
+      return { ...base, action: 'move' };
+    });
+  }
+
+  /** What every answer to a window carries: its name, what it syncs, and the list. @param {Who} who @param {*} body */
+  function view(who, body) {
+    const target = who.fullId ? { fullId: who.fullId, machine: who.machine } : null;
+    const held = target ? sync.projectsOf(target.fullId)[0] ?? null : null;
+    const p = held ? projects.list().find((/** @type {*} */ x) => x.id === held) : null;
+    const lease = held ? leases.holderOf(held) : null;
     return {
-      offer: { id: pub.id, name: pub.name, heldBy: `${labelOf(holder.machine)} › ${holder.label ?? holder.studioId}` },
-      canTakeOver: sync.gatewayWindow(holder.studioId),
-      message: null,
+      window: target ? windowView(target.fullId) : null,
+      holds: held ? { id: held, name: p?.name ?? held, by: lease?.by ?? null } : null,
+      projects: listFor(target, body?.placeId, who.why ? `The gateway can't tell which window this is (${who.why})` : undefined),
     };
+  }
+
+  /** The panel's list. @param {*} body */
+  function list(body) {
+    const who = resolve(body);
+    return { ok: true, studioId: who.fullId ?? null, ...view(who, body) };
   }
 
   /** @param {*} body */
@@ -149,9 +191,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     if (!who.fullId) {
       if (connected && ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY) {
         const d = unknownWindow(body, who.why, `${body?.session}|${connected}`);
-        return { ...base, holds: null, offer: null, canTakeOver: false, action: 'disconnect', why: d ? d.agentText : `The gateway can't tell which Studio window this is (${who.why}).` };
+        return { ...base, ...view(who, body), action: 'disconnect', why: d ? d.agentText : `The gateway can't tell which Studio window this is (${who.why}).` };
       }
-      return { ...base, holds: null, offer: null, canTakeOver: false, action: 'keep', ...(update ? {} : { message: "The gateway can't tell which window this is yet" }) };
+      return { ...base, ...view(who, body), action: 'keep', ...(update ? {} : { message: "The gateway can't tell which window this is yet" }) };
     }
     const target = { fullId: who.fullId, machine: who.machine };
     sync.onStudioSeen(target.fullId);
@@ -179,13 +221,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     } else if (connected && connected === held) {
       sync.connectDone(target.fullId);
     }
-    const now = sync.projectsOf(target.fullId)[0] ?? null;
-    const holds = now ? projects.list().find((p) => p.id === now) ?? null : null;
-    const { offer, canTakeOver, message } = offerFor(target, body?.placeId);
-    return {
-      ...base, holds: holds ? { id: holds.id, name: holds.name } : null, offer, canTakeOver, action,
-      ...(why ? { why } : {}), ...(!base.message && message ? { message } : {}),
-    };
+    return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
   }
 
   /** @param {*} body */
@@ -196,19 +232,27 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       return { ok: false, error: d.agentText, refused: true, reason: d.constant };
     }
     const target = { fullId: who.fullId, machine: who.machine };
-    const wanted = typeof body?.project === 'string' && body.project ? body.project : offerFor(target, body?.placeId).offer?.id;
-    if (!wanted) return { ok: false, error: "No Rojo project serves this place. Add one in the gateway, or sync from its Devices page." };
+    const wanted = typeof body?.project === 'string' && body.project ? body.project : null;
+    if (!wanted) return { ok: false, error: 'Name the project to sync.' };
     const found = projects.find(wanted);
     if (found.error) return { ok: false, error: found.error };
     const project = found.project;
+    const takeover = body?.takeover === true;
+    // The user moving a project from their own Studio to another of their own windows: only with
+    // the panel's explicit confirm, and never from a window the gateway opened (an agent's).
+    const holder = leases.holderOf(project.id);
+    const byUser = takeover && body?.confirm === true && !sync.gatewayWindow(target.fullId)
+      && Boolean(holder) && holder?.studioId !== target.fullId && !sync.gatewayWindow(/** @type {*} */ (holder).studioId);
     /** @type {ReturnType<typeof sync.claim>} */
     let claimed;
     try {
-      claimed = sync.claim({ target, project, takeover: body?.takeover === true, by: 'plugin' });
+      claimed = sync.claim({ target, project, takeover, by: byUser ? 'user' : 'plugin' });
     } catch (e) {
       if (!(e instanceof RuleRefusal)) throw e;
       return { ok: false, error: shortWhy(e.decision, project), refused: true, reason: e.decision.rule ?? e.decision.constant };
     }
+    // From the lease on, this window's "not connected" reports must not free it while the links get ready.
+    sync.expectSync(target.fullId);
     const previous = claimed.outcome === 'takenOver' ? claimed.lease.detail?.previousId : null;
     if (previous) {
       // Its own plugin also lets go at its next report; this reaches a window without one.
@@ -217,12 +261,12 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     if (links) {
       const ready = await links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (claimed.choice), entries: leases.list() });
       if (ready.error) {
+        sync.connectDone(target.fullId);
         if (claimed.outcome !== 'already' && leases.release(project.id, target.fullId)) sync.changed();
         return { ok: false, error: ready.error };
       }
     }
-    sync.expectSync(target.fullId);
-    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} is syncing ${project.name} from Studio${claimed.link === 'thisPC' ? '' : ` (over ${claimed.link})`}` });
+    activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} is syncing ${project.name} from Studio${claimed.link === 'thisPC' ? '' : ` (over ${claimed.link})`}${byUser ? ' (moved there by the user)' : ''}` });
     const pub = projects.publicProject(project);
     return { ok: true, studioId: target.fullId, outcome: claimed.outcome, project: { id: pub.id, name: pub.name, host: pub.host, port: pub.port } };
   }
@@ -241,5 +285,5 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return { ok: true, released };
   }
 
-  return { report, connect, disconnect, resolve };
+  return { projects: list, report, connect, disconnect, resolve };
 }

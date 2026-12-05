@@ -1,28 +1,40 @@
-// The gateway's own Rojo plugin (src/features/rojo/plugin/, pluginApi.js):
-// the generated .rbxmx is a well-formed model with the expected scripts, and
-// the plugin API it talks to (on a free port, never ROJO_MANAGER_PORT) keeps
-// the leases the one record of who syncs what: a sync started by hand takes
-// the lease under the same rules as agents or is told to disconnect, saying
-// why; Connect grants, refuses or takes over per the lease rules; Disconnect
-// and a "not connected" report release. Luau can't run here, so the contract
-// around it is tested. Studios, Rojo and ssh are fakes (fakes.js).
+// The gateway's one Studio plugin (src/features/rojo/plugin/: Rojo's client
+// from the user's Rojo Multiplex fork with the gateway built in) and its side of
+// the plugin API (pluginApi.js, manager.js, pluginSecrets.js):
+//   - the checked-in build matches its sources and holds the expected scripts
+//     and the GatewayConfig module each install writes;
+//   - the install writes one file per machine (its port, machine id and own
+//     secret, kept only hashed) and removes the files the gateway installed
+//     before, never the user's other plugins; observe mode refuses it (409);
+//   - the plugin API lists every project on every machine with its host and
+//     holder, and grants or refuses per the lease rules, including the user's
+//     own window and its confirm (by: 'user'); every request needs a machine
+//     secret and is pinned to that machine.
+// Luau can't run here, so the contract around it is tested. Studios, Rojo and
+// ssh are fakes (fakes.js); the build is read, never rebuilt.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { createRojoWorld } from '../src/features/rojo/fakes.js';
-import { PLUGIN_SOURCE, configSource, pluginModel } from '../src/features/rojo/plugin/model.js';
+import { createRojoWorld, FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import {
-  ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER, ROJO_GATEWAY_PLUGIN_REPORT_SECONDS,
-  ROJO_GATEWAY_PLUGIN_VERSION, ROJO_MANAGER_PORT, ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED,
+  CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash,
+} from '../src/features/rojo/plugin/model.js';
+import { connectScript } from '../src/features/rojo/luau.js';
+import { mockMachine, startGateway } from './helpers.mjs';
+import {
+  ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
+  ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
+  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX,
 } from '../src/constants/rojo.js';
 
 // ------------------------------------------------------------ the model file
 
 /**
- * A small XML reader for the generated model: checks every tag closes in
- * order (CDATA sections skipped as text) and returns the Item tree.
+ * A small XML reader for Roblox models: checks every tag closes in order
+ * (CDATA sections read as text) and returns the Item tree.
  * @param {string} xml
  */
 function readModel(xml) {
@@ -30,6 +42,7 @@ function readModel(xml) {
   const stack = [{ tag: '#doc', node: root }];
   let prop = null;
   let i = 0;
+  const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
   while (i < xml.length) {
     if (xml.startsWith('<![CDATA[', i)) {
       const end = xml.indexOf(']]>', i);
@@ -41,7 +54,7 @@ function readModel(xml) {
     if (xml[i] !== '<') {
       const next = xml.indexOf('<', i);
       const text = xml.slice(i, next < 0 ? xml.length : next);
-      if (prop) prop.text += text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+      if (prop) prop.text += unescape(text);
       else assert.match(text, /^\s*$/, 'no stray text between tags');
       i = next < 0 ? xml.length : next;
       continue;
@@ -56,10 +69,11 @@ function readModel(xml) {
       if (open.prop) { stack.at(-1).node.props[open.prop.name] = open.prop.text; prop = null; }
       continue;
     }
+    if (tag.endsWith('/')) continue; // <empty/>
     const name = /^([\w:]+)/.exec(tag)[1];
     const attrs = Object.fromEntries([...tag.matchAll(/([\w:]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
     if (name === 'Item') {
-      const node = { cls: attrs.class, ref: attrs.referent, props: {}, children: [] };
+      const node = { cls: attrs.class, props: {}, children: [] };
       stack.at(-1).node.children.push(node);
       stack.push({ tag: name, node });
     } else if (stack.at(-1).tag === 'Properties') {
@@ -73,67 +87,153 @@ function readModel(xml) {
   return root;
 }
 
-test('the plugin file is a well-formed Roblox XML model: one Script with its Config module, the code and this machine\'s values', () => {
-  const xml = pluginModel({ port: 5871, machine: 'win' });
-  assert.match(xml, /^<roblox [^>]*version="4">\n/);
-  const model = readModel(xml);
-  assert.equal(model.children.length, 1);
-  const [script] = model.children;
-  assert.equal(script.cls, 'Script');
-  assert.equal(script.props.Name, ROJO_GATEWAY_PLUGIN_FOLDER);
-  assert.equal(script.props.Disabled, 'false');
-  assert.equal(script.props.Source, PLUGIN_SOURCE, 'the code is carried exactly');
-  assert.deepEqual(script.children.map((c) => [c.cls, c.props.Name]), [['ModuleScript', 'Config']]);
-  const config = script.children[0].props.Source;
-  assert.equal(config, configSource({ port: 5871, machine: 'win' }));
-  assert.match(config, /PORT = 5871,/);
-  assert.match(config, /MACHINE = "win",/);
-  assert.match(config, new RegExp(`VERSION = ${ROJO_GATEWAY_PLUGIN_VERSION},`));
-  assert.match(config, new RegExp(`REPORT_SECONDS = ${ROJO_GATEWAY_PLUGIN_REPORT_SECONDS},`));
-  assert.match(config, /AUTO_ACCEPT = false,/, 'a sync started by hand waits for the person\'s click');
+/** @param {*} node @param {...string} names */
+const child = (node, ...names) => names.reduce((n, name) => {
+  const found = n?.children.find((c) => c.props.Name === name);
+  assert.ok(found, `${n?.props.Name ?? 'root'} has ${name}`);
+  return found;
+}, node);
 
-  // What the code relies on: the Config keys it reads, the three plugin API routes, Multiplex's functions.
-  for (const key of ['PORT', 'MACHINE', 'VERSION', 'FOLDER', 'ENGINE', 'TOOLBAR', 'REPORT_SECONDS', 'CONNECT_TIMEOUT', 'AUTO_ACCEPT', 'MIN_ENGINE_VERSION', 'NO_ENGINE', 'OLD_ENGINE']) {
-    assert.match(PLUGIN_SOURCE, new RegExp(`Config\\.${key}\\b`), `main.luau reads Config.${key}`);
-    assert.match(config, new RegExp(`\\t${key} = `), `Config has ${key}`);
-  }
-  for (const route of ['report', 'connect', 'disconnect']) assert.match(PLUGIN_SOURCE, new RegExp(`post\\("${route}"`));
-  for (const fn of ['GetStatus', 'Connect', 'Disconnect']) assert.match(PLUGIN_SOURCE, new RegExp(`\\.${fn}:Invoke\\(`));
-  assert.ok(!/\bwhile true do\b/.test(PLUGIN_SOURCE), 'the report loop ends when the plugin unloads');
+const model = readModel(readBuild());
+const configOf = (xml) => child(readModel(xml), 'Rojo', 'Plugin', CONFIG_MODULE).props.Source;
+/** The keys a Luau `return { KEY = value, ... }` module sets. @param {string} source */
+const keysOf = (source) => [...source.matchAll(/^\t([A-Z_]+) = /gm)].map((m) => m[1]).sort();
 
-  // A "]]>" or markup in a value can't break the file; a bad port is refused.
-  const odd = readModel(pluginModel({ port: 1, machine: 'a]]>b<c>&"' }));
-  assert.match(odd.children[0].children[0].props.Source, /MACHINE = "a\]\]>b<c>&\\"",/);
-  assert.throws(() => configSource({ port: 'x', machine: 'win' }), /not a port/);
+test('the checked-in build is current: its sources\' hash and its own match build.json (npm run build:plugin)', () => {
+  const info = JSON.parse(fs.readFileSync(PLUGIN_BUILD_INFO, 'utf8'));
+  assert.equal(info.file, ROJO_GATEWAY_PLUGIN_FILE_NAME);
+  assert.equal(info.sourceSha256, sourceHash(), 'the plugin sources changed since the last build: run npm run build:plugin');
+  assert.equal(info.modelSha256, modelHash(fs.readFileSync(PLUGIN_BUILD, 'utf8')), 'the built file was changed by hand');
+  assert.match(info.rojo, /^Rojo \d+\.\d+\.\d+/);
+  // The vendored source says where it came from, under its licence.
+  const source = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'SOURCE.json'), 'utf8'));
+  assert.match(source.source.commit, /^[0-9a-f]{40}$/);
+  assert.match(fs.readFileSync(path.join(PLUGIN_DIR, 'LICENSE.txt'), 'utf8'), /^Mozilla Public License Version 2\.0/);
 });
 
-test('the plugin install writes Rojo Multiplex and the gateway\'s own plugin for this PC (ROJO_PLUGIN_MANAGED)', async () => {
-  assert.equal(ROJO_PLUGIN_MANAGED, true, 'on in v3: the gateway\'s plugin is installed beside Rojo Multiplex');
+test('the build holds Rojo\'s client, its packages, the gateway\'s modules and the panel', () => {
+  assert.equal(model.children.length, 1);
+  const rojo = child(model, 'Rojo');
+  assert.equal(rojo.cls, 'Folder', 'the root is named Rojo: the code finds its packages from it');
+  const plugin = child(rojo, 'Plugin');
+  assert.equal(plugin.cls, 'Script', 'the plugin\'s entry script');
+  assert.match(plugin.props.Source, /Roact\.mount\(app, game:GetService\("CoreGui"\), "Gateway Rojo UI"\)/);
+  for (const name of ['Roact', 'Flipper', 'Promise', 't', 'Highlighter', 'msgpack', 'Log', 'Http', 'Fmt', 'RbxDom']) child(rojo, 'Packages', name);
+  assert.equal(child(rojo, 'Version').cls, 'StringValue');
+  for (const name of ['ServeSession', 'ApiContext', 'Config', 'Settings', 'Gateway', 'GatewayAuth', CONFIG_MODULE, 'placeProjects']) {
+    assert.equal(child(plugin, name).cls, 'ModuleScript', name);
+  }
+  for (const name of ['ProjectsPage', 'ProjectRow', 'SyncPill', 'StatusLine', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
+  assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, 'the gateway\'s list replaces it');
+  const names = [];
+  const walk = (n) => { names.push(n.props.Name); n.children.forEach(walk); };
+  walk(rojo);
+  assert.deepEqual(names.filter((n) => /TestEZ|\.spec$|^runTests$/.test(n)), [], 'no test code ships');
+
+  // What the code relies on: the gateway's routes, the secret on every request, the automation folder.
+  const gateway = child(plugin, 'Gateway').props.Source;
+  for (const route of ['projects', 'report', 'connect', 'disconnect']) assert.match(gateway, new RegExp(`Gateway\\.post\\("${route}"`));
+  assert.match(gateway, /Headers = GatewayAuth\.headers\(/);
+  assert.match(child(rojo, 'Packages', 'Http').props.Source, /requestParams\.Headers = GatewayAuth\.headers\(requestParams\.Headers\)/, 'every HTTP request, the Rojo server\'s too');
+  assert.match(child(plugin, 'ApiContext').props.Source, /CreateWebStreamClient[\s\S]*Headers = GatewayAuth\.headers\(\)/, 'and the WebSocket');
+  assert.match(child(plugin, 'GatewayAuth').props.Source, /headers\[GatewayConfig\.SECRET_HEADER\] = GatewayConfig\.SECRET/);
+  const automation = child(plugin, 'App', 'AutomationApi').props.Source;
+  assert.match(automation, /local FOLDER_NAME = GatewayConfig\.FOLDER/);
+  assert.match(automation, /options\.host[\s\S]*project\.host = options\.host/, 'Connect takes the address the gateway picked');
+  for (const fn of ['ListProjects', 'Connect', 'Disconnect', 'GetStatus']) assert.match(automation, new RegExp(`bindFunction\\("${fn}"`));
+
+  // The placeholder config has exactly the keys each install writes.
+  const placeholder = child(plugin, CONFIG_MODULE).props.Source;
+  assert.deepEqual(keysOf(placeholder), keysOf(configSource({ port: 1, machine: 'x', secret: 'ab' })));
+  assert.match(placeholder, /SECRET = "",/, 'the build carries no secret');
+});
+
+test('pluginModel writes one machine\'s GatewayConfig into the build and changes nothing else', () => {
+  const secret = 'ab'.repeat(32);
+  const xml = pluginModel({ port: 5871, machine: 'win', secret });
+  const config = configOf(xml);
+  assert.equal(config, configSource({ port: 5871, machine: 'win', secret }));
+  assert.match(config, /\tPORT = 5871,\n\tMACHINE = "win",\n\tSECRET = "(ab){32}",\n\tSECRET_HEADER = "x-rag-plugin-secret",/);
+  assert.match(config, new RegExp(`VERSION = ${ROJO_GATEWAY_PLUGIN_VERSION},`));
+  assert.match(config, new RegExp(`FOLDER = "${ROJO_GATEWAY_PLUGIN_FOLDER}",`));
+  assert.match(config, new RegExp(`NAME = "${ROJO_GATEWAY_PLUGIN_NAME}",`));
+  assert.match(config, new RegExp(`AUTOMATION_VERSION = ${ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION},`));
+  const built = readBuild();
+  const a = configSpan(built);
+  const b = configSpan(xml);
+  assert.equal(xml.slice(0, b.start), built.slice(0, a.start));
+  assert.equal(xml.slice(b.end), built.slice(a.end));
+  // Markup in a value can't break the file; a bad port or secret is refused.
+  assert.match(configOf(pluginModel({ port: 1, machine: 'a]]>b<c>&"', secret }, built)), /MACHINE = "a\]\]>b<c>&\\"",/);
+  assert.throws(() => configSource({ port: 'x', machine: 'win', secret }), /not a port/);
+  assert.throws(() => configSource({ port: 1, machine: 'win', secret: 'not hex' }), /hex/);
+  assert.throws(() => pluginModel({ port: 1, machine: 'w', secret }, built.replace(/GatewayConfig/g, 'Other')), /exactly one GatewayConfig/);
+});
+
+// ------------------------------------------------------------ the install
+
+test('the install writes one file for this PC with its own secret (kept only hashed) and removes the files the gateway installed before', async () => {
+  assert.equal(ROJO_PLUGIN_MANAGED, true);
   const w = await createRojoWorld({ managerPort: 0 });
-  const bundled = path.join(w.dataDir, 'RojoMultiplex.rbxm');
-  fs.writeFileSync(bundled, 'PLUGIN');
-  const w2 = await createRojoWorld({ dataDir: w.dataDir, managerPort: 0, deps: { pluginFile: bundled } });
-  await w2.feature.start();
+  await w.feature.start();
   try {
-    const out = await w2.feature.api.installPlugin();
-    assert.equal(out.installed, path.join(w.dataDir, 'plugins', ROJO_PLUGIN_FILE_NAME));
-    assert.equal(out.gatewayPlugin, path.join(w.dataDir, 'plugins', ROJO_GATEWAY_PLUGIN_FILE_NAME));
-    const config = readModel(fs.readFileSync(out.gatewayPlugin, 'utf8')).children[0].children[0].props.Source;
-    assert.match(config, new RegExp(`PORT = ${w2.feature.manager.port()},`), "this PC's copy asks this gateway's plugin API port");
-    assert.match(config, /MACHINE = "win",/);
-    assert.notEqual(w2.feature.manager.port(), ROJO_MANAGER_PORT);
+    const dir = path.join(w.dataDir, 'plugins');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const old of ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES) fs.writeFileSync(path.join(dir, old), 'OLD');
+    fs.writeFileSync(path.join(dir, 'Rojo.rbxm'), 'the user\'s own stock Rojo');
+    fs.writeFileSync(path.join(dir, 'Other.rbxmx'), 'the user\'s own plugin');
+
+    const out = await w.feature.api.installPlugin();
+    assert.deepEqual(out, { installed: path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME), removed: ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES.map((n) => path.join(dir, n)), machine: 'win' });
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['Other.rbxmx', 'Rojo.rbxm', ROJO_GATEWAY_PLUGIN_FILE_NAME].sort(), 'one file, and the user\'s plugins untouched');
+    const config = configOf(fs.readFileSync(out.installed, 'utf8'));
+    assert.match(config, new RegExp(`PORT = ${w.feature.manager.port()},\\n\\tMACHINE = "win",`), "this PC's copy asks this gateway's plugin API port");
+    const secret = /SECRET = "([0-9a-f]{64})"/.exec(config)[1];
+    assert.equal(await w.feature.pluginSecrets.machineOf(secret), 'win');
+
+    // Only the hash is kept, under the machine; the secret is in no log.
+    const store = w.feature.pluginSecrets;
+    const names = await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX);
+    assert.deepEqual(names, [`${ROJO_PLUGIN_SECRET_PREFIX}win.${crypto.createHash('sha256').update(secret).digest('hex')}`]);
+    assert.equal(await w.secrets.get(names[0]), 'win');
+    assert.doesNotMatch(JSON.stringify(w.activity.list()), new RegExp(secret));
+
+    // Reinstalling: the copy before keeps working until Studio restarts; the one before that stops.
+    const second = /SECRET = "([0-9a-f]{64})"/.exec(configOf(fs.readFileSync((await w.feature.api.installPlugin()).installed, 'utf8')))[1];
+    w.clock.advance(1000);
+    await w.feature.api.installPlugin();
+    assert.equal(await store.machineOf(second), 'win');
+    assert.equal(await store.machineOf(secret), null);
+    assert.equal((await w.secrets.names(ROJO_PLUGIN_SECRET_PREFIX)).length, 2);
+    assert.equal(await store.machineOf('ab'.repeat(32)), null);
+    assert.equal(await store.machineOf(undefined), null);
+
+    // Not built: says how to build it.
+    const none = await createRojoWorld({ dataDir: w.dataDir, deps: { pluginFile: null } });
+    assert.match((await none.feature.api.installPlugin()).error, /not built \(npm run build:plugin\)/);
   } finally {
-    await w2.feature.stop();
+    await w.feature.stop();
+  }
+});
+
+test('watching only (observe mode): the plugin install is refused with 409 and writes nothing', async (t) => {
+  const g = await startGateway([mockMachine('win'), mockMachine('agent')], { mode: 'observe' });
+  t.after(() => g.close());
+  for (const body of [{}, { machine: 'agent' }]) {
+    const r = await g.api('POST', '/rojo/plugin/install', body);
+    assert.equal(r.status, 409, r.text);
+    assert.match(r.body.error, /GATEWAY_MODE/);
   }
 });
 
 // ------------------------------------------------------------ the plugin API
 
-/** @param {number} port @param {string} route @param {object} body */
-function post(port, route, body) {
+/** @param {number} port @param {string} route @param {object} body @param {string|null} secret */
+function post(port, route, body, secret) {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(body);
-    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/plugin/${route}`, headers: { 'content-type': 'application/json' } }, (res) => {
+    const headers = { 'content-type': 'application/json', ...(secret ? { [ROJO_PLUGIN_SECRET_HEADER]: secret } : {}) };
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: `/api/plugin/${route}`, headers }, (res) => {
       let text = '';
       res.on('data', (c) => { text += c; });
       res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text) }));
@@ -143,116 +243,158 @@ function post(port, route, body) {
   });
 }
 
+const HARBOR_FILE = '/Users/tester/Games/Protect/default.project.json';
+
 /**
- * Hollow Game (place 555) on the hub, its user's own Studio win:harbor, a test
- * copy win:copy of the same place, and win:other (place 777); the plugin API
- * on a free port.
+ * Hollow Game (place 555) on the hub, with the user's own Studios win:harbor and
+ * win:harbor2, a test copy win:copy and win:other (place 777); Protect Your
+ * Family hosted on the Mac ('agent', place 999) with a Studio there; the
+ * plugin API on a free port. Every request carries its machine's secret.
  */
 async function world(t, o = {}) {
-  const w = await createRojoWorld({ managerPort: 0, ...o });
+  const remote = new FakeRemoteHost();
+  remote.project(HARBOR_FILE, { name: 'Prairie Fort', servePlaceIds: [999] });
+  const w = await createRojoWorld({
+    managerPort: 0, remote,
+    values: { global: { 'rojo.links.allowed': ['thisPC', 'sshTunnel'] }, machines: { agent: { 'rojo.mayHost': 'yes', 'rojo.maySync': 'yes' } } },
+    ...o,
+  });
   w.studios.add('win:harbor', { name: 'Hollow Game', placeId: 555 })
+    .add('win:harbor2', { name: 'Hollow Game (2)', placeId: 556 })
     .add('win:copy', { name: 'Hollow Game copy', placeId: 555, testCopy: true })
-    .add('win:other', { name: 'Other', placeId: 777 });
+    .add('win:other', { name: 'Other', placeId: 777 })
+    .add('agent:mac', { name: 'Prairie Fort', placeId: 999 });
   const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) }).project;
+  const protect = (await w.feature.api.add({ projectPath: HARBOR_FILE, machine: 'agent' })).project;
   await w.feature.start();
   t.after(() => w.feature.stop());
   const port = w.feature.manager.port();
+  const secrets = { win: await w.feature.pluginSecrets.issue('win'), agent: await w.feature.pluginSecrets.issue('agent') };
   /** What a plugin in a window sends. @param {string} session @param {object} extra */
   const plugin = (session, extra = {}) => ({ session, machine: 'win', placeId: 555, place: 'Hollow Game', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, ...extra });
-  return { ...w, harbor, port, plugin, call: w.call, post: (/** @type {string} */ route, /** @type {object} */ body) => post(port, route, body) };
+  return {
+    ...w, harbor, protect, port, plugin, secrets,
+    /** @param {string} route @param {object} body @param {string|null} [as] the machine whose secret it carries */
+    post: (route, body, as = 'win') => post(port, route, body, as ? secrets[as] : null),
+  };
 }
 
-test('a sync started by hand in Studio takes the lease (the map shows it); stopping it there releases it', async (t) => {
+const byId = (list, id) => list.find((p) => p.id === id);
+
+test('the panel\'s list has every project on every machine, its host and who holds it, and what this window may do', async (t) => {
   const w = await world(t);
-  // Nothing synced: the answer offers the place's project.
-  const idle = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: null }));
-  assert.equal(idle.status, 200);
-  assert.equal(idle.body.studioId, 'win:harbor');
-  assert.deepEqual(idle.body.offer, { id: w.harbor.id, name: 'Hollow Game' });
-  assert.equal(idle.body.action, 'keep');
+  const r = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.window, { studioId: 'win:harbor', machine: 'win', machineLabel: 'win label', name: 'Hollow Game' });
+  assert.equal(r.body.holds, null);
+  const harbor = byId(r.body.projects, w.harbor.id);
+  assert.deepEqual({ machine: harbor.machine, hostLabel: harbor.hostLabel, host: harbor.host, port: harbor.port, placeMatches: harbor.placeMatches, action: harbor.action, holder: harbor.holder }, { machine: 'win', hostLabel: 'win label', host: 'localhost', port: w.harbor.port, placeMatches: true, action: 'sync', holder: null });
+  const protect = byId(r.body.projects, w.protect.id);
+  assert.deepEqual({ machine: protect.machine, hostLabel: protect.hostLabel, placeMatches: protect.placeMatches, action: protect.action }, { machine: 'agent', hostLabel: 'agent label', placeMatches: false, action: 'sync' }, 'a Mac project reaches the hub over an SSH tunnel');
 
-  // Multiplex's own widget connected it by hand: the gateway records the lease.
-  const hand = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
-  assert.equal(hand.body.action, 'keep');
-  assert.deepEqual(hand.body.holds, { id: w.harbor.id, name: 'Hollow Game' });
-  const holder = w.feature.leases.holderOf(w.harbor.id);
-  assert.deepEqual({ id: holder.studioId, by: holder.by, link: holder.link }, { id: 'win:harbor', by: 'plugin', link: 'thisPC' });
-  const entry = w.feature.api.map().find((e) => e.project === w.harbor.id);
-  assert.equal(entry.syncing.target_studio_id, 'win:harbor', 'the map draws the line to the window');
-  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /win:harbor started syncing Hollow Game in Studio/.test(e.message)));
-
-  // Disconnected there: the next report frees it.
-  const off = await w.post('report', w.plugin('s-harbor', { connected: null }));
-  assert.equal(off.body.studioId, 'win:harbor', 'the session is remembered');
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
-  assert.equal(w.feature.api.map().find((e) => e.project === w.harbor.id).syncing, null);
+  // An agent syncs the Mac's project in the Mac's Studio: the hub's panel names that window.
+  const synced = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Prairie Fort' });
+  assert.equal(synced.isError, false, synced.text);
+  const after = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  assert.deepEqual(byId(after.body.projects, w.protect.id).holder, { studioId: 'agent:mac', machine: 'agent', machineLabel: 'agent label', name: 'Prairie Fort', userStudio: true, by: 'agent' });
+  assert.equal(byId(after.body.projects, w.protect.id).action, 'move', "the user's own window may move it (with a confirm)");
+  // The Mac's own panel sees it as its own, synced by an agent.
+  const mac = await w.post('report', { session: 's-mac', studioId: 'agent:mac', placeId: 999, place: 'Prairie Fort', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.protect.id }, 'agent');
+  assert.equal(mac.body.studioId, 'agent:mac');
+  assert.deepEqual(mac.body.holds, { id: w.protect.id, name: 'Prairie Fort', by: 'agent' });
+  assert.equal(byId(mac.body.projects, w.protect.id).action, 'here');
+  assert.equal(byId(mac.body.projects, w.harbor.id).hostLabel, 'win label', 'it lists the hub\'s projects too');
 });
 
-test('a hand sync in a second window is told to disconnect, saying who has it; takeover only when asked and allowed', async (t) => {
+test('every plugin request needs a machine secret and is pinned to that machine', async (t) => {
   const w = await world(t);
-  // An agent synced the test copy (rojo_connect, which also stamps the window's id into the plugin's folder).
-  const r = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
-  assert.equal(r.isError, false, r.text);
-  assert.match(w.studios.scripts.at(-1).code, new RegExp(`FindFirstChild\\("${ROJO_GATEWAY_PLUGIN_FOLDER}"\\)[\\s\\S]*SetAttribute\\("StudioId", "win:copy"\\)`));
-  assert.doesNotMatch(w.studios.scripts.at(-1).code, /__[A-Z_]+__/, 'every placeholder is filled');
+  const none = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }), null);
+  assert.equal(none.status, 401);
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET' && d.action === 'refuse'));
+  // The Mac's secret naming a hub window (N1): the body's machine and stamp don't count; it is the Mac's window.
+  const listed = await w.post('projects', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win' }), 'agent');
+  assert.equal(listed.body.studioId, 'agent:mac', 'the only window on the Mac');
+  const spoof = await w.post('connect', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win', project: w.harbor.id }), 'agent');
+  assert.equal(spoof.body.studioId, 'agent:mac');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'agent:mac', 'never the hub window it named');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel');
+});
 
-  // The user connects their own Studio by hand: refused (one window at a time), told why.
-  const second = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
-  assert.equal(second.body.action, 'disconnect');
-  assert.match(second.body.why, /^Synced to win label › Hollow Game copy now$/);
-  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:copy', 'the lease did not move');
-  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_CONNECT_EXCLUSIVE' && d.action === 'refuse'));
-  // Its widget offers a takeover: the holder is a window the gateway opened.
-  const offered = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: null }));
-  assert.equal(offered.body.offer.heldBy, 'win label › Hollow Game copy');
-  assert.equal(offered.body.canTakeOver, true);
+test('Sync from the panel takes the lease and answers the address; a second window is refused; Move here only when allowed', async (t) => {
+  const w = await world(t);
+  const ok = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', project: w.harbor.id }));
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual({ ok: ok.body.ok, outcome: ok.body.outcome, project: ok.body.project }, { ok: true, outcome: 'granted', project: { id: w.harbor.id, name: 'Hollow Game', host: 'localhost', port: w.harbor.port } });
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).by, 'plugin');
 
-  // Connect without takeover is refused; with it the project moves, and the copy is disconnected.
-  const no = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  // The user's own Studio: the test copy holds it, so Move here (an agent's window may be taken from).
+  const list = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  const row = byId(list.body.projects, w.harbor.id);
+  assert.equal(row.action, 'move');
+  assert.equal(row.holder.userStudio, false);
+  const no = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id }));
   assert.equal(no.status, 403);
-  assert.equal(no.body.ok, false);
   assert.equal(no.body.reason, 'rojo.ROJO_CONNECT_EXCLUSIVE');
-  const yes = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', takeover: true }));
-  assert.equal(yes.status, 200, JSON.stringify(yes.body));
-  assert.deepEqual({ ok: yes.body.ok, outcome: yes.body.outcome, id: yes.body.project.id, host: yes.body.project.host, port: yes.body.project.port }, { ok: true, outcome: 'takenOver', id: w.harbor.id, host: 'localhost', port: w.harbor.port });
-  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
+  assert.equal(no.body.error, 'Synced to win label › Hollow Game copy now');
+  const moved = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id, takeover: true, confirm: true }));
+  assert.equal(moved.body.outcome, 'takenOver');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).by, 'plugin', 'taking from an agent\'s window needs no user override');
   await new Promise((r) => setImmediate(r));
   assert.ok(w.studios.scripts.some((s) => s.fullId === 'win:copy' && s.action === 'disconnect'), 'the previous window is told to stop');
 
-  // Until the plugin reports the sync, a "not connected" report keeps the lease (Rojo is still connecting).
-  const connecting = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: null }));
-  assert.equal(connecting.body.action, 'keep');
-  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
-  w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
-  await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: null }));
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'after the grace, a window that never synced lets it go');
-});
-
-test('the plugin never takes a project from the user\'s own Studio; its Disconnect releases the lease', async (t) => {
-  const w = await world(t);
-  // The user's own Studio holds it (by hand).
-  await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
-  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
-  // The copy's plugin: no takeover offered, and asking anyway is refused (ROJO_CONNECT_KEEP_USER_STUDIO).
-  const copy = await w.post('report', w.plugin('s-copy', { studioId: 'win:copy', connected: null }));
-  assert.equal(copy.body.canTakeOver, false);
-  const taken = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', takeover: true }));
+  // Now the user's own Studio holds it: the test copy (an agent's window) gets no Move here, and asking is refused even "confirmed".
+  const copy = await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy' }));
+  assert.equal(byId(copy.body.projects, w.harbor.id).action, 'none');
+  assert.match(byId(copy.body.projects, w.harbor.id).why, /only the user moves it/);
+  const taken = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', project: w.harbor.id, takeover: true, confirm: true }));
   assert.equal(taken.status, 403);
   assert.equal(taken.body.reason, 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO');
-  assert.equal(taken.body.error, 'Synced to win label › Hollow Game now');
-  // A window on another place gets no offer.
-  const other = await w.post('report', w.plugin('s-other', { studioId: 'win:other', placeId: 777, place: 'Other', connected: null }));
-  assert.equal(other.body.offer, null);
-  // The user's Disconnect in the widget.
-  const off = await w.post('disconnect', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
+
+  // The user's other window: Move here offered; without the confirm it is refused, with it the gateway records by: 'user'.
+  const other = await w.post('projects', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556 }));
+  assert.equal(byId(other.body.projects, w.harbor.id).action, 'move');
+  assert.equal(byId(other.body.projects, w.harbor.id).holder.userStudio, true);
+  const unconfirmed = await w.post('connect', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556, project: w.harbor.id, takeover: true }));
+  assert.equal(unconfirmed.body.reason, 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO');
+  const confirmed = await w.post('connect', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556, project: w.harbor.id, takeover: true, confirm: true }));
+  assert.equal(confirmed.body.ok, true, JSON.stringify(confirmed.body));
+  const holder = w.feature.leases.holderOf(w.harbor.id);
+  assert.deepEqual({ id: holder.studioId, by: holder.by }, { id: 'win:harbor2', by: 'user' });
+  const moveDecision = w.decisions().find((d) => d.constant === 'rojo.ROJO_CONNECT_TAKEOVER' && d.studio === 'win:harbor2');
+  assert.deepEqual({ outcome: moveDecision.detail.outcome, from: moveDecision.detail.previousId }, { outcome: 'takenOver', from: 'win:harbor' });
+  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /moved there by the user/.test(e.message)));
+
+  // Disconnect frees it.
+  const off = await w.post('disconnect', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556 }));
   assert.deepEqual(off.body, { ok: true, released: [w.harbor.id] });
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
-  // Now the copy may connect: granted, the link readied, nothing run in Studio by the gateway (the plugin connects).
-  const before = w.studios.scripts.length;
-  const ok = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy' }));
-  assert.equal(ok.body.ok, true);
-  assert.equal(ok.body.outcome, 'granted');
-  assert.equal(w.studios.scripts.length, before);
+});
+
+test('a sync the gateway did not grant takes the lease by the agents\' rules or is told to disconnect; a granted one is kept while it connects', async (t) => {
+  const w = await world(t);
+  // An agent synced the test copy (rojo_connect stamps the window's id into the plugin's folder).
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' })).isError, false);
+  // The user's own Studio connects by hand (a stale session, say): one window at a time, told why.
+  const second = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
+  assert.equal(second.body.action, 'disconnect');
+  assert.equal(second.body.why, 'Synced to win label › Hollow Game copy now');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:copy');
+  // Nothing held, a hand sync of a free project takes it (by: 'plugin'); stopping it there frees it.
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:copy', action: 'disconnect' })).isError, false);
+  const hand = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
+  assert.equal(hand.body.action, 'keep');
+  assert.deepEqual(hand.body.holds, { id: w.harbor.id, name: 'Hollow Game', by: 'plugin' });
+  await w.post('report', w.plugin('s-harbor', { connected: null }));
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'the session is remembered; not syncing any more frees it');
+
+  // A Sync from the panel: until the plugin reports the sync, "not connected" keeps the lease.
+  await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id }));
+  assert.equal((await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor' }))).body.action, 'keep');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
+  w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+  await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'after the grace, a window that never synced lets it go');
 });
 
 test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY); one it can is found by place', async (t) => {
@@ -262,17 +404,26 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   assert.equal(unknown.body.studioId, null);
   assert.equal(unknown.body.action, 'disconnect');
   assert.match(unknown.body.why, /can't tell which Studio window this is on 'win' \(2 windows there have place 555 open\)/);
+  assert.ok(unknown.body.projects.every((p) => p.action === 'none'), 'its panel offers nothing to sync');
   await w.post('report', w.plugin('s-x', { connected: w.harbor.id }));
   assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY').length, 1, 'recorded once, not every report');
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
-  const asked = await w.post('connect', w.plugin('s-x'));
+  const asked = await w.post('connect', w.plugin('s-x', { project: w.harbor.id }));
   assert.equal(asked.status, 403);
   assert.equal(asked.body.reason, 'rojo.ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY');
-  // The only window with place 777 is found without a stamp, and remembered by its session.
-  const other = await w.post('report', w.plugin('s-o', { placeId: 777, place: 'Other', connected: null }));
+  // The only window with place 777 is found without a stamp.
+  const other = await w.post('report', w.plugin('s-o', { placeId: 777, place: 'Other' }));
   assert.equal(other.body.studioId, 'win:other');
   // An older plugin is told to restart Studio after the update.
-  const old = await w.post('report', w.plugin('s-o', { pluginVersion: 0, connected: null }));
+  const old = await w.post('report', w.plugin('s-o', { placeId: 777, pluginVersion: 1 }));
   assert.equal(old.body.update, true);
   assert.match(old.body.message, /Restart Studio/);
+});
+
+test('rojo_connect drives the gateway plugin\'s folder (stamping the window), passes the address, and still drives Rojo Multiplex\'s', () => {
+  const code = connectScript('connect', { project: 'harbor-1', timeoutSeconds: 45, studioId: 'win:copy', host: 'localhost', port: 34900 });
+  assert.match(code, new RegExp(`local folder = CoreGui:FindFirstChild\\("${ROJO_GATEWAY_PLUGIN_FOLDER}"\\)\\nif folder then\\n\\tfolder:SetAttribute\\("StudioId", "win:copy"\\)\\nelse\\n\\tfolder = CoreGui:FindFirstChild\\("${ROJO_PLUGIN_LEGACY_FOLDER}"\\)`));
+  assert.match(code, /folder\.Connect:Invoke\("harbor-1", \{ start = true, accept = true, timeout = 45, host = "localhost", port = 34900 \}\)/);
+  assert.doesNotMatch(code, /__[A-Z_]+__/, 'every placeholder is filled');
+  assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5 }), /host = nil, port = nil/);
+  assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5, host: '"; os.exit()', port: 'x' }), /host = "\\"; os\.exit\(\)", port = nil/, 'quoted, never raw');
 });

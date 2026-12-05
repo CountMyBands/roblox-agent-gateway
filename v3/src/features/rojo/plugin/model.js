@@ -1,87 +1,126 @@
 // @ts-check
-// The gateway's own Rojo plugin as a Studio model file (.rbxmx, Roblox's XML
-// model format), generated here from main.luau, with no build tool: one
-// Script (the plugin) holding one ModuleScript, Config, with the values this
-// copy needs. Each install writes its own copy: the port the plugin finds the
-// gateway's plugin API on from that machine (this PC's plugin API, or
-// ROJO_MANAGER_PORT, forwarded over SSH, on another machine) and the machine's
-// id, so the gateway can tell which machine's window is reporting.
-// Design: docs/rebuild/rojo-plugin.md. Server side: ../pluginApi.js.
+// The gateway's one Studio plugin (Rojo's client with the gateway's project
+// list built in, vendored from the user's Rojo Multiplex fork: SOURCE.json) as
+// the file each machine gets.
+//
+//   build   `npm run build:plugin` (scripts/build-plugin.mjs) runs `rojo
+//           build plugin.project.json` into build/<ROJO_GATEWAY_PLUGIN_FILE_NAME>
+//           (Roblox's XML model format) and records the sources' hash in
+//           build/build.json. The built file is checked in: the gateway ships
+//           it, so nobody needs the Rust toolchain or this build to install it.
+//   install pluginModel() writes one machine's settings into the built file:
+//           its GatewayConfig module (src/GatewayConfig.lua is the build's
+//           placeholder) gets the port the plugin finds the plugin API on from
+//           that machine, the machine's id and its own secret.
+// Server side: ../pluginApi.js. Design: docs/rebuild/rojo-plugin.md.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { luauString } from '../luau.js';
 import {
-  ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT, ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER, ROJO_GATEWAY_PLUGIN_FOLDER,
-  ROJO_GATEWAY_PLUGIN_REPORT_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION, ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT,
-  ROJO_PLUGIN_MISSING_TEXT,
+  ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT, ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
+  ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_REPORT_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER,
 } from '../../../constants/rojo.js';
 
-/** The plugin's code (main.luau), read once. */
-export const PLUGIN_SOURCE = fs.readFileSync(new URL('./main.luau', import.meta.url), 'utf8');
+/** This folder: the vendored plugin source and its project file. */
+export const PLUGIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+/** The project file `rojo build` reads. */
+export const PLUGIN_PROJECT = path.join(PLUGIN_DIR, 'plugin.project.json');
+/** The built plugin (checked in). */
+export const PLUGIN_BUILD = path.join(PLUGIN_DIR, 'build', ROJO_GATEWAY_PLUGIN_FILE_NAME);
+/** What the build recorded: {sourceSha256, modelSha256, rojo}. */
+export const PLUGIN_BUILD_INFO = path.join(PLUGIN_DIR, 'build', 'build.json');
+/** The module each install rewrites. */
+export const CONFIG_MODULE = 'GatewayConfig';
 
-/** The plugin's name in Studio (the Script, its CoreGui folder and its widget). */
-export const PLUGIN_NAME = ROJO_GATEWAY_PLUGIN_FOLDER;
+/** What `rojo build` reads (plugin.project.json's paths), relative to PLUGIN_DIR. */
+const SOURCES = ['plugin.project.json', 'Version.txt', 'src', 'Packages', 'fmt', 'http', 'log', 'rbx_dom_lua'];
 
-/** Studio's toolbar the plugin's button sits in. */
-const TOOLBAR = 'Agent Gateway';
+/** Every source file the build reads, sorted, relative with forward slashes. @returns {string[]} */
+export function sourceFiles() {
+  /** @param {string} rel @returns {string[]} */
+  const walk = (rel) => {
+    const full = path.join(PLUGIN_DIR, rel);
+    if (!fs.statSync(full).isDirectory()) return [rel];
+    return fs.readdirSync(full).flatMap((name) => walk(`${rel}/${name}`));
+  };
+  return SOURCES.flatMap(walk).sort();
+}
+
+/** The sources' hash (SHA-2, over paths and contents, line endings ignored): a built file older than its sources is caught. */
+export function sourceHash() {
+  const hash = crypto.createHash('sha256');
+  for (const rel of sourceFiles()) {
+    hash.update(`${rel}\n`);
+    hash.update(fs.readFileSync(path.join(PLUGIN_DIR, rel), 'utf8').replace(/\r\n/g, '\n'));
+    hash.update('\n');
+  }
+  return hash.digest('hex');
+}
+
+/** A built model's hash (line endings ignored, as a checkout may change them). @param {string} text */
+export const modelHash = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 
 /**
- * The Config module: every value the plugin uses, as Luau literals.
- * @param {{port: number, machine: string}} o
+ * The GatewayConfig module for one machine: every value the plugin reads
+ * from it, as Luau literals. Same keys as src/GatewayConfig.lua.
+ * @param {{port: number, machine: string, secret: string}} o
  */
-export function configSource({ port, machine }) {
+export function configSource({ port, machine, secret }) {
   const p = Number(port);
   if (!Number.isSafeInteger(p) || p <= 0) throw new Error(`not a port: ${port}`);
+  if (typeof secret !== 'string' || !/^[0-9a-f]+$/.test(secret)) throw new Error('the plugin secret must be hex text');
   const values = {
     PORT: String(p),
     MACHINE: luauString(machine),
+    SECRET: luauString(secret),
+    SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
     VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
     FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
-    ENGINE: luauString(ROJO_GATEWAY_PLUGIN_ENGINE_FOLDER),
-    TOOLBAR: luauString(TOOLBAR),
+    NAME: luauString(ROJO_GATEWAY_PLUGIN_NAME),
     REPORT_SECONDS: String(ROJO_GATEWAY_PLUGIN_REPORT_SECONDS),
-    CONNECT_TIMEOUT: String(ROJO_CONNECT_TIMEOUT_SECONDS),
-    AUTO_ACCEPT: ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT ? 'true' : 'false',
-    MIN_ENGINE_VERSION: String(ROJO_PLUGIN_MIN_AUTOMATION_VERSION),
-    NO_ENGINE: luauString(ROJO_PLUGIN_MISSING_TEXT),
-    OLD_ENGINE: luauString(ROJO_PLUGIN_MIN_AUTOMATION_VERSION_TEXT),
+    AUTOMATION_VERSION: String(ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION),
+    AUTO_ACCEPT_PLACE_PROJECT: ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT ? 'true' : 'false',
   };
   const lines = Object.entries(values).map(([k, v]) => `\t${k} = ${v},`);
-  return `-- Generated by the gateway (features/rojo/plugin/model.js) for this machine. Do not edit.\nreturn {\n${lines.join('\n')}\n}\n`;
+  return `-- Written by the gateway (features/rojo/plugin/model.js) for this machine. Do not edit.\nreturn {\n${lines.join('\n')}\n}\n`;
 }
-
-/** Text for an XML element. @param {*} text */
-const xmlText = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Source code as CDATA (a "]]>" inside is split across two sections). @param {string} code */
 const cdata = (code) => `<![CDATA[${code.replace(/\]\]>/g, ']]]]><![CDATA[>')}]]>`;
 
 /**
- * One <Item> with a name and a Source, and its children.
- * @param {{className: string, ref: string, name: string, source: string, children?: string[]}} o
+ * Where the GatewayConfig module's Source sits in a built model: the one
+ * ModuleScript of that name, its <Properties> block, and the Source element in it.
+ * @param {string} xml @returns {{start: number, end: number}}
  */
-function item({ className, ref, name, source, children = [] }) {
-  return [
-    `<Item class="${className}" referent="${ref}">`,
-    '<Properties>',
-    `<string name="Name">${xmlText(name)}</string>`,
-    className === 'Script' ? '<bool name="Disabled">false</bool>' : '',
-    `<ProtectedString name="Source">${cdata(source)}</ProtectedString>`,
-    '</Properties>',
-    ...children,
-    '</Item>',
-  ].filter(Boolean).join('\n');
+export function configSpan(xml) {
+  const name = `<string name="Name">${CONFIG_MODULE}</string>`;
+  const at = xml.indexOf(name);
+  if (at < 0 || xml.indexOf(name, at + name.length) >= 0) throw new Error(`the built plugin must hold exactly one ${CONFIG_MODULE} module`);
+  const open = xml.lastIndexOf('<Properties>', at);
+  const close = xml.indexOf('</Properties>', at);
+  const props = xml.slice(open, close);
+  const source = /<(string|ProtectedString) name="Source">[\s\S]*?<\/\1>/.exec(props);
+  if (open < 0 || close < 0 || !source) throw new Error(`the built plugin's ${CONFIG_MODULE} has no Source`);
+  return { start: open + source.index, end: open + source.index + source[0].length };
+}
+
+/** The built plugin's text, read once per file. @type {Map<string, string>} */
+const builds = new Map();
+/** @param {string} file */
+export function readBuild(file = PLUGIN_BUILD) {
+  if (!builds.has(file)) builds.set(file, fs.readFileSync(file, 'utf8'));
+  return /** @type {string} */ (builds.get(file));
 }
 
 /**
- * The plugin file's text for one machine.
- * @param {{port: number, machine: string}} o
+ * The plugin file for one machine: the built model with that machine's
+ * GatewayConfig written in.
+ * @param {{port: number, machine: string, secret: string}} o @param {string} [built] the built model's text (default the checked-in build)
  */
-export function pluginModel({ port, machine }) {
-  const config = item({ className: 'ModuleScript', ref: 'RBX1', name: 'Config', source: configSource({ port, machine }) });
-  return [
-    '<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">',
-    item({ className: 'Script', ref: 'RBX0', name: PLUGIN_NAME, source: PLUGIN_SOURCE, children: [config] }),
-    '</roblox>',
-    '',
-  ].join('\n');
+export function pluginModel({ port, machine, secret }, built = readBuild()) {
+  const { start, end } = configSpan(built);
+  return `${built.slice(0, start)}<string name="Source">${cdata(configSource({ port, machine, secret }))}</string>${built.slice(end)}`;
 }

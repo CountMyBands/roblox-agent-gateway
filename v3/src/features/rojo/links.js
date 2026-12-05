@@ -14,12 +14,11 @@
 //              exposes the source tree to the whole network.
 //
 // Which link is used: core/rojoAccess.js chooseLink (rojo.links.allowed, in
-// ROJO_LINKS_PREFERENCE order). The Rojo Multiplex plugin reads its project
-// list only at its own localhost:ROJO_MANAGER_PORT, so every sync on an SSH
-// machine also forwards that port to this PC's plugin API
-// (ROJO_LINKS_FORWARD_MANAGER_PORT); with the gateway's own plugin
-// (ROJO_PLUGIN_MANAGED) it stays forwarded to every SSH machine whose Studios
-// may sync, so that plugin can always ask.
+// ROJO_LINKS_PREFERENCE order). The gateway's plugin reads its project list
+// only at its own localhost:ROJO_MANAGER_PORT, so that port is forwarded to
+// this PC's plugin API (ROJO_LINKS_FORWARD_MANAGER_PORT) on every SSH machine
+// whose Studios may sync (with ROJO_PLUGIN_MANAGED off, only while a sync
+// there needs it), so the plugin can always ask.
 //
 // The leases (core/rojoLease.js) say what is needed: reconcile() starts the
 // tunnels and sets the serve addresses the current leases need, and stops

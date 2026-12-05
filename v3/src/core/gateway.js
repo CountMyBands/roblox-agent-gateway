@@ -197,6 +197,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       leases, studios: S,
+      // Each machine's plugin secret is kept (hashed) in the secret store, so installed copies outlast a restart.
+      secrets,
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),

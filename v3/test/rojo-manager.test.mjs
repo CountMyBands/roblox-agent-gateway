@@ -4,15 +4,17 @@
 // feature's start/stop. No Rojo is started and no Studio touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { decodeMsgpack, pluginsFolder, probe } from '../src/features/rojo/adapters.js';
-import { ROJO_MANAGER_PORT, ROJO_PLUGIN_FILE_NAME } from '../src/constants/rojo.js';
+import { ROJO_MANAGER_PORT, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
+
+/** The machine secret requests carry (a test issues one per world). */
+let secret = '';
 
 /** @param {number} port @param {string} method @param {string} route @param {{body?: object, headers?: Record<string, string>}} [o] */
-function request(port, method, route, { body, headers = {} } = {}) {
+function request(port, method, route, { body, headers = { [ROJO_PLUGIN_SECRET_HEADER]: secret } } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : JSON.stringify(body);
     const req = http.request({ host: '127.0.0.1', port, method, path: route, headers: { ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }, (res) => {
@@ -33,6 +35,14 @@ test('the plugin API serves the project list and v2\'s project actions on loopba
   t.after(() => w.feature.stop());
   const port = w.feature.manager.port();
   assert.ok(port && port !== ROJO_MANAGER_PORT);
+
+  // Only a request with a machine's plugin secret is answered (ROJO_PLUGIN_API_REQUIRES_SECRET), one Decision per kind.
+  secret = await w.feature.pluginSecrets.issue('win');
+  assert.equal((await request(port, 'GET', '/api/projects', { headers: {} })).status, 401);
+  assert.equal((await request(port, 'GET', '/api/projects', { headers: { [ROJO_PLUGIN_SECRET_HEADER]: 'ab'.repeat(32) } })).status, 401);
+  assert.equal((await request(port, 'POST', '/api/projects', { headers: {}, body: { projectPath: 'x', start: true } })).status, 401, 'G2: no project is added or started without one');
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET').length, 2);
+  assert.equal((await request(port, 'OPTIONS', '/api/projects', { headers: {} })).status, 204, 'a preflight needs none');
 
   const added = await request(port, 'POST', '/api/projects', { body: { projectPath: path.join(w.dataDir, 'repos', 'harbor', 'default.project.json') } });
   assert.equal(added.status, 201);
@@ -60,12 +70,12 @@ test('the plugin API serves the project list and v2\'s project actions on loopba
   assert.equal((await request(port, 'GET', `/api/projects/${id}/dance`)).status, 404);
 
   // A web page may read the list but not change it; another Host is refused.
-  const page = await request(port, 'POST', `/api/projects/${id}/start`, { headers: { origin: 'https://evil.example' } });
+  const page = await request(port, 'POST', `/api/projects/${id}/start`, { headers: { origin: 'https://evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } });
   assert.equal(page.status, 403);
   assert.match(page.body.error, /NETWORK_GUARD_SAME_ORIGIN/);
-  assert.equal((await request(port, 'GET', '/api/projects', { headers: { origin: 'https://evil.example' } })).status, 200);
-  assert.equal((await request(port, 'POST', `/api/projects/${id}/stop`, { headers: { origin: 'http://localhost:4747' } })).status, 200);
-  const rebound = await request(port, 'GET', '/api/projects', { headers: { host: 'evil.example' } });
+  assert.equal((await request(port, 'GET', '/api/projects', { headers: { origin: 'https://evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } })).status, 200);
+  assert.equal((await request(port, 'POST', `/api/projects/${id}/stop`, { headers: { origin: 'http://localhost:4747', [ROJO_PLUGIN_SECRET_HEADER]: secret } })).status, 200);
+  const rebound = await request(port, 'GET', '/api/projects', { headers: { host: 'evil.example', [ROJO_PLUGIN_SECRET_HEADER]: secret } });
   assert.equal(rebound.status, 403);
   assert.match(rebound.body.error, /NETWORK_GUARD_LOOPBACK_HOST/);
   assert.equal((await request(port, 'OPTIONS', '/api/projects')).status, 204);
@@ -86,15 +96,7 @@ test('a busy plugin port is retried, as a Decision, and closing stops the retry'
   await w.feature.stop();
 });
 
-test('the plugin installs from the bundled file into Studio\'s plugins folder', async () => {
-  const w = await createRojoWorld();
-  assert.match((await w.feature.api.installPlugin()).error, /no bundled Rojo Multiplex plugin/);
-  const plugin = path.join(w.dataDir, 'RojoMultiplex.rbxm');
-  fs.writeFileSync(plugin, 'PLUGIN');
-  const w2 = await createRojoWorld({ dataDir: w.dataDir, deps: { pluginFile: plugin } });
-  const out = await w2.feature.api.installPlugin();
-  assert.equal(out.installed, path.join(w.dataDir, 'plugins', ROJO_PLUGIN_FILE_NAME));
-  assert.equal(fs.readFileSync(out.installed, 'utf8'), 'PLUGIN');
+test("Studio's plugins folder on Windows comes from LOCALAPPDATA", () => {
   assert.equal(pluginsFolder({ LOCALAPPDATA: 'C:\\Users\\x\\AppData\\Local' }), ['C:', 'Users', 'x', 'AppData', 'Local', 'Roblox', 'Plugins'].join(path.sep));
 });
 

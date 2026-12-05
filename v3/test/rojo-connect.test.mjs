@@ -33,7 +33,9 @@ test('connect runs the plugin script (accepting the initial sync) and the window
   assert.equal(r.value.notice, undefined);
   const [script] = w.studios.scripts;
   assert.deepEqual({ fullId: script.fullId, action: script.action, project: script.project, accept: script.accept }, { fullId: 'win:copy', action: 'connect', project: w.id, accept: 'true' });
-  assert.match(script.code, new RegExp(`timeout = ${ROJO_CONNECT_TIMEOUT_SECONDS} `));
+  assert.match(script.code, new RegExp(`timeout = ${ROJO_CONNECT_TIMEOUT_SECONDS},`));
+  // The address comes from the gateway: this PC's project, on loopback.
+  assert.deepEqual({ host: script.host, port: script.port }, { host: 'localhost', port: w.port });
   assert.deepEqual(w.feature.rojoProjectsOf('win:copy'), [w.id]);
   const granted = w.decisions().find((d) => d.constant === 'rojo.ROJO_CONNECT_EXCLUSIVE');
   assert.equal(granted.detail.outcome, 'granted');
@@ -164,9 +166,9 @@ test('a Studio without the plugin, or with an old one, says how to fix it and ho
   w.studios.add('win:bare', { name: 'Bare', plugin: 'missing' }).add('win:old', { name: 'Old', plugin: 'old' });
   const bare = await w.call('rojo_connect', { target_studio_id: 'win:bare', project: 'Hollow Game' });
   assert.equal(bare.isError, true);
-  assert.match(bare.value.error, /^win:bare: The Rojo Multiplex plugin is not running in this Studio\. Install it from the gateway's Projects page/);
+  assert.match(bare.value.error, /^win:bare: The gateway's Rojo plugin is not running in this Studio\. Install it from the gateway's Projects page/);
   const old = await w.call('rojo_connect', { target_studio_id: 'win:old', project: 'Hollow Game' });
-  assert.match(old.value.error, /^win:old: This Studio has an old Rojo Multiplex plugin that cannot accept the sync by itself/);
+  assert.match(old.value.error, /^win:old: This Studio has an old Rojo plugin that cannot accept the sync by itself/);
   assert.equal(w.feature.leases.holderOf(w.id), null, 'a failed connect frees the lease');
   w.studios.windows.get('win:copy').fail = 'Studio is busy';
   const failed = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });

@@ -150,10 +150,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * Runs the plugin script in a window.
-   * @param {string} fullId @param {'connect'|'disconnect'|'status'} action @param {{project?: string, timeoutSeconds: number, forward?: Forward}} o
+   * @param {string} fullId @param {'connect'|'disconnect'|'status'} action
+   * @param {{project?: string, timeoutSeconds: number, forward?: Forward, host?: string|null, port?: number|null}} o  host, port: the address the gateway picked
    */
-  async function send(fullId, action, { project, timeoutSeconds, forward = router.forward.bind(router) }) {
-    const code = connectScript(action, { project, timeoutSeconds, studioId: fullId });
+  async function send(fullId, action, { project, timeoutSeconds, forward = router.forward.bind(router), host = null, port = null }) {
+    const code = connectScript(action, { project, timeoutSeconds, studioId: fullId, host, port });
     // The script waits up to timeoutSeconds in Studio; the call gets a margin on top, as in v2.
     const timeoutMs = (timeoutSeconds + ROJO_CONNECT_CALL_MARGIN_SECONDS) * SECOND;
     const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
@@ -169,6 +170,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    */
   async function connect({ target, project, takeover = false, by = 'agent', timeoutSeconds, forward }) {
     const { lease, outcome, choice, link } = claim({ target, project, takeover, by });
+    // From the lease on, the window's own "not connected" reports must not free it while the links get ready.
+    expectSync(target.fullId);
     /** @type {{target_studio_id: string, disconnected: boolean, error?: string}|null} */
     let previous = null;
     if (outcome === 'takenOver' && lease.detail?.previousId) {
@@ -177,6 +180,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     }
     /** @param {string} error */
     const failed = (error) => {
+      connecting.delete(target.fullId);
       if (outcome !== 'already' && leases.release(project.id, target.fullId)) changed();
       return { error, lease, previous, link };
     };
@@ -184,8 +188,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const ready = await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() });
       if (ready.error) return failed(ready.error);
     }
-    expectSync(target.fullId);
-    const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward });
+    // The address this window connects to: localhost (this PC or an SSH tunnel), or the Tailscale/LAN address the links set.
+    const pub = projects.publicProject(project);
+    const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: pub.host, port: pub.port });
     connecting.delete(target.fullId);
     if (run.error) return failed(run.error);
     activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });

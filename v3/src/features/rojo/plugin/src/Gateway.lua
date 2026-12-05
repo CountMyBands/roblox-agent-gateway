@@ -1,0 +1,109 @@
+--[[
+	Talking to the Roblox Agent Gateway (RAG): its plugin API on
+	localhost:GatewayConfig.PORT (this PC's gateway, or the hub's, forwarded
+	over SSH to another machine). The gateway is the one record of which
+	window syncs which project, so this plugin asks it before every sync:
+
+	  projects    every project the gateway knows, on any machine, with its
+	              host machine, who syncs it, and what this window may do
+	  report      every REPORT_SECONDS: what this window syncs now; the answer
+	              may say to disconnect (the project moved elsewhere) and why
+	  connect     a Sync or Move here: the lease first, then the address to
+	              connect to (the gateway picks it: this PC, an SSH tunnel,
+	              Tailscale or LAN)
+	  disconnect  this window stops syncing
+
+	Every request carries the machine secret (GatewayAuth). The functions
+	yield; they return nil when the gateway can't be reached.
+	Server side: features/rojo/pluginApi.js.
+]]
+
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local GatewayConfig = require(script.Parent.GatewayConfig)
+local GatewayAuth = require(script.Parent.GatewayAuth)
+
+local Gateway = {}
+
+Gateway.baseUrl = "http://localhost:" .. tostring(GatewayConfig.PORT)
+
+-- The CoreGui folder this window's automation and identity live in
+-- (AutomationApi makes it; rojo_connect stamps the window's id into it).
+function Gateway.folder(): Folder?
+	return CoreGui:FindFirstChild(GatewayConfig.FOLDER)
+end
+
+-- Who is asking: the gateway names the window from these (and the machine
+-- from the secret).
+function Gateway.identity()
+	local folder = Gateway.folder()
+	return {
+		session = if folder then folder:GetAttribute("Session") else nil,
+		studioId = if folder then folder:GetAttribute("StudioId") else nil,
+		machine = GatewayConfig.MACHINE,
+		placeId = game.PlaceId,
+		place = game.Name,
+		pluginVersion = GatewayConfig.VERSION,
+	}
+end
+
+-- One request. Returns the decoded answer and the HTTP status, or nil when
+-- nothing answered.
+function Gateway.request(method: string, path: string, body: any?): (any?, number?)
+	local ok, response = pcall(function()
+		return HttpService:RequestAsync({
+			Url = Gateway.baseUrl .. path,
+			Method = method,
+			Headers = GatewayAuth.headers({ ["Content-Type"] = "application/json" }),
+			Body = if body ~= nil then HttpService:JSONEncode(body) else nil,
+		})
+	end)
+	if not ok then
+		return nil, nil
+	end
+	local decoded, data = pcall(function()
+		return HttpService:JSONDecode(response.Body)
+	end)
+	if not decoded or type(data) ~= "table" then
+		return nil, response.StatusCode
+	end
+	return data, response.StatusCode
+end
+
+-- A plugin route with this window's identity merged into the body.
+function Gateway.post(route: string, extra: { [string]: any }?)
+	local body = Gateway.identity()
+	if extra then
+		for key, value in extra do
+			body[key] = value
+		end
+	end
+	return Gateway.request("POST", "/api/plugin/" .. route, body)
+end
+
+function Gateway.projects()
+	return Gateway.post("projects")
+end
+
+-- connected: the project id this window syncs now (or nil).
+function Gateway.report(connected: string?)
+	-- nil leaves the key out: the gateway reads that as "nothing synced here".
+	return Gateway.post("report", { connected = connected })
+end
+
+-- takeover: Move here; confirm: the person confirmed it in the panel.
+function Gateway.connect(projectId: string, takeover: boolean?, confirm: boolean?)
+	return Gateway.post("connect", { project = projectId, takeover = takeover == true, confirm = confirm == true })
+end
+
+function Gateway.disconnect()
+	return Gateway.post("disconnect")
+end
+
+-- Starts a project's server (rojo_connect's start = true).
+function Gateway.startProject(projectId: string)
+	return Gateway.request("POST", "/api/projects/" .. HttpService:UrlEncode(projectId) .. "/start", {})
+end
+
+return Gateway
