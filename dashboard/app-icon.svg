@@ -1,15 +1,15 @@
+
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
-  <title>Roblox Agent Gateway - B3: Hub with a green square ring, re-centred</title>
-  <defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2f37"/><stop offset="1" stop-color="#18191e"/></linearGradient></defs>
-  <rect width="128" height="128" rx="30" fill="url(#t)"/>
-  <rect x=".75" y=".75" width="126.5" height="126.5" rx="29.25" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="1.5"/>
-  <!-- the jack: three equal arms, 46 long, 120 degrees apart, all measured from 64,68 (the square's centre).
-       Spokes start inside the ring's wall so nothing shows through the hole. -->
-  <path d="M64 53V22M76.99 75.5L103.84 91M51.01 75.5L24.16 91" fill="none" stroke="#f1f1f2" stroke-width="10"/>
-  <circle cx="64" cy="22" r="10" fill="#f1f1f2"/>
-  <circle cx="103.84" cy="91" r="10" fill="#f1f1f2"/>
-  <circle cx="24.16" cy="91" r="10" fill="#f1f1f2"/>
-  <!-- the gateway: upright 44 square, 16 hole, centred on 64,68. That is 4 below the tile's middle, so the
-       tile's middle falls between the mark's outline-middle (56.5) and its weight-middle (68): optically centred. -->
-  <path fill="#34d399" fill-rule="evenodd" d="M45 46h38a3 3 0 0 1 3 3v38a3 3 0 0 1-3 3H45a3 3 0 0 1-3-3V49a3 3 0 0 1 3-3zM56 60v16h16V60z"/>
+  <title>RAG - Roblox Agent Gateway</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26282f"/><stop offset="1" stop-color="#121215"/></linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7dffb0"/><stop offset="1" stop-color="#18a84f"/></linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="url(#tile)"/>
+  <rect x=".75" y=".75" width="126.5" height="126.5" rx="21.5" fill="none" stroke="#ffffff" stroke-opacity=".12" stroke-width="1.5"/>
+  <g fill="url(#mark)" transform="translate(64 64) rotate(15)">
+    <path d="M-32.5 -32.5 H32.5 V-9.25 H-9.25 V1.75 H-32.5 Z"/>
+    <path d="M32.5 32.5 H-32.5 V9.25 H9.25 V-1.75 H32.5 Z"/>
+  </g>
 </svg>
+  

@@ -62,8 +62,12 @@ button, input, select { font: inherit; color: inherit; }
 
 /* Sidebar */
 .side { width: 216px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; color: var(--ink); font-weight: 600; font-size: 13.5px; white-space: nowrap; }
-.brand img { width: 22px; height: 22px; }
+/* The brand block, top left (the user, 2026-12-05): the app's logo, "RAG" in bold, the full name under it in grey. */
+.brand { display: flex; align-items: center; gap: 10px; padding: 2px 6px 16px; white-space: nowrap; }
+.brand img { width: 34px; height: 34px; flex: none; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.brand-text b { color: var(--ink); font-size: 17px; font-weight: 700; letter-spacing: .01em; }
+.brand-text span { color: var(--muted); font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 /* One style for every sidebar row: the main sidebar and Settings' category list
    (the user, 2026-12-04: the main sidebar uses Settings' icon stroke and text), so they can't drift apart. */
 .nav a, .side-foot a, .set-nav-i { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; font-weight: 500; cursor: pointer; }
