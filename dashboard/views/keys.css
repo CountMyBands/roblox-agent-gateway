@@ -33,12 +33,6 @@
 .ky-key-st.crit { color: var(--critical); font-weight: 500; }
 .ky-key-sub { font-size: 12px; color: var(--muted); }
 .ky-key-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--hair); }
-.ky-swap-wrap { position: relative; display: inline-flex; }
-.ky-swap-menu {
-  position: absolute; left: 0; top: calc(100% + 4px); z-index: 60; min-width: 210px;
-  background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, .55); padding: 5px; display: flex; flex-direction: column; gap: 2px;
-}
 .ky-scopes { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 4px; }
 .ky-scope {
   display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px;

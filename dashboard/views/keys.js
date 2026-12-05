@@ -56,14 +56,10 @@ export async function mount(ctx) {
   let openKey = ctx.query?.get('key') || null;
   let focusSlot = ctx.query?.get('focus') || null;
   let openMenuSlot = null;
-  let swapMenuKey = null;
   let draggingKeyId = null;
-  let renamingKeyId = null;
-  let renameVal = '';
   let removingKeyId = null;
   let removingCookie = false;
   let askAutoGrant = false;
-  let askSwap = null;
   let busyId = null;
   let dialog = null;
   let autoGrant = false;
@@ -99,36 +95,6 @@ export async function mount(ctx) {
     draw();
   }
 
-  async function swapKeyFor(newKeyId, oldKeyId, confirmed = false) {
-    swapMenuKey = null;
-    if (!newKeyId || !oldKeyId || newKeyId === oldKeyId || !data) return;
-    const slots = data.slots ?? [];
-    const affected = slots.filter((s) => !s.fallback && s.keyId === oldKeyId).map((s) => s.use);
-    if (!affected.length) { showToast('No slots pinned to that key.'); draw(); return; }
-    const newK = (data.keys ?? []).find((x) => x.id === newKeyId);
-    const shortUses = affected.filter((u) => keyHasScopes(newK, u).state === 'warn');
-    if (shortUses.length && !confirmed) {
-      askSwap = { newKeyId, oldKeyId, newLabel: newK?.label || 'this key', total: affected.length, shortCount: shortUses.length };
-      draw();
-      return;
-    }
-    askSwap = null;
-    for (const use of affected) {
-      data = await post(`/keys/uses/${encodeURIComponent(use)}`, { keyId: newKeyId });
-    }
-    notifyShell();
-    const oldK = (data.keys ?? []).find((x) => x.id === oldKeyId);
-    showToast(`Swapped ${affected.length} ${affected.length === 1 ? 'slot' : 'slots'} from ${oldK?.label} → ${newK?.label}`, {
-      ms: 10000,
-      undo: async () => {
-        for (const use of affected) data = await post(`/keys/uses/${encodeURIComponent(use)}`, { keyId: oldKeyId });
-        notifyShell();
-        draw();
-      },
-    });
-    draw();
-  }
-
   async function toggleAutoGrant(confirmed = false) {
     const next = !autoGrant;
     if (next && !confirmed) {
@@ -151,27 +117,29 @@ export async function mount(ctx) {
   }
 
   function openDialog(kind, key = null, pinSlot = null) {
-    dialog = { kind, id: key?.id, label: key?.label ?? '', value: '', pinSlot, busy: false, error: null };
+    dialog = { kind, id: key?.id, origLabel: key?.label ?? '', label: key?.label ?? '', value: '', pinSlot, busy: false, error: null };
     drawDialog();
-    /** @type {HTMLInputElement|null} */ (dialogEl.querySelector(kind === 'add' ? 'input[name=label]' : 'input[type=password]'))?.focus();
+    /** @type {HTMLInputElement|null} */ (dialogEl.querySelector(kind === 'cookie' ? 'input[type=password]' : 'input[name=label]'))?.focus();
   }
 
   async function saveDialog() {
     if (!dialog || dialog.busy) return;
     const d = dialog;
-    if (!d.value.trim() && d.kind !== 'replace') { d.error = d.kind === 'cookie' ? 'Paste the cookie.' : 'Paste the API key.'; drawDialog(); return; }
+    if (d.kind === 'edit' && !d.label.trim()) { d.error = 'Enter a name.'; drawDialog(); return; }
+    if (!d.value.trim() && d.kind !== 'edit') { d.error = d.kind === 'cookie' ? 'Paste the cookie.' : 'Paste the API key.'; drawDialog(); return; }
+    const replacingSecret = Boolean(d.value.trim());
     d.busy = true; d.error = null; drawDialog();
     try {
       if (d.kind === 'add') {
         data = await post('/keys', { label: d.label.trim(), value: d.value, uses: d.pinSlot ? [d.pinSlot] : [] });
-      } else if (d.kind === 'replace') {
-        data = await post(`/keys/${encodeURIComponent(d.id)}`, { label: d.label.trim(), ...(d.value.trim() ? { value: d.value } : {}) });
+      } else if (d.kind === 'edit') {
+        data = await post(`/keys/${encodeURIComponent(d.id)}`, { label: d.label.trim(), ...(replacingSecret ? { value: d.value } : {}) });
       } else {
         data = await post('/keys/cookie', { value: d.value });
       }
       d.value = ''; dialog = null;
       notifyShell();
-      showToast(d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'add' ? 'Key added' : 'Key updated');
+      showToast(d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'add' ? 'Key added' : replacingSecret ? 'Key updated' : 'Key renamed');
     } catch (e) {
       d.busy = false; d.error = humanError(e);
     }
@@ -183,7 +151,9 @@ export async function mount(ctx) {
     const d = dialog;
     const close = () => { dialog = null; drawDialog(); };
     const isCookie = d.kind === 'cookie';
-    const title = d.kind === 'add' ? 'Add Open Cloud key' : d.kind === 'replace' ? `Replace ${d.label || 'key'}` : 'Set Roblox cookie';
+    const isEdit = d.kind === 'edit';
+    const title = d.kind === 'add' ? 'Add Open Cloud key' : isEdit ? `Edit ${d.origLabel || 'key'}` : 'Set Roblox cookie';
+    const busyLabel = isEdit && !d.value.trim() ? 'Saving…' : 'Checking with Roblox…';
     render(dialogEl, h('div', { class: 'scrim', onclick: (e) => { if (e.target === e.currentTarget && !d.busy) close(); } },
       h('div', { class: 'window dlg wdlg narrow', role: 'dialog', 'aria-modal': 'true', onkeydown: (e) => { if (e.key === 'Escape' && !d.busy) close(); } },
         h('div', { class: 'wdlg-h' }, h('h2', null, title),
@@ -191,13 +161,24 @@ export async function mount(ctx) {
         h('div', { class: 'wdlg-b', style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
           !isCookie ? h('label', { style: { display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12.5px' } },
             h('span', { class: 'muted' }, 'Name'),
-            h('input', { class: 'field', name: 'label', value: d.label, placeholder: 'e.g. mainaccount', autocomplete: 'off', oninput: (e) => { d.label = e.target.value; } })) : null,
+            h('input', {
+              class: 'field', name: 'label', value: d.label, placeholder: 'e.g. mainaccount', autocomplete: 'off',
+              oninput: (e) => { d.label = e.target.value; },
+              onkeydown: (e) => { if (e.key === 'Enter') void saveDialog(); },
+            })) : null,
           h('label', { style: { display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12.5px' } },
-            h('span', { class: 'muted' }, isCookie ? '.ROBLOSECURITY' : 'API key'),
-            h('input', { class: 'field', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: isCookie ? 'Paste .ROBLOSECURITY' : 'Paste Open Cloud API key', oninput: (e) => { d.value = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') void saveDialog(); } })),
-          h('p', { class: 'muted', style: { margin: 0, fontSize: '12px' } }, 'Stored in the OS secret store. Secret values are never shown again.')),
+            h('span', { class: 'muted' }, isCookie ? '.ROBLOSECURITY' : isEdit ? 'New key (optional)' : 'API key'),
+            h('input', {
+              class: 'field', type: 'password', value: d.value, autocomplete: 'off', spellcheck: 'false',
+              placeholder: isCookie ? 'Paste .ROBLOSECURITY' : isEdit ? 'Leave empty to keep the current key' : 'Paste Open Cloud API key',
+              oninput: (e) => { d.value = e.target.value; },
+              onkeydown: (e) => { if (e.key === 'Enter') void saveDialog(); },
+            })),
+          h('p', { class: 'muted', style: { margin: 0, fontSize: '12px' } }, isEdit
+            ? 'Leave New key empty to only rename. The old secret is never shown.'
+            : 'Stored in the OS secret store. Secret values are never shown again.')),
         h('div', { class: 'wdlg-f' },
-          d.busy ? h('span', { class: 'wait' }, 'Checking with Roblox…') : d.error ? h('span', { style: { color: 'var(--critical)', fontSize: '12px' } }, d.error) : h('span'),
+          d.busy ? h('span', { class: 'wait' }, busyLabel) : d.error ? h('span', { style: { color: 'var(--critical)', fontSize: '12px' } }, d.error) : h('span'),
           h('div', { class: 'r' },
             h('button', { class: 'btn', onclick: close, disabled: d.busy }, 'Cancel'),
             h('button', { class: 'btn primary', onclick: () => void saveDialog(), disabled: d.busy }, d.kind === 'add' ? 'Add key' : 'Save'))))));
@@ -258,7 +239,6 @@ export async function mount(ctx) {
     const isCrit = ['expired', 'off', 'bad', 'failed', 'missing'].includes(k.status);
     const isWarn = k.status === 'short';
     const pinned = slots.filter((s) => !s.fallback && s.keyId === k.id);
-    const others = allKeys.filter((o) => o.id !== k.id && slots.some((s) => !s.fallback && s.keyId === o.id));
     const owner = ownerTag(k);
     const summaryText = pinned.length
       ? `Fills ${pinned.slice(0, 3).map((s) => s.label).join(', ')}${pinned.length > 3 ? ` +${pinned.length - 3}` : ''}`
@@ -281,20 +261,9 @@ export async function mount(ctx) {
     },
     h('div', { class: 'ky-key-h' },
       h('span', { class: 'grip', 'aria-hidden': 'true' }, icon('grip')),
-      renamingKeyId === k.id
-        ? h('input', {
-          class: 'field', value: renameVal, style: { height: '24px', fontSize: '12.5px', flex: '1', minWidth: '0' },
-          oninput: (e) => { renameVal = e.target.value; },
-          onkeydown: async (e) => {
-            if (e.key === 'Enter' && renameVal.trim()) {
-              data = await post(`/keys/${encodeURIComponent(k.id)}`, { label: renameVal.trim() });
-              renamingKeyId = null; showToast('Key renamed'); draw();
-            } else if (e.key === 'Escape') { renamingKeyId = null; draw(); }
-          },
-        })
-        : h('button', { class: 'ky-key-name', type: 'button', 'aria-expanded': String(isOpen), onclick: () => { openKey = isOpen ? null : k.id; draw(); } },
-          h('span', { class: 'nm' }, k.label),
-          owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
+      h('button', { class: 'ky-key-name', type: 'button', 'aria-expanded': String(isOpen), onclick: () => { openKey = isOpen ? null : k.id; draw(); } },
+        h('span', { class: 'nm' }, k.label),
+        owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
         isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
         k.status === 'ok' ? 'Scopes OK' : isWarn ? 'Missing scope' : k.status === 'unchecked' ? 'Unchecked' : k.status)),
@@ -305,24 +274,10 @@ export async function mount(ctx) {
         h('div', { class: 'inline-ask-b' },
           h('button', { class: 'btn small danger', onclick: async () => { data = await del(`/keys/${encodeURIComponent(k.id)}`); removingKeyId = null; notifyShell(); showToast(`Removed ${k.label}`); draw(); } }, 'Remove key'),
           h('button', { class: 'btn small', onclick: () => { removingKeyId = null; draw(); } }, 'Cancel')))
-      : askSwap && askSwap.newKeyId === k.id
-        ? h('div', { class: 'inline-ask' },
-          h('p', null, h('b', null, `Swap ${askSwap.total} ${askSwap.total === 1 ? 'slot' : 'slots'} to ${askSwap.newLabel}?`), ` ${askSwap.shortCount} ${askSwap.shortCount === 1 ? 'slot lacks' : 'slots lack'} required scopes.`),
-          h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small warn', onclick: () => void swapKeyFor(askSwap.newKeyId, askSwap.oldKeyId, true) }, 'Swap anyway'),
-            h('button', { class: 'btn small', onclick: () => { askSwap = null; draw(); } }, 'Cancel')))
-        : hub ? h('div', { class: 'ky-key-acts' },
-          others.length ? h('span', { class: 'ky-swap-wrap' },
-            h('button', {
-              class: 'btn small', type: 'button',
-              onclick: (e) => { e.stopPropagation(); swapMenuKey = swapMenuKey === k.id ? null : k.id; draw(); },
-            }, 'Swap in for ▾'),
-            swapMenuKey === k.id ? h('div', { class: 'ky-swap-menu', role: 'menu', onclick: (e) => e.stopPropagation() },
-              others.map((o) => h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => void swapKeyFor(k.id, o.id) }, `Replace ${o.label}'s slots`))) : null) : null,
-          h('button', { class: 'btn small', disabled: busyId === k.id, onclick: async () => { busyId = k.id; draw(); try { data = await post(`/keys/${encodeURIComponent(k.id)}/check`, {}); showToast(`Checked ${k.label}`); } catch (e) { showToast(humanError(e)); } busyId = null; notifyShell(); draw(); } }, busyId === k.id ? 'Checking…' : 'Check'),
-          h('button', { class: 'btn small ghost', onclick: () => openDialog('replace', k) }, 'Replace'),
-          h('button', { class: 'btn small ghost', onclick: () => { renamingKeyId = k.id; renameVal = k.label; draw(); } }, 'Rename'),
-          h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; draw(); } }, 'Remove')) : null,
+      : hub ? h('div', { class: 'ky-key-acts' },
+        h('button', { class: 'btn small', disabled: busyId === k.id, onclick: async () => { busyId = k.id; draw(); try { data = await post(`/keys/${encodeURIComponent(k.id)}/check`, {}); showToast(`Refreshed ${k.label}`); } catch (e) { showToast(humanError(e)); } busyId = null; notifyShell(); draw(); } }, busyId === k.id ? 'Refreshing…' : 'Refresh'),
+        h('button', { class: 'btn small ghost', onclick: () => openDialog('edit', k) }, 'Edit'),
+        h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; draw(); } }, 'Remove')) : null,
     isOpen && (k.permissions?.granted ?? []).length ? h('div', { class: 'ky-scopes' },
       k.permissions.granted.map((s) => h('span', { class: 'ky-scope' }, '✓ ', `${s.name} ${(s.operations ?? []).join('/')}`))) : null);
     return card;
@@ -444,7 +399,7 @@ export async function mount(ctx) {
   }
 
   const onDocClick = () => {
-    if (openMenuSlot || swapMenuKey) { openMenuSlot = null; swapMenuKey = null; draw(); }
+    if (openMenuSlot) { openMenuSlot = null; draw(); }
   };
   document.addEventListener('click', onDocClick);
   const stop = poll(refresh, POLL_MS);

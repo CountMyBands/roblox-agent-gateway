@@ -95,7 +95,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 - **Which key signs what (one place to assign keys, no per-game overrides):** 9 use slots (`Images`, `Audio`, `Video`, `Models & meshes`, `Animations`, `Game passes`, `Developer products`, `Badges`, `Places`) + droppable `Generic Open Cloud` (`openCloud`) slot.
 - **Fallback rules:** an empty upload slot uses the Generic key only if it has that use's scopes; otherwise it shows plain grey `"No key"` at rest with no colour, dot, bar, or dashed border (the upload card itself warns/refuses when an upload actually needs it). An empty `Generic Open Cloud` slot (non-upload calls) shows plain grey `"Uses Studio's sign-in"`.
 - **Auto-grant switch (`POST /api/keys/options { autoGrant }`):** default off, labelled `"Let my game use what an alt uploads (can't be undone)"`. Turning it **ON** requires an inline amber confirm (since Roblox cannot undo grants); turning it **OFF** applies immediately.
-- Drag-and-drop + click slot picker + `Swap in for ▾` bulk alt-account replacement with scope warning and a 10 s Undo toast.
+- Each API key card offers `Refresh`, `Edit` (name + optional new key; leaving key empty only renames), and `Remove` (with inline confirm); assign keys via drag-and-drop or the compact right-aligned slot pickers.
 - Below slots: `Roblox cookie` (for badge icons & cookie place downloads). Internal gateway tokens are never listed in Keys.
 
 ### Activity
