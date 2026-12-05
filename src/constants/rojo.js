@@ -859,6 +859,15 @@ export const ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS = ROJO_CONNECT_TIMEOUT_MA
 export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY = true;
 
 /**
+ * The plugin panel in a published place lists only the projects whose servePlaceIds name that place (plus the one the window already syncs).
+ *
+ * Why: the user (2026-12-05): "other projects that dont list this place id shouldnt be listed here". A project for another game is never the one to sync into this place, so it is not offered at all, not even collapsed. An unpublished place (PlaceId 0) matches nothing and keeps the full list. Agents' rojo_connect is unchanged.
+ * v2: none (v2's panel listed every project)
+ * Applies to: the gateway's Studio plugin (POST /api/plugin/projects and every report answer)
+ */
+export const ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS = true;
+
+/**
  * What the plugin is told when ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY acts; {placeholders} are filled in at runtime.
  */
 export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT = "The gateway can't tell which Studio window this is on '{machine}' ({why}), so it can't sync here by hand. Sync it from the gateway's Devices page.";

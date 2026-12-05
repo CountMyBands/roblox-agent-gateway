@@ -34,7 +34,7 @@
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
 import { RuleRefusal } from '../../rules/decision.js';
 import {
-  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_VERSION,
+  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 
 const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
@@ -141,11 +141,13 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    *         (from a window the gateway opened; or, from the user's own
    *         window, the user's own other window, with a confirm)
    *   none  it can't sync here; why says so
+   * In a published place only the projects that name it are listed, and the
+   * one this window syncs (ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS).
    * @param {{fullId: string, machine: string}|null} target @param {*} placeId @param {string} [noWindow]
    */
   function listFor(target, placeId, noWindow = "The gateway can't tell which window this is") {
     const place = Number(placeId) || 0;
-    return projects.list().map((/** @type {*} */ p) => {
+    const listed = projects.list().map((/** @type {*} */ p) => {
       const holder = leases.holderOf(p.id);
       const holderGateway = holder ? sync.gatewayWindow(holder.studioId) : false;
       const base = {
@@ -166,6 +168,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (!holderGateway && sync.gatewayWindow(target.fullId)) return { ...base, action: 'none', why: `${where}; only the user moves it from their own Studio` };
       return { ...base, action: 'move' };
     });
+    if (!ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS || place <= 0) return listed;
+    return listed.filter((p) => p.placeMatches || p.action === 'here');
   }
 
   /** What every answer to a window carries: its name, what it syncs, and the list. @param {Who} who @param {*} body */

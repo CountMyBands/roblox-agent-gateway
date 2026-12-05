@@ -302,21 +302,22 @@ async function world(t, o = {}) {
 
 const byId = (list, id) => list.find((p) => p.id === id);
 
-test('the panel\'s list has every project on every machine, its host and who holds it, and what this window may do', async (t) => {
+test('the panel\'s list (in an unpublished place: every project on every machine), its host and who holds it, and what this window may do', async (t) => {
   const w = await world(t);
-  const r = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  // PlaceId 0 matches no project's servePlaceIds, so the panel keeps every project (ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS).
+  const r = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', placeId: 0 }));
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.window, { studioId: 'win:harbor', machine: 'win', machineLabel: 'win label', name: 'Hollow Game' });
   assert.equal(r.body.holds, null);
   const harbor = byId(r.body.projects, w.harbor.id);
-  assert.deepEqual({ machine: harbor.machine, hostLabel: harbor.hostLabel, host: harbor.host, port: harbor.port, placeMatches: harbor.placeMatches, action: harbor.action, holder: harbor.holder }, { machine: 'win', hostLabel: 'win label', host: 'localhost', port: w.harbor.port, placeMatches: true, action: 'sync', holder: null });
+  assert.deepEqual({ machine: harbor.machine, hostLabel: harbor.hostLabel, host: harbor.host, port: harbor.port, placeMatches: harbor.placeMatches, action: harbor.action, holder: harbor.holder }, { machine: 'win', hostLabel: 'win label', host: 'localhost', port: w.harbor.port, placeMatches: false, action: 'sync', holder: null });
   const protect = byId(r.body.projects, w.protect.id);
   assert.deepEqual({ machine: protect.machine, hostLabel: protect.hostLabel, placeMatches: protect.placeMatches, action: protect.action }, { machine: 'agent', hostLabel: 'agent label', placeMatches: false, action: 'sync' }, 'a Mac project reaches the hub over an SSH tunnel');
 
   // An agent syncs the Mac's project in the Mac's Studio: the hub's panel names that window.
   const synced = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Prairie Fort' });
   assert.equal(synced.isError, false, synced.text);
-  const after = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  const after = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', placeId: 0 }));
   assert.deepEqual(byId(after.body.projects, w.protect.id).holder, { studioId: 'agent:mac', machine: 'agent', machineLabel: 'agent label', name: 'Prairie Fort', userStudio: true, by: 'agent' });
   assert.equal(byId(after.body.projects, w.protect.id).action, 'move', "the user's own window may move it (with a confirm)");
   // The Mac's own panel sees it as its own, synced by an agent.
@@ -324,7 +325,22 @@ test('the panel\'s list has every project on every machine, its host and who hol
   assert.equal(mac.body.studioId, 'agent:mac');
   assert.deepEqual(mac.body.holds, { id: w.protect.id, name: 'Prairie Fort', by: 'agent' });
   assert.equal(byId(mac.body.projects, w.protect.id).action, 'here');
-  assert.equal(byId(mac.body.projects, w.harbor.id).hostLabel, 'win label', 'it lists the hub\'s projects too');
+  assert.equal(byId(mac.body.projects, w.harbor.id), undefined, 'a published place lists only the projects naming it');
+});
+
+test("ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS: in a published place the panel lists only the projects naming it, and the one the window syncs (the user: other projects shouldn't be listed)", async (t) => {
+  const w = await world(t);
+  const ids = (r) => r.body.projects.map((p) => p.id).sort();
+  // Hollow Game's window (place 555): Hollow Game only, never the Mac's Prairie Fort (999).
+  assert.deepEqual(ids(await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }))), [w.harbor.id]);
+  // A place no project names: nothing to offer.
+  assert.deepEqual(ids(await w.post('projects', w.plugin('s-o', { studioId: 'win:other', placeId: 777, place: 'Other' }))), []);
+  // The project a window already syncs stays listed even when it does not name the place, so it can be disconnected.
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:other', project: 'Hollow Game' })).isError, false);
+  const held = await w.post('projects', w.plugin('s-o', { studioId: 'win:other', placeId: 777, place: 'Other' }));
+  assert.deepEqual(held.body.projects.map((p) => [p.id, p.action]), [[w.harbor.id, 'here']]);
+  // An unpublished place keeps the full list.
+  assert.deepEqual(ids(await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy', placeId: 0 }))), [w.harbor.id, w.protect.id].sort());
 });
 
 test('every plugin request needs a machine secret and is pinned to that machine', async (t) => {
@@ -455,7 +471,7 @@ test('Sync from the panel takes the lease and answers the address; a second wind
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
 
   // The user's other window: Move here offered; without the confirm it is refused, with it the gateway records by: 'user'.
-  const other = await w.post('projects', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556 }));
+  const other = await w.post('projects', w.plugin('s-harbor2', { studioId: 'win:harbor2' }));
   assert.equal(byId(other.body.projects, w.harbor.id).action, 'move');
   assert.equal(byId(other.body.projects, w.harbor.id).holder.userStudio, true);
   const unconfirmed = await w.post('connect', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 556, project: w.harbor.id, takeover: true }));
