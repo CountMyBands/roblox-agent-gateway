@@ -1,0 +1,8 @@
+{
+  "nextId": 12,
+  "items": [
+    { "id": 9, "state": "completed", "type": "image", "title": "Sword icon", "createdAt": "2026-12-01T00:00:00.000Z", "decidedAt": "2026-12-01T00:01:00.000Z", "finishedAt": "2026-12-01T00:02:00.000Z", "files": ["C:\\Users\\tester\\AppData\\Roaming\\roblox-agent-gateway\\snapshots\\s1\\0.png"], "fileHashes": ["1111111111111111111111111111111111111111111111111111111111111111"], "result": { "assetId": 777 }, "accountId": "acc-1" },
+    { "id": 10, "state": "cancelled", "type": "audio", "title": "Theme", "createdAt": "2026-12-02T00:00:00.000Z", "files": [], "fileHashes": [] },
+    { "id": 11, "state": "pending", "type": "image", "title": "Shield icon", "createdAt": "2026-12-03T00:00:00.000Z", "decidedAt": null, "finishedAt": null, "error": null, "files": [], "fileHashes": [] }
+  ]
+}

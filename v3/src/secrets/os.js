@@ -1,8 +1,10 @@
 // @ts-check
 // The OS credential store, the one the gateway uses (SECRETS_STORE)
-// ('osKeychain'). STUB until the Electron shell exists.
+// ('osKeychain'). It seals with an injected sealer shaped like Electron's
+// safeStorage (SafeStorageLike below): the app shell passes Electron's own
+// (app/shell.js), tests pass a fake, so no native module is needed.
 //
-// Target (rebuild plan §3.3):
+// What the sealer is on each OS (rebuild plan §3.3):
 //   - Windows: Electron safeStorage, which encrypts with DPAPI under the
 //     signed-in Windows user.
 //   - macOS: Electron safeStorage, whose key lives in the login Keychain
@@ -10,8 +12,7 @@
 //     (security add-generic-password -s 'Roblox Agent Gateway' -a <name>).
 //   - Linux: safeStorage over libsecret / kwallet; refuse 'basic_text'.
 //
-// How it works once the shell passes Electron's safeStorage in
-// (deps.safeStorage): each value is encrypted with encryptString() and kept,
+// How it works (deps.safeStorage): each value is encrypted with encryptString() and kept,
 // base64, in keychain.json in the data folder together with its "set at"
 // time; the file never holds a readable secret. Without safeStorage (plain
 // node, or encryption unavailable) every call throws SecretsUnavailable, so

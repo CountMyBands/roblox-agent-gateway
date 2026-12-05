@@ -1,0 +1,6 @@
+{
+  "projects": [
+    { "id": "proj-a", "name": "Game A", "projectPath": "C:\\Users\\tester\\Documents\\GitHub\\game-a\\default.project.json", "port": 34900, "desiredRunning": true, "pid": 4242, "startedAt": "2026-12-01T00:00:00.000Z" },
+    { "id": "proj-b", "name": "Game B", "projectPath": "C:\\Users\\tester\\Documents\\GitHub\\game-b\\default.project.json", "port": 34901, "desiredRunning": false }
+  ]
+}

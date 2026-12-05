@@ -1,0 +1,26 @@
+{
+  "allowLan": false,
+  "devices": {
+    "win": {
+      "enabled": true,
+      "manualRoutes": [],
+      "tokens": [{ "hash": "FAKE-DEVICE-HASH-2222", "label": "win", "at": "2026-10-29T00:00:00.000Z" }],
+      "pairedAt": "2026-10-29T00:00:00.000Z",
+      "lastSeen": "2026-12-01T00:00:00.000Z"
+    },
+    "agent": {
+      "enabled": true,
+      "manualRoutes": [],
+      "tokens": [{ "hash": "FAKE-DEVICE-HASH-3333", "label": "agent", "at": "2026-10-29T00:00:00.000Z" }],
+      "canApprove": false,
+      "pairedAt": "2026-10-29T00:00:00.000Z",
+      "lastSeen": "2026-12-01T00:00:00.000Z"
+    },
+    "igloo": {
+      "enabled": false,
+      "manualRoutes": ["ws://10.0.0.5:4760/devices"],
+      "tokens": [],
+      "pairedAt": "2026-10-30T00:00:00.000Z"
+    }
+  }
+}

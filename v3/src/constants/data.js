@@ -136,3 +136,70 @@ export const DATA_FOLDER = null;
  * Was the rule data.history.limit (a setting until 2026-12-04).
  */
 export const DATA_HISTORY_LIMIT = 2000;
+
+// ------------------------------------------------------- the v2 import
+// src/import/apply.js and firstRun.js: v2's install carried into v3 once.
+
+/**
+ * v2's data folder name, under the OS's app-data folder (%APPDATA% on Windows, ~/Library/Application Support on a Mac).
+ *
+ * Why: The first-run import (src/import/firstRun.js) looks for v2 here; it only ever reads it, so a rollback starts v2 on its own untouched data.
+ * v2: electron/main.cjs:115-118 (packaged: app.getPath('userData'), the app named roblox-agent-gateway)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the v2 import
+ */
+export const DATA_V2_FOLDER_NAME = 'roblox-agent-gateway';
+
+/**
+ * The machines file in v3's data folder: the list of machines the gateway starts with (gateway.js loadMachines), and where Add a machine adds one.
+ *
+ * Why: The v2 import writes v2's backends here, in loadMachines' shape, so the app shell starts the gateway with them.
+ * v2: config.json backends
+ * Applies to: the v2 import, the app shell
+ */
+export const DATA_MACHINES_FILE = 'machines.json';
+
+/**
+ * The readable report the v2 import writes into v3's data folder: every value it carried (name, v2 value, v3 value), secret names only.
+ *
+ * Why: the user sees exactly what moved and what didn't, once, without opening the app. Rewritten only by an import that changed something.
+ * v2: none: new in v3
+ * Applies to: the v2 import
+ */
+export const DATA_V2_IMPORT_REPORT_FILE = 'migrated-from-v2.txt';
+
+/**
+ * The v2 import's record in v3's data folder (JSON): when it ran, from where, the backup, the counts and any secret still waiting.
+ *
+ * Why: The first-run step runs again only while a secret is waiting (an Open Cloud key that needs the desktop app to unseal it); otherwise it never runs twice.
+ * v2: none: new in v3
+ * Applies to: the v2 import
+ */
+export const DATA_V2_IMPORT_RECORD_FILE = 'migrated-from-v2.json';
+
+/**
+ * Who the v2 import's changes are attributed to: the rules history's "by", and the one Activity entry the import makes.
+ *
+ * Why: A setting carried from v2 says so in its history, so the user can tell it from a change he made in v3 (and revert it like any other).
+ * v2: none: new in v3
+ * Applies to: the v2 import, Settings history, Activity
+ */
+export const DATA_V2_IMPORT_BY = 'Migrated from v2';
+
+/**
+ * Where the v2 import backs up v3's data folder before it writes: a sibling folder named <data folder><this><time>.
+ *
+ * Why: An import into a folder that already holds something can be undone by putting the backup back; an empty folder needs no backup.
+ * v2: none: new in v3
+ * Applies to: the v2 import
+ */
+export const DATA_V2_IMPORT_BACKUP_SUFFIX = '.before-v2-import-';
+
+/**
+ * The error a v2 upload request that was not finished carries in v3 (carried as expired).
+ *
+ * Why: v3 cannot run an upload v2 had queued (its runner died with v2), and nothing was sent to Roblox, so it is closed with this instead of showing as waiting for a decision that would fail.
+ * v2: lib/assets/requests.js (a restart left pending requests with nothing to run)
+ * Applies to: the v2 import, Uploads
+ */
+export const DATA_V2_IMPORT_UNFINISHED_TEXT = "Carried over from v2 before it finished; v3 can't run v2's uploads, so nothing was sent. Ask for it again.";

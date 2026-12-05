@@ -161,7 +161,21 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].relayForward').reason, 'fixed in code (constants/transfer.js TRANSFER_FORWARD_ENABLED)');
   for (const machine of ['win', 'agent', 'igloo', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: only Play and shadowed tools were off per machine`);
 
-  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), ['assets.migratedFrom', 'backends[spare].colour', 'backends[spare].relayForward', 'backends[spare].remote', 'doorway.holdSeconds', 'jev', 'mystery']);
+  assert.deepEqual(r.unmapped.map((u) => u.key).sort(), [
+    'assets.migratedFrom', 'backends[igloo].env', 'backends[spare].colour', 'backends[spare].relayForward', 'backends[spare].remote',
+    'devices.json devices.igloo.enabled', 'devices.json devices.igloo.manualRoutes', 'doorway.holdSeconds', 'jev', 'mystery',
+  ]);
+  assert.equal(r.unmapped.find((u) => u.key === 'backends[igloo].env').value.SSH_AUTH_TOKEN, '(secret, not shown)');
+  assert.deepEqual(r.machines.find((x) => x.id === 'igloo').secretEnv, ['SSH_AUTH_TOKEN'], 'a secret-looking variable is kept out of env');
+  assert.equal(r.machines.find((x) => x.id === 'igloo').transport.env.SSH_AUTH_TOKEN, undefined);
+  // approveUnreviewable is reported (both off here: nothing lost).
+  assert.match(r.report.find((x) => x.from === 'assets.autoDecide.approveUnreviewable').note, /both off/);
+  // Each secret names where v3 keeps it.
+  assert.deepEqual(r.secrets.map((x) => x.name), [
+    'transfer:relayToken', 'machines.igloo.env.SSH_AUTH_TOKEN', 'devices.token.win.', 'devices.token.agent.',
+    'uploads.account.acc-1.key.k1', 'uploads.account.acc-1.key.k2', 'uploads.account.acc-1.key.v2-legacy-key', 'uploads.account.acc-1.cookie',
+  ]);
+  assert.deepEqual(r.files.map((f) => [f.file, f.to, f.count]), [['rojo-projects.json', 'rojo-projects.json', 2], ['requests.json', 'uploads/requests.json', 3], ['ledger.json', 'uploads/ledger.json', 2]]);
   assert.equal(r.unmapped.find((u) => u.key === 'mystery').value.apiToken, '(secret, not shown)');
   assert.equal(r.secrets.length, 8);
   assert.ok(r.secrets.every((s) => s.to === 'osKeychain'));
@@ -255,6 +269,12 @@ test('approveUnreviewable merges into approveWithoutImages; only the combination
   assert.equal(lost.values.global['uploads.autoDecide.approveWithoutImages'], false);
   assert.deepEqual(lost.unmapped.map((u) => u.key), ['assets.autoDecide.approveUnreviewable']);
   assert.match(lost.unmapped[0].reason, /merged into .*approveWithoutImages/);
+  // v2 always had it (on by default), so it is reported even when the config leaves it out.
+  const silent = ad({ approveWithoutImages: false });
+  assert.deepEqual(silent.unmapped.map((u) => [u.key, u.value]), [["assets.autoDecide.approveUnreviewable (not set: v2's built-in default)", true]]);
+  const covered = ad({}).report.find((x) => x.from.startsWith('assets.autoDecide.approveUnreviewable'));
+  assert.deepEqual([covered.rule, covered.v2, covered.changed], ['uploads.autoDecide.approveWithoutImages', true, false]);
+  assert.match(covered.note, /which is on and covers it/);
 });
 
 test('a device paired before canApprove existed keeps approving', () => {

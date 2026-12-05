@@ -1,0 +1,18 @@
+{
+  "activeId": "acc-1",
+  "accounts": [
+    {
+      "id": "acc-1",
+      "label": "Test Creator",
+      "userId": "123456",
+      "identity": { "id": "123456", "name": "testcreator", "displayName": "Test Creator" },
+      "keys": [
+        { "id": "k1", "label": "images key", "value": "FAKE-OPEN-CLOUD-KEY-AAAA", "uses": ["image", "model"] },
+        { "id": "k2", "label": "sealed key", "sealedValue": "FAKE-SEALED-KEY-BBBB", "uses": ["audio", "place"] }
+      ],
+      "apiKey": "FAKE-LEGACY-KEY-DDDD",
+      "cookie": "FAKE-ROBLOSECURITY-CCCC",
+      "createdAt": "2026-10-01T00:00:00.000Z"
+    }
+  ]
+}

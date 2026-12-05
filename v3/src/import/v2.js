@@ -8,30 +8,43 @@
 // every key that maps to no rule), which the caller shows or applies.
 //
 // Secret values are never copied into the result. A secret is reported only
-// as "this exists, here, and goes to the OS keychain".
+// as "this exists, here, and goes to the OS keychain" (its v3 name and where
+// it sits in the v2 folder); applyImport (apply.js) reads the value from
+// there when it writes it to v3's secret store.
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkValue } from '../rules/define.js';
 import { Registry } from '../rules/registry.js';
 import { constant, isConstantRef } from '../constants/index.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
+import { TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../constants/transfer.js';
+import { DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
+import { secretName } from '../features/uploads/accounts.js';
 
 /**
  * @typedef {import('../rules/registry.js').Values} Values
  * @typedef {{kind: 'local'|'ssh', command: string, args: string[], env: Record<string, string>}} Transport
- * @typedef {{id: string, label: string, enabled: boolean, transport: Transport}} Machine
- * @typedef {{what: string, source: string, to: 'osKeychain'}} Secret
- * @typedef {{rule?: string, constant?: string, title: string, scope: 'global'|'machine', target?: string, value: *, default: *, changed: boolean, from: string, note?: string}} ReportLine
- *   rule: the rule it was carried onto; constant: the 'area.NAME' it equals, when v3 fixes the value in code
+ * @typedef {{id: string, label: string, enabled: boolean, os?: 'windows'|'mac', transport: Transport, secretEnv?: string[]}} Machine
+ *   secretEnv: environment variables v2 passed that look secret; kept out of env, carried to the secret store
+ * @typedef {{file: string, path: (string|number)[], sealed?: boolean, kind?: 'deviceTokenHashes'}} SecretRef  where the value sits in the v2 folder (no value)
+ * @typedef {{what: string, source: string, to: 'osKeychain', name: string, ref: SecretRef}} Secret
+ *   name: the v3 secret name it is stored under (for device token hashes, the prefix: one name per hash)
+ * @typedef {{rule?: string, constant?: string, title: string, scope: 'global'|'machine', target?: string, value: *, default: *, changed: boolean, from: string, note?: string, v2?: *}} ReportLine
+ *   rule: the rule it was carried onto; constant: the 'area.NAME' it equals, when v3 fixes the value in code;
+ *   v2: v2's own value when it differs from value (a merged or converted setting)
  * @typedef {{key: string, value?: *, reason: string}} Unmapped
+ * @typedef {{file: string, to: string, what: string, count: number, note?: string}} DataFile  a v2 data file carried whole, to a path in v3's data folder
  * @typedef {object} ImportResult
+ * @property {string} from              the v2 data folder read
  * @property {{global: Record<string, *>, machines: Record<string, Record<string, *>>}} values  only values that differ from the default
  * @property {Machine[]} machines
  * @property {Secret[]} secrets
  * @property {ReportLine[]} report     every v2 setting that maps to a rule (changed or not) or equals its constant
  * @property {Unmapped[]} unmapped     every v2 key that maps to no rule, or to a constant it differs from
  * @property {{accounts: object[], devices: object[], signIn: object[]}} records  data carried as records, not rules
+ * @property {DataFile[]} files        data files carried (Rojo projects, upload requests, the upload ledger)
  * @property {{file: string, reason: string}[]} notRead  other files in the folder this import leaves alone
+ * @property {{key: string, reason: string}[]} skipped  left behind on purpose (the user's decisions); values never shown
  */
 
 const KEYCHAIN = /** @type {const} */ ('osKeychain');
@@ -49,12 +62,18 @@ const BYTES_PER_MB = 1024 * 1024; // not-a-rule: unit conversion
  *   'rule.id' or ['rule.a', 'rule.b']        carried as-is
  *   {rules, convert?, note?}                 carried after convert(v2Value)
  *   {nested: Table}                          an object whose keys are mapped by Table
- *   {secret: 'what'}                         a secret: reported by name only
+ *   {secret: 'what', name}                   a secret: reported by name only; name is its v3 secret name
  *   {dead: 'reason'}                         read by nothing; listed in unmapped with the reason
+ *   {skip: 'reason'}                         never carried, on purpose (a decision of the user's); listed in skipped, value not shown
  *   {special: true}                          handled outside the table walk
- * @typedef {string | string[] | {rules: string|string[], convert?: (v: *) => *, note?: string} | {nested: Record<string, *>} | {secret: string} | {dead: string} | {special: true}} Entry
+ * @typedef {string | string[] | {rules: string|string[], convert?: (v: *) => *, note?: string} | {nested: Record<string, *>} | {secret: string, name: string} | {dead: string} | {skip: string} | {special: true}} Entry
  * @typedef {Record<string, Entry>} Table
  */
+
+// the user (P10 B, 2026-12-04): v3 keeps its own neutral SCREENING_PROMPT; v2's
+// prompt, with its "already terminated once" account-history line, is never
+// carried, as an override or otherwise.
+const SKIP_PROMPT = "the user (P10 B): v3 keeps its own neutral screening prompt (screening.SCREENING_PROMPT); v2's prompt and its account-history line are not carried";
 
 // config.json "openPlace" (lib/place-launcher.js DEFAULT_OPEN_PLACE_CONFIG)
 /** @type {Table} */
@@ -173,7 +192,7 @@ const DOORWAY = {
 /** @type {Table} */
 const TRANSFER = {
   port: 'transfer.TRANSFER_RELAY_PORT',
-  token: { secret: 'Transfer relay token' },
+  token: { secret: 'Transfer relay token', name: TRANSFER_RELAY_TOKEN_SECRET_NAME },
   publicUrl: 'transfer.TRANSFER_PUBLIC_URL',
   tailscale: { special: true }, // with devices.tailscale: one rule, DEVICES_TAILSCALE_PUBLISH
 };
@@ -210,6 +229,9 @@ const ASSETS = {
       fallbackModel: 'screening.fallbackModel',
       effort: 'screening.effort',
       timeoutMs: 'screening.SCREENING_TIMEOUT_MS',
+      // v2 never read a prompt from config.json (its prompt was in code); any such key is skipped, never an override.
+      prompt: { skip: SKIP_PROMPT },
+      promptFile: { skip: SKIP_PROMPT },
     },
   },
   shadowedBackendTools: { special: true },
@@ -260,16 +282,32 @@ export const V2_BUILT_IN = {
 /** Backend keys handled per machine (server.js addRuntime, backendIsRemote, relayForward...). */
 const BACKEND_KEYS = new Set(['name', 'label', 'command', 'args', 'env', 'enabled', 'autoPick', 'openPlace', 'remote', 'os', 'maxTestCopies', 'relayForward', 'transferUrl']);
 
+/** Ids v3 needs where a v2 record has none (each the same on every run, so a second import finds them). */
+export const V2_IDS = {
+  account: (/** @type {number} */ i) => `v2-account-${i + 1}`,
+  key: (/** @type {number} */ j) => `v2-key-${j + 1}`,
+  /** v2's lone unscoped apiKey becomes a general key (ACCOUNTS_KEYS_PICK_ORDER legacyApiKey). */
+  legacyKey: 'v2-legacy-key',
+};
+
+/**
+ * v2 data files carried whole (apply.js converts what differs): v2 name →
+ * where v3 keeps it in its data folder, what it is, and how to count it.
+ * @type {Record<string, {to: string, what: string, count: (data: *) => number}>}
+ */
+export const DATA_FILES = {
+  'rojo-projects.json': { to: 'rojo-projects.json', what: 'Rojo projects', count: (d) => (Array.isArray(d?.projects) ? d.projects.length : 0) },
+  'requests.json': { to: 'uploads/requests.json', what: 'Upload requests', count: (d) => (Array.isArray(d?.items) ? d.items.length : 0) },
+  'ledger.json': { to: 'uploads/ledger.json', what: 'Upload ledger entries', count: (d) => (isObject(d) ? Object.keys(d).length : 0) },
+};
+
 /** Files in a v2 data folder this import knowingly leaves alone. */
 const KNOWN_FILES = /** @type {Record<string, string>} */ ({
   'launches.json': 'launch records (runtime state, kept a day)',
-  'ledger.json': 'upload ledger (data, not settings; moved by the data migration)',
-  'requests.json': 'upload requests and their history (data, not settings)',
-  'rojo-projects.json': 'the Rojo project list (data, not settings)',
   'rojo-multiplex.imported.json': 'record of a one-time import from rojo-multiplex',
   'jev-keys.json': 'holds a secret of the removed Jev tools; not carried (delete after cut-over)',
   'device.json': "a device's pairing with its hub (holds a token); imported on that device, not here",
-  'Local State': 'Electron window state', Preferences: 'Electron window state',
+  'Local State': "Electron's own state (holds the key v2's sealed values are sealed with; only the desktop app's unsealer reads it)", Preferences: 'Electron window state',
 });
 
 /** Paths for messages: key names only, never values. @param {...(string|number)} parts */
@@ -303,8 +341,10 @@ export function importV2(dir, registry) {
   if (!fs.existsSync(path.join(dir, 'config.json'))) throw new Error(`No v2 config.json in ${dir}`);
 
   /** @type {ImportResult} */
-  const out = { values: { global: {}, machines: {} }, machines: [], secrets: [], report: [], unmapped: [], records: { accounts: [], devices: [], signIn: [] }, notRead: [] };
-  const secret = (/** @type {string} */ what, /** @type {string} */ source) => out.secrets.push({ what, source, to: KEYCHAIN });
+  const out = { from: path.resolve(dir), values: { global: {}, machines: {} }, machines: [], secrets: [], report: [], unmapped: [], records: { accounts: [], devices: [], signIn: [] }, files: [], notRead: [],
+    // v2's screening prompt lived in its code (reference/screening-prompt.md, lib/assets/review.js), so nothing in the folder carries it; said here so the report shows it.
+    skipped: [{ key: "v2's screening prompt (lib/assets/review.js), with its \"already terminated once\" account-history line", reason: SKIP_PROMPT }] };
+  const secret = (/** @type {string} */ what, /** @type {string} */ source, /** @type {string} */ name, /** @type {SecretRef} */ ref) => out.secrets.push({ what, source, to: KEYCHAIN, name, ref });
   const unmapped = (/** @type {string} */ key, /** @type {*} */ value, /** @type {string} */ reason) =>
     out.unmapped.push({ key, ...(value === undefined ? {} : { value: safe(value, key.split('.').pop()) }), reason });
 
@@ -347,7 +387,8 @@ export function importV2(dir, registry) {
       if (typeof entry === 'string' || Array.isArray(entry)) { for (const r of [entry].flat()) put(r, v, { from }); continue; }
       if ('special' in entry) continue;
       if ('dead' in entry) { unmapped(from, v, entry.dead); continue; }
-      if ('secret' in entry) { if (v !== '' && v != null) secret(entry.secret, `config.json ${from}`); continue; }
+      if ('skip' in entry) { out.skipped.push({ key: from, reason: entry.skip }); continue; }
+      if ('secret' in entry) { if (v !== '' && v != null) secret(entry.secret, `config.json ${from}`, entry.name, { file: 'config.json', path: from.split('.') }); continue; }
       if ('nested' in entry) {
         if (isObject(v)) walk(v, entry.nested, from);
         else unmapped(from, v, 'v2 expects an object here; ignored by v2');
@@ -413,12 +454,25 @@ export function importV2(dir, registry) {
   }
   // assets.autoDecide.approveUnreviewable (no image, audio or video) only
   // mattered with approveWithoutImages off; v3 keeps the wider switch alone.
+  // v2 always had it (DEFAULT_AUTO_DECIDE: true, lib/assets/service.js:34),
+  // so it is reported whether or not the config names it.
   const WIDE = 'uploads.autoDecide.approveWithoutImages';
+  const UNREVIEWABLE = 'assets.autoDecide.approveUnreviewable';
   const autoDecide = isObject(cfg.assets?.autoDecide) ? cfg.assets.autoDecide : {};
-  if ('approveUnreviewable' in autoDecide) {
-    const wide = 'approveWithoutImages' in autoDecide ? autoDecide.approveWithoutImages : registry.def(WIDE).default;
-    if (wide === false && autoDecide.approveUnreviewable !== false) {
-      unmapped('assets.autoDecide.approveUnreviewable', autoDecide.approveUnreviewable, `merged into ${registry.def(WIDE).title} (${WIDE}), which is off here: v3 now asks about requests with nothing to see or play too`);
+  {
+    const given = 'approveUnreviewable' in autoDecide;
+    const narrow = given ? autoDecide.approveUnreviewable : true; // not-a-rule: v2's built-in value
+    const from = given ? UNREVIEWABLE : `${UNREVIEWABLE} (not set: v2's built-in default)`;
+    const wideDef = registry.def(WIDE);
+    const wide = 'approveWithoutImages' in autoDecide ? autoDecide.approveWithoutImages !== false : wideDef.default;
+    const merged = `merged into ${wideDef.title} (${WIDE})`;
+    if (!wide && narrow !== false) {
+      unmapped(from, narrow, `${merged}, which is off here: v3 now asks about requests with nothing to see or play too`);
+    } else {
+      out.report.push({
+        rule: WIDE, title: wideDef.title, scope: 'global', value: wide, default: wideDef.default, changed: false, from, v2: narrow,
+        note: wide ? `${merged}, which is on and covers it` : `${merged}; both off, so v3 asks about these as v2 did`,
+      });
     }
   }
 
@@ -432,13 +486,20 @@ export function importV2(dir, registry) {
     const from = (/** @type {string} */ k) => `backends[${id}].${k}`;
     /** @type {Record<string, string>} */
     const env = {};
+    /** @type {string[]} */
+    const secretEnv = [];
     for (const [k, v] of Object.entries(isObject(b.env) ? b.env : {})) {
-      if (SECRET_KEY.test(k)) { env[k] = '(secret → OS keychain)'; secret(`Environment variable ${k} for machine '${id}'`, `config.json ${from('env')}.${k}`); }
-      else env[k] = String(v);
+      if (SECRET_KEY.test(k)) {
+        secretEnv.push(k);
+        if (v !== '' && v != null) secret(`Environment variable ${k} for machine '${id}'`, `config.json ${from('env')}.${k}`, `machines.${id}.env.${k}`, { file: 'config.json', path: ['backends', cfg.backends.indexOf(b), 'env', k] });
+      } else env[k] = String(v);
     }
+    if (secretEnv.length) unmapped(from('env'), Object.fromEntries(secretEnv.map((k) => [k, b.env[k]])), 'secret-looking environment values go to the secret store; v3 does not pass them to a machine yet, so set them again on that machine');
     out.machines.push({
       id, label: String(b.label || ''), enabled: b.enabled !== false,
+      ...(b.os === 'windows' || b.os === 'mac' ? { os: b.os } : {}),
       transport: { kind: isSsh(b.command) ? 'ssh' : 'local', command: String(b.command || ''), args: Array.isArray(b.args) ? b.args.map(String) : [], env },
+      ...(secretEnv.length ? { secretEnv } : {}),
     });
     const m = { scope: /** @type {const} */ ('machine'), target: id };
     if (!new RegExp(MACHINES_NAME_PATTERN).test(id)) {
@@ -546,7 +607,10 @@ export function importV2(dir, registry) {
   for (const [name, rec] of Object.entries(isObject(dev.devices) ? dev.devices : {})) {
     if (!isObject(rec)) { unmapped(`devices.json devices.${name}`, rec, 'not a device record'); continue; }
     const tokens = Array.isArray(rec.tokens) ? rec.tokens.length : 0;
-    if (tokens) secret(`Device pairing token hashes for '${name}' (${tokens})`, `devices.json devices.${name}.tokens`);
+    if (tokens) secret(`Device pairing token hashes for '${name}' (${tokens})`, `devices.json devices.${name}.tokens`, `${DEVICES_TOKEN_SECRET_PREFIX}${name}.`, { file: 'devices.json', path: ['devices', name, 'tokens'], kind: 'deviceTokenHashes' });
+    // v3 has no per-device switch or hand-added routes: a device is a machine, reached through its own app's link.
+    if (rec.enabled === false) unmapped(`devices.json devices.${name}.enabled`, false, "v3 has no switch for a paired device's link; turn the machine off, or unpair it, in v3");
+    if (Array.isArray(rec.manualRoutes) && rec.manualRoutes.length) unmapped(`devices.json devices.${name}.manualRoutes`, rec.manualRoutes, 'v3 has no hand-added routes; the app dials the tailnet, then the LAN (DEVICES_HUB_URL_PREFER)');
     // Devices paired before canApprove existed keep approving (lib/devices.js:116-122).
     const canApprove = typeof rec.canApprove === 'boolean' ? rec.canApprove : tokens > 0;
     // The hub's own PC (the first local machine) always approves from its own window, so its flag is moot (lib/devices.js:210, 264).
@@ -569,27 +633,33 @@ export function importV2(dir, registry) {
   if (accFile?.problem) unmapped('accounts.json', undefined, accFile.problem);
   const acc = isObject(accFile?.data) ? accFile?.data : {};
   const accounts = Array.isArray(acc.accounts) ? acc.accounts.filter(isObject) : [];
+  const SEALED = '(sealed by Windows for this user)';
   for (const [i, a] of accounts.entries()) {
     const label = String(a.label || a.identity?.displayName || a.identity?.name || `account ${i + 1}`);
     const where = `accounts.json accounts[${i}]`;
+    const id = typeof a.id === 'string' && a.id ? a.id : V2_IDS.account(i);
+    const at = (/** @type {(string|number)[]} */ ...p) => ({ file: 'accounts.json', path: ['accounts', acc.accounts.indexOf(a), ...p] });
     const keys = (Array.isArray(a.keys) ? a.keys.filter(isObject) : []).map((k, j) => {
       const has = Boolean(k.value || k.sealedValue);
-      if (has) secret(`Open Cloud key '${k.label || `key ${j + 1}`}' (${(k.uses || []).join(', ') || 'no uses'}) of account '${label}'`, `${where}.keys[${j}]${k.sealedValue ? '.sealedValue (sealed by Windows for this user)' : '.value'}`);
+      const keyId = typeof k.id === 'string' && k.id ? k.id : V2_IDS.key(j);
+      const field = k.sealedValue ? 'sealedValue' : 'value';
+      if (has) secret(`Open Cloud key '${k.label || `key ${j + 1}`}' (${(k.uses || []).join(', ') || 'no uses'}) of account '${label}'`, `${where}.keys[${j}].${field}${k.sealedValue ? ` ${SEALED}` : ''}`, secretName.key(id, keyId), { ...at('keys', a.keys.indexOf(k), field), ...(k.sealedValue ? { sealed: true } : {}) });
       for (const kk of Object.keys(k)) if (!['id', 'label', 'value', 'sealedValue', 'uses'].includes(kk)) unmapped(`${where}.keys[${j}].${kk}`, k[kk], 'v2 does not read this key field');
-      return { id: k.id ?? null, label: String(k.label || ''), uses: Array.isArray(k.uses) ? k.uses.map(String) : [], hasValue: has };
+      return { id: keyId, label: String(k.label || ''), uses: Array.isArray(k.uses) ? k.uses.map(String) : [], hasValue: has };
     });
-    if (a.apiKey) secret(`Open Cloud key (legacy, unscoped) of account '${label}'`, `${where}.apiKey`);
+    if (a.apiKey) secret(`Open Cloud key (legacy, unscoped) of account '${label}'`, `${where}.apiKey`, secretName.key(id, V2_IDS.legacyKey), at('apiKey'));
     const hasCookie = Boolean(a.cookie || a.sealedCookie);
-    if (hasCookie) secret(`.ROBLOSECURITY cookie of account '${label}'`, `${where}${a.sealedCookie ? '.sealedCookie (sealed by Windows for this user)' : '.cookie'}`);
+    if (hasCookie) secret(`.ROBLOSECURITY cookie of account '${label}'`, `${where}${a.sealedCookie ? `.sealedCookie ${SEALED}` : '.cookie'}`, secretName.cookie(id), { ...at(a.sealedCookie ? 'sealedCookie' : 'cookie'), ...(a.sealedCookie ? { sealed: true } : {}) });
     const identity = isObject(a.identity) ? { id: a.identity.id ?? null, name: a.identity.name ?? null, displayName: a.identity.displayName ?? null } : null;
     out.records.accounts.push({
-      id: a.id ?? null, label, userId: String(a.userId || a.identity?.id || ''), identity, active: a.id === acc.activeId,
-      keys, hasLegacyKey: Boolean(a.apiKey), hasCookie, cookieValid: a.cookieValid ?? null, createdAt: a.createdAt ?? null,
+      id, label, userId: String(a.userId || a.identity?.id || ''), identity, active: a.id === acc.activeId || (!accounts.some((x) => x.id === acc.activeId) && i === 0),
+      keys, hasLegacyKey: Boolean(a.apiKey), hasCookie, cookieValid: a.cookieValid ?? null, cookieCheckedAt: a.cookieCheckedAt ?? null, createdAt: a.createdAt ?? null,
     });
     const known = ['id', 'label', 'userId', 'identity', 'keys', 'apiKey', 'cookie', 'sealedCookie', 'createdAt', 'cookieValid', 'cookieCheckedAt'];
     for (const [k, v] of Object.entries(a)) if (!known.includes(k)) unmapped(`${where}.${k}`, v, 'v2 does not read this account field');
   }
-  for (const [k, v] of Object.entries(acc)) if (k !== 'accounts' && k !== 'activeId') unmapped(`accounts.json ${k}`, v, 'v2 does not read this key');
+  // sealedWith names how v2 sealed the values (lib/secret-protector.js SEALED_WITH), not a secret: the unsealer reads the values.
+  for (const [k, v] of Object.entries(acc)) if (!['accounts', 'activeId', 'sealedWith'].includes(k)) unmapped(`accounts.json ${k}`, v, 'v2 does not read this key');
 
   // ------------------------------------------------------------ sign-in.json
   const signFile = readJson(path.join(dir, 'sign-in.json'));
@@ -597,13 +667,23 @@ export function importV2(dir, registry) {
   const sign = isObject(signFile?.data) ? signFile?.data : {};
   for (const [machine, s] of Object.entries(isObject(sign.machines) ? sign.machines : {})) {
     // Loaded as never checked: a signed-out machine stays refused until a check says otherwise (lib/studio-signin.js:101-108).
-    if (isObject(s) && ['signed_in', 'signed_out'].includes(s.state)) out.records.signIn.push({ machine, state: s.state, since: s.since ?? null, at: s.at ?? null });
+    if (isObject(s) && ['signed_in', 'signed_out'].includes(s.state)) out.records.signIn.push({ machine, state: s.state, since: s.since ?? null, at: s.at ?? null, log: s.log ?? null, place: s.place ?? null, label: s.label ?? null });
     else unmapped(`sign-in.json machines.${machine}`, s, 'not a signed_in/signed_out state; v2 ignores it');
   }
   for (const [k, v] of Object.entries(sign)) if (k !== 'machines') unmapped(`sign-in.json ${k}`, v, 'v2 does not read this key');
 
   // ------------------------------------------------------------ other files
-  const read = new Set(['config.json', 'devices.json', 'accounts.json', 'sign-in.json']);
+  // ------------------------------------------------------------ data files
+  for (const [file, d] of Object.entries(DATA_FILES)) {
+    const f = readJson(path.join(dir, file));
+    if (!f) continue;
+    if (f.problem) { unmapped(file, undefined, `${f.problem}; not carried`); continue; }
+    const note = file === 'requests.json' ? requestsNote(f.data) : undefined;
+    out.files.push({ file, to: d.to, what: d.what, count: d.count(f.data), ...(note ? { note } : {}) });
+  }
+
+  // ------------------------------------------------------------ other files
+  const read = new Set(['config.json', 'devices.json', 'accounts.json', 'sign-in.json', ...Object.keys(DATA_FILES)]);
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (!e.isFile() || read.has(e.name)) continue;
     if (KNOWN_FILES[e.name]) out.notRead.push({ file: e.name, reason: KNOWN_FILES[e.name] });
@@ -614,6 +694,13 @@ export function importV2(dir, registry) {
   // The plan must load into a registry exactly as rules.json would.
   new Registry(registry.list()).useValues(out.values);
   return out;
+}
+
+/** What becomes of v2's upload requests that were not finished. @param {*} data */
+function requestsNote(data) {
+  const open = (Array.isArray(data?.items) ? data.items : []).filter((r) => ['pending', 'approved', 'running'].includes(r?.state)).length;
+  const media = 'their media stays in the v2 folder (snapshots), which the cards read';
+  return open ? `${open} not finished in v2: carried as expired (v3 cannot run v2's uploads); ${media}` : media;
 }
 
 export const TABLES = { TOP, OPEN_PLACE, PLAYTEST, SIGN_IN, HEALTH, TEST_COPIES, SCRIPTED, ROJO, UPDATES, DEVICES_BLOCK, DOORWAY, TRANSFER, INSERT, ASSETS };
