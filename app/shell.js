@@ -43,7 +43,7 @@ import {
   APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
-  APP_WINDOW_CLOSE_ACTION, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
+  APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
 } from '../src/constants/app.js';
 import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
@@ -71,11 +71,32 @@ export const repairTarget = (argv) => {
   const name = joined ? joined.slice('--repair-device='.length) : at >= 0 ? String(argv.slice(at + 1).find((a) => !a.startsWith('-')) ?? '') : '';
   return /^\w[\w-]*$/.test(name) ? name : null;
 };
+/** Cuts tokens out of text bound for desktop.log: the window's #admin= / #device=, token= in a query, a Bearer header. @param {string} text */
+export const redactTokens = (text) => String(text)
+  .replace(/((?:admin|device|token|rag_token)=)[^&\s#'"]+/gi, '$1[hidden]')
+  .replace(/(Bearer\s+)[^\s'"]+/gi, '$1[hidden]');
+/**
+ * The desktop.log line for a window 'console-message' at error level, or null (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
+ * Takes Electron's event object ({level: 'error', message, lineNumber, sourceId}) or the older positional arguments (Chromium's numeric level).
+ * @param {*} event @param {...*} rest
+ */
+export const consoleErrorLine = (event, ...rest) => {
+  const [oldLevel, oldMessage, oldLine, oldSource] = rest;
+  const legacy = typeof oldLevel === 'number';
+  const level = legacy ? oldLevel : event?.level;
+  if (!(level === 'error' || level === CHROMIUM_CONSOLE_ERROR)) return null;
+  const message = String((legacy ? oldMessage : event?.message) ?? '');
+  const line = legacy ? oldLine : event?.lineNumber;
+  const source = String((legacy ? oldSource : event?.sourceId) ?? '').replace(/[?#].*$/, '');
+  const cut = message.length > APP_WINDOW_CONSOLE_ERROR_MAX_CHARS ? `${message.slice(0, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS)}…` : message;
+  return redactTokens(`window console error: ${cut}${source ? ` (${source}${line ? `:${line}` : ''})` : ''}`);
+};
 /** @param {string[]} argv @param {string} name */
-const argOf = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
+const argOf =(argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
 
 const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', off: '#898781' }; // the tray's fallback dots, v2's colours
 const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
+const CHROMIUM_CONSOLE_ERROR = 3; // not-a-rule: Chromium's numeric console level for errors (older Electron)
 const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
@@ -590,6 +611,9 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     mainWindow.flashFrame(false);
   }
 
+  // The window's console errors logged this minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
+  const consoleMinute = { start: 0, count: 0, dropped: 0 };
+
   function createWindow() {
     const window = new BrowserWindow({
       width: APP_WINDOW_WIDTH, height: APP_WINDOW_HEIGHT, minWidth: APP_WINDOW_MIN_WIDTH, minHeight: APP_WINDOW_MIN_HEIGHT,
@@ -613,6 +637,24 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         void window.loadURL(await freshUrl());
       }, mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS);
     });
+    // The page's own errors and a crashed or hung renderer go to desktop.log (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE), so a blank window leaves a trace.
+    window.webContents.on('console-message', (/** @type {*} */ event, /** @type {*[]} */ ...rest) => {
+      const line = consoleErrorLine(event, ...rest);
+      if (!line || !(APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE > 0)) return;
+      const t = Date.now();
+      if (t - consoleMinute.start >= 60_000) { // not-a-rule: one minute, the cap's own unit
+        if (consoleMinute.dropped) log(`window console: ${consoleMinute.dropped} more error(s) in that minute not logged (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)`);
+        Object.assign(consoleMinute, { start: t, count: 0, dropped: 0 });
+      }
+      if (consoleMinute.count >= APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE) { consoleMinute.dropped++; return; }
+      consoleMinute.count++;
+      log(line);
+    });
+    window.webContents.on('render-process-gone', (/** @type {*} */ _event, /** @type {{reason?: string, exitCode?: number}} */ details) => {
+      log(`window renderer gone: ${details?.reason ?? 'unknown'}${details?.exitCode != null ? ` (exit code ${details.exitCode})` : ''}`);
+    });
+    window.webContents.on('unresponsive', () => log('window unresponsive: its page stopped answering'));
+    window.webContents.on('responsive', () => log('window responsive again'));
     // Closing the window destroys it (APP_WINDOW_CLOSE_ACTION), so a dashboard nobody looks at holds no memory and polls nothing.
     window.on('close', (/** @type {*} */ event) => { if (APP_WINDOW_CLOSE_ACTION === 'hide' && !isQuitting) { event.preventDefault(); window.hide(); } });
     window.on('closed', () => { if (mainWindow === window) mainWindow = null; });

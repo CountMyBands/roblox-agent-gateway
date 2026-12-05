@@ -14,7 +14,7 @@ import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_DESKTOP_LOG_FILE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS } from '../src/constants/app.js';
+import { APP_DESKTOP_LOG_FILE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -48,7 +48,7 @@ function fakeElectron({ isPackaged = false, lock = true } = {}) {
   class BrowserWindow {
     constructor(options) {
       this.options = options; this.urls = []; this.flashed = []; this.events = new EventEmitter(); this.focused = false;
-      this.webContents = { setWindowOpenHandler: () => {}, on: () => {} };
+      this.webContents = Object.assign(new EventEmitter(), { setWindowOpenHandler: () => {} });
       windows.push(this);
     }
     on(e, fn) { this.events.on(e, fn); }
@@ -284,6 +284,23 @@ test('an update stopping the app with its window open opens the window again in 
   await shell3.start();
   await tick();
   assert.equal(old.windows.length, 0);
+});
+
+test("the window's console errors and a crashed renderer go to desktop.log, tokens cut out and capped a minute (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE)", async () => {
+  const { e } = await startHub();
+  const wc = e.windows[0].webContents;
+  wc.emit('console-message', { level: 'error', message: 'TypeError: x is undefined at #admin=SECRETVALUE1', lineNumber: 12, sourceId: 'http://127.0.0.1:4747/views/uploads.js?v=1#admin=SECRETVALUE2' });
+  wc.emit('console-message', { level: 'warning', message: 'just a warning' });
+  wc.emit('console-message', {}, 3, 'legacy error Bearer SECRETVALUE3', 4, 'http://127.0.0.1:4747/app.js');
+  wc.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+  let log = logOf(e);
+  assert.match(log, /window console error: TypeError: x is undefined at #admin=\[hidden\] \(http:\/\/127\.0\.0\.1:4747\/views\/uploads\.js:12\)/);
+  assert.match(log, /window console error: legacy error Bearer \[hidden\] \(http:\/\/127\.0\.0\.1:4747\/app\.js:4\)/);
+  assert.match(log, /window renderer gone: crashed \(exit code 5\)/);
+  assert.doesNotMatch(log, /SECRETVALUE|just a warning/);
+  for (let i = 0; i < APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE + 5; i++) wc.emit('console-message', { level: 'error', message: `loop ${i}` });
+  log = logOf(e);
+  assert.equal((log.match(/window console error/g) ?? []).length, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, 'capped within the minute');
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {

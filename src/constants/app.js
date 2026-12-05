@@ -107,6 +107,21 @@ export const APP_QUIT_FORCE_EXIT_MS = 3000;
  */
 export const APP_REOPEN_WINDOW_WITHIN_MS = 600_000;
 
+/**
+ * The window's console errors and renderer crashes go to desktop.log, at most this many lines a minute (0: none).
+ *
+ * Why: A dashboard page that broke left nothing behind: the app's log never saw the page's own errors, so the
+ * next blank page could not be explained. Errors only (not warnings or info), with the window's admin or device
+ * token cut out, and capped so a page that throws in a loop cannot fill the disk; a crash or a hung renderer is
+ * always logged.
+ * Applies to: the desktop app's window, desktop.log
+ * Learned from: the user, 2026-12-05 ("i clicked on uploads and the app broke"); asked for by the annotation worker
+ */
+export const APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE = 20;
+
+/** The longest console error kept in desktop.log (characters); longer ones are cut, with an ellipsis. */
+export const APP_WINDOW_CONSOLE_ERROR_MAX_CHARS = 2000;
+
 /** The note an app stopping for an update leaves in its data folder when its window was showing (APP_REOPEN_WINDOW_WITHIN_MS). */
 export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
 
