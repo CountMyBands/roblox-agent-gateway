@@ -35,14 +35,10 @@ export default [
   }),
 
   // ---------------------------------------------------------------- who may play where
-  defineRule({
-    id: 'playtests.agentPlay', title: 'Agents may start Play', group,
-    type: t.switch(), default: true, scopes: ['global', 'machine'], level: 'essential',
-    why: 'Turns agent playtests off on a machine whose Studio is in use by a person.',
-    learnedFrom: { ref: '28bec85' },
-    agentText: "Play is turned off for agents on '{target}'. This is final - do not queue, wait or retry. Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn it back on for '{machine}' (Settings › Agents may start Play on '{machine}').",
-    appliesTo: [...play, ...queue], v2: 'server.js:2353-2377 (disabledTools <m>:start_stop_play); lib/playtest-queue.js:99-109',
-  }),
+  // Whether agents may start Play is the start_stop_play tool switch (tools.disabled,
+  // everywhere or per machine), as in v2. Its own rule, playtests.agentPlay, was retired
+  // 2026-12-04 (the user: remove it); store.js migrates a stored "off" onto the switch and
+  // src/features/playtests/agentPlay.js reads the switch.
   defineRule({
     id: 'playtests.autoPick', title: 'Gateway may pick this machine for playtests', group,
     type: t.switch(), default: true, scopes: ['machine'], level: 'essential',

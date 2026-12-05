@@ -102,7 +102,7 @@ export const PLAYTESTS_TRANSIENT_ERROR_HINTS = true;
  * Learned from: 28bec85
  * Applies to: wait_for_playtest
  * Was the fixed rule playtests.agentPlay.refuseQueue.
- * Doc-only: always: src/features/playtests/queue.js refuses at once where Play is off (its Decision names playtests.agentPlay).
+ * Doc-only: always: src/features/playtests/queue.js refuses at once where Play is off (its Decision names tools.disabled: start_stop_play turned off).
  */
 export const PLAYTESTS_AGENT_PLAY_REFUSE_QUEUE = true;
 
@@ -655,20 +655,20 @@ export const PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT = "on machine '{machine}' (
 /**
  * The setting named in a Play-off refusal and list note when it is off for every machine; {placeholders} are filled in at runtime.
  *
- * Why: v2 named its config entry; v3 names the setting that turned Play off.
+ * Why: v2 named its config entry; v3 names the tool switch that turned Play off (Settings › All machines › Tools).
  * v2: server.js:2375 (setting: config.json disabledTools 'start_stop_play')
  * Applies to: start_stop_play, wait_for_playtest, list_roblox_studios
  */
-export const PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT = "the setting '{title}', off for every machine";
+export const PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT = "the tool {tool}, turned off for every machine";
 
 /**
  * The setting named in a Play-off refusal and list note when it is off on one machine; {placeholders} are filled in at runtime.
  *
- * Why: v2 named its config entry; v3 names the setting that turned Play off.
+ * Why: v2 named its config entry; v3 names the tool switch that turned Play off (Settings › <machine> › Tools).
  * v2: server.js:2375 (setting: config.json disabledTools '<machine>:start_stop_play')
  * Applies to: start_stop_play, wait_for_playtest, list_roblox_studios
  */
-export const PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT = "the setting '{title}', off for machine '{machine}'";
+export const PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT = "the tool {tool}, turned off for machine '{machine}'";
 
 // ---------------------------------------------------------------- wait_for_playtest wording
 

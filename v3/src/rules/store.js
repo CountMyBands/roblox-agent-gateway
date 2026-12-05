@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -48,11 +48,43 @@ export class RuleLocked extends Error {
   }
 }
 
+/**
+ * Rules retired because a tool switch already does their job (the user, 2026-12-04: "remove settings
+ * that are already other settings"), and that switch's tool: a stored "off" becomes the tool turned
+ * off (tools.disabled) at the same scope, so nothing behaves differently.
+ */
+export const RETIRED_TO_TOOL_SWITCH = Object.freeze({ 'playtests.agentPlay': 'start_stop_play', 'recordings.allowed': 'video_capture' });
+
+/**
+ * Moves retired rules' values onto tools.disabled in one scope's map (global, or one machine's).
+ * A machine's list adds to the global one (router.toolsOff), so a machine with no list of its own gets just the tool.
+ * @param {Record<string, *>|undefined} map
+ */
+function retireToToolSwitch(map) {
+  if (!map) return;
+  for (const [id, tool] of Object.entries(RETIRED_TO_TOOL_SWITCH)) {
+    if (!(id in map)) continue;
+    if (map[id] === false) {
+      const off = Array.isArray(map['tools.disabled']) ? map['tools.disabled'] : [];
+      map['tools.disabled'] = [...new Set([...off, tool])].sort();
+    }
+    delete map[id];
+  }
+}
+
 /** Ordered migrations: index n upgrades schemaVersion n to n+1. */
 /** @type {((f: any) => any)[]} */
 const MIGRATIONS = [
   // 0 → 1: files written before schemaVersion existed.
   (f) => ({ schemaVersion: 1, values: f.values ?? {}, migrations: f.migrations ?? [] }),
+  // 1 → 2: playtests.agentPlay and recordings.allowed retired onto their tool switches (RETIRED_TO_TOOL_SWITCH).
+  (f) => {
+    const values = f.values ?? {};
+    retireToToolSwitch(values.global);
+    for (const map of Object.values(values.machines ?? {})) retireToToolSwitch(map);
+    for (const map of Object.values(values.places ?? {})) retireToToolSwitch(map);
+    return { ...f, schemaVersion: 2, values };
+  },
 ];
 
 export class RuleStore {

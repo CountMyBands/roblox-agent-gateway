@@ -86,12 +86,6 @@ test('stopping play stops a running recording first and keeps its result for the
   assert.ok(activity.list().some((e) => e.kind === 'decision' && e.constant === 'capture.RECORDINGS_COPY_TO_HUB'));
 });
 
-test('recordings.allowed off refuses video_capture on that machine, naming the rule', () => {
-  const { rec } = fixture({ values: { machines: { win: { 'recordings.allowed': false } } } });
-  assert.doesNotThrow(() => rec.beforeStart({ fullId: 'agent:s', machine: 'agent' }));
-  assert.throws(() => rec.beforeStart({ fullId: 'win:s', machine: 'win' }), (e) => e instanceof RuleRefusal && e.decision.rule === 'recordings.allowed');
-});
-
 test('copies older than data.recordings.keepDays are swept, as a Decision; 0 keeps them forever', () => {
   const clock = Date.parse('2026-12-04T10:00:00Z');
   const { rec, dataDir, activity, rules } = fixture({ values: { global: { 'data.recordings.keepDays': 3 } }, now: () => clock });

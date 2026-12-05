@@ -82,7 +82,7 @@ import {
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
  * @property {(targetStudioId: string) => void} [touch]  test copies' idle clock
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
- * @property {{beforeStart: (t: StudioRef) => void, started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null}} [recordings]
+ * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null}} [recordings]
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
@@ -479,7 +479,6 @@ export class Router {
     const rec = capture && name === CAPTURE_TOOL ? this.hooks.recordings : undefined;
     const ref = { fullId: target.fullId, machine: target.machine };
     const isCaptureStop = Boolean(rec) && rest.is_start === false;
-    if (rec && !isCaptureStop) rec.beforeStart(ref); // recordings.allowed (throws a RuleRefusal)
     if (rec && isCaptureStop) {
       // Play stopping already stopped this recording: its result was kept for this call.
       const kept = rec.takeStoppedByPlay(target.fullId);

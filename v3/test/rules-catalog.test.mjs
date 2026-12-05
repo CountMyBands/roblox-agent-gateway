@@ -52,7 +52,7 @@ test('settings that only exist on a machine have no global value', () => {
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
     'app.launchAtLogin', 'devices.canApprove', 'machines.allowOpenPlace', 'machines.enabled', 'machines.label', 'machines.os',
-    'playtests.allowed', 'playtests.autoPick', 'recordings.allowed', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
+    'playtests.allowed', 'playtests.autoPick', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
 });
@@ -69,8 +69,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // it off, it isn't a setting." A value everyone shares is a documented
   // constant, not a rule; 32 settings after the cut. 36 since the screening
   // engine and fallback engine (Claude Code or Codex) became choices: people
-  // have one program or the other (the user, 2026-12-04), both under Advanced.
-  assert.ok(list.length <= 36, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // have one program or the other (the user, 2026-12-04), both under Advanced. 34 since
+  // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1).
+  assert.ok(list.length <= 34, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {
@@ -111,7 +112,8 @@ test('every constants export is documented: a /** */ comment right above it', ()
 test('the constants that carried a rule\'s history still say why and where they came from in v2', () => {
   for (const file of fs.readdirSync(CONSTANTS).filter((f) => f.endsWith('.js') && f !== 'index.js')) {
     const text = fs.readFileSync(path.join(CONSTANTS, file), 'utf8');
-    const blocks = [...text.matchAll(/\/\*\*([\s\S]*?)\*\/\nexport const (\w+)/g)];
+    // \r?: a checkout with core.autocrlf (the hub's Git default) has CRLF files.
+    const blocks = [...text.matchAll(/\/\*\*([\s\S]*?)\*\/\r?\nexport const (\w+)/g)];
     assert.ok(blocks.length, `${file} has no documented constants`);
     for (const [, body, name] of blocks) {
       if (/^\s*\* Was the fixed rule /m.test(body)) {

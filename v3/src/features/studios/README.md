@@ -54,7 +54,7 @@ A tool with `extendsStudioTool: true` has the same name as a Studio tool:
 2. **Hint on mid-transition errors:** run every forwarded Studio result through `await playtests.playtests.decorateResult({ fullId, args, result })`.
 3. **Studio lists from elsewhere:** if other code calls `router.listStudios()`, also call `studios.noteListed(machine, [{id, name}])`, so closed windows are forgotten. The playtest queue and Rojo leases learn of them through `studios.onGone(fn)`.
 4. **Rule changes:** after any `store.set`, call `playtests.playtests.rulesChanged()`. Tickets on Studios whose agent Play was just turned off end at once. The watcher also catches them within `PLAYTESTS_QUEUE_POLL_MS`.
-5. **Order:** `tools.disabled` / observe-mode refusals stay in the router, before these tools. `start_stop_play` is not read-only. The queue also refuses where `playtests.agentPlay` is off.
+5. **Order:** `tools.disabled` / observe-mode refusals stay in the router, before these tools. `start_stop_play` is not read-only. The queue also refuses where `start_stop_play` is turned off (`tools.disabled`, everywhere or on that machine; v3's own rule for it, `playtests.agentPlay`, was retired 2026-12-04).
 
 ## Studio state interface (`studios.studios`)
 
@@ -91,6 +91,6 @@ Lookups below ask no Studio unless marked *(asks)*.
 
 Matches v2. The list has: `place` (`placeId`, `universeId`, `creatorType`, `creatorId`, `stale`), `placeProblem`, `agentPlay`, `testCopy`, `autoPick: false`, the unresponsive fields with `note`, `identity`, one `notes` entry per kind, and the compact `flags`.
 
-`inUse` and `rojo` go only to `list()`/`snapshot()` (dashboard), not to agents. Where v2 named its config entry (`disabledTools`), v3 names the setting "Agents may start Play". Refusals and holds end with the `(rule: …)` / `(fixed in code: …)` suffix every Decision carries.
+`inUse` and `rojo` go only to `list()`/`snapshot()` (dashboard), not to agents. Where v2 named its config entry (`disabledTools`), v3 names the tool switch ("the tool start_stop_play, turned off for machine '<id>'") and where it is in Settings. Refusals and holds end with the `(rule: …)` / `(fixed in code: …)` suffix every Decision carries.
 
 In observe mode (`GATEWAY_MODE`), the gateway sends no `execute_luau` of its own. Places stay unread, and `get_console_output`'s `errors_only`/`since` are refused.

@@ -72,8 +72,33 @@ test('old files are migrated with a backup and a record', () => {
   fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ values: { global: { 'studio.launch.gapMs': 1000 } } }));
   const s = new RuleStore(dir, new Registry([gap]));
   assert.equal(s.registry.get('studio.launch.gapMs'), 1000);
-  assert.equal(s.data.migrations.length, 1);
+  assert.equal(s.data.migrations.length, SCHEMA_VERSION, 'one record per step, 0 → 1 → ...');
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v0.bak')));
+});
+
+test('schema 2: "Agents may start Play" and "Agents may record video here" (retired) become their tool switches, so nothing behaves differently', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 1, migrations: [], values: {
+    global: { 'playtests.agentPlay': false, 'tools.disabled': ['upload_videos'], 'studio.launch.gapMs': 20000 },
+    machines: {
+      win: { 'recordings.allowed': false, 'playtests.agentPlay': true },
+      mac: { 'playtests.agentPlay': false, 'recordings.allowed': false, 'tools.disabled': ['upload_videos', 'execute_luau'] },
+      pc: { 'recordings.allowed': true },
+    },
+  } }));
+  const s = new RuleStore(dir, createRegistry());
+  const v = s.data.values;
+  assert.deepEqual(v.global, { 'tools.disabled': ['start_stop_play', 'upload_videos'], 'studio.launch.gapMs': 20000 }, 'Play off everywhere: start_stop_play off everywhere');
+  assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
+  assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
+  assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2]]);
+  assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
+  const r = s.registry;
+  assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
+  assert.equal(r.list().some((x) => x.id === 'recordings.allowed'), false);
+  // Reopening is a no-op.
+  assert.deepEqual(new RuleStore(dir, createRegistry()).data.values, v);
 });
 
 test('decisions name their rule and fill the agent text', () => {

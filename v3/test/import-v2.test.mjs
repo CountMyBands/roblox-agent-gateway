@@ -133,7 +133,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.equal(g['machines.hub'], 'win');
   assert.equal(g['playtests.allowed'], undefined, 'allowed per machine, not everywhere');
   assert.deepEqual(g['tools.disabled'], ['upload_models', 'upload_videos']);
-  assert.equal(g['playtests.agentPlay'], undefined, 'Play is off per machine, not everywhere');
+  assert.ok(!g['tools.disabled'].includes('start_stop_play'), 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
   assert.equal(g['uploads.autoDecide.approveWithoutImages'], false);
   assert.equal(line(r, 'uploads.autoDecide.approveUnreviewable'), undefined, 'merged into approveWithoutImages; both off loses nothing');
@@ -146,9 +146,11 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
 
   const m = r.values.machines;
   assert.equal(m.win['playtests.autoPick'], false);
-  assert.equal(m.win['playtests.agentPlay'], false);
-  assert.equal(m.igloo['playtests.agentPlay'], false);
-  assert.equal(m.agent['playtests.agentPlay'], undefined);
+  // Play off stays the start_stop_play tool switch, as in v2 (playtests.agentPlay was retired 2026-12-04).
+  assert.ok(m.win['tools.disabled'].includes('start_stop_play'));
+  assert.ok(m.igloo['tools.disabled'].includes('start_stop_play'));
+  assert.ok(!(m.agent['tools.disabled'] ?? []).includes('start_stop_play'));
+  assert.equal(Object.values(m).some((x) => 'playtests.agentPlay' in x), false, 'never the retired rule');
   assert.equal(m.agent['testCopies.maxPerMachine'], 3);
   assert.deepEqual(Object.keys(m).filter((x) => m[x]['playtests.allowed']), ['agent'], 'playtests allowed on agent only');
   assert.equal(m.win['devices.canApprove'], undefined, 'the hub PC always approves; nothing to carry');
@@ -159,7 +161,9 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   // remote: true on a local command and relayForward: false have no setting in v3 (fixed in code)
   assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].remote').reason, 'fixed in code (constants/machines.js MACHINES_REMOTE)');
   assert.equal(r.unmapped.find((u) => u.key === 'backends[spare].relayForward').reason, 'fixed in code (constants/transfer.js TRANSFER_FORWARD_ENABLED)');
-  for (const machine of ['win', 'agent', 'igloo', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: only Play and shadowed tools were off per machine`);
+  // Only Play and shadowed tools were off per machine: Play stays a tool switch, so win and igloo get a list (the global one plus start_stop_play).
+  for (const machine of ['agent', 'spare']) assert.equal(m[machine]['tools.disabled'], undefined, `${machine}: nothing off of its own`);
+  for (const machine of ['win', 'igloo']) assert.deepEqual(m[machine]['tools.disabled'], ['start_stop_play', 'upload_models', 'upload_videos'], `${machine}: Play off there`);
 
   assert.deepEqual(r.unmapped.map((u) => u.key).sort(), [
     'assets.migratedFrom', 'backends[igloo].env', 'backends[spare].colour', 'backends[spare].relayForward', 'backends[spare].remote',
@@ -230,8 +234,8 @@ test('values a rule cannot hold, and Play off everywhere, are handled', () => {
   assert.equal(r.values.global['playtests.warmupSeconds'], undefined);
   assert.match(r.unmapped.find((u) => u.key === 'playWarmupSeconds').reason, /at most 300/);
   assert.ok(r.unmapped.some((u) => u.key === 'disabledTools[ghost:upload_audios]'));
-  assert.equal(r.values.global['playtests.agentPlay'], false);
-  assert.equal(r.values.global['tools.disabled'], undefined);
+  assert.equal(r.values.global['playtests.agentPlay'], undefined, 'never the retired rule');
+  assert.deepEqual(r.values.global['tools.disabled'], ['start_stop_play'], 'Play off everywhere stays the tool switch');
   assert.equal(r.unmapped.find((u) => u.key === 'insertInstance.maxBytes').reason, 'fixed in code (constants/transfer.js TRANSFER_INSERT_MAX_MB)');
 });
 

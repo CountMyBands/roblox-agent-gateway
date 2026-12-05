@@ -103,21 +103,21 @@ test('wait_for_playtest: the first agent gets the turn, the next waits behind it
   assert.equal(s.feature.playtests.holderOf('mac:a'), null);
 });
 
-test('agent Play off: wait_for_playtest and start_stop_play refuse at once with play_disabled, naming the rule', async (t) => {
+test('agent Play off (start_stop_play turned off): wait_for_playtest and start_stop_play refuse at once with play_disabled, naming the switch', async (t) => {
   const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }]);
-  const s = setup([mac], { values: { machines: { mac: { 'playtests.agentPlay': false } } } });
+  const s = setup([mac], { values: { machines: { mac: { 'tools.disabled': ['start_stop_play'] } } } });
   t.after(s.stop);
   const refused = await s.call('wait_for_playtest', { target_studio_id: 'mac:a' });
   assert.equal(refused.isError, true);
   const body = JSON.parse(textOf(refused));
   assert.equal(body.reason, 'play_disabled');
   assert.equal(body.status, 'refused');
-  assert.match(body.error, /^Play is turned off for agents on 'mac:a': start_stop_play is disabled on machine 'mac' \(mac label\) in Roblox Agent Gateway.*This is final.*\(rule: Agents may start Play\)$/s);
-  assert.match(body.error, /turn it back on for 'mac' \(Settings › Agents may start Play on 'mac'\)/, 'P25: names where the setting is');
+  assert.match(body.error, /^Play is turned off for agents on 'mac:a': start_stop_play is disabled on machine 'mac' \(mac label\) in Roblox Agent Gateway.*This is final.*\(rule: Tools turned off\)$/s);
+  assert.match(body.error, /turn start_stop_play back on for 'mac' \(Settings › 'mac' › Tools\)/, 'P25: names where the setting is');
   const play = await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
   assert.equal(JSON.parse(textOf(play)).reason, 'play_disabled');
   assert.equal(mac.calls.some((c) => c.tool === 'start_stop_play'), false, 'nothing was sent');
-  assert.equal(s.decisions('playtests.agentPlay').length, 2);
+  assert.equal(s.decisions('tools.disabled').length, 2);
   // Stopping is never refused.
   const stop = await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: false });
   assert.equal(stop.isError, false);
@@ -127,7 +127,7 @@ test('agent Play off: wait_for_playtest and start_stop_play refuse at once with 
   t.after(open.stop);
   const waiting = await open.json('wait_for_playtest', { target_studio_id: 'pc:b', wait_seconds: 0 });
   assert.equal(waiting.status, 'waiting');
-  open.rules.useValues({ global: { 'playtests.agentPlay': false } });
+  open.rules.useValues({ global: { 'tools.disabled': ['start_stop_play'] } });
   open.feature.playtests.rulesChanged();
   const told = JSON.parse(textOf(await open.call('wait_for_playtest', { target_studio_id: 'pc:b', ticket: waiting.ticket, wait_seconds: 0 })));
   assert.equal(told.reason, 'play_disabled');

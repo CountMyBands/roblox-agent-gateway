@@ -19,7 +19,8 @@ import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js'
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// 30 missed beats (3 s): with 3 the hub dropped the link while the full suite loaded the CPU.
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 30, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
 
 async function hub() {

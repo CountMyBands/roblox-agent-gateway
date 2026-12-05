@@ -16,6 +16,7 @@ import { fill, textResult } from '../../core/text.js';
 import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { TOOLS_GATEWAY_RESTART_EXAMPLE, TOOLS_GATEWAY_STATUS_HIDE_COMMANDS } from '../../constants/tools.js';
+import { agentPlay } from '../playtests/agentPlay.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -69,7 +70,7 @@ export function createFeature(ctx) {
       const row = rows.get(entry.targetStudioId);
       return {
         ...entry,
-        agentPlay: rules.get('playtests.agentPlay', { machine }) !== false,
+        agentPlay: agentPlay(rules, machine),
         name: row?.name ?? null,
         listedSince: row?.listedSince ?? null,
         lastPlace: row?.place ?? null,
@@ -90,7 +91,7 @@ export function createFeature(ctx) {
         ...s,
         enabled: b.enabled !== false,
         ...(machine === hub ? { hub: true } : {}),
-        agentPlay: rules.get('playtests.agentPlay', { machine }) !== false,
+        agentPlay: agentPlay(rules, machine),
         autoPick: rules.get('playtests.autoPick', { machine }) !== false,
         playtestsAllowed: rules.get('playtests.allowed', { machine }) === true,
         maxTestCopies: rules.get('testCopies.maxPerMachine', { machine }) ?? null,

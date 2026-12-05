@@ -13,7 +13,7 @@
 // dropped (PLAYTESTS_QUEUE_WAITING_TTL_MS), and a turn that is never started
 // expires (PLAYTESTS_QUEUE_GRANT_TTL_MS).
 //
-// A Studio whose Play is off for agents (playtests.agentPlay) has no queue:
+// A Studio whose Play is off for agents (start_stop_play turned off, tools.disabled) has no queue:
 // wait_for_playtest refuses at once, and tickets already queued there are
 // ended and told on their next poll.
 //
@@ -167,7 +167,7 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
     const queue = queues.get(fullId);
     if (queue && PLAYTESTS_TOOLS_CHANGE_REFUSES_QUEUED) {
       const doomed = [...queue.waiting, ...(queue.holder?.state === 'granted' ? [queue.holder] : [])];
-      for (const ticket of doomed) end(ticket, 'Play was turned off for agents on this Studio', { refusal: refused.refusal, decision: { rule: 'playtests.agentPlay' } });
+      for (const ticket of doomed) end(ticket, 'Play was turned off for agents on this Studio', { refusal: refused.refusal, decision: { rule: 'tools.disabled' } });
       if (!queue.holder && !queue.waiting.length) queues.delete(fullId);
     }
     return true;

@@ -65,7 +65,7 @@ const sources = () => ({
 });
 
 test('gateway_status: machines as v2 showed them, never how they are reached', async () => {
-  const s = setup({ deps: sources(), values: { global: {}, machines: { mac: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 2, 'playtests.agentPlay': false } } } });
+  const s = setup({ deps: sources(), values: { global: {}, machines: { mac: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 2, 'tools.disabled': ['start_stop_play'] } } } });
   const st = await s.status();
   assert.deepEqual(st.machines.map((m) => m.name), ['win', 'mac', 'old']);
   const [win, mac, old] = st.machines;

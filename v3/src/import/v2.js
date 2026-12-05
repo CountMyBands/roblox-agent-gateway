@@ -581,9 +581,7 @@ export function importV2(dir, registry) {
     for (const set of machineOff.values()) set.delete(tool);
   }
   put('tools.TOOLS_SHADOWED', shadowed, { from: 'assets.shadowedBackendTools + disabledTools', note: !recorded ? 'not recorded yet: v2 turns these off everywhere on its next start' : shadowed.length === shadowList.length ? undefined : 'turned back on on some machine in v2' });
-  const play = 'start_stop_play';
-  if (globalOff.delete(play)) put('playtests.agentPlay', false, { from: `disabledTools[${play}]` });
-  for (const [machine, set] of machineOff) if (set.delete(play)) put('playtests.agentPlay', false, { scope: 'machine', target: machine, from: `disabledTools[${machine}:${play}]` });
+  // start_stop_play stays a tool switch, as in v2 (v3's own rule for it, playtests.agentPlay, was retired 2026-12-04).
   const globalList = [...globalOff].sort();
   put('tools.disabled', globalList, { from: 'disabledTools' });
   for (const [machine, set] of machineOff) {

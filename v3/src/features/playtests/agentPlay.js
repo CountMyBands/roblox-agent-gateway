@@ -1,11 +1,12 @@
 // @ts-check
-// Whether agents may start Play on a machine's Studios (playtests.agentPlay,
-// per machine), and the refusal start_stop_play and wait_for_playtest both
-// answer with when they may not, so nobody queues for a turn that could never
-// be used. Pure: it only reads rules. The caller records the Decision.
+// Whether agents may start Play on a machine's Studios: the start_stop_play
+// tool switch (tools.disabled, off everywhere or on that machine), and the
+// refusal start_stop_play and wait_for_playtest both answer with when they may
+// not, so nobody queues for a turn that could never be used. Pure: it only
+// reads rules. The caller records the Decision.
 // v2: server.js agentPlay() 2356-2358, playRefusal() 2365-2380 (v2 kept this as
-// disabledTools 'start_stop_play' / '<machine>:start_stop_play'; the v3 import
-// moves those entries to playtests.agentPlay).
+// disabledTools 'start_stop_play' / '<machine>:start_stop_play', and so does v3:
+// its own rule playtests.agentPlay was retired 2026-12-04, the user).
 import { fill } from '../../core/text.js';
 import {
   AGENT_TEXT_NOTES_AGENT_PLAY_OFF, AGENT_TEXT_REFUSALS_PLAY_DISABLED, AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE,
@@ -29,18 +30,22 @@ import {
  * @property {string} error     the agent's sentence (filled in by refusalDecision)
  */
 
-const RULE = 'playtests.agentPlay';
+const RULE = 'tools.disabled';
+const TOOL = 'start_stop_play';
 
-/** May agents start Play on this machine's Studios? @param {Registry} rules @param {string} machine */
-export const agentPlay = (rules, machine) => rules.get(RULE, { machine }) !== false;
+/** start_stop_play is turned off for every machine. @param {Registry} rules */
+const offEverywhere = (rules) => /** @type {string[]} */ (rules.get(RULE)).includes(TOOL);
 
-/** Whether agents may start Play anywhere is off for every machine, rather than this one alone. @param {Registry} rules @param {string} machine */
-const offEverywhere = (rules, machine) => rules.get(RULE) === false && rules.effective(RULE, { machine }).from !== 'machine';
+/**
+ * May agents start Play on this machine's Studios? Not when start_stop_play is turned
+ * off everywhere or on this machine (a machine turns tools off on top of the global list).
+ * @param {Registry} rules @param {string} machine
+ */
+export const agentPlay = (rules, machine) => !offEverywhere(rules) && !/** @type {string[]} */ (rules.get(RULE, { machine })).includes(TOOL);
 
 /** The setting that turned Play off, for notes and refusals. @param {Registry} rules @param {string} machine */
 export function playSetting(rules, machine) {
-  const title = rules.def(RULE).title;
-  return offEverywhere(rules, machine) ? fill(PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT, { title }) : fill(PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT, { title, machine });
+  return offEverywhere(rules) ? fill(PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT, { tool: TOOL }) : fill(PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT, { tool: TOOL, machine });
 }
 
 /** list_roblox_studios' note for Studios with agentPlay false. @param {Registry} rules @param {string} machine */
@@ -55,7 +60,7 @@ export const agentPlayNote = (rules, machine) => fill(AGENT_TEXT_NOTES_AGENT_PLA
 export function playRefusal({ rules, fullId, label }) {
   const machine = fullId.slice(0, fullId.indexOf(':'));
   if (agentPlay(rules, machine)) return null;
-  const everywhere = offEverywhere(rules, machine);
+  const everywhere = offEverywhere(rules);
   const where = everywhere ? PLAYTESTS_AGENT_PLAY_WHERE_EVERYWHERE_TEXT : fill(PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT, { machine, label: label || machine });
   const fix = everywhere ? AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE : fill(AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE, { machine });
   const text = fill(AGENT_TEXT_REFUSALS_PLAY_DISABLED, { target: fullId, where, fix });

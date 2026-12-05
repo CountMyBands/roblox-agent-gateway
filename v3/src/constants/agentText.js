@@ -354,7 +354,7 @@ export const AGENT_TEXT_REFUSALS_PLAY_DISABLED = "Play is turned off for agents 
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixEverywhere.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn it back on (Settings › Agents may start Play).";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn start_stop_play back on (Settings › All machines › Tools).";
 
 /**
  * Fix when Play is off on one machine.
@@ -363,7 +363,7 @@ export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixMachine.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn it back on for '{machine}' (Settings › Agents may start Play on '{machine}').";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' (Settings › '{machine}' › Tools).";
 
 /**
  * Refusal: tool turned off.

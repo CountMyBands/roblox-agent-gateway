@@ -50,12 +50,12 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 36, 'the window is built for the 36 editable settings');
+  assert.equal(defs.length, 34, 'the window is built for the 34 editable settings');
 });
 
 test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Permissions', 'Tools', 'Studio timings']);
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Tools', 'Studio timings'], 'Agents may start Play is the start_stop_play switch under Tools (the user, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
@@ -160,7 +160,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 36);
+    assert.equal(settings.rules.length, 34);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 

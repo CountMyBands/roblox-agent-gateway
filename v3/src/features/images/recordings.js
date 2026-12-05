@@ -17,7 +17,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { RuleRefusal } from '../../rules/decision.js';
 import { errorText } from '../../machines/backend.js';
 import { isInside } from '../transfer/insert.js';
 import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
@@ -76,6 +75,7 @@ function parseStopResult(result) {
 }
 
 /**
+ * Whether agents may record on a machine is its video_capture tool switch, checked by the router before this.
  * @param {{rules: Registry, activity: Activity, dataDir: string, hostFor: HostFor, now?: () => number}} o
  */
 export function createRecordings({ rules, activity, dataDir, hostFor, now = Date.now }) {
@@ -86,20 +86,6 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
   const stoppedByPlay = new Map();
   /** @type {NodeJS.Timeout|null} */
   let sweeper = null;
-
-  /**
-   * Before video_capture starts: refuses on a machine where recordings.allowed is off.
-   * @param {Target} target
-   */
-  function beforeStart(target) {
-    if (rules.get('recordings.allowed', { machine: target.machine }) !== false) return;
-    throw new RuleRefusal(activity.decide({
-      rule: 'recordings.allowed', action: 'refuse', machine: target.machine, studio: target.fullId,
-      summary: `Refused video_capture on ${target.fullId}: recording is off on '${target.machine}'`,
-      agentText: `Recording video is turned off on '${target.machine}'. Record in a test copy on a machine that allows it, or ask the user.`,
-      detail: { machine: target.machine },
-    }));
-  }
 
   /** After video_capture started. @param {Target} target */
   function started(target) {
@@ -221,5 +207,5 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
     };
   }
 
-  return { dir, beforeStart, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary };
+  return { dir, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary };
 }

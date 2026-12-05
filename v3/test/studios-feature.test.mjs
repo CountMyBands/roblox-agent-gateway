@@ -88,7 +88,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game', place: place(111, 'Hollow Game') }, { id: 'b', name: 'Obby', place: place(222, 'Obby') }]);
   const mac = fakeBackend('mac', [{ id: 'c', name: 'Copy', place: place(111, 'Hollow Game') }, { id: 'd', name: 'Mine', place: place(111) }], { remote: true });
   const s = setup([pc, mac], {
-    values: { machines: { pc: { 'playtests.agentPlay': false, 'playtests.autoPick': false } } },
+    values: { machines: { pc: { 'tools.disabled': ['start_stop_play'], 'playtests.autoPick': false } } },
     deps: { hooks: { testCopyOf: (id) => (id === 'mac:c' ? { purpose: 'test' } : null) } },
   });
   const out = await s.list();
@@ -100,7 +100,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   assert.equal(c.agentPlay, true);
   assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:d').testCopy, undefined);
   assert.deepEqual(Object.keys(out.notes).sort(), ['agentPlay: false', 'autoPick: false', 'testCopy: true']);
-  assert.match(out.notes['agentPlay: false'], /Play is turned off for agents here \(the setting 'Agents may start Play', off for machine 'pc'\)/);
+  assert.match(out.notes['agentPlay: false'], /Play is turned off for agents here \(the tool start_stop_play, turned off for machine 'pc'\)/);
   assert.equal(out.problems, undefined);
   // The place reads went to each Studio's Edit datamodel.
   assert.ok(pc.calls.some((c2) => c2.tool === 'execute_luau' && c2.args.datamodel_type === 'Edit' && c2.args.studio_id === 'a'));
