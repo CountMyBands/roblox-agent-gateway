@@ -68,6 +68,14 @@ button, input, select { font: inherit; color: inherit; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
 .brand-text b { color: var(--ink); font-size: 17px; font-weight: 700; letter-spacing: .01em; }
 .brand-text span { color: var(--muted); font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.side-jump {
+  width: 100%; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px;
+  margin-bottom: 10px; border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+  background: var(--page); color: var(--muted); font-size: 13px; cursor: pointer; text-align: left;
+}
+.side-jump:hover { background: var(--raised); color: var(--ink-2); border-color: var(--faint); }
+.side-jump svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.side-jump .kbd { margin-left: auto; color: var(--faint); background: transparent; border-color: var(--line); }
 /* One style for every sidebar row: the main sidebar and Settings' category list
    (the user, 2026-12-04: the main sidebar uses Settings' icon stroke and text), so they can't drift apart. */
 .nav a, .side-foot a, .set-nav-i { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--radius-sm); color: var(--ink-2); text-decoration: none; font-weight: 500; cursor: pointer; }
@@ -100,24 +108,17 @@ button, input, select { font: inherit; color: inherit; }
 }
 .return-chip:hover { background: var(--surface-3); color: var(--ink); border-color: var(--muted); }
 
-/* Fixed-slot Triage Pill + Ctrl+K Jump trigger (zero layout shift!) */
+/* Topbar Triage Pill (only shown when something needs the user; clicking goes straight to it) */
 .triage-pill {
-  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px;
   border-radius: 999px; border: 1px solid var(--line-2); background: var(--panel);
-  color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 310px;
+  color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; max-width: 300px;
 }
 .triage-pill:hover { background: var(--raised); border-color: var(--muted); }
 .triage-pill.bad { border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2)); background: color-mix(in srgb, var(--critical) 8%, var(--panel)); }
 .triage-pill.warn { border-color: color-mix(in srgb, var(--warning) 50%, var(--line-2)); background: color-mix(in srgb, var(--warning) 7%, var(--panel)); }
 .triage-pill .t-txt { overflow: hidden; text-overflow: ellipsis; }
 .triage-pill .t-more { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
-.jump-btn {
-  display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--panel);
-  color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap;
-}
-.jump-btn:hover { background: var(--raised); color: var(--ink-2); }
-.jump-btn svg { width: 13px; height: 13px; }
 .kbd {
   display: inline-flex; align-items: center; height: 18px; padding: 0 5px;
   border-radius: 4px; border: 1px solid var(--line-2); background: var(--page);

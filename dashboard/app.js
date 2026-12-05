@@ -156,24 +156,20 @@ function drawTriage() {
   const slot = $('triage-slot');
   if (!slot) return;
   const items = needsYouItems();
-  if (items.length) {
-    const top = items[0];
-    const more = items.length - 1;
-    render(slot, h('button', {
-      class: `triage-pill ${top.sev === 'crit' ? 'bad' : 'warn'}`, type: 'button',
-      title: 'Click or press Ctrl+K to jump to anything needing you',
-      onclick: () => openJump(),
+  if (!items.length) { render(slot); return; }
+  const top = items[0];
+  const more = items.length - 1;
+  render(slot, h('button', {
+    class: `triage-pill ${top.sev === 'crit' ? 'bad' : 'warn'}`, type: 'button',
+    title: top.sub ? `${top.label} · ${top.sub}` : top.label,
+    onclick: () => {
+      const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
+      jumpTo(top.hash, { fromLabel: curLabel, fromHash: location.hash });
     },
-    h('span', { class: `dot ${top.sev === 'crit' ? 'bad' : 'warn'}` }),
-    h('span', { class: 't-txt' }, top.label),
-    more ? h('span', { class: 't-more' }, `+${more}`) : null,
-    h('kbd', { class: 'kbd' }, 'Ctrl+K')));
-  } else {
-    render(slot, h('button', {
-      class: 'jump-btn', type: 'button', onclick: () => openJump(),
-      title: 'Search or jump anywhere (Ctrl+K)',
-    }, icon('search'), h('span', null, 'Jump…'), h('kbd', { class: 'kbd' }, 'Ctrl+K')));
-  }
+  },
+  h('span', { class: `dot ${top.sev === 'crit' ? 'bad' : 'warn'}` }),
+  h('span', { class: 't-txt' }, top.label),
+  more ? h('span', { class: 't-more' }, `+${more}`) : null));
 }
 
 function buildJumpRows(q) {
@@ -299,6 +295,13 @@ function drawJump() {
 
 function drawSidebar() {
   const route = parse();
+  const jumpSlot = $('side-jump');
+  if (jumpSlot) {
+    render(jumpSlot, h('button', {
+      class: 'side-jump', type: 'button', title: 'Jump to anything (Ctrl+K)',
+      onclick: () => openJump(),
+    }, icon('search'), h('span', null, 'Jump to…'), h('kbd', { class: 'kbd' }, 'Ctrl+K')));
+  }
   render($('nav'), TABS.map((t) => h('a', {
     href: `#/${t.id}`, class: route.tab === t.id ? 'on' : null, 'aria-current': route.tab === t.id ? 'page' : null,
     onclick: () => clearReturn(),

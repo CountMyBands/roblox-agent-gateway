@@ -48,6 +48,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 ## 2. Navigation & Interaction Architecture
 
 ### Shell & Permanent Sidebar (`216px`)
+- **Jump bar trigger:** `Jump to…` button at the top of the sidebar (search icon + faint `Ctrl+K` hint), opening the global `Ctrl+K` Jump Bar (`Needs you` → `Recent` → `Machines / Windows / Copies / Projects / Keys / Pages`).
 - **Primary tabs:** `Devices`, `Projects`, `Uploads`, `Keys`, `Activity`.
 - **Utility footer:** `Settings`, `Connect`, and version (`vX.Y.Z`).
 - **Overlays over the app (`.scrim`):** `Settings` opens as a centered floating pop-up window over the app; `Connect` opens as a compact `480px` dialog over the app; creation dialogs (`+ Add machine`, `Serve Rojo project`, `+ Add key`, `Set cookie`) also open over the app.
@@ -56,7 +57,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 ### Topbar (`52px`)
 1. **Return chip** (`← <Origin>`), shown after any cross-tab jump (also `Alt+←`), restoring exact prior tab and selection.
 2. **Page title** (`h1`, `17px`).
-3. **Fixed-slot Triage Pill / Jump trigger** (`Ctrl+K`): shows the worst active issue verbatim (`● Second PC signed out +2`) or quiet `Jump… Ctrl+K` when calm. Opens the Jump Bar (`Needs you` → `Recent` → `Machines / Windows / Copies / Projects / Keys / Pages`).
+3. **Topbar Triage Pill:** shown only when something needs the user (`● Second PC signed out +2`); clicking goes straight to that item (no `Ctrl+K` chip on the pill).
 4. **Right page actions** (`.right`): strictly view-specific controls (`+ Add machine` on Devices; `All | Active` + `Serve a project` on Projects; `Waiting | History` on Uploads; `+ Add key` on Keys). Never duplicate sidebar links.
 
 ### Unified `384px` Right Side Panels
