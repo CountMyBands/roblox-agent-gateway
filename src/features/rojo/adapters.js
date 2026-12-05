@@ -267,6 +267,9 @@ export function pluginsFolder(env = process.env, { platform = process.platform, 
 export function macPluginInstallScript(fileName = ROJO_PLUGIN_FILE_NAME, remove = []) {
   const dir = shQuote(belowHome(ROJO_PLUGIN_INSTALL_FOLDER_MAC));
   const part = shQuote(`${fileName}.part`);
+  // Staged beside the plugins folder (same disk, so mv is a rename), never inside it, and removed if the write fails:
+  // a write cut short leaves nothing Studio would see. An older version's .part inside the folder is removed too.
+  const staged = shQuote(`.${fileName}.part`);
   const gone = remove.filter((n) => n && !/[/\\]/.test(n) && n !== fileName).map((n) => `"$d"/${shQuote(n)}`);
-  return `d="$HOME"/${dir} && mkdir -p "$d" && cat > "$d"/${part} && mv -f "$d"/${part} "$d"/${shQuote(fileName)}${gone.length ? ` && rm -f ${gone.join(' ')}` : ''} && echo ${MARK}true`;
+  return `d="$HOME"/${dir} && mkdir -p "$d" && t="$(dirname "$d")"/${staged}.$$ && { cat > "$t" && mv -f "$t" "$d"/${shQuote(fileName)} || { rm -f "$t"; false; }; } && rm -f "$d"/${part}${gone.length ? ` && rm -f ${gone.join(' ')}` : ''} && echo ${MARK}true`;
 }

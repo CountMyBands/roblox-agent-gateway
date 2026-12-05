@@ -772,6 +772,33 @@ export const DEVICES_APP_REPICK_MS = 120_000;
  */
 export const DEVICES_APP_RELOAD_AFTER_FAIL_MS = 5000;
 
+/**
+ * A paired machine never starts as a hub: when its pairing is there but can't be read, it stays a device and waits.
+ *
+ * Why: On 2026-12-05 a Mac's app updated, macOS's keychain prompt for its safeStorage key was cancelled, the sealed pairing could not be opened, and the app started as a second hub: it wrote its own machines file and ran its own StudioMCP, and every Mac test copy failed to list for 20 minutes. A machine that holds a pairing (keychain.json keeps the sealed value even when the keychain won't open it), or whose v2 pairing could not be carried over, is a device; its machines file, if one appeared, is ignored. It shows "can't read its pairing" in the tray and the window, asks for keychain access, and tries again (DEVICES_APP_PAIRING_LOCKED_RETRY_MS).
+ * v2: none (v2's app read device.json in plain text)
+ * Applies to: Devices
+ */
+export const DEVICES_APP_NEVER_HUB_WHEN_PAIRED = true;
+
+/**
+ * How often a paired machine whose pairing can't be read tries again (ms).
+ *
+ * Why: The keychain opens again once the person allows access (macOS: Always Allow on the "Safe Storage" prompt), and the device should pick up without a restart.
+ * v2: none
+ * Applies to: Devices
+ */
+export const DEVICES_APP_PAIRING_LOCKED_RETRY_MS = 30_000;
+
+/**
+ * What the tray, the window and the notification say while a paired machine can't read its pairing.
+ *
+ * Why: The one thing the person must do: allow the app into the keychain. Short, no jargon (the user: no text walls).
+ * v2: none
+ * Applies to: Devices
+ */
+export const DEVICES_APP_PAIRING_LOCKED_TEXT = "Can't read this machine's pairing. Allow keychain access for Roblox Agent Gateway (Always Allow), then it reconnects by itself.";
+
 // ---------------------------------------------------------------- app updates on devices
 
 /**

@@ -118,11 +118,21 @@ test('only the gateway\'s own plugin file names are ever written or removed', ()
   assert.match(fallback, /\$p=Join-Path \$d 'RojoMultiplex\.rbxm'/);
   assert.match(fallback, /foreach\(\$n in @\('RobloxAgentGateway\.rbxmx'\)\)/);
   // writePluginFiles leaves every other plugin alone.
-  const dir = tmpDir();
-  for (const n of ['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx', 'Mine.rbxmx']) fs.writeFileSync(path.join(dir, n), 'x');
+  // It is staged beside the plugins folder, never inside it, and a .part an older version left inside is removed.
+  const parent = tmpDir();
+  const dir = path.join(parent, 'Plugins');
+  fs.mkdirSync(dir);
+  for (const n of ['RojoMultiplex.rbxm', 'AgentGatewayRojo.rbxmx', 'Mine.rbxmx', `${ROJO_GATEWAY_PLUGIN_FILE_NAME}.part`]) fs.writeFileSync(path.join(dir, n), 'x');
   const out = writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>'), remove: ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES });
   assert.deepEqual(fs.readdirSync(dir).sort(), ['Mine.rbxmx', ROJO_GATEWAY_PLUGIN_FILE_NAME]);
+  assert.deepEqual(fs.readdirSync(parent), ['Plugins'], 'nothing staged is left beside it');
   assert.equal(out.removed.length, 2);
+  // A write that fails leaves nothing behind, inside the folder or beside it.
+  fs.rmSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME));
+  fs.mkdirSync(path.join(dir, ROJO_GATEWAY_PLUGIN_FILE_NAME, 'blocker'), { recursive: true });
+  assert.throws(() => writePluginFiles({ dir, name: ROJO_GATEWAY_PLUGIN_FILE_NAME, bytes: Buffer.from('<roblox/>') }));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['Mine.rbxmx', ROJO_GATEWAY_PLUGIN_FILE_NAME]);
+  assert.deepEqual(fs.readdirSync(parent), ['Plugins']);
 });
 
 // ------------------------------------------------------------ a machine paired by code

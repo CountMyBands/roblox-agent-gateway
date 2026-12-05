@@ -55,8 +55,17 @@ export function writePluginFiles({ dir, name, bytes, remove = [] }) {
   const gone = toRemove(remove, file);
   fs.mkdirSync(dir, { recursive: true });
   const destination = path.join(dir, file);
-  fs.writeFileSync(`${destination}.part`, bytes);
-  fs.renameSync(`${destination}.part`, destination);
+  // Written beside the plugins folder (same disk, so the rename is atomic), never inside it: a write cut short leaves
+  // nothing Studio would see (2026-12-05: a half-written RobloxAgentGateway.rbxmx.part sat in a Mac's plugins folder).
+  const staging = path.join(path.dirname(dir), `.${file}.${process.pid}.part`);
+  try {
+    fs.writeFileSync(staging, bytes);
+    fs.renameSync(staging, destination);
+  } catch (e) {
+    fs.rmSync(staging, { force: true });
+    throw e;
+  }
+  fs.rmSync(`${destination}.part`, { force: true }); // one left inside by an older version
   const removed = gone.map((n) => path.join(dir, n)).filter((f) => {
     try { fs.rmSync(f); return true; } catch { return false; }
   });

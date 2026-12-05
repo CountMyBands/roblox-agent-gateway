@@ -47,7 +47,8 @@ import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/consta
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
-  DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
+  DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
+  DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
@@ -112,6 +113,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {*} */ let device = null;
   /** @type {*} */ let updater = null;
   /** @type {*} */ let macAccess = null;
+  let pairingLocked = false; // paired, but the pairing can't be read (the keychain): waitForPairing
   /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
   // The tray's last answer
   let approvalsWaiting = 0;
@@ -199,21 +201,85 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     } catch { return null; }
   }
 
-  /** Hub or paired device: the machines file wins; else a pairing (kept, or asked for with --pair); else the hub (a first start). */
+  /** Whether this machine holds a pairing at all, readable or not: keychain.json keeps the sealed value even while the OS keychain won't open it. */
+  async function holdsPairing() {
+    try { return Boolean(await secrets.has?.(DEVICES_CLIENT_PAIRING_SECRET_NAME)); } catch { return false; }
+  }
+
+  /**
+   * Hub or paired device. A machine that holds a pairing is a device, always (DEVICES_APP_NEVER_HUB_WHEN_PAIRED): a machines
+   * file next to it (a hub start that should never have happened) is ignored. Else the machines file means the hub; else a
+   * pairing (kept, carried over from v2, or asked for with --pair); else the hub (a first start).
+   */
   async function pickMode() {
-    if (fs.existsSync(machinesFile())) {
-      if (await readPairing()) log('This machine is also paired with a hub, but its data folder holds a hub config, so it runs as the hub.');
-      return 'hub';
+    if (DEVICES_APP_NEVER_HUB_WHEN_PAIRED && await holdsPairing()) {
+      if (fs.existsSync(machinesFile())) log(`This machine is paired with a hub, so it runs as a device; the ${DATA_MACHINES_FILE} in its data folder is ignored.`);
+      return 'device';
     }
+    if (fs.existsSync(machinesFile())) return 'hub';
     // A machine paired with v2 whose app just updated: v2's pairing (device.json) is kept first (DEVICES_V2_PAIRING_ADOPTED).
     if (!(await readPairing()) && deps.adoptV2Pairing) {
       try {
         const adopted = await deps.adoptV2Pairing({ secrets, log });
         if (adopted.adopted) log(`First start after v2: paired as '${adopted.machine}' with v2's pairing.`);
-      } catch (e) { log(`v2 pairing not adopted: ${/** @type {Error} */ (e).message}`); }
+      } catch (e) {
+        log(`v2 pairing not adopted: ${/** @type {Error} */ (e).message}`);
+        // There was a v2 pairing to carry over (adoption only throws once it has one) but no keychain to keep it in:
+        // still a paired machine, so a device that waits for the keychain, never a second hub.
+        if (DEVICES_APP_NEVER_HUB_WHEN_PAIRED) { pairingLocked = true; return 'device'; }
+      }
     }
     if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
     return 'hub';
+  }
+
+  /** The pairing, or why it can't be read now (the keychain locked or refused). */
+  async function pairingStatus() {
+    try {
+      const p = JSON.parse((await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)) ?? 'null');
+      return p && typeof p.token === 'string' && typeof p.hubUrl === 'string' ? { pairing: p, error: null } : { pairing: null, error: null };
+    } catch (e) { return { pairing: null, error: /** @type {Error} */ (e).message }; }
+  }
+
+  /**
+   * A paired machine whose pairing can't be read: says so (tray, window, one notification) and tries again every
+   * DEVICES_APP_PAIRING_LOCKED_RETRY_MS until the keychain opens. False when the app quit meanwhile.
+   */
+  async function waitForPairing() {
+    let status = await pairingStatus();
+    if (status.pairing && !pairingLocked) return true;
+    if (status.pairing) { pairingLocked = false; return true; }
+    // Nothing held and nothing to carry over (a --pair start): nothing to wait for.
+    if (!pairingLocked && !(await holdsPairing())) return true;
+    pairingLocked = true;
+    link = { state: 'locked', reason: DEVICES_APP_PAIRING_LOCKED_TEXT };
+    log(`Can't read the pairing (${status.error ?? 'nothing readable'}); waiting for keychain access, never starting as a hub.`);
+    windowAllowed = true;
+    if (!tray) createTray();
+    buildTrayMenu();
+    if (!hiddenAtLaunch) showWindow();
+    void refreshTray();
+    notify(APP_PRODUCT_NAME, DEVICES_APP_PAIRING_LOCKED_TEXT);
+    while (!isQuitting) {
+      await new Promise((resolve) => { timers.setTimeout(resolve, DEVICES_APP_PAIRING_LOCKED_RETRY_MS); });
+      if (isQuitting) return false;
+      // A v2 pairing that could not be carried over gets another try first.
+      if (!(await holdsPairing()) && deps.adoptV2Pairing) { try { await deps.adoptV2Pairing({ secrets, log }); } catch { /* still locked */ } }
+      status = await pairingStatus();
+      if (status.pairing) {
+        log('The pairing can be read again; starting the device.');
+        pairingLocked = false;
+        link = { state: 'starting' };
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The window's page while the pairing can't be read: the message only, from this app (there is no hub address to load). */
+  const lockedPage = () => `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>${APP_PRODUCT_NAME}</title><body style="margin:0;display:grid;place-items:center;height:100vh;background:${WINDOW_BACKGROUND};color:#e8e8ea;font:15px/1.5 -apple-system,Segoe UI,sans-serif"><div style="max-width:420px;padding:24px;text-align:center"><img src="data:image/svg+xml;base64,${lockedIcon()}" width="56" height="56" alt=""><p>${DEVICES_APP_PAIRING_LOCKED_TEXT}</p></div>`)}`;
+  function lockedIcon() {
+    try { return fs.readFileSync(assetPath('icon.svg')).toString('base64'); } catch { return ''; }
   }
 
   /**
@@ -353,6 +419,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       let granted = null;
       macAccess.onStatus((/** @type {*} */ next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });
     }
+    // Paired but the pairing can't be read: wait here as a device (never a hub) until the keychain opens.
+    if (!(await waitForPairing())) return;
     const hostOs = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'mac' : null;
     const pc = thisPc(platform);
     if (!pc || !hostOs) throw new Error(`a paired device must be a Windows PC or a Mac (this is ${platform})`);
@@ -375,8 +443,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     }
     windowOrigin = gatewayOrigin = await pickHubOrigin();
     windowAllowed = true;
-    if (!hiddenAtLaunch) createWindow();
-    createTray();
+    // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
+    if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url));
+    else if (!hiddenAtLaunch) createWindow();
+    if (tray) { buildTrayMenu(); void refreshTray(); } else createTray();
     if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     // Move the window to a better address (back on the LAN) while nobody is looking at it, so a reload never interrupts.
@@ -479,6 +549,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /** The window's address with a token read now (a device's comes from its pairing). */
   async function freshUrl() {
+    if (mode === 'device' && pairingLocked) return lockedPage();
     if (mode === 'device') deviceToken = (await readPairing())?.token ?? null;
     return dashboardUrl();
   }
@@ -545,6 +616,12 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   async function refreshTray() {
     if (!tray || isQuitting) return;
+    if (mode === 'device' && pairingLocked) {
+      tray.setImage(trayIcon('critical'));
+      tray.setToolTip(tooltip({ badge: null, machines: [], extra: DEVICES_APP_PAIRING_LOCKED_TEXT }));
+      if (platform === 'darwin') app.dock?.setBadge('!');
+      return;
+    }
     const status = await readTray();
     if (!status) {
       tray.setImage(trayIcon(mode === 'device' ? 'critical' : 'off'));
@@ -588,6 +665,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     if (link.state === 'connected') return `${name}: connected to the hub${via}`;
     if (link.state === 'refused') return `${name}: refused by the hub (${link.reason})`;
     if (link.state === 'connecting') return `${name}: connecting to the hub${via}…`;
+    if (link.state === 'locked') return `${name}: can't read its pairing (allow keychain access)`;
     return `${name}: not connected to the hub`;
   }
 

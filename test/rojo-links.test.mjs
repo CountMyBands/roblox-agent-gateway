@@ -405,7 +405,8 @@ test('the plugin installs on a Mac over its SSH link through the process runner;
   assert.equal(runs[0].command, 'ssh');
   assert.deepEqual(runs[0].args.slice(0, 2), ['-T', 'me@agent']);
   assert.equal(runs[0].args[2], macPluginInstallScript(ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES));
-  assert.match(runs[0].args[2], /^d="\$HOME"\/'Documents\/Roblox\/Plugins' && mkdir -p "\$d" && cat > /);
+  assert.match(runs[0].args[2], /^d="\$HOME"\/'Documents\/Roblox\/Plugins' && mkdir -p "\$d" && t="\$\(dirname "\$d"\)"\/'\.RobloxAgentGateway\.rbxmx\.part'\.\$\$ && \{ cat > "\$t" && mv -f "\$t" "\$d"\/'RobloxAgentGateway\.rbxmx' \|\| \{ rm -f "\$t"; false; \}; \} && rm -f "\$d"\/'RobloxAgentGateway\.rbxmx\.part'/,
+    'staged beside the plugins folder, never inside it, removed if the write fails; an old .part inside is removed');
   assert.match(runs[0].args[2], / && rm -f "\$d"\/'RojoMultiplex\.rbxm' "\$d"\/'AgentGatewayRojo\.rbxmx' && echo /, 'only the files the gateway installed before');
   const sent = String(runs[0].input);
   assert.match(sent, /^<roblox version="4">/, 'the bytes go on stdin, never on the command line');

@@ -347,6 +347,102 @@ test('a new approval request: notification (silent when sound is off) and the ta
   assert.equal(e.notes.at(-1).silent, false);
 });
 
+/** Timers whose timeouts run only when the test says so. */
+function steppedTimers() {
+  const pending = [];
+  return {
+    pending, intervals: [],
+    setInterval: (fn, ms) => ({ fn, ms }),
+    clearInterval: () => {},
+    setTimeout: (fn, ms) => { pending.push({ fn, ms }); return { unref() {} }; },
+    async runAll() { const due = pending.splice(0); for (const t of due) t.fn(); await tick(); await tick(); await tick(); },
+  };
+}
+
+/** A paired machine's secret store whose keychain won't open (as on the Mac 2026-12-05) until `open()`. */
+function lockedStore(pairing) {
+  let locked = true;
+  return {
+    open: () => { locked = false; },
+    store: {
+      has: async (name) => name === DEVICES_CLIENT_PAIRING_SECRET_NAME,
+      get: async (name) => {
+        if (locked) throw new Error('The OS keychain is not available to this process');
+        return name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null;
+      },
+    },
+  };
+}
+
+function deviceDeps({ secrets, started, adoptV2Pairing }) {
+  return {
+    createSecretStore: () => secrets,
+    ...(adoptV2Pairing ? { adoptV2Pairing } : {}),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
+    fetch: async (url) => (url.endsWith('/api/connect') ? { ok: true } : { ok: false }),
+    // Starting a hub here is the bug: these fail the test.
+    createGateway: async () => { throw new Error('a paired machine started as a hub'); },
+    firstRunImport: async () => { throw new Error('a paired machine ran the hub first-run'); },
+  };
+}
+
+test('a paired machine whose keychain will not open never starts as a hub: it waits as a device, says so, and starts once the pairing reads', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'agent', token: 'fake-device-token' };
+  const { store, open } = lockedStore(pairing);
+  const started = [];
+  const timers = steppedTimers();
+  fs.mkdirSync(e.dataDir, { recursive: true });
+  // What the rogue start left behind: a machines file of its own. A paired machine ignores it.
+  const rogue = JSON.stringify({ machines: [{ id: 'mac' }] });
+  fs.writeFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), rogue);
+  const shell = createShell({ electron: e.electron, deps: deviceDeps({ secrets: store, started }), argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  const running = shell.start();
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.mode, 'device', 'a device, never the hub');
+  assert.equal(started.length, 0, 'the device side waits for the pairing');
+  assert.match(e.windows[0].urls[0], /^data:text\/html/, 'the window shows the message from the app itself');
+  assert.match(decodeURIComponent(e.windows[0].urls[0]), /Allow keychain access/);
+  assert.ok(e.notes.some((n) => /Allow keychain access/.test(n.body)), 'one notification says what to do');
+  assert.ok(e.calls.some((c) => c[0] === 'quit') === false, 'it keeps running');
+  assert.equal(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8'), rogue, 'the machines file is left as it was, and ignored');
+  assert.match(logOf(e), /runs as a device; the machines\.json in its data folder is ignored/);
+  assert.match(logOf(e), /waiting for keychain access, never starting as a hub/);
+  assert.ok(!logOf(e).includes(pairing.token));
+
+  await timers.runAll();
+  assert.equal(started.length, 0, 'still locked: still waiting');
+  open();
+  await timers.runAll();
+  await running;
+  assert.equal(started.length >= 1 && typeof started[0] === 'object', true, 'the device side starts once the pairing can be read');
+  assert.equal(e.windows.length, 1, 'the same window moves to the hub dashboard');
+  assert.equal(e.windows[0].urls.at(-1), `http://hub.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  await shell.quit('quit');
+});
+
+test('a v2 pairing that cannot be carried over (no keychain) still makes a device, never a hub', async () => {
+  const e = fakeElectron();
+  const started = [];
+  const timers = steppedTimers();
+  const secrets = { has: async () => false, get: async () => { throw new Error('The OS keychain is not available to this process'); } };
+  const adoptV2Pairing = async () => { throw new Error('The OS keychain is not available to this process'); };
+  const shell = createShell({ electron: e.electron, deps: deviceDeps({ secrets, started, adoptV2Pairing }), argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers });
+  shell.prepare();
+  void shell.start();
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.mode, 'device');
+  assert.equal(started.length, 0);
+  assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'no hub config is seeded');
+  assert.match(logOf(e), /v2 pairing not adopted/);
+  await shell.quit('quit');
+  await timers.runAll();
+});
+
 test('device mode: a pairing starts the device side and opens the hub dashboard at #device=', async () => {
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [{ kind: 'lan', url: 'http://lan.test:4760' }] };
