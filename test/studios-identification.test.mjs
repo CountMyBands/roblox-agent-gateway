@@ -343,3 +343,18 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
   const statusFeat = createStatus({ rules, activity, router, deps: { studios: feat.studios } });
   assert.ok(statusFeat.status.forAgents().machines.length === 1);
 });
+
+test('TEST_COPIES_AGENT_NAME: list_roblox_studios calls a test copy "<game> (test copy)", with a short purpose, never its .rbxl file name', () => {
+  const file = '/Users/x/.rag/places/jungle-base-20261205-165336.v3.rbxl';
+  const copy = (id, testCopy) => ({ target_studio_id: id, listedName: 'jungle-base-20261205-165336.v3.rbxl', unpublished: true, testCopy: { target: id, file, pid: null, ...testCopy } });
+  const res = resolveStudios([
+    copy('agent:a', { project: 'Jungle Base', purpose: 'Get-in camera, third pass' }),
+    copy('agent:b', { project: 'Jungle Base', purpose: 'Third pass of the get-in camera case on the final tree, after CarPack' }),
+    copy('agent:c', { project: '100000000000002', purpose: null }),
+  ], null);
+  assert.equal(res.get('agent:a').agentName, 'Jungle Base (test copy): Get-in camera, third pass');
+  assert.equal(res.get('agent:b').agentName, 'Jungle Base (test copy)', 'a long purpose is left out, not cut');
+  assert.equal(res.get('agent:c').agentName, 'Unidentified Studio (test copy)', 'a bare place id is no game name');
+  for (const r of res.values()) assert.doesNotMatch(r.agentName, /\.rbxl/);
+  assert.equal(res.get('agent:a').displayName, 'Get-in camera, third pass', 'Devices still names a copy by its purpose');
+});

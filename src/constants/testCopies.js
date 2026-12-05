@@ -278,6 +278,19 @@ export const TEST_COPIES_NEXT_STEP_TEXT = 'This Studio is yours: playtest in {ta
  */
 export const TEST_COPIES_PURPOSE_MAX_CHARS = 80;
 
+/**
+ * What list_roblox_studios calls a test copy: its game from the copy's record, then "(test copy)", then ": <purpose>" when the purpose fits TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS. Never the copy's .rbxl file name.
+ *
+ * Why: the user's naming rule, no file names anywhere: a copy opens from a .rbxl, so Studio reports no place id and the file name ("jungle-base-20261205-165336.v3.rbxl") was its name.
+ * v2: none (v2 listed the file name)
+ * Learned from: 2026-12-05, the orchestrator after the 3.0.99 deploy (Q2 = A)
+ * Applies to: list_roblox_studios
+ */
+export const TEST_COPIES_AGENT_NAME = '{game} (test copy)';
+
+/** The longest purpose list_roblox_studios adds to a test copy's name (TEST_COPIES_AGENT_NAME); a longer one is left out, not cut. */
+export const TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS = 40;
+
 // ---------------------------------------------------------------- closing copies
 
 /**

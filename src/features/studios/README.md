@@ -21,7 +21,7 @@ Hooks other features fill in (all optional; late binding via `setHooks`):
 
 | Hook | Who provides it | Used for |
 |---|---|---|
-| `testCopyOf(fullId)` → record or null | test copies | `testCopy: true` in the list, the close-your-copy note when Play stops |
+| `testCopyOf(fullId)` → record or null | test copies | `testCopy: true` in the list, the close-your-copy note when Play stops, the copy's name in the list: "<game> (test copy)[: <short purpose>]" from its record (`TEST_COPIES_AGENT_NAME`), never its .rbxl file name |
 | `openedAs(fullId)` → `{launched, connectedAt}` | open_place / launcher | window age for the Play warm-up |
 | `rojoProjectsOf(fullId)` → `string[]` | rojo (`RojoLeases` holders) | `rojo` on `studios.list()` rows and `snapshot()` |
 | `beforePlayStop(fullId)` → Promise (playtests hook) | capture | stops a running `video_capture` before Play stops |

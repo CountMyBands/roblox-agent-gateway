@@ -108,7 +108,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const compact = await s.list({ compact: true });
   assert.deepEqual(compact.machines, ['pc:connected,hub,noAutoPick', 'mac:connected']);
   assert.deepEqual(compact.columns, ['target_studio_id', 'name', 'placeId', 'flags']);
-  assert.deepEqual(compact.studios, [['pc:a', 'Hollow Game', 111, 'noPlay,noAutoPick'], ['pc:b', 'Obby', 222, 'noPlay,noAutoPick'], ['mac:c', 'Copy', 111, 'testCopy'], ['mac:d', 'Mine', 111, '']]);
+  assert.deepEqual(compact.studios, [['pc:a', 'Hollow Game', 111, 'noPlay,noAutoPick'], ['pc:b', 'Obby', 222, 'noPlay,noAutoPick'], ['mac:c', 'Hollow Game (test copy): test', 111, 'testCopy'], ['mac:d', 'Mine', 111, '']]);
 });
 
 test('places: an unpublished place is a problem, untitled windows are named by place or process, and observe mode reads nothing', async () => {

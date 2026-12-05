@@ -11,6 +11,7 @@
 // v2: lib/studio-identity.js (whole file).
 import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS } from '../../constants/health.js';
 import { isTestCopyFile, sameFile } from '../../machines/placeHost.js';
+import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS } from '../../constants/testCopies.js';
 
 /**
  * @typedef {{pid: number, title?: string|null, file?: string|null, placeId?: number|null, age?: number|null, commandLine?: string|null}} StudioProcess
@@ -526,7 +527,11 @@ export function resolveStudios(studios, processes) {
     let agentName = null;
     if (owner === 'testCopy') {
       displayName = s.testCopy?.purpose || cleanPlace || (procFile ? baseName(procFile) : 'Playtest copy');
-      agentName = fileName || (procFile ? baseName(procFile) : null);
+      // TEST_COPIES_AGENT_NAME: "<game> (test copy)[: <short purpose>]", never the .rbxl file name.
+      const project = s.testCopy?.project && !/^\d+$/.test(String(s.testCopy.project)) ? String(s.testCopy.project) : null;
+      const purpose = String(s.testCopy?.purpose ?? '').trim();
+      agentName = TEST_COPIES_AGENT_NAME.replace('{game}', project || cleanPlace || 'Unidentified Studio')
+        + (purpose && purpose.length <= TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS ? `: ${purpose}` : '');
     } else if (owner === 'playSession' && ps) {
       displayName = playSessionLabel(ps.role, ps.playerNumber, ps.parentName);
       agentName = displayName;
