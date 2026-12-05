@@ -81,9 +81,9 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 - **Rojo `syncDown`:** `null` when healthy; otherwise `{ studioId, label, machine, since, retrying, tries }` (`retrying = !gaveUp`). Colour **both** the Rojo row and the target window (`syncDown.studioId`, including test copies) amber when `retrying` is true and red when false; leave everything else grey. In details, show `"down since HH:MM · N tries"` in local time.
 
 ### Projects
-- Flat per-machine cards sorted strictly alphabetically (no dropdown/expand drawers, no `"N machines not hosting"` or `"N windows can't sync"` lines).
-- Every project row puts `Start` / `Stop` (plus `Restart` / `Retry`, `Sync ›`, and `Remove` with inline confirms) directly on the row.
-- Clickable `→ Window` pill jumps to that window on Devices with a Return chip.
+- Per-machine cards sorted strictly alphabetically (no `"N machines not hosting"` or `"N windows can't sync"` lines).
+- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing only the project name (dimmed when stopped), a red dot/bar only if broken, and a right chevron — no buttons, no Running/Stopped text, no Sync link, and no `:port`.
+- **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
 ### Uploads
 - **Waiting & Opened:** Preserves the clean Waiting layout (left request rail + filter bar + thumbnail grid + `384px` right Image Inspector with `←`/`→`, `A`, `D`, `F`, `Space` lightbox, `Esc`).
