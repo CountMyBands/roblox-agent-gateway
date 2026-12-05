@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixLinks, mergeGitignore, openV2TestCopies, releasePaths, rewriteRelease } from '../scripts/cutover.mjs';
+import { fixLinks, mergeGitignore, openV2TestCopies, releasePaths, rewriteRelease, v2InFlight } from '../scripts/cutover.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/cutover.mjs', import.meta.url));
 const RELEASE = `on:
@@ -180,4 +180,17 @@ test("v2's open test copies block the cut-over (parity N2): from v2's list_roblo
   assert.deepEqual(await openV2TestCopies({ v2Dir, list: answer(studios.slice(0, 1)) }), { ids: [] });
   assert.match(/** @type {*} */ (await openV2TestCopies({ v2Dir, list: answer('Studio MCP is down') })).unknown, /not JSON/);
   assert.match(/** @type {*} */ (await openV2TestCopies({ v2Dir, list: async () => { throw new Error('ECONNREFUSED'); } })).unknown, /did not answer on 5999/);
+});
+
+test("v2 must be idle (CUTOVER.md precondition 4): calls in flight, playtests and uploads waiting hold the cut-over; this check's own calls don't", async () => {
+  const v2Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cutover-v2-'));
+  const status = (body) => async () => JSON.stringify(body);
+  const busy = await v2InFlight({ v2Dir, status: status({
+    activeCalls: [{ tool: 'start_stop_play', targetStudioId: 'agent:1' }, { tool: 'gateway_status', backend: null }],
+    playtests: { 'agent:1': { holder: { label: 'run_playtest Hollow' }, waiting: [] }, 'agent:2': { holder: null, waiting: [] } },
+    assets: { pending: 1, needsYou: 1 },
+  }) });
+  assert.deepEqual(busy, { busy: ['1 call(s) in flight (start_stop_play on agent:1)', '1 playtest(s) running or queued (agent:1: run_playtest Hollow)', '1 upload(s) waiting for approval (approve or decline them, or the agent cancels)'] });
+  assert.deepEqual(await v2InFlight({ v2Dir, status: status({ activeCalls: [{ tool: 'list_roblox_studios' }], playtests: {}, assets: { pending: 0 } }) }), { busy: [] });
+  assert.match(/** @type {*} */ (await v2InFlight({ v2Dir, status: async () => 'down' })).unknown, /gateway_status/);
 });

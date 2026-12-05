@@ -378,25 +378,58 @@ function summary(p, done) {
   return lines.join('\n');
 }
 
-// ------------------------------------------------------------------ v2's open test copies
+// ------------------------------------------------------------------ v2 idle: no test copies, nothing in flight
 
 const V2_PORT_DEFAULT = 4747; // not-a-rule: v2's own default port, read from v2's config.json when it has one
 const V2_ASK_TIMEOUT_MS = 5000; // not-a-rule: how long --plan/--for-real wait for v2's answer
 
 /**
- * list_roblox_studios on v2's running gateway, as an agent calls it (read only): its answer's text.
- * @param {number} port
+ * One read-only tool on v2's running gateway, as an agent calls it: its answer's text.
+ * @param {number} port @param {string} name @param {string} intent
  * @returns {Promise<string>}
  */
-async function listV2Studios(port) {
+async function callV2Tool(port, name, intent) {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
   const client = new Client({ name: 'cutover-check', version: '1' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
   try {
-    const r = await client.callTool({ name: 'list_roblox_studios', arguments: { intent: 'Cut-over check: no v2 test copies may be open' } }, undefined, { timeout: V2_ASK_TIMEOUT_MS });
+    const r = await client.callTool({ name, arguments: { intent } }, undefined, { timeout: V2_ASK_TIMEOUT_MS });
     return (/** @type {*} */ (r).content ?? []).filter((/** @type {*} */ c) => c.type === 'text').map((/** @type {*} */ c) => c.text).join('\n');
   } finally { await client.close().catch(() => {}); }
+}
+
+/** @param {number} port */
+const listV2Studios = (port) => callV2Tool(port, 'list_roblox_studios', 'Cut-over check: no v2 test copies may be open');
+/** @param {number} port */
+const v2Status = (port) => callV2Tool(port, 'gateway_status', 'Cut-over check: nothing may be in flight');
+
+/** @param {string} v2Dir @returns {number} v2's port, from its config.json */
+function v2Port(v2Dir) {
+  try { return Number(JSON.parse(fs.readFileSync(path.join(v2Dir, 'config.json'), 'utf8')).port) || V2_PORT_DEFAULT; } catch { return V2_PORT_DEFAULT; }
+}
+const V2_DIR = path.join(process.env.APPDATA ?? '', 'roblox-agent-gateway');
+
+/**
+ * What v2 still has in flight, from its gateway_status (CUTOVER.md precondition 4): calls other than
+ * this check's own, playtests, and uploads waiting for approval. The cut-over must not cut any of them off.
+ * @param {{status?: (port: number) => Promise<string>, v2Dir?: string}} [o]
+ * @returns {Promise<{busy: string[]}|{unknown: string}>}
+ */
+export async function v2InFlight({ status = v2Status, v2Dir = V2_DIR } = {}) {
+  const port = v2Port(v2Dir);
+  /** @type {*} */
+  let s;
+  try { s = JSON.parse(await status(port)); } catch (e) { return { unknown: `v2's gateway_status on ${port}: ${/** @type {Error} */ (e).message}` }; }
+  const own = new Set(['gateway_status', 'list_roblox_studios']);
+  const calls = (Array.isArray(s?.activeCalls) ? s.activeCalls : []).filter((c) => !own.has(c?.tool));
+  const playtests = Object.entries(s?.playtests ?? {}).filter(([, p]) => p?.holder || (Array.isArray(p?.waiting) && p.waiting.length));
+  const pending = Number(s?.assets?.pending) || 0;
+  const busy = [];
+  if (calls.length) busy.push(`${calls.length} call(s) in flight (${calls.map((c) => `${c.tool} on ${c.targetStudioId ?? c.backend}`).join(', ')})`);
+  if (playtests.length) busy.push(`${playtests.length} playtest(s) running or queued (${playtests.map(([id, p]) => `${id}${p?.holder?.label ? `: ${p.holder.label}` : ''}`).join(', ')})`);
+  if (pending) busy.push(`${pending} upload(s) waiting for approval (approve or decline them, or the agent cancels)`);
+  return { busy };
 }
 
 /**
@@ -405,9 +438,8 @@ async function listV2Studios(port) {
  * @param {{list?: (port: number) => Promise<string>, v2Dir?: string}} [o]
  * @returns {Promise<{ids: string[]}|{unknown: string}>}
  */
-export async function openV2TestCopies({ list = listV2Studios, v2Dir = path.join(process.env.APPDATA ?? '', 'roblox-agent-gateway') } = {}) {
-  let port = V2_PORT_DEFAULT;
-  try { port = Number(JSON.parse(fs.readFileSync(path.join(v2Dir, 'config.json'), 'utf8')).port) || V2_PORT_DEFAULT; } catch { /* v2's default */ }
+export async function openV2TestCopies({ list = listV2Studios, v2Dir = V2_DIR } = {}) {
+  const port = v2Port(v2Dir);
   let text;
   try { text = await list(port); } catch (e) { return { unknown: `v2 did not answer on ${port} (${/** @type {Error} */ (e).message})` }; }
   /** @type {*} */
@@ -445,6 +477,9 @@ async function main() {
     const copies = await openV2TestCopies();
     if ('ids' in copies && copies.ids.length) p.ready.push(`v2 has ${copies.ids.length} test copy(ies) open (${copies.ids.join(', ')}): v3 can't see them, so close them first (close_studio) or wait for them to close`);
     else if ('unknown' in copies) p.notes.push(`could not read v2's open test copies (${copies.unknown}): check gateway_status by hand, none may be open`);
+    const flight = await v2InFlight();
+    if ('busy' in flight && flight.busy.length) p.ready.push(`v2 is not idle: ${flight.busy.join('; ')}`);
+    else if ('unknown' in flight) p.notes.push(`could not read v2's gateway_status (${flight.unknown}): check by hand that nothing is in flight`);
   }
   if (p.refuse.length) { console.error(`[cutover] refused, nothing changed:\n- ${p.refuse.join('\n- ')}`); return 1; }
   if (p.ready.length) {
