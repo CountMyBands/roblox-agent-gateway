@@ -348,10 +348,17 @@ test('every plugin request needs a machine secret and is pinned to that machine'
   const none = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }), null);
   assert.equal(none.status, 401);
   assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET' && d.action === 'refuse'));
-  // The Mac's secret naming a hub window (N1): the body's machine and stamp don't count; it is the Mac's window.
-  const listed = await w.post('projects', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win' }), 'agent');
-  assert.equal(listed.body.studioId, 'agent:mac', 'the only window on the Mac');
-  const spoof = await w.post('connect', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win', project: w.harbor.id }), 'agent');
+  // The Mac's secret naming a hub window (N1): the body's machine and stamp don't count.
+  // With a placeId not open on the Mac (555), it refuses rather than binding to the Mac's different place (999) or the hub.
+  const wrongPlace = await w.post('projects', w.plugin('s-spoof-wrong', { studioId: 'win:harbor', machine: 'win' }), 'agent');
+  assert.equal(wrongPlace.body.studioId, null, 'never binds place 555 to the Mac window holding place 999 or the hub');
+  const wrongConnect = await w.post('connect', w.plugin('s-spoof-wrong', { studioId: 'win:harbor', machine: 'win', project: w.harbor.id }), 'agent');
+  assert.equal(wrongConnect.status, 403);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'never leases the hub window or a mismatched place');
+  // With the Mac's own place (999) and a spoofed hub stamp/machine, it still pins to the Mac's window.
+  const listed = await w.post('projects', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win', placeId: 999, place: 'Prairie Fort' }), 'agent');
+  assert.equal(listed.body.studioId, 'agent:mac', 'the Mac window with place 999');
+  const spoof = await w.post('connect', w.plugin('s-spoof', { studioId: 'win:harbor', machine: 'win', placeId: 999, place: 'Prairie Fort', project: w.harbor.id }), 'agent');
   assert.equal(spoof.body.studioId, 'agent:mac');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'agent:mac', 'never the hub window it named');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel');

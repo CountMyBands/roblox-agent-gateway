@@ -121,6 +121,8 @@ export function createFeature(ctx) {
   const allStuckRestartAt = new Map();
   /** @type {Set<string>} machines whose MCP server is being pinged */
   const pinging = new Set();
+  /** @type {Map<string, Promise<boolean>>} in-flight single-machine Studio list refreshes */
+  const refreshingMachine = new Map();
   /** @type {Set<(fullId: string) => void>} */
   const goneListeners = new Set();
 
@@ -622,7 +624,7 @@ export function createFeature(ctx) {
   async function listTool(args = {}) {
     const payload = await list();
     const studios = payload.studios.map((s) => {
-      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions } = s;
+      const { target_studio_id, name, state, agentPlay: play, place, placeStale, placeProblem, since, lastError, quarantinedUntil, identity, listedSince, testCopy, machine, owner, playSession, playSessions, rojo } = s;
       const compactSession = playSession ? {
         role: playSession.role,
         ...(playSession.parentStudioId ? { parentStudioId: playSession.parentStudioId } : {}),
@@ -638,6 +640,7 @@ export function createFeature(ctx) {
         ...(compactSession ? { playSession: compactSession } : {}),
         ...(owner === 'startPage' ? { startPage: true } : {}),
         ...(playSessions?.length ? { playSessions } : {}),
+        ...(rojo?.length ? { rojo } : {}),
         place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
         ...(placeProblem ? { placeProblem } : {}),
         ...(state !== 'ok' ? { since, lastError, ...(quarantinedUntil ? { quarantinedUntil } : {}), listedSince, note: AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO } : {}),
@@ -752,6 +755,31 @@ export function createFeature(ctx) {
     } catch { return false; }
   }
 
+  /**
+   * Refreshes one machine's Studio list from its MCP server (deduped while in
+   * flight), updating listed windows and kicking off background probes. Used
+   * when a Studio plugin connects for a window not yet in snapshot().
+   * @param {string} machine @returns {Promise<boolean>}
+   */
+  async function refreshMachine(machine) {
+    const existing = refreshingMachine.get(machine);
+    if (existing) return existing;
+    const backend = backendOf(machine);
+    if (!backend || !backend.enabled || backend.state !== 'connected') return false;
+    const p = (async () => {
+      try {
+        const result = await backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS);
+        const rows = result.isError ? null : parseListed(result);
+        if (!rows) return false;
+        noteListed(machine, rows);
+        refreshInBackground();
+        return true;
+      } catch { return false; }
+    })().finally(() => { refreshingMachine.delete(machine); });
+    refreshingMachine.set(machine, p);
+    return p;
+  }
+
   /** The dashboard's view: every listed Studio from what is already known (no Studio is asked). */
   function snapshot() {
     return [...listed].flatMap(([machine, seen]) => {
@@ -786,7 +814,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf, refreshInBackground,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf, refreshInBackground, refreshMachine,
     guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

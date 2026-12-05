@@ -16,6 +16,7 @@ import { errorText } from '../machines/backend.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
+import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
@@ -152,8 +153,11 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // ------------------------------------------------------------ the Devices map
 
-  /** The project a window belongs to: its place id when known, else the Rojo project it syncs. @param {{place?: *, rojo?: string[]}} row */
-  const projectKey = (row) => (row.place?.placeId ? String(row.place.placeId) : row.rojo?.[0] ?? null);
+  /** The project a window belongs to: its place id when known (probed or from StudioMCP's listed name), else the Rojo project it syncs. @param {{name?: string|null, place?: *, rojo?: string[]}} row */
+  const projectKey = (row) => {
+    const placeId = row.place?.placeId || placeFromListedName(row.name).placeId;
+    return placeId ? String(placeId) : row.rojo?.[0] ?? null;
+  };
 
   /**
    * How an SSH machine is reached, for the map's link pill: 'tailscale', 'lan' or null.
@@ -214,7 +218,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       const owner = copy ? 'testCopy' : (s.owner ?? 'user');
       const playSessions = sessionsByParent.get(s.target_studio_id) ?? [];
       return {
-        id: s.target_studio_id, machine: s.machine, name: s.displayName || s.name,
+        id: s.target_studio_id, machine: s.machine, name: s.displayName || stripPlaceIdSuffix(s.name) || s.name,
         place: s.place ? { id: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null,
         project: projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
         kind: owner, owner, ...(copy ? { purpose: copy.purpose ?? null } : {}),

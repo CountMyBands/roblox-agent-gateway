@@ -46,14 +46,24 @@ const posInt = (value) => { const n = Number(value); return Number.isSafeInteger
 export const isGenericPlaceName = (name) => GENERIC_PLACE_NAME.test(String(name ?? '').trim());
 
 /**
+ * Removes StudioMCP's trailing "(placeId: N)" suffix from a window name.
+ * @param {*} text @returns {string|null}
+ */
+export function stripPlaceIdSuffix(text) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return null;
+  const cleaned = raw.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '').trim();
+  return cleaned || null;
+}
+
+/**
  * A place title without its "(placeId: N)" suffix, or null for a file name / empty string.
  * @param {*} listedName @returns {string|null}
  */
 export function listedPlaceTitle(listedName) {
   const raw = String(listedName ?? '').trim();
   if (!raw || /\.rbxlx?$/i.test(raw)) return null;
-  const cleaned = raw.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '').trim();
-  return cleaned || null;
+  return stripPlaceIdSuffix(raw);
 }
 
 /**
@@ -63,7 +73,7 @@ export function listedPlaceTitle(listedName) {
  */
 export function cleanPlaceName(placeName, listedName) {
   const listed = listedPlaceTitle(listedName);
-  const place = typeof placeName === 'string' && placeName.trim() ? placeName.trim() : null;
+  const place = typeof placeName === 'string' ? stripPlaceIdSuffix(placeName) : null;
   if (place && !isGenericPlaceName(place)) return place;
   if (listed && !isGenericPlaceName(listed)) return listed;
   return place || listed || null;

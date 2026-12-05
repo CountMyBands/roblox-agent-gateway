@@ -33,6 +33,7 @@
 // only window there). A window it can't name can't hold a lease, so its sync
 // is refused (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY).
 import { RuleRefusal } from '../../rules/decision.js';
+import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
   ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
@@ -63,38 +64,83 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   const machineOf = (/** @type {string} */ fullId) => fullId.slice(0, Math.max(0, fullId.indexOf(':')));
   const labelOf = (/** @type {string} */ machine) => router.backends?.get(machine)?.label || machine;
 
+  /** @param {StudioRow|null|undefined} row */
+  const rowPlaceId = (row) => {
+    const probed = Number(row?.place?.placeId) || 0;
+    if (probed > 0) return probed;
+    const listed = Number(placeFromListedName(row?.name).placeId) || 0;
+    return listed > 0 ? listed : 0;
+  };
+  /** @param {StudioRow|null|undefined} row */
+  const rowCleanName = (row) => stripPlaceIdSuffix(row?.displayName) || cleanPlaceName(row?.place?.name, row?.name) || stripPlaceIdSuffix(row?.name) || null;
+  /** Play-session Server/Client windows and Start Pages never host Edit-mode Rojo syncs. @param {StudioRow} row */
+  const isEditWindow = (row) => row.owner !== 'playSession' && row.owner !== 'startPage' && row.noPlaceOpen !== true;
+  /** @param {StudioRow} row @param {string} place */
+  const matchesPlaceName = (row, place) => {
+    const target = stripPlaceIdSuffix(place);
+    if (!target || isGenericPlaceName(target)) return false;
+    return [rowCleanName(row), stripPlaceIdSuffix(row.place?.name), stripPlaceIdSuffix(row.name)].includes(target);
+  };
+
   /**
    * Which listed window the plugin is in.
    * @param {*} body @returns {Who}
    */
   function resolve(body) {
     const rows = sync.snapshot();
-    const listed = (/** @type {string} */ id) => rows.some((r) => r.target_studio_id === id);
+    /** @param {string} id */
+    const rowById = (id) => rows.find((r) => r.target_studio_id === id) ?? null;
     const machine = typeof body?.machine === 'string' ? body.machine : '';
     const session = typeof body?.session === 'string' ? body.session.slice(0, SESSION_CHARS) : '';
+    const hasPlaceId = body?.placeId !== undefined && body?.placeId !== null;
+    const placeId = Number(body?.placeId) || 0;
     /** @param {string} id @returns {Who} */
     const found = (id) => {
       if (session) sessions.set(session, id);
       return { fullId: id, machine: machineOf(id) };
     };
     const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
-    if (stamped && listed(stamped) && (!machine || machineOf(stamped) === machine)) return found(stamped);
-    // A session matched before counts only on the same machine: a known session id can't name another machine's window.
+    const stampedRow = stamped ? rowById(stamped) : null;
+    if (stampedRow && (!machine || machineOf(stamped) === machine)) return found(stamped);
+    // A session matched before counts only on the same machine and only when its placeId still agrees.
     const before = session ? sessions.get(session) : undefined;
-    if (before && listed(before) && (!machine || machineOf(before) === machine)) return found(before);
+    const beforeRow = before ? rowById(before) : null;
+    if (beforeRow && (!machine || machineOf(before) === machine)) {
+      const beforePlace = rowPlaceId(beforeRow);
+      if (placeId > 0 && beforePlace > 0 && beforePlace !== placeId) sessions.delete(session);
+      else return found(before);
+    }
     if (!machine) return { why: 'the plugin did not say which machine it is on' };
-    const mine = rows.filter((r) => r.machine === machine);
-    if (!mine.length) return { why: 'no Studio window is listed there' };
+    const allMine = rows.filter((r) => r.machine === machine);
+    if (!allMine.length) return { why: 'no Studio window is listed there' };
+    const mine = allMine.filter(isEditWindow);
+    if (!mine.length) return { why: 'no open place window is listed there' };
     /** @param {StudioRow[]} list */
     const one = (list) => (list.length === 1 ? list[0].target_studio_id : null);
-    const placeId = Number(body?.placeId) || 0;
+    const place = typeof body?.place === 'string' ? body.place : '';
     if (placeId > 0) {
-      const same = mine.filter((r) => r.place?.placeId === placeId);
+      const same = mine.filter((r) => rowPlaceId(r) === placeId);
       if (same.length > 1) return { why: `${same.length} windows there have place ${placeId} open` };
       if (same.length === 1) return found(same[0].target_studio_id);
+      // Never bind a published place to a window proven to hold a different placeId.
+      const unprobed = mine.filter((r) => rowPlaceId(r) === 0);
+      if (!unprobed.length) return { why: `no listed window there has place ${placeId} open yet` };
+      const byName = place ? one(unprobed.filter((r) => matchesPlaceName(r, place))) : null;
+      if (byName) return found(byName);
+      const onlyUnprobed = one(unprobed.filter((r) => !r.testCopy));
+      if (onlyUnprobed) return found(onlyUnprobed);
+      return { why: `no listed window there has place ${placeId} open yet` };
     }
-    const place = typeof body?.place === 'string' ? body.place : '';
-    const byName = place ? one(mine.filter((r) => r.name === place)) : null;
+    if (hasPlaceId) {
+      // Unpublished local file / test copy (placeId: 0): never bind to a published place window.
+      const unpublished = mine.filter((r) => rowPlaceId(r) === 0);
+      if (!unpublished.length) return { why: 'no unpublished Studio window is listed there yet' };
+      const byName = place ? one(unpublished.filter((r) => matchesPlaceName(r, place) || r.name === place)) : null;
+      const only = byName ?? one(unpublished);
+      if (only) return found(only);
+      return { why: `${unpublished.length} windows there could be this one` };
+    }
+    const byName = place ? one(mine.filter((r) => matchesPlaceName(r, place) || r.name === place)) : null;
     const only = byName ?? one(mine);
     if (only) return found(only);
     return { why: `${mine.length} windows there could be this one` };
@@ -120,7 +166,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function shortWhy(d, project) {
     const holder = leases.holderOf(project.id);
     const exclusive = d.constant === 'rojo.ROJO_CONNECT_EXCLUSIVE' || d.constant === 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO';
-    if (exclusive && holder) return `Synced to ${labelOf(holder.machine)} › ${holder.label ?? holder.studioId} now`;
+    if (exclusive && holder) return `Synced to ${labelOf(holder.machine)} › ${windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label) ?? holder.studioId} now`;
     return d.agentText;
   }
 
@@ -128,7 +174,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function windowView(fullId) {
     const machine = machineOf(fullId);
     const row = sync.snapshot().find((r) => r.target_studio_id === fullId);
-    return { studioId: fullId, machine, machineLabel: labelOf(machine), name: row?.name ?? null };
+    return { studioId: fullId, machine, machineLabel: labelOf(machine), name: rowCleanName(row) };
   }
 
   /**
@@ -154,7 +200,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         // machine: where it is hosted; host and port: Rojo's address as the project list gives it (the sync's own comes from connect).
         id: p.id, name: p.name, label: p.label, machine: p.machine, hostLabel: labelOf(p.machine), host: p.host, port: p.port, state: p.state,
         placeIds: p.placeIds ?? [], placeMatches: place > 0 && (p.placeIds ?? []).includes(place),
-        holder: holder ? { ...windowView(holder.studioId), name: holder.label ?? windowView(holder.studioId).name, userStudio: !holderGateway, by: holder.by } : null,
+        holder: holder ? { ...windowView(holder.studioId), name: windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label), userStudio: !holderGateway, by: holder.by } : null,
       };
       if (!target) return { ...base, action: 'none', why: noWindow };
       if (holder?.studioId === target.fullId) return { ...base, action: 'here' };
@@ -162,7 +208,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       const no = found ? sync.accessRefusal(found, target) : { summary: 'Unknown project' };
       if (no) return { ...base, action: 'none', why: no.summary };
       if (!holder) return { ...base, action: 'sync' };
-      const where = `Synced to ${labelOf(holder.machine)} › ${holder.label ?? holder.studioId} now`;
+      const where = `Synced to ${labelOf(holder.machine)} › ${windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label) ?? holder.studioId} now`;
       if (ROJO_CONNECT_TAKEOVER !== 'onRequest') return { ...base, action: 'none', why: where };
       // Agents never take the user's own Studio's sync: a window the gateway opened can't move it here.
       if (!holderGateway && sync.gatewayWindow(target.fullId)) return { ...base, action: 'none', why: `${where}; only the user moves it from their own Studio` };
@@ -188,12 +234,14 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   /** The panel's list. @param {*} body */
   function list(body) {
     const who = resolve(body);
+    if (!who.fullId && typeof body?.machine === 'string' && body.machine) void sync.refreshMachine?.(body.machine);
     return { ok: true, studioId: who.fullId ?? null, ...view(who, body) };
   }
 
   /** @param {*} body */
   function report(body) {
     const who = resolve(body);
+    if (!who.fullId && typeof body?.machine === 'string' && body.machine) void sync.refreshMachine?.(body.machine);
     const connected = typeof body?.connected === 'string' && body.connected ? body.connected : null;
     // The machine its secret names: only a pinned request gets its machine's plugin reinstalled.
     const pinned = body?.pinned === true && typeof body?.machine === 'string' && body.machine ? body.machine : null;
@@ -240,7 +288,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
 
   /** @param {*} body */
   async function connect(body) {
-    const who = resolve(body);
+    let who = resolve(body);
+    if (!who.fullId && typeof body?.machine === 'string' && body.machine) {
+      const refreshed = await sync.refreshMachine?.(body.machine);
+      if (refreshed) who = resolve(body);
+    }
     if (!who.fullId) {
       const d = /** @type {Decision} */ (unknownWindow(body, who.why));
       return { ok: false, error: d.agentText, refused: true, reason: d.constant };

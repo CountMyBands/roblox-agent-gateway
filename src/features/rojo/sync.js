@@ -21,6 +21,7 @@
 import { RuleRefusal } from '../../rules/decision.js';
 import { maySync, syncRefusal } from '../../core/rojoAccess.js';
 import { textOf } from '../../core/text.js';
+import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
 import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../../constants/rojo.js';
 
@@ -41,11 +42,14 @@ const SECOND = 1000;
  * @property {string} target_studio_id
  * @property {string} machine
  * @property {string|null} [name]
- * @property {{placeId?: number}|null} [place]
+ * @property {string|null} [displayName]
+ * @property {{placeId?: number, name?: string|null}|null} [place]
+ * @property {string} [owner]
+ * @property {boolean} [noPlaceOpen]
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
- * @property {{snapshot: () => StudioRow[]}} [studios]       the studios feature's state (window names, the picker's windows)
+ * @property {{snapshot: () => StudioRow[], refreshMachine?: (machine: string) => Promise<boolean>}} [studios]  the studios feature's state (window names, the picker's windows)
  * @property {(fullId: string) => boolean} [isGatewayWindow] the gateway opened this window (test copy or open_place launch); unset: only test copies in the snapshot count
  * @property {ReturnType<typeof import('./links.js').createLinks>} [links]  the links between machines; unset: only Studios on the host sync
  * @property {() => void} [onChange]  a lease was granted, moved or freed
@@ -97,10 +101,23 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     return router.enabled().map((b) => b.id).filter((m) => maySync(rules, m, hub));
   }
 
+  /** Clean human-readable name for a window, without StudioMCP's "(placeId: N)" suffix. @param {StudioRow|null|undefined} row */
+  const windowName = (row) => {
+    if (!row) return null;
+    return stripPlaceIdSuffix(row.displayName) || cleanPlaceName(row.place?.name, row.name) || stripPlaceIdSuffix(row.name) || null;
+  };
+  /** The window's Roblox placeId (probed, else parsed from StudioMCP's "(placeId: N)" name). @param {StudioRow|null|undefined} row */
+  const windowPlaceId = (row) => {
+    const probed = Number(row?.place?.placeId) || 0;
+    if (probed > 0) return probed;
+    const listed = Number(placeFromListedName(row?.name).placeId) || 0;
+    return listed > 0 ? listed : 0;
+  };
+
   /** @param {string} fullId @returns {import('../../core/rojoLease.js').StudioRef} */
   function windowRef(fullId) {
     const machine = fullId.slice(0, Math.max(0, fullId.indexOf(':')));
-    const label = rowOf(fullId)?.name ?? undefined;
+    const label = windowName(rowOf(fullId)) ?? undefined;
     return { id: fullId, machine, ...(label ? { label } : {}) };
   }
 
@@ -273,7 +290,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /** A lease for people: who holds it, since when, and whether it is the user's own Studio. @param {Lease|null} l */
   function holderView(l) {
     if (!l) return null;
-    return { target_studio_id: l.studioId, machine: l.machine, name: l.label ?? null, since: new Date(l.since).toISOString(), by: l.by, gone: l.goneAt !== null, userStudio: !gatewayWindow(l.studioId), link: l.link ?? 'thisPC' };
+    const live = rowOf(l.studioId);
+    const name = windowName(live) ?? stripPlaceIdSuffix(l.label) ?? null;
+    return { target_studio_id: l.studioId, machine: l.machine, name, since: new Date(l.since).toISOString(), by: l.by, gone: l.goneAt !== null, userStudio: !gatewayWindow(l.studioId), link: l.link ?? 'thisPC' };
   }
 
   // ------------------------------------------------------------ the project picker (dashboard)
@@ -291,19 +310,21 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     sweep();
     const holder = leases.holderOf(project.id);
     const placeIds = projects.publicProject(project).placeIds ?? [];
-    const windows = snapshot().map((s) => {
-      const target = { fullId: s.target_studio_id, machine: s.machine };
-      const no = accessRefusal(project, target);
-      const placeId = s.place?.placeId ?? null;
-      return {
-        target_studio_id: s.target_studio_id, machine: s.machine, name: s.name ?? null, placeId,
-        kind: s.testCopy ? 'testCopy' : gatewayWindow(s.target_studio_id) ? 'opened' : 'user',
-        holds: holder?.studioId === s.target_studio_id,
-        placeMatches: placeId !== null && placeIds.includes(placeId),
-        allowed: !no,
-        ...(no ? { why: no.summary, reason: no.rule ?? no.constant } : {}),
-      };
-    });
+    const windows = snapshot()
+      .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
+      .map((s) => {
+        const target = { fullId: s.target_studio_id, machine: s.machine };
+        const no = accessRefusal(project, target);
+        const placeId = windowPlaceId(s) || null;
+        return {
+          target_studio_id: s.target_studio_id, machine: s.machine, name: windowName(s), placeId,
+          kind: s.testCopy ? 'testCopy' : gatewayWindow(s.target_studio_id) ? 'opened' : 'user',
+          holds: holder?.studioId === s.target_studio_id,
+          placeMatches: placeId !== null && placeIds.includes(placeId),
+          allowed: !no,
+          ...(no ? { why: no.summary, reason: no.rule ?? no.constant } : {}),
+        };
+      });
     const rank = (/** @type {typeof windows[number]} */ w) => (w.holds ? 0 : !w.allowed ? 3 : w.placeMatches ? 1 : 2); // not-a-rule: sort order
     windows.sort((a, b) => rank(a) - rank(b) || a.target_studio_id.localeCompare(b.target_studio_id));
     return { project: projects.publicProject(project), holder: holderView(holder), windows };
@@ -380,6 +401,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
+    /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
+    refreshMachine: (machine) => deps.studios?.refreshMachine?.(machine) ?? Promise.resolve(false),
     /** The window reported its sync (or let it go): its grace ends. @param {string} fullId */
     connectDone(fullId) { connecting.delete(fullId); },
     /** Whether the Studio list has this window now. @param {string} fullId */

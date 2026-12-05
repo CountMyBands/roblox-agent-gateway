@@ -50,6 +50,7 @@ export function minutesLeft(closesAt, now) {
 /** Raw machine-prefixed Studio id (e.g. "agent:84261289-..."), never shown as a window title. */
 const RAW_TARGET_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 const GENERIC_DATAMODEL_NAME = /^(?:place\d*|game)$/i;
+const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
 
 /**
  * Whether a studio row is a Studio the user genuinely opened himself (only those
@@ -68,9 +69,14 @@ export function isUserOwned(studio) {
  * @param {*} studio @param {string} id @returns {string}
  */
 export function readableStudioName(studio, id) {
-  const usable = (/** @type {*} */ v) => typeof v === 'string' && v.trim() && v.trim() !== id && !RAW_TARGET_ID.test(v.trim());
-  const place = usable(studio?.place?.name) ? String(studio.place.name).trim() : null;
-  const own = usable(studio?.name) ? String(studio.name).trim() : null;
+  const clean = (/** @type {*} */ v) => {
+    if (typeof v !== 'string') return null;
+    const trimmed = v.trim();
+    if (!trimmed || trimmed === id || RAW_TARGET_ID.test(trimmed)) return null;
+    return trimmed.replace(PLACE_ID_SUFFIX, '').trim() || null;
+  };
+  const place = clean(studio?.place?.name);
+  const own = clean(studio?.name);
   if (place && !GENERIC_DATAMODEL_NAME.test(place)) return place;
   if (own && !GENERIC_DATAMODEL_NAME.test(own)) return own;
   if (place) return place;
@@ -226,7 +232,7 @@ export function buildModel(map, now = Date.now()) {
         const status = r.state === 'error' ? { word: 'Failed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
           : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
             : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
-        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, status, holder, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studios.get(holder)?.place?.name || studios.get(holder)?.name || r.syncing?.name || holder}` : null });
+        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, status, holder, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${readableStudioName(studios.get(holder) ?? { name: r.syncing?.name }, holder)}` : null });
         if (holder) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
         if (holder && (g.source.studios ?? []).includes(holder) && !folded.has(holder)) {
