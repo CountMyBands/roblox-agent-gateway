@@ -33,6 +33,28 @@ test('verdicts and notes come per image from the screening', () => {
   assert.equal(U.verdictOf({ ...r, review: { state: 'done', verdict: 'clear' } }, 2), 'clear', 'a clear request without per-image verdicts is clear everywhere');
 });
 
+test('partial upload: images that went up on their own leave the grid and the counts, and show as uploaded', () => {
+  const r = request({ screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }], partial: { at: '2026-12-05T10:00:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '555' }, 3: { index: 3, ok: true, id: '556' } } } });
+  assert.deepEqual(U.waitingRows(r).map((x) => x.i), [1], 'only the caution one waits');
+  const c = U.countsOf(r);
+  assert.deepEqual([c.total, c.waiting, c.flagged, c.uploaded, c.decided], [2, 1, 1, 2, 1], 'the uploaded two are off the card; the left-out one counts as decided');
+  const declined = { ...r, state: 'denied', decidedAt: '2026-12-05T10:05:00.000Z' };
+  const hist = U.historyItems([declined]);
+  assert.deepEqual(hist.map((x) => [x.i, x.decision, x.assetId]), [[0, 'Approved', '555'], [1, 'Declined', null], [2, 'Declined', null], [3, 'Approved', '556']]);
+  assert.equal(hist[0].by, 'Screening (clear)');
+});
+
+test('Uploaded: early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
+  const waiting = request({ id: 8, model: 'Claude Opus 5.5', partial: { at: '2026-12-05T10:00:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '555' } } } });
+  const done = request({
+    id: 6, state: 'completed', model: 'Codex', finishedAt: '2026-12-05T11:00:00.000Z', screenedOut: [{ index: 2, reason: 'gore' }],
+    result: { items: [{ index: 0, ok: true, id: '700' }, { index: 1, ok: true, id: '701' }, { index: 2, ok: false, error: 'screening: gore' }, { index: 3, ok: false, error: 'HTTP 400' }] },
+  });
+  const items = U.uploadedItems({ pending: [waiting], history: [done] });
+  assert.deepEqual(items.map((x) => [x.id, x.i, x.assetId, x.by]), [[6, 0, '700', 'Codex'], [6, 1, '701', 'Codex'], [8, 0, '555', 'Claude Opus 5.5']]);
+  assert.equal(U.uploadedItems(null).length, 0);
+});
+
 test('the grid puts flagged first (red, then amber, then the rest), each in request order (the user, 2026-12-04)', () => {
   assert.deepEqual(U.waitingRows(request()).map((x) => x.i), [2, 1, 0, 3]);
   assert.deepEqual(['violation', 'caution', 'clear', null].map(U.flagRank), [0, 1, 2, 2]);
@@ -50,7 +72,7 @@ test("the detail shows v2's flag text: severity, category, image label, then the
 
 test('counts: flagged = caution or violation; screened-out and staged images leave the grid', () => {
   const r = request();
-  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, leftOut: 0, staged: 0, decided: 0, screening: false });
+  assert.deepEqual(U.countsOf(r), { total: 4, waiting: 4, flagged: 2, clear: 2, leftOut: 0, staged: 0, decided: 0, uploaded: 0, screening: false });
   const partial = request({ screenedOut: [{ index: 2, label: 'icon_2.png', reason: 'gore' }] });
   const staged = new Map([[0, 'approve']]);
   assert.deepEqual(U.waitingRows(partial, staged).map((x) => x.i), [1, 3], 'only what still waits is shown');

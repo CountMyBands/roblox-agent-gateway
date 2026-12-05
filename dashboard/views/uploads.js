@@ -69,7 +69,18 @@ export const flagRank = (v) => (v === 'violation' ? 0 : v === 'caution' ? 1 : 2)
  */
 export function waitingRows(request, staged = new Map()) {
   const out = new Set((request?.screenedOut ?? []).map((e) => e.index));
-  return rowsOf(request).filter((r) => !out.has(r.i) && !staged.has(r.i)).sort((a, b) => flagRank(a.verdict) - flagRank(b.verdict) || a.pos - b.pos);
+  const early = earlyOf(request);
+  return rowsOf(request).filter((r) => !out.has(r.i) && !early.has(r.i) && !staged.has(r.i)).sort((a, b) => flagRank(a.verdict) - flagRank(b.verdict) || a.pos - b.pos);
+}
+
+/**
+ * The files that already went up on their own while the rest waits (partial
+ * upload: the screening called them clear), by file index: each the upload's
+ * entry ({ok, id} or {ok: false, error}). They never wait for a person.
+ * @param {*} request @returns {Map<number, *>}
+ */
+export function earlyOf(request) {
+  return new Map(Object.entries(request?.partial?.byIndex ?? {}).map(([i, entry]) => [Number(i), entry]));
 }
 
 /**
@@ -95,9 +106,13 @@ export function countsOf(request, staged = new Map()) {
   const waiting = waitingRows(request, staged);
   const flagged = waiting.filter((r) => isFlagged(r.verdict)).length;
   const leftOut = (request?.screenedOut ?? []).length;
+  const early = earlyOf(request);
+  // What went up on its own is off the card: total and decided count only what a person sees.
+  const total = all.length - early.size;
   return {
-    total: all.length, waiting: waiting.length, flagged, clear: waiting.length - flagged,
-    leftOut, staged: staged.size, decided: all.length - waiting.length,
+    total, waiting: waiting.length, flagged, clear: waiting.length - flagged,
+    leftOut, staged: staged.size, decided: total - waiting.length,
+    uploaded: [...early.values()].filter((e) => e?.ok).length,
     screening: request?.review?.state === 'running',
   };
 }
@@ -137,13 +152,16 @@ export function deciderOf(request, out) {
 export function historyItems(history) {
   const items = [];
   for (const request of history ?? []) {
-    const results = Array.isArray(request.result?.items) ? request.result.items : [];
     const outs = new Map((request.screenedOut ?? []).map((e) => [e.index, e]));
+    const early = earlyOf(request);
     for (const row of rowsOf(request)) {
       const out = outs.get(row.i);
-      const res = results[row.pos];
+      const first = early.get(row.i);
+      const res = first ?? resultOf(request, row);
       let decision;
-      if (out) decision = 'Declined';
+      // Went up on its own before the rest was decided: uploaded, whatever happened to the rest.
+      if (first) decision = first.ok ? 'Approved' : 'Failed';
+      else if (out) decision = 'Declined';
       else if (request.state === 'completed') decision = res && res.ok === false ? 'Failed' : 'Approved';
       else if (request.state === 'failed') decision = 'Failed';
       else if (request.state === 'denied') decision = 'Declined';
@@ -152,13 +170,42 @@ export function historyItems(history) {
       else decision = 'Uploading';
       items.push({
         key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
-        decision, bad: decision === 'Declined' || decision === 'Failed', by: deciderOf(request, out),
+        decision, bad: decision === 'Declined' || decision === 'Failed', by: first ? 'Screening (clear)' : deciderOf(request, out),
         at: request.decidedAt || request.finishedAt || request.createdAt || null,
         assetId: res?.ok && res.id ? String(res.id) : null,
       });
     }
   }
   return items;
+}
+
+/** A finished request's result entry for one row: by its file index, else by position. @param {*} request @param {*} row */
+function resultOf(request, row) {
+  const results = Array.isArray(request?.result?.items) ? request.result.items : [];
+  return results.find((e) => e?.index === row.i) ?? (results.some((e) => e?.index !== undefined) ? undefined : results[row.pos]);
+}
+
+/**
+ * Everything that went up to Roblox, newest first: the files uploaded early on
+ * requests still waiting, and the uploaded files of decided ones.
+ * @param {{pending?: *[], history?: *[]}|null} list
+ * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, assetId: string, at: string|null, by: string}[]}
+ */
+export function uploadedItems(list) {
+  const items = [];
+  for (const request of [...(list?.pending ?? []), ...(list?.history ?? [])]) {
+    const early = earlyOf(request);
+    for (const row of rowsOf(request)) {
+      const first = early.get(row.i);
+      const res = first ?? (request.state === 'completed' || request.state === 'failed' ? resultOf(request, row) : undefined);
+      if (!res?.ok || !res.id) continue;
+      items.push({
+        key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
+        assetId: String(res.id), at: (first ? request.partial?.at : null) || request.finishedAt || request.decidedAt || request.createdAt || null, by: request.model || '',
+      });
+    }
+  }
+  return items.sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
 }
 
 // ------------------------------------------------------------------ the view
@@ -168,11 +215,11 @@ export async function mount(ctx) {
   const root = ctx.view();
   const rest = ctx.rest ?? [];
   const S = {
-    tab: rest[0] === 'history' ? 'history' : 'waiting',
+    tab: rest[0] === 'history' || rest[0] === 'uploaded' ? rest[0] : 'waiting',
     list: /** @type {*} */ (null),
     error: '',
     sel: rest[1] ? { id: rest[1], i: rest[2] !== undefined ? Number(rest[2]) : null } : null,
-    histSel: rest[0] === 'history' && rest[1] ? `${rest[1]}:${rest[2] ?? 0}` : null,
+    histSel: (rest[0] === 'history' || rest[0] === 'uploaded') && rest[1] ? `${rest[1]}:${rest[2] ?? 0}` : null,
     filter: 'all', histFilter: 'all', search: '',
     /** @type {Map<string, Map<number, 'approve'|'decline'>>} */ staged: new Map(),
     /** @type {Map<string, string>} */ busy: new Map(),
@@ -274,14 +321,15 @@ export async function mount(ctx) {
     maybeSend(request);
   }
 
-  /** Stages every waiting image (or only the clear ones) the same way. @param {*} request @param {'approve'|'decline'} d @param {boolean} [clearOnly] */
-  function decideAll(request, d, clearOnly = false) {
+  /** Stages the images the filter shows (the user: "Approve all 6" on Flagged) the same way. @param {*} request @param {'approve'|'decline'} d @param {*[]} rows */
+  function decideAll(request, d, rows) {
     const staged = stagedOf(request.id);
+    const everything = rows.length === waitingRows(request, staged).length;
     const fresh = staged.size === 0 && !(request.screenedOut ?? []).length;
-    if (d === 'decline' && fresh) { send(request, { kind: 'decline' }); return; }
-    for (const r of waitingRows(request, staged)) if (!clearOnly || !isFlagged(r.verdict)) staged.set(r.i, d);
+    if (d === 'decline' && fresh && everything) { send(request, { kind: 'decline' }); return; }
+    for (const r of rows) staged.set(r.i, d);
     S.sel = { id: request.id, i: null };
-    S.filter = 'all';
+    if (!visibleRows(request).length) S.filter = 'all';
     maybeSend(request);
   }
 
@@ -297,14 +345,14 @@ export async function mount(ctx) {
   function drawActions() {
     const n = S.list?.needsYou ?? pending().length;
     render(ctx.actions(),
-      S.tab === 'history' ? h('input', {
-        class: 'field up-search', type: 'search', placeholder: 'Search history…', value: S.search, 'aria-label': 'Search history',
+      S.tab !== 'waiting' ? h('input', {
+        class: 'field up-search', type: 'search', placeholder: S.tab === 'uploaded' ? 'Search uploaded…' : 'Search history…', value: S.search, 'aria-label': 'Search',
         oninput: (e) => { S.search = e.target.value; drawBody(); },
       }) : whereBadge(),
       h('div', { class: 'seg up-tabs', role: 'tablist' },
-        h('button', { class: S.tab === 'waiting' ? 'on' : null, role: 'tab', 'aria-selected': String(S.tab === 'waiting'), onclick: () => { S.tab = 'waiting'; draw(); } },
-          'Waiting', n ? h('span', { class: 'up-cnt' }, String(n)) : null),
-        h('button', { class: S.tab === 'history' ? 'on' : null, role: 'tab', 'aria-selected': String(S.tab === 'history'), onclick: () => { S.tab = 'history'; draw(); } }, 'History')));
+        [['waiting', 'Waiting'], ['uploaded', 'Uploaded'], ['history', 'History']].map(([id, label]) => h('button', {
+          class: S.tab === id ? 'on' : null, role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { if (S.tab !== id) S.histSel = null; S.tab = id; draw(); },
+        }, label, id === 'waiting' && n ? h('span', { class: 'up-cnt' }, String(n)) : null))));
   }
 
   function whereBadge() {
@@ -323,7 +371,7 @@ export async function mount(ctx) {
     const top = scroller ? scroller.scrollTop : 0;
     if (S.error && !S.list) render(root, h('div', { class: 'empty' }, S.error));
     else if (!S.list) render(root, h('div', { class: 'empty' }, ' '));
-    else render(root, S.tab === 'history' ? historyView() : waitingView());
+    else render(root, S.tab === 'history' ? historyView() : S.tab === 'uploaded' ? uploadedView() : waitingView());
     const again = root.querySelector('.up-grid-wrap');
     if (again) again.scrollTop = top;
     if (S.scrollSel && S.sel?.i !== null && S.sel?.i !== undefined && root.querySelector('.up-tile.sel')) { S.scrollSel = false; root.querySelector('.up-tile.sel')?.scrollIntoView({ block: 'center' }); }
@@ -349,8 +397,9 @@ export async function mount(ctx) {
         const sub = busy ? [busy]
           : c.screening ? [`${c.total} ${c.total === 1 ? 'item' : 'items'} · screening…`]
             : partial ? [h('span', { class: 'dot warn' }), `${c.decided} decided · ${c.waiting} waiting for you`]
-              : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
-        const firsts = rowsOf(r).slice(0, 4);
+              : c.uploaded ? [h('span', { class: 'dot warn' }), `${c.waiting} waiting · ${c.uploaded} uploaded · ${ago(r.createdAt)}`]
+                : [h('span', { class: 'dot warn' }), `${c.total} ${c.total === 1 ? 'item' : 'items'}${c.flagged ? ` · ${c.flagged} flagged` : ''} · ${ago(r.createdAt)}`];
+        const firsts = waitingRows(r).slice(0, 4);
         return h('button', {
           class: `up-q${String(r.id) === String(sel.id) ? ' on' : ''}`, onclick: () => { S.sel = { id: r.id, i: null }; S.filter = 'all'; draw(); },
           'aria-current': String(r.id) === String(sel.id) ? 'true' : null,
@@ -378,14 +427,17 @@ export async function mount(ctx) {
         h('div', { class: 'up-head-t' },
           h('h2', null, request.title || `Request ${request.id}`),
           partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
-            : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
+            : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
+              : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null]),
         h('div', { class: 'up-head-sub' }, [gameOf(request), request.model, ago(request.createdAt) === 'now' ? 'just now' : `${ago(request.createdAt)} ago`, partial ? `${c.total} originally requested` : null].filter(Boolean).join(' · '))),
       S.viewOnly ? h('div', { class: 'up-viewonly', 'data-tip': 'Turn on "Can approve uploads" for this device in Settings on the hub' }, icon('eye'), 'View only on this device')
         : h('div', { class: 'up-head-acts' },
           busy ? h('span', { class: 'muted' }, busy) : null,
-          h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline') }, partial ? `Decline all ${c.waiting}` : 'Decline all'),
-          !partial && c.flagged && c.clear ? h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', true) }, `Approve ${c.clear} clear`) : null,
-          h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve') }, `Approve all ${c.waiting}`)));
+          // One pair that follows the filter: its count is what the grid shows (the user: "Approve all 6"); none when it shows nothing.
+          rows.length ? [
+            h('button', { class: 'btn', disabled: !canDecide || null, onclick: () => decideAll(request, 'decline', rows) }, `Decline all ${rows.length}`),
+            h('button', { class: 'btn primary', disabled: !canDecide || null, onclick: () => decideAll(request, 'approve', rows) }, `Approve all ${rows.length}`),
+          ] : null));
 
     const notes = [
       request.blocked ? h('div', { class: 'up-note bad' }, h('span', { class: 'dot bad' }), h('b', null, 'Blocked'), request.blockedReason || 'This request cannot be uploaded.') : null,
@@ -512,6 +564,37 @@ export async function mount(ctx) {
       cell('When', x.at ? when(x.at) : '—'),
       cell('Asset ID', x.assetId ? `rbxassetid://${x.assetId}` : '—', 'mono'),
       x.assetId ? h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID') : null);
+  }
+
+  /** Uploaded: what went up to Roblox, as tiles; one opens its asset id, when and who asked. */
+  function uploadedView() {
+    const all = uploadedItems(S.list);
+    const q = S.search.trim().toLowerCase();
+    const shown = all.filter((x) => !q || `${x.name} ${x.game} ${x.assetId}`.toLowerCase().includes(q));
+    const sel = shown.find((x) => x.key === S.histSel) ?? null;
+    return h('div', { class: 'up up-hist' },
+      h('section', { class: 'up-ws' },
+        h('div', { class: 'up-bar' }, h('span', { class: 'muted up-bar-l' }, `${all.length} uploaded`)),
+        h('div', { class: 'up-grid-wrap' },
+          shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => h('button', {
+            class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: `${x.name} · rbxassetid://${x.assetId}`, onclick: () => { S.histSel = x.key; drawBody(); },
+          },
+          h('span', { class: 'up-tile-box' }, thumb(x.url, x.kind)),
+          h('span', { class: 'up-tile-name' }, stripExt(x.name)),
+          h('span', { class: 'up-tile-sub' }, [x.at ? ago(x.at) : '', x.by].filter(Boolean).join(' · ')))))
+            : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing uploaded yet.')),
+        sel ? uploadedDetail(sel) : null));
+  }
+
+  function uploadedDetail(x) {
+    const cell = (label, value, cls) => h('div', { class: 'up-hd-cell' }, h('div', { class: 'up-hd-l' }, label), h('div', { class: `up-hd-v ${cls ?? ''}` }, value));
+    return h('div', { class: 'up-detail up-hd', role: 'region', 'aria-label': 'Selected upload' },
+      h('div', { class: 'up-detail-prev small' }, thumb(x.url, x.kind, 'up-big')),
+      h('div', { class: 'up-hd-cell wide' }, h('div', { class: 'up-hd-l' }, 'Item'), h('div', { class: 'up-hd-v' }, x.name), h('div', { class: 'up-hd-s' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
+      cell('Asset ID', `rbxassetid://${x.assetId}`, 'mono'),
+      cell('Uploaded', x.at ? when(x.at) : '—'),
+      cell('Asked by', x.by || '—'),
+      h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID'));
   }
 
   // ------------------------------------------------------------ start
