@@ -22,6 +22,7 @@
 // doorwayHealth, stopDoorway, ensureDoorway).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOORWAY_PATH, TOKEN_HEADER } from './doorway.js';
@@ -111,6 +112,32 @@ export function findNode({ env = process.env, platform = process.platform, isFil
 }
 
 /**
+ * fetch for the doorway's control routes, on a fresh connection every time
+ * (agent: false, Connection: close). A pooled keep-alive socket to a doorway
+ * that was asked to stop still reaches that old process after the port is
+ * free, so health would see the old doorway as the new one (parity N4).
+ * @param {string} url @param {{method?: string, headers?: Record<string, string>, signal?: AbortSignal}} [init]
+ * @returns {Promise<{ok: boolean, status: number, json: () => Promise<*>}>}
+ */
+export function oneShotFetch(url, init = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method: init.method ?? 'GET', headers: { ...init.headers, connection: 'close' }, agent: false, signal: init.signal }, (res) => {
+      /** @type {Buffer[]} */
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => {
+        const status = res.statusCode ?? 0;
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text) }); // not-a-rule: HTTP success range
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/**
  * @param {{
  *   dataDir: string,
  *   ports: DoorwayPorts,
@@ -122,11 +149,13 @@ export function findNode({ env = process.env, platform = process.platform, isFil
  *   enabled?: boolean,
  *   timing?: {healthTimeoutMs?: number, startWaitMs?: number, stopWaitMs?: number, pollMs?: number},
  *   env?: NodeJS.ProcessEnv,
+ *   otherStateFiles?: string[],
  * }} o
  *   spawn: node's child_process.spawn in the app (main.js), a fake in tests; source: the doorway file to copy (default DOORWAY_SOURCE);
- *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits
+ *   enabled: default NETWORK_DOORWAY_ENABLED; timing: tests pass shorter waits;
+ *   otherStateFiles: another gateway's doorway.json whose doorway may hold these ports (main.js: v2's, for the cut-over)
  */
-export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = fetch, findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env }) {
+export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = /** @type {*} */ (oneShotFetch),findNode: whichNode = () => findNode(), source = DOORWAY_SOURCE, log = () => {}, enabled = NETWORK_DOORWAY_ENABLED, timing = {}, env = process.env, otherStateFiles = [] }) {
   const healthTimeoutMs = timing.healthTimeoutMs ?? NETWORK_DOORWAY_HEALTH_TIMEOUT_MS;
   const startWaitMs = timing.startWaitMs ?? NETWORK_DOORWAY_START_WAIT_MS;
   const stopWaitMs = timing.stopWaitMs ?? NETWORK_DOORWAY_STOP_WAIT_MS;
@@ -161,13 +190,22 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = f
     return null;
   }
 
-  /** Asks the doorway this app started to stop; true once it has gone. */
+  /** @param {string} file @returns {string|null} the token a doorway.json holds */
+  const tokenIn = (file) => { try { return String(JSON.parse(fs.readFileSync(file, 'utf8')).token || '') || null; } catch { return null; } };
+
+  /**
+   * Asks the doorway on the public port to stop; true once it has gone. Tries
+   * this app's own token, then another gateway's (otherStateFiles: v2's at the
+   * cut-over, whose doorway outlives v2's app and answers only its own token).
+   * A token that is not the running doorway's is refused and changes nothing.
+   */
   async function stop() {
-    let token = null;
-    try { token = JSON.parse(fs.readFileSync(statePath, 'utf8')).token; } catch { /* none started from here */ }
-    if (!token) return false;
-    await fetchJson(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token } });
-    return Boolean(await until(async () => !(await health()), stopWaitMs));
+    const tokens = [...new Set([statePath, ...otherStateFiles].map(tokenIn).filter((t) => t !== null))];
+    for (const token of tokens) {
+      const asked = await fetchJson(`${base}${DOORWAY_PATH}/stop`, { method: 'POST', headers: { [TOKEN_HEADER]: token } });
+      if (asked?.ok) return Boolean(await until(async () => !(await health()), stopWaitMs));
+    }
+    return false;
   }
 
   /**
@@ -221,7 +259,8 @@ export function createDoorwayControl({ dataDir, ports, spawn, fetch: doFetch = f
     } finally {
       fs.closeSync(out);
     }
-    const started = await until(health, startWaitMs);
+    // Started means this version answers: an old doorway still finishing its stop is not it.
+    const started = await until(async () => { const h = await health(); return h?.version === version ? h : null; }, startWaitMs);
     log(started ? `Doorway ${version} started with ${node} (pid ${started.pid}).` : 'Doorway did not start; see logs/doorway.log. Running without it.');
     if (!started && previous) { try { fs.writeFileSync(statePath, previous); } catch { /* leave it */ } }
     return Boolean(started);

@@ -50,7 +50,8 @@ const shell = createShell({
   deps: {
     createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore,
     run, spawn, fetch,
-    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn }),
+    // v2's doorway outlives v2's app and holds the same public ports at the cut-over; its token is in v2's folder.
+    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn, otherStateFiles: [path.join(defaultV2Folder(), 'doorway', 'doorway.json')] }),
     createReleases, createUpdater, startDevice, createPlaceHost, mac,
     // A machine paired with v2: its pairing (v2's device.json) is kept on the first start (src/devices/v2Pairing.js).
     adoptV2Pairing,
