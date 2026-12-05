@@ -179,7 +179,8 @@ let demoVersion = 17;
 roblox.routes.publish = (/** @type {*} */ call) => {
   if (call.host !== 'apis.roblox.com') return undefined;
   const reply = (/** @type {*} */ body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
-  if (call.path === '/api-keys/v1/introspect') {
+  // Keys the Keys tab adds (DEMO_KEYS below) answer for themselves; this one is any other key.
+  if (call.path === '/api-keys/v1/introspect' && !roblox.routes.introspect) {
     return reply({ name: 'Demo key', enabled: true, expired: false, scopes: [{ name: 'asset', operations: ['read', 'write'] }, ...(process.env.DEMO_KEY_NO_PUBLISH === '1' ? [] : [{ name: 'universe-places', operations: ['write'] }])] });
   }
   if (/^\/universes\/v1\/\d+\/places\/\d+\/versions$/.test(call.path) && call.method === 'POST') return reply({ versionNumber: ++demoVersion });
@@ -346,7 +347,9 @@ try {
   };
   roblox.routes.introspect = (/** @type {*} */ c) => {
     if (c.host !== 'apis.roblox.com' || c.path !== '/api-keys/v1/introspect') return null;
-    const body = DEMO_KEYS[/** @type {keyof typeof DEMO_KEYS} */ (JSON.parse(c.text).apiKey)];
+    const known = DEMO_KEYS[/** @type {keyof typeof DEMO_KEYS} */ (JSON.parse(c.text).apiKey)];
+    // DEMO_KEY_NO_PUBLISH=1: no key may publish (to see the Publish button's disabled reason).
+    const body = known && process.env.DEMO_KEY_NO_PUBLISH === '1' ? { ...known, scopes: known.scopes.filter((s) => s.name !== 'universe-places') } : known;
     return new Response(JSON.stringify(body ?? { message: 'Invalid API Key' }), { status: body ? 200 : 401, headers: { 'content-type': 'application/json' } });
   };
   await api('POST', '/keys', { label: 'mainaccount', value: 'KEY-DEMO', uses: [] });

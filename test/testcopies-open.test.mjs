@@ -79,6 +79,23 @@ test('a copy is saved, downloaded, delivered to the playtest machine, opened the
   assert.equal(s.tc.copies.testCopyOf(r.opened.target_studio_id).purpose, 'Verify the edge cleanup fix');
 });
 
+test('harness: true writes the PlayTest harness into the opened copy (scripted injectHarness); a failure is a warning, the copy stays open', async () => {
+  const asked = [];
+  let answer = { ok: true, units: 2, suites: ['Round'], note: 'from disk' };
+  const s = await setup({ deps: { injectHarness: async (project, target) => { asked.push({ project, target }); return answer; } } });
+  const r = await s.open({ project: 'harbor', harness: true });
+  assert.deepEqual(asked, [{ project: 'harbor', target: r.opened.target_studio_id }]);
+  assert.deepEqual(r.harness, answer);
+  assert.ok(!r.warning);
+  answer = { ok: false, error: 'Hollow Game has no PlayTest harness' };
+  const bad = await s.open({ project: 'harbor', harness: true });
+  assert.equal(bad.opened.status, 'connected');
+  assert.match(bad.warning, /The PlayTest harness was not written in: Hollow Game has no PlayTest harness/);
+  const plain = await s.open({ project: 'harbor' });
+  assert.equal(plain.harness, undefined, 'off by default');
+  assert.equal(asked.length, 2);
+});
+
 test('purpose: an explicit purpose wins over the intent; none gives null; it survives a restart', async () => {
   const s = await setup();
   const a = await s.open({ project: 'harbor', purpose: '  Edge   cleanup verify ' }, { intent: 'something else' });

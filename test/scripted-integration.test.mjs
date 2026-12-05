@@ -117,6 +117,17 @@ test('run_playtest through the router: real queue and Play, units in Edit, suite
   assert.match(textOf(refused), /GATEWAY_MODE/);
 });
 
+test('injectHarness (open_test_copy harness: true) writes the harness and tests into a copy; an unknown project says why', async (t) => {
+  const s = setup();
+  t.after(s.stop);
+  const r = await s.scripted.injectHarness('Game', 'mac:copy');
+  assert.deepEqual(r, { ok: true, units: 1, suites: ['Round'], note: "The harness and tests were written in from disk; the game code is the copy's (the saved place)." });
+  const sent = s.mac.calls.filter((c) => c.tool === 'execute_luau' && c.code.includes('Instance.new("ModuleScript")'));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].datamodel, 'Edit');
+  assert.deepEqual(await s.scripted.injectHarness('Nope', 'mac:copy'), { ok: false, error: 'no' });
+});
+
 test('run_playtest: stop() closes the copies runs still have open', async (t) => {
   const s = setup();
   t.after(s.stop);

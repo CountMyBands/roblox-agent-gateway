@@ -65,6 +65,7 @@ export function createFeature(ctx) {
           reuse_snapshot_seconds: { type: 'number', description: `Reuse a download of the same place this recent. Default ${TEST_COPIES_REUSE_SNAPSHOT_SECONDS}; 0 always downloads.` },
           open: { type: 'boolean', description: 'Open it in Studio. Default true.' },
           wait_seconds: { type: 'number', description: 'Seconds to wait for the window to connect, as open_place.' },
+          harness: { type: 'boolean', description: "Also write the game's PlayTest harness (Server, Client, Runner) and its units and suites from the repo on disk into the copy, as run_playtest does, for a playtest you drive by hand. Default false." },
         },
         required: ['project'],
         additionalProperties: false,

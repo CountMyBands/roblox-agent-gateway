@@ -468,6 +468,30 @@ export function createFeature(ctx) {
   };
 
   /**
+   * open_test_copy's harness option: writes the game's PlayTest harness and its unit modules and suites from the repo
+   * on disk into an open copy, as run_playtest does (an existing Runner is replaced), so a hand-driven playtest has the
+   * Runner too. Never throws: the answer says what went in or why not.
+   * @param {string} projectRef @param {string} target
+   * @returns {Promise<{ok: true, units: number, suites: string[], note: string}|{ok: false, error: string}>}
+   */
+  async function injectHarness(projectRef, target) {
+    const found = deps.projects?.find(projectRef);
+    if (!found || !('project' in found)) return { ok: false, error: found && 'error' in found ? found.error : `No Rojo project '${projectRef}'.` };
+    const project = found.project;
+    const repoDir = path.dirname(project.projectPath);
+    const tests = discoverTests(repoDir, files);
+    if (!hasHarness(tests)) return { ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
+    try {
+      const injected = await luau(target, injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      if (injected.isError || !/^OK /.test(injected.text)) return { ok: false, error: `writing the harness into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}` };
+    } catch (e) {
+      return { ok: false, error: `writing the harness into the copy failed: ${e instanceof Error ? e.message : e}` };
+    }
+    activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `wrote ${project.name}'s PlayTest harness and tests into ${target} (open_test_copy harness: true)` });
+    return { ok: true, units: tests.units.length, suites: suiteNames(tests), note: "The harness and tests were written in from disk; the game code is the copy's (the saved place)." };
+  }
+
+  /**
    * result_of: an earlier run's answer, for an agent whose call was cut off before it came back.
    * A run id, or 'last': the newest run of the project from this agent's session (else anyone's).
    * @param {string} which @param {string} query the project asked for @param {{session?: string}} callCtx
@@ -622,6 +646,7 @@ export function createFeature(ctx) {
       /** GET /api/playtests testRuns: running and finished runs, newest first (TestRun, README.md). @returns {TestRun[]} */
       list: () => structuredClone(recent),
     },
+    injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
     summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length }),
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */

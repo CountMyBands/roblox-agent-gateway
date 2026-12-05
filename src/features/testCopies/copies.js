@@ -62,6 +62,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
+ * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
@@ -569,6 +570,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
         lastUsed.set(opened.target_studio_id, now());
         saveRegistry();
+        // harness: true: the PlayTest harness and tests from disk, for a playtest driven by hand.
+        if (args.harness === true) {
+          value.harness = deps.injectHarness
+            ? await deps.injectHarness(project.id, opened.target_studio_id).catch((/** @type {*} */ e) => ({ ok: false, error: String(e?.message ?? e) }))
+            : { ok: false, error: 'This gateway has no run_playtest feature to write the harness with.' };
+          if (!value.harness.ok) value.warning = [value.warning, `The PlayTest harness was not written in: ${value.harness.error}`].filter(Boolean).join(' ');
+        }
       }
     }
     value.next = value.opened?.target_studio_id

@@ -19,6 +19,8 @@ Every hold, skip and close is a Decision naming its constant:
 - suites that never answered: `PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS`
 - each copy closed: `PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN`
 
+`injectHarness(project, target)` writes the same harness and tests into a copy that is already open, for open_test_copy's `harness: true`; it never throws (`{ok, units, suites, note}` or `{ok: false, error}`).
+
 ## Wiring (for `src/core/gateway.js`)
 
 Done (2026-12-04) in `src/core/gateway.js`; covered end to end by `test/gateway-wiring.test.mjs`.
