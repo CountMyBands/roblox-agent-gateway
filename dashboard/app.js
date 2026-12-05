@@ -162,8 +162,8 @@ function needsYouItems() {
       icon: 'key',
     });
   }
-  const slots = shellData.keys?.slots ?? [];
-  const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
+  const slots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
+  const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
   if (badSlots.length === 1) {
     items.push({
       sev: badSlots[0].status === 'failed' ? 'crit' : 'warn',
@@ -400,7 +400,7 @@ async function mountTab(r) {
     markHoldsSeen(shellData.keys?.keys);
     const seen = readSeenHolds();
     const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
-    const badSlots = (shellData.keys?.slots ?? []).filter((s) => s.status === 'missing' || s.status === 'failed');
+    const badSlots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic && !s.fallback && (s.status === 'missing' || s.status === 'failed'));
     const badCookie = Boolean(shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false);
     keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
     keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');
@@ -535,8 +535,8 @@ async function refreshShell() {
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();
       const unseenHeld = (keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
-      const slots = keys?.slots ?? [];
-      const badSlots = slots.filter((s) => s.status === 'missing' || s.status === 'failed');
+      const slots = (keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
+      const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);
       keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
       keysCritical = badCookie || unseenHeld.length > 0 || badSlots.some((s) => s.status === 'failed');

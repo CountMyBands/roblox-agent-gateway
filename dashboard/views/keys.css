@@ -46,7 +46,6 @@
 
 /* Slot rows */
 .ky-slots { list-style: none; margin: 0; padding: 0; }
-.ky-slots.generic { border-top: 1px solid var(--line-2); background: color-mix(in srgb, var(--raised) 35%, var(--panel)); }
 .ky-slot-row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 46px; padding: 6px 16px; border-top: 1px solid var(--hair); }
 .ky-slot-row:first-child { border-top: 0; }
 .ky-slot-row.warn { box-shadow: inset 2px 0 0 var(--warn); background: color-mix(in srgb, var(--warn) 4%, var(--panel)); }
@@ -103,12 +102,6 @@
 .ky-menu-item .r.warn { color: var(--warn); }
 .ky-menu-item .r.crit { color: var(--critical); font-weight: 500; }
 .ky-menu-sep { height: 1px; background: var(--hair); margin: 4px 0; }
-
-/* Auto-grant option row */
-.ky-opt-row { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-top: 1px solid var(--hair); }
-.ky-opt-row .tx { flex: 1; min-width: 0; }
-.ky-opt-row .t { font-size: 13px; font-weight: 600; color: var(--ink); }
-.ky-opt-row .s { margin-top: 2px; font-size: 12px; color: var(--muted); }
 
 /* Lower quiet section (Roblox cookie) */
 .ky-row { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 16px; border-top: 1px solid var(--hair); font-size: 13px; }
