@@ -79,7 +79,9 @@
 .act-axis { min-height: 26px; }
 .act-lane-l { display: flex; flex-direction: column; min-width: 0; padding-right: 10px; }
 .act-lane-n { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.act-flask { width: 13px; height: 13px; flex: none; color: var(--playtest); }
+/* Green while the copy is in Edit or Play, the inactive grey while idle or starting (the user, 2026-12-04). */
+.act-flask { width: 13px; height: 13px; flex: none; color: var(--muted); }
+.act-flask.on { color: var(--accent); }
 .act-lane-s { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 19px; }
 .act-track { position: relative; align-self: stretch; min-height: 26px; }
 .act-tick { position: absolute; top: 6px; transform: translateX(-50%); font-size: 12px; color: var(--muted); white-space: nowrap; }

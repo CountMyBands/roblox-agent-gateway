@@ -362,7 +362,7 @@ export async function mount(ctx) {
           const by = openerOf(c, S.playtests?.timeline ?? []);
           const mins = Math.max(0, Math.round((now - lane.since) / MIN));
           return h('div', { class: 'act-lane' },
-            h('span', { class: 'act-lane-l' }, h('span', { class: 'act-lane-n', title: c.purpose || '' }, icon('flask', 'act-flask'), c.purpose || 'Unnamed copy'),
+            h('span', { class: 'act-lane-l' }, h('span', { class: 'act-lane-n', title: c.purpose || '' }, icon('flask', `act-flask${c.state !== 'starting' && lane.mode !== 'idle' ? ' on' : ''}`), c.purpose || 'Unnamed copy'),
               h('span', { class: 'act-lane-s' }, [place, by, c.state === 'starting' ? 'starting' : `${word} ${mins}m`].filter(Boolean).join(' · '))),
             h('span', { class: 'act-track' },
               lane.segs.map((s) => h('span', { class: `act-seg ${s.kind}`, style: { left: pct(s.from), width: width(s.from, s.to) }, 'data-tip': `${{ edit: 'Edit', play: 'Play', idle: 'Idle' }[s.kind]} · ${Math.max(1, Math.round((s.to - s.from) / MIN))} min` },
