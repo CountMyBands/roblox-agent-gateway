@@ -23,7 +23,7 @@ import { DATA_RECORDINGS_SWEEP_MS } from '../../constants/data.js';
 import {
   RECORDINGS_CAPTURE_FOLDER_MAC, RECORDINGS_CAPTURE_FOLDER_WINDOWS, RECORDINGS_CAPTURE_ROOT, RECORDINGS_COPY_TO_HUB, RECORDINGS_FOLDER,
   RECORDINGS_ONLY_FROM_CAPTURE_FOLDER, RECORDINGS_SEGMENT_PATTERN, RECORDINGS_STOPPED_BY_PLAY_TEXT,
-  RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_HOLD_LAUNCHES, RECORDINGS_LAUNCH_WIPE_MS, RECORDINGS_WIPED_TEXT,
+  RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_HOLD_MAX_MS, RECORDINGS_HOLD_PLAY_STARTS, RECORDINGS_HOLD_POLL_MS, RECORDINGS_PLAY_START_SETTLE_MS, RECORDINGS_WIPED_TEXT,
 } from '../../constants/capture.js';
 
 /**
@@ -94,26 +94,62 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
   const stoppedByPlay = new Map();
   /** @type {NodeJS.Timeout|null} */
   let sweeper = null;
-  /** When a Studio last launched on a machine (ms), from the launch feature (useLaunches). @type {(machine: string) => number} */
-  let lastLaunchOn = () => 0;
+  /** Studios whose Play is starting now, by full id (RECORDINGS_HOLD_PLAY_STARTS). @type {Map<string, string>} */
+  const playStarting = new Map();
+  /** When Play last finished starting on each machine (ms). @type {Map<string, number>} */
+  const playStartedAt = new Map();
+  const seconds = (/** @type {number} */ ms) => Math.ceil(ms / 1000); // not-a-rule: ms to s
 
-  /** Whether a recording runs on a machine now: a launch there would delete it (RECORDINGS_HOLD_LAUNCHES). @param {string} machine */
-  function activeOn(machine) {
-    for (const r of recording.values()) if (r.machine === machine && now() - r.startedAt < RECORDINGS_HOLD_ACTIVE_MAX_MS) return true;
+  /** Whether a recording runs on a machine now, in a Studio other than `except`. @param {string} machine @param {string} [except] */
+  function activeOn(machine, except) {
+    for (const [fullId, r] of recording) if (fullId !== except && r.machine === machine && now() - r.startedAt < RECORDINGS_HOLD_ACTIVE_MAX_MS) return true;
     return false;
   }
 
+  /** Whether Play is starting in another Studio on the machine, or finished starting there under RECORDINGS_PLAY_START_SETTLE_MS ago. @param {Target} target */
+  function playStartingNear(target) {
+    for (const [fullId, machine] of playStarting) if (fullId !== target.fullId && machine === target.machine) return true;
+    return now() - (playStartedAt.get(target.machine) ?? -Infinity) < RECORDINGS_PLAY_START_SETTLE_MS;
+  }
+
   /**
-   * Before video_capture starts: a Studio launched on that machine in the last RECORDINGS_LAUNCH_WIPE_MS empties the
-   * capture folder a few seconds in, so wait that out first (RECORDINGS_HOLD_LAUNCHES). @param {Target} target
+   * Waits while `busy()` holds, up to RECORDINGS_HOLD_MAX_MS, each wait and a give-up a Decision.
+   * @param {Target} target @param {() => boolean} busy @param {string} what @returns {Promise<void>}
+   */
+  async function holdWhile(target, busy, what) {
+    if (!RECORDINGS_HOLD_PLAY_STARTS || !busy()) return;
+    const until = now() + RECORDINGS_HOLD_MAX_MS;
+    activity.decide({ constant: 'capture.RECORDINGS_HOLD_PLAY_STARTS', action: 'hold', machine: target.machine, studio: target.fullId, summary: `${target.fullId}: ${what}`, detail: { maxSeconds: seconds(RECORDINGS_HOLD_MAX_MS) } });
+    while (busy() && now() < until) await sleep(RECORDINGS_HOLD_POLL_MS);
+    if (busy()) activity.decide({ constant: 'capture.RECORDINGS_HOLD_PLAY_STARTS', action: 'other', machine: target.machine, studio: target.fullId, summary: `${target.fullId}: went ahead after ${seconds(RECORDINGS_HOLD_MAX_MS)} s of waiting; a recording on '${target.machine}' may be lost`, detail: {} });
+  }
+
+  /**
+   * Before Play starts in a Studio: Play starting empties the machine's capture folder, so wait for the recordings in
+   * the machine's other Studios to stop. Then the Studio counts as starting until playStartDone. @param {Target} target
+   */
+  async function holdPlayStart(target) {
+    await holdWhile(target, () => activeOn(target.machine, target.fullId), `Play waits for a recording in another Studio on '${target.machine}' to stop (starting Play there would delete it)`);
+    playStarting.set(target.fullId, target.machine);
+  }
+
+  /** Play has started in a Studio (or failed to). @param {Target} target */
+  function playStartDone(target) {
+    if (playStarting.delete(target.fullId)) playStartedAt.set(target.machine, now());
+  }
+
+  /**
+   * Before video_capture starts: wait while Play is starting in another Studio on the machine (it empties the capture
+   * folder). Then the recording counts as running at once, so a Play start from here on waits for it. @param {Target} target
    */
   async function beforeStart(target) {
-    if (!RECORDINGS_HOLD_LAUNCHES) return;
-    const wait = lastLaunchOn(target.machine) + RECORDINGS_LAUNCH_WIPE_MS - now();
-    if (wait <= 0) return;
-    activity.decide({ constant: 'capture.RECORDINGS_HOLD_LAUNCHES', action: 'hold', machine: target.machine, studio: target.fullId, summary: `Waiting ${Math.ceil(wait / 1000)} s before recording on ${target.fullId}: a Studio just launched on '${target.machine}' and empties its capture folder as it starts`, detail: { wait } }); // not-a-rule: ms to s
-    await sleep(wait);
+    await holdWhile(target, () => playStartingNear(target), `the recording waits for Play to finish starting in another Studio on '${target.machine}' (it empties the capture folder)`);
+    stoppedByPlay.delete(target.fullId);
+    recording.set(target.fullId, { machine: target.machine, startedAt: now() });
   }
+
+  /** video_capture did not start after beforeStart. @param {Target} target */
+  function startFailed(target) { recording.delete(target.fullId); }
 
   /** After video_capture started. @param {Target} target */
   function started(target) {
@@ -241,8 +277,6 @@ export function createRecordings({ rules, activity, dataDir, hostFor, now = Date
   }
 
   return {
-    dir, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary, activeOn, beforeStart,
-    /** Binds when Studios last launched on each machine (the launch feature's lastLaunchOn). @param {{lastLaunchOn: (machine: string) => number}} o */
-    useLaunches(o) { lastLaunchOn = o.lastLaunchOn; },
+    dir, started, collect, beforePlayStop, takeStoppedByPlay, sweep, start, stop, summary, activeOn, beforeStart, startFailed, holdPlayStart, playStartDone,
   };
 }

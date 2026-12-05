@@ -9,7 +9,7 @@ import { Activity } from '../src/core/activity.js';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { createFeature } from '../src/features/images/index.js';
 import { captureRelativePath } from '../src/features/images/recordings.js';
-import { RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_LAUNCH_WIPE_MS, RECORDINGS_WIPED_TEXT } from '../src/constants/capture.js';
+import { RECORDINGS_HOLD_ACTIVE_MAX_MS, RECORDINGS_HOLD_MAX_MS, RECORDINGS_PLAY_START_SETTLE_MS, RECORDINGS_WIPED_TEXT } from '../src/constants/capture.js';
 import { tmpDir } from './helpers.mjs';
 
 const stopResult = (artifacts, extra = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ recording_id: 'rec-1', artifacts, ...extra }) }] });
@@ -166,24 +166,57 @@ test('a clip Studio already deleted (a Studio started on the machine) says so, k
   assert.match(value.gateway_warnings[0], /^manifest: \/Users\/.*\/manifest\.json is gone from 'agent'\./);
 });
 
-test('RECORDINGS_HOLD_LAUNCHES: a recording waits out a launch on its machine; activeOn tells launches a recording runs', async () => {
+test('RECORDINGS_HOLD_PLAY_STARTS: Play starting in one copy waits for a recording in another copy on the machine, and a recording waits for a Play start', async () => {
   let t = 1_000_000;
-  const slept = [];
   const rules = createRegistry();
   const activity = new Activity(rules);
-  const feature = createFeature({ rules, activity, router: { backends: new Map() }, dataDir: tmpDir(), now: () => t, deps: { captureHost: macFolder({}).captureHost, sleep: async (ms) => { slept.push(ms); t += ms; } } });
+  const feature = createFeature({ rules, activity, router: { backends: new Map() }, dataDir: tmpDir(), now: () => t, deps: { captureHost: macFolder({}).captureHost, sleep: async (ms) => { t += ms; await Promise.resolve(); } } });
   const rec = feature.recordings;
-  const launches = { agent: t - 5000 };
-  rec.useLaunches({ lastLaunchOn: (m) => launches[m] ?? 0 });
-  await rec.beforeStart({ fullId: 'agent:car', machine: 'agent' });
-  assert.deepEqual(slept, [RECORDINGS_LAUNCH_WIPE_MS - 5000]);
-  assert.ok(activity.list().some((e) => e.constant === 'capture.RECORDINGS_HOLD_LAUNCHES' && e.action === 'hold'));
-  await rec.beforeStart({ fullId: 'win:x', machine: 'win' });
-  assert.equal(slept.length, 1, 'no wait where nothing launched lately');
-  assert.equal(rec.activeOn('agent'), false);
-  rec.started({ fullId: 'agent:car', machine: 'agent' });
-  assert.equal(rec.activeOn('agent'), true);
-  assert.equal(rec.activeOn('win'), false);
+  const A = { fullId: 'agent:a', machine: 'agent' };
+  const B = { fullId: 'agent:b', machine: 'agent' };
+  const W = { fullId: 'win:w', machine: 'win' };
+
+  // Nothing records: Play starts at once.
+  let t0 = t;
+  await rec.holdPlayStart(B);
+  assert.equal(t, t0);
+  // B's Play is starting: a recording in A waits until it is done, then RECORDINGS_PLAY_START_SETTLE_MS more.
+  let recorded = false;
+  const recordingA = rec.beforeStart(A).then(() => { recorded = true; });
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  t += 3000;
+  await Promise.resolve();
+  assert.equal(recorded, false, 'no recording while Play starts in another copy');
+  rec.playStartDone(B);
+  const doneAt = t;
+  await recordingA;
+  assert.ok(t - doneAt >= RECORDINGS_PLAY_START_SETTLE_MS, `${t - doneAt} ms after Play was ready`);
+  assert.equal(rec.activeOn('agent'), true, 'the recording counts from beforeStart, before Studio answers');
+  // A records: B's next Play start waits until it stops; W's (another machine) and A's own do not.
+  t0 = t;
+  await rec.holdPlayStart(W); rec.playStartDone(W);
+  await rec.holdPlayStart(A); rec.playStartDone(A);
+  assert.equal(t, t0, 'other machines and the recording Studio itself are not held');
+  let started = false;
+  const playB = rec.holdPlayStart(B).then(() => { started = true; });
+  t += 10_000;
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(started, false);
+  await rec.collect(A, stopResult({}));
+  await playB;
+  assert.ok(activity.list().some((e) => e.constant === 'capture.RECORDINGS_HOLD_PLAY_STARTS' && e.action === 'hold' && e.studio === 'agent:b'));
+  rec.playStartDone(B);
+  // A recording never stopped holds Play for RECORDINGS_HOLD_MAX_MS at most, and stops counting after RECORDINGS_HOLD_ACTIVE_MAX_MS.
+  t += RECORDINGS_PLAY_START_SETTLE_MS;
+  await rec.beforeStart(A);
+  t0 = t;
+  await rec.holdPlayStart(B); rec.playStartDone(B);
+  assert.ok(t - t0 >= RECORDINGS_HOLD_MAX_MS, 'held up to the cap');
+  assert.ok(activity.list().some((e) => e.constant === 'capture.RECORDINGS_HOLD_PLAY_STARTS' && e.action === 'other'), 'going ahead is a Decision');
   t += RECORDINGS_HOLD_ACTIVE_MAX_MS;
-  assert.equal(rec.activeOn('agent'), false, 'a recording never stopped stops holding launches');
+  assert.equal(rec.activeOn('agent'), false);
+  // A start Studio refused frees the slot.
+  await rec.beforeStart(W);
+  rec.startFailed(W);
+  assert.equal(rec.activeOn('win'), false);
 });

@@ -90,7 +90,7 @@ import {
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
  * @property {(targetStudioId: string) => void} [touch]  test copies' idle clock
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
- * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>}} [recordings]
+ * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
  */
 
@@ -569,12 +569,19 @@ export class Router {
       const kept = rec.takeStoppedByPlay(target.fullId);
       if (kept) return kept;
     }
-    // A Studio that just launched on the machine empties its capture folder as it starts (RECORDINGS_HOLD_LAUNCHES).
+    // Play starting in another Studio on the machine empties its capture folder (RECORDINGS_HOLD_PLAY_STARTS).
     if (rec && !isCaptureStop) await rec.beforeStart?.(ref);
-    let result = await this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId), { own: { timeoutMs, timeoutRule } });
+    let result;
+    try {
+      result = await this.#callOnTarget(target, name, this.#withStudioId(backend, name, rest, target.studioId), { own: { timeoutMs, timeoutRule } });
+    } catch (e) {
+      if (rec && !isCaptureStop) rec.startFailed?.(ref);
+      throw e;
+    }
     if (rec) {
       if (isCaptureStop) result = await rec.collect(ref, result);
-      else if (!result.isError) rec.started(ref);
+      else if (result.isError) rec.startFailed?.(ref);
+      else rec.started(ref);
     }
     return result;
   }

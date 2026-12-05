@@ -33,6 +33,8 @@ import {
  * @typedef {object} PlayHooks
  * @property {(fullId: string) => *} [testCopyOf]  the test copy record when the Studio is one
  * @property {(fullId: string) => Promise<void>} [beforePlayStop]  stops a running video_capture first (capture feature)
+ * @property {(fullId: string) => Promise<void>} [beforePlayStart]  waits for recordings in other Studios on the machine (RECORDINGS_HOLD_PLAY_STARTS)
+ * @property {(fullId: string) => void} [afterPlayStart]  Play has started (or failed to): recordings there may start again
  */
 
 const STATE_TOOL = 'get_studio_state';
@@ -165,6 +167,8 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
       // skipping it (PLAYTESTS_QUEUE_ENFORCED).
     }
     const held = isStart ? await warmup(fullId) : null;
+    // RECORDINGS_HOLD_PLAY_STARTS: Play starting here empties the machine's capture folder (other Studios' recordings).
+    if (isStart && hooks.beforePlayStart) await hooks.beforePlayStart(fullId);
     queue.beforePlay(fullId, isStart);
     let accepted = false;
     try {
@@ -183,6 +187,7 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
       }
       return await decorateResult({ fullId, args, result });
     } finally {
+      if (isStart) hooks.afterPlayStart?.(fullId);
       queue.afterPlay(fullId, isStart, accepted);
     }
   }

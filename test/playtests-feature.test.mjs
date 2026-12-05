@@ -234,6 +234,30 @@ test('stopping Play in a test copy reminds the agent to close it; a start withou
   assert.equal(unqueued.isError, false, textOf(unqueued));
 });
 
+test('RECORDINGS_HOLD_PLAY_STARTS: start_stop_play waits on beforePlayStart before Studio is asked, and afterPlayStart follows once Play is ready (also when it fails)', async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }]);
+  const order = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup([mac], { hooks: {
+    beforePlayStart: async (id) => { order.push(`before ${id}`); if (id === 'mac:a') await gate; },
+    afterPlayStart: (id) => { order.push(`after ${id}`); },
+  } });
+  t.after(s.stop);
+  const play = s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: true });
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(mac.calls.some((c) => c.tool === 'start_stop_play'), false, 'Studio is not asked while the hold waits');
+  release();
+  await play;
+  assert.deepEqual(order, ['before mac:a', 'after mac:a']);
+  assert.ok(mac.calls.some((c) => c.tool === 'start_stop_play'));
+  await s.call('start_stop_play', { target_studio_id: 'mac:a', is_start: false });
+  assert.deepEqual(order, ['before mac:a', 'after mac:a'], 'stopping Play is never held');
+  mac.studios[1].id = 'gone';
+  await s.call('start_stop_play', { target_studio_id: 'mac:b', is_start: true });
+  assert.deepEqual(order.slice(2), ['before mac:b', 'after mac:b'], 'a start Studio refuses still ends the hold');
+});
+
 test('a call that fails mid transition gets a hint saying which mode Studio settled in', async (t) => {
   const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }]);
   const s = setup([mac]);

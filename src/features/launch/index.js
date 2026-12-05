@@ -34,7 +34,6 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {import('./studios.js').StudioAccess} [studios]       default: over the router's backends
  * @property {(fullId: string) => Promise<number|null>|number|null} [placeOf]  the studios feature's probed place per window
  * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null: none, e.g. in tests)
- * @property {(machine: string) => boolean} [captureBusy]  a recording runs on the machine (RECORDINGS_HOLD_LAUNCHES holds launches)
  * @property {(placeId: number) => Promise<number|null>} [findUniverse]
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
@@ -76,8 +75,6 @@ export function createFeature(ctx) {
     findUniverse,
     onConnected: (fullId) => { void baselines?.capture(fullId); },
     exampleMachine,
-    // RECORDINGS_HOLD_LAUNCHES: a launch waits while a recording runs on its machine (the images feature's recordings).
-    ...(deps.captureBusy ? { captureBusy: deps.captureBusy } : {}),
   });
   baselines = createBaselines({ studios, launcher, activity });
   const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine });

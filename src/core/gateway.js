@@ -217,14 +217,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
   const signIn = createSignIn({ ...ctx, deps: { placeHost, ...fd.signIn } });
-  /** @type {{activeOn: (machine: string) => boolean}|null} the images feature's recordings, made below */
-  let recordingsLate = null;
   launch = createLaunch({
     ...ctx,
     deps: {
       ...shared, placeHost, signIn: signIn.watch,
-      // RECORDINGS_HOLD_LAUNCHES: no Studio starts on a machine while a recording runs there (images is made below).
-      captureBusy: (/** @type {string} */ machine) => Boolean(recordingsLate?.activeOn(machine)),
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // The window buttons' answers name the window as Devices does: its place's name.
       windowName: (fullId) => S.place(fullId)?.place?.name ?? null,
@@ -335,8 +331,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     return read ? { host: { readCapture: (relative) => read(relative) } } : { problem: `the place host for '${machine}' cannot read capture files` };
   } : undefined;
   const images = createImages({ ...ctx, deps: { ...(captureHost ? { captureHost } : {}), ...fd.images } });
-  images.recordings.useLaunches({ lastLaunchOn: (machine) => L.launcher.lastLaunchOn(machine) });
-  recordingsLate = images.recordings;
   // list_devices and machine_screenshot: the machines' apps over the device link (v2's apps too).
   const deviceTools = createDeviceTools({ ...ctx, deps: { devices, secrets, hostFor: (m) => L.hostFor(m), openedAs: (id) => L.launcher.openedAs(id), studios: S, ...fd.devices } });
 
@@ -387,6 +381,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // A recording running when Play stops is stopped first and its result kept.
     beforePlayStop: (fullId) => images.recordings.beforePlayStop({ fullId, machine: machineOf(fullId) },
       () => router.forward('video_capture', { target_studio_id: fullId, is_start: false, datamodel_type: 'Client' }, { capture: false })),
+    // RECORDINGS_HOLD_PLAY_STARTS: Play starting in one Studio empties the machine's capture folder, so it waits for
+    // the recordings in the others, and a recording waits while Play starts elsewhere.
+    beforePlayStart: (fullId) => images.recordings.holdPlayStart({ fullId, machine: machineOf(fullId) }),
+    afterPlayStart: (fullId) => images.recordings.playStartDone({ fullId, machine: machineOf(fullId) }),
   });
   // A window gone from its machine's list frees its Rojo projects after the grace period (each a Decision),
   // and a test copy's slot at once (it crashed or was closed by hand).

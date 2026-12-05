@@ -548,26 +548,26 @@ export const FOCUS_GUARD_ENABLED = true;
 export const MAC_PERMISSIONS_PROMPT_AT_START = true;
 
 /**
- * A Studio launch on a machine waits while a video_capture recording runs there (up to RECORDINGS_HOLD_LAUNCH_MAX_MS), and a recording waits RECORDINGS_LAUNCH_WIPE_MS after a launch there before it starts.
+ * Play starting in one Studio on a machine waits while a video_capture recording runs in another Studio there (up to RECORDINGS_HOLD_MAX_MS), and a recording waits while Play is starting in another Studio there, then RECORDINGS_PLAY_START_SETTLE_MS more.
  *
- * Why: A Studio starting empties its machine's capture folder (tmp-capture-storage/mcp), deleting any recording in progress in another Studio there, so its stop answer names files that are gone ("manifest.json: No such file or directory").
+ * Why: Play starting in a Studio empties its machine's capture folder (tmp-capture-storage/mcp) when its Client datamodel loads, deleting the recordings in progress in every other Studio there. When the recording stops, Studio logs "Failed to rename MCP capture" and "Failed to write MCP capture manifest", and the stop answer names files that never exist. On the Mac on 2026-12-05 each wipe came within a millisecond of another copy's FetchClientInstanceCountForPlayTest (13:54:08.052, 17:10:29.211, 17:12:23.032). Launches don't empty it: 3.0.95's launch hold missed every one.
  * Platform fact (Studio, Roblox or the OS).
- * Learned from: 2026-12-05 ~13:54Z, CarPack's run_playtest clips lost three times on the Mac (the folder emptied 5 s after a test copy launched)
- * Applies to: video_capture, run_playtest clip, open_place, open_test_copy
+ * Learned from: 2026-12-05, CarPack's and Jungle Base Guns' run_playtest clips lost 6 times (Studio logs on the Mac)
+ * Applies to: video_capture, run_playtest clip, start_stop_play
  */
-export const RECORDINGS_HOLD_LAUNCHES = true;
+export const RECORDINGS_HOLD_PLAY_STARTS = true;
 
-/** The longest a launch waits for recordings on its machine to stop (ms); then it goes ahead, and the recording may be lost (a Decision says so). */
-export const RECORDINGS_HOLD_LAUNCH_MAX_MS = 120_000;
+/** The longest a Play start waits for the recordings in other Studios on its machine, and a recording for Play starts there (ms); then it goes ahead, and a Decision says the recording may be lost. */
+export const RECORDINGS_HOLD_MAX_MS = 120_000;
 
-/** A recording started longer ago than this no longer holds launches (ms): one never stopped (its Studio closed or its agent forgot it) must not hold every launch on the machine. */
+/** A recording started longer ago than this no longer holds Play starts (ms): one never stopped (its Studio closed or its agent forgot it) must not hold every Play on the machine. */
 export const RECORDINGS_HOLD_ACTIVE_MAX_MS = 600_000;
 
-/** How often a held launch checks whether the recordings on its machine stopped (ms). */
-export const RECORDINGS_HOLD_LAUNCH_POLL_MS = 1000;
+/** How often a held Play start or recording checks again (ms). */
+export const RECORDINGS_HOLD_POLL_MS = 1000;
 
-/** How long after a Studio launch on a machine a recording there waits before it starts (ms): the new Studio empties the capture folder a few seconds into its start. */
-export const RECORDINGS_LAUNCH_WIPE_MS = 20_000;
+/** How long after Play finished starting in another Studio on the machine a recording still waits (ms): start_stop_play answers once the Client is ready, a little after it emptied the folder. */
+export const RECORDINGS_PLAY_START_SETTLE_MS = 5000;
 
-/** What a recording file the gateway could not find is explained with (RECORDINGS_HOLD_LAUNCHES). */
-export const RECORDINGS_WIPED_TEXT = 'Studio deleted it: a Studio starting on that machine empties its capture folder, so record again.';
+/** What a recording file the gateway could not find is explained with (RECORDINGS_HOLD_PLAY_STARTS). */
+export const RECORDINGS_WIPED_TEXT = 'Studio deleted it: Play starting in another Studio on that machine empties its capture folder, so record again.';

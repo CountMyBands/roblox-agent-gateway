@@ -33,7 +33,6 @@ import {
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
-import { RECORDINGS_HOLD_LAUNCH_MAX_MS, RECORDINGS_HOLD_LAUNCH_POLL_MS, RECORDINGS_HOLD_LAUNCHES } from '../../constants/capture.js';
 import {
   SIGN_IN_AFTER_LAUNCH_CHECK_EVERY_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS, SIGN_IN_AFTER_LAUNCH_CHECK_MS_TEXT, SIGN_IN_LAUNCH_SLACK_MS,
 } from '../../constants/signIn.js';
@@ -114,7 +113,7 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, exampleMachine = () => 'machine', captureBusy = (/** @type {string} */ _machine) => false }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, exampleMachine = () => 'machine' }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -461,16 +460,6 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       spec.universeId = universes.get(placeId) ?? null;
     }
 
-    // 3b. A recording running on the machine would be deleted by the new Studio emptying the capture folder as it
-    // starts (RECORDINGS_HOLD_LAUNCHES): wait for it to stop, up to RECORDINGS_HOLD_LAUNCH_MAX_MS.
-    if (RECORDINGS_HOLD_LAUNCHES && captureBusy(spec.machine)) {
-      const until = now() + RECORDINGS_HOLD_LAUNCH_MAX_MS;
-      activity.decide({ constant: 'capture.RECORDINGS_HOLD_LAUNCHES', action: 'hold', machine: spec.machine, summary: `${key}: waiting for the recording on '${spec.machine}' to stop (a Studio starting there would delete it)`, detail: { maxSeconds: seconds(RECORDINGS_HOLD_LAUNCH_MAX_MS) } });
-      while (captureBusy(spec.machine) && now() < until && !stopped()) await sleep(RECORDINGS_HOLD_LAUNCH_POLL_MS, stopping.signal);
-      if (stopped()) return { result: answer('failed', spec, { message: 'The gateway is shutting down; nothing was launched. Try again in a minute.' }) };
-      if (captureBusy(spec.machine)) activity.decide({ constant: 'capture.RECORDINGS_HOLD_LAUNCHES', action: 'other', machine: spec.machine, summary: `${key}: launching on '${spec.machine}' after ${seconds(RECORDINGS_HOLD_LAUNCH_MAX_MS)}s although a recording still runs there; it may be lost`, detail: {} });
-    }
-
     // 4. Launch, spaced from the machine's previous launch (the machine lock
     // is held, so launches there go one at a time). Recorded before anything
     // runs, so even a launch that dies halfway counts against the cooldown.
@@ -679,7 +668,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, resumeLeftover, summary, lastLaunchOn,
+    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, resumeLeftover, summary,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); },
     shutdown() { stopping.abort(); },
