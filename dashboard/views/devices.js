@@ -828,7 +828,8 @@ export async function mount(ctx) {
   function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
     const isSel = sel && ((r.kind === 'rojo' && sel.kind === 'rojo' && sel.id === r.id) || (r.kind === 'studio' && sel.kind === 'studio' && sel.id === r.id) || (r.kind === 'copy' && sel.kind === 'copy' && sel.id === r.id));
-    const word = r.status?.word
+    const showWord = r.status?.word && r.status.word !== 'Idle';
+    const word = showWord
       ? h('span', { class: `st${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`, 'data-tip': r.status.tip },
         tone === 'crit' ? h('span', { class: 'dot bad' }) : tone === 'warn' ? h('span', { class: 'dot warn' }) : null, r.status.word)
       : null;
@@ -966,7 +967,7 @@ export async function mount(ctx) {
               return h('li', null, h('button', { class: 'dv-open-b', onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }) },
                 r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
                 h('span', { class: 'nm' }, r.name),
-                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : r.status?.word ?? '')));
+                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? 'Syncing' : (r.status?.word && r.status.word !== 'Idle' ? r.status.word : ''))));
             })),
           ] : null));
       return;
@@ -1120,17 +1121,29 @@ export async function mount(ctx) {
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
     ];
 
+    const stateText = startPage ? 'No place open' : (status.word && status.word !== 'Idle' ? status.word : '');
+    const stateBits = [];
+    if (stateText) {
+      if (status.tone === 'crit') stateBits.push(h('span', { class: 'dot bad' }));
+      else if (status.tone === 'warn') stateBits.push(h('span', { class: 'dot warn' }));
+      stateBits.push(h('span', null, stateText));
+    }
+    if (sessionNote) {
+      if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
+      stateBits.push(h('span', { class: 'muted' }, `Playtest ${sessionNote.summary}`));
+    }
+    if (syncedRojo) {
+      if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
+      stateBits.push(rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
+    }
+
     render(panelEl,
       h('div', { class: 'dv-phead' },
         h('div', { class: 'pic' }, c ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
           h('div', { class: 'ptitle', title: displayName }, displayName),
           h('div', { class: 'psub' }, subBits),
-          h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` },
-            status.tone === 'crit' ? h('span', { class: 'dot bad' }) : status.tone === 'warn' ? h('span', { class: 'dot warn' }) : null,
-            h('span', null, startPage ? 'No place open' : status.word),
-            sessionNote ? h('span', { class: 'muted' }, `· Playtest ${sessionNote.summary}`) : null,
-            syncedRojo ? ['· ', rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project)] : null),
+          stateBits.length ? h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
           !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
             class: 'btn small',
             disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
@@ -1158,7 +1171,7 @@ export async function mount(ctx) {
             agentInfo ? h('span', { class: 'muted' }, localTime(agentInfo.at)) : null),
           agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
           h('div', { class: 'dv-agent-foot' },
-            h('span', null, status.tone === 'use' ? 'Active in this window' : 'Idle'),
+            status.tone === 'use' ? h('span', null, 'Active in this window') : h('span'),
             h('button', {
               class: 'tcard-link',
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(sel.id)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),

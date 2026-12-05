@@ -456,7 +456,7 @@ export async function mount(ctx) {
               const active = Boolean(s?.inUse);
               const game = s?.place?.name || (c.project && !/^\d+$/.test(String(c.project)) ? c.project : 'Game');
               const opened = Math.max(start, Date.parse(c.openedAt) || (now - 5 * MIN));
-              const stateText = active ? 'Agent working' : c.closesAt ? `Idle · closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : 'Idle';
+              const stateText = active ? 'Agent working' : c.closesAt ? `Closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : '';
               const wPct = Math.max(8, (100 * (now - opened)) / WINDOW_PAST);
               const lPct = Math.min(100 - wPct, Math.max(0, (100 * (opened - start)) / WINDOW_PAST));
               return h('div', {
@@ -465,9 +465,9 @@ export async function mount(ctx) {
               },
               h('span', { class: 'act-lane-l' },
                 h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), c.purpose || 'Test copy'),
-                h('span', { class: 'act-lane-s' }, `${game} · ${stateText}`)),
+                h('span', { class: 'act-lane-s' }, [game, stateText].filter(Boolean).join(' · '))),
               h('span', { class: 'act-track' },
-                h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : 'Idle'),
+                h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
       }) : h('div', { class: 'card empty', style: { padding: '18px' } }, 'No machine takes playtests yet.'));
