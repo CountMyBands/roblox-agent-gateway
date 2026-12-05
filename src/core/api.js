@@ -69,7 +69,7 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean}}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
@@ -177,7 +177,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return null;
   };
 
-  function devicesMap() {
+  async function devicesMap() {
     studios.studios.refreshInBackground?.();
     const hub = router.hub();
     const listed = studios.studios.snapshot();
@@ -241,6 +241,16 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       const playSessions = c.target ? sessionsByParent.get(c.target) : null;
       return playSessions?.length ? { ...c, playSessions } : c;
     });
+    // Why a machine paired by code is down, when it is its pairing (Devices: "Pair again"):
+    // pairingRejected = the hub refused its app's token; pairingMissing = the hub keeps no token for it.
+    /** @type {Map<string, {reason: 'pairingRejected'|'pairingMissing', reasonSince: string|null}>} */
+    const pairing = new Map();
+    for (const b of router.backends.values()) {
+      if (b.state === 'connected' || b.machine?.transport?.kind !== 'device') continue;
+      const refusedAt = devices?.tokenRefusedAt?.(b.id) ?? null;
+      if (refusedAt) pairing.set(b.id, { reason: 'pairingRejected', reasonSince: refusedAt });
+      else if (!(await auth.hasDeviceToken(b.id))) pairing.set(b.id, { reason: 'pairingMissing', reasonSince: null });
+    }
     const machines = [...router.backends.values()].map((b) => {
       const mine = rows.filter((s) => s.machine === b.id);
       /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string}[]}>} */
@@ -268,6 +278,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         signInSince: signedIn[b.id]?.since ?? null,
         reach: { kind: b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC', ...(via ? { via } : {}) },
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
+        ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         projects: [...groups.values()],
       };
@@ -320,9 +331,11 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
     return features.launch.userActions.check(String(req.query.id ?? ''));
   }));
-  api.post('/studio-action', need('hub', 'save, publish, restart or stop Studio windows'), full('save, publish, restart or stop Studio windows'), route(async (req) => {
+  api.post('/studio-action', need('hub', 'save, publish, restart or stop Studio windows'), full('save, publish, restart or stop Studio windows'), route(async (req, res) => {
     if (!features.launch) throw Object.assign(new Error('Window buttons are not available here.'), { status: CONFLICT });
     const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
+    // Roblox was busy: the panel says so calmly, with Try again and Roblox's own words (technical) folded.
+    if (!out.ok && out.busy) { res.status(CONFLICT); return { error: out.error, busy: true, technical: out.technical ?? null }; }
     if (!out.ok) throw Object.assign(new Error(out.error ?? 'failed'), { status: CONFLICT });
     return out;
   }));

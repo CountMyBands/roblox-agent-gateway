@@ -253,6 +253,45 @@ test('the link needs a device token of a machine paired by code; the admin heade
   } finally { await gw.close(); }
 });
 
+test('the Devices map says when a paired machine is down because of its pairing: pairingMissing, then pairingRejected, gone once it connects', async () => {
+  const { gw, api } = await hub();
+  const machineOf = async (id) => (await api('GET', '/devices-map')).body.machines.find((m) => m.id === id);
+  try {
+    const paired = await pairRaw(gw.devices.base);
+    // Paired, not connected yet: down for the usual reason, nothing about its pairing.
+    assert.equal((await machineOf(paired.machine)).reason, undefined);
+    const first = raw(gw.devices.url, paired.token);
+    await first.opened;
+    first.hello();
+    await waitFor(() => gw.devices.connected(paired.machine), 5000, 'the raw app to connect');
+    assert.equal((await machineOf(paired.machine)).reason, undefined, 'never while connected');
+
+    // Unpaired: the hub keeps no token for it.
+    assert.equal((await api('DELETE', `/devices/${paired.machine}/tokens`)).status, 200);
+    await first.closed;
+    const missing = await machineOf(paired.machine);
+    assert.deepEqual([missing.reason, missing.reasonSince], ['pairingMissing', null]);
+
+    // Its app tries again with the old token, from the address it last came from: refused, and Devices names it.
+    const again = raw(gw.devices.url, paired.token);
+    await again.closed;
+    assert.equal(again.out.status, 401);
+    const rejected = await machineOf(paired.machine);
+    assert.equal(rejected.reason, 'pairingRejected');
+    assert.ok(Date.parse(rejected.reasonSince) > 0);
+    assert.equal((await machineOf('win')).reason, undefined, 'this PC is never named');
+
+    // A new token for it (the hub's re-pair): it connects and the reason goes.
+    const token = (await api('POST', `/devices/${paired.machine}/tokens`)).body.token;
+    const back = raw(gw.devices.url, token);
+    await back.opened;
+    back.hello();
+    await waitFor(() => gw.devices.connected(paired.machine), 5000, 'the re-paired app to connect');
+    assert.equal((await machineOf(paired.machine)).reason, undefined);
+    back.ws.close();
+  } finally { await gw.close(); }
+});
+
 test('an app on another protocol is refused with a line that says to update', async () => {
   const { gw } = await hub();
   try {

@@ -278,6 +278,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const lastGone = new Map();
   /** @type {Map<string, string>} each machine's agent address, as its app last said */
   const agentAt = new Map();
+  /** @type {Map<string, string>} where each machine's app last connected from, to name the machine a refused token came from */
+  const lastFrom = new Map();
+  /** @type {Map<string, string>} when the hub last refused each machine's token (Devices: "Pair again"); gone once it connects */
+  const tokenRefused = new Map();
   /** @type {{state: string, host: string|null}} the device port on the tailnet: 'pending'|'disabled'|'skipped'|'unavailable'|'published'|'failed: ...' */
   const tailnet = { state: 'pending', host: null };
   /** The last refusal recorded: an app that keeps trying is recorded once, not every DEVICES_CLIENT_REFUSED_PAUSE_MS, until one connects. */
@@ -647,6 +651,17 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /** @param {http.IncomingMessage} req */
   const address = (req) => req.socket.remoteAddress ?? null;
+
+  /**
+   * A token refused at the door names no machine, so it is put on the one machine paired by code,
+   * not connected now, whose app last connected from that address; none or more than one: nobody.
+   * @param {string|null} from
+   */
+  function noteTokenRefused(from) {
+    if (!from) return;
+    const near = [...machines().values()].filter((b) => b.machine?.transport?.kind === 'device' && !sessions.has(b.id) && lastFrom.get(b.id) === from);
+    if (near.length === 1) tokenRefused.set(near[0].id, new Date(now()).toISOString());
+  }
   /** @type {WeakSet<Socket>} links that came in over TLS (DEVICES_LINK_TLS) */
   const overTls = new WeakSet();
 
@@ -667,6 +682,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       app, v2, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null, tls: overTls.has(socket),
     };
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
+    if (from) lastFrom.set(machine, from);
+    tokenRefused.delete(machine);
     lastRefusal = '';
     // DEVICES_ONE_CONNECTION_PER_DEVICE: the newest wins, as in v2.
     const old = sessions.get(machine);
@@ -786,6 +803,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     try { caller = await authorize(req); } catch { caller = null; }
     const machine = caller?.device;
     if (!machine) {
+      noteTokenRefused(address(req));
       refuseUpgrade(socket, req, UNAUTHORIZED, 'devices.DEVICES_LINK_NEEDS_TOKEN', DEVICES_LINK_NEEDS_TOKEN_TEXT, `Refused a device link from ${req.socket.remoteAddress ?? 'an unknown address'}: no valid device token`);
       return;
     }
@@ -1137,6 +1155,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     get tailnet() { return { ...tailnet }; },
     /** Whether a machine's app is connected now. @param {string} machine */
     connected: (machine) => sessions.has(machine),
+    /** When the hub last refused this machine's app's token, while it is not connected; else null. @param {string} machine */
+    tokenRefusedAt: (machine) => (sessions.has(machine) ? null : tokenRefused.get(machine) ?? null),
     /** Where the device port listens ({port, local, lan}). */
     get listening() { return { ...listening }; },
     /** ws:// URL of the link on this PC (tests). */

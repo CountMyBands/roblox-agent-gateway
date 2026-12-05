@@ -107,7 +107,12 @@ export function createAuth({ secrets, adminToken, machines }) {
   /** Revokes one token of a machine. @param {string} machine @param {string} token @returns {Promise<boolean>} */
   const revokeDeviceToken = (machine, token) => secrets.delete(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.${sha256(token)}`);
 
-  return { callerOf, issueDeviceToken, revokeDeviceTokens, revokeDeviceToken, header: NETWORK_ADMIN_TOKEN_HEADER };
+  /** Whether the hub keeps any token for a machine (only hashes are looked at; never a token). @param {string} machine @returns {Promise<boolean>} */
+  async function hasDeviceToken(machine) {
+    try { return (await secrets.names(`${DEVICES_TOKEN_SECRET_PREFIX}${machine}.`)).length > 0; } catch { return true; }
+  }
+
+  return { callerOf, issueDeviceToken, revokeDeviceTokens, revokeDeviceToken, hasDeviceToken, header: NETWORK_ADMIN_TOKEN_HEADER };
 }
 
 /** @typedef {ReturnType<typeof createAuth>} Auth */
