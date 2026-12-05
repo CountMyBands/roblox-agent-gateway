@@ -16,7 +16,7 @@ import { errorText } from '../machines/backend.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
-import { TOOLS_LEGACY_HIDDEN, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
+import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 
 /**
@@ -428,8 +428,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   // off: what the router refuses (router.toolsOff), so a machine's grid shows a tool off everywhere as locked off.
   api.get('/tools', need('any'), route(() => {
     const never = new Set([...TOOLS_LEGACY_HIDDEN, ...TOOLS_SHADOWED]);
-    const machines = Object.fromEntries([...router.backends.values()].map((b) => [b.id, b.tools.map((t) => t.name).filter((n) => !never.has(n))]));
     const gateway = [...router.features.values()].filter((f) => !f.hidden).map((f) => f.name);
+    // TOOLS_MACHINE_ARGUMENT: open_place and open_test_copy obey each machine's switches, so each machine lists them too.
+    const perMachine = TOOLS_MACHINE_ARGUMENT.filter((n) => gateway.includes(n));
+    const machines = Object.fromEntries([...router.backends.values()].map((b) => [b.id, [...new Set([...b.tools.map((t) => t.name), ...perMachine])].filter((n) => !never.has(n))]));
     const off = { everywhere: router.toolsOff().everywhere, machines: Object.fromEntries([...router.backends.keys()].map((id) => [id, router.toolsOff(id).here])) };
     // TOOLS_PLAIN_NAMES: what Settings shows above each tool's id.
     return { gateway, machines, off, names: TOOLS_PLAIN_NAMES };

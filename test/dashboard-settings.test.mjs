@@ -174,6 +174,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal(tools.status, 200);
     assert.ok(tools.body.machines.win.includes('execute_luau'), 'a machine\'s Studio tools');
     assert.ok(Array.isArray(tools.body.machines.agent));
+    assert.ok(['open_place', 'open_test_copy'].every((n) => tools.body.machines.agent.includes(n)), 'each machine can switch off opening places there (TOOLS_MACHINE_ARGUMENT)');
     assert.ok(tools.body.gateway.includes('open_test_copy'), 'the gateway\'s own tools');
     assert.equal(tools.body.names.open_test_copy, 'Open a test copy', 'the plain names Settings shows (TOOLS_PLAIN_NAMES)');
     assert.equal((await g.api('GET', '/tools', undefined, { as: null })).status, 401, 'needs a token');
