@@ -24,6 +24,17 @@ export const SCREENING_COMMAND = 'codex';
 export const SCREENING_ENGINE_LABELS = Object.freeze({ claude: 'Claude Code', codex: 'Codex' });
 
 /**
+ * Models offered in the Settings dropdown for screening.model and screening.fallbackModel, by engine. Only suggestions: the box still takes any model name, and empty ("Engine default") uses the engine's own default.
+ *
+ * Why: So nobody has to type or remember a model id (the user, 2026-12-04). Update this list when an engine ships new models; it is the only place it lives.
+ * v2: none (v2 had a free text box)
+ */
+export const SCREENING_MODEL_SUGGESTIONS = Object.freeze({
+  codex: Object.freeze(['gpt-5.6-luna', 'gpt-reserve']),
+  claude: Object.freeze(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2']),
+});
+
+/**
  * What a person and the Activity feed are told when the chosen screening engine's program is not installed; {placeholders} are filled in at runtime.
  *
  * Why: A missing program must hold the request for a person with a reason that names the setting, never pass it silently. The wording keeps "Could not run '...':" and "not found on PATH" so it stays a local failure (SCREENING_LOCAL_FAILURE_PATTERN): no fallback hides a wrong setting.

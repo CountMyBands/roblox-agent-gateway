@@ -76,6 +76,10 @@
 .set-text { width: 230px; height: 32px; }
 .set-text::placeholder { color: var(--faint); }
 .set-text[disabled] { background: transparent; cursor: default; }
+/* A text setting with suggestions: dropdown, plus a box when "Other…" is picked. */
+.set-pickrow { display: flex; gap: 8px; align-items: center; }
+.set-pick { width: 230px; height: 32px; font-family: var(--mono); font-size: 12px; cursor: pointer; }
+.set-pickrow .set-text { width: 180px; }
 .set-ctl .seg button { height: 30px; padding: 0 12px; }
 .set-ctl .seg button[disabled], .switch[disabled] { cursor: default; opacity: .6; }
 .set-ctl .switch { width: 34px; }

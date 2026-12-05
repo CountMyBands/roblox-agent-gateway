@@ -1,0 +1,25 @@
+// The model dropdowns in Settings (the user, 2026-12-04): each model setting offers
+// the models of the engine it belongs to, from one documented constant, and
+// every offered name is one the gateway would accept on a command line.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { SCREENING_MODEL_SUGGESTIONS, SCREENING_MODEL_NAME_PATTERN, SCREENING_ENGINE_LABELS } from '../src/constants/screening.js';
+
+test('screening model settings suggest models by their own engine, from SCREENING_MODEL_SUGGESTIONS', () => {
+  const r = createRegistry();
+  assert.deepEqual(r.def('screening.model').type.suggest, { by: 'screening.engine', values: SCREENING_MODEL_SUGGESTIONS });
+  assert.deepEqual(r.def('screening.fallbackModel').type.suggest, { by: 'screening.fallbackEngine', values: SCREENING_MODEL_SUGGESTIONS });
+  assert.equal(r.get('screening.model'), '', 'empty (engine default) stays the default');
+  assert.equal(r.def('screening.model').type.kind, 'text', 'free text still works');
+});
+
+test('every engine has suggestions, and every suggestion passes the model-name check', () => {
+  const ok = new RegExp(SCREENING_MODEL_NAME_PATTERN);
+  for (const engine of Object.keys(SCREENING_ENGINE_LABELS)) {
+    const list = SCREENING_MODEL_SUGGESTIONS[engine];
+    assert.ok(list?.length, `${engine} has suggestions`);
+    for (const m of list) assert.ok(ok.test(m), `${m} is a valid model name`);
+  }
+  assert.ok(SCREENING_MODEL_SUGGESTIONS.codex.includes('gpt-5.6-luna') && SCREENING_MODEL_SUGGESTIONS.codex.includes('gpt-reserve'));
+});

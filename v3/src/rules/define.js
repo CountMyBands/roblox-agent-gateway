@@ -66,8 +66,12 @@ export const t = {
   choice: (options) => ({ kind: 'choice', options }),
   /** @returns {RuleType} a set of machine names */
   machines: () => ({ kind: 'machines' }),
-  /** @returns {RuleType} */
-  text: () => ({ kind: 'text' }),
+  /**
+   * Free text. `suggest` offers a dropdown of likely values next to the box,
+   * chosen by another rule's value (e.g. models by engine); typing still works.
+   * @param {{suggest?: {by: string, values: Record<string, readonly string[]>}}} [o] @returns {RuleType}
+   */
+  text: (o = {}) => ({ kind: 'text', ...(o.suggest ? { suggest: o.suggest } : {}) }),
   /** @param {'string'|'number'} [item] @returns {RuleType} */
   list: (item = 'string') => ({ kind: 'list', item }),
 };

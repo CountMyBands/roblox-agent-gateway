@@ -109,6 +109,11 @@ export function modelHint(engine) {
   return { placeholder: `${CHOICE_LABEL[engine] ?? engine} default`, off: false };
 }
 
+/** The dropdown value that opens a text box for a name the list doesn't offer. */
+const OTHER = '__other';
+/** Rules whose "Other…" text box is open although the value is empty or listed. */
+const customOpen = new Set();
+
 /** How many changes Recent changes lists. */
 export const RECENT_CHANGES = 12;
 
@@ -387,6 +392,29 @@ export async function mount(ctx) {
       case 'text': case 'machines': {
         const engine = MODEL_OF_ENGINE[rule.id] ? rules().get(MODEL_OF_ENGINE[rule.id])?.global?.value : undefined;
         const hint = engine === undefined ? null : modelHint(engine);
+        // Suggested values (e.g. models for the chosen engine, SCREENING_MODEL_SUGGESTIONS):
+        // a dropdown with "<Engine> default" first and "Other…" last; Other opens a text box.
+        const offered = t.suggest && !hint?.off ? (t.suggest.values?.[rules().get(t.suggest.by)?.global?.value] ?? []) : [];
+        if (offered.length) {
+          const cur = typeof v === 'string' ? v : '';
+          const custom = customOpen.has(rule.id) || (cur !== '' && !offered.includes(cur));
+          const pick = h('select', {
+            class: 'field set-pick', 'aria-label': rule.title, 'data-fk': `${o.fk}:pick`, disabled: ro,
+            onchange: (e) => {
+              const val = e.target.value;
+              if (val === OTHER) { customOpen.add(rule.id); draw(); return; }
+              customOpen.delete(rule.id); if (val !== cur) set(val); else draw();
+            },
+          },
+          h('option', { value: '', selected: !custom && cur === '' }, hint?.placeholder ?? 'Engine default'),
+          offered.map((m) => h('option', { value: m, selected: !custom && cur === m }, m)),
+          h('option', { value: OTHER, selected: custom }, 'Other…'));
+          return h('div', { class: 'set-pickrow' }, pick, custom ? h('input', {
+            class: 'field set-text mono', type: 'text', value: cur, 'aria-label': `${rule.title}, other`, 'data-fk': o.fk, disabled: ro, placeholder: 'Model name',
+            onchange: (e) => set(e.target.value.trim()),
+            onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+          }) : null);
+        }
         return h('input', {
           class: `field set-text${hint ? ' mono' : ''}`, type: 'text', value: hint?.off ? '' : Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro || hint?.off,
           placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : hint?.placeholder ?? EMPTY_MEANS[rule.id] ?? '',
