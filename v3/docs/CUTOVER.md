@@ -101,4 +101,9 @@ v3's own folder (`agent-gateway-v3`) stays for the next try; the import only fil
 
 - `node bin/dev.mjs` runs as the product (4747, full mode). Next to the installed app, always pass `--beside` (dev ports, observe mode).
 - Paired machines (agent, igloo) update to 3.0.N through the release; they pair again by code from the hub (Add a machine > Code) if their v2 pairing does not carry over.
+- **Follow-ups right after** (agreed 2026-12-04):
+  - TLS on the device link's port (the user: a, right after the cut-over; LAN Rojo sync is already encrypted).
+  - The plugin panel on a paired machine lists its projects (today only on the hub).
+  - Activity's refusal entries that still say "watching only".
+  - A no-op import re-run should not write a `before-v2-import` backup folder.
 - **Keep v2's data folder** (`%APPDATA%/roblox-agent-gateway`). It is the rollback, and the imported upload request cards read their images from its `snapshots/` (parity N3). Delete it only once no imported request is pending and the history it shows is no longer wanted.
