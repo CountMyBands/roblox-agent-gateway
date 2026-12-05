@@ -541,16 +541,16 @@ export function resolveStudios(studios, processes) {
         return title && lower(title) !== 'roblox studio' && !PLACE_FILE_NAME.test(title) ? stripPlaceIdSuffix(title) : null;
       })();
       if (isPublished) {
-        displayName = cleanPlace || procTitle || cleanReported || 'Studio window';
+        displayName = cleanPlace || procTitle || cleanReported || 'Unidentified Studio';
       } else {
-        displayName = cleanPlace || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || stripPlaceIdSuffix(s.reportedName) || 'Studio window';
+        displayName = cleanPlace || (fileName ? baseName(fileName) : null) || (procFile ? baseName(procFile) : null) || (proc ? processPlaceName(proc) : null) || stripPlaceIdSuffix(s.reportedName) || 'Unidentified Studio';
         if (fileName) agentName = fileName;
       }
     } else {
       const fromProc = proc ? processPlaceName(proc) : null;
       displayName = fromProc
         || (s.unresponsive ? 'Unresponsive Studio'
-          : s.listedForSeconds !== null && s.listedForSeconds !== undefined && s.listedForSeconds < HEALTH_STARTING_WINDOW_SECONDS ? 'Opening Studio' : 'Studio window');
+          : s.listedForSeconds !== null && s.listedForSeconds !== undefined && s.listedForSeconds < HEALTH_STARTING_WINDOW_SECONDS ? 'Opening Studio' : 'Unidentified Studio');
     }
 
     out.set(id, {

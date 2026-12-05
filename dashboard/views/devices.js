@@ -90,7 +90,7 @@ export function readableStudioName(studio, id) {
     if (role === 'client') return num ? `Playtest player ${num}` : 'Playtest client';
     return 'Playtest window';
   }
-  return 'Studio window';
+  return 'Unidentified Studio';
 }
 
 /**
@@ -451,9 +451,7 @@ const RAW_STUDIO_ID = /^[\w.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 export function studioName(w, s) {
   const id = String(w.target_studio_id ?? s?.id ?? '');
   if (w.kind === 'testCopy' && s?.purpose && s.purpose !== id && !RAW_STUDIO_ID.test(String(s.purpose))) return String(s.purpose);
-  // One naming rule (readableStudioName); its plain last resort reads "Unidentified Studio" here (the user, via the orchestrator).
-  const name = readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
-  return name === 'Studio window' ? 'Unidentified Studio' : name;
+  return readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
 }
 
 /**

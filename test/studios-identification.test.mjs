@@ -174,7 +174,7 @@ test('resolveStudios distinguishes open_place agent windows, orphaned copy files
   assert.equal(res.get('mac:young').owner, 'unknown');
   assert.equal(res.get('mac:young').displayName, 'Opening Studio');
   assert.equal(res.get('mac:mystery').owner, 'unknown');
-  assert.equal(res.get('mac:mystery').displayName, 'Studio window');
+  assert.equal(res.get('mac:mystery').displayName, 'Unidentified Studio');
 });
 
 test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process identify every window and keep play-session IDs targetable', async (t) => {
