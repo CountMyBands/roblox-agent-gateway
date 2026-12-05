@@ -64,11 +64,12 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
+ *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  * @returns {import('express').Router}
  */
-export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding }) {
+export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding, devices }) {
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -276,14 +277,24 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     /** A Rojo route whose answer carries its own status. @param {(req: import('express').Request) => *} fn */
     const rojoRoute = (fn) => route(async (req, res) => { send(res, await fn(req)); });
     api.get('/rojo/projects', need('any'), route(() => ({ projects: R.list(), summary: R.summary() })));
-    api.post('/rojo/projects', need('hub', 'add Rojo projects'), route((req, res) => {
-      const out = R.add({ projectPath: req.body?.projectPath, start: req.body?.start === true });
+    /**
+     * full() only when the action reaches another machine: a project hosted
+     * there (Rojo runs on it over its SSH link). On this PC it is not needed.
+     * @param {string} what @param {(req: import('express').Request) => boolean} reaches
+     */
+    const fullWhen = (what, reaches) => (/** @type {import('express').Request} */ req, /** @type {import('express').Response} */ res, /** @type {import('express').NextFunction} */ next) => {
+      if (reaches(req)) full(what)(req, res, next); else next();
+    };
+    const otherMachine = (/** @type {*} */ m) => m != null && m !== '' && String(m) !== router.hub();
+    // body.machine: a project whose folder is on that machine, served there (features/rojo/remote.js); default this PC.
+    api.post('/rojo/projects', need('hub', 'add Rojo projects'), fullWhen('add Rojo projects on another machine', (req) => otherMachine(req.body?.machine)), route(async (req, res) => {
+      const out = await R.add({ projectPath: req.body?.projectPath, start: req.body?.start === true, machine: req.body?.machine });
       send(res, out, out?.existing ? undefined : CREATED);
     }));
     for (const action of /** @type {const} */ (['start', 'stop', 'restart'])) {
       api.post(`/rojo/projects/:id/${action}`, need('hub', `${action} Rojo projects`), full(`${action} Rojo servers`), rojoRoute((req) => R.act(req.params.id, action)));
     }
-    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), rojoRoute((req) => R.remove(req.params.id)));
+    api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), fullWhen('stop Rojo on another machine', (req) => Boolean(R.remoteHost(req.params.id))), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
     api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
@@ -383,6 +394,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   api.delete('/devices/:machine/tokens', need('hub', 'unpair devices'), route(async (req) => {
     const machine = req.params.machine;
     const revoked = await auth.revokeDeviceTokens(machine);
+    // Its app's device link goes at once, not at its next reconnect (machines/deviceLink.js).
+    devices?.drop(machine, 'unpaired');
     const couldApprove = router.backends.has(machine) && rules.effective('devices.canApprove', { machine }).from === 'machine';
     if (couldApprove) store.set({ rule: 'devices.canApprove', scope: 'machine', target: machine, value: undefined, by: 'unpair' });
     activity.decide({

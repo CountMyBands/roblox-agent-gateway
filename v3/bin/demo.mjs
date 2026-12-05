@@ -9,7 +9,10 @@
 // ports (4747/4748/4750/4760), v2's Rojo port 34871 or the v3 dev port.
 //
 // It is seeded to look like the user's real setup: the hub "Windows PC", "the user's
-// MacBook" (playtests) and "Second PC" (signed out); Studios, two test
+// MacBook" (playtests) and "Second PC" (signed out), plus "Studio-iMac", a
+// machine paired by code whose app (the real device client, in-process, with
+// its own mock Studio MCP server) is connected over the device link on a free
+// loopback port; Studios, two test
 // copies with purposes, two Rojo projects (one syncing), uploads waiting,
 // Activity with gateway decisions and a couple of test runs.
 //
@@ -24,6 +27,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway } from '../src/core/gateway.js';
+import { createDeviceClient } from '../src/devices/client.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
 import { FakeClock, FakePlaceHost, FakeStudios } from '../src/machines/placeHostFake.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../src/constants/testCopies.js';
@@ -36,8 +41,8 @@ const SIX = Number(opt('--machines') ?? 3) >= 6;
 const OBSERVE = args.includes('--observe');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
-/** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev port. */
-const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 34871]);
+/** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
+const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 34871]);
 if (RESERVED.has(PORT)) {
   console.error(`Port ${PORT} belongs to the live gateway or Rojo; the demo never uses it. Leave --port out for a free one.`);
   process.exit(2);
@@ -161,6 +166,8 @@ const scriptedCopies = { copies: { open: async (/** @type {*} */ a) => ({ ok: tr
 
 const gw = await createGateway({
   machines, dataDir, port: PORT, mode: 'full',
+  // The device port on a free loopback port, for the paired "Studio-iMac".
+  devicePort: 0,
   deps: testDeps({
     fetch: roblox.fetch,
     now,
@@ -186,10 +193,22 @@ const gw = await createGateway({
   }),
 });
 
+// The paired machine's app (src/devices/client.js), in this process: its token stays in memory.
+const PAIRED = 'studio-imac';
+const deviceHost = new FakePlaceHost({ machine: PAIRED, os: 'mac', remote: false, clock });
+const deviceApp = createDeviceClient({
+  secrets: new MemorySecretStore(), placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin',
+  studioMcp: {
+    kind: 'local', command: process.execPath, args: [MOCK],
+    env: { MOCK_NAME: PAIRED, MOCK_STUDIOS: JSON.stringify([{ id: 'obby', name: 'Obby Rush' }]), MOCK_PLACES: JSON.stringify({ obby: PLACES.obby }) },
+  },
+});
+
 let stopped = false;
 async function stop(code = 0) {
   if (stopped) return;
   stopped = true;
+  await deviceApp.stop().catch(() => {});
   await Promise.race([gw.close().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* best effort */ }
   process.exit(code);
@@ -287,6 +306,18 @@ try {
   // "Agent working": an agent's call is running in the hub's Hollow Game and in the alley copy (until the demo stops).
   const forever = () => new Promise(() => {});
   for (const id of ['win:harbor', 'agent:alley', ...(SIX ? ['build:arena'] : [])]) void gw.features.studios.studios.busyWhile(id, forever);
+
+  // A machine paired by code: Add a machine > Code makes a code, the app on
+  // "Studio-iMac" sends it and connects over the device link. Its Studio is the
+  // mock, its place host a fake; both answer through the link.
+  const code = (await api('POST', '/devices/pairing'))?.code;
+  deviceHost.logSignIn('success', Date.now() - 30 * MINUTE);
+  await deviceApp.pair({ hubUrl: /** @type {string} */ (gw.devices.base), code });
+  deviceApp.start();
+  await waitFor(() => gw.backends.get(PAIRED)?.state === 'connected', 30000, 'the paired machine to connect');
+  await gw.features.signIn.watch.check(PAIRED, { maxAgeMs: 0 });
+  await call('list_roblox_studios', { intent: 'See which Studios are open' });
+  await call('execute_luau', { target_studio_id: `${PAIRED}:obby`, datamodel_type: 'Edit', code: 'return #workspace.Checkpoints:GetChildren()', intent: 'Count the obby checkpoints on the iMac' });
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);
@@ -308,7 +339,7 @@ const device = await api('POST', '/devices/agent/tokens');
 if (OBSERVE) gw.router.mode = 'observe';
 const urls = { base, admin: `${base}/#admin=${gw.adminToken()}`, device: device?.token ? `${base}/#device=${device.token}` : null };
 if (URL_FILE) fs.writeFileSync(path.resolve(URL_FILE), `${JSON.stringify(urls, null, 2)}\n`);
-console.log(`Demo gateway (${gw.router.mode} mode, ${machines.length} machines) on ${base}`);
+console.log(`Demo gateway (${gw.router.mode} mode, ${gw.backends.size} machines, '${PAIRED}' paired by code) on ${base}`);
 console.log(`Dashboard: ${urls.admin}`);
 if (urls.device) console.log(`Device:    ${urls.device}`);
 console.log('Ctrl+C stops it.');

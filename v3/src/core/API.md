@@ -42,20 +42,20 @@ No Origin check (rebuild plan §3.3). A request proves its caller with a token (
 | `POST /api/accounts/:id/verify` | hub** | tests the stored cookie with Roblox: `{ok, identity}` |
 | `DELETE /api/accounts/:id` | hub** | removes it and every secret it held |
 | `POST /api/devices/:machine/tokens` | hub | `{machine, token}`: a new device token, shown once |
-| `DELETE /api/devices/:machine/tokens` | hub | Unpair: `{machine, revoked}`. Revokes all of that machine's tokens (`DEVICES_UNPAIR_REVOKES_ALL_TOKENS`); `devices.canApprove` goes back to its default, so a device paired again starts view-only. A Decision in Activity. |
+| `DELETE /api/devices/:machine/tokens` | hub | Unpair: `{machine, revoked}`. Revokes all of that machine's tokens (`DEVICES_UNPAIR_REVOKES_ALL_TOKENS`); `devices.canApprove` goes back to its default, so a device paired again starts view-only; its app's device link is dropped at once. A Decision in Activity. |
 | `POST /api/devices/pairing` | hub | Add a machine > Code: `{code, expiresAt, ttlMs}` (201). A new `DEVICES_PAIR_CODE_DIGITS`-digit code, shown only in this answer; it replaces any code waiting and works once, for `DEVICES_PAIR_CODE_TTL_MS`. |
 | `GET /api/devices/pairing` | hub | `{state: 'none'\|'waiting'\|'paired'\|'expired'\|'locked', expiresAt, machine: {id, label, os}\|null, pairedAt}`: what became of the newest code (never the code) |
 | `DELETE /api/devices/pairing` | hub | drops the code waiting; answers the status |
-| `POST /api/pair` | **no token** | The joining device: body `{code, hostname, os: 'windows'\|'mac'}` (also `win32`, `darwin`). `{machine, label, os, token}` (201): the machine is added (reached through its app, `transport.kind: 'device'`), named after its host name (`-2`… when taken), labelled with it (editable: `machines.label`), and given a device token. Refusals (each a Decision): wrong, used or no code 403 (`DEVICES_PAIR_CODE_SINGLE_USE`), expired 403 (`DEVICES_PAIR_CODE_TTL_MS`), the `DEVICES_PAIR_CODE_MAX_ATTEMPTS`th wrong code voids the code: 429 until the hub makes a new one; not Mac or Windows 400 (`MACHINES_ADD_OS`). A bad report costs no attempt. |
+| `POST /api/pair` | **no token** | Also answered on the device port (below), so a machine on the network can pair. The joining device: body `{code, hostname, os: 'windows'\|'mac'}` (also `win32`, `darwin`). `{machine, label, os, token}` (201): the machine is added (reached through its app, `transport.kind: 'device'`), named after its host name (`-2`… when taken), labelled with it (editable: `machines.label`), and given a device token. Refusals (each a Decision): wrong, used or no code 403 (`DEVICES_PAIR_CODE_SINGLE_USE`), expired 403 (`DEVICES_PAIR_CODE_TTL_MS`), the `DEVICES_PAIR_CODE_MAX_ATTEMPTS`th wrong code voids the code: 429 until the hub makes a new one; not Mac or Windows 400 (`MACHINES_ADD_OS`). A bad report costs no attempt. |
 | `POST /api/machines/ssh/check` | hub | Add a machine > SSH, the dry check (reaches nothing; allowed while watching): body `{address: 'user@host', name?}` (or `{host, user, name?}`). `{user, host, address, id, label}`: the name it would get. |
 | `POST /api/machines/ssh` | hub, full | The same body. Tests the address with the hub's own SSH setup (`MACHINES_SSH_REUSE_KEY`; no key is ever sent), tells a Mac from a Windows PC, checks Studio is there, and adds the machine with SSH reach: `{machine: {id, label, os, reach: 'ssh'}, steps}` (201). In observe mode 409 (`GATEWAY_MODE`), nothing runs. |
 | `GET /api/rojo/projects` | any | `{projects, summary: {running, configured, rojo, managerPort, machines}}` |
-| `POST /api/rojo/projects` | hub | body `{projectPath, start?}`. `{project, existing?}`, 201 when new |
+| `POST /api/rojo/projects` | hub | body `{projectPath, start?, machine?}`. `{project, existing?}`, 201 when new. `machine` (not the hub): a project whose folder is on that machine, served there over its SSH link (a Mac that may host, `rojo.mayHost`); refused in observe mode (409), since it reaches that machine |
 | `POST /api/rojo/projects/:id/start\|stop\|restart` | hub | `{project}` |
-| `DELETE /api/rojo/projects/:id` | hub | `{removed}` |
+| `DELETE /api/rojo/projects/:id` | hub | `{removed}`. A project hosted on another machine: refused in observe mode (409); `{error}` (400) when its server there could not be stopped (the project stays) |
 | `GET /api/rojo/projects/:id/logs` | any | `{project, lines, logPath}` |
 | `DELETE /api/rojo/projects/:id/logs` | hub | `{ok, lines: []}` |
-| `POST /api/rojo/plugin/install` | hub | body `{machine?}`: this PC by default, or that machine (a Mac, over its SSH link). `{installed, machine}`, or `{error}` (500) |
+| `POST /api/rojo/plugin/install` | hub | body `{machine?}`: this PC by default, or that machine (a Mac, over its SSH link). `{installed, gatewayPlugin?, machine}` (`gatewayPlugin`: the gateway's own plugin, written beside Rojo Multiplex while `ROJO_PLUGIN_MANAGED`), or `{error}` (500) |
 | `GET /api/rojo/projects/:id/windows` | any | the project picker: `{project, holder, windows}` (`features/rojo/README.md`) |
 | `POST /api/rojo/projects/:id/sync` | hub | body `{action: 'move'\|'disconnect'\|'none', target_studio_id?}`. `{ok, action, holder, previous?, released?}`. A move is the user's: it may take a project from any window, the user's own included. |
 
@@ -84,6 +84,17 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
 
 A project's key is the place id when it is known, otherwise the Rojo project's name. Studios with neither are grouped under `key: null`. A test copy is named by its `purpose`, the agent's `purpose` argument or else the call's intent, and never "Test copy". Studios come from the studios feature's caches (`snapshot()`), so reading the map never asks a Studio anything.
 
+## The device port
+
+A machine paired by code is reached through the gateway app on it (`src/machines/deviceLink.js` on the hub, `src/devices/client.js` in the app). The hub listens on the device port (`DEVICES_PORT`; `DEVICES_V3_DEV_PORT` until the cut-over; `bin/dev.mjs --device-port`), on 127.0.0.1 and, with `devices.allowLan`, on the LAN address. It answers only:
+
+| Route | Who | What |
+|---|---|---|
+| `POST /api/pair` | **no token** | the code exchange, as above |
+| `GET <DEVICES_LINK_PATH>` (WebSocket upgrade, `/devices`) | a device token (`Authorization: Bearer`) of a machine paired by code | the device link. No or a revoked token 401 (`DEVICES_LINK_NEEDS_TOKEN`), a token of a machine reached another way 403 (`DEVICES_LINK_APP_MACHINES_ONLY`); the body is `{error, reason}`. The admin header counts for nothing here. |
+
+Everything else is 404. On the link the app says hello (`DEVICES_PROTOCOL_VERSION`, host name, OS, app version; another protocol is refused with a line that says to update), the hub welcomes it and drives (`DEVICES_HUB_DRIVEN_ONLY`): it opens the machine's Studio MCP session through the app (the machine's Backend uses it as its transport, so every Studio call works as for an SSH machine), runs the app's own place host (`host.*`; place files and captures in pieces of `DEVICES_LINK_CHUNK_BYTES`) and asks for system info. One connection per machine (the newest wins), heartbeats (`DEVICES_HEARTBEAT_MS`, `DEVICES_MISSED_HEARTBEATS`), messages up to `DEVICES_MAX_MESSAGE_MB`. While the app is away the machine is down (`MACHINES_DEVICE_LINK_WAITING_MESSAGE`); it comes back when the app reconnects. Observe mode still refuses non-read-only tools in the router.
+
 ## Not here yet
 
-There is no push stream: the dashboard polls. Uploads' `events` and the test-copy Activity entries are the cues a later WebSocket would send. The device link itself (`DEVICES_PORT`: the app's connection to the hub, and through it the paired machine's Studio) is not built yet, so `POST /api/pair` is reachable on 127.0.0.1 only and a machine paired by code shows as down (`MACHINES_DEVICE_LINK_WAITING_MESSAGE`).
+There is no push stream: the dashboard polls. Uploads' `events` and the test-copy Activity entries are the cues a later WebSocket would send. The device port does not serve the dashboard to paired machines yet (v2 did), and Tailscale publishing of it (`DEVICES_TAILSCALE_PUBLISH`) is not run, so devices reach it on the LAN or through a route set up by hand.

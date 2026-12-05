@@ -285,8 +285,8 @@ export const MACHINES_SSH_FAILURES_TEXT = 'SSH failed. Run ssh {user}@{host} her
 /**
  * Why a machine paired by code has no Studio link yet; {machine} is its name.
  *
- * Why: A machine paired by code runs the gateway app, whose Studio MCP link (the device link on DEVICES_PORT) is not built in v3 yet, so it shows as down with this reason instead of a missing command.
+ * Why: A machine paired by code is reached only through its gateway app's device link (src/machines/deviceLink.js, on DEVICES_PORT); while the app is not connected the machine is down with this reason, and it comes back by itself when the app reconnects.
  * v2: lib/devices.js (devices connected their RAG client over ws://<hub>:4760/devices)
  * Applies to: Devices, Settings, gateway_status
  */
-export const MACHINES_DEVICE_LINK_WAITING_MESSAGE = "machine '{machine}' is reached through its gateway app, and the device link is not built in v3 yet";
+export const MACHINES_DEVICE_LINK_WAITING_MESSAGE = "machine '{machine}' is reached through its gateway app, which is not connected to the hub";

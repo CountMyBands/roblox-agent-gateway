@@ -1,6 +1,8 @@
 // @ts-check
 // One connection per machine to its Studio MCP server, over stdio: a local
-// StudioMCP command, or ssh to another machine that runs it. The connection
+// StudioMCP command, or ssh to another machine that runs it; a machine paired
+// by code is reached over its gateway app's device link instead (deviceLink.js
+// tunnels the same MCP messages to the StudioMCP the app runs). The connection
 // reconnects forever with a doubling backoff, lists the machine's tools
 // leniently (Studio builds have shipped malformed schemas), caches that list
 // on disk so a down machine's tools stay listed, and can be pinged without
@@ -26,6 +28,8 @@ import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
  * @typedef {{kind: 'local'|'ssh'|'device', command: string, args?: string[], env?: Record<string, string>}} Transport
  *   device: a machine paired by code, reached through its gateway app (machines/pairing.js)
  * @typedef {{id: string, label?: string, enabled?: boolean, os?: 'windows'|'mac', transport: Transport}} Machine
+ * @typedef {import('@modelcontextprotocol/sdk/shared/transport.js').Transport & {pid?: number|null, closeReason?: string}} Link
+ * @typedef {{transport: (machine: string) => Link|null}} DeviceLinks  the device link (deviceLink.js): a machine's MCP tunnel, or null while its app is not connected
  *   os: what the machine said it runs when it was added (pairing); the machines.os rule still wins
  * @typedef {{name: string, description?: string, inputSchema?: *, _meta?: Record<string, *>, [k: string]: *}} Tool
  * @typedef {'disabled'|'down'|'connecting'|'connected'} State
@@ -42,6 +46,22 @@ export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCod
 export class NotConnected extends Error {
   /** @param {string} message */
   constructor(message) { super(message); this.name = 'NotConnected'; }
+}
+
+/**
+ * The stdio link to a Studio MCP command (a local StudioMCP, or ssh running
+ * one elsewhere). The device's app (src/devices/client.js) starts its own
+ * StudioMCP with this too.
+ * @param {Transport} t
+ */
+export function studioMcpTransport(t) {
+  return new StdioClientTransport({
+    command: t.command,
+    args: t.args ?? [],
+    // Windows OpenSSH needs more than the SDK's reduced default environment.
+    env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
+    stderr: 'pipe',
+  });
 }
 
 // Accepts anything shaped like a tool list; the tools are cleaned up after.
@@ -63,15 +83,17 @@ export function stripKeys(value, keys) {
 }
 
 export class Backend {
-  /** Transports this backend closed on purpose; their close/error events are ignored. @type {WeakSet<StdioClientTransport>} */
+  /** Transports this backend closed on purpose; their close/error events are ignored. @type {WeakSet<Link>} */
   #retired = new WeakSet();
 
   /**
    * @param {Machine} machine
-   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string}} o
+   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null}} o
+   *   deviceLink: how a machine paired by code is reached (src/core/gateway.js passes the hub's device link)
    */
-  constructor(machine, { rules, activity, cacheDir, clientVersion = '' }) {
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null }) {
     this.machine = machine;
+    this.deviceLink = deviceLink;
     this.id = machine.id;
     this.rules = rules;
     this.activity = activity;
@@ -92,7 +114,7 @@ export class Backend {
     this.state = this.enabled ? 'down' : 'disabled';
     /** @type {Client|null} */
     this.client = null;
-    /** @type {StdioClientTransport|null} */
+    /** @type {Link|null} */
     this.transport = null;
     /** @type {number|null} */
     this.pid = null;
@@ -145,7 +167,7 @@ export class Backend {
     this.connecting = (async () => {
       /** @type {Client|null} */
       let client = null;
-      /** @type {StdioClientTransport|null} */
+      /** @type {Link|null} */
       let transport = null;
       // Closes this attempt's process; its close/error events are then ignored.
       const discard = () => {
@@ -154,25 +176,28 @@ export class Backend {
       };
       try {
         const t = this.machine.transport;
-        if (t?.kind === 'device') throw new Error(fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: this.id }));
-        if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
+        /** @type {Link} */
+        let link;
+        if (t?.kind === 'device') {
+          // Through the machine's app, while it is connected (deviceLink.js).
+          const tunnel = this.deviceLink?.transport(this.id) ?? null;
+          if (!tunnel) throw new Error(fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: this.id }));
+          link = transport = tunnel;
+        } else {
+          if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
+          const stdio = studioMcpTransport(t);
+          link = transport = stdio;
+          const stderr = stdio.stderr;
+          if (stderr && DATA_LOGS_BACKEND_STDERR) {
+            stderr.setEncoding('utf8');
+            stderr.on('data', (chunk) => {
+              for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) this.activity.event({ type: 'stderr', machine: this.id, message: line });
+            });
+          } else stderr?.resume();
+        }
         client = new Client({ name: `agent-gateway-${this.id}`, version: this.clientVersion });
-        const link = transport = new StdioClientTransport({
-          command: t.command,
-          args: t.args ?? [],
-          // Windows OpenSSH needs more than the SDK's reduced default environment.
-          env: /** @type {Record<string, string>} */ ({ ...process.env, ...(t.env ?? {}) }),
-          stderr: 'pipe',
-        });
-        const stderr = link.stderr;
-        if (stderr && DATA_LOGS_BACKEND_STDERR) {
-          stderr.setEncoding('utf8');
-          stderr.on('data', (chunk) => {
-            for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) this.activity.event({ type: 'stderr', machine: this.id, message: line });
-          });
-        } else stderr?.resume();
         link.onerror = (e) => { if (!this.#retired.has(link)) this.markDown(e, generation); };
-        link.onclose = () => { if (!this.#retired.has(link)) this.markDown(new Error('Studio MCP server process or pipe closed'), generation); };
+        link.onclose = () => { if (!this.#retired.has(link)) this.markDown(new Error(link.closeReason ?? 'Studio MCP server process or pipe closed'), generation); };
         await client.connect(link, { timeout: HEALTH_CONNECT_TIMEOUT_MS });
         if (generation !== this.generation || !this.enabled) { await discard(); return false; }
         const tools = await this.#listTools(client);

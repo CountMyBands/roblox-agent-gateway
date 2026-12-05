@@ -35,6 +35,7 @@ import { createAuth, loadAdminToken } from './auth.js';
 import { createMachineRegistry } from '../machines/registry.js';
 import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
+import { createDeviceLink } from '../machines/deviceLink.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
 import { undoStep } from '../features/launch/unsaved.js';
@@ -73,6 +74,7 @@ import { SECRETS_STORE } from '../constants/accounts.js';
  * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
  *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
+ * @property {{timing?: import('../machines/deviceLink.js').Timing}} [devices]  the device link (machines/deviceLink.js): tests pass shorter heartbeats
  */
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
@@ -100,15 +102,33 @@ export function loadMachines(file) {
 }
 
 /**
- * @param {{machines: Machine[], machinesFile?: string|null, dataDir: string, port?: number, registry?: Registry, mode?: 'observe'|'full', deps?: GatewayDeps}} o
+ * @param {{machines: Machine[], machinesFile?: string|null, dataDir: string, port?: number, devicePort?: number|null, registry?: Registry, mode?: 'observe'|'full', deps?: GatewayDeps}} o
  *   port overrides the port rules (tests pass 0); mode overrides GATEWAY_MODE (tests pass 'full'); deps: see GatewayDeps
  *   machinesFile: where Add a machine writes new machines (the file `machines` came from); without it they last for this run
+ *   devicePort: where machines paired by code connect (deviceLink.js resolveDevicePort(); tests 0); null (default) = no device port
  */
-export async function createGateway({ machines, machinesFile = null, dataDir, port, registry, mode, deps = {} }) {
+export async function createGateway({ machines, machinesFile = null, dataDir, port, devicePort = null, registry, mode, deps = {} }) {
   const rules = registry ?? createRegistry();
   const store = new RuleStore(dataDir, rules);
   const activity = new Activity(rules);
   const cacheDir = path.join(dataDir, 'cache');
+
+  // The device link: a machine paired by code is reached through its app
+  // (machines/deviceLink.js). Its token check and the code exchange are read
+  // when an app connects, after everything below exists.
+  /** @type {Router|null} */
+  let routerRef = null;
+  /** @type {ReturnType<typeof createAuth>|null} */
+  let authRef = null;
+  /** @type {ReturnType<typeof createPairing>|null} */
+  let pairingRef = null;
+  const devices = createDeviceLink({
+    machines: () => routerRef?.backends ?? new Map(), activity, rules,
+    authorize: async (req) => (authRef ? authRef.callerOf(req) : null),
+    pairing: () => pairingRef,
+    hub: { name: 'agent-gateway', version: VERSION },
+    ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
+  });
 
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
   const seen = new Set();
@@ -121,16 +141,20 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       activity.decide({ constant: 'machines.MACHINES_NAME_PATTERN', action: 'skip', summary: `Left out machine '${m.id}': its name breaks the allowed-name pattern`, detail: { machine: m.id } });
       continue;
     }
-    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION }));
+    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices }));
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
+  routerRef = router;
   const fd = deps.features ?? {};
   const ctx = { rules, activity, router, machines: router.backends, dataDir, ...(deps.now ? { now: deps.now } : {}) };
   /** @param {string} fullId */
   const machineOf = (fullId) => fullId.slice(0, Math.max(0, fullId.indexOf(':')));
   const shared = { ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.sleep ? { sleep: deps.sleep } : {}) };
   // Each machine's OS side: the test's fakes, else the real hosts when a runner was passed in, else none (the resolver's NotYetPorted stubs).
-  const placeHost = deps.placeHost ?? (deps.run ? realPlaceHosts({ rules, run: deps.run }) : undefined);
+  // A machine paired by code: its own app's place host, through the device link.
+  const otherHosts = deps.placeHost ?? (deps.run ? realPlaceHosts({ rules, run: deps.run }) : undefined);
+  /** @type {(machine: string, backend: *) => import('../machines/placeHost.js').PlaceHost|null} */
+  const placeHost = (machine, backend) => (backend?.machine?.transport?.kind === 'device' ? devices.placeHost(backend) : otherHosts?.(machine, backend) ?? null);
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });
@@ -303,16 +327,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const auth = createAuth({ secrets, adminToken, machines: () => [...router.backends.keys()] });
   // Add a machine: over SSH (tested through the runner) or a device paired by code.
   const am = deps.addMachines ?? {};
-  const machineRegistry = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, ...(am.start ? { start: am.start } : {}) });
+  const machineRegistry = createMachineRegistry({ router, rules, activity, cacheDir, clientVersion: VERSION, file: machinesFile, deviceLink: devices, ...(am.start ? { start: am.start } : {}) });
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
     pairing: createPairing({ auth, registry: machineRegistry, activity, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
+  authRef = auth;
+  pairingRef = adding.pairing;
   /** @type {number|null} */
   let listening = null;
   const api = apiRouter({
-    rules, store, activity, router, auth, leases, adding,
+    rules, store, activity, router, auth, leases, adding, devices,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted },
     info: () => ({ version: VERSION, port: listening }),
     onRulesChanged: () => playtests.playtests.rulesChanged(),
@@ -332,9 +358,12 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     throw e;
   }
   listening = server.port;
+  // The device port, where machines paired by code connect (and pair): this PC, and the LAN when devices.allowLan.
+  if (devicePort !== null) await devices.listen({ port: devicePort, lan: rules.get('devices.allowLan') !== false });
 
   async function stopAll() {
     unsubscribe();
+    await devices.close();
     for (const f of [...features].reverse()) {
       try { await /** @type {*} */ (f).stop?.(); } catch { /* stopping anyway */ }
     }
@@ -344,6 +373,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   return {
     rules, store, activity, router, server, secrets, leases, auth, adding,
+    /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
+    devices,
     features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, scripted, status },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,

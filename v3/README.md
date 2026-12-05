@@ -27,6 +27,8 @@ npm test
 npm run check
 ```
 
+`node bin/dev.mjs` runs the gateway (observe mode, dev ports); `node bin/demo.mjs` runs it on fakes for the dashboard. A machine paired by code (Add a machine > Code) is reached through the gateway app on it: the hub opens the device port (`DEVICES_V3_DEV_PORT` until the cut-over) and the app runs `src/devices/client.js` (`node bin/device.mjs --hub <url> --code <code>` in dev runs). See "The device port" in `src/core/API.md`.
+
 ## Licence
 
 FSL-1.1-ALv2 (Functional Source License, converting to Apache-2.0 two years after each release). See `LICENSE`.

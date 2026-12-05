@@ -415,6 +415,95 @@ export const DEVICES_ACTION_TIMEOUT_MS = 15_000;
  */
 export const DEVICES_MAX_MESSAGE_MB = 8;
 
+/**
+ * What the link says when a message is over DEVICES_MAX_MESSAGE_MB; {mb} is its size, {max} the limit.
+ * Why: One short line, in Activity or the failed call's error.
+ */
+export const DEVICES_MAX_MESSAGE_MB_TEXT = 'A {mb} MB message is too big for the device link (the most is {max} MB).';
+
+/**
+ * Where the device's app connects on the device port (a WebSocket).
+ *
+ * Why: One fixed path, as in v2, so the port can also answer pairing (POST /api/pair) beside it.
+ * v2: lib/devices.js:552 (ws://<hub>:<port>/devices)
+ * Applies to: Devices
+ */
+export const DEVICES_LINK_PATH = '/devices';
+
+/**
+ * The device port v3 listens on while v2 runs (null after the cut-over: DEVICES_PORT).
+ *
+ * Why: v2 holds DEVICES_PORT on this PC, so v3 takes its own port until the cut-over, as NETWORK_V3_DEV_PORT does for the gateway port.
+ * v2: none: new in v3 (dev runs only)
+ * Applies to: Devices
+ */
+export const DEVICES_V3_DEV_PORT = 5760;
+
+/**
+ * The device link needs a device token of a machine paired by code.
+ *
+ * Why: The app proves which machine it is with its token (Authorization: Bearer); a missing, wrong or revoked token is refused before the WebSocket opens, and the admin header counts for nothing here.
+ * v2: lib/devices.js:495 (hello token check)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices
+ * Agents are told: DEVICES_LINK_NEEDS_TOKEN_TEXT.
+ */
+export const DEVICES_LINK_NEEDS_TOKEN = true;
+
+/**
+ * What the device's app is told when DEVICES_LINK_NEEDS_TOKEN acts.
+ * Why: One short line that says what to do.
+ */
+export const DEVICES_LINK_NEEDS_TOKEN_TEXT = 'This machine is not paired with the hub. Pair it again with a code from the hub.';
+
+/**
+ * Only a machine paired by code connects over the device link.
+ *
+ * Why: A dashboard token of a machine reached over SSH or this PC opens no link: its Studio is reached the other way.
+ * v2: lib/devices.js:494 (no device named …)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices
+ * Agents are told: DEVICES_LINK_APP_MACHINES_ONLY_TEXT.
+ */
+export const DEVICES_LINK_APP_MACHINES_ONLY = true;
+
+/**
+ * What the app is told when DEVICES_LINK_APP_MACHINES_ONLY acts; {machine} is the machine's name.
+ * Why: One short line.
+ */
+export const DEVICES_LINK_APP_MACHINES_ONLY_TEXT = "The hub reaches '{machine}' another way, not through its app.";
+
+/**
+ * What an app on another protocol is told (DEVICES_PROTOCOL_VERSION); {theirs} and {ours} are the versions.
+ * Why: One short line that says what to do.
+ */
+export const DEVICES_PROTOCOL_VERSION_TEXT = 'This app speaks device protocol {theirs}; the hub speaks {ours}. Update the app.';
+
+/**
+ * What a device is told when it sends a request (DEVICES_HUB_DRIVEN_ONLY).
+ * Why: One short line.
+ */
+export const DEVICES_HUB_DRIVEN_ONLY_TEXT = 'The hub takes no requests over the device link.';
+
+/**
+ * Bytes per piece when a place file or a capture crosses the device link.
+ *
+ * Why: Test-copy places and recordings are often bigger than DEVICES_MAX_MESSAGE_MB, so they cross in pieces; 4 MB is 5.4 MB as base64, under the limit.
+ * v2: none: new in v3 (v2 wrote places over SSH stdin as base64 lines)
+ * Applies to: Devices, open_test_copy, video_capture
+ */
+export const DEVICES_LINK_CHUNK_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Where the device's app keeps its pairing (hub address, machine name, token) in its secret store.
+ *
+ * Why: The token signs the device in, so it lives only in the secret store (SECRETS_STORE), never in a plain file as v2's ~/.rag/client.json did.
+ * v2: client/rag-client.mjs:22-36 (~/.rag/client.json, mode 0600)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Devices
+ */
+export const DEVICES_CLIENT_PAIRING_SECRET_NAME = 'device.pairing';
+
 // ---------------------------------------------------------------- this PC's own client
 
 /**

@@ -52,11 +52,12 @@ export function nameFromHost(host) {
 }
 
 /**
- * @param {{router: Router, rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, file?: string|null, start?: (b: Backend) => void}} o
+ * @param {{router: Router, rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, file?: string|null, start?: (b: Backend) => void, deviceLink?: import('./backend.js').DeviceLinks|null}} o
  *   file: the machines file to add new machines to (bin/dev.mjs's --machines); without one they last for this run only.
  *   start: how a new machine starts connecting (default: Backend.start(); tests pass a no-op so nothing is spawned)
+ *   deviceLink: how a machine paired by code is reached (machines/deviceLink.js)
  */
-export function createMachineRegistry({ router, rules, activity, cacheDir, clientVersion = '', file = null, start = (b) => b.start() }) {
+export function createMachineRegistry({ router, rules, activity, cacheDir, clientVersion = '', file = null, start = (b) => b.start(), deviceLink = null }) {
   const pattern = new RegExp(MACHINES_NAME_PATTERN);
 
   /** The machine already named this, whatever the case. @param {string} name @returns {string|null} */
@@ -97,7 +98,7 @@ export function createMachineRegistry({ router, rules, activity, cacheDir, clien
     if (!pattern.test(machine.id)) throw plainError(`'${machine.id}' can't be a machine name: use letters, digits and hyphens.`, BAD_REQUEST, 'machines.MACHINES_NAME_PATTERN');
     const taken = named(machine.id);
     if (taken) throw plainError(fill(MACHINES_ADD_UNIQUE_NAMES_TEXT, { name: taken }), CONFLICT, 'machines.MACHINES_ADD_UNIQUE_NAMES');
-    const backend = new Backend(machine, { rules, activity, ...(cacheDir ? { cacheDir } : {}), clientVersion });
+    const backend = new Backend(machine, { rules, activity, ...(cacheDir ? { cacheDir } : {}), clientVersion, deviceLink });
     router.backends.set(machine.id, backend);
     let kept = false;
     try { kept = save(machine); } catch (e) {

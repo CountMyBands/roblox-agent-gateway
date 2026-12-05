@@ -305,7 +305,7 @@ test('SSH: a taken name, an address already added and unsafe input are refused b
 
 // ------------------------------------------------------------------ the device link and the window
 
-test('a machine paired by code never starts a process: it waits for the device link', async () => {
+test('a machine paired by code never starts a process: it waits for its app on the device link', async () => {
   const { Backend } = await import('../src/machines/backend.js');
   const { Activity } = await import('../src/core/activity.js');
   const { createRegistry } = await import('../src/rules/catalog/index.js');
@@ -314,7 +314,7 @@ test('a machine paired by code never starts a process: it waits for the device l
   try {
     assert.equal(b.remote, true);
     assert.equal(await b.connect(), false);
-    assert.match(b.lastError, /device link is not built/);
+    assert.match(b.lastError, /reached through its gateway app, which is not connected to the hub/);
     assert.equal(b.pid, null);
   } finally { await b.stop({ disabled: true }); }
 });

@@ -65,7 +65,9 @@ export function createAuth({ secrets, adminToken, machines }) {
     const hash = sha256(bearer);
     let names = [];
     try { names = await secrets.names(DEVICES_TOKEN_SECRET_PREFIX); } catch { return null; }
-    const match = names.find((n) => n.endsWith(`.${hash}`));
+    // Every kept hash is compared, in constant time (DEVICES_TOKENS_HASHED_ONLY).
+    let match = null;
+    for (const n of names) if (same(n.slice(-hash.length), hash) && n.at(-hash.length - 1) === '.') match = n;
     if (!match) return null;
     const machine = match.slice(DEVICES_TOKEN_SECRET_PREFIX.length, -(hash.length + 1));
     return machines().includes(machine) ? { device: machine } : null;

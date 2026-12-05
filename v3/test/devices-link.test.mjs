@@ -1,0 +1,351 @@
+// The device link (src/machines/deviceLink.js, src/devices/client.js): a
+// machine paired by code is reached through the gateway app on it. Everything
+// runs in-process on loopback ports the OS picks: the hub is the full
+// gateway, the "device" is the real device client with the mock Studio MCP
+// server and a FakePlaceHost, and raw WebSockets play misbehaving apps. A
+// small TCP proxy between them drops traffic to fake a network loss.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import WebSocket from 'ws';
+import { createGateway } from '../src/core/gateway.js';
+import { createDeviceClient, hubBase } from '../src/devices/client.js';
+import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
+import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
+import { MemorySecretStore } from '../src/secrets/index.js';
+import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
+import {
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
+  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_V3_DEV_PORT,
+} from '../src/constants/devices.js';
+import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
+import { fill } from '../src/core/text.js';
+import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
+
+const CODE = '424242';
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// The app waits longer than the hub before it gives up on a silent link, so the hub's heartbeat check is the one that acts here.
+const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 34871]);
+
+/** A TCP proxy in front of the device port; blackhole drops every byte both ways. @param {number} target */
+async function proxy(target) {
+  const sockets = new Set();
+  const state = { blackhole: false };
+  const server = net.createServer((c) => {
+    const up = net.connect(target, '127.0.0.1');
+    sockets.add(c); sockets.add(up);
+    c.on('data', (d) => { if (!state.blackhole) up.write(d); });
+    up.on('data', (d) => { if (!state.blackhole) c.write(d); });
+    const end = () => { c.destroy(); up.destroy(); sockets.delete(c); sockets.delete(up); };
+    for (const s of [c, up]) { s.on('close', end); s.on('error', end); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = /** @type {*} */ (server.address()).port;
+  return {
+    state, port, base: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve) => { for (const s of sockets) s.destroy(); server.close(resolve); }),
+  };
+}
+
+/**
+ * A hub (the full gateway with its device port on a free port) with this PC
+ * 'win', and a code waiting. mode: GATEWAY_MODE unless given.
+ * @param {{mode?: 'observe'|'full'}} [o]
+ */
+async function hub({ mode = 'full' } = {}) {
+  const gw = await createGateway({
+    machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+  });
+  await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
+  const base = gw.url.replace(/\/mcp$/, '');
+  /** @param {string} method @param {string} route @param {*} [body] */
+  const api = async (method, route, body) => {
+    const res = await fetch(`${base}/api${route}`, { method, headers: { 'content-type': 'application/json', [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  assert.equal((await api('POST', '/devices/pairing')).status, 201);
+  const port = gw.devices.listening.port;
+  assert.ok(port && !RESERVED.has(port), 'a free port, never a reserved one');
+  return { gw, api, port };
+}
+
+/** The app on the "device": the real client, the mock Studio MCP, a fake place host. @param {string} name */
+function device(name = 'macbook') {
+  const secrets = new MemorySecretStore();
+  const host = /** @type {*} */ (new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }));
+  host.captures = new Map();
+  host.readCapture = async (/** @type {string} */ rel) => { const b = host.captures.get(String(rel)); if (!b) throw new Error('no such capture'); return b; };
+  host.addProcess({ placeId: 77, commandLine: 'RobloxStudio -placeId 77' }, 30);
+  const lines = [];
+  const client = createDeviceClient({
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l),
+    studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
+  });
+  return { client, secrets, host, lines };
+}
+
+/** A raw app connection with a token (or none), and what came back. @param {string} url @param {string|null} token */
+function raw(url, token) {
+  const ws = new WebSocket(url, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+  const got = [];
+  /** @type {{status: number|null, body: *, code: number|null}} */
+  const out = { status: null, body: null, code: null };
+  ws.on('message', (d) => got.push(JSON.parse(String(d))));
+  ws.on('error', () => {});
+  ws.on('unexpected-response', (_req, res) => {
+    let text = '';
+    res.on('data', (c) => { text += c; });
+    res.on('end', () => { out.status = res.statusCode ?? null; out.body = JSON.parse(text); ws.terminate(); });
+  });
+  const closed = new Promise((resolve) => ws.on('close', (code) => { out.code = code; resolve(code); }));
+  const opened = new Promise((resolve) => ws.on('open', resolve));
+  return { ws, got, out, closed, opened, hello: (extra = {}) => ws.send(JSON.stringify({ type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, hostname: 'raw', os: 'darwin', client: { version: 'raw' }, ...extra })) };
+}
+
+/** Pairs a raw app's machine directly with the code; its token. @param {string} base */
+async function pairRaw(base, hostname = 'rawbox') {
+  const res = await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: CODE, hostname, os: 'mac' }) });
+  assert.equal(res.status, 201);
+  return /** @type {{machine: string, token: string}} */ (await res.json());
+}
+
+const decisions = (gw, constant) => gw.activity.list().filter((e) => e.kind === 'decision' && e.constant === constant);
+
+// ------------------------------------------------------------------ the whole way
+
+test('pair, connect, list its Studios, forward a call, use its place host, lose it, get it back, unpair it', async () => {
+  const { gw, api } = await hub();
+  const net1 = await proxy(gw.devices.listening.port);
+  const d = device();
+  try {
+    // Pairing: through the device port (the proxy stands for the network); the token goes to the secret store only.
+    const paired = await d.client.pair({ hubUrl: net1.base, code: CODE });
+    assert.equal(paired.machine, 'macbook');
+    const kept = JSON.parse(String(await d.secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)));
+    assert.equal(kept.machine, 'macbook');
+    assert.match(kept.token, /^[0-9a-f]{64}$/);
+    const backend = gw.backends.get('macbook');
+    assert.ok(backend, 'the machine joined the list');
+    assert.equal(backend.machine.transport.kind, 'device');
+    assert.equal(backend.state, 'down');
+    assert.equal(backend.lastError, fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: 'macbook' }));
+
+    // The app connects: the machine comes up with the tools of the StudioMCP it runs.
+    d.client.start();
+    await waitFor(() => backend.state === 'connected', 15000, 'the paired machine to come up');
+    assert.equal(d.client.state.state, 'connected');
+    assert.ok(backend.tools.some((t) => t.name === 'execute_luau'));
+    assert.ok(gw.devices.connected('macbook'));
+    await waitFor(() => gw.devices.status().macbook?.info, 5000, 'system info');
+    assert.equal(gw.devices.status().macbook.app.hostname, 'macbook');
+    assert.ok(!('win' in gw.devices.status()), 'only machines paired by code have a link');
+
+    // Its Studios are listed with the rest, and a tool call is forwarded and answered there.
+    const listed = await gw.router.call('list_roblox_studios', {});
+    assert.match(JSON.stringify(listed), /macbook:harbor/);
+    const ran = await gw.router.call('execute_luau', { target_studio_id: 'macbook:harbor', code: 'return 1', intent: 'test' });
+    assert.ok(!ran.isError, JSON.stringify(ran));
+    assert.match(JSON.stringify(ran), /macbook-studio/);
+    assert.equal(await backend.answersPing(), true);
+
+    // Its place host, through the link: processes, a place file in pieces, a capture in pieces.
+    const reach = gw.features.launch.hostFor('macbook');
+    assert.ok('host' in reach, JSON.stringify(reach));
+    const { host } = /** @type {*} */ (reach);
+    assert.equal(host.os, 'mac');
+    assert.deepEqual((await host.listStudioProcesses()).map((p) => p.placeId), [77]);
+    const place = Buffer.alloc(DEVICES_LINK_CHUNK_BYTES * 2 + 5, 7);
+    const written = await host.writePlace('hollow-game-20261204-120000.rbxl', place);
+    assert.equal(written.path, '/Users/tester/.rag/places/hollow-game-20261204-120000.rbxl');
+    assert.equal(d.host.files.get(written.path).length, place.length);
+    assert.equal(await host.fileExists(written.path), true);
+    d.host.captures.set('mcp/a/b.mp4', Buffer.alloc(DEVICES_LINK_CHUNK_BYTES + 3, 9));
+    assert.equal((await host.readCapture('mcp/a/b.mp4')).length, DEVICES_LINK_CHUNK_BYTES + 3);
+    const launched = await host.launch({ placeId: 88 }, { background: true });
+    assert.ok(Number.isInteger(launched.pid));
+    assert.deepEqual(d.host.launches.map((l) => [l.spec.placeId, l.background]), [[88, true]]);
+
+    // Heartbeat loss: the network goes silent; the hub marks it down after its missed beats.
+    net1.state.blackhole = true;
+    await waitFor(() => backend.state !== 'connected', 5000, 'the machine to go down');
+    assert.equal(decisions(gw, 'devices.DEVICES_MISSED_HEARTBEATS').length >= 1, true);
+    await waitFor(() => backend.lastError === fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: 'macbook' }), 5000, 'the waiting reason');
+    const refused = await gw.router.call('execute_luau', { target_studio_id: 'macbook:harbor', code: 'return 1', intent: 'test' });
+    assert.equal(refused.isError, true);
+
+    // The network comes back: the app reconnects and the machine is up again, with no gateway restart.
+    net1.state.blackhole = false;
+    await waitFor(() => backend.state === 'connected', 15000, 'the machine to come back');
+    const again = await gw.router.call('execute_luau', { target_studio_id: 'macbook:harbor', code: 'return 2', intent: 'test' });
+    assert.ok(!again.isError, JSON.stringify(again));
+
+    // Unpairing drops the link at once, and the token no longer connects.
+    const unpaired = await api('DELETE', '/devices/macbook/tokens');
+    assert.equal(unpaired.status, 200);
+    assert.ok(unpaired.body.revoked >= 1);
+    await waitFor(() => backend.state !== 'connected', 5000, 'the unpaired machine to go down');
+    assert.equal(gw.devices.connected('macbook'), false);
+    await waitFor(() => d.client.state.state === 'refused', 5000, 'the app to be refused');
+    assert.equal(d.client.state.reason, DEVICES_LINK_NEEDS_TOKEN_TEXT);
+    const old = raw(gw.devices.url, kept.token);
+    await old.closed;
+    assert.equal(old.out.status, 401);
+    assert.equal(old.out.body.reason, 'devices.DEVICES_LINK_NEEDS_TOKEN');
+    // The app keeps trying (every refused pause); Activity records the refusal once.
+    await waitFor(() => d.lines.filter((l) => l.startsWith('the hub refused this machine')).length >= 3, 5000, 'a few more tries');
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
+    assert.ok(gw.backends.has('macbook'), 'the machine stays listed');
+    // Nothing logged the token, on either side.
+    assert.ok(!JSON.stringify(gw.activity.list()).includes(kept.token));
+    assert.ok(!d.lines.join('\n').includes(kept.token));
+  } finally {
+    await d.client.stop();
+    await net1.close();
+    await gw.close();
+  }
+});
+
+// ------------------------------------------------------------------ who may connect
+
+test('the link needs a device token of a machine paired by code; the admin header and other tokens are refused', async () => {
+  const { gw, api } = await hub();
+  try {
+    const none = raw(gw.devices.url, null);
+    await none.closed;
+    assert.equal(none.out.status, 401);
+    assert.equal(none.out.body.error, DEVICES_LINK_NEEDS_TOKEN_TEXT);
+
+    const admin = new WebSocket(gw.devices.url, { headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+    const adminStatus = await new Promise((resolve) => { admin.on('unexpected-response', (_q, res) => { resolve(res.statusCode); admin.terminate(); }); admin.on('error', () => {}); });
+    assert.equal(adminStatus, 401, 'the admin header opens nothing on the device port');
+
+    const wrong = raw(gw.devices.url, 'f'.repeat(64));
+    await wrong.closed;
+    assert.equal(wrong.out.status, 401);
+
+    // A dashboard token of this PC (not paired by code) opens no link.
+    const hubToken = (await api('POST', '/devices/win/tokens')).body.token;
+    const other = raw(gw.devices.url, hubToken);
+    await other.closed;
+    assert.equal(other.out.status, 403);
+    assert.equal(other.out.body.error, fill(DEVICES_LINK_APP_MACHINES_ONLY_TEXT, { machine: 'win' }));
+
+    // Only the link path upgrades; the port answers nothing else but pairing.
+    const elsewhere = await fetch(`${gw.devices.base}/api/settings`, { headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
+    assert.equal(elsewhere.status, 404);
+    // The same refusal from the same address in a row is recorded once.
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_APP_MACHINES_ONLY').length, 1);
+  } finally { await gw.close(); }
+});
+
+test('an app on another protocol is refused with a line that says to update', async () => {
+  const { gw } = await hub();
+  try {
+    const { token } = await pairRaw(gw.devices.base);
+    const old = raw(gw.devices.url, token);
+    await old.opened;
+    old.hello({ protocol: DEVICES_PROTOCOL_VERSION + 1 });
+    assert.equal(await old.closed, 1008);
+    assert.equal(old.got[0].type, 'reject');
+    assert.equal(old.got[0].reason, `This app speaks device protocol ${DEVICES_PROTOCOL_VERSION + 1}; the hub speaks ${DEVICES_PROTOCOL_VERSION}. Update the app.`);
+    assert.equal(decisions(gw, 'devices.DEVICES_PROTOCOL_VERSION').length, 1);
+
+    // Something that never says hello is closed too.
+    const silent = raw(gw.devices.url, token);
+    assert.equal(await silent.closed, 1008);
+    assert.equal(decisions(gw, 'devices.DEVICES_HELLO_TIMEOUT_MS').length, 1);
+    assert.equal(gw.devices.connected('rawbox'), false);
+  } finally { await gw.close(); }
+});
+
+test('a message over the size limit closes the link', async () => {
+  const { gw } = await hub();
+  try {
+    const { token, machine } = await pairRaw(gw.devices.base);
+    const app = raw(gw.devices.url, token);
+    await app.opened;
+    app.hello();
+    await waitFor(() => gw.devices.connected(machine), 5000, 'the raw app to connect');
+    app.ws.send('x'.repeat(DEVICES_MAX_MESSAGE_MB * 1024 * 1024 + 1));
+    assert.equal(await app.closed, 1009);
+    await waitFor(() => !gw.devices.connected(machine), 5000, 'the link to drop');
+    assert.equal(decisions(gw, 'devices.DEVICES_MAX_MESSAGE_MB').length, 1);
+  } finally { await gw.close(); }
+});
+
+test('a second connection for the same machine replaces the first (the newest wins, as in v2); the app cannot ask the hub', async () => {
+  const { gw } = await hub();
+  try {
+    const { token, machine } = await pairRaw(gw.devices.base);
+    const first = raw(gw.devices.url, token);
+    await first.opened;
+    first.hello();
+    await waitFor(() => first.got.some((m) => m.type === 'welcome'), 5000, 'the first welcome');
+    const welcome = first.got.find((m) => m.type === 'welcome');
+    assert.equal(welcome.machine, machine);
+    assert.equal(welcome.heartbeatMs, HEARTBEAT.heartbeatMs);
+
+    // The hub drives: a request from the app is answered with a refusal.
+    first.ws.send(JSON.stringify({ type: 'request', id: 1, method: 'listMachines' }));
+    await waitFor(() => first.got.some((m) => m.type === 'response' && m.id === 1), 5000, 'the refusal');
+    assert.equal(first.got.find((m) => m.type === 'response' && m.id === 1).error.message, DEVICES_HUB_DRIVEN_ONLY_TEXT);
+    assert.equal(decisions(gw, 'devices.DEVICES_HUB_DRIVEN_ONLY').length, 1);
+
+    const second = raw(gw.devices.url, token);
+    await second.opened;
+    second.hello();
+    assert.equal(await first.closed, 1000, 'the older connection is closed');
+    assert.ok(second.got.some((m) => m.type === 'welcome'));
+    assert.ok(gw.devices.connected(machine));
+    assert.equal(decisions(gw, 'devices.DEVICES_ONE_CONNECTION_PER_DEVICE').length, 1);
+    second.ws.close();
+  } finally { await gw.close(); }
+});
+
+// ------------------------------------------------------------------ observe mode
+
+test('observe mode: the link carries reads, and the router still refuses changes on the paired machine', async () => {
+  const { gw } = await hub({ mode: 'observe' });
+  const d = device('laptop');
+  try {
+    await d.client.pair({ hubUrl: gw.devices.base, code: CODE });
+    d.client.start();
+    const backend = gw.backends.get('laptop');
+    await waitFor(() => backend?.state === 'connected', 15000, 'the paired machine');
+    const read = await gw.router.call('get_studio_state', { target_studio_id: 'laptop:harbor', intent: 'test' });
+    assert.ok(!read.isError, JSON.stringify(read));
+    assert.match(JSON.stringify(read), /laptop-studio/);
+    const change = await gw.router.call('execute_luau', { target_studio_id: 'laptop:harbor', code: 'return 1', intent: 'test' });
+    assert.equal(change.isError, true);
+    assert.ok(decisions(gw, 'tools.GATEWAY_MODE').length >= 1);
+  } finally {
+    await d.client.stop();
+    await gw.close();
+  }
+});
+
+// ------------------------------------------------------------------ small parts
+
+test('ports, addresses and hub URLs', () => {
+  assert.equal(resolveDevicePort(), DEVICES_V3_DEV_PORT);
+  assert.equal(resolveDevicePort(null), DEVICES_PORT);
+  assert.equal(hubBase('192.168.1.10:5760'), 'http://192.168.1.10:5760');
+  assert.equal(hubBase(`ws://hub.tail.ts.net:5760${DEVICES_LINK_PATH}`), 'http://hub.tail.ts.net:5760');
+  assert.equal(hubBase('https://hub.example'), 'https://hub.example');
+  const nic = (address, internal = false) => [{ address, family: 'IPv4', internal, netmask: '', mac: '', cidr: null }];
+  assert.equal(lanAddress(/** @type {*} */ ({ 'vEthernet (WSL)': nic('172.20.0.1'), Tailscale: nic('100.101.1.2'), Ethernet: nic('192.168.1.40'), lo: nic('127.0.0.1', true) })), '192.168.1.40');
+  assert.equal(lanAddress(/** @type {*} */ ({ 'Some adapter': nic('10.0.0.5'), 'Wi-Fi': nic('192.168.0.9') })), '192.168.0.9', 'Wi-Fi first');
+  assert.equal(lanAddress(/** @type {*} */ ({ eth0: nic('8.8.8.8') })), null, 'public addresses never count');
+});
+
+test('a gateway without a device port opens none, and a paired machine just waits', async () => {
+  const gw = await createGateway({ machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, mode: 'full', deps: testDeps() });
+  try {
+    assert.equal(gw.devices.listening.port, null);
+    assert.equal(gw.devices.url, null);
+    assert.equal(gw.devices.transport('win'), null);
+  } finally { await gw.close(); }
+});
