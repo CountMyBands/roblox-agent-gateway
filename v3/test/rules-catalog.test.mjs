@@ -67,8 +67,10 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   assert.equal(n((r) => ['essential', 'advanced', 'platform'].includes(r.level)), list.length, 'every rule has a known level');
   // the user (2026-12-04): "If everyone would have it on, or everyone would have
   // it off, it isn't a setting." A value everyone shares is a documented
-  // constant, not a rule; 32 settings after the cut.
-  assert.ok(list.length <= 35, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // constant, not a rule; 32 settings after the cut. 36 since the screening
+  // engine and fallback engine (Claude Code or Codex) became choices: people
+  // have one program or the other (the user, 2026-12-04), both under Advanced.
+  assert.ok(list.length <= 36, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

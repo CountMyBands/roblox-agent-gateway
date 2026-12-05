@@ -39,7 +39,26 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 34, 'the window is built for the 34 editable settings');
+  assert.equal(defs.length, 36, 'the window is built for the 36 editable settings');
+});
+
+test('Screening: engine and model for the screening and its fallback, all under Advanced; each model box greys its engine\'s default', () => {
+  const screening = S.PAGES.uploads.sections.find((s) => s.title === 'Screening');
+  assert.deepEqual(screening.rows, ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort']);
+  const def = (id) => defs.find((d) => d.id === id);
+  assert.deepEqual(def('screening.engine').type, { kind: 'choice', options: ['claude', 'codex'] }, 'two options: Claude Code, Codex');
+  assert.equal(def('screening.engine').default, 'codex');
+  assert.deepEqual(def('screening.fallbackEngine').type.options, ['none', 'claude', 'codex']);
+  assert.equal(def('screening.fallbackEngine').default, 'none');
+  for (const id of ['screening.model', 'screening.fallbackModel']) { assert.equal(def(id).type.kind, 'text'); assert.equal(def(id).default, ''); }
+  for (const id of ['screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel']) assert.equal(def(id).level, 'advanced', `${id} is advanced`);
+  assert.equal(def('playtests.scripted.reportDir').level, 'advanced');
+  assert.deepEqual(S.MODEL_OF_ENGINE, { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' });
+  assert.deepEqual(S.modelHint('claude'), { placeholder: 'Claude Code default', off: false });
+  assert.deepEqual(S.modelHint('codex'), { placeholder: 'Codex default', off: false });
+  assert.deepEqual(S.modelHint('none'), { placeholder: 'No fallback', off: true });
+  assert.equal(S.words({ kind: 'choice' }, 'claude'), 'Claude Code');
+  assert.equal(S.words({ kind: 'choice' }, 'none'), 'None');
 });
 
 test('durations in ms show as seconds and read back as ms; empty is "no limit" only when nullable', () => {
@@ -117,7 +136,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 34);
+    assert.equal(settings.rules.length, 36);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 

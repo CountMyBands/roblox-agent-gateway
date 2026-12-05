@@ -1,31 +1,26 @@
 // @ts-check
-// The Codex CLI screening provider, v2's only one: `codex exec` under the
-// user's own Codex login, with every tool that can start a process switched
-// off (SCREENING_CODEX_NO_TOOLS_ARGS) and the user's Codex config not loaded.
-// Not exercised by the tests (they use a fake provider), and never run with a
-// real model outside the app. spawn and the environment are injectable.
+// The Codex CLI screening provider (screening.engine 'codex'; v2's only one):
+// `codex exec` under the user's own Codex login, with every tool that can
+// start a process switched off (SCREENING_CODEX_NO_TOOLS_ARGS) and the user's
+// Codex config not loaded. Tests run it with a fake spawn; it never runs with
+// a real model outside the app. spawn and the environment are injectable.
+// The other engine is providers/claude.js; what both share is program.js.
 // v2: lib/assets/review.js resolveCommand(), codexArgs(), runChunk().
 import { spawn as nodeSpawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   SCREENING_CODEX_NO_TOOLS_ARGS, SCREENING_CODEX_PATHS, SCREENING_CODEX_SANDBOX_ARGS, SCREENING_CODEX_STRIPPED_ENV, SCREENING_COMMAND,
-  SCREENING_MODEL_NAME_PATTERN, SCREENING_STDERR_TAIL_CHARS,
+  SCREENING_ENGINE_LABELS, SCREENING_STDERR_TAIL_CHARS,
 } from '../../../constants/screening.js';
+import { isModelName, launchLine, resolveCommand as findProgram, withoutEnv } from './program.js';
 
 /** @typedef {import('../screening.js').ScreeningProvider} ScreeningProvider */
 
-const MODEL_NAME = new RegExp(SCREENING_MODEL_NAME_PATTERN);
-
-/** A model name goes onto a command line that can pass through cmd.exe. @param {*} value */
-export const isModelName = (value) => typeof value === 'string' && MODEL_NAME.test(value);
+export { isModelName };
 
 /** @param {NodeJS.ProcessEnv} env */
-export function childEnv(env) {
-  const out = { ...env };
-  for (const key of SCREENING_CODEX_STRIPPED_ENV) delete out[key];
-  return out;
-}
+export const childEnv = (env) => withoutEnv(env, SCREENING_CODEX_STRIPPED_ENV);
 
 /** model '' (screening.model left empty) leaves -m out, so Codex uses its own default model. @param {{model: string, effort: string, workDir: string, schemaPath: string, outputPath: string, images: string[]}} o */
 export function codexArgs({ model, effort, workDir, schemaPath, outputPath, images }) {
@@ -36,39 +31,8 @@ export function codexArgs({ model, effort, workDir, schemaPath, outputPath, imag
   return args;
 }
 
-/**
- * Finds the program. Windows will not spawn the .cmd shim on PATH, so a real
- * executable is preferred and the shim runs through cmd.exe only as a last resort.
- * @param {string} command @param {{env: NodeJS.ProcessEnv, platform: string}} o
- * @returns {{command: string, viaShell: boolean}|null}
- */
-export function resolveCommand(command, { env, platform }) {
-  const direct = (/** @type {string} */ file) => { try { return fs.statSync(file).isFile() ? file : null; } catch { return null; } };
-  let found = null;
-  if (command.includes('/') || command.includes('\\')) found = direct(command);
-  else if (platform !== 'win32') {
-    for (const dir of (env.PATH || '').split(path.delimiter)) { found = direct(path.join(dir, command)); if (found) break; }
-  } else {
-    const all = (env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
-    const extensions = (env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean);
-    // A stale package-local shim in node_modules/.bin must not shadow the installed CLI.
-    const local = (/** @type {string} */ dir) => /[\\/]node_modules[\\/]\.bin[\\/]?$/i.test(dir);
-    for (const dir of [...all.filter((d) => !local(d)), ...all.filter(local)]) {
-      for (const extension of extensions) {
-        found = direct(path.join(dir, command + extension.toLowerCase())) || direct(path.join(dir, command + extension));
-        if (found) break;
-      }
-      if (found) break;
-    }
-    if (!found && command === SCREENING_COMMAND) {
-      for (const candidate of SCREENING_CODEX_PATHS) {
-        found = direct(candidate.replace(/%(\w+)%/g, (_m, name) => env[name] || ''));
-        if (found) break;
-      }
-    }
-  }
-  return found ? { command: found, viaShell: /\.(cmd|bat)$/i.test(found) } : null;
-}
+/** Finds Codex (or another program, for tests): PATH first, then SCREENING_CODEX_PATHS. @param {string} command @param {{env: NodeJS.ProcessEnv, platform: string}} o */
+export const resolveCommand = (command, { env, platform }) => findProgram(command, { env, platform, knownPaths: command === SCREENING_COMMAND ? SCREENING_CODEX_PATHS : [] });
 
 /**
  * @param {{spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv, platform?: string, command?: string, now?: () => number}} [deps]
@@ -80,6 +44,8 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
   const find = () => (resolved === undefined ? (resolved = resolveCommand(command, { env, platform })) : resolved);
   return {
     name: 'codex',
+    label: SCREENING_ENGINE_LABELS.codex,
+    command,
     status: () => { const r = find(); return r ? { found: true, detail: r.command } : { found: false, detail: `${command} (NOT FOUND)` }; },
     async judge({ prompt, images, model, effort, schema, timeoutMs, workDir }) {
       if (model !== '' && !isModelName(model)) throw new Error(`Could not run '${command}': '${model}' is not a plain model name.`);
@@ -91,9 +57,10 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
       const args = codexArgs({ model, effort, workDir, schemaPath, outputPath, images });
       return new Promise((resolve, reject) => {
         const started = now();
+        const line = launchLine(program, args, env);
         /** @type {import('node:child_process').SpawnOptions} */
-        const options = { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, env: childEnv(env) };
-        const child = program.viaShell ? spawn(env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', program.command, ...args], options) : spawn(program.command, args, options);
+        const options = { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true, env: childEnv(env), windowsVerbatimArguments: line.verbatim };
+        const child = spawn(line.file, line.args, options);
         let stderr = '';
         child.stderr?.on('data', (chunk) => { stderr += chunk.toString(); });
         const timer = setTimeout(() => {
@@ -111,6 +78,7 @@ export function createCodexProvider({ spawn = nodeSpawn, env = process.env, plat
             reject(new Error(`Screening produced no verdict (exit ${code}). ${stderr.trim().slice(-SCREENING_STDERR_TAIL_CHARS)}`));
           }
         });
+        child.stdin?.on('error', () => {}); // a program that exits early closes its stdin; 'close' reports why
         child.stdin?.end(prompt);
       });
     },

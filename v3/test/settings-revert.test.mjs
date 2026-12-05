@@ -88,6 +88,6 @@ test('Recent changes: newest first, Undo only while the change is still in force
   assert.equal(S.changeWords(gap, 30000, 'global'), '30 s');
   assert.equal(S.changeWords(gap, undefined, 'global'), 'default');
   assert.equal(S.changeWords(gap, undefined, 'machine'), 'same as every machine');
-  assert.equal(S.changeWords(rule(settings, 'screening.fallbackModel'), '', 'global'), 'none');
+  assert.equal(S.changeWords(rule(settings, 'screening.fallbackModel'), '', 'global'), 'default model', "an empty model is its engine's default (no fallback is the engine 'None')");
   assert.deepEqual(S.parseRoute(['changes']), { page: 'changes', machine: null });
 });

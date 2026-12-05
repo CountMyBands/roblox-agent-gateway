@@ -77,6 +77,8 @@ a.set-foot:hover, a.set-foot.on { background: var(--raised); color: var(--ink-2)
 .set-num .unit { font-size: 12px; color: var(--muted); }
 .set-num.inherit input { color: var(--muted); font-weight: 400; }
 .set-text { width: 230px; height: 32px; }
+.set-text::placeholder { color: var(--faint); }
+.set-text[disabled] { background: transparent; cursor: default; }
 .set-ctl .seg button { height: 30px; padding: 0 12px; }
 .set-ctl .seg button[disabled], .switch[disabled] { cursor: default; opacity: .6; }
 .set-ctl .switch { width: 34px; }

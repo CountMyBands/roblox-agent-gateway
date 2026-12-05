@@ -4,12 +4,14 @@
 // the queue. Only IMAGES are judged (SCREENING_INCLUDE_TEXT is off): titles
 // and descriptions are never sent.
 //
-// Who judges is a pluggable ScreeningProvider. The default is the Codex CLI
-// (providers/codex.js); tests use a fake one. This file does what is the same
-// for every provider: the prompt (SCREENING_PROMPT + the standards + the
-// fixed look-only line), the backdrop copies of transparent PNGs, splitting a
-// batch into calls of SCREENING_MAX_IMAGES_PER_CALL, merging the verdicts
-// (the worst wins), per-image verdicts, and the fallback model.
+// Who judges is a pluggable ScreeningProvider, one per engine: Claude Code
+// (providers/claude.js) or the Codex CLI (providers/codex.js), picked by the
+// settings screening.engine and screening.fallbackEngine; tests use fakes.
+// This file does what is the same for every provider: the prompt
+// (SCREENING_PROMPT + the standards + the fixed look-only line), the backdrop
+// copies of transparent PNGs, splitting a batch into calls of
+// SCREENING_MAX_IMAGES_PER_CALL, merging the verdicts (the worst wins),
+// per-image verdicts, a missing program, and the fallback engine and model.
 // v2: lib/assets/review.js.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { decode, encode, flatten, hasTransparency, visibleLuminance } from './png.js';
 import {
   SCREENING_BACKDROP_BEHIND_DARK, SCREENING_BACKDROP_BEHIND_LIGHT, SCREENING_BACKDROP_LIGHT_FROM, SCREENING_COPY_DEFLATE_LEVEL,
-  SCREENING_DISTRUST_INCONSISTENT_VERDICTS, SCREENING_FALLBACK_ON, SCREENING_IMAGE_KINDS, SCREENING_LOCAL_FAILURE_PATTERN,
+  SCREENING_DISTRUST_INCONSISTENT_VERDICTS, SCREENING_ENGINE_MISSING_TEXT, SCREENING_FALLBACK_ON, SCREENING_IMAGE_KINDS, SCREENING_LOCAL_FAILURE_PATTERN,
   SCREENING_MAX_IMAGES_PER_CALL, SCREENING_OUTPUT_SCHEMA, SCREENING_PROMPT_LOOK_ONLY, SCREENING_PROMPT_NO_IMAGES,
   SCREENING_REQUIRE_PROMPT, SCREENING_REQUIRE_PROMPT_TEXT, SCREENING_STANDARDS_FILE, SCREENING_TIMEOUT_MS, SCREENING_VIEWABLE_EXTENSIONS,
 } from '../../constants/screening.js';
@@ -47,12 +49,41 @@ import { fill } from '../../core/text.js';
  * SCREENING_LOCAL_FAILURE_PATTERN is a local failure that no other model
  * would fix (no fallback).
  * @typedef {object} ScreeningProvider
- * @property {string} name
+ * @property {string} name          the engine ('claude', 'codex') or a test's name
+ * @property {string} [label]       as people see it ('Claude Code')
+ * @property {string} [command]     the program it runs
  * @property {(call: ScreeningCall) => Promise<RawVerdict>} judge
- * @property {() => {found: boolean, detail?: string}} [status]   for the dashboard: is the program there
+ * @property {() => {found: boolean, detail?: string}} [status]   is the program there (a missing one holds the request)
+ *
+ * One engine and model to judge with, and the setting that chose it (named
+ * when its program is missing).
+ * @typedef {{provider: ScreeningProvider, model: string, engine?: string, setting?: string}} ScreeningSlot
  */
 
 export class PromptError extends Error {}
+
+/** The chosen engine's program is not installed: a local failure that names the setting that chose it. */
+export class EngineMissing extends Error {
+  /** @param {string} message @param {{setting: string, engine: string}} o */
+  constructor(message, { setting, engine }) {
+    super(message);
+    this.name = 'EngineMissing';
+    this.setting = setting;
+    this.engine = engine;
+  }
+}
+
+/** Throws EngineMissing when the slot's program is known to be missing. @param {ScreeningSlot} slot */
+export function checkInstalled(slot) {
+  const status = slot.provider.status?.();
+  if (!status || status.found !== false) return;
+  const setting = slot.setting ?? 'screening.engine';
+  const engine = slot.engine ?? slot.provider.name;
+  throw new EngineMissing(fill(SCREENING_ENGINE_MISSING_TEXT, { command: slot.provider.command ?? engine, engine: slot.provider.label ?? engine, setting }), { setting, engine });
+}
+
+/** "Codex gpt-5.6-luna", "Claude Code (its default model)". @param {ScreeningSlot} slot */
+export const slotName = (slot) => `${slot.provider.label ?? slot.provider.name} ${slot.model || '(its default model)'}`;
 
 const SEVERITY = /** @type {Record<string, number>} */ ({ clear: 0, caution: 1, violation: 2 });
 /** @param {string} a @param {string} b */
@@ -240,9 +271,10 @@ export function screeningSplit(review) {
 // ------------------------------------------------------------------- running
 
 /**
- * @param {*} request @param {{provider: ScreeningProvider, template: string, standards: string, model: string, effort: string, tmpDir?: string, now?: () => number}} o
+ * @param {*} request @param {{provider: ScreeningProvider, template: string, standards: string, model: string, effort: string, engine?: string, setting?: string, tmpDir?: string, now?: () => number}} o
  */
-async function runAll(request, { provider, template, standards, model, effort, tmpDir = os.tmpdir(), now = Date.now }) {
+async function runAll(request, { provider, template, standards, model, effort, engine, setting, tmpDir = os.tmpdir(), now = Date.now }) {
+  checkInstalled({ provider, model, engine, setting });
   const images = viewableImages(request);
   const chunks = [];
   for (let index = 0; index < images.length; index += SCREENING_MAX_IMAGES_PER_CALL) chunks.push(images.slice(index, index + SCREENING_MAX_IMAGES_PER_CALL));
@@ -274,24 +306,36 @@ async function runAll(request, { provider, template, standards, model, effort, t
 }
 
 /**
- * Screens a request: the preferred model, and if it cannot answer for a
- * reason another model might not share, the fallback one. The result always
- * records which model actually judged it.
+ * Screens a request: the chosen engine and model, and if it cannot answer for
+ * a reason another one might not share, the fallback engine and model (which
+ * may be the other program). A missing program is local: it never falls back,
+ * so the request waits for a person with the setting named. The result
+ * always records which engine and model actually judged it.
  * @param {*} request
- * @param {{provider: ScreeningProvider, template: string, standards: string, model: string, fallbackModel?: string, effort: string, tmpDir?: string, now?: () => number}} o
+ * @param {{provider: ScreeningProvider, template: string, standards: string, model: string, engine?: string, setting?: string,
+ *   fallback?: ScreeningSlot|null, fallbackModel?: string, effort: string, tmpDir?: string, now?: () => number}} o
+ *   fallback: another engine and model; fallbackModel: the same provider with another model (v2's only kind)
  */
 export async function runScreening(request, o) {
-  const fallback = o.fallbackModel;
+  /** @type {ScreeningSlot} */
+  const main = { provider: o.provider, model: o.model, engine: o.engine ?? o.provider.name, setting: o.setting ?? 'screening.engine' };
+  /** @type {ScreeningSlot|null} */
+  const fallback = o.fallback
+    ? { setting: 'screening.fallbackEngine', ...o.fallback, engine: o.fallback.engine ?? o.fallback.provider.name }
+    : o.fallbackModel ? { provider: o.provider, model: o.fallbackModel, engine: main.engine, setting: 'screening.fallbackModel' } : null;
   try {
-    return await runAll(request, o);
+    return { ...(await runAll(request, { ...o, ...main })), engine: main.engine };
   } catch (error) {
     const message = /** @type {*} */ (error)?.message;
-    if (error instanceof PromptError || !fallback || fallback === o.model || !shouldFallBack(message)) throw error;
+    const same = fallback && fallback.engine === main.engine && fallback.model === main.model;
+    if (error instanceof PromptError || error instanceof EngineMissing || !fallback || same || !shouldFallBack(message)) throw error;
     try {
-      const result = await runAll(request, { ...o, model: fallback });
-      return { ...result, fellBackFrom: o.model, fallbackReason: message };
+      const result = await runAll(request, { ...o, ...fallback });
+      return { ...result, engine: fallback.engine, fellBackFrom: main.model, fellBackFromEngine: main.engine, fallbackReason: message };
     } catch (second) {
-      throw new Error(`${o.model} could not run (${message}) and ${fallback} could not either: ${/** @type {*} */ (second)?.message}`);
+      const text = `${slotName(main)} could not run (${message}) and ${slotName(fallback)} could not either: ${/** @type {*} */ (second)?.message}`;
+      if (second instanceof EngineMissing) throw new EngineMissing(text, { setting: second.setting, engine: second.engine });
+      throw new Error(text);
     }
   }
 }

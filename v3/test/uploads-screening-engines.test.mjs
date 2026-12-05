@@ -1,0 +1,291 @@
+// The screening engines (the user, 2026-12-04: "Make sure they can use claude
+// code or codex"): Claude Code and Codex each build their own command line and
+// read their own answer, the fallback may be the other engine, and a missing
+// program holds the request for a person naming the setting. Every process
+// here is a fake spawn: nothing starts, nothing reaches a model.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { claudeArgs, claudeInput, createClaudeProvider, parseClaudeOutput } from '../src/features/uploads/providers/claude.js';
+import { codexArgs, createCodexProvider } from '../src/features/uploads/providers/codex.js';
+import { launchLine, resolveCommand } from '../src/features/uploads/providers/program.js';
+import { createScreeningProviders } from '../src/features/uploads/providers/index.js';
+import { EngineMissing, runScreening, shouldFallBack } from '../src/features/uploads/screening.js';
+import {
+  SCREENING_CLAUDE_ARGS, SCREENING_CLAUDE_MAX_IMAGE_BYTES, SCREENING_CMD_UNSAFE_PATTERN, SCREENING_OUTPUT_SCHEMA,
+} from '../src/constants/screening.js';
+import { tmpDir, writePng, fakeProvider, makeUploads, addAccount, TARGET, MODEL } from './uploads-fakes.mjs';
+
+const VERDICT = { verdict: 'clear', summary: 'fine', worstCase: 'none found', concerns: [], images: [{ image: 1, verdict: 'clear', reason: '' }] };
+
+/**
+ * A fake spawn. act(child, {file, args, options, stdin}) runs on the next
+ * tick and may emit stdout/stderr and close; every start is in `starts`.
+ */
+function fakeSpawn(act) {
+  const starts = [];
+  const spawn = (file, args, options) => {
+    const child = new EventEmitter();
+    const start = { file, args, options, stdin: '', killed: false };
+    starts.push(start);
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = Object.assign(new EventEmitter(), { end: (data) => { start.stdin += data ?? ''; } });
+    child.kill = () => { start.killed = true; };
+    setImmediate(() => act(child, start));
+    return child;
+  };
+  return { spawn, starts };
+}
+
+/** A folder holding a fake program file, so resolveCommand finds it. */
+function installed(name) {
+  const dir = tmpDir();
+  fs.writeFileSync(path.join(dir, name), '');
+  return dir;
+}
+
+const call = (images, o = {}) => ({ prompt: 'THE PROMPT', images, model: '', effort: 'max', schema: SCREENING_OUTPUT_SCHEMA, timeoutMs: 5000, workDir: tmpDir(), ...o });
+
+// ------------------------------------------------------------ Claude Code
+
+test('Claude Code: headless, no tools, nothing of the user\'s setup, the schema on one line, effort mapped, model only when set', () => {
+  const args = claudeArgs({ model: '', effort: 'max', schema: SCREENING_OUTPUT_SCHEMA });
+  assert.deepEqual(args.slice(0, SCREENING_CLAUDE_ARGS.length), [...SCREENING_CLAUDE_ARGS]);
+  for (const flag of ['-p', '--no-session-persistence', '--strict-mcp-config', '--safe-mode', '--restricted', '--disable-slash-commands']) assert.ok(args.includes(flag), flag);
+  assert.equal(args[args.indexOf('--tools') + 1], '', 'no tool at all');
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+  assert.equal(args[args.indexOf('--input-format') + 1], 'stream-json');
+  assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
+  const schema = args[args.indexOf('--json-schema') + 1];
+  assert.deepEqual(JSON.parse(schema), JSON.parse(SCREENING_OUTPUT_SCHEMA));
+  assert.ok(!schema.includes('\n'), 'one line');
+  assert.doesNotMatch(schema, new RegExp(SCREENING_CMD_UNSAFE_PATTERN), 'the schema can pass through an npm .cmd shim');
+  assert.equal(args[args.indexOf('--effort') + 1], 'max');
+  assert.ok(!args.includes('--model'), "empty model: Claude Code's own default");
+  assert.ok(!args.includes('--allowedTools') && !args.includes('--dangerously-skip-permissions'));
+  const minimal = claudeArgs({ model: 'opus', effort: 'minimal', schema: SCREENING_OUTPUT_SCHEMA });
+  assert.equal(minimal[minimal.indexOf('--effort') + 1], 'low', 'Claude Code has no minimal');
+  assert.deepEqual(minimal.slice(-2), ['--model', 'opus']);
+});
+
+test('Claude Code sees each image as an image block, labelled, before the prompt; nothing is on the command line but flags', async () => {
+  const dir = tmpDir();
+  const a = writePng(dir, '0-a.png');
+  const { spawn, starts } = fakeSpawn((child) => {
+    child.stdout.emit('data', Buffer.from('{"type":"system","subtype":"init","tools":[]}\n{"type":"assistant","message":{"content":[]}}\nnot json\n'));
+    child.stdout.emit('data', Buffer.from(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: VERDICT })}\n`));
+    child.emit('close', 0);
+  });
+  const bin = installed('claude');
+  const env = { PATH: bin, CLAUDECODE: '1', ELECTRON_RUN_AS_NODE: '1', KEEP: 'y' };
+  const provider = createClaudeProvider({ spawn, env, platform: 'linux', now: () => 0 });
+  assert.equal(provider.name, 'claude');
+  assert.equal(provider.label, 'Claude Code');
+  assert.equal(provider.status().found, true);
+  const job = call([a], { model: 'sonnet' });
+  const out = await provider.judge(job);
+  assert.equal(out.verdict, 'clear');
+  assert.deepEqual(out.images, VERDICT.images);
+  const [start] = starts;
+  assert.equal(start.file, path.join(bin, 'claude'));
+  assert.equal(start.options.cwd, job.workDir, 'runs in the empty scratch folder');
+  assert.equal(start.options.env.CLAUDECODE, undefined);
+  assert.equal(start.options.env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(start.options.env.KEEP, 'y');
+  assert.ok(!start.args.some((arg) => arg.includes('THE PROMPT') || arg.includes(a)), 'the prompt and images go on stdin');
+  const lines = start.stdin.trim().split('\n');
+  assert.equal(lines.length, 1, 'one message');
+  const message = JSON.parse(lines[0]);
+  assert.equal(message.type, 'user');
+  const content = message.message.content;
+  assert.deepEqual(content.map((c) => c.type), ['text', 'image', 'text']);
+  assert.equal(content[0].text, 'Image 1: a.png');
+  assert.equal(content[1].source.media_type, 'image/png');
+  assert.equal(Buffer.from(content[1].source.data, 'base64').compare(fs.readFileSync(a)), 0);
+  assert.equal(content[2].text, 'THE PROMPT');
+});
+
+test("Claude Code's answer is read robustly: structured output, JSON in the text, one JSON object; errors and silence throw", () => {
+  const result = (o) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, ...o });
+  assert.equal(parseClaudeOutput(`${result({ structured_output: VERDICT })}\n`).verdict, 'clear');
+  assert.equal(parseClaudeOutput(result({ result: `Here it is:\n\`\`\`json\n${JSON.stringify({ ...VERDICT, verdict: 'caution' })}\n\`\`\`` })).verdict, 'caution');
+  assert.equal(parseClaudeOutput(result({ result: `Verdict: ${JSON.stringify({ ...VERDICT, verdict: 'violation' })} done` })).verdict, 'violation');
+  assert.equal(parseClaudeOutput(`${JSON.stringify({ ...VERDICT })}`).verdict, 'clear', 'a bare verdict');
+  const limit = () => parseClaudeOutput(result({ subtype: 'success', is_error: true, result: 'Claude AI usage limit reached' }));
+  assert.throws(limit, /usage limit reached/);
+  try { limit(); } catch (e) { assert.equal(shouldFallBack(e.message), true, 'usage spent: the fallback engine may answer'); }
+  assert.throws(() => parseClaudeOutput(result({ subtype: 'error_max_structured_output_retries' })), /could not answer: error_max_structured_output_retries/);
+  assert.throws(() => parseClaudeOutput(result({ result: 'I cannot judge this.' })), /did not follow the schema/);
+  assert.throws(() => parseClaudeOutput(''), /no result/);
+  assert.throws(() => parseClaudeOutput(result({ structured_output: { verdict: 'maybe' } })), /did not follow the schema/);
+});
+
+test('Claude Code times out like Codex (killed, a local failure), and an image too big for it is not sent', async () => {
+  const { spawn, starts } = fakeSpawn(() => {}); // never answers
+  const provider = createClaudeProvider({ spawn, env: { PATH: installed('claude') }, platform: 'linux' });
+  const dir = tmpDir();
+  await assert.rejects(provider.judge(call([writePng(dir, '0-a.png')], { timeoutMs: 20 })), (e) => /timed out after/.test(e.message) && !shouldFallBack(e.message));
+  assert.equal(starts[0].killed, true);
+  const big = path.join(dir, '1-huge.png');
+  fs.writeFileSync(big, Buffer.alloc(SCREENING_CLAUDE_MAX_IMAGE_BYTES + 1));
+  await assert.rejects(provider.judge(call([big])), (e) => /huge\.png/.test(e.message) && shouldFallBack(e.message));
+  assert.equal(starts.length, 1, 'nothing started for the big one');
+  assert.throws(() => claudeInput('p', [path.join(dir, 'x.bmp')]), /not an image type/);
+});
+
+test('Claude Code that exits without an answer says why, with the end of its error output', async () => {
+  const { spawn } = fakeSpawn((child) => { child.stderr.emit('data', Buffer.from('error: unknown option')); child.emit('close', 1); });
+  const provider = createClaudeProvider({ spawn, env: { PATH: installed('claude') }, platform: 'linux' });
+  await assert.rejects(provider.judge(call([])), /no result\. \(exit 1\) error: unknown option|no result.*exit 1.*unknown option/);
+});
+
+// ------------------------------------------------------------------- Codex
+
+test('Codex: exec with no tools, -m only when set, images by -i, prompt on stdin; the verdict file is read', async () => {
+  const dir = tmpDir();
+  const a = writePng(dir, '0-a.png');
+  const { spawn, starts } = fakeSpawn((child, start) => {
+    fs.writeFileSync(start.args[start.args.indexOf('-o') + 1], JSON.stringify(VERDICT));
+    child.emit('close', 0);
+  });
+  const bin = installed('codex');
+  const provider = createCodexProvider({ spawn, env: { PATH: bin, ELECTRON_RUN_AS_NODE: '1' }, platform: 'linux', now: () => 0 });
+  assert.equal(provider.label, 'Codex');
+  const out = await provider.judge(call([a], { model: 'gpt-5.6-luna' }));
+  assert.equal(out.verdict, 'clear');
+  const [start] = starts;
+  assert.equal(start.file, path.join(bin, 'codex'));
+  assert.equal(start.args[0], 'exec');
+  assert.deepEqual(start.args.slice(start.args.indexOf('-m'), start.args.indexOf('-m') + 2), ['-m', 'gpt-5.6-luna']);
+  assert.deepEqual(start.args.slice(-3), ['-i', a, '-']);
+  assert.equal(start.stdin, 'THE PROMPT');
+  assert.equal(start.options.env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.ok(!codexArgs({ model: '', effort: 'max', workDir: '/w', schemaPath: '/s', outputPath: '/o', images: [] }).includes('-m'), "empty model: Codex's own default");
+});
+
+// --------------------------------------------------------- finding programs
+
+test('programs: PATH first, then the installer\'s folders; an npm .cmd shim runs through cmd.exe with the line quoted once', () => {
+  const home = tmpDir();
+  fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.local', 'bin', 'claude'), '');
+  const known = ['%HOME%/.local/bin/claude', '%NOT_SET_ANYWHERE%/claude'];
+  assert.equal(path.resolve(resolveCommand('claude', { env: { PATH: '', HOME: home }, platform: 'linux', knownPaths: known })?.command ?? ''), path.join(home, '.local', 'bin', 'claude'), 'found in ~/.local/bin off PATH');
+  assert.equal(resolveCommand('claude', { env: { PATH: '' }, platform: 'linux', knownPaths: known }), null, 'an unset variable is skipped');
+  const shimDir = installed('claude.cmd');
+  const shim = resolveCommand('claude', { env: { PATH: shimDir, PATHEXT: '.EXE;.CMD' }, platform: 'win32' });
+  assert.equal(shim?.viaShell, true);
+  const line = launchLine(shim, ['-p', '--tools', '', '--json-schema', '{"a":"b c"}'], { ComSpec: 'C:\\Windows\\cmd.exe' });
+  assert.equal(line.file, 'C:\\Windows\\cmd.exe');
+  assert.equal(line.verbatim, true);
+  assert.deepEqual(line.args.slice(0, 3), ['/d', '/s', '/c']);
+  assert.equal(line.args[3], `"${shim.command} -p --tools "" --json-schema "{\\"a\\":\\"b c\\"}""`);
+  assert.throws(() => launchLine(shim, ['x & del'], {}), /cmd\.exe would act on/);
+  assert.deepEqual(launchLine({ command: '/bin/claude', viaShell: false }, ['a'], {}), { file: '/bin/claude', args: ['a'], verbatim: false });
+  const both = createScreeningProviders({ env: { PATH: '' }, platform: 'linux' });
+  assert.deepEqual(Object.keys(both).sort(), ['claude', 'codex']);
+});
+
+// ------------------------------------------------- fallback across engines
+
+/** A fake provider for one engine; found: false = its program is missing. */
+const engine = (name, verdictFor, { found = true } = {}) => {
+  const p = fakeProvider(verdictFor);
+  return Object.assign(p, { name, label: name === 'claude' ? 'Claude Code' : 'Codex', command: name, status: () => ({ found }) });
+};
+
+test('the fallback may be the other engine, used exactly when the first fails for a reason it might not share', async () => {
+  const request = { type: 'Images', files: [writePng(tmpDir(), '0-a.png')] };
+  const base = { template: '{{MEDIA}}', standards: 'S', effort: 'max' };
+  const spent = () => { throw new Error('Claude Code could not answer: Claude AI usage limit reached'); };
+  const claude = engine('claude', spent);
+  const codex = engine('codex', () => VERDICT);
+  const out = await runScreening(request, { ...base, provider: claude, model: 'opus', engine: 'claude', fallback: { provider: codex, model: 'gpt-reserve', engine: 'codex' } });
+  assert.equal(out.engine, 'codex');
+  assert.equal(out.provider, 'codex');
+  assert.equal(out.model, 'gpt-reserve');
+  assert.equal(out.fellBackFrom, 'opus');
+  assert.equal(out.fellBackFromEngine, 'claude');
+  assert.equal(codex.calls[0].model, 'gpt-reserve');
+  // No fallback for a local failure, or for the very same engine and model.
+  const slow = engine('claude', () => { throw new Error('Screening timed out after 600s.'); });
+  const unused = engine('codex', () => VERDICT);
+  await assert.rejects(runScreening(request, { ...base, provider: slow, model: '', engine: 'claude', fallback: { provider: unused, model: '', engine: 'codex' } }), /timed out/);
+  assert.equal(unused.calls.length, 0);
+  const same = engine('claude', spent);
+  await assert.rejects(runScreening(request, { ...base, provider: same, model: 'opus', engine: 'claude', fallback: { provider: same, model: 'opus', engine: 'claude' } }), /usage limit/);
+  assert.equal(same.calls.length, 1);
+  // Both fail: one message naming both.
+  const down = engine('codex', () => { throw new Error('quota exceeded'); });
+  await assert.rejects(runScreening(request, { ...base, provider: engine('claude', spent), model: '', engine: 'claude', fallback: { provider: down, model: '', engine: 'codex' } }),
+    /Claude Code \(its default model\) could not run .* and Codex \(its default model\) could not either: quota exceeded/);
+});
+
+test('a missing program holds the request: a local failure naming the setting that chose it, never a silent pass or a fallback', async () => {
+  const request = { type: 'Images', files: [writePng(tmpDir(), '0-a.png')] };
+  const base = { template: '{{MEDIA}}', standards: 'S', effort: 'max' };
+  const missing = engine('claude', () => VERDICT, { found: false });
+  const codex = engine('codex', () => VERDICT);
+  await assert.rejects(runScreening(request, { ...base, provider: missing, model: '', engine: 'claude', setting: 'screening.engine', fallback: { provider: codex, model: '', engine: 'codex' } }), (e) => {
+    assert.ok(e instanceof EngineMissing);
+    assert.equal(e.setting, 'screening.engine');
+    assert.match(e.message, /Could not run 'claude': not found on PATH\. Claude Code is the screening engine chosen in Settings > Uploads & screening \(screening\.engine\)/);
+    assert.equal(shouldFallBack(e.message), false);
+    return true;
+  });
+  assert.equal(missing.calls.length, 0, 'never asked');
+  assert.equal(codex.calls.length, 0, 'no fallback hides a wrong setting');
+  // A missing fallback program names the fallback setting.
+  const spent = engine('codex', () => { throw new Error('usage limit'); });
+  await assert.rejects(runScreening(request, { ...base, provider: spent, model: '', engine: 'codex', fallback: { provider: engine('claude', () => VERDICT, { found: false }), model: '', engine: 'claude' } }),
+    (e) => e instanceof EngineMissing && e.setting === 'screening.fallbackEngine' && /screening\.fallbackEngine/.test(e.message));
+  // The real providers say the same when nothing is installed.
+  const real = createScreeningProviders({ env: { PATH: '' }, platform: 'linux', spawn: () => { throw new Error('must not spawn'); } });
+  for (const [name, provider] of Object.entries(real)) {
+    assert.equal(provider.status().found, false);
+    await assert.rejects(runScreening(request, { ...base, provider, model: '', engine: name, setting: 'screening.engine' }), (e) => e instanceof EngineMissing && e.message.includes(`'${name}'`));
+  }
+});
+
+// -------------------------------------------------------------- the service
+
+test('the service screens with the chosen engine, falls back to the other, and holds with the setting named when one is missing', async () => {
+  const spent = engine('claude', () => { throw new Error('Claude AI usage limit reached'); });
+  const codex = engine('codex', (c) => ({ ...VERDICT, images: c.images.map((_f, i) => ({ image: i + 1, verdict: 'clear', reason: '' })) }));
+  const u = await makeUploads({
+    deps: { screeningProviders: { claude: spent, codex } },
+    values: { global: { 'screening.engine': 'claude', 'screening.model': 'opus', 'screening.fallbackEngine': 'codex', 'screening.fallbackModel': 'gpt-reserve', 'uploads.autoDecide.approveClear': false } },
+  });
+  await addAccount(u);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  await u.feature.service.settled();
+  const done = u.feature.api.get(1);
+  assert.equal(spent.calls[0].model, 'opus');
+  assert.equal(done.review.state, 'done');
+  assert.equal(done.review.engine, 'codex');
+  assert.equal(done.review.model, 'gpt-reserve');
+  assert.equal(done.review.fellBackFromEngine, 'claude');
+  const status = u.feature.api.list().screening;
+  assert.equal(status.engine, 'claude');
+  assert.equal(status.found, true);
+  assert.equal(status.fallback.engine, 'codex');
+
+  const gone = await makeUploads({
+    deps: { screeningProviders: { claude: engine('claude', () => VERDICT, { found: false }), codex: engine('codex', () => VERDICT) } },
+    values: { global: { 'screening.engine': 'claude', 'screening.fallbackEngine': 'codex' } },
+  });
+  await addAccount(gone);
+  await gone.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(gone.dataDir, 'a.png') }], model: MODEL });
+  await gone.feature.service.settled();
+  const held = gone.feature.api.get(1);
+  assert.equal(held.state, 'pending', 'held for a person, never passed');
+  assert.equal(held.review.state, 'error');
+  assert.match(held.review.error, /screening\.engine/);
+  assert.match(held.banners[0].text, /Claude Code is the screening engine/);
+  const decision = gone.decisions().find((d) => d.action === 'hold' && d.rule === 'screening.engine');
+  assert.ok(decision, 'a Decision naming the setting');
+  assert.equal(gone.feature.api.list().screening.found, false);
+});

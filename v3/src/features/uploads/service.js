@@ -23,8 +23,8 @@ import { AttributionError, withAttribution } from './attribution.js';
 import { AccountStore } from './accounts.js';
 import { bleedPng } from './bleed.js';
 import { createRobloxClient, priceOf } from './roblox.js';
-import { hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
-import { createCodexProvider } from './providers/codex.js';
+import { EngineMissing, hasCompleteCoverage, loadStandards, runScreening, screeningSplit, worthScreening } from './screening.js';
+import { createScreeningProviders } from './providers/index.js';
 import { createStudioAccess, parseTarget } from './studio.js';
 import { createSecretStore } from '../../secrets/index.js';
 import { RuleRefusal } from '../../rules/decision.js';
@@ -144,7 +144,8 @@ const extensionsFor = (/** @type {*} */ spec) => [...(spec.extensions || /** @ty
 /**
  * @param {{rules: Registry, activity: Activity, router: *, dataDir: string, now?: () => number, deps?: Record<string, *>}} ctx
  *   deps (all optional, injectable for tests): fetch, sleep, roblox (a client), secrets (a SecretStore),
- *   safeStorage, screeningProvider, spawn, standards (() => string), argv, env, approvalWaitMs, tmpDir
+ *   safeStorage, screeningProviders ({claude, codex}), screeningProvider (one provider for every engine), spawn,
+ *   standards (() => string), argv, env, approvalWaitMs, tmpDir
  */
 export function createUploadService({ rules, activity, router, dataDir, now = Date.now, deps = {} }) {
   const dir = path.join(dataDir, 'uploads');
@@ -155,8 +156,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const accounts = new AccountStore(dir, { secrets, now });
   const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
-  /** @type {ScreeningProvider} */
-  const provider = deps.screeningProvider ?? createCodexProvider({ spawn: deps.spawn, env: deps.env, now });
+  /** @type {Record<string, ScreeningProvider>} one per screening engine (screening.engine, screening.fallbackEngine) */
+  const providers = deps.screeningProviders
+    ?? (deps.screeningProvider ? { claude: deps.screeningProvider, codex: deps.screeningProvider } : createScreeningProviders({ spawn: deps.spawn, env: deps.env, now }));
+  /** The engine and model a setting pair chooses, or null for none. @param {string} engineRule @param {string} modelRule */
+  const slot = (engineRule, modelRule) => {
+    const engine = String(rules.get(engineRule));
+    const provider = providers[engine];
+    return provider ? { engine, provider, model: String(rules.get(modelRule)), setting: engineRule } : null;
+  };
   const standards = deps.standards ?? loadStandards;
   const waitMs = deps.approvalWaitMs ?? UPLOADS_APPROVAL_WAIT_MS;
   const argv = deps.argv ?? process.argv;
@@ -1101,15 +1109,15 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    */
   function startReview(request) {
     if (!willScreen(request)) return;
-    const model = String(rules.get('screening.model'));
+    const main = /** @type {NonNullable<ReturnType<typeof slot>>} */ (slot('screening.engine', 'screening.model'));
+    const fallback = slot('screening.fallbackEngine', 'screening.fallbackModel');
     const effort = String(rules.get('screening.effort'));
-    queue.update(request, { review: { state: 'running', model, effort, provider: provider.name } });
+    queue.update(request, { review: { state: 'running', model: main.model, engine: main.engine, effort, provider: main.provider.name } });
     const work = runScreening(request, {
-      provider, template: SCREENING_PROMPT, standards: standards(), model,
-      fallbackModel: String(rules.get('screening.fallbackModel')), effort, tmpDir: deps.tmpDir, now,
+      ...main, fallback, template: SCREENING_PROMPT, standards: standards(), effort, tmpDir: deps.tmpDir, now,
     })
       .then(async (verdict) => {
-        activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.model}, ${verdict.calls} call(s))` });
+        activity.event({ type: 'upload-screening', id: request.id, message: `Screening verdict for request #${request.id}: ${verdict.verdict} (${verdict.engine}${verdict.model ? ` ${verdict.model}` : ''}, ${verdict.calls} call(s))` });
         queue.update(request, { review: { state: 'done', ...verdict } });
         await applyScreeningPolicy(request);
         announceIfWaiting(request);
@@ -1118,11 +1126,24 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         // A failed screening never makes a request harder to approve: a
         // person decides (SCREENING_ON_ERROR).
         queue.update(request, { review: { state: 'error', error: errorText(error) } });
+        if (error instanceof EngineMissing) {
+          // Not installed: held for a person, naming the setting that chose it.
+          queue.update(request, { banners: [{ level: 'warn', text: error.message }, ...(request.banners || [])] });
+          activity.decide({ rule: error.setting, action: 'hold', machine: request.project?.machine, summary: `Upload request #${request.id} waits for a person: the screening engine '${error.engine}' is not installed`, agentText: error.message, detail: { id: request.id, engine: error.engine } });
+        }
         activity.event({ type: 'upload-screening', id: request.id, message: `Screening failed for request #${request.id}: ${errorText(error)}; a person decides` });
         announceIfWaiting(request);
       });
     screenings.add(work);
     work.finally(() => screenings.delete(work));
+  }
+
+  /** For the dashboard: on or off, and whether each chosen engine's program is there. */
+  function screeningStatus() {
+    const main = slot('screening.engine', 'screening.model');
+    const fallback = slot('screening.fallbackEngine', 'screening.fallbackModel');
+    const of = (/** @type {*} */ s) => ({ engine: s.engine, model: s.model, ...(s.provider.status ? s.provider.status() : {}) });
+    return { enabled: rules.get('screening.enabled'), provider: main?.provider.name, ...(main ? of(main) : {}), fallback: fallback ? of(fallback) : null };
   }
 
   /** Screen, auto-approve what needs nobody, then wait for the decision. @param {UploadRequest} request */
@@ -1274,7 +1295,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         needsYou: needsYouCount(),
         locked: Boolean(rules.get('uploads.locked')) || forcedLock,
         forcedLock,
-        screening: { enabled: rules.get('screening.enabled'), provider: provider.name, ...(provider.status ? provider.status() : {}) },
+        screening: screeningStatus(),
       };
     },
     /** @param {*} id */

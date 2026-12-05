@@ -1,7 +1,7 @@
 // Settings: an overlay window over the app (#/settings/<page>,
 // #/settings/machine/<id>). Left: search, the Rules pages, every machine, the
 // System pages. Right: grouped cards of rows (name, one line, control). Rows
-// come from GET /api/settings, so only the 34 real rules exist and every value
+// come from GET /api/settings, so only the 36 real rules exist and every value
 // shown is the gateway's own; this file only decides where each rule sits and
 // the short line under its name. Writes go to POST /api/settings; Reset and
 // Undo go to POST /api/settings/revert (recorded as a gateway decision); a
@@ -26,7 +26,7 @@ export const PAGES = {
   uploads: {
     title: 'Uploads & screening', group: 'Rules', icon: 'upload', sections: [
       { title: 'Approval', rows: ['uploads.locked', 'uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval'] },
-      { title: 'Screening', rows: ['screening.enabled', 'screening.model', 'screening.fallbackModel', 'screening.effort'] },
+      { title: 'Screening', rows: ['screening.enabled', 'screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel', 'screening.effort'] },
     ],
   },
   studio: {
@@ -64,8 +64,8 @@ const LINE = {
   'uploads.autoDecide.approveWithoutImages': 'Audio, meshes and models have nothing to screen.',
   'uploads.animations.requireApproval': 'Off: they upload from Studio straight away.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
-  'screening.model': 'The model that judges the artwork.',
-  'screening.fallbackModel': 'Used when the first one has no usage left.',
+  'screening.engine': 'The AI that judges each image, on your own login.',
+  'screening.fallbackEngine': 'Used when the first one has no usage left.',
   'playtests.scripted.reportDir': 'Where release-check reports go.',
   'screening.effort': 'Higher is slower and more thorough.',
   'studio.launch.gapMs': 'Two starting together can sign Roblox out.',
@@ -82,6 +82,7 @@ const LINE = {
   // Title-only rows on a machine page.
   'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'machines.allowOpenPlace': null, 'recordings.allowed': null, 'testCopies.maxPerMachine': null,
   'playtests.agentPlay': null,
+  'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
 
 /** The four ways a Rojo project may reach another machine (rojo.links.allowed's items). */
@@ -92,14 +93,27 @@ const LINK_KINDS = [
   { id: 'lan', title: 'LAN', line: 'To machines on your local network. Anyone on it can read your source.' },
 ];
 
-/** What an empty text setting means, shown greyed in its box. */
-const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'None', 'playtests.scripted.reportDir': 'Gateway data folder' };
+/** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
+const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder' };
+
+/** Each screening model box and the engine setting it belongs to. */
+export const MODEL_OF_ENGINE = { 'screening.model': 'screening.engine', 'screening.fallbackModel': 'screening.fallbackEngine' };
+
+/**
+ * A screening model box's greyed text and whether it can be typed in: the
+ * engine's own default model, or no fallback at all.
+ * @param {string} engine the engine setting's value @returns {{placeholder: string, off: boolean}}
+ */
+export function modelHint(engine) {
+  if (engine === 'none') return { placeholder: 'No fallback', off: true };
+  return { placeholder: `${CHOICE_LABEL[engine] ?? engine} default`, off: false };
+}
 
 /** How many changes Recent changes lists. */
 export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
-const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', no: 'No', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [
@@ -379,13 +393,16 @@ export async function mount(ctx) {
       case 'choice':
         return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
           (t.options ?? []).map((opt) => h('button', { type: 'button', role: 'radio', 'aria-checked': opt === v ? 'true' : 'false', class: opt === v ? 'on' : null, disabled: ro, 'data-fk': `${o.fk}:${opt}`, onclick: () => { if (opt !== v) set(opt); } }, CHOICE_LABEL[opt] ?? opt)));
-      case 'text': case 'machines':
+      case 'text': case 'machines': {
+        const engine = MODEL_OF_ENGINE[rule.id] ? rules().get(MODEL_OF_ENGINE[rule.id])?.global?.value : undefined;
+        const hint = engine === undefined ? null : modelHint(engine);
         return h('input', {
-          class: `field set-text${rule.id === 'screening.model' ? ' mono' : ''}`, type: 'text', value: Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro,
-          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : EMPTY_MEANS[rule.id] ?? '',
+          class: `field set-text${hint ? ' mono' : ''}`, type: 'text', value: hint?.off ? '' : Array.isArray(v) ? v.join(', ') : v || o.fallback || '', 'aria-label': rule.title, 'data-fk': o.fk, disabled: ro || hint?.off,
+          placeholder: rule.id === 'machines.label' ? o.placeholder ?? '' : hint?.placeholder ?? EMPTY_MEANS[rule.id] ?? '',
           onchange: (e) => set(t.kind === 'machines' ? e.target.value.split(',').map((x) => x.trim()).filter(Boolean) : e.target.value),
           onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         });
+      }
       default: return null;
     }
   }

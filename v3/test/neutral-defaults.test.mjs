@@ -61,8 +61,10 @@ test('a fresh install carries none of the Setup-specific values v3 used to have'
 
 test('fresh defaults are neutral: nothing configured that names a person, folder or model', () => {
   const reg = createRegistry();
-  assert.equal(reg.get('screening.model'), '', "empty: the screening program's own default model");
-  assert.equal(reg.get('screening.fallbackModel'), '', 'empty: no fallback');
+  assert.equal(reg.get('screening.engine'), 'codex', 'Codex, as v3 screened before Claude Code was an engine');
+  assert.equal(reg.get('screening.model'), '', "empty: the screening engine's own default model");
+  assert.equal(reg.get('screening.fallbackEngine'), 'none', 'no fallback');
+  assert.equal(reg.get('screening.fallbackModel'), '', "empty: the fallback engine's own default model");
   assert.equal(reg.get('playtests.scripted.reportDir'), '', "empty: the gateway's data folder");
   assert.deepEqual(reg.get('transfer.insert.allowedFolders'), [], 'none: insert_instance reads nothing until folders are added');
   for (const def of reg.list()) assert.ok(!def.setupSpecific || ['devices.allowLan'].includes(def.id), `${def.id} still has a Setup-specific default`);

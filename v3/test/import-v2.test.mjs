@@ -17,7 +17,7 @@ const CLI = path.join(here, '..', 'scripts', 'import-v2.mjs');
 
 const run = (dir) => importV2(dir, createRegistry());
 /** What the import carries for keys a v2 config leaves out (v2's built-in values, the user's setup). */
-const BUILT_IN_VALUES = Object.fromEntries(Object.values(V2_BUILT_IN).map((b) => [b.rule, b.value]));
+const BUILT_IN_VALUES = { ...Object.fromEntries(Object.values(V2_BUILT_IN).map((b) => [b.rule, b.value])), 'screening.fallbackEngine': 'codex' }; // v2's built-in fallback model is a Codex one
 /** The report line for a rule id, or a constant ('area.NAME'). */
 const line = (r, rule, target) => r.report.find((x) => (x.rule === rule || x.constant === rule) && (target ? x.target === target : x.scope === 'global'));
 const tmpFolder = (config, extra = {}) => {
@@ -69,7 +69,10 @@ test('each v2 setting carries onto one rule, not a duplicate pair', () => {
   // The specially handled keys (hub, playtestMachine, backends, disabledTools...) too:
   // every report line names its v2 key, and no key lands on two rules, except
   // the values whose v2 default follows another setting (carried with it).
-  const derived = { port: 'transfer.TRANSFER_RELAY_PORT', 'health.probeTimeoutMs': 'health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'rojo.pollMs': 'rojo.ROJO_IDLE_POLL_MS' };
+  const derived = {
+    port: 'transfer.TRANSFER_RELAY_PORT', 'health.probeTimeoutMs': 'health.HEALTH_PLACES_FIRST_LIST_WAIT_MS', 'rojo.pollMs': 'rojo.ROJO_IDLE_POLL_MS',
+    'assets.review.fallbackModel': 'screening.fallbackEngine', // a v2 fallback model was a Codex one
+  };
   for (const dir of [EXAMPLE, MULTI]) {
     /** @type {Map<string, Set<string>>} */
     const rulesByKey = new Map();
@@ -272,6 +275,9 @@ test("the user's own values arrive through the import: his config's screening mo
   const g = r.values.global;
   assert.equal(g['screening.model'], 'gpt-5.6-luna');
   assert.equal(g['screening.fallbackModel'], 'gpt-reserve');
+  assert.equal(g['screening.fallbackEngine'], 'codex', 'his fallback is a Codex model');
+  assert.equal(g['screening.engine'], undefined, 'Codex is the default engine: nothing to store');
+  assert.equal(line(r, 'screening.engine').value, 'codex');
   assert.deepEqual(g['transfer.insert.allowedFolders'], ['~/Documents/GitHub', '~/.t3/userdata/attachments']);
   assert.equal(g['playtests.scripted.reportDir'], '~/.t3/userdata/attachments/release-checks');
   assert.match(line(r, 'transfer.insert.allowedFolders').from, /not set: v2's built-in default/);
@@ -282,7 +288,14 @@ test("the user's own values arrive through the import: his config's screening mo
   assert.equal(own.values.global['playtests.scripted.reportDir'], 'D:/Reports');
   assert.equal(own.values.global['screening.model'], 'm1');
   assert.equal(own.values.global['screening.fallbackModel'], undefined, 'an empty fallback is the default: nothing to carry');
+  assert.equal(own.values.global['screening.fallbackEngine'], undefined, 'and no fallback engine either');
+  // A config silent on the review: v2's built-in models, both Codex.
+  const silent = run(tmpFolder({ ...BASE }));
+  assert.equal(silent.values.global['screening.model'], 'gpt-5.6-luna');
+  assert.equal(silent.values.global['screening.fallbackModel'], 'gpt-reserve');
+  assert.equal(silent.values.global['screening.fallbackEngine'], 'codex');
   // The plan loads as rules.json would, and gives his gateway his values.
   reg.useValues(r.values);
   assert.equal(reg.get('screening.fallbackModel'), 'gpt-reserve');
+  assert.deepEqual(['screening.engine', 'screening.model', 'screening.fallbackEngine', 'screening.fallbackModel'].map((id) => reg.get(id)), ['codex', 'gpt-5.6-luna', 'codex', 'gpt-reserve'], 'engine Codex, model gpt-5.6-luna, fallback Codex gpt-reserve');
 });

@@ -1,7 +1,7 @@
 // @ts-check
 // AI screening of upload artwork against the Roblox Community Standards,
 // before a human (or an automatic approval) acts on a request: on or off,
-// which model (and which one when it can't answer), how hard it thinks. The
+// which engine and model (and which when it can't answer), how hard it thinks. The
 // prompt and what a failed screening does are fixed in src/constants/screening.js.
 // v2: lib/assets/review.js and reference/screening-prompt.md.
 import { defineRule, t } from '../define.js';
@@ -17,16 +17,32 @@ export default [
     appliesTo: [...IMAGE_TOOLS, 'Approvals'],
     v2: 'lib/assets/review.js:24 (assets.review.enabled)',
   }),
+  // Which AI judges, and which one answers when it can't (the user, 2026-12-04:
+  // "Make sure they can use claude code or codex"). Each engine runs as its
+  // own command-line program under the user's own login: providers/claude.js
+  // and providers/codex.js; the labels are SCREENING_ENGINE_LABELS.
+  defineRule({
+    id: 'screening.engine', title: 'Screening engine', group,
+    type: t.choice(['claude', 'codex']), default: 'codex', level: 'advanced',
+    why: 'The AI program that judges the artwork, under your own login: people have Claude Code or Codex, rarely both. When it is not installed, every request waits for a person, saying so.',
+    v2: 'lib/assets/review.js:25 (assets.review.command; v2 ran only Codex)',
+  }),
   defineRule({
     id: 'screening.model', title: 'Screening model', group,
-    type: t.text(), default: '',
-    why: "The model that judges the artwork; empty uses the screening program's own default model.",
+    type: t.text(), default: '', level: 'advanced',
+    why: "The model the screening engine judges with; empty uses that engine's own default model.",
     v2: 'lib/assets/review.js:26 (assets.review.model)',
   }),
   defineRule({
-    id: 'screening.fallbackModel', title: 'Fallback screening model', group,
+    id: 'screening.fallbackEngine', title: 'Fallback engine', group,
+    type: t.choice(['none', 'claude', 'codex']), default: 'none', level: 'advanced',
+    why: 'Judges when the screening engine cannot answer (its usage is spent, the service refuses), because a screening that silently stops is worse than a second-choice one; it may be the other program. None: a person decides.',
+    v2: 'lib/assets/review.js:30,477-492 (assets.review.fallbackModel; v2 fell back only within Codex)',
+  }),
+  defineRule({
+    id: 'screening.fallbackModel', title: 'Fallback model', group,
     type: t.text(), default: '', level: 'advanced',
-    why: 'Used when the screening model cannot answer (its usage is spent), because a screening that silently stops is worse than a second-choice one; empty means no fallback.',
+    why: "The model the fallback engine judges with; empty uses that engine's own default model.",
     v2: 'lib/assets/review.js:30,477-492 (assets.review.fallbackModel)',
   }),
   defineRule({

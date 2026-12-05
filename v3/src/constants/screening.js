@@ -6,15 +6,30 @@
 // v2. Conventions: README.md.
 
 /**
- * Screening program.
+ * The Codex screening program.
  *
- * Why: v2 screens only through the OpenAI Codex CLI (`codex exec`) under the user's own Codex login; a stranger may not have it.
- * v2: lib/assets/review.js:25,272-289 (assets.review.command)
+ * Why: The OpenAI Codex CLI (`codex exec`), run under the user's own Codex login, when the setting screening.engine (or screening.fallbackEngine) is Codex; Claude Code runs SCREENING_CLAUDE_COMMAND instead.
+ * v2: lib/assets/review.js:25,272-289 (assets.review.command; v2 screened only through Codex)
  * Platform fact (Studio, Roblox or the OS).
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
  * Was the fixed rule screening.command.
  */
 export const SCREENING_COMMAND = 'codex';
+
+/**
+ * The screening engines, by the value the settings screening.engine and screening.fallbackEngine hold, with the name people see.
+ *
+ * Why: A person screens with the AI command-line program they already have and are signed in to; these are the two the gateway knows how to run without tools.
+ * v2: none (v2 had only Codex; the user, 2026-12-04: "Make sure they can use claude code or codex")
+ */
+export const SCREENING_ENGINE_LABELS = Object.freeze({ claude: 'Claude Code', codex: 'Codex' });
+
+/**
+ * What a person and the Activity feed are told when the chosen screening engine's program is not installed; {placeholders} are filled in at runtime.
+ *
+ * Why: A missing program must hold the request for a person with a reason that names the setting, never pass it silently. The wording keeps "Could not run '...':" and "not found on PATH" so it stays a local failure (SCREENING_LOCAL_FAILURE_PATTERN): no fallback hides a wrong setting.
+ * v2: lib/assets/review.js:381 (v2 said only "Could not run 'codex': not found on PATH")
+ */
+export const SCREENING_ENGINE_MISSING_TEXT = "Could not run '{command}': not found on PATH. {engine} is the screening engine chosen in Settings > Uploads & screening ({setting}); install it there or choose another engine. A person decides this request.";
 
 /**
  * Where to look for Codex off PATH.
@@ -27,7 +42,7 @@ export const SCREENING_COMMAND = 'codex';
 export const SCREENING_CODEX_PATHS = Object.freeze(['%LOCALAPPDATA%\\OpenAI\\Codex\\bin\\codex.exe']);
 
 /**
- * When to use the fallback model.
+ * When to use the fallback engine and model (screening.fallbackEngine, screening.fallbackModel).
  *
  * Why: Every failure except local ones (program not found, timeout, no prompt) falls back, since quota errors cannot be listed.
  * v2: lib/assets/review.js:48-57
@@ -280,6 +295,94 @@ export const SCREENING_CODEX_NO_TOOLS_ARGS = Object.freeze([
  * Was the fixed rule screening.codex.strippedEnv.
  */
 export const SCREENING_CODEX_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CODEX_CLI_PATH']);
+
+// ------------------------------------------------- Claude Code (added 2026-12-04)
+
+/**
+ * The Claude Code screening program.
+ *
+ * Why: Claude Code's CLI (`claude -p`), run under the user's own Claude login, when the setting screening.engine (or screening.fallbackEngine) is Claude Code.
+ * v2: none (v2 had only Codex)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_COMMAND = 'claude';
+
+/**
+ * Where to look for Claude Code off PATH; %NAME% is an environment variable, and a path whose variable is unset is skipped.
+ *
+ * Why: Its native installer puts the program in ~/.local/bin, which a desktop app started from the Start menu or Finder often does not have on PATH; Homebrew and npm use the other two.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_PATHS = Object.freeze(['%USERPROFILE%\\.local\\bin\\claude.exe', '%HOME%/.local/bin/claude', '/opt/homebrew/bin/claude', '/usr/local/bin/claude']);
+
+/**
+ * Claude Code's flags: headless, nothing kept, no tools, nothing of the user's own setup.
+ *
+ * Why: A screening only looks at pictures. -p runs once and exits; the prompt and the images arrive as one stream-json message on stdin (images as image blocks, so no tool is needed to see them) and the answer leaves as stream-json (which needs --verbose with -p); --no-session-persistence keeps no session; --tools "" gives it no tool at all; --strict-mcp-config, --safe-mode and --restricted load no MCP server, plugin, hook, CLAUDE.md or settings file of the user's; --permission-mode dontAsk refuses anything that would ask. The screening model once tried to decode images with a shell (ab8e633).
+ * v2: none (the Codex equivalent is SCREENING_CODEX_SANDBOX_ARGS + SCREENING_CODEX_NO_TOOLS_ARGS)
+ * Learned from: 2026-12-04, ab8e633
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_ARGS = Object.freeze([
+  '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+  '--tools', '', '--strict-mcp-config', '--safe-mode', '--restricted', '--permission-mode', 'dontAsk', '--disable-slash-commands',
+]);
+
+/**
+ * The screening.effort value as Claude Code's --effort takes it.
+ *
+ * Why: Claude Code has no 'minimal'; the lowest it takes is 'low'. The rest are the same words.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_EFFORTS = Object.freeze({ minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' });
+
+/**
+ * Image media types Claude Code is sent, by file extension.
+ *
+ * Why: Images reach Claude as base64 image blocks, which must name their type; these are the screened types (SCREENING_VIEWABLE_EXTENSIONS).
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_MEDIA_TYPES = Object.freeze({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' });
+
+/**
+ * Largest image file sent to Claude Code (bytes).
+ *
+ * Why: The Claude API refuses an image over 5 MB once base64-encoded (3.75 MB of file). A larger one is not sent: that call fails with a reason, which falls back to the other engine when one is set (not a local failure) and otherwise leaves the request to a person.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_MAX_IMAGE_BYTES = 3_750_000;
+
+/**
+ * Characters of Claude Code's answer kept while it runs.
+ *
+ * Why: Only the last line (the result) matters; earlier stream lines are dropped once the answer grows past this, so a runaway answer cannot fill the gateway's memory.
+ * v2: none
+ */
+export const SCREENING_CLAUDE_STDOUT_KEEP_CHARS = 1_000_000;
+
+/**
+ * Environment removed for Claude Code.
+ *
+ * Why: Electron's variables would turn a Node-based CLI into a bare Node process, and Claude Code's own session markers would make it act as if run inside another Claude Code session.
+ * v2: none (the Codex equivalent is SCREENING_CODEX_STRIPPED_ENV)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CLAUDE_STRIPPED_ENV = Object.freeze(['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'NODE_OPTIONS', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT']);
+
+/**
+ * Characters that may not reach cmd.exe when a program is only an npm .cmd shim.
+ *
+ * Why: Windows runs a .cmd shim through cmd.exe, which would act on these instead of passing them on; an argument holding one is refused before anything starts (install the program's own .exe instead).
+ * v2: lib/assets/review.js:195-207 (v2 passed only plain model names through cmd.exe)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SCREENING_CMD_UNSAFE_PATTERN = '[&|<>^%!\\r\\n]';
 
 // ------------------------------------------------- added by the uploads feature (v3 build)
 

@@ -19,8 +19,11 @@ uploads.stop();  // stops it and answers every long-poll at once (before a resta
 | `service.js` | the tools, approval cards, outcomes, auto-decisions, the dashboard API |
 | `requests.js` | `RequestQueue` (pending → approved → running → completed/failed; denied, expired, cancelled), `Ledger`, `cancelRefusal` |
 | `snapshots.js` | each request's files copied and hash-checked, so what uploads is what was reviewed |
-| `screening.js` | the provider interface, prompt, backdrop copies, chunking, merged and per-image verdicts, fallback model |
-| `providers/codex.js` | the Codex CLI provider (v2's only one) |
+| `screening.js` | the provider interface, prompt, backdrop copies, chunking, merged and per-image verdicts, a missing program (`EngineMissing`), the fallback engine and model |
+| `providers/index.js` | `createScreeningProviders()`: one provider per engine, `{claude, codex}` |
+| `providers/claude.js` | the Claude Code provider (`claude -p`, stream-json in and out, no tools) |
+| `providers/codex.js` | the Codex CLI provider (`codex exec`, v2's only one) |
+| `providers/program.js` | what both share: finding the program (PATH, then its installer's folders), a clean environment, an npm `.cmd` shim through cmd.exe |
 | `roblox.js` | the Open Cloud / Roblox client behind an injectable `fetch` |
 | `accounts.js` | accounts; keys and cookies only through the secret store (`src/secrets/`) |
 | `studio.js`, `luau.js` | place identity, mesh insert and animation upload, through the router's `execute_luau` |
@@ -62,17 +65,26 @@ There is no reveal: v2's eye icon is gone (rebuild plan §3.3, `ACCOUNTS_SECRETS
 
 ## Rules it reads
 
-Settings: `uploads.locked`, `uploads.autoDecide.approveClear`, `uploads.autoDecide.approveWithoutImages`, `uploads.animations.requireApproval`, `screening.enabled`, `screening.model`, `screening.effort`, `devices.canApprove` (read only).
+Settings: `uploads.locked`, `uploads.autoDecide.approveClear`, `uploads.autoDecide.approveWithoutImages`, `uploads.animations.requireApproval`, `screening.enabled`, `screening.engine`, `screening.model`, `screening.fallbackEngine`, `screening.fallbackModel`, `screening.effort`, `devices.canApprove` (read only).
 
-Fixed in code (`src/constants/`): `UPLOADS_APPROVAL_TTL_HOURS`, `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_ATTRIBUTION_ENABLED`, `UPLOADS_ON_DECLINE_AGENT_ACTION`, `SCREENING_FALLBACK_MODEL`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
+Fixed in code (`src/constants/`): `UPLOADS_APPROVAL_TTL_HOURS`, `UPLOADS_NOTIFY_SOUND`, `UPLOADS_NOTIFY_BRING_TO_FRONT`, `UPLOADS_AUTO_DECIDE_DECLINE_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS`, `UPLOADS_AUTO_DECIDE_CAUTION`, `UPLOADS_LEDGER_DUPLICATE_CONTENT`, `UPLOADS_IMAGES_BLEED_ALPHA`, `UPLOADS_ATTRIBUTION_ENABLED`, `UPLOADS_ON_DECLINE_AGENT_ACTION`, `SCREENING_FALLBACK_ON`, `SCREENING_ON_ERROR`, `SCREENING_PROMPT`, `SECRETS_STORE`, `ACCOUNTS_COOKIE_ALLOWED`. Every automatic approval, decline, skip, expiry and refusal is a Decision in Activity.
 
 ## Screening providers
 
-A provider is `{name, judge(call), status?()}`. `judge` gets `{prompt, images, model, effort, schema, timeoutMs, workDir}` and returns `{verdict, summary, worstCase, concerns, images}` (the `SCREENING_OUTPUT_SCHEMA` shape), or throws. A message matching `SCREENING_LOCAL_FAILURE_PATTERN` is local and skips the fallback model. The default is `createCodexProvider()`; pass another as `deps.screeningProvider`.
+Two engines, picked by `screening.engine` (Claude Code or Codex, default Codex) with `screening.model` (empty = that engine's own default model), and by `screening.fallbackEngine` (None, Claude Code or Codex; default None) with `screening.fallbackModel`. The fallback may be the other program. It answers exactly when v2's fallback model did: the first one failed for a reason that is not local (`SCREENING_FALLBACK_ON`; usage spent, a refused model, no verdict), and it is not the very same engine and model. The review records which engine and model judged (`review.engine`, `review.model`, and `fellBackFrom` / `fellBackFromEngine`).
+
+- **Claude Code** (`providers/claude.js`): `claude` with `SCREENING_CLAUDE_ARGS` (`-p`, stream-json in and out, `--no-session-persistence`, `--tools ""`, `--strict-mcp-config --safe-mode --restricted`, `--permission-mode dontAsk`), `--json-schema` (the answer schema on one line), `--effort` (`SCREENING_CLAUDE_EFFORTS`; minimal is low) and `--model` when set, run in the empty scratch folder. The prompt and images go on stdin as one user message: each image a base64 image block labelled `Image n: <name>`, then the prompt, so it sees them with no tool at all. The answer is the stream's last `result` line: its `structured_output`, else JSON found in its text; an error result throws its own words (not local, so the fallback may answer). An image over `SCREENING_CLAUDE_MAX_IMAGE_BYTES` is not sent (that call fails, not locally). Found on PATH or in `SCREENING_CLAUDE_PATHS`.
+- **Codex** (`providers/codex.js`): `codex exec` with `SCREENING_CODEX_SANDBOX_ARGS` and `SCREENING_CODEX_NO_TOOLS_ARGS`, images by `-i`, the prompt on stdin, the verdict from `-o`. Found on PATH or in `SCREENING_CODEX_PATHS`.
+
+Both time out after `SCREENING_TIMEOUT_MS` (killed; a local failure). An npm `.cmd` shim runs through cmd.exe with the line quoted once, and an argument holding a character cmd.exe would act on (`SCREENING_CMD_UNSAFE_PATTERN`) is refused first.
+
+**Not installed.** When the chosen engine's program is missing (`status().found === false`), the screening does not run and does not fall back: the request stays pending for a person, `review.state` is `error` with `SCREENING_ENGINE_MISSING_TEXT` (it names the setting: `screening.engine`, or `screening.fallbackEngine` when the fallback was needed and is missing), the same text is a warn banner on the request, and Activity gets a `hold` Decision on that setting. Same as v2's missing Codex, with the setting named.
+
+A provider is `{name, label?, command?, judge(call), status?()}`. `judge` gets `{prompt, images, model, effort, schema, timeoutMs, workDir}` and returns `{verdict, summary, worstCase, concerns, images}` (the `SCREENING_OUTPUT_SCHEMA` shape), or throws. A message matching `SCREENING_LOCAL_FAILURE_PATTERN` is local and skips the fallback. `list().screening` is `{enabled, engine, model, found, detail, fallback: {engine, model, found, detail}|null}`. Tests pass `deps.screeningProviders` (`{claude, codex}`) or one `deps.screeningProvider` for every engine.
 
 ## `deps` (all optional)
 
-`fetch` (Roblox), `sleep`, `roblox` (a whole client), `secrets` (a SecretStore; default from `SECRETS_STORE` + `safeStorage`), `safeStorage` (Electron's, for the OS keychain), `screeningProvider`, `spawn` and `env` (the Codex provider), `standards` (`() => string`; default reads `reference/community-standards.md`), `requirePlace` (`(fullId) => Promise<PlaceInfo>`, the studios feature's shared place lookup), `argv` (for `--lock-uploads`), `approvalWaitMs` (tests only), `tmpDir`.
+`fetch` (Roblox), `sleep`, `roblox` (a whole client), `secrets` (a SecretStore; default from `SECRETS_STORE` + `safeStorage`), `safeStorage` (Electron's, for the OS keychain), `screeningProviders` / `screeningProvider`, `spawn` and `env` (the Claude Code and Codex providers), `standards` (`() => string`; default reads `reference/community-standards.md`), `requirePlace` (`(fullId) => Promise<PlaceInfo>`, the studios feature's shared place lookup), `argv` (for `--lock-uploads`), `approvalWaitMs` (tests only), `tmpDir`.
 
 ## Data
 

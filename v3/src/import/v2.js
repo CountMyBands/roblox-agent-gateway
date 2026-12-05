@@ -388,6 +388,16 @@ export function importV2(dir, registry) {
     if (given === undefined) put(b.rule, b.value, { from: `${key} (not set: v2's built-in default)`, note: `v2's built-in value, ${b.v2}; v3's default is neutral` });
   }
 
+  // v2 screened only with Codex, so its engine is Codex (v3's default too),
+  // and a fallback model it had (its config's, or the built-in one) was a
+  // Codex model: the fallback engine is Codex whenever there was one.
+  put('screening.engine', 'codex', { from: 'assets.review', note: 'v2 screens only with the Codex CLI' });
+  const review = isObject(cfg.assets?.review) ? cfg.assets.review : {};
+  const v2Fallback = 'fallbackModel' in review ? review.fallbackModel : V2_BUILT_IN['assets.review.fallbackModel'].value;
+  if (typeof v2Fallback === 'string' && v2Fallback.trim()) {
+    put('screening.fallbackEngine', 'codex', { from: 'assets.review.fallbackModel', note: 'v2 fell back to another Codex model' });
+  }
+
   // v2 settings merged into one v3 rule or constant. Carried when nothing is
   // lost; a combination v3 can't hold goes to unmapped, saying what changes.
   // devices.tailscale + transfer.tailscale → DEVICES_TAILSCALE_PUBLISH (always
