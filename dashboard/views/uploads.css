@@ -89,6 +89,9 @@
 /* Verdict corner tag: never a coloured border, so selection and verdict both show */
 .up-vtag { position: absolute; top: 5px; right: 5px; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 999px; font-weight: 600; color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, var(--page)); }
 .up-vtag.bad { color: var(--critical); background: color-mix(in srgb, var(--critical) 16%, var(--page)); }
+/* History: an outcome that needs nothing from the user (Uploaded, Cancelled, Expired) stays grey */
+.up-vtag.quiet { color: var(--muted); font-weight: 500; background: color-mix(in srgb, var(--page) 82%, transparent); }
+.up-hist .up-vtag.bad { font-weight: 500; color: color-mix(in srgb, var(--critical) 70%, var(--ink)); background: color-mix(in srgb, var(--critical) 10%, var(--page)); }
 
 /* History and Uploaded: the bottom detail strip */
 .up-detail { flex: none; display: flex; align-items: center; gap: 24px; padding: 18px 24px; min-height: 236px; background: var(--panel); border-top: 1px solid var(--line-2); box-shadow: 0 -8px 24px rgba(0, 0, 0, .34); }
@@ -185,7 +188,7 @@
 .up .kbd { font: 500 11px/1 var(--mono); padding: 3px 5px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .06); color: var(--muted); }
 .up-act-btn.primary .kbd { background: rgba(24, 25, 30, .10); border-color: rgba(24, 25, 30, .14); color: rgba(24, 25, 30, .62); }
 
-/* History detail: only what it was, the decision, who decided, when, the asset id */
+/* History detail: what it was, its outcome and why, the asset id, when, who asked */
 .up-hd { min-height: 108px; gap: 28px; }
 .up-hd-cell { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .up-hd-cell.wide { min-width: 150px; }
@@ -193,5 +196,7 @@
 .up-hd-v { font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-hd-v.mono { font-size: 12.5px; }
 .up-hd-s { font-size: 12px; color: var(--muted); }
+.up-hd-out { max-width: 300px; }
+.up-hd-out .up-hd-s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .up-hd > .btn { margin-left: auto; }
 .up-bad { display: inline-flex; align-items: center; gap: 6px; }

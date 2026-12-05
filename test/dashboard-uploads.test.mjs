@@ -40,19 +40,26 @@ test('partial upload: images that went up on their own leave the grid and the co
   assert.deepEqual([c.total, c.waiting, c.flagged, c.uploaded, c.decided], [2, 1, 1, 2, 1], 'the uploaded two are off the card; the left-out one counts as decided');
   const declined = { ...r, state: 'denied', decidedAt: '2026-12-05T10:05:00.000Z' };
   const hist = U.historyItems([declined]);
-  assert.deepEqual(hist.map((x) => [x.i, x.decision, x.assetId]), [[0, 'Approved', '555'], [1, 'Declined', null], [2, 'Declined', null], [3, 'Approved', '556']]);
-  assert.equal(hist[0].by, 'Screening (clear)');
+  // The two early uploads (10:00) are older than the decline (10:05): newest first.
+  assert.deepEqual(hist.map((x) => [x.i, x.decision, x.assetId]), [[1, 'Declined', null], [2, 'Declined', null], [0, 'Uploaded', '555'], [3, 'Uploaded', '556']]);
+  assert.deepEqual([hist[2].by, hist[2].how], ['Screening (clear)', 'On its own']);
+  assert.equal(hist[1].how, 'gore', 'a left-out file says why');
 });
 
-test('Uploaded: early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
+test('History holds what went up too (the user, 2026-12-05): early uploads of waiting requests and the uploaded files of finished ones, newest first, with who asked', () => {
   const waiting = request({ id: 8, model: 'Claude Opus 5.5', partial: { at: '2026-12-05T10:00:00.000Z', byIndex: { 0: { index: 0, ok: true, id: '555' } } } });
   const done = request({
-    id: 6, state: 'completed', model: 'Codex', finishedAt: '2026-12-05T11:00:00.000Z', screenedOut: [{ index: 2, reason: 'gore' }],
+    id: 6, state: 'completed', model: 'Codex', decidedBy: 'user', approvedBy: 'hub', finishedAt: '2026-12-05T11:00:00.000Z', screenedOut: [{ index: 2, reason: 'gore' }],
     result: { items: [{ index: 0, ok: true, id: '700' }, { index: 1, ok: true, id: '701' }, { index: 2, ok: false, error: 'screening: gore' }, { index: 3, ok: false, error: 'HTTP 400' }] },
   });
-  const items = U.uploadedItems({ pending: [waiting], history: [done] });
-  assert.deepEqual(items.map((x) => [x.id, x.i, x.assetId, x.by]), [[6, 0, '700', 'Codex'], [6, 1, '701', 'Codex'], [8, 0, '555', 'Claude Opus 5.5']]);
-  assert.equal(U.uploadedItems(null).length, 0);
+  const items = U.historyItems([done], [waiting]);
+  assert.deepEqual(items.map((x) => [x.id, x.i, x.decision, x.assetId, x.asked]),
+    [[6, 0, 'Uploaded', '700', 'Codex'], [6, 1, 'Uploaded', '701', 'Codex'], [6, 2, 'Declined', null, 'Codex'], [6, 3, 'Failed', null, 'Codex'], [8, 0, 'Uploaded', '555', 'Claude Opus 5.5']]);
+  assert.deepEqual(items.map((x) => x.how), ['You approved', 'You approved', 'gore', 'HTTP 400', 'On its own'], 'each says plainly how it got there');
+  assert.equal(items.filter((x) => x.id === 8).length, 1, 'a waiting file that has not gone up is not history yet');
+  assert.equal(U.historyItems([], []).length, 0);
+  const cancelled = request({ id: 5, state: 'cancelled', cancelReason: 'Fixed the knife; re-uploaded', decidedAt: '2026-12-05T09:00:00.000Z' });
+  assert.deepEqual(U.historyItems([cancelled]).map((x) => [x.decision, x.how])[0], ['Cancelled', 'Fixed the knife; re-uploaded']);
 });
 
 test('the grid puts flagged first (red, then amber, then the rest), each in request order (the user, 2026-12-04)', () => {
@@ -102,13 +109,13 @@ test('History: one item per file with the decision, who decided, when and the as
   const denied = { ...request({ id: 9, state: 'denied', declinedBy: 'agent' }), batch: [{ index: 0, name: 'b', fileName: 'b.png', kind: 'image' }] };
   const items = U.historyItems([done, auto, denied]);
   const by = Object.fromEntries(items.map((x) => [x.key, x]));
-  assert.deepEqual([by['7:0'].decision, by['7:0'].by, by['7:0'].assetId], ['Approved', 'You', '111']);
+  assert.deepEqual([by['7:0'].decision, by['7:0'].by, by['7:0'].how, by['7:0'].assetId], ['Uploaded', 'You', 'You approved', '111']);
   assert.deepEqual([by['7:1'].decision, by['7:1'].by], ['Declined', 'You']);
   assert.deepEqual([by['7:2'].decision, by['7:2'].by, by['7:2'].assetId], ['Declined', 'Screening (flagged)', null]);
   assert.equal(by['7:3'].decision, 'Failed');
   assert.equal(by['7:3'].bad, true);
   assert.equal(by['7:0'].at, '2026-12-04T11:02:00.000Z');
-  assert.deepEqual([by['8:0'].by, by['8:0'].assetId], ['Screening (clear)', '222']);
+  assert.deepEqual([by['8:0'].by, by['8:0'].how, by['8:0'].assetId], ['Screening (clear)', 'On its own', '222']);
   assert.deepEqual([by['9:0'].decision, by['9:0'].by], ['Declined', 'From agent']);
 });
 

@@ -145,67 +145,75 @@ export function deciderOf(request, out) {
 }
 
 /**
- * The decided requests as one item per file, newest first.
- * @param {*[]} history
- * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, decision: string, bad: boolean, by: string, at: string|null, assetId: string|null}[]}
+ * History (the user, 2026-12-05: Uploaded folded in): one item per decided file,
+ * newest first. The decided requests' files, plus the files of requests still
+ * waiting that went up on their own (clear, uploaded early).
+ * @param {*[]} history @param {*[]} [pending]
+ * Each says plainly what happened (the user): decision is the outcome word,
+ * how the short why under it: "On its own" or "You approved" for an upload,
+ * the reason for a decline, cancel or failure.
+ * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, decision: string, how: string, bad: boolean, by: string, asked: string, at: string|null, assetId: string|null}[]}
  */
-export function historyItems(history) {
+export function historyItems(history, pending = []) {
   const items = [];
+  const push = (request, row, decision, by, at, res, out) => items.push({
+    key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
+    decision, how: howOf(request, decision, by, res, out), bad: decision === 'Declined' || decision === 'Failed', by, asked: request.model || '', at,
+    assetId: res?.ok && res.id ? String(res.id) : null,
+  });
+  for (const request of pending ?? []) {
+    const early = earlyOf(request);
+    for (const row of rowsOf(request)) {
+      const first = early.get(row.i);
+      if (first) push(request, row, first.ok ? 'Uploaded' : 'Failed', 'Screening (clear)', request.partial?.at || request.createdAt || null, first);
+    }
+  }
   for (const request of history ?? []) {
     const outs = new Map((request.screenedOut ?? []).map((e) => [e.index, e]));
     const early = earlyOf(request);
+    const at = request.decidedAt || request.finishedAt || request.createdAt || null;
     for (const row of rowsOf(request)) {
       const out = outs.get(row.i);
       const first = early.get(row.i);
       const res = first ?? resultOf(request, row);
       let decision;
       // Went up on its own before the rest was decided: uploaded, whatever happened to the rest.
-      if (first) decision = first.ok ? 'Approved' : 'Failed';
+      if (first) decision = first.ok ? 'Uploaded' : 'Failed';
       else if (out) decision = 'Declined';
-      else if (request.state === 'completed') decision = res && res.ok === false ? 'Failed' : 'Approved';
+      else if (request.state === 'completed') decision = res && res.ok === false ? 'Failed' : 'Uploaded';
       else if (request.state === 'failed') decision = 'Failed';
       else if (request.state === 'denied') decision = 'Declined';
       else if (request.state === 'expired') decision = 'Expired';
       else if (request.state === 'cancelled') decision = 'Cancelled';
       else decision = 'Uploading';
-      items.push({
-        key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
-        decision, bad: decision === 'Declined' || decision === 'Failed', by: first ? 'Screening (clear)' : deciderOf(request, out),
-        at: request.decidedAt || request.finishedAt || request.createdAt || null,
-        assetId: res?.ok && res.id ? String(res.id) : null,
-      });
+      push(request, row, decision, first ? 'Screening (clear)' : deciderOf(request, out), (first ? request.partial?.at : null) || at, res, out);
     }
   }
-  return items;
+  // Newest first; the sort is stable, so one request's files keep their order.
+  return items.sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
+}
+
+/**
+ * The short why under an outcome: who let an upload through, or why a file
+ * did not go up. @param {*} request @param {string} decision @param {string} by @param {*} res @param {*} [out]
+ */
+function howOf(request, decision, by, res, out) {
+  const clean = (t) => String(t ?? '').replace(/^(declined|screened out|screening):\s*/i, '').trim();
+  if (decision === 'Uploaded' || decision === 'Uploading') {
+    if (by.startsWith('Screening') || by.startsWith('Automatic')) return 'On its own';
+    return by === 'You' ? 'You approved' : `Approved ${by.toLowerCase()}`;
+  }
+  if (decision === 'Declined') return clean(out?.reason) || clean(request.denyReason) || (by === 'You' ? 'You declined' : by);
+  if (decision === 'Cancelled') return clean(request.cancelReason) || 'The agent withdrew it';
+  if (decision === 'Expired') return 'Nobody decided in time';
+  if (decision === 'Failed') return clean(res?.error) || 'Roblox refused it';
+  return '';
 }
 
 /** A finished request's result entry for one row: by its file index, else by position. @param {*} request @param {*} row */
 function resultOf(request, row) {
   const results = Array.isArray(request?.result?.items) ? request.result.items : [];
   return results.find((e) => e?.index === row.i) ?? (results.some((e) => e?.index !== undefined) ? undefined : results[row.pos]);
-}
-
-/**
- * Everything that went up to Roblox, newest first: the files uploaded early on
- * requests still waiting, and the uploaded files of decided ones.
- * @param {{pending?: *[], history?: *[]}|null} list
- * @returns {{key: string, id: *, i: number, name: string, kind: string, game: string, url: string|null, assetId: string, at: string|null, by: string}[]}
- */
-export function uploadedItems(list) {
-  const items = [];
-  for (const request of [...(list?.pending ?? []), ...(list?.history ?? [])]) {
-    const early = earlyOf(request);
-    for (const row of rowsOf(request)) {
-      const first = early.get(row.i);
-      const res = first ?? (request.state === 'completed' || request.state === 'failed' ? resultOf(request, row) : undefined);
-      if (!res?.ok || !res.id) continue;
-      items.push({
-        key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
-        assetId: String(res.id), at: (first ? request.partial?.at : null) || request.finishedAt || request.decidedAt || request.createdAt || null, by: request.model || '',
-      });
-    }
-  }
-  return items.sort((a, b) => (Date.parse(b.at ?? '') || 0) - (Date.parse(a.at ?? '') || 0));
 }
 
 // ------------------------------------------------------------------ the view
@@ -215,7 +223,7 @@ export async function mount(ctx) {
   const root = ctx.view();
   const rest = ctx.rest ?? [];
   const S = {
-    tab: rest[0] === 'history' || rest[0] === 'uploaded' ? rest[0] : 'waiting',
+    tab: rest[0] === 'history' || rest[0] === 'uploaded' ? 'history' : 'waiting',
     list: /** @type {*} */ (null),
     error: '',
     sel: rest[1] ? { id: rest[1], i: rest[2] !== undefined ? Number(rest[2]) : null } : null,
@@ -346,11 +354,11 @@ export async function mount(ctx) {
     const n = S.list?.needsYou ?? pending().length;
     render(ctx.actions(),
       S.tab !== 'waiting' ? h('input', {
-        class: 'field up-search', type: 'search', placeholder: S.tab === 'uploaded' ? 'Search uploaded…' : 'Search history…', value: S.search, 'aria-label': 'Search',
+        class: 'field up-search', type: 'search', placeholder: 'Search history…', value: S.search, 'aria-label': 'Search',
         oninput: (e) => { S.search = e.target.value; drawBody(); },
       }) : whereBadge(),
       h('div', { class: 'seg up-tabs', role: 'tablist' },
-        [['waiting', 'Waiting'], ['uploaded', 'Uploaded'], ['history', 'History']].map(([id, label]) => h('button', {
+        [['waiting', 'Waiting'], ['history', 'History']].map(([id, label]) => h('button', {
           class: S.tab === id ? 'on' : null, role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { if (S.tab !== id) S.histSel = null; S.tab = id; draw(); },
         }, label, id === 'waiting' && n ? h('span', { class: 'up-cnt' }, String(n)) : null))));
   }
@@ -371,7 +379,7 @@ export async function mount(ctx) {
     const top = scroller ? scroller.scrollTop : 0;
     if (S.error && !S.list) render(root, h('div', { class: 'empty' }, S.error));
     else if (!S.list) render(root, h('div', { class: 'empty' }, ' '));
-    else render(root, S.tab === 'history' ? historyView() : S.tab === 'uploaded' ? uploadedView() : waitingView());
+    else render(root, S.tab === 'history' ? historyView() : waitingView());
     const again = root.querySelector('.up-grid-wrap');
     if (again) again.scrollTop = top;
     if (S.scrollSel && S.sel?.i !== null && S.sel?.i !== undefined && root.querySelector('.up-tile.sel')) { S.scrollSel = false; root.querySelector('.up-tile.sel')?.scrollIntoView({ block: 'center' }); }
@@ -612,24 +620,29 @@ export async function mount(ctx) {
     root.querySelector(`.up-tile[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  /** History: everything decided, as tiles (uploaded, declined, cancelled…); one opens its asset id, who decided and who asked. */
   function historyView() {
-    const all = historyItems(S.list?.history ?? []);
+    const all = historyItems(S.list?.history ?? [], pending());
     const q = S.search.trim().toLowerCase();
-    const shown = all.filter((x) => (S.histFilter === 'all' || (S.histFilter === 'approved' ? x.decision === 'Approved' : x.decision === 'Declined'))
-      && (!q || `${x.name} ${x.game}`.toLowerCase().includes(q)));
+    const shown = all.filter((x) => (S.histFilter === 'all' || (S.histFilter === 'uploaded' ? x.decision === 'Uploaded' : x.decision === 'Declined'))
+      && (!q || `${x.name} ${x.game} ${x.assetId ?? ''} ${x.asked}`.toLowerCase().includes(q)));
     const sel = shown.find((x) => x.key === S.histSel) ?? null;
     return h('div', { class: 'up up-hist' },
       h('section', { class: 'up-ws' },
         h('div', { class: 'up-bar' },
           h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-            [['all', 'All'], ['approved', 'Approved'], ['declined', 'Declined']].map(([id, label]) => h('button', { class: S.histFilter === id ? 'on' : null, onclick: () => { S.histFilter = id; drawBody(); } }, label))),
-          h('span', { class: 'up-bar-r muted' }, `${all.length} past ${all.length === 1 ? 'item' : 'items'}`)),
+            [['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', { class: S.histFilter === id ? 'on' : null, onclick: () => { S.histFilter = id; drawBody(); } }, label))),
+          h('span', { class: 'up-bar-r muted' }, `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`)),
         h('div', { class: 'up-grid-wrap' },
           shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
-            const tag = x.bad ? h('span', { class: 'up-vtag bad' }, x.decision) : null;
-            return h('button', { class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: x.name, onclick: () => { S.histSel = x.key; drawBody(); } },
-              h('span', { class: `up-tile-box${tag ? ' has-tag' : ''}` }, thumb(x.url, x.kind), tag),
-              h('span', { class: 'up-tile-name' }, stripExt(x.name)));
+            // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
+            const tag = h('span', { class: `up-vtag ${x.bad ? 'bad' : 'quiet'}` }, x.decision);
+            return h('button', {
+              class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: x.assetId ? `${x.name} · rbxassetid://${x.assetId}` : x.name, onclick: () => { S.histSel = x.key; drawBody(); },
+            },
+            h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
+            h('span', { class: 'up-tile-name' }, stripExt(x.name)),
+            h('span', { class: 'up-tile-sub', title: x.how }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
           })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing decided yet.')),
         sel ? histDetail(sel) : null));
   }
@@ -639,42 +652,13 @@ export async function mount(ctx) {
     return h('div', { class: 'up-detail up-hd', role: 'region', 'aria-label': 'Selected item' },
       h('div', { class: 'up-detail-prev small' }, thumb(x.url, x.kind, 'up-big')),
       h('div', { class: 'up-hd-cell wide' }, h('div', { class: 'up-hd-l' }, 'Item'), h('div', { class: 'up-hd-v' }, x.name), h('div', { class: 'up-hd-s' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
-      cell('Decision', x.bad ? h('span', { class: 'up-bad' }, h('span', { class: 'dot bad' }), x.decision) : x.decision),
-      cell('Decided by', x.by),
+      h('div', { class: 'up-hd-cell up-hd-out' }, h('div', { class: 'up-hd-l' }, 'Outcome'),
+        h('div', { class: 'up-hd-v' }, x.bad ? h('span', { class: 'up-bad' }, h('span', { class: 'dot bad' }), x.decision) : x.decision),
+        h('div', { class: 'up-hd-s', title: x.how }, x.how)),
+      x.assetId ? cell('Asset ID', `rbxassetid://${x.assetId}`, 'mono') : null,
       cell('When', x.at ? when(x.at) : '—'),
-      cell('Asset ID', x.assetId ? `rbxassetid://${x.assetId}` : '—', 'mono'),
+      cell('Asked by', x.asked || '—'),
       x.assetId ? h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID') : null);
-  }
-
-  /** Uploaded: what went up to Roblox, as tiles; one opens its asset id, when and who asked. */
-  function uploadedView() {
-    const all = uploadedItems(S.list);
-    const q = S.search.trim().toLowerCase();
-    const shown = all.filter((x) => !q || `${x.name} ${x.game} ${x.assetId}`.toLowerCase().includes(q));
-    const sel = shown.find((x) => x.key === S.histSel) ?? null;
-    return h('div', { class: 'up up-hist' },
-      h('section', { class: 'up-ws' },
-        h('div', { class: 'up-bar' }, h('span', { class: 'muted up-bar-l' }, `${all.length} uploaded`)),
-        h('div', { class: 'up-grid-wrap' },
-          shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => h('button', {
-            class: `up-tile${sel?.key === x.key ? ' sel' : ''}`, 'aria-pressed': String(sel?.key === x.key), title: `${x.name} · rbxassetid://${x.assetId}`, onclick: () => { S.histSel = x.key; drawBody(); },
-          },
-          h('span', { class: 'up-tile-box' }, thumb(x.url, x.kind)),
-          h('span', { class: 'up-tile-name' }, stripExt(x.name)),
-          h('span', { class: 'up-tile-sub' }, [x.at ? ago(x.at) : '', x.by].filter(Boolean).join(' · ')))))
-            : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing uploaded yet.')),
-        sel ? uploadedDetail(sel) : null));
-  }
-
-  function uploadedDetail(x) {
-    const cell = (label, value, cls) => h('div', { class: 'up-hd-cell' }, h('div', { class: 'up-hd-l' }, label), h('div', { class: `up-hd-v ${cls ?? ''}` }, value));
-    return h('div', { class: 'up-detail up-hd', role: 'region', 'aria-label': 'Selected upload' },
-      h('div', { class: 'up-detail-prev small' }, thumb(x.url, x.kind, 'up-big')),
-      h('div', { class: 'up-hd-cell wide' }, h('div', { class: 'up-hd-l' }, 'Item'), h('div', { class: 'up-hd-v' }, x.name), h('div', { class: 'up-hd-s' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
-      cell('Asset ID', `rbxassetid://${x.assetId}`, 'mono'),
-      cell('Uploaded', x.at ? when(x.at) : '—'),
-      cell('Asked by', x.by || '—'),
-      h('button', { class: 'btn small', onclick: (e) => { navigator.clipboard?.writeText(`rbxassetid://${x.assetId}`); e.target.textContent = 'Copied'; } }, 'Copy ID'));
   }
 
   // ------------------------------------------------------------ start
