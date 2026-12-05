@@ -152,7 +152,7 @@ test('a use with no key and a Generic key without its scopes is refused at appro
   assert.match(r.error, /no key in the audio slot/);
 });
 
-test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of the request is not sent, its slots refuse (never another key or Studio), open_cloud_invoke too, until Refresh succeeds', async () => {
+test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of the request is not sent, its slots refuse (never another key or Studio), open_cloud_invoke too, until a person clears the hold (never a check)', async () => {
   const { u, keys, assetCalls } = await setup();
   let moderated = false;
   const sent = () => assetCalls().length;
@@ -165,7 +165,7 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   const items = done.result.items;
   assert.deepEqual(items.map((i) => i.ok), [true, false, false]);
   assert.match(items[1].error, /User is moderated/);
-  assert.match(items[2].error, /^the Roblox account behind the key 'Alt key' is moderated, so nothing signs with it: its owner must sign in to that account on roblox\.com/);
+  assert.match(items[2].error, /^the Roblox account behind the key 'Alt key' is moderated, so nothing signs with it until its owner says the moderation is over and the hold is cleared on the key in Keys/);
   assert.equal(sent(), 2, 'the third was never sent');
   const view = await keys.list();
   const alt = view.keys.find((k) => k.label === 'Alt key');
@@ -183,8 +183,11 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.match(refused.error, /the Roblox account behind the key 'Alt key' is moderated/);
   assert.equal(sent(), before, 'nothing sent');
 
-  // Refresh: a check that succeeds lets it sign again.
-  const after = await keys.check(alt.id);
+  // KEYS_HOLD_CLEARS_ON_CHECK off: Refresh succeeding (Roblox still accepts a banned account's key) keeps the hold.
+  const refreshed = await keys.check(alt.id);
+  assert.equal(refreshed.keys.find((k) => k.label === 'Alt key').status, 'moderated');
+  // Clear hold: a person says it is over.
+  const after = await keys.clearHold(alt.id, null);
   assert.equal(after.keys.find((k) => k.label === 'Alt key').held, null);
   assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
 });
@@ -197,4 +200,15 @@ test('KEYS_HOLD_MODERATED: a held Generic key refuses open_cloud_invoke, never f
   const g = await keys.genericKey();
   assert.match(g.held, /'the user main' is moderated/);
   assert.equal(g.apiKey, '');
+});
+
+test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {
+  const { keys } = await setup({ altScopes: [...ASSETS, { name: 'legacy-asset', operations: ['manage'] }] });
+  const view = await keys.list();
+  const main = view.keys.find((k) => k.label === 'the user main');
+  const alt = view.keys.find((k) => k.label === 'Alt key');
+  assert.deepEqual((await keys.downloadKeys(main.id)).map((k) => [k.label, k.apiKey]), [['Alt key', ALT]], 'main lacks the scope; alt has it');
+  assert.deepEqual(await keys.downloadKeys(alt.id), [], 'the skipped key (the Place downloads one) is never a fallback');
+  keys.noteError(alt.id, 'HTTP 403: User is moderated');
+  assert.deepEqual(await keys.downloadKeys(main.id), [], 'a held key is never a fallback');
 });

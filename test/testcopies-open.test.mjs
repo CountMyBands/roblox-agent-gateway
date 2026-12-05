@@ -156,6 +156,61 @@ test('the download falls back to the cookie when the key is refused (ACCOUNTS_CO
   assert.equal(r.snapshot.via, 'cookie');
 });
 
+/** A fake Roblox whose account behind the key BANNED is moderated; every other key downloads. */
+function moderatedRoblox() {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    const key = init.headers?.['x-api-key'] ?? '';
+    calls.push({ url: String(url), key });
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (String(url).includes('apis.roblox.com/asset-delivery-api')) return key === 'BANNED' ? json({ errors: [{ message: 'User is moderated' }] }, 403) : json({ location: `https://cdn.test/place/${url.split('/').pop()}` });
+    if (String(url).startsWith('https://cdn.test/place/')) return new Response(Buffer.from(`<roblox place ${url.split('/').pop()} bytes>`));
+    return json({}, 404);
+  };
+  return { fetch, calls };
+}
+
+test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: a place key Roblox refuses as moderated is held, and the download is made with another key, download only', async () => {
+  const roblox = moderatedRoblox();
+  const noted = [];
+  let held = '';
+  const credentials = () => ({
+    apiKey: held ? '' : 'BANNED', keyId: 'k-prompts', label: 'mainaccount', held,
+    fallbacks: async () => [{ keyId: 'k-bands', label: 'altaccount', apiKey: 'BANDS' }],
+    noteError: (keyId, error) => { noted.push(keyId); if (/user is moderated/i.test(error)) { held = 'held'; return true; } return false; },
+  });
+  const s = await setup({ deps: { fetch: roblox.fetch, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.snapshot.via, 'Open Cloud key altaccount (download only)');
+  assert.deepEqual(noted, ['k-prompts'], 'the moderated key was held');
+  // Next time the held key is not tried at all.
+  roblox.calls.length = 0;
+  const again = await s.open({ project: 'harbor', open: false, reuse_snapshot_seconds: 0 });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual(roblox.calls.filter((c) => c.url.includes('asset-delivery-api')).map((c) => c.key), ['BANDS']);
+});
+
+test('a held place key with no other key that can read the place fails at once with "the download account is moderated", once', async () => {
+  const roblox = moderatedRoblox();
+  const credentials = () => ({ apiKey: '', keyId: 'k-prompts', label: 'mainaccount', held: 'held', fallbacks: async () => [], noteError: () => false });
+  const s = await setup({ deps: { fetch: roblox.fetch, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, false);
+  assert.equal(r.stage, 'build');
+  assert.match(r.error, /^Could not download place 555: the download account is moderated \(Roblox refuses the key 'mainaccount' with 'User is moderated'\)\. Do not retry/);
+  assert.equal(roblox.calls.length, 0, 'nothing was sent to Roblox');
+});
+
+test('a place key refused as moderated whose fallback cannot read the place either says so, with each route\'s error', async () => {
+  const roblox = moderatedRoblox();
+  const credentials = () => ({ apiKey: 'BANNED', keyId: 'k-prompts', label: 'mainaccount', fallbacks: async () => [{ keyId: 'k-x', label: 'other', apiKey: 'BANNED' }], noteError: (_k, e) => /moderated/i.test(e) });
+  const s = await setup({ deps: { fetch: roblox.fetch, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /the download account is moderated .*\(Open Cloud key: HTTP 403: User is moderated; Open Cloud key other \(download only\): HTTP 403: User is moderated\)\. Do not retry/);
+});
+
 test('a place file on the hub is copied without downloading; the place comes from the project or place_id', async () => {
   const s = await setup();
   const src = path.join(s.dataDir, 'Saved.rbxlx');

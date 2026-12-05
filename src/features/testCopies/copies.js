@@ -34,7 +34,7 @@ import {
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -53,9 +53,18 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  *
  * @typedef {{id: string, name: string, projectPath?: string}} Project
  *
+ * @typedef {object} DownloadCredentials
+ * @property {string} [apiKey]   the Place downloads key ('' when held)
+ * @property {string} [cookie]
+ * @property {string} [keyId]    the Place downloads key's id
+ * @property {string} [label]    its name
+ * @property {string} [held]     why it is held (KEYS_HOLD_MODERATED), '' when not
+ * @property {() => Promise<{keyId: string, label: string, apiKey: string}[]>} [fallbacks]  download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS)
+ * @property {(keyId: string, error: string) => boolean} [noteError]  holds a key Roblox refused as moderated; true when it was that
+ *
  * @typedef {object} TestCopiesDeps
  * @property {{find: (project: *) => {project: Project}|{error: string}}} projects  the Rojo feature's projects (rojo_projects)
- * @property {() => {apiKey?: string, cookie?: string}|Promise<{apiKey?: string, cookie?: string}>} [credentials]  the active upload account's place key and cookie (accounts feature)
+ * @property {() => DownloadCredentials|Promise<DownloadCredentials>} [credentials]  the active upload account's place key and cookie (accounts feature), and the Keys tab's hold and download-only keys
  * @property {typeof fetch} [fetch]                       Roblox downloads go through this (tests: a fake Roblox)
  * @property {(folder: string) => Promise<{commit: string, branch: string, uncommittedFiles: number}|null>} [gitState]
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
@@ -166,23 +175,43 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return Buffer.from(await response.arrayBuffer());
   }
 
-  /** The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED). */
+  /**
+   * The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED); keyId and label name the
+   * key, held says it is held (KEYS_HOLD_MODERATED), fallbacks are the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), and
+   * noteError(keyId, error) holds a key Roblox refused as moderated (true when it was that).
+   * @returns {Promise<{apiKey: string, cookie: string, keyId: string, label: string, held: string, fallbacks: () => Promise<{keyId: string, label: string, apiKey: string}[]>, noteError: (keyId: string, error: string) => boolean}>}
+   */
   async function credentials() {
     const c = (await deps.credentials?.()) ?? {};
-    return { apiKey: c.apiKey || '', cookie: c.cookie || '' };
+    return {
+      apiKey: c.apiKey || '', cookie: c.cookie || '', keyId: c.keyId || '', label: c.label || '', held: c.held || '',
+      fallbacks: async () => (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS && c.fallbacks ? (await c.fallbacks()) ?? [] : []),
+      noteError: (keyId, error) => Boolean(c.noteError?.(keyId, error)),
+    };
   }
 
   // The place's latest saved version. A Team Create place saves itself every
   // few minutes, so this is close to what its editors see.
   /** @param {number} placeId */
   async function download(placeId) {
-    const { apiKey, cookie } = await credentials();
-    /** @type {{via: string, url: string, headers: Record<string, string>}[]} */
+    const c = await credentials();
+    const { cookie } = c;
+    const apiKey = c.held ? '' : c.apiKey;
+    /** @type {{via: string, url: string, headers: Record<string, string>, keyId?: string}[]} */
     const routes = [];
-    const key = apiKey ? { via: 'Open Cloud key', url: fill(TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD, { placeId }), headers: { 'x-api-key': apiKey } } : null;
+    const openCloud = (/** @type {string} */ value, /** @type {string} */ via, /** @type {string} */ keyId) => ({ via, keyId, url: fill(TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD, { placeId }), headers: { 'x-api-key': value } });
+    const key = apiKey ? openCloud(apiKey, 'Open Cloud key', c.keyId) : null;
     const jar = cookie ? { via: 'cookie', url: fill(TEST_COPIES_DOWNLOAD_URL_COOKIE, { placeId }), headers: { Cookie: `.ROBLOSECURITY=${cookie}`, 'User-Agent': ACCOUNTS_COOKIE_USER_AGENT } } : null;
     for (const route of TEST_COPIES_DOWNLOAD_VIA === 'keyThenCookie' ? [key, jar] : [jar, key]) if (route) routes.push(route);
     const failures = [];
+    let moderated = false;
+    // KEYS_HOLD_MODERATED: once the place key is held, the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS) get a turn after the rest.
+    const holdPlaceKey = async () => {
+      if (moderated) return;
+      moderated = true;
+      for (const k of await c.fallbacks()) routes.push(openCloud(k.apiKey, `Open Cloud key ${k.label} (download only)`, k.keyId));
+    };
+    if (c.held) await holdPlaceKey();
     for (const route of routes) {
       try {
         const location = deliveryLocation(JSON.parse((await fetchBytes(route.url, { ...route.headers, Accept: 'application/json' })).toString('utf8')));
@@ -192,9 +221,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         return { bytes, via: route.via };
       } catch (e) {
         failures.push(`${route.via}: ${errText(e)}`);
+        if (route.keyId && c.noteError(route.keyId, errText(e)) && route.keyId === c.keyId) await holdPlaceKey();
       }
     }
-    const tried = failures.length ? ` (${failures.join('; ')})` : ' (the active account has neither an Open Cloud key nor a cookie)';
+    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : ' (the active account has neither an Open Cloud key nor a cookie)';
+    if (moderated) throw Object.assign(new Error(fill(TEST_COPIES_DOWNLOAD_MODERATED_TEXT, { placeId, label: c.label || c.keyId, tried })), { moderated: true });
     throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }
 

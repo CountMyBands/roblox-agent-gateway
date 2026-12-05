@@ -268,17 +268,27 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // 7. Test copies (open_test_copy, the sweeps, the list with purposes).
   /** @type {ReturnType<typeof createUploads>|null} */
   let uploads = null;
+  /** @type {ReturnType<typeof createKeys>|null} the Keys tab (made below; read at call time) */
+  let keysFeature = null;
   const testCopies = createTestCopies({
     ...ctx,
     deps: {
       ...shared, launch: L, signIn: signIn.watch, projects,
-      // The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT).
+      // The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held one (KEYS_HOLD_MODERATED) is
+      // named, not used, and the download-only keys come from Keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS).
       credentials: async () => {
         const accounts = uploads?.service.accounts;
         const account = accounts?.active() ?? null;
         if (!accounts || !account) return {};
-        await accounts.markUsed(account, 'place').catch(() => {});
-        return { apiKey: await accounts.keyFor(account, 'place'), cookie: await accounts.cookieFor(account) };
+        const signer = keysFeature ? await keysFeature.resolve('place').catch(() => null) : null;
+        if (!signer?.held) await accounts.markUsed(account, 'place').catch(() => {});
+        return {
+          apiKey: signer ? (signer.held ? '' : await accounts.keyValue(signer.keyId)) : await accounts.keyFor(account, 'place'),
+          cookie: await accounts.cookieFor(account),
+          keyId: signer?.keyId ?? '', label: signer?.label ?? '', held: signer?.held ?? '',
+          fallbacks: async () => (keysFeature ? keysFeature.downloadKeys(signer?.keyId ?? null) : []),
+          noteError: (/** @type {string} */ keyId, /** @type {string} */ error) => (keysFeature ? keysFeature.noteError(keyId, error) : false),
+        };
       },
       queueLength: (/** @type {string} */ machine) => Object.entries(playtests.playtests.summary())
         .filter(([fullId]) => machineOf(fullId) === machine).reduce((n, [, q]) => n + q.waiting.length, 0),
@@ -300,6 +310,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const U = uploads;
   // The Keys tab: every secret in one place (the keys and cookie stay on the uploads account).
   const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
+  keysFeature = keys;
   // open_cloud_invoke signs with the Generic Open Cloud slot's key when there is one (else Studio's sign-in).
   U.openCloud.useKeys({ genericKey: () => keys.genericKey(), recheck: async (/** @type {string} */ id) => { await keys.check(id); return keys.checkOf(id); } });
 

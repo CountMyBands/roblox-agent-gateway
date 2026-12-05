@@ -20,7 +20,8 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { fill } from '../../core/text.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
@@ -359,8 +360,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       result = { at, ok: false, bad: false, error: `Could not reach Roblox (${errorText(e)})` };
     }
     checks[id] = result;
-    // KEYS_HOLD_MODERATED: a check that succeeds lets the key sign again (Refresh).
-    if (result.ok && holds[id]) { delete holds[id]; activity.event({ type: 'keys', message: `Key ${key.label || id} is no longer held: its check succeeded` }); }
+    // KEYS_HOLD_MODERATED: only a person lifts a hold (clearHold), unless KEYS_HOLD_CLEARS_ON_CHECK.
+    if (KEYS_HOLD_CLEARS_ON_CHECK && result.ok && holds[id]) { delete holds[id]; activity.event({ type: 'keys', message: `Key ${key.label || id} is no longer held: its check succeeded` }); }
     saveChecks();
     activity.event({ type: 'keys', message: result.ok ? `Checked key ${key.label || id}: ${result.scopes.length} permission(s)` : `Checked key ${key.label || id}: ${result.error}` });
     return list();
@@ -453,6 +454,42 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return true;
   }
 
+  /**
+   * Lifts a KEYS_HOLD_MODERATED hold: a person says the account's moderation is over (Clear hold on the key's card). Activity says who.
+   * @param {string} id @param {*} caller
+   */
+  async function clearHold(id, caller) {
+    const { key } = find(id);
+    if (holds[id]) {
+      delete holds[id];
+      saveChecks();
+      activity.event({ type: 'keys', message: `Key ${key.label || id} is no longer held: cleared in Keys`, ...(caller ? { caller } : {}) });
+    }
+    return list();
+  }
+
+  /**
+   * Place downloads only (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS): the keys besides the Place downloads one whose last check grants
+   * TEST_COPIES_DOWNLOAD_SCOPE, never a held one, for a download when the Place downloads key is held. A download only reads the place;
+   * no slot changes and nothing is uploaded or published with them. [{keyId, label, apiKey}].
+   * @param {string|null} skipKeyId
+   */
+  async function downloadKeys(skipKeyId) {
+    if (!TEST_COPIES_DOWNLOAD_FALLBACK_KEYS) return [];
+    const [scope, op] = TEST_COPIES_DOWNLOAD_SCOPE;
+    const out = [];
+    for (const account of store().accounts) {
+      for (const key of account.keys ?? []) {
+        const c = checks[key.id];
+        if (key.id === skipKeyId || holds[key.id] || !c?.ok || !c.enabled || c.expired) continue;
+        if (!(c.scopes ?? []).some((/** @type {*} */ s) => s.name === scope && (s.operations ?? []).includes(op))) continue;
+        const apiKey = await secrets.get(secretName.key(account.id, key.id));
+        if (apiKey) out.push({ keyId: key.id, label: key.label || c.name || key.id, apiKey });
+      }
+    }
+    return out;
+  }
+
   uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), autoGrant: () => options.autoGrant, noteError });
 
   return {
@@ -467,6 +504,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     genericKey,
     resolve,
     noteError,
+    clearHold,
+    downloadKeys,
     /** @param {{label?: string, value?: string, uses?: string[]}} input @param {*} caller */
     async add(input, caller) {
       const value = String(input?.value ?? '').trim();

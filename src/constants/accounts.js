@@ -259,8 +259,10 @@ export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';
 export const KEYS_STUDIO_SIGN_IN = 'studio';
 
 /**
- * A key whose upload Roblox refused with 403 "User is moderated" is held: nothing signs with it (no upload, no open_cloud_invoke) until a
- * check of it succeeds again (Refresh on its Keys card). Its slots stay on it, refused: never the Generic key or Studio's sign-in instead.
+ * A key whose upload or place download Roblox refused with 403 "User is moderated" is held: nothing signs with it (no upload, no
+ * open_cloud_invoke, no place download) until a person lifts the hold (Clear hold on its Keys card, POST /api/keys/:id/clear-hold). Never on
+ * a timer, and never because a check of the key succeeds (KEYS_HOLD_CLEARS_ON_CHECK). Its slots stay on it, refused: never the Generic key
+ * or Studio's sign-in instead. Place downloads alone may fall back (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS).
  *
  * Why: Roblox moderated the account behind mainaccount' key mid-upload (request 932, 2026-12-05 23:12Z: 7 of 10 went up, 3 got 403). Each further
  * upload with it can only fail, or add to that account's moderation record; only its owner can clear the notice on roblox.com.
@@ -274,7 +276,18 @@ export const KEYS_HOLD_MODERATED = true;
 export const KEYS_MODERATED_MATCH = 'User is moderated';
 
 /** What a held key's uploads and calls are refused with (KEYS_HOLD_MODERATED); {label} is the key's. */
-export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' is moderated, so nothing signs with it: its owner must sign in to that account on roblox.com and clear the moderation notice, then press Refresh on the key in Keys";
+export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' is moderated, so nothing signs with it until its owner says the moderation is over and the hold is cleared on the key in Keys (Clear hold)";
+
+/**
+ * Whether a key check that succeeds (Refresh) lifts a KEYS_HOLD_MODERATED hold. Off: Roblox still accepts a moderated account's key in a
+ * check, so a check says nothing about the ban; only a person clears it.
+ *
+ * Why: mainaccount was banned for 3 days on 2026-12-05; a Refresh (or the automatic first check) would have let uploads sign with it again.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Learned from: 2026-12-05, the mainaccount ban (orchestrator: "don't auto-clear it on a timer", held until it is said to be cleared)
+ * Applies to: Keys
+ */
+export const KEYS_HOLD_CLEARS_ON_CHECK = false;
 
 /** What the Keys slot picker calls Studio's sign-in (KEYS_STUDIO_SIGN_IN). */
 export const KEYS_STUDIO_SIGN_IN_LABEL = "Studio's sign-in";

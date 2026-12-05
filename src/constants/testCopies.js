@@ -47,6 +47,28 @@ export const TEST_COPIES_DOWNLOAD_VIA = 'keyThenCookie';
 export const TEST_COPIES_DOWNLOAD_VIA_TEXT = "Could not download place {placeId}{tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.";
 
 /**
+ * When the Place downloads key is held (KEYS_HOLD_MODERATED), a place download (a test copy's snapshot, the window panel's latest version)
+ * is tried with each other key whose last check grants TEST_COPIES_DOWNLOAD_SCOPE, in the Keys tab's order. Download only: no slot moves,
+ * and the Place downloads slot, publishing and every upload stay on their own keys.
+ *
+ * Why: mainaccount (Place downloads) was banned for 3 days on 2026-12-05 23:11Z and every Jungle Base test copy failed with
+ * "User is moderated"; altaccount' key reads the same group places.
+ * Learned from: 2026-12-05, the mainaccount ban (orchestrator, urgent: get place downloads working during the ban, without uploading anything)
+ * Applies to: open_test_copy, run_playtest, the window panel's Publish download
+ */
+export const TEST_COPIES_DOWNLOAD_FALLBACK_KEYS = true;
+
+/** The Open Cloud permission a key needs to download a place (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS): [scope, operation]. */
+export const TEST_COPIES_DOWNLOAD_SCOPE = Object.freeze(['legacy-asset', 'manage']);
+
+/**
+ * What agents are told when a place cannot be downloaded because Roblox moderated the download account (KEYS_HOLD_MODERATED) and no
+ * fallback key could download it either; {placeId}, {label} (the held key) and {tried} are filled in at runtime. Said at once, with no
+ * retry: retrying cannot help until the hold is cleared.
+ */
+export const TEST_COPIES_DOWNLOAD_MODERATED_TEXT = "Could not download place {placeId}: the download account is moderated (Roblox refuses the key '{label}' with 'User is moderated'){tried}. Do not retry: no test copy of this place can be made until the hold on that key is cleared in Keys, or a key that can read the place is added. Or pass place_file: a .rbxl saved on the hub PC.";
+
+/**
  * Place download time limit (ms).
  *
  * Why: A large place over a slow link takes a while, but a hung download must end.
