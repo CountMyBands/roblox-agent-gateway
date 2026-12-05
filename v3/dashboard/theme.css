@@ -40,7 +40,7 @@
   --warning: #f5b83d;   /* needs you */
   --critical: #ff6a3d;  /* broken: card/row border + dot + word */
   --rojo: #e13835;      /* Rojo only: sync wire, pill border, R mark */
-  --playtest: #f4da3f;  /* playtest copies only: flask icon stroke + a 2px inset left bar; never a dot, pill, tag, text, wash or border. One set with red and green: HSL 52/89/60, 18.5 deg OKLCH hue from amber (council run-off, 2026-12-04; replaced #f4e84a, which the user found ugly) */
+  --playtest: #f4da3f;  /* playtest copies only: the flask icon stroke (the user removed the 2px left bar, 2026-12-04); never a bar, dot, pill, tag, text, wash or border. One set with red and green: HSL 52/89/60, 18.5 deg OKLCH hue from amber (council run-off, 2026-12-04; replaced #f4e84a, which the user found ugly) */
   /* Shape and type */
   --radius: 8px;
   --radius-sm: 6px;
