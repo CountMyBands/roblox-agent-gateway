@@ -140,3 +140,27 @@ test('Publish refuses, and publishes nothing: a file, an unknown place, a playte
   keyless.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
   assert.equal((await keyless.check('win:mine')).publish.off, 'No Open Cloud key on the active upload account');
 });
+
+test("Roblox busy (409 \"Server is busy\", Jungle Base 2026-12-05): calm, nothing published, never retried by itself; Roblox's words kept for Technical", async () => {
+  const BUSY = 'Save failed. Server is busy and unable to process your upload request. Please try again in a couple minutes.';
+  const cloud = fakeCloud();
+  const base = cloud.fetch;
+  cloud.fetch = async (url, init = {}) => (/\/places\/\d+\/versions$/.test(new URL(String(url)).pathname) && init.method === 'POST'
+    ? (cloud.calls.push({ method: 'POST', path: new URL(String(url)).pathname, headers: init.headers ?? {} }), json({ errors: [{ message: BUSY }] }, 409))
+    : base(url, init));
+  const s = await setup({ cloud });
+  s.studios.add('win', { id: 'jb', name: 'Jungle Base (placeId: 5)', placeId: 5 });
+  const r = await s.run('win:jb', 'publish');
+  assert.deepEqual(r, { ok: false, error: STUDIO_USER_ACTION_TEXTS.publishBusy, busy: true, technical: `HTTP 409: ${BUSY}` });
+  assert.doesNotMatch(r.error, /HTTP|409/, 'no status code in the words the user reads');
+  assert.equal(s.posts().length, 1, 'tried once, never again by itself');
+  const [e] = s.mine();
+  assert.deepEqual([e.message, e.failed, e.detail.technical], [STUDIO_USER_ACTION_TEXTS.publishBusy, undefined, `HTTP 409: ${BUSY}`], 'Activity: calm, not a failure');
+
+  // Any other refusal stays a failure (red): a 403 is something to fix.
+  const denied = await setup({ cloud: fakeCloud({ publish: 403 }) });
+  denied.studios.add('win', { id: 'jb', name: 'Jungle Base (placeId: 5)', placeId: 5 });
+  const d = await denied.run('win:jb', 'publish');
+  assert.equal(d.busy, undefined);
+  assert.match(d.error, /^Could not publish Jungle Base: HTTP 403/);
+});

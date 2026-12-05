@@ -183,7 +183,11 @@ roblox.routes.publish = (/** @type {*} */ call) => {
   if (call.path === '/api-keys/v1/introspect' && !roblox.routes.introspect) {
     return reply({ name: 'Demo key', enabled: true, expired: false, scopes: [{ name: 'asset', operations: ['read', 'write'] }, ...(process.env.DEMO_KEY_NO_PUBLISH === '1' ? [] : [{ name: 'universe-places', operations: ['write'] }])] });
   }
-  if (/^\/universes\/v1\/\d+\/places\/\d+\/versions$/.test(call.path) && call.method === 'POST') return reply({ versionNumber: ++demoVersion });
+  if (/^\/universes\/v1\/\d+\/places\/\d+\/versions$/.test(call.path) && call.method === 'POST') {
+    // DEMO_PUBLISH_BUSY=1: Roblox's busy answer (to see the panel's calm "Roblox was busy").
+    if (process.env.DEMO_PUBLISH_BUSY === '1') return new Response(JSON.stringify({ errors: [{ message: 'Save failed. Server is busy and unable to process your upload request. Please try again in a couple minutes.' }] }), { status: 409, headers: { 'content-type': 'application/json' } });
+    return reply({ versionNumber: ++demoVersion });
+  }
   return undefined;
 };
 

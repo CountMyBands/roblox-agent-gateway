@@ -830,6 +830,8 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   published: 'Published {name}{version}',
   publishFailed: 'Could not publish {name}: {error}',
   publishPlaying: 'Could not publish {name}: a playtest is running there; stop it first',
+  // Roblox answered busy (STUDIO_PUBLISH_BUSY_STATUSES): calm, nothing was published, the user tries again himself.
+  publishBusy: 'Roblox was busy, so nothing was published. Try again in a few minutes.',
   // The button's one-line reasons when Publish can't be used (and the refusals behind them).
   publishCopy: 'A test copy is never published',
   publishFile: 'Opened from a file, not from Roblox',
@@ -898,3 +900,13 @@ export const STUDIO_PUBLISH_TIMEOUT_MS = 120_000;
  * Applies to: POST /api/studio-action (publish)
  */
 export const STUDIO_PUBLISH_ERROR_CHARS = 200;
+
+/**
+ * Place Publishing answers that mean Roblox was busy, not that something is wrong: 409 (Roblox's "Save failed. Server is busy and unable to process your upload request. Please try again in a couple minutes."), 429 (too many requests) and 503 (unavailable).
+ *
+ * Why: the user, 2026-12-05, after a 409 on Jungle Base (a Team Create place, seconds after its Studio save): the panel said it in red with "HTTP 409"; a busy Roblox is not a failure he must act on, so it reads calmly ("Roblox was busy, so nothing was published"), with Try again and Roblox's own words under Technical. Never retried automatically: a publish is public.
+ * v2: none: v2 could not publish
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: POST /api/studio-action (publish), the window panel
+ */
+export const STUDIO_PUBLISH_BUSY_STATUSES = Object.freeze([409, 429, 503]);

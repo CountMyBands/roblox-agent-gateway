@@ -18,7 +18,7 @@ import crypto from 'node:crypto';
 import { fill } from '../../core/text.js';
 import {
   STUDIO_PUBLISH_URL, STUDIO_PUBLISH_KEY_CHECK_URL, STUDIO_PUBLISH_SCOPE, STUDIO_PUBLISH_KEY_CHECK_CACHE_MS,
-  STUDIO_PUBLISH_TIMEOUT_MS, STUDIO_PUBLISH_ERROR_CHARS, STUDIO_USER_ACTION_TEXTS,
+  STUDIO_PUBLISH_TIMEOUT_MS, STUDIO_PUBLISH_ERROR_CHARS, STUDIO_USER_ACTION_TEXTS, STUDIO_PUBLISH_BUSY_STATUSES,
 } from '../../constants/launches.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
@@ -107,7 +107,8 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
     /**
      * Downloads the place's latest saved version and publishes it.
      * @param {{placeId: number, universeId: number}} o
-     * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string}>}
+     * busy: Roblox answered busy (STUDIO_PUBLISH_BUSY_STATUSES); nothing was published.
+     * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string, busy?: boolean}>}
      */
     async publish({ placeId, universeId }) {
       const apiKey = await key();
@@ -131,6 +132,7 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
         });
         if (!response.ok) {
           const error = await errorOf(response);
+          if (STUDIO_PUBLISH_BUSY_STATUSES.includes(response.status)) return { ok: false, error, busy: true };
           return { ok: false, error: response.status === UNAUTHORIZED || response.status === FORBIDDEN ? `${error} (${STUDIO_USER_ACTION_TEXTS.publishNeedsScope})` : error };
         }
         const body = await response.json().catch(() => ({}));

@@ -95,6 +95,14 @@ test('POST /api/studio-action: hub only, refused in observe mode, a failure is a
     const check = await g.api('GET', '/studio-action/check?id=win:alpha');
     assert.equal(check.status, 200);
     assert.ok('off' in check.body.publish, JSON.stringify(check.body));
+    // Roblox busy on a publish: a calm 409 the panel reads as busy, with Roblox's words for Technical.
+    const ua = g.gw.features.launch.userActions;
+    const run = ua.run;
+    ua.run = async () => ({ ok: false, busy: true, error: 'Roblox was busy, so nothing was published. Try again in a few minutes.', technical: 'HTTP 409: Save failed. Server is busy' });
+    const busy = await g.api('POST', '/studio-action', { id: 'win:alpha', action: 'publish' });
+    ua.run = run;
+    assert.equal(busy.status, 409);
+    assert.deepEqual(busy.body, { error: 'Roblox was busy, so nothing was published. Try again in a few minutes.', busy: true, technical: 'HTTP 409: Save failed. Server is busy' });
   } finally {
     await g.close();
   }
