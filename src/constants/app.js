@@ -59,6 +59,19 @@ export const APP_STARTUP_GATEWAY_WAIT_MS = 15_000;
 export const APP_STARTUP_ON_FAILURE = 'quitAndLog';
 
 /**
+ * An error nothing caught in the app's main process is written to desktop.log, with its stack, and the app keeps running. It never opens Electron's own error box.
+ *
+ * Why: With no handler, Electron shows "A JavaScript error occurred in the main process" in a modal box that blocks the whole main process until someone clicks it. On the Mac (3.0.74) one opened at 2026-12-05 ~11:04Z: the device link to the hub, its :4747 and desktop.log all stopped for hours, unseen, while the user works on that Mac.
+ * v2: none (Electron's default box)
+ * Applies to: the app on the hub and on every device
+ * Learned from: 2026-12-05, the Mac's device link dead since 11:04Z (main thread in NSAlert runModal, found with sample over SSH)
+ */
+export const APP_UNCAUGHT_LOGGED = true;
+
+/** How many characters of an uncaught error's stack desktop.log keeps (APP_UNCAUGHT_LOGGED). */
+export const APP_UNCAUGHT_STACK_CHARS = 2000;
+
+/**
  * Start from the shipped config.
  *
  * Why: With no config yet, the app copies the example config.json into the data folder.

@@ -47,6 +47,8 @@ const shell = createShell({
   electron,
   assetsDir,
   version: app.isPackaged ? app.getVersion() : VERSION,
+  // APP_UNCAUGHT_LOGGED: uncaught errors go to desktop.log, never to Electron's blocking error box.
+  proc: process,
   deps: {
     createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore,
     run, spawn, fetch,

@@ -42,7 +42,7 @@ import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
-  APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
+  APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
 } from '../src/constants/app.js';
@@ -126,9 +126,10 @@ export function thisPc(platform = process.platform) {
  *   firstRunImport?({dataDir, secrets}) → {ran, why, announce(activity)}: src/import/firstRun.js migrateFromV2OnFirstRun (P3's v2 import),
  *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
  * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
- *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout}}} o
+ *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout},
+ *   proc?: {on: (event: string, listener: (e: *) => void) => *}|null}} o  proc: where uncaught errors are heard (APP_UNCAUGHT_LOGGED); main.js passes process, tests a fake or none
  */
-export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout } }) {
+export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout }, proc = null }) {
   const { app, BrowserWindow, Menu, Notification, Tray, nativeImage } = electron;
   // --hidden (start at login, npm run update) keeps the window closed, unless the app before had it open (APP_REOPEN_WINDOW_WITHIN_MS).
   let hiddenAtLaunch = argv.includes('--hidden');
@@ -181,6 +182,12 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // Never the folder Electron would derive from package.json (it may match v2's): DATA_FOLDER_NAME, always.
     app.setPath('userData', dataDir);
     fs.mkdirSync(dataDir, { recursive: true });
+    // APP_UNCAUGHT_LOGGED: a listener here is what keeps Electron from opening its blocking error box.
+    if (APP_UNCAUGHT_LOGGED && proc) {
+      const logUncaught = (/** @type {string} */ kind) => (/** @type {*} */ e) => log(`${kind} (logged, no dialog; the app keeps running): ${String(e?.stack ?? e).slice(0, APP_UNCAUGHT_STACK_CHARS)}`);
+      proc.on('uncaughtException', logUncaught('Uncaught error'));
+      proc.on('unhandledRejection', logUncaught('Unhandled rejection'));
+    }
     // Before Electron reads Local State: a fresh folder takes v2's safeStorage key, so v2's sealed keys open
     // in this process (deps.seedV2Key, src/import/unseal.js; never replaces a key v3 already has).
     if (deps.seedV2Key) {

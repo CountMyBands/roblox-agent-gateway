@@ -221,6 +221,18 @@ test("prepare: before ready, v2's safeStorage key is offered to v3's own data fo
   assert.match(logOf(broken), /v2's safeStorage key not carried: unreadable/);
 });
 
+test('APP_UNCAUGHT_LOGGED: an error nothing caught goes to desktop.log with its stack, never to a blocking error box', () => {
+  const e = fakeElectron();
+  const proc = new EventEmitter();
+  const shell = createShell({ electron: e.electron, deps: {}, argv: [], platform: 'darwin', assetsDir: '/a', version: 'x', timers: fakeTimers(), proc });
+  assert.equal(shell.prepare(), true);
+  assert.equal(proc.listenerCount('uncaughtException'), 1, 'a listener is what stops Electron opening its own modal box');
+  proc.emit('uncaughtException', new Error('device link broke'));
+  proc.emit('unhandledRejection', 'plain reason');
+  assert.match(logOf(e), /Uncaught error \(logged, no dialog; the app keeps running\): Error: device link broke\n\s+at /);
+  assert.match(logOf(e), /Unhandled rejection \(logged, no dialog; the app keeps running\): plain reason/);
+});
+
 test('hub start behind the doorway: first-run import, seeded machines file, gateway on the inner port, window on #admin', async () => {
   const { e, gw, seen, shell, ports, timers } = await startHub();
   assert.equal(seen.firstRun.length, 1, 'the first-run import hook ran once');
