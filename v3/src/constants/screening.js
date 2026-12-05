@@ -26,11 +26,11 @@ export const SCREENING_ENGINE_LABELS = Object.freeze({ claude: 'Claude Code', co
 /**
  * Models offered in the Settings dropdown for screening.model and screening.fallbackModel, by engine. Only suggestions: the box still takes any model name, and empty ("Engine default") uses the engine's own default.
  *
- * Why: So nobody has to type or remember a model id (the user, 2026-12-04). Update this list when an engine ships new models; it is the only place it lives.
+ * Why: So nobody has to type or remember a model id (the user, 2026-12-04). Update this list when an engine ships new models; it is the only place it lives. Newest public models only, no one's own picks: a saved name that isn't listed (the user's imported v2 models) still shows in the dropdown, selected.
  * v2: none (v2 had a free text box)
  */
 export const SCREENING_MODEL_SUGGESTIONS = Object.freeze({
-  codex: Object.freeze(['gpt-5.6-luna', 'gpt-reserve']),
+  codex: Object.freeze(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra']),
   claude: Object.freeze(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2']),
 });
 

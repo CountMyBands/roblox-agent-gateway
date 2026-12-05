@@ -21,5 +21,10 @@ test('every engine has suggestions, and every suggestion passes the model-name c
     assert.ok(list?.length, `${engine} has suggestions`);
     for (const m of list) assert.ok(ok.test(m), `${m} is a valid model name`);
   }
-  assert.ok(SCREENING_MODEL_SUGGESTIONS.codex.includes('gpt-5.6-luna') && SCREENING_MODEL_SUGGESTIONS.codex.includes('gpt-reserve'));
+});
+
+test("the dropdown shows a saved model the list doesn't carry as its own selected option", async () => {
+  const src = await import('node:fs').then((fs) => fs.readFileSync(new URL('../dashboard/views/settings.js', import.meta.url), 'utf8'));
+  assert.match(src, /cur !== '' && !listed\.includes\(cur\) \? \[cur, \.\.\.listed\] : listed/);
+  assert.doesNotMatch(src, /custom = customOpen\.has\(rule\.id\) \|\|/, 'an unlisted saved name no longer forces the Other… box open');
 });

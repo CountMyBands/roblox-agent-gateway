@@ -394,10 +394,12 @@ export async function mount(ctx) {
         const hint = engine === undefined ? null : modelHint(engine);
         // Suggested values (e.g. models for the chosen engine, SCREENING_MODEL_SUGGESTIONS):
         // a dropdown with "<Engine> default" first and "Other…" last; Other opens a text box.
-        const offered = t.suggest && !hint?.off ? (t.suggest.values?.[rules().get(t.suggest.by)?.global?.value] ?? []) : [];
-        if (offered.length) {
+        const listed = t.suggest && !hint?.off ? (t.suggest.values?.[rules().get(t.suggest.by)?.global?.value] ?? []) : [];
+        if (listed.length) {
           const cur = typeof v === 'string' ? v : '';
-          const custom = customOpen.has(rule.id) || (cur !== '' && !offered.includes(cur));
+          // A saved name the list doesn't carry (e.g. one imported from v2) is offered too, selected.
+          const offered = cur !== '' && !listed.includes(cur) ? [cur, ...listed] : listed;
+          const custom = customOpen.has(rule.id);
           const pick = h('select', {
             class: 'field set-pick', 'aria-label': rule.title, 'data-fk': `${o.fk}:pick`, disabled: ro,
             onchange: (e) => {
