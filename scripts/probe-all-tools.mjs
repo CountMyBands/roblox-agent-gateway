@@ -25,6 +25,8 @@ const safeArgs = {
   cancel_asset_request: { request_id: 0, reason: "probe" },
   copy_instance: { check_only: true },
   paste_instance: { check_only: true },
+  // No file_path: refused before any Studio is touched.
+  insert_instance: { check_only: true },
   search_game_tree: { datamodel_type: "Client", path: "Workspace", max_depth: 1, head_limit: 5 },
   script_search: { keywords: "__studio_gateway_probe_no_match__" },
   skill: { skill_name: "__studio_gateway_probe_invalid__" },

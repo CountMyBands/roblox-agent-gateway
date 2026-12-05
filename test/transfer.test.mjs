@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -45,8 +45,8 @@ const jsonText = (result) => JSON.parse(result.content.find((item) => item.type 
 // Test files run in parallel and reservePort() can hand two of them the same
 // free port, so verify the gateway we reached is really ours (unique label on
 // the main port, token accepted on the relay port) and retry otherwise.
-// extra(relayPort) -> { backend, transfer }, merged into the test backend and
-// transfer config.
+// extra(relayPort) -> { backend, transfer, config }, merged into the test backend,
+// transfer config and top-level config.
 async function startGateway(mockEnv, attempt = 0, extra = () => ({})) {
   const dataRoot = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-transfer-test-"));
   const port = await reservePort();
@@ -54,6 +54,7 @@ async function startGateway(mockEnv, attempt = 0, extra = () => ({})) {
   const label = `Test machine ${process.pid}-${Date.now()}-${attempt}`;
   const more = extra(relayPort);
   await writeFile(path.join(dataRoot, "config.json"), JSON.stringify({
+    ...more.config,
     port,
     transfer: { port: relayPort, tailscale: false, token: "test-token", ...more.transfer },
     backends: [{
@@ -353,5 +354,143 @@ ${gw.output()}`;
     throw error;
   } finally {
     await gw.stop();
+  }
+});
+
+// A hand-written XML KeyframeSequence like Blender exports, and a fake binary
+// model: insert_instance sends both through byte for byte.
+const XML_KEYFRAMES = `<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" version="4">
+  <Item class="KeyframeSequence" referent="RBX0">
+    <Properties>
+      <string name="Name">AssetsProbeKS</string>
+      <bool name="Loop">true</bool>
+    </Properties>
+    <Item class="Keyframe" referent="RBX1"><Properties><string name="Name">Keyframe</string><float name="Time">0</float></Properties></Item>
+  </Item>
+</roblox>
+`;
+const BINARY_MODEL = Buffer.concat([Buffer.from("<roblox!\x89\xff\r\n\x1a\n", "latin1"), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 31 + 5) & 0xff))]);
+
+async function modelFiles() {
+  const root = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-insert-root-"));
+  const outside = await mkdtemp(path.join(os.tmpdir(), "studio-gateway-insert-outside-"));
+  await mkdir(path.join(root, "anim", "sub"), { recursive: true });
+  const files = {
+    xml: path.join(root, "anim", "probe_ks.rbxmx"),
+    binary: path.join(root, "model.rbxm"),
+    badExtension: path.join(root, "notes.txt"),
+    notModel: path.join(root, "junk.rbxm"),
+    outside: path.join(outside, "elsewhere.rbxmx"),
+    missing: path.join(root, "nope.rbxmx"),
+    overCap: path.join(root, "huge.rbxm"),
+    // path.join would fold the "..", so build it by hand.
+    traversal: `${root}${path.sep}anim${path.sep}sub${path.sep}..${path.sep}probe_ks.rbxmx`,
+  };
+  await writeFile(files.xml, XML_KEYFRAMES);
+  await writeFile(files.binary, BINARY_MODEL);
+  await writeFile(files.badExtension, XML_KEYFRAMES);
+  await writeFile(files.notModel, "PK\x03\x04 not a model");
+  await writeFile(files.outside, XML_KEYFRAMES);
+  await writeFile(files.overCap, Buffer.concat([Buffer.from("<roblox!"), Buffer.alloc(5000)]));
+  return { root, files, async cleanup() { await rm(root, { recursive: true, force: true }); await rm(outside, { recursive: true, force: true }); } };
+}
+
+test("insert_instance loads .rbxm/.rbxmx files from allowed folders on the hub through the paste path", { timeout: 30_000 }, async () => {
+  const models = await modelFiles();
+  const { files } = models;
+  const gw = await startGateway({}, 0, () => ({ config: { insertInstance: { roots: [models.root], maxBytes: 4096 } } }));
+  const { client, baseUrl } = gw;
+  const call = async (args) => { const result = await client.callTool({ name: "insert_instance", arguments: args }); return { isError: Boolean(result.isError), body: jsonText(result) }; };
+  const parked = async () => (await readdir(path.join(gw.dataRoot, "transfers"))).length;
+  try {
+    const tool = (await client.listTools()).tools.find((t) => t.name === "insert_instance");
+    assert.ok(tool, "insert_instance is listed");
+    for (const name of ["target_studio_id", "file_path"]) assert.ok(tool.inputSchema.required.includes(name), name);
+    assert.match(client.getInstructions(), /insert_instance/);
+
+    // XML into ServerStorage.
+    const xml = await call({ target_studio_id: "test:beta", file_path: files.xml, destination_parent: "game.ServerStorage" });
+    assert.equal(xml.isError, false, JSON.stringify(xml.body));
+    assert.equal(xml.body.ok, true);
+    assert.equal(xml.body.stage, "inserted");
+    assert.equal(xml.body.mode, "http");
+    assert.equal(xml.body.count, 1);
+    assert.equal(xml.body.bytes, Buffer.byteLength(XML_KEYFRAMES));
+    assert.equal(xml.body.parent, "ServerStorage");
+    assert.deepEqual(xml.body.instances, ["AssetsProbeKS (KeyframeSequence)"]);
+    assert.equal(JSON.stringify(xml.body).includes("<roblox"), false, "file contents never appear in a result");
+    assert.equal(await parked(), 0, "the parked copy is gone after an insert");
+
+    // Binary, default parent.
+    const binary = await call({ target_studio_id: "test:alpha", file_path: files.binary });
+    assert.equal(binary.isError, false, JSON.stringify(binary.body));
+    assert.equal(binary.body.bytes, BINARY_MODEL.length);
+    assert.equal(binary.body.parent, "Workspace");
+    assert.deepEqual(binary.body.instances, [`BinaryModel (${BINARY_MODEL.length} bytes)`]);
+    assert.equal(await parked(), 0);
+
+    // check_only parks nothing on the relay.
+    const check = await call({ target_studio_id: "test:beta", file_path: files.xml, check_only: true });
+    assert.equal(check.body.ok, true, JSON.stringify(check.body));
+    assert.equal(check.body.stage, "preflight");
+    assert.equal(check.body.bytes, Buffer.byteLength(XML_KEYFRAMES));
+    assert.equal(await parked(), 0);
+
+    // A failed insert still deletes its parked copy, and paste_instance sees nothing pending.
+    const failed = await call({ target_studio_id: "test:beta", file_path: files.xml, destination_parent: "game.Missing" });
+    assert.equal(failed.isError, true);
+    assert.equal(failed.body.stage, "insert");
+    assert.match(failed.body.error, /Missing/);
+    assert.equal(await parked(), 0, "the parked copy is gone after a failed insert");
+    assert.deepEqual(jsonText(await client.callTool({ name: "paste_instance", arguments: { target_studio_id: "test:beta", check_only: true } })).pending, []);
+
+    // Guards, each refused before any Studio is touched.
+    const refused = [
+      [files.badExtension, /only \.rbxm .* or \.rbxmx/],
+      [files.outside, /outside the folders/],
+      [files.missing, /No file at/],
+      [files.overCap, /over insert_instance's 4096-byte cap/],
+      [files.traversal, /'\.\.' segments/],
+      ["anim/probe_ks.rbxmx", /absolute path/],
+      [files.notModel, /not a Roblox model file/],
+    ];
+    for (const [filePath, pattern] of refused) {
+      const result = await call({ target_studio_id: "test:beta", file_path: filePath });
+      assert.equal(result.isError, true, `${filePath} should be refused`);
+      assert.equal(result.body.stage, "file");
+      assert.match(result.body.error, pattern);
+    }
+    assert.equal((await client.callTool({ name: "insert_instance", arguments: { file_path: files.xml } })).isError, true, "target_studio_id is required");
+    assert.equal(await parked(), 0);
+    assert.equal((await fetch(`${baseUrl}/api/status`).then((r) => r.json())).transfer.pending.length, 0);
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+    await models.cleanup();
+  }
+});
+
+test("insert_instance falls back to inline chunks like paste_instance", { timeout: 30_000 }, async () => {
+  const models = await modelFiles();
+  const gw = await startGateway({ MOCK_NO_NETWORK: "1" }, 0, () => ({ config: { insertInstance: { roots: [models.root] } } }));
+  try {
+    const result = jsonText(await gw.client.callTool({ name: "insert_instance", arguments: { target_studio_id: "test:beta", file_path: models.files.xml, destination_parent: "game.ReplicatedStorage" } }));
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.mode, "inline");
+    assert.equal(result.bytes, Buffer.byteLength(XML_KEYFRAMES));
+    assert.equal(result.parent, "ReplicatedStorage");
+    assert.deepEqual(result.instances, ["AssetsProbeKS (KeyframeSequence)"]);
+    assert.equal((await readdir(path.join(gw.dataRoot, "transfers"))).length, 0);
+    const failed = await gw.client.callTool({ name: "insert_instance", arguments: { target_studio_id: "test:beta", file_path: models.files.binary, destination_parent: "game.Missing" } });
+    assert.equal(failed.isError, true);
+    assert.equal((await readdir(path.join(gw.dataRoot, "transfers"))).length, 0);
+  } catch (error) {
+    error.message += `\nGateway output:\n${gw.output()}`;
+    throw error;
+  } finally {
+    await gw.stop();
+    await models.cleanup();
   }
 });

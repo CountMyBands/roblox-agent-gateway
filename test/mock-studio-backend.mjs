@@ -227,6 +227,15 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const fakeSerialize = (paths) => Buffer.concat([Buffer.from(`RBXM-PAYLOAD:${paths.join("|")}:`, "latin1"), Buffer.from(Array.from({ length: Number(process.env.MOCK_PAYLOAD_BYTES) || 128 }, (_, i) => (i * 13 + 7) & 0xff))]);
     const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
     const shortNames = (paths) => paths.map((p) => p.split(".").pop());
+    // What "deserializing" the bytes yields: the fake payload's paths, or for a
+    // real model file (insert_instance), its top-level items as "Name (Class)".
+    const namesOf = (bytes) => {
+      const raw = bytes.toString("latin1");
+      if (raw.startsWith("RBXM-PAYLOAD:")) return raw.split(":")[1].split("|");
+      if (raw.startsWith("<roblox!")) return [`BinaryModel (${bytes.length} bytes)`];
+      const first = /<Item class="([^"]+)"[^>]*>[\s\S]*?<string name="Name">([^<]*)<\/string>/.exec(raw);
+      return first ? [`${first[2]} (${first[1]})`] : [];
+    };
 
     if (code.startsWith("--[[gateway:place-info]]")) {
       if (String(args.datamodel_type) !== "Edit") return textResult("mock: datamodel is not available", true);
@@ -290,10 +299,11 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const key = constant("KEY");
       const pieces = stash.get(key) || [];
       stash.delete(key);
+      if (constant("PARENT_PATH").includes("Missing")) return text(`TRANSFER_ERROR: destination parent 'game' has no child 'Missing'`);
       if (pieces.length !== constant("CHUNKS")) return text(`TRANSFER_ERROR: chunk count mismatch`);
       const bytes = Buffer.from(pieces.join(""), "base64");
       if (bytes.length !== constant("EXPECTED_BYTES")) return text(`TRANSFER_ERROR: decoded ${bytes.length} bytes but expected ${constant("EXPECTED_BYTES")}`);
-      const names = bytes.toString("latin1").split(":")[1].split("|");
+      const names = namesOf(bytes);
       return text({ status: "pasted", key, bytes: bytes.length, count: names.length, parent: constant("PARENT_PATH").replace(/^game\./, ""), instances: names, sha256: digest(bytes) });
     }
     if (code.startsWith("--[[gateway:upload-animation]]")) {
@@ -340,10 +350,11 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     if (code.includes("DeserializeInstancesAsync(bytes)")) {
       const key = constant("KEY");
       const keep = /^local KEEP = true$/m.test(code);
+      if (constant("PARENT_PATH").includes("Missing")) return text(`TRANSFER_ERROR: destination parent 'game' has no child 'Missing'`);
       const response = await fetch(`${baseUrl}/transfer/${key}`, { headers });
       if (response.status === 404) return text(`TRANSFER_ERROR: key '${key}' is not on the gateway`);
       const bytes = Buffer.from(await response.arrayBuffer());
-      const names = bytes.toString("latin1").split(":")[1].split("|");
+      const names = namesOf(bytes);
       let deleted = false;
       if (!keep) deleted = (await fetch(`${baseUrl}/transfer/${key}`, { method: "DELETE", headers })).ok;
       return text({ status: "downloaded", key, bytes: bytes.length, count: names.length, parent: constant("PARENT_PATH").replace(/^game\./, ""), instances: names, deletedFromGateway: deleted, kept: keep, sha256: digest(bytes) });

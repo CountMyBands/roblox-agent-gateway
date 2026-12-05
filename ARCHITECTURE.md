@@ -85,6 +85,8 @@ Agents close any Studio window with this tool, test copies included (it replaced
 
 `copy_instance` serializes instances in the source Studio, and `paste_instance` deserializes them in the destination. The bytes go through a token-protected HTTP relay on the gateway, published to remote machines over the tailnet, so they never enter the agent's context. Each remote machine also gets the relay at its own `127.0.0.1:<port>`, through a forward-only `ssh -N -R`, so a place's HTTP allow list needs the same one entry on every machine; the tailnet address is the fallback. Each Studio is checked on its own, because the allow list is per place. If HttpService can't be used, the bytes travel base64-encoded in chunks inside `execute_luau` calls instead.
 
+`insert_instance` loads a `.rbxm`/`.rbxmx` file from the hub's disk, only from under configured roots and up to a size cap. The hub reads the file and parks it on the relay under a fresh key. It then hands the key to the same destination path `paste_instance` uses (`pasteParked`), and always deletes the parked copy afterwards.
+
 ### Video recording
 
 Studio records playtest video itself through its `video_capture` tool (Studio 0.748 and later), which the gateway forwards. Studio writes the files on its own machine, so when a recording stops the gateway copies them to the hub and answers with the hub's paths. Stopping play stops a running recording first, so its video is kept. (From Studio 0.745 until then, the gateway recorded the Studio window itself, with a recorder in the Mac app and a bundled ffmpeg; both are gone.)

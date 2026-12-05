@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -151,6 +152,11 @@ fs.mkdirSync(TRANSFER_DIR, { recursive: true });
 const TRANSFER_TTL_MS = 6 * 60 * 60 * 1000;
 const TRANSFER_LIMIT = "256mb";
 const TRANSFER_KEY = /^[a-f0-9]{16}$/;
+// insert_instance reads model files on the hub only from under these folders
+// (config.json "insertInstance.roots" overrides), and only up to this size,
+// well below the relay's TRANSFER_LIMIT ("insertInstance.maxBytes" can lower it).
+const DEFAULT_INSERT_ROOTS = [path.join(os.homedir(), "Documents", "GitHub"), path.join(os.homedir(), ".t3", "userdata", "attachments")];
+const INSERT_MAX_BYTES = 64 * 1024 * 1024;
 // What each open Studio's place is (place id, universe, creator) is read out
 // of the Studio itself and cached per target. A cached answer is refreshed in
 // the background when the Studio list is read, and is never trusted for an
@@ -1387,16 +1393,90 @@ class Gateway {
     if (args.check_only === true) return json({ ok: true, stage: "preflight", mode: check.mode, check: this.describeCheck(check), pending: pending.map(({ key, name, bytes, createdAt }) => ({ key, name, bytes, createdAt })) });
     const parentPath = args.destination_parent || "game.Workspace";
     const keep = args.keep === true;
-    let down;
-    if (check.mode === "http") {
-      down = await this.runTransferLuau(destination, LUAU_DOWNLOAD, { KEY: luauString(key), PARENT_PATH: luauString(parentPath), KEEP: keep ? "true" : "false" });
-    } else {
-      down = await this.inlinePaste(destination, key, parentPath);
-      if (!down.error) { down.report.kept = keep; down.report.deletedFromGateway = keep ? false : this.transfers.delete(key); }
-    }
+    const down = await this.pasteParked(destination, key, check, { parentPath, keep });
     if (down.error) return json({ ok: false, stage: "paste", mode: check.mode, key, error: down.error, note: `The copy is still parked under key '${key}'; fix the destination problem and paste again, or discard it.` }, true);
     this.log({ type: "transfer", targetStudioId: destination, message: `pasted key ${key} into ${down.report.parent} (${check.mode})` });
     return json({ ok: true, stage: "pasted", mode: check.mode, key, count: down.report.count, bytes: down.report.bytes, parent: down.report.parent, instances: down.report.instances, deletedFromGateway: down.report.deletedFromGateway, kept: down.report.kept });
+  }
+
+  // The destination half of a paste, shared by paste_instance and
+  // insert_instance: bring parked bytes (by key) into a Studio whose preflight
+  // already ran, deserialize them under parentPath, and delete the parked copy
+  // unless keep.
+  async pasteParked(destination, key, check, { parentPath = "game.Workspace", keep = false } = {}) {
+    if (check.mode === "http") return this.runTransferLuau(destination, LUAU_DOWNLOAD, { KEY: luauString(key), PARENT_PATH: luauString(parentPath), KEEP: keep ? "true" : "false" });
+    const down = await this.inlinePaste(destination, key, parentPath);
+    if (!down.error) { down.report.kept = keep; down.report.deletedFromGateway = keep ? false : this.transfers.delete(key); }
+    return down;
+  }
+
+  // Where insert_instance may read model files from, and how big they may be.
+  // config.json's optional "insertInstance": { "roots": [...], "maxBytes": n }
+  // overrides the defaults.
+  insertInstanceLimits() {
+    const custom = this.config.insertInstance || {};
+    const roots = Array.isArray(custom.roots) && custom.roots.length ? custom.roots : DEFAULT_INSERT_ROOTS;
+    const maxBytes = Number(custom.maxBytes) > 0 ? Math.min(Number(custom.maxBytes), INSERT_MAX_BYTES) : INSERT_MAX_BYTES;
+    return { roots: roots.map((root) => String(root)), maxBytes };
+  }
+
+  // Check a model file path for insert_instance and read it. Returns
+  // { file, bytes } or { error }.
+  readInsertFile(rawPath, { read = true } = {}) {
+    const given = String(rawPath || "").trim();
+    if (!given) return { error: "insert_instance requires file_path: the absolute path of a .rbxm or .rbxmx file on the hub." };
+    if (!path.isAbsolute(given)) return { error: `file_path must be an absolute path on the hub, e.g. C:/Users/you/Documents/GitHub/Project/out/model.rbxmx (got '${given}').` };
+    if (given.split(/[\\/]+/).includes("..")) return { error: `file_path must not contain '..' segments (got '${given}').` };
+    const ext = path.extname(given).toLowerCase();
+    if (ext !== ".rbxm" && ext !== ".rbxmx") return { error: `insert_instance loads only .rbxm (binary) or .rbxmx (XML) model files, not '${ext || "no extension"}'.` };
+    const { roots, maxBytes } = this.insertInstanceLimits();
+    let real;
+    try { real = fs.realpathSync.native(given); }
+    catch { return { error: `No file at '${given}' on the hub.` }; }
+    const fold = (value) => process.platform === "win32" ? value.toLowerCase() : value;
+    const inside = roots.some((root) => {
+      let base;
+      try { base = fs.realpathSync.native(root); } catch { return false; }
+      const relative = path.relative(fold(base), fold(real));
+      return relative === "" ? false : !relative.startsWith("..") && !path.isAbsolute(relative);
+    });
+    if (!inside) return { error: `'${given}' is outside the folders insert_instance may read: ${roots.join(", ")}. Move the file under one of them, or add its folder to "insertInstance.roots" in the gateway's config.json.` };
+    let stat;
+    try { stat = fs.statSync(real); } catch { return { error: `No file at '${given}' on the hub.` }; }
+    if (!stat.isFile()) return { error: `'${given}' is not a file.` };
+    if (stat.size === 0) return { error: `'${given}' is empty.` };
+    if (stat.size > maxBytes) return { error: `'${given}' is ${stat.size} bytes, over insert_instance's ${maxBytes}-byte cap.` };
+    if (!read) return { file: real, size: stat.size };
+    let bytes;
+    try { bytes = fs.readFileSync(real); } catch (e) { return { error: `Could not read '${given}': ${errorText(e)}` }; }
+    const head = bytes.subarray(0, 64).toString("latin1").replace(/^\uFEFF|^\xEF\xBB\xBF/, "").trimStart();
+    if (!head.startsWith("<roblox")) return { error: `'${given}' is not a Roblox model file (it doesn't start with <roblox).` };
+    return { file: real, bytes };
+  }
+
+  // insert_instance: load a model file from the hub's disk into any Studio.
+  // The file is parked on the relay like a copy_instance copy, pasted through
+  // the same path as paste_instance, and always deleted from the relay after.
+  async toolInsertInstance(args = {}) {
+    const json = (value, isError = false) => textResult(JSON.stringify(value), isError);
+    const destination = String(args.target_studio_id || "").trim();
+    if (!destination) return textResult("insert_instance requires target_studio_id (the DESTINATION Studio, machine-prefixed, from list_roblox_studios).", true);
+    const checkOnly = args.check_only === true;
+    const read = this.readInsertFile(args.file_path, { read: !checkOnly });
+    if (read.error) return json({ ok: false, stage: "file", error: read.error }, true);
+    const check = await this.transferCheck(destination);
+    const problem = this.checkProblems(check);
+    if (problem) return json({ ok: false, stage: "preflight", error: problem }, true);
+    if (checkOnly) return json({ ok: true, stage: "preflight", mode: check.mode, file: read.file, bytes: read.size, check: this.describeCheck(check) });
+    const parentPath = args.destination_parent || "game.Workspace";
+    const meta = this.transfers.put(read.bytes, { name: path.basename(read.file), source: `file:${read.file}` });
+    let down;
+    try { down = await this.pasteParked(destination, meta.key, check, { parentPath, keep: false }); }
+    catch (e) { down = { error: errorText(e) }; }
+    finally { this.transfers.delete(meta.key); }
+    if (down.error) return json({ ok: false, stage: "insert", mode: check.mode, file: read.file, error: down.error }, true);
+    this.log({ type: "transfer", targetStudioId: destination, message: `inserted ${path.basename(read.file)} (${read.bytes.length} bytes) into ${down.report.parent} (${check.mode})` });
+    return json({ ok: true, stage: "inserted", mode: check.mode, file: read.file, count: down.report.count, bytes: down.report.bytes, parent: down.report.parent, instances: down.report.instances });
   }
 
   label(rt) { return rt.config.label || rt.config.name; }
@@ -2370,6 +2450,7 @@ class Gateway {
       if (name === "get_console_output" && (args?.errors_only === true || args?.since != null || args?.tail != null)) return await this.toolConsoleCompact(args);
       if (name === "copy_instance") return await this.toolCopyInstance(args);
       if (name === "paste_instance") return await this.toolPasteInstance(args);
+      if (name === "insert_instance") return await this.toolInsertInstance(args);
       if (name === "upload_animations") return await this.toolUploadAnimations(args);
       if (this.assets?.toolNames.has(name)) return await this.assets.handleTool(name, args || {});
       if (this.playtests.toolNames.has(name)) return await this.playtests.handleTool(name, args || {});
@@ -2576,6 +2657,21 @@ class Gateway {
         },
       },
       {
+        name: "insert_instance",
+        description: "Load a model file from the hub's disk (.rbxm binary or .rbxmx XML) into any machine's Studio under destination_parent - for generated or exported files, e.g. KeyframeSequences from Blender. The hub reads the file and the bytes travel like paste_instance's, never through your context; prefer this over hand-rolled SerializationService in execute_luau. Only names, count and size come back.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            target_studio_id: { type: "string", description: "The destination Studio, machine-prefixed." },
+            file_path: { type: "string", description: "Absolute path on the hub, under an allowed folder (Documents/GitHub or T3 attachments by default), e.g. C:/Users/you/Documents/GitHub/Project/out/walk.rbxmx." },
+            destination_parent: { type: "string", description: "DataModel path to insert under. Default: game.Workspace." },
+            check_only: { type: "boolean", description: "Only check the file and this Studio; insert nothing." },
+          },
+          required: ["target_studio_id", "file_path"],
+          additionalProperties: false,
+        },
+      },
+      {
         name: "upload_animations",
         description: "Upload KeyframeSequences from a Studio (Edit mode) as Animation assets, without an approval step, by running AssetService:CreateAssetAsync in that Studio under its logged-in user or group_id - don't hand-roll it in execute_luau. Each is named after its KeyframeSequence; returns per-entry id and reference (rbxassetid://) or error. Animations can't be deleted, only archived: confirm bulk uploads with the user.",
         inputSchema: {
@@ -2616,7 +2712,7 @@ Rules:
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.
-- Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
+- Use the gateway's tools instead of hand-rolled execute_luau for moving instances (copy_instance/paste_instance), loading .rbxm/.rbxmx files from the hub's disk (insert_instance), Rojo syncs (rojo_connect) and animation uploads (upload_animations).
 - Every upload to Roblox goes through the gateway's upload tools and waits for the user's approval; never use another path or resend a request that is still pending. To withdraw a pending request you no longer want, cancel it with cancel_asset_request instead of asking the user to decline it.
 - Every image a tool returns is also saved on the hub and the result says where. Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).
 - Diagnose with gateway_status; restart a machine with gateway_restart only when it is down, never for one unresponsive Studio.`;
