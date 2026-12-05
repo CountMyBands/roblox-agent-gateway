@@ -13,6 +13,7 @@ const MIN = 60000;
 
 async function setup(o = {}) {
   const w = await createFakeWorld({ values: { machines: { agent: { 'playtests.allowed': true, ...o.agent } } } });
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const active = new Set();
   const unresponsive = [];
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id } });
@@ -81,7 +82,7 @@ test('a copy unresponsive long enough is closed; one held active is spared', asy
 test('a copy process with no listed Studio is closed after the stray time, once old enough, on every second sweep', async () => {
   const s = await setup();
   const agent = s.hosts.get('agent');
-  const file = `${agent.placesDir}/harbor-20261204-100000.rbxl`;
+  const file = `${agent.placesDir}/harbor-20261204-100000.v3.rbxl`;
   agent.files.set(file, Buffer.from('x'));
   const pid = agent.addProcess({ file }, 0);
   const user = agent.addProcess({ file: '/Users/tester/Games/Mine.rbxl' }, 0);
@@ -101,7 +102,7 @@ test('a copy process with no listed Studio is closed after the stray time, once 
 test('strays are not judged on a machine whose Studio list failed', async () => {
   const s = await setup();
   const agent = s.hosts.get('agent');
-  agent.addProcess({ file: `${agent.placesDir}/harbor-20261204-100000.rbxl` }, 3600);
+  agent.addProcess({ file: `${agent.placesDir}/harbor-20261204-100000.v3.rbxl` }, 3600);
   s.studios.failing.add('agent');
   for (let i = 0; i < 6; i++) { await s.sweep(); s.clock.advance(5 * MIN); }
   assert.equal(agent.processes.size, 1);

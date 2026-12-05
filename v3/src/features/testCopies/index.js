@@ -9,11 +9,12 @@
 // v2: lib/test-copies.js; server.js:2830-2878, 2896-2933, 3037-3047.
 import { createTestCopies } from './copies.js';
 import { reply } from '../launch/index.js';
+import { createModeGuard } from '../launch/observe.js';
 import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SWEEP_MS } from '../../constants/testCopies.js';
 
 /**
  * @typedef {import('./copies.js').TestCopiesDeps & {
- *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void},
+ *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard},
  *   signIn?: import('../signIn/watch.js').SignInWatch|null,
  * }} Deps
  */
@@ -24,8 +25,10 @@ import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_CO
 export function createFeature(ctx) {
   const { rules, activity, router, dataDir, deps } = ctx;
   const { launch } = deps;
+  // GATEWAY_MODE: the launch feature's guard (one Decision per kind of skip across both features).
+  const guard = launch.guard ?? createModeGuard({ router, activity });
   const copies = createTestCopies({
-    rules, activity, router, dataDir, launcher: launch.launcher, hostFor: launch.hostFor, studios: launch.studios,
+    rules, activity, router, dataDir, launcher: launch.launcher, hostFor: launch.hostFor, studios: launch.studios, guard,
     signIn: deps.signIn ?? null, now: ctx.now, deps,
   });
   launch.attach({ testCopies: copies });
@@ -73,6 +76,8 @@ export function createFeature(ctx) {
     sweep,
     start() {
       if (timer) return;
+      // GATEWAY_MODE: no sweep timers while the gateway only watches (each sweep would refuse anyway).
+      if (guard.blocked('sweep', { summary: 'Did not start the test-copy sweeps (idle, unresponsive or stray Studios are left open and their files kept): observe mode' })) return;
       timer = setInterval(() => { void sweep(); }, TEST_COPIES_SWEEP_MS);
       timer.unref?.();
       first = setTimeout(() => { void sweep(); }, TEST_COPIES_FIRST_SWEEP_MS);

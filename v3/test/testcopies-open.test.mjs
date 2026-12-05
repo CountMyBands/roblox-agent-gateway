@@ -32,6 +32,7 @@ function fakeRoblox({ keyWorks = true, cookieWorks = true } = {}) {
 
 async function setup(o = {}) {
   const w = await createFakeWorld({ values: AGENT_ALLOWED, ...o });
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const repo = fs.mkdtempSync(path.join(w.dataDir, 'repo-'));
   fs.writeFileSync(path.join(repo, 'default.project.jsonc'), '{\n  // the game\n  "name": "Hollow Game",\n  "servePlaceIds": [555,],\n}\n');
   const projects = { find: (p) => (p === 'harbor' ? { project: { id: 'harbor', name: 'Hollow Game', projectPath: path.join(repo, 'default.project.jsonc') } } : { error: `No Rojo project '${p}'.` }) };
@@ -59,7 +60,7 @@ test('a copy is saved, downloaded, delivered to the playtest machine, opened the
   assert.equal(r.snapshot.downloaded, true);
   assert.equal(r.snapshot.via, 'Open Cloud key');
   assert.equal(s.roblox.calls[0].headers['x-api-key'], 'KEY');
-  assert.match(r.file, /^\/Users\/tester\/\.rag\/places\/hollow-game-\d{8}-\d{6}\.rbxl$/);
+  assert.match(r.file, /^\/Users\/tester\/\.rag\/places\/hollow-game-\d{8}-\d{6}\.v3\.rbxl$/);
   assert.ok(isTestCopyFile(r.file));
   assert.ok(s.hosts.get('agent').files.has(r.file), 'delivered to the machine');
   assert.equal(r.opened.status, 'connected');
@@ -94,7 +95,7 @@ test('copies made in the same second get distinct files; a fresh download is reu
   const a = await s.open({ project: 'harbor', open: false });
   const b = await s.open({ project: 'harbor', open: false });
   assert.notEqual(a.file, b.file);
-  assert.match(b.file, /hollow-game-2-\d{8}-\d{6}\.rbxl$/);
+  assert.match(b.file, /hollow-game-2-\d{8}-\d{6}\.v3\.rbxl$/);
   assert.equal(b.snapshot.downloaded, false, 'reused the download from moments ago');
   s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   const c = await s.open({ project: 'harbor', open: false });
@@ -153,7 +154,7 @@ test('a signed-out playtest machine and a full one are refused before anything i
   assert.equal(s.roblox.calls.length, 0, 'nothing downloaded');
 
   const full = await setup({ values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 } } } });
-  full.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.rbxl' }, 60);
+  full.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   const t0 = full.clock.now();
   const r = await full.open({ project: 'harbor' });
   assert.equal(r.ok, false);
@@ -168,7 +169,7 @@ const CAP = (n) => ({ values: { machines: { agent: { 'playtests.allowed': true, 
 test('a full machine holds the copy until one closes, then opens it, with the wait taken off the connect wait', async () => {
   const s = await setup(CAP(1));
   const host = s.hosts.get('agent');
-  const other = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.rbxl' }, 60);
+  const other = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
   void s.clock.sleep(12_000).then(() => host.stopStudio(other));
   const t0 = s.clock.now();
   const r = await s.open({ project: 'harbor' });
@@ -237,7 +238,7 @@ test('a copy on the hub (no machine allows playtests) is built and opened in the
 
 test('G3: an opened copy whose launch record is gone (pruned, or the launch never started) leaves the list and frees its slot', async () => {
   const s = await setup(CAP(1));
-  const file = '/Users/tester/.rag/places/hollow-game-20261203-100000.rbxl';
+  const file = '/Users/tester/.rag/places/hollow-game-20261203-100000.v3.rbxl';
   fs.writeFileSync(path.join(s.dataDir, 'test-copies.json'), JSON.stringify({ copies: [{ machine: 'agent', file, target: 'agent:gone', pid: 42, placeId: '555', project: 'Hollow Game', purpose: 'old run', openedAt: '2026-12-03T10:00:00.000Z', opened: true }] }));
   const again = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, signIn: null, projects: { find: () => ({ project: { id: 'harbor', name: 'Hollow Game' } }) }, fetch: s.roblox.fetch, credentials: () => ({ apiKey: 'KEY' }), sleep: async () => { throw new Error('waited for room'); } } });
   assert.deepEqual(again.copies.list(), [], 'not shown as starting for good');
@@ -280,7 +281,7 @@ test('G11: a copy of an old place_file is not pruned at once, and a hub copy sti
   fs.mkdirSync(copyDir, { recursive: true });
   const fresh = new Date(s.clock.now() - 60_000);
   for (let i = 0; i < TEST_COPIES_KEEP_ON_HUB + 2; i++) {
-    const f = path.join(copyDir, `other-${i}-20261204-115900.rbxl`);
+    const f = path.join(copyDir, `other-${i}-20261204-115900.v3.rbxl`);
     fs.writeFileSync(f, 'x');
     fs.utimesSync(f, fresh, fresh);
   }
@@ -301,7 +302,7 @@ test('G11: a copy of an old place_file is not pruned at once, and a hub copy sti
   const hubDir = path.join(hub.dataDir, 'places', 'copies');
   const later = new Date(hub.clock.now() + 60_000);
   for (let i = 0; i < TEST_COPIES_KEEP_ON_HUB + 2; i++) {
-    const f = path.join(hubDir, `other-${i}-20261204-120100.rbxl`);
+    const f = path.join(hubDir, `other-${i}-20261204-120100.v3.rbxl`);
     fs.writeFileSync(f, 'x');
     fs.utimesSync(f, later, later);
   }

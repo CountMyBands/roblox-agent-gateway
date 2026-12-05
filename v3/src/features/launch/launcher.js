@@ -110,8 +110,9 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [o.sleep]
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
+ * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  */
-export function createLauncher({ rules, activity, hostFor, studios, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {} }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {} }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -284,6 +285,7 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
   async function closeAbandoned(record, host) {
     const copy = record.place?.file;
     if (!TEST_COPIES_CLOSE_ABANDONED || !record.launched || !record.testCopy || !record.pid || !copy || !isTestCopyFile(copy)) return false;
+    if (guard.blocked('closeAbandoned', { machine: record.machine, summary: `${record.key}: did not close the test copy that never connected: observe mode`, detail: { pid: record.pid, file: copy } })) return false;
     try {
       const procs = await host.listStudioProcesses();
       const proc = procs.find((p) => p.pid === record.pid && sameFile(p.file, copy));
@@ -523,6 +525,9 @@ export function createLauncher({ rules, activity, hostFor, studios, signIn = nul
       return { ok: false, status: 'refused', message: d.forAgent() };
     }
     const spec = parsed;
+    // GATEWAY_MODE: while the gateway only watches, nothing is launched (the router refuses open_place first; this covers callers inside the gateway).
+    const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
+    if (observing) return answer('refused', spec, { message: observing.forAgent() });
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine, { launch: true });
     if ('problem' in reach) return refuse(spec, reach.problem);

@@ -7,11 +7,16 @@
 // Wiring (the integrator): create the sign-in feature first and pass its
 // watch as deps.signIn; create test copies with this feature's launcher, then
 // call attach({testCopies}) so close_studio closes copies through it.
+//
+// Observe mode (GATEWAY_MODE): every place host this feature hands out is
+// guarded (observe.js), so nothing launches, ends a Studio or writes a place
+// file while the gateway only watches; open_place and close_studio refuse first.
 // v2: lib/place-launcher.js, lib/studio-closer.js; server.js:819-826, 2455-2461, 2880-2887.
 import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
 import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
+import { createModeGuard } from './observe.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
 import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
 
@@ -46,7 +51,9 @@ export function createFeature(ctx) {
   const { rules, activity, router, dataDir, deps = {} } = ctx;
   const now = ctx.now ?? Date.now;
   const sleep = deps.sleep ?? realSleep;
-  const hostFor = deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost });
+  // One guard for the launch and test-copies features (GATEWAY_MODE): every host handed out refuses changes while observing.
+  const guard = createModeGuard({ router, activity });
+  const hostFor = guard.guardHostFor(deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost }));
   const studios = deps.studios ?? createStudioAccess({ router, rules, placeOf: deps.placeOf });
   /** @type {import('./closer.js').TestCopiesForClose|null} */
   let testCopies = null;
@@ -54,12 +61,12 @@ export function createFeature(ctx) {
   /** @type {ReturnType<typeof createBaselines>|null} */
   let baselines = null;
   const launcher = createLauncher({
-    rules, activity, hostFor, studios, signIn: deps.signIn ?? null, dataDir, now, sleep,
+    rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse: deps.findUniverse ?? universeLookup(deps.fetch ?? fetch),
     onConnected: (fullId) => { void baselines?.capture(fullId); },
   });
   baselines = createBaselines({ studios, launcher, activity });
-  const closer = createCloser({ rules, activity, studios, launcher, hostFor, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
+  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
 
   /** @type {FeatureTool[]} */
   const tools = [
@@ -132,6 +139,8 @@ export function createFeature(ctx) {
     baselines,
     studios,
     hostFor,
+    /** GATEWAY_MODE: the test-copies feature checks the same guard, so each kind of skip is recorded once. */
+    guard,
     /** Lets close_studio close test copies through the test-copies feature. @param {{testCopies: import('./closer.js').TestCopiesForClose}} o */
     attach(o) { testCopies = o.testCopies; },
     /** For other features: run housekeeping in a window without it counting as the user's edits. @template T @param {string} fullId @param {() => Promise<T>} task */

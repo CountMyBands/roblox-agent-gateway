@@ -282,9 +282,16 @@ test('Windows: nothing an agent typed reaches PowerShell as code', async () => {
 });
 
 test('Windows: stopStudio forces the stop, waits, and deletes only a test copy and its lock', async () => {
+  // v2's command, for a v3 copy (TEST_COPIES_FILE_ENDING): v2's names end .rbxl, v3's .v3.rbxl.
+  const v2Copy = 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.rbxl';
+  const v3Copy = 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.v3.rbxl';
+  const b64 = (/** @type {string} */ t) => Buffer.from(t, 'utf8').toString('base64');
   const copy = host(['GATEWAY_JSON:{"ok":true}']);
-  await copy.host.stopStudio(321, { file: 'C:\\Users\\me\\AppData\\Local\\RAG\\places\\harbor-20261204-120000.rbxl' });
-  assertV2(copy.fake, 'winLocal.stop');
+  await copy.host.stopStudio(321, { file: v3Copy });
+  assertV2({ calls: copy.fake.calls.map((/** @type {*} */ c) => ({ ...c, script: c.script == null ? c.script : String(c.script).replaceAll(b64(v3Copy), b64(v2Copy)) })) }, 'winLocal.stop');
+  const old = host(['GATEWAY_JSON:{"ok":true}']);
+  await old.host.stopStudio(321, { file: v2Copy });
+  assert.doesNotMatch(String(old.fake.calls[0].script), /Remove-Item/, "v2's own copy is never deleted");
   const plain = host(['GATEWAY_JSON:{"ok":true}', 'GATEWAY_JSON:{"ok":true}']);
   await plain.host.stopStudio(321);
   assertV2(plain.fake, 'winLocal.stopPlain');

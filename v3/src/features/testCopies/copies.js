@@ -14,6 +14,8 @@
 // agent forgot are closed by the sweep: unused (TEST_COPIES_IDLE_CLOSE_MINUTES),
 // unresponsive, or open with no Studio connected (stray). Never a copy with a
 // playtest held or a call running, and never a window the user opened.
+// Observe mode (GATEWAY_MODE): no copy is made, closed or deleted, and the
+// sweeps do nothing (the launch feature's guard, observe.js).
 // v2: lib/test-copies.js; server.js:2830-2878 (wiring, saveLatest), 2896-2933 (sweep).
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,7 +28,7 @@ import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
-  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
@@ -102,9 +104,10 @@ async function defaultGitState(folder) {
  * @param {StudioAccess} o.studios
  * @param {SignInWatch|null} [o.signIn]
  * @param {() => number} [o.now]
+ * @param {import('../launch/observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is made, closed or deleted unless the gateway is in full mode
  * @param {TestCopiesDeps} o.deps
  */
-export function createTestCopies({ rules, activity, router, dataDir, launcher, hostFor, studios, signIn = null, now = Date.now, deps }) {
+export function createTestCopies({ rules, activity, router, dataDir, launcher, hostFor, studios, guard, signIn = null, now = Date.now, deps }) {
   const root = path.join(dataDir, 'places');
   const snapshotDir = path.join(root, 'snapshots');
   const copyDir = path.join(root, 'copies');
@@ -221,7 +224,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   function prune(keep) {
     /** @type {string[]} */
     let files;
-    try { files = fs.readdirSync(copyDir).filter((n) => isPlaceFile(n)); } catch { return; }
+    // Only v3's own copies (TEST_COPIES_RECOGNISE_PATTERN): never a file another gateway left in the folder.
+    try { files = fs.readdirSync(copyDir).filter((n) => isPlaceFile(n) && isTestCopyFile(path.join(copyDir, n))); } catch { return; }
     const inUse = (/** @type {string} */ n) => {
       const file = path.join(copyDir, n);
       return (keep && sameFile(file, keep)) || [...registry.values()].some((r) => sameFile(r.file, file)) || [...starting].some((s) => s.file && sameFile(s.file, file));
@@ -242,8 +246,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const [n, at] of naming) if (t - at > TEST_COPIES_NAME_RESERVE_MS) naming.delete(n);
     const base = slug(project.name);
     const when = stamp(t);
-    let name = `${base}-${when}.rbxl`;
-    for (let n = 2; naming.has(name) || fs.existsSync(path.join(copyDir, name)); n++) name = `${base}-${n}-${when}.rbxl`;
+    // TEST_COPIES_FILE_ENDING: a name v2 never gives its copies, so neither gateway takes the other's.
+    let name = `${base}-${when}${TEST_COPIES_FILE_ENDING}`;
+    for (let n = 2; naming.has(name) || fs.existsSync(path.join(copyDir, name)); n++) name = `${base}-${n}-${when}${TEST_COPIES_FILE_ENDING}`;
     naming.set(name, t);
     fs.mkdirSync(copyDir, { recursive: true });
     // An .rbxlx source keeps its own extension so Studio reads it as XML.
@@ -431,6 +436,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    */
   async function open(args = {}, callCtx = {}) {
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
+    // GATEWAY_MODE: the router refuses open_test_copy first; this covers callers inside the gateway (run_playtest).
+    const observing = guard.blocked('open_test_copy', { summary: 'Did not make a test copy: observe mode' });
+    if (observing) return { ok: false, error: observing.forAgent() };
     const hub = router.hub();
     if (!hub) return refuse({ rule: 'machines.hub', summary: 'Refused a test copy: there is no hub machine', agentText: 'There is no hub machine: the gateway has no local backend to build on.' });
     const found = deps.projects.find(args.project);
@@ -607,6 +615,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const id = String(targetStudioId || '').trim();
     const copy = testCopyOf(id);
     if (!copy) return { ok: false, error: `'${id}' is not a test copy the gateway opened.` };
+    const observing = guard.blocked('close', { machine: copy.machine, studio: id, summary: `Did not close test copy ${id}: observe mode`, detail: { file: copy.file } });
+    if (observing) return { ok: false, target_studio_id: id, closed: false, error: observing.forAgent() };
     const reach = hostFor(copy.machine);
     if ('problem' in reach) return { ok: false, error: activity.decide({ action: 'refuse', ...reach.problem }).forAgent() };
     /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
@@ -643,6 +653,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (testCopyOf(targetStudioId)) lastUsed.set(targetStudioId, now());
   }
 
+  /** GATEWAY_MODE: while the gateway only watches, the sweeps close and delete nothing (recorded once). */
+  const sweepBlocked = () => Boolean(guard.blocked('sweep', { summary: 'Did not sweep test copies (idle, unresponsive or stray Studios are left open and their files kept): observe mode' }));
+
   /**
    * Closes copies left behind: listed copies no tool has touched for
    * TEST_COPIES_IDLE_CLOSE_MINUTES, listed copies unresponsive for
@@ -654,6 +667,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    *   listedMachines: the machines whose list worked; listedAt: when the list was asked for (default now)
    */
   async function closeIdle(listedStudios, { machines = [], listedMachines = null, listedAt, unresponsive = [], isActive = () => false } = {}) {
+    if (sweepBlocked()) return [];
     const t = now();
     // A copy that connected before this list and is missing from its machine's
     // list has ended while nothing watched it (a crash while the gateway was
@@ -754,6 +768,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * TEST_COPIES_STRAY_SWEEP_EVERY-th sweep (connected machines only).
    */
   async function sweep() {
+    if (sweepBlocked()) return [];
     const machinesNow = router.enabled().map((/** @type {*} */ b) => b.id);
     const withStrays = sweeps++ % TEST_COPIES_STRAY_SWEEP_EVERY === 0;
     const listedAt = now();

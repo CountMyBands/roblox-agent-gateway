@@ -214,9 +214,15 @@ test('Mac: nothing an agent typed reaches sh as code', async () => {
 });
 
 test('Mac: stopStudio is SIGTERM, 3 s of checks, then SIGKILL; only a test copy and its lock are deleted', async () => {
+  // v2's command, for a v3 copy (TEST_COPIES_FILE_ENDING): v2's names end .rbxl, v3's .v3.rbxl.
+  const v2Copy = '/Users/me/.rag/places/harbor-20261204-120000.rbxl';
+  const v3Copy = '/Users/me/.rag/places/harbor-20261204-120000.v3.rbxl';
   const a = host(['GATEWAY_JSON:true']);
-  await a.host.stopStudio(321, { file: '/Users/me/.rag/places/harbor-20261204-120000.rbxl' });
-  assertV2(a.fake, 'macSsh.stop');
+  await a.host.stopStudio(321, { file: v3Copy });
+  assertV2({ calls: a.fake.calls.map((/** @type {*} */ c) => ({ ...c, args: c.args.map((/** @type {string} */ x) => x.replaceAll(v3Copy, v2Copy)) })) }, 'macSsh.stop');
+  const old = host(['GATEWAY_JSON:true']);
+  await old.host.stopStudio(321, { file: v2Copy });
+  assert.doesNotMatch(String(old.fake.calls[0].args.at(-1)), /rm -f/, "v2's own copy is never deleted");
   const b = host(['GATEWAY_JSON:true']);
   await b.host.stopStudio(321, { file: '/Users/me/Games/Hollow.rbxl' });
   assert.doesNotMatch(String(b.fake.calls[0].args.at(-1)), /rm -f/);

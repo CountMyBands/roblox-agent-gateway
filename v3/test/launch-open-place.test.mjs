@@ -14,6 +14,7 @@ const COOLDOWN = 600000;
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
   const universes = [];
   const launch = createLaunch({
@@ -138,13 +139,13 @@ test('a signed-out machine is refused before anything launches (signIn.refuseLau
 
 test('a launch that lands on the login dialog fails within seconds and its test copy is closed', async () => {
   const s = await setup({ plan: { loginDialog: true, connectAfterMs: null } });
-  const copy = `${s.hosts.get('agent').placesDir}/harbor-20261204-120000.rbxl`;
+  const copy = `${s.hosts.get('agent').placesDir}/harbor-20261204-120000.v3.rbxl`;
   s.hosts.get('agent').files.set(copy, Buffer.from('x'));
   const t0 = s.clock.now();
   const r = await s.open({ machine: 'agent', file: copy });
   assert.equal(r.status, 'failed');
   assert.equal(r.signed_out, true);
-  assert.match(r.message, /opened 'harbor-20261204-120000\.rbxl' on its login dialog/);
+  assert.match(r.message, /opened 'harbor-20261204-120000\.v3\.rbxl' on its login dialog/);
   assert.match(r.message, /The gateway closed that window/);
   assert.ok(s.clock.now() - t0 < STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, 'did not wait out the connect timeout');
   assert.equal(s.hosts.get('agent').processes.size, 0);

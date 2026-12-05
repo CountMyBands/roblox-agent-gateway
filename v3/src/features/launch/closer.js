@@ -63,8 +63,9 @@ export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} *
  * @param {() => TestCopiesForClose|null} o.testCopies     the test-copies feature, once attached
  * @param {(targetStudioId: string) => Holder|null} [o.playtestHolder]  the playtests feature's holder of a window
  * @param {() => number} [o.now]
+ * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is closed unless the gateway is in full mode
  */
-export function createCloser({ rules, activity, studios, launcher, hostFor, testCopies, playtestHolder = () => null, now = Date.now }) {
+export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now }) {
   /** @param {Record<string, *>} value */
   const reply = (value) => value;
 
@@ -114,6 +115,9 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, test
       return refuse(id, 'bad_target', { constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', summary: `Refused close_studio: no usable target_studio_id ('${id}')`, agentText: `Invalid target_studio_id '${id}'. Call list_roblox_studios and use the full machine-prefixed id.` });
     }
     const machine = id.slice(0, colon);
+    // GATEWAY_MODE: while the gateway only watches, no Studio is closed (the router refuses close_studio first; this covers callers inside the gateway).
+    const observing = guard.blocked('close', { machine, studio: id, summary: `Did not close ${id}: observe mode` });
+    if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent() });
     if (testCopies()?.testCopyOf(id)) return closeTestCopy(id);
 
     // 1. Who opened it.
@@ -187,6 +191,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, test
   /** close_test_copy, from before close_studio: test copies only. @param {Record<string, *>} args */
   async function closeTestCopyAlias(args = {}) {
     const id = String(args.target_studio_id ?? '').trim();
+    const observing = guard.blocked('close', { machine: id.includes(':') ? id.slice(0, id.indexOf(':')) : undefined, studio: id, summary: `Did not close ${id}: observe mode` });
+    if (observing) return reply({ ok: false, status: 'refused', reason: 'observe_mode', target_studio_id: id, closed: false, error: observing.forAgent() });
     if (!testCopies()?.testCopyOf(id)) {
       return refuse(id, 'not_a_test_copy', { constant: 'launches.STUDIO_CLOSE_TEST_COPY_ALIAS', summary: `Refused close_test_copy on '${id}': not a test copy`, agentText: `'${id}' is not a test copy the gateway opened. close_test_copy is now close_studio; use close_studio, which closes other windows only under its own checks.` });
     }

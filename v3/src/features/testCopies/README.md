@@ -2,6 +2,10 @@
 
 `open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`TEST_COPIES_SAVE_HUB_STUDIOS_FIRST`), downloads the place with the active account (`TEST_COPIES_DOWNLOAD_ACCOUNT`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
 
+**Copy names.** A copy is `<project slug>-[n-]<yyyymmdd>-<hhmmss>.v3.rbxl` (`TEST_COPIES_FILE_NAME`, `TEST_COPIES_FILE_ENDING`). v2 writes its copies to the same machine folders (`~/.rag/places`, `%LOCALAPPDATA%\RAG\places`) as `<slug>-<stamp>.rbxl`, and its slugs never contain a dot, so `isTestCopyFile` (`TEST_COPIES_RECOGNISE_PATTERN`) never matches a v2 copy: no sweep, count, close or hub prune here ever takes one. v2's pattern doesn't match v3's names either.
+
+**Observe mode.** While the gateway only watches (`router.mode !== 'full'`, `tools.GATEWAY_MODE`), nothing here makes, closes or deletes a copy: `start()` does not start the sweep timers, `sweep()`/`closeIdle()`/`closeCopy()`/`open()` stand down, and every place host the launch feature hands out refuses `launch`, `stopStudio` and `writePlace` (`src/features/launch/observe.js`). Each kind of skip is one Decision naming `tools.GATEWAY_MODE` per run.
+
 Every copy records its **purpose**: the agent's `purpose` argument, else the call's `intent` (`src/core/testCopy.js` `purposeFrom`). The router strips `intent` before a tool runs, so the integrator must pass the raw call to the handler: `handler(args, { intent, rawArgs })`.
 
 ## The list of copies (for the Devices map)

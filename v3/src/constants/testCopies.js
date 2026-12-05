@@ -212,27 +212,39 @@ export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
 /**
  * Copy file name.
  *
- * Why: Copies get distinct, dated names the sweeps can recognise; two made in the same second get a counter.
- * v2: lib/test-copies.js:87-88,213-218
- * Learned from: 8185413
+ * Why: Copies get distinct, dated names the sweeps can recognise; two made in the same second get a counter. The ending is v3's own (TEST_COPIES_FILE_ENDING), so v3 never takes v2's copies for its own.
+ * v2: lib/test-copies.js:87-88,213-218 (v2 names them <slug>-[n-]<yyyymmdd>-<hhmmss>.rbxl)
+ * Learned from: 8185413; 2026-12-04 parity gate P2
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: open_test_copy, run_playtest
  * Was the fixed rule testCopies.fileName.
+ * Doc-only: the name is built in features/testCopies/copies.js (build) from TEST_COPIES_FILE_SLUG_MAX_CHARS and TEST_COPIES_FILE_ENDING; TEST_COPIES_RECOGNISE_PATTERN recognises it.
  */
-export const TEST_COPIES_FILE_NAME = '<project slug, 40>-[n-]<yyyymmdd>-<hhmmss>.rbxl';
+export const TEST_COPIES_FILE_NAME = '<project slug, 40>-[n-]<yyyymmdd>-<hhmmss>.v3.rbxl';
+
+/**
+ * How a v3 copy's file name ends.
+ *
+ * Why: v2 and v3 put copies in the same folders (~/.rag/places on a Mac, RAG\places under %LOCALAPPDATA% on Windows), and v2 names its copies <slug>-<yyyymmdd>-<hhmmss>.rbxl, its slug only a-z, 0-9 and '-'. The '.v3' before the extension has a dot v2's names never have, so v3's sweeps never close or delete a v2 copy (such as ~/.rag/places/jungle-base-20261203-041302.rbxl), and v2's own pattern never matches a v3 copy either. A copy of an .rbxlx place ends .v3.rbxlx.
+ * v2: none: new in v3 (v2: lib/test-copies.js:215 names a copy <slug>-<stamp>.rbxl)
+ * Learned from: 2026-12-04 parity gate P2 (v3's sweep matched v2's Mac copies)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest, close_studio
+ */
+export const TEST_COPIES_FILE_ENDING = '.v3.rbxl';
 
 /**
  * What counts as a test copy.
  *
- * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened.
- * v2: lib/place-hosts.js:55 (isTestCopyFile)
- * Learned from: 8b1bb59
+ * Why: Only windows whose file matches this may be closed by the sweeps and have their file deleted, never a place the user opened, and never v2's copies: the name must end in TEST_COPIES_FILE_ENDING, which v2 never writes.
+ * v2: lib/place-hosts.js:55 (isTestCopyFile; v2's pattern ends -<hhmmss>.rbxl, v3's -<hhmmss>.v3.rbxl)
+ * Learned from: 8b1bb59; 2026-12-04 parity gate P2
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: open_test_copy, run_playtest, close_studio
  * Was the fixed rule testCopies.recognisePattern.
  */
-export const TEST_COPIES_RECOGNISE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}\\.rbxl$';
+export const TEST_COPIES_RECOGNISE_PATTERN = '[\\\\/](?:RAG[\\\\/]places|\\.rag[\\\\/]places|places[\\\\/]copies)[\\\\/][a-z0-9-]+-\\d{8}-\\d{6}\\.v3\\.rbxl$';
 
 /**
  * Treat .rbxlx copies as test copies.

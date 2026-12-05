@@ -11,6 +11,7 @@ import { parseStudioState, placeIdInName } from '../src/features/launch/studios.
 
 async function setup(o = {}) {
   const w = await createFakeWorld(o);
+  w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const holders = new Map();
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null } });
   const tool = (name) => launch.tools.find((t) => t.name === name);
