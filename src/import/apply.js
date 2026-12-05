@@ -43,6 +43,7 @@ import { DATA_FILES, V2_IDS } from './v2.js';
  * @property {string} from              the v2 folder (read only)
  * @property {string} to                v3's data folder
  * @property {string|null} backup       the backup folder, or null (nothing to back up, or nothing written)
+ * @property {string[]} [backupSkipped] files the backup left out because the running app held them open
  * @property {SettingLine[]} settings   every v2 setting: name, v2 value, v3 value
  * @property {ItemLine[]} machines
  * @property {SecretLine[]} secrets
@@ -94,6 +95,37 @@ const show = (v) => (v === undefined ? '(unset)' : typeof v === 'string' ? `"${v
 
 /** Whether a folder exists and holds anything. @param {string} dir */
 const hasContents = (dir) => fs.existsSync(dir) && fs.readdirSync(dir).length > 0;
+
+// Electron's own lock on its data folder (userData), held open while the app runs.
+const APP_LOCK_FILES = new Set(['lockfile']);
+// Errors that mean "another process holds this file" on Windows and elsewhere.
+const IN_USE = new Set(['EBUSY', 'EACCES', 'EPERM']);
+
+/**
+ * Copies v3's data folder to its backup, file by file. At the app's first start the folder is Electron's userData,
+ * so it holds files the running app keeps locked (its lockfile, caches). Those are skipped and named, never
+ * fatal: a backup that throws would stop the whole import (it did at the first cut-over attempt).
+ * @param {string} from @param {string} to
+ * @returns {string[]} the paths skipped, relative to from
+ */
+export function backupFolder(from, to) {
+  /** @type {string[]} */
+  const skipped = [];
+  /** @param {string} rel */
+  const walk = (rel) => {
+    const src = path.join(from, rel);
+    fs.mkdirSync(path.join(to, rel), { recursive: true });
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      const r = path.join(rel, entry.name);
+      if (APP_LOCK_FILES.has(entry.name)) { skipped.push(r); continue; }
+      if (entry.isDirectory()) { walk(r); continue; }
+      try { fs.copyFileSync(path.join(from, r), path.join(to, r), fs.constants.COPYFILE_EXCL); }
+      catch (e) { if (IN_USE.has(/** @type {*} */ (e).code)) skipped.push(r); else throw e; }
+    }
+  };
+  walk('');
+  return skipped;
+}
 
 /**
  * Carries a v2 import into v3's data folder. Only fills in what v3 lacks (see the file comment).
@@ -340,8 +372,9 @@ export async function applyImport(result, { dataDir, secrets, store, registry, u
   // ------------------------------------------------------------ write
   if (hasContents(to)) {
     const backup = `${to}${DATA_V2_IMPORT_BACKUP_SUFFIX}${iso().replace(/[:.]/g, '-')}`;
-    fs.cpSync(to, backup, { recursive: true, errorOnExist: true, force: false });
+    const skipped = backupFolder(to, backup);
     outcome.backup = backup;
+    if (skipped.length) outcome.backupSkipped = skipped;
   }
   fs.mkdirSync(to, { recursive: true });
   for (const w of writes) await w();
@@ -378,7 +411,7 @@ export function reportText(o, at) {
     carried: 'carried', already: 'already in v3', kept: "kept v3's value", waiting: 'WAITING', skipped: 'not carried', default: 'same as the default', fixed: 'fixed in code', merged: 'merged',
   });
   const L = [];
-  L.push(`${DATA_V2_IMPORT_BY}, ${at}`, `From (read only): ${o.from}`, `To: ${o.to}`, `Backup of v3's folder before: ${o.backup ?? 'none (it was empty)'}`, '');
+  L.push(`${DATA_V2_IMPORT_BY}, ${at}`, `From (read only): ${o.from}`, `To: ${o.to}`, `Backup of v3's folder before: ${o.backup ?? 'none (it was empty)'}`, ...(o.backupSkipped?.length ? [`  not in the backup (held open by the running app): ${o.backupSkipped.join(', ')}`] : []), '');
   L.push(`Settings (${o.settings.length}): name [where]: v2 value -> v3 value`);
   for (const s of o.settings) L.push(`  ${s.name} [${s.where}]: ${show(s.v2)} -> ${show(s.v3)}  (${label[s.status]})${s.note ? `\n      ${s.note}` : ''}`);
   L.push('', `Machines (${o.machines.length})`);

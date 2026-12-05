@@ -317,3 +317,21 @@ test("the first-run hook opens v2's sealed keys with the unsealer the app passes
   assert.deepEqual(waiting.outcome.reenter, ["Open Cloud key 'sealed key' (audio, place) of account 'Test Creator'"]);
   assert.match(fs.readFileSync(path.join(to, DATA_V2_IMPORT_REPORT_FILE), 'utf8'), /CUT-OVER STEP: re-enter 1 upload key\(s\)/);
 });
+
+test("the first start imports into Electron's live data folder: the backup skips the app's lockfile and files held open, and the import still runs (2026-12-05 cut-over)", async () => {
+  const from = v2Folder();
+  const to = v3Folder();
+  fs.mkdirSync(to, { recursive: true });
+  fs.writeFileSync(path.join(to, 'lockfile'), '');
+  fs.writeFileSync(path.join(to, 'Local State'), '{}');
+  fs.writeFileSync(path.join(to, 'desktop.log'), 'First start');
+  fs.mkdirSync(path.join(to, 'doorway'));
+  fs.writeFileSync(path.join(to, 'doorway', 'doorway.json'), '{}');
+  const r = await migrateFromV2OnFirstRun({ dataDir: to, v2Dir: from, secrets: new MemorySecretStore(), unseal });
+  assert.equal(r.ran, true);
+  assert.ok(r.outcome.backup, 'backed up first');
+  assert.deepEqual(r.outcome.backupSkipped, ['lockfile']);
+  assert.ok(fs.existsSync(path.join(r.outcome.backup, 'doorway', 'doorway.json')) && fs.existsSync(path.join(r.outcome.backup, 'Local State')));
+  assert.ok(fs.existsSync(path.join(to, DATA_MACHINES_FILE)), 'the import wrote the machines');
+  assert.match(fs.readFileSync(path.join(to, DATA_V2_IMPORT_REPORT_FILE), 'utf8'), /not in the backup \(held open by the running app\): lockfile/);
+});
