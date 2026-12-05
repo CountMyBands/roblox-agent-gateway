@@ -140,7 +140,7 @@ function App:init()
 			timestamp = os.time(),
 		},
 		notifications = {},
-		toolbarIcon = Assets.Images.PluginButton,
+		toolbarIcon = Assets.Images.GatewayButton,
 		managedProjects = {},
 		managerStatus = "Looking for projects...",
 		managerOnline = nil,
@@ -896,7 +896,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 		self:setState({
 			appStatus = AppStatus.Error,
 			errorMessage = msg,
-			toolbarIcon = Assets.Images.PluginButtonWarning,
+			toolbarIcon = Assets.Images.GatewayButtonWarning,
 		})
 
 		return
@@ -972,7 +972,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 
 			self:setState({
 				appStatus = AppStatus.Connecting,
-				toolbarIcon = Assets.Images.PluginButton,
+				toolbarIcon = Assets.Images.GatewayButton,
 			})
 			self:addNotification({
 				text = "Connecting to session...",
@@ -987,7 +987,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				appStatus = AppStatus.Connected,
 				projectName = details,
 				address = address,
-				toolbarIcon = Assets.Images.PluginButtonConnected,
+				toolbarIcon = Assets.Images.GatewayButton,
 			})
 			self:addNotification({
 				text = string.format("Connected to session '%s' at %s.", details, address),
@@ -1012,7 +1012,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				self:setState({
 					appStatus = AppStatus.Error,
 					errorMessage = tostring(details),
-					toolbarIcon = Assets.Images.PluginButtonWarning,
+					toolbarIcon = Assets.Images.GatewayButtonWarning,
 				})
 				self:addNotification({
 					text = tostring(details),
@@ -1021,7 +1021,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			else
 				self:setState({
 					appStatus = AppStatus.NotConnected,
-					toolbarIcon = Assets.Images.PluginButton,
+					toolbarIcon = Assets.Images.GatewayButton,
 				})
 				self:addNotification({
 					text = "Disconnected from session.",
@@ -1109,7 +1109,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			confirmData = {
 				serverInfo = serverInfo,
 			},
-			toolbarIcon = Assets.Images.PluginButton,
+			toolbarIcon = Assets.Images.GatewayButton,
 		})
 
 		self:addNotification({
@@ -1305,7 +1305,7 @@ function App:render()
 						onClose = function()
 							self:setState({
 								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.PluginButton,
+								toolbarIcon = Assets.Images.GatewayButton,
 							})
 						end,
 					}),
@@ -1333,7 +1333,7 @@ function App:render()
 				name = "GatewayRojoConnection",
 				title = "Gateway: Sync/Disconnect",
 				description = "Syncs this place's Rojo project here, or stops the sync",
-				icon = Assets.Images.PluginButton,
+				icon = Assets.Images.GatewayButton,
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -1348,7 +1348,7 @@ function App:render()
 				name = "GatewayRojoConnect",
 				title = "Gateway: Sync",
 				description = "Syncs this place's Rojo project here",
-				icon = Assets.Images.PluginButton,
+				icon = Assets.Images.GatewayButton,
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -1361,7 +1361,7 @@ function App:render()
 				name = "GatewayRojoDisconnect",
 				title = "Gateway: Disconnect",
 				description = "Stops the Rojo sync in this window",
-				icon = Assets.Images.PluginButton,
+				icon = Assets.Images.GatewayButton,
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession ~= nil then

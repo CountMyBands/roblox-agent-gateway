@@ -17,6 +17,7 @@
     "dev": "node bin/dev.mjs",
     "update": "node scripts/update.mjs",
     "pack": "electron-builder --dir",
+    "icons": "node scripts/generate-icons.mjs",
     "build": "electron-builder --win nsis",
     "start": "electron .",
     "start:hidden": "electron . --hidden",
