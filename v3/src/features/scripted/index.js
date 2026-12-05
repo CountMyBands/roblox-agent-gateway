@@ -53,7 +53,7 @@ import {
  * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[]}} [playtests]  the playtests feature: its wait_for_playtest and start_stop_play (required to run)
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
- * @property {Forward} [forward]   execute_luau, set_emulated_device, video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
+ * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
  * @property {Files} [files]       the hub's disk (default: node fs)
  * @property {Git} [git]           read-only git for the report (default: execFile git)
  * @property {string} [reportDir]  release-check reports (default: playtests.scripted.reportDir; empty: PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR in the data folder)
@@ -267,7 +267,7 @@ export function createFeature(ctx) {
         }
         if (!granted) throw new Error(`the copy's playtest turn was not granted: ${turn.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         if (device) {
-          const set = await call('set_emulated_device', { target_studio_id: target, device, ...(orientation ? { orientation } : {}) });
+          const set = await callPlay('set_emulated_device', { target_studio_id: target, device, ...(orientation ? { orientation } : {}) });
           if (set.isError) out.deviceError = set.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
         }
         const playStart = now() / SECOND;

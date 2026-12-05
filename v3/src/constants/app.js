@@ -5,6 +5,19 @@
 // Each constant says what it is, why it has this value and where it lived in
 // v2. Conventions: README.md.
 
+// ------------------------------------------------------------- release
+
+/**
+ * This build is the product: it replaces v2 on v2's ports and acts in full.
+ *
+ * Why: v3 is built beside the live gateway (docs/REBUILD-PLAN.md §6.1), so until the cut-over it takes its own dev ports and only watches. This is the one switch the cut-over commit flips (scripts/cutover.mjs; docs/CUTOVER.md). Every value that differs between "beside v2" and "the product" is built from it: NETWORK_V3_DEV_PORT (5747, then the network.port rule, 4747), TRANSFER_RELAY_V3_DEV_PORT (5750, then the transfer.relay.port rule, 4750), DEVICES_V3_DEV_PORT (5760, then DEVICES_PORT, 4760), DEVICES_AGENT_MCP_V3_DEV_PORT (5761, then DEVICES_AGENT_MCP_PORT, 4747), ROJO_MANAGER_V3_DEV_PORT (5871, then ROJO_MANAGER_PORT, 34871) and GATEWAY_MODE (observe, then full). The data folder does not change (DATA_FOLDER_NAME): v2's stays untouched for the rollback.
+ * Same for everyone: a build phase, not a preference.
+ * v2: none: new in v3
+ * Learned from: docs/REBUILD-PLAN.md §6.1, §6.3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ */
+export const GATEWAY_RELEASE = false;
+
 // ------------------------------------------------------------- startup
 
 /**
@@ -156,11 +169,11 @@ export const APP_TRAY_MENU = Object.freeze([
 /**
  * What the badge shows first.
  *
- * Why: A signed-out Studio beats waiting uploads, since nothing works until someone signs in; uploads being screened or running need nobody and show nothing.
- * v2: electron/main.cjs:394-411
+ * Why: A doorway that is down and would not restart comes first (no agent gets in at all); a signed-out Studio beats waiting uploads, since nothing works until someone signs in; uploads being screened or running need nobody and show nothing.
+ * v2: electron/main.cjs:450-467 (pickBadge: doorway, signin, approval)
  * Was the fixed rule app.badge.priority.
  */
-export const APP_BADGE_PRIORITY = Object.freeze(['signIn', 'approvals']);
+export const APP_BADGE_PRIORITY = Object.freeze(['doorway', 'signIn', 'approvals']);
 
 // --------------------------------------------------------------- updates
 
@@ -363,3 +376,108 @@ export const UPDATES_HUB_SELF_UPDATE = false;
  * v2: electron/main.cjs window title "Roblox Agent Gateway".
  */
 export const APP_PRODUCT_NAME = 'Roblox Agent Gateway';
+
+// ---------------------------------------------------- app shell (app/)
+
+/**
+ * The app's id with the OS (Windows taskbar grouping and notifications; the Mac bundle id).
+ *
+ * Why: The same id as v2, so the taskbar pin, notification settings and the Mac's privacy permissions (granted to this bundle id) carry over at the cut-over.
+ * v2: electron/main.cjs:849 (app.setAppUserModelId); package.json build.appId
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const APP_ID = 'com.robloxagentgateway.app';
+
+/**
+ * The app's own log in the data folder.
+ *
+ * Why: The shell's startup, doorway, watchdog, update and Mac permission lines go here, never the console (the installed app has none).
+ * v2: electron/main.cjs:109-113 (desktop.log)
+ * Applies to: the app shell
+ */
+export const APP_DESKTOP_LOG_FILE = 'desktop.log';
+
+/**
+ * Dashboard window width (px).
+ *
+ * Why: Fits the Devices map's columns without scrolling on a laptop screen.
+ * v2: electron/main.cjs:592-596 (width 1240)
+ * Applies to: the app shell
+ */
+export const APP_WINDOW_WIDTH = 1240;
+
+/**
+ * Dashboard window height (px).
+ *
+ * Why: As v2.
+ * v2: electron/main.cjs:592-596 (height 820)
+ * Applies to: the app shell
+ */
+export const APP_WINDOW_HEIGHT = 820;
+
+/**
+ * Smallest dashboard window width (px).
+ *
+ * Why: Below this the sidebar and a view no longer fit side by side.
+ * v2: electron/main.cjs:592-596 (minWidth 940)
+ * Applies to: the app shell
+ */
+export const APP_WINDOW_MIN_WIDTH = 940;
+
+/**
+ * Smallest dashboard window height (px).
+ *
+ * Why: As v2.
+ * v2: electron/main.cjs:592-596 (minHeight 620)
+ * Applies to: the app shell
+ */
+export const APP_WINDOW_MIN_HEIGHT = 620;
+
+/**
+ * Tray icon size (px).
+ *
+ * Why: The status icons are drawn larger and scaled to the tray's size; the badged ones come drawn at each display scale and load unscaled.
+ * v2: electron/main.cjs:417,437 (resize to 20 x 20)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the app shell
+ */
+export const APP_TRAY_ICON_PX = 20;
+
+/**
+ * Longest tray tooltip (characters).
+ *
+ * Why: Windows cuts a tray tooltip at 127 characters, so the badge's text leads and the rest is cut.
+ * v2: electron/main.cjs:640,670 (.slice(0, 127))
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the app shell
+ */
+export const APP_TRAY_TOOLTIP_MAX_CHARS = 127;
+
+/**
+ * Time limit for reading the app's signature with codesign (ms).
+ *
+ * Why: codesign answers in well under a second; a stuck one must not hold the app's start.
+ * v2: electron/mac-signing.cjs:37-44 (timeout 20_000)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the app shell (Mac)
+ */
+export const MAC_SIGNING_CODESIGN_TIMEOUT_MS = 20_000;
+
+/**
+ * Tries to move a downloaded release into place on the hub.
+ *
+ * Why: Windows refuses to rename a folder while something still holds a file in it open, as antivirus does for a moment after a download is written.
+ * v2: lib/updates.js:73-83 (renameWhenFree tries = 20)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Updates
+ */
+export const UPDATES_RENAME_TRIES = 20;
+
+/**
+ * Wait between those tries (ms).
+ *
+ * Why: As UPDATES_RENAME_TRIES; 20 × 250 ms covers an antivirus scan.
+ * v2: lib/updates.js:75 (delayMs = 250)
+ * Applies to: Updates
+ */
+export const UPDATES_RENAME_DELAY_MS = 250;

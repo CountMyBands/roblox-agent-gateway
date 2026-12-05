@@ -1,0 +1,699 @@
+// @ts-check
+// The desktop app shell: what the installed app does around the gateway.
+//
+//   main.js (the Electron entry) → createShell({electron, deps}).prepare() → app ready → start()
+//
+// On the hub (the data folder has the machines file, DATA_MACHINES_FILE):
+//   1. the doorway takes the public ports (doorwayControl.js; the gateway port and the relay port)
+//      and the gateway listens NETWORK_INTERNAL_PORT_OFFSET above them; without a doorway it
+//      listens on the public port itself
+//   2. createGateway (src/core/gateway.js) with the real process runner, the OS keychain
+//      (Electron's safeStorage) and the device port, plus the release relay for devices (releases.js)
+//   3. the doorway's watchdog (doorwayWatchdog.js) every NETWORK_DOORWAY_WATCHDOG_CHECK_MS
+//   4. the window: the dashboard at <origin>/#admin=<token> (the admin token from the secret store;
+//      never logged), and the tray, refreshed every APP_TRAY_POLL_MS
+//   5. Start at login (the app.launchAtLogin rule for this machine) applied to the OS login items
+// On a paired machine (no machines file, a pairing in the secret store, or --pair <hub> --code <code>):
+//   startDevice() (src/devices/index.js), the window on the hub's dashboard at <hub>/#device=<token>,
+//   the device tray, the self-updater (updater.js) and, on a Mac, signing and permissions (macSigning.js,
+//   macAccess.js). The hub runs the first-run import hook (deps.firstRunImport, src/import/firstRun.js) before
+//   the gateway on every start (it acts only on a fresh folder), then seeds the machines file with this PC
+//   when there is still none (APP_FIRST_RUN_SEED_CONFIG).
+//
+// Quitting (quitApp): "quit" stops the Rojo servers (features.rojo.shutdown({quit: true}),
+// ROJO_STOP_ON_QUIT), closes the gateway as a real quit (close({quitting: true})) and stops the
+// doorway; "restart" and "stop" (an update) close the gateway as a restart, so Rojo servers and the
+// doorway stay up for the next process, which "restart" starts.
+//
+// Every Electron API comes in as `electron` and every process, network and gateway piece in `deps`,
+// so the tests drive the whole startup with fakes and no window opens.
+// v2: electron/main.cjs.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pickBadge, plural, tooltip, trayState } from './badge.js';
+import { doorwayPorts } from './doorwayControl.js';
+import { createDoorwayWatchdog } from './doorwayWatchdog.js';
+import { trayStatus } from '../src/core/tray.js';
+import { hubBase } from '../src/devices/client.js';
+import {
+  APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
+  APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_SINGLE_INSTANCE,
+  APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
+  APP_WINDOW_CLOSE_ACTION, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
+  APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
+} from '../src/constants/app.js';
+import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
+import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
+import { SECRETS_STORE } from '../src/constants/accounts.js';
+import {
+  DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS,
+} from '../src/constants/devices.js';
+import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
+
+/** Lifecycle flags, sent to the running copy by starting the app again (APP_SINGLE_INSTANCE). */
+export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
+/** @param {string[]} argv @returns {'--restart'|'--stop'|'--quit'|null} */
+export const lifecycleFlag = (argv) => /** @type {*} */ (LIFECYCLE.find((flag) => argv.includes(flag)) ?? null);
+/** @param {string[]} argv @param {string} name */
+const argOf = (argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
+
+const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', off: '#898781' }; // the tray's fallback dots, v2's colours
+const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
+const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
+
+/**
+ * This PC as the hub's first machine, as v2's shipped config.json had it (APP_FIRST_RUN_SEED_CONFIG).
+ * @param {string} platform @returns {import('../src/core/gateway.js').Machine|null}
+ */
+export function thisPc(platform = process.platform) {
+  if (platform === 'win32') return { id: 'win', label: 'This PC', enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } };
+  if (platform === 'darwin') return { id: 'mac', label: 'This Mac', enabled: true, transport: { kind: 'local', command: MACHINES_SSH_REMOTE_MAC, args: [], env: {} } };
+  return null;
+}
+
+/**
+ * The shell. electron: {app, BrowserWindow, Menu, Notification, Tray, nativeImage, shell, safeStorage, systemPreferences?, ipcMain?}.
+ * deps (main.js passes the real ones; tests fakes):
+ *   createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore (load the rules before the gateway),
+ *   doorwayControl({dataDir, ports, log}) → DoorwayControl, createReleases({dataDir, run, log}), run (the process runner),
+ *   startDevice(o) (src/devices/index.js), createPlaceHost(o), createUpdater(o), fetch,
+ *   adoptV2Pairing?({secrets, log}) → {adopted, machine?, why}: src/devices/v2Pairing.js (v2's device.json, before the mode is picked),
+ *   firstRunImport?({dataDir, secrets}) → {ran, why, announce(activity)}: src/import/firstRun.js migrateFromV2OnFirstRun (P3's v2 import),
+ *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
+ * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
+ *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout}}} o
+ */
+export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout } }) {
+  const { app, BrowserWindow, Menu, Notification, Tray, nativeImage } = electron;
+  const hiddenAtLaunch = argv.includes('--hidden');
+  /** @type {string} */
+  let dataDir = '';
+  /** @type {'hub'|'device'|null} */
+  let mode = null;
+  let isQuitting = false;
+  let shutdownComplete = false;
+  let windowAllowed = false;
+  /** @type {*} */ let mainWindow = null;
+  /** @type {*} */ let tray = null;
+  /** @type {NodeJS.Timeout[]} */ const intervals = [];
+  /** @type {*} */ let secrets = null;
+  // The hub
+  /** @type {*} */ let gw = null;
+  /** @type {*} */ let releases = null;
+  /** @type {*} */ let doorway = null; // DoorwayControl
+  let doorwayActive = false;
+  /** @type {*} */ let watchdog = null;
+  /** @type {*} */ let doorwayDown = null; // the watchdog's snapshot while a respawn has failed
+  /** @type {string|null} */ let gatewayOrigin = null; // where the gateway itself listens
+  /** @type {string|null} */ let windowOrigin = null; // what the window loads (the doorway's, when there is one)
+  // The device
+  /** @type {*} */ let device = null;
+  /** @type {*} */ let updater = null;
+  /** @type {*} */ let macAccess = null;
+  /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
+  // The tray's last answer
+  let approvalsWaiting = 0;
+  /** @type {{machine: string, label?: string, fix?: string}[]} */ let signedOut = [];
+  /** @type {import('./badge.js').Badge|null} */ let badge = null;
+  /** @type {boolean|null} */ let loginItem = null;
+  /** @type {boolean|null} */ let wantLogin = null;
+
+  // ------------------------------------------------------------ log
+
+  /** @param {string} message */
+  function log(message) {
+    if (!dataDir) return;
+    try { fs.appendFileSync(path.join(dataDir, APP_DESKTOP_LOG_FILE), `[${new Date().toISOString()}] ${String(message).trim()}\n`); } catch { /* nowhere to write */ }
+  }
+
+  // ------------------------------------------------------------ before ready
+
+  /** Runs before the app is ready: the data folder, the GPU, one copy at a time. False when this copy must quit. */
+  function prepare() {
+    dataDir = DATA_FOLDER ?? path.join(app.getPath('appData'), DATA_FOLDER_NAME);
+    // Never the folder Electron would derive from package.json (it may match v2's): DATA_FOLDER_NAME, always.
+    app.setPath('userData', dataDir);
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (!APP_GPU) app.disableHardwareAcceleration();
+    if (APP_SINGLE_INSTANCE && !app.requestSingleInstanceLock()) { shutdownComplete = true; app.quit(); return false; }
+    app.on('second-instance', (/** @type {*} */ _event, /** @type {string[]} */ other) => {
+      const flag = lifecycleFlag(other);
+      if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
+      else showWindow();
+    });
+    app.on('activate', showWindow);
+    app.on('window-all-closed', () => { if (APP_WINDOW_QUIT_WHEN_CLOSED) void quitApp('quit'); });
+    app.on('before-quit', (/** @type {*} */ event) => {
+      if (shutdownComplete || isQuitting || !APP_QUIT_DRAIN_FIRST) return;
+      // A quit from outside the app (the OS, an installer): finish the calls in progress first.
+      event.preventDefault();
+      void quitApp('quit');
+    });
+    return true;
+  }
+
+  // ------------------------------------------------------------ start
+
+  async function start() {
+    try {
+      app.setAppUserModelId?.(APP_ID);
+      if (platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
+      else Menu.setApplicationMenu(null);
+      // Asked to stop a copy that is not running: there is nothing to do.
+      const flag = lifecycleFlag(argv);
+      if (flag === '--stop' || flag === '--quit') { shutdownComplete = true; app.quit(); return; }
+      if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
+      secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
+      mode = await pickMode();
+      log(`starting as ${mode === 'hub' ? 'the hub' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
+      if (mode === 'hub') await startHub();
+      else await startDevice();
+    } catch (e) {
+      const error = /** @type {Error} */ (e);
+      log(`Desktop startup failed: ${error.stack || error.message}`);
+      if (APP_STARTUP_ON_FAILURE === 'quitAndLog') { shutdownComplete = true; app.quit(); }
+    }
+  }
+
+  const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
+
+  /** @returns {Promise<{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}|null>} */
+  async function readPairing() {
+    try {
+      const p = JSON.parse((await secrets.get(DEVICES_CLIENT_PAIRING_SECRET_NAME)) ?? 'null');
+      return p && typeof p.token === 'string' && typeof p.hubUrl === 'string' ? p : null;
+    } catch { return null; }
+  }
+
+  /** Hub or paired device: the machines file wins; else a pairing (kept, or asked for with --pair); else the hub (a first start). */
+  async function pickMode() {
+    if (fs.existsSync(machinesFile())) {
+      if (await readPairing()) log('This machine is also paired with a hub, but its data folder holds a hub config, so it runs as the hub.');
+      return 'hub';
+    }
+    // A machine paired with v2 whose app just updated: v2's pairing (device.json) is kept first (DEVICES_V2_PAIRING_ADOPTED).
+    if (!(await readPairing()) && deps.adoptV2Pairing) {
+      try {
+        const adopted = await deps.adoptV2Pairing({ secrets, log });
+        if (adopted.adopted) log(`First start after v2: paired as '${adopted.machine}' with v2's pairing.`);
+      } catch (e) { log(`v2 pairing not adopted: ${/** @type {Error} */ (e).message}`); }
+    }
+    if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
+    return 'hub';
+  }
+
+  /**
+   * The first-run step on the hub, before the gateway: P3's v2 import (src/import/firstRun.js migrateFromV2OnFirstRun,
+   * through deps.firstRunImport; it does nothing unless the folder is fresh or has secrets waiting), then, with still no
+   * machines file, this PC as the first machine (APP_FIRST_RUN_SEED_CONFIG).
+   * @returns {Promise<{announce: (activity: *) => void}>}
+   */
+  async function firstRun() {
+    /** @type {{ran?: boolean, why?: string, announce?: (activity: *) => void}} */
+    let migration = {};
+    if (deps.firstRunImport) {
+      try {
+        migration = (await deps.firstRunImport({ dataDir, secrets })) ?? {};
+        log(migration.ran ? 'First start: carried the v2 config over (see Activity).' : `v2 import: ${migration.why ?? 'nothing to do'}.`);
+      } catch (e) { log(`v2 import failed: ${/** @type {Error} */ (e).message}`); }
+    }
+    if (!fs.existsSync(machinesFile()) && APP_FIRST_RUN_SEED_CONFIG) {
+      const pc = thisPc(platform);
+      fs.writeFileSync(machinesFile(), JSON.stringify({ machines: pc ? [pc] : [] }, null, 2));
+      log(`First start: ${DATA_MACHINES_FILE} holds ${pc ? `this PC ('${pc.id}')` : 'no machine yet'}.`);
+    }
+    return { announce: migration.announce ?? (() => {}) };
+  }
+
+  // ------------------------------------------------------------ the hub
+
+  async function startHub() {
+    const migration = await firstRun();
+    const registry = deps.createRegistry();
+    new deps.RuleStore(dataDir, registry); // the person's values, so network.port is theirs before anything listens
+    const ports = doorwayPorts(registry.get('network.port'));
+    doorway = deps.doorwayControl({ dataDir, ports, log });
+    doorwayActive = await doorway.ensure();
+    releases = deps.createReleases({ dataDir, run: deps.run, log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
+    const started = deps.createGateway({
+      machines: deps.loadMachines(machinesFile()),
+      machinesFile: machinesFile(),
+      dataDir,
+      port: doorwayActive ? ports.gateway : ports.public,
+      devicePort: deps.resolveDevicePort(),
+      registry,
+      deps: {
+        run: deps.run, safeStorage: electron.safeStorage, secrets,
+        // Behind the doorway the relay listens one above its public port, which Studios are still given.
+        ...(doorwayActive ? { features: { transfer: { relayListenPort: ports.relayUpstream } } } : {}),
+      },
+    }, { desktop: desktopAlert, releases });
+    gw = await Promise.race([started, new Promise((_resolve, reject) => { timers.setTimeout(() => reject(new Error(`the gateway did not start within ${APP_STARTUP_GATEWAY_WAIT_MS} ms`)), APP_STARTUP_GATEWAY_WAIT_MS).unref?.(); })]);
+    migration.announce(gw.activity);
+    // A new approval request is the one thing worth interrupting for: a notification (with sound unless
+    // UPLOADS_NOTIFY_SOUND is off) and the taskbar button flashing, or the window brought forward (UPLOADS_NOTIFY_BRING_TO_FRONT).
+    gw.features.uploads.api.events?.on('request', (/** @type {*} */ e) => announceRequest(e));
+    gatewayOrigin = `http://127.0.0.1:${gw.server.port}`;
+    windowOrigin = doorwayActive ? `http://127.0.0.1:${ports.public}` : gatewayOrigin;
+    log(`Gateway listening on ${gatewayOrigin}${doorwayActive ? ` behind the doorway on ${ports.public} and ${ports.relay}` : ''} (mode: ${gw.router.mode}).`);
+    if (doorwayActive) startWatchdog((await doorway.health())?.pid ?? null);
+    if (!UPDATES_HUB_SELF_UPDATE) releases.start();
+    windowAllowed = true;
+    if (!hiddenAtLaunch) createWindow();
+    createTray();
+    intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
+    if (watchdog) intervals.push(timers.setInterval(() => void checkDoorway(), NETWORK_DOORWAY_WATCHDOG_CHECK_MS));
+  }
+
+  /** The app's alert for the dashboard (GET /api/status "desktop"): the doorway down and not coming back. */
+  function desktopAlert() {
+    return doorwayDown ? { doorway: { state: 'failed', port: doorway?.ports.public ?? null, since: doorwayDown.since, failures: doorwayDown.failures, lastError: doorwayDown.lastError } } : null;
+  }
+
+  /** @param {number|null} pid */
+  function startWatchdog(pid) {
+    watchdog = createDoorwayWatchdog({
+      pid,
+      health: () => doorway.health(),
+      respawn: () => (isQuitting ? false : doorway.ensure()),
+      log: (message) => { log(message); try { gw?.activity.event({ type: 'doorway', message }); } catch { /* not ready */ } },
+      onChange: (snapshot) => {
+        const failed = snapshot.state === 'failed' || (snapshot.state === 'respawning' && snapshot.failures > 0);
+        const wasDown = doorwayDown;
+        doorwayDown = failed ? { ...snapshot, since: wasDown?.since ?? snapshot.since } : null;
+        if (failed && !wasDown) {
+          notify("Agents can't reach the gateway", `Port ${doorway.ports.public} is down and would not restart. Quit and reopen ${APP_PRODUCT_NAME}.`);
+          flash();
+          // Move an open window onto the gateway's own port, so the alert can be seen.
+          useWindowOrigin(gatewayOrigin);
+        } else if (!failed && wasDown) {
+          useWindowOrigin(`http://127.0.0.1:${doorway.ports.public}`);
+        }
+        if (Boolean(failed) !== Boolean(wasDown)) void refreshTray();
+      },
+    });
+  }
+
+  /** One watchdog check (the timer's job; tests call it). */
+  async function checkDoorway() {
+    if (!watchdog || isQuitting) return null;
+    try { return await watchdog.check(); } catch (e) { log(`Doorway check failed: ${/** @type {Error} */ (e).message}`); return null; }
+  }
+
+  /** @param {string|null} origin */
+  function useWindowOrigin(origin) {
+    if (!origin || origin === windowOrigin) return;
+    log(`The window now loads ${origin}.`);
+    windowOrigin = origin;
+    if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(dashboardUrl());
+  }
+
+  // ------------------------------------------------------------ the device
+
+  async function startDevice() {
+    const mac = platform === 'darwin' ? deps.mac : null;
+    if (mac && MAC_SIGNING_MODE === 'localIdentity') {
+      // Before anything runs: an app still ad-hoc signed has itself signed with this Mac's identity and comes back,
+      // so its permissions survive updates.
+      const signing = await mac.signing.ensureStableSignature({ app, dataDir, run: deps.run, log: (/** @type {string} */ line) => log(`[signing] ${line}`) });
+      if (signing.restarting) { shutdownComplete = true; app.quit(); return; }
+    }
+    if (mac) {
+      macAccess = mac.access.createMacAccess({
+        electron, dataDir, run: deps.run, spawn: deps.spawn, icon: assetPath('icon.png'),
+        log: (/** @type {string} */ line) => log(`[mac] ${line}`),
+        restart: () => quitApp('restart'),
+      });
+      /** @type {boolean|null} */
+      let granted = null;
+      macAccess.onStatus((/** @type {*} */ next) => { if (next.allGranted !== granted) { granted = next.allGranted; buildTrayMenu(); } });
+    }
+    const hostOs = platform === 'win32' ? 'windows' : platform === 'darwin' ? 'mac' : null;
+    const pc = thisPc(platform);
+    if (!pc || !hostOs) throw new Error(`a paired device must be a Windows PC or a Mac (this is ${platform})`);
+    device = await deps.startDevice({
+      secrets, studioMcp: pc.transport, version, log: (/** @type {string} */ line) => log(`[device] ${line}`),
+      // On a Mac: screenshots and permissions for the hub (screen.capture, permissions.*: machine_screenshot).
+      mac: macAccess,
+      placeHost: deps.createPlaceHost({ machine: { id: os.hostname(), transport: pc.transport }, os: hostOs, remote: false, run: deps.run }),
+      onState: (/** @type {*} */ next) => {
+        const changed = next.state !== link.state || next.route !== link.route;
+        link = next;
+        if (changed) buildTrayMenu();
+      },
+    });
+    const pairHub = argOf(argv, '--pair');
+    const pairCode = argOf(argv, '--code');
+    if (pairHub && pairCode && !(await readPairing())) {
+      const paired = await device.client.pair({ hubUrl: pairHub, code: pairCode });
+      log(`Paired with ${hubBase(pairHub)} as '${paired.machine}'.`);
+    }
+    windowOrigin = gatewayOrigin = await pickHubOrigin();
+    windowAllowed = true;
+    if (!hiddenAtLaunch) createWindow();
+    createTray();
+    if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
+    intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
+    // Move the window to a better address (back on the LAN) while nobody is looking at it, so a reload never interrupts.
+    intervals.push(timers.setInterval(() => void repickHub(), DEVICES_APP_REPICK_MS));
+    // New releases come through the hub (releases.js → updater.js).
+    updater = deps.createUpdater({
+      isPackaged: app.isPackaged, version, dataDir, run: deps.run,
+      hubOrigin: () => gatewayOrigin,
+      token: async () => (await readPairing())?.token ?? null,
+      log: (/** @type {string} */ line) => log(`[update] ${line}`),
+      quit: () => quitApp('quit'),
+      signApp: mac && app.isPackaged ? { script: mac.signing.installSignScript(dataDir), dir: mac.signing.signingDir(dataDir) } : null,
+      onUpdate: (/** @type {{version: string}} */ { version: next }) => { if (APP_NOTIFY_UPDATING) notify(`${APP_PRODUCT_NAME} is updating`, `Installing ${next}; it restarts by itself.`); },
+    });
+    updater.start();
+    void syncLaunchAtLogin();
+  }
+
+  /** The hub's addresses, best first: the routes the hub named (the LAN before Tailscale), then the paired address. */
+  async function hubOrigins() {
+    const p = await readPairing();
+    if (!p) return [];
+    const fromRoutes = (p.routes ?? []).map((r) => { try { return hubBase(r.url); } catch { return null; } }).filter(Boolean);
+    return [...new Set([...fromRoutes, hubBase(p.hubUrl)])];
+  }
+
+  /** The first of them that answers this device's token. */
+  async function pickHubOrigin() {
+    const p = await readPairing();
+    const origins = await hubOrigins();
+    for (const origin of origins) {
+      try {
+        const res = await deps.fetch(`${origin}/api/connect`, { headers: { authorization: `Bearer ${p?.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+        if (res.ok) return origin;
+      } catch { /* the next one */ }
+    }
+    return origins.at(-1) ?? null;
+  }
+
+  async function repickHub() {
+    if (isQuitting) return;
+    if (DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) return;
+    const origin = await pickHubOrigin();
+    if (origin && origin !== gatewayOrigin) { log(`Device: using the hub at ${origin}.`); gatewayOrigin = origin; useWindowOrigin(origin); }
+    void syncLaunchAtLogin();
+  }
+
+  // ------------------------------------------------------------ the window
+
+  /** The dashboard's address with this app's token in the fragment (never sent over HTTP; dashboard/api.js moves it to sessionStorage). */
+  function dashboardUrlWith(/** @type {string|null} */ token) {
+    if (!token) return `${windowOrigin}/`;
+    return `${windowOrigin}/#${mode === 'hub' ? 'admin' : 'device'}=${encodeURIComponent(token)}`;
+  }
+  let deviceToken = /** @type {string|null} */ (null);
+  const dashboardUrl = () => dashboardUrlWith(mode === 'hub' ? gw?.adminToken() ?? null : deviceToken);
+
+  /** @param {string} name */
+  const assetPath = (name) => path.join(assetsDir, name);
+
+  function showWindow() {
+    if (!windowAllowed || isQuitting) return;
+    if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.flashFrame(false);
+  }
+
+  function createWindow() {
+    const window = new BrowserWindow({
+      width: APP_WINDOW_WIDTH, height: APP_WINDOW_HEIGHT, minWidth: APP_WINDOW_MIN_WIDTH, minHeight: APP_WINDOW_MIN_HEIGHT,
+      title: APP_PRODUCT_NAME, backgroundColor: WINDOW_BACKGROUND, autoHideMenuBar: true, show: false, icon: assetPath(platform === 'win32' ? 'icon.ico' : 'icon.png'),
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    mainWindow = window;
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      if (APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER && /^https?:\/\//i.test(url)) void electron.shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    window.webContents.on('will-navigate', (/** @type {*} */ event, /** @type {string} */ url) => {
+      if (APP_WINDOW_LOCK_TO_DASHBOARD && !url.startsWith(`${windowOrigin}/`)) event.preventDefault();
+    });
+    window.webContents.on('did-fail-load', (/** @type {*} */ _event, /** @type {number} */ code, /** @type {string} */ _description, /** @type {string} */ url, /** @type {boolean} */ isMainFrame) => {
+      if (!isMainFrame || code === USER_ABORTED || isQuitting || !url.startsWith(String(windowOrigin))) return;
+      // The gateway may be restarting; a device waits longer for a hub that may be asleep, then tries its addresses again.
+      timers.setTimeout(async () => {
+        if (window.isDestroyed()) return;
+        if (mode === 'device') { const origin = await pickHubOrigin(); if (origin) windowOrigin = gatewayOrigin = origin; }
+        void window.loadURL(await freshUrl());
+      }, mode === 'device' ? DEVICES_APP_RELOAD_AFTER_FAIL_MS : APP_WINDOW_RELOAD_AFTER_FAIL_MS);
+    });
+    // Closing the window destroys it (APP_WINDOW_CLOSE_ACTION), so a dashboard nobody looks at holds no memory and polls nothing.
+    window.on('close', (/** @type {*} */ event) => { if (APP_WINDOW_CLOSE_ACTION === 'hide' && !isQuitting) { event.preventDefault(); window.hide(); } });
+    window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
+    window.once('ready-to-show', () => { if (mainWindow === window) showWindow(); });
+    if (platform === 'win32' && badge) window.setOverlayIcon(overlayIcon(badge.art), badge.text);
+    void freshUrl().then((url) => window.loadURL(url));
+  }
+
+  /** The window's address with a token read now (a device's comes from its pairing). */
+  async function freshUrl() {
+    if (mode === 'device') deviceToken = (await readPairing())?.token ?? null;
+    return dashboardUrl();
+  }
+
+  /** A request that now waits on the person (the uploads feature's 'request' event). @param {{request: *, notify?: {sound?: boolean, bringToFront?: boolean}}} e */
+  function announceRequest({ request, notify: how = {} }) {
+    if (APP_NOTIFY_APPROVAL) notify('Approval needed', `${request?.title ?? 'An upload'}
+${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound === false });
+    if (how.bringToFront) showWindow(); else flash();
+    void refreshTray();
+  }
+
+  function flash() {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+  }
+
+  /** @param {string} title @param {string} body @param {{silent?: boolean}} [o] */
+  function notify(title, body, { silent = false } = {}) {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title, body, silent, urgency: 'critical', icon: assetPath('icon.png') });
+    n.on('click', showWindow);
+    n.show();
+  }
+
+  // ------------------------------------------------------------ the tray
+
+  /** @param {string} state @param {string|null} [art] */
+  function trayIcon(state, art = null) {
+    if (art) {
+      const badged = nativeImage.createFromPath(assetPath(`status-${state}-${art}.png`));
+      if (!badged.isEmpty()) return badged;
+    }
+    const icon = nativeImage.createFromPath(assetPath(`status-${state}.png`));
+    if (!icon.isEmpty()) return icon.resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX, quality: 'best' });
+    const colour = STATE_COLOURS[/** @type {keyof typeof STATE_COLOURS} */ (state)] ?? STATE_COLOURS.off;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="${colour}"/></svg>`;
+    return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`).resize({ width: APP_TRAY_ICON_PX, height: APP_TRAY_ICON_PX });
+  }
+
+  /** @param {string} art */
+  function overlayIcon(art) {
+    const icon = nativeImage.createFromPath(assetPath(`badge-${art}.png`));
+    return icon.isEmpty() ? trayIcon('critical') : icon;
+  }
+
+  function createTray() {
+    tray = new Tray(trayIcon('off'));
+    tray.setToolTip(`${APP_PRODUCT_NAME} - starting...`);
+    if (APP_TRAY_CLICK_OPENS_WINDOW) { tray.on('click', showWindow); tray.on('double-click', showWindow); }
+    buildTrayMenu();
+    void refreshTray();
+  }
+
+  /** What the tray shows: in this process on the hub, from the hub (GET /api/tray) on a device. */
+  async function readTray() {
+    if (mode === 'hub') return gw ? trayStatus({ router: gw.router, signIn: gw.features.signIn, uploads: gw.features.uploads, desktop: desktopAlert }) : null;
+    const p = await readPairing();
+    if (!p || !gatewayOrigin) return null;
+    try {
+      const res = await deps.fetch(`${gatewayOrigin}/api/tray`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      return res.ok ? await res.json() : null;
+    } catch { return null; }
+  }
+
+  async function refreshTray() {
+    if (!tray || isQuitting) return;
+    const status = await readTray();
+    if (!status) {
+      tray.setImage(trayIcon(mode === 'device' ? 'critical' : 'off'));
+      tray.setToolTip(tooltip({ badge: null, machines: [], extra: mode === 'device' ? `cannot reach the hub at ${gatewayOrigin}` : 'starting...' }));
+      return;
+    }
+    const previous = approvalsWaiting;
+    approvalsWaiting = Number(status.approvals) || 0;
+    const was = signedOut;
+    signedOut = Array.isArray(status.signIn) ? status.signIn : [];
+    if (APP_NOTIFY_SIGN_IN) {
+      for (const m of signedOut) {
+        if (was.some((w) => w.machine === m.machine)) continue;
+        notify('Sign in needed', `Studio on ${m.machine} is signed out. ${m.fix ?? 'Open Roblox Studio there and sign in.'}`);
+        flash();
+      }
+    }
+    // The hub announces each request as it arrives (announceRequest); a device learns of them here.
+    if (mode === 'device' && APP_NOTIFY_APPROVAL && approvalsWaiting > previous) {
+      notify('Approval needed', `${plural(approvalsWaiting, 'upload')} waiting for you`);
+      flash();
+    }
+    showBadge(pickBadge({ approvals: approvalsWaiting, signIn: signedOut, doorwayPort: status.desktop?.doorway?.port ?? null }));
+    const machines = Array.isArray(status.machines) ? status.machines : [];
+    tray.setImage(trayIcon(trayState(machines), badge?.art ?? null));
+    tray.setToolTip(tooltip({ badge, machines }));
+    if (previous !== approvalsWaiting || signedOut.map((m) => m.machine).join() !== was.map((m) => m.machine).join()) buildTrayMenu();
+    if (mode === 'hub') void syncLaunchAtLogin();
+  }
+
+  /** @param {import('./badge.js').Badge|null} next */
+  function showBadge(next) {
+    badge = next;
+    if (platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) mainWindow.setOverlayIcon(badge ? overlayIcon(badge.art) : null, badge ? badge.text : '');
+    if (platform === 'darwin') app.dock?.setBadge(badge ? (badge.count ? String(badge.count) : '!') : '');
+  }
+
+  function deviceLine() {
+    const name = link.machine ?? 'This machine';
+    const via = link.route ? ` via ${link.route === 'tailscale' ? 'Tailscale' : link.route === 'lan' ? 'LAN' : link.route}` : '';
+    if (link.state === 'connected') return `${name}: connected to the hub${via}`;
+    if (link.state === 'refused') return `${name}: refused by the hub (${link.reason})`;
+    if (link.state === 'connecting') return `${name}: connecting to the hub${via}…`;
+    return `${name}: not connected to the hub`;
+  }
+
+  function buildTrayMenu() {
+    if (!tray) return;
+    const signInItems = signedOut.length ? [...signedOut.map((m) => ({ label: `Sign in needed: Studio on ${m.machine} is signed out`, click: showWindow })), { type: 'separator' }] : [];
+    const approvalsItem = { label: approvalsWaiting ? `${plural(approvalsWaiting, 'upload')} waiting for you` : 'No uploads waiting for you', enabled: false };
+    if (mode === 'device') {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        ...signInItems, approvalsItem, { label: deviceLine(), enabled: false }, { type: 'separator' },
+        { label: `Open ${APP_PRODUCT_NAME}`, click: showWindow },
+        ...(macAccess ? [{ label: macAccess.lastStatus && !macAccess.lastStatus.allGranted ? 'Permissions… (needs you)' : 'Permissions…', click: () => macAccess.showPermissions() }] : []),
+        { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url)); } },
+        { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },
+        { type: 'separator' },
+        { label: 'Quit', click: () => void quitApp('quit') },
+      ]));
+      return;
+    }
+    /** @type {Record<string, *[]>} */
+    const items = {
+      signInAlerts: signInItems,
+      approvalsWaiting: [approvalsItem, { type: 'separator' }],
+      openWindow: [{ label: `Open ${APP_PRODUCT_NAME}`, click: showWindow }],
+      restartGateway: [{ label: doorwayActive ? 'Restart Gateway (agents wait)' : 'Restart Gateway', click: () => void quitApp('restart') }],
+      restartAllBackends: [{ label: 'Restart All Backends', click: () => void restartAllBackends() }, { type: 'separator' }],
+      // A dev run would register node_modules\electron\dist\electron.exe, which the OS lists as "Electron".
+      launchAtLogin: [loginAllowed()
+        ? { label: 'Start at Login', type: 'checkbox', checked: wantLogin === true, click: (/** @type {*} */ item) => setLaunchAtLogin(Boolean(item.checked)) }
+        : { label: 'Start at Login (installed app only)', enabled: false }, { type: 'separator' }],
+      quit: [{ label: 'Quit', click: () => void quitApp('quit') }],
+    };
+    tray.setContextMenu(Menu.buildFromTemplate(APP_TRAY_MENU.flatMap((key) => items[key] ?? [])));
+  }
+
+  async function restartAllBackends() {
+    for (const b of gw?.router.backends.values() ?? []) {
+      if (!b.enabled) continue;
+      try { await b.restart('Restart All Backends (tray)'); } catch (e) { log(`Restart of ${b.id} failed: ${/** @type {Error} */ (e).message}`); }
+    }
+  }
+
+  // ------------------------------------------------------------ Start at login (app.launchAtLogin)
+
+  const loginAllowed = () => !APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY || app.isPackaged;
+  function loginSettings() {
+    const args = APP_LAUNCH_AT_LOGIN_HIDDEN ? ['--hidden'] : [];
+    return app.isPackaged ? { path: process.execPath, args } : { path: process.execPath, args: [app.getAppPath(), ...args] };
+  }
+
+  /** This machine's app.launchAtLogin: the hub's rules here, the hub's settings for this device on a device. */
+  async function readLaunchAtLogin() {
+    if (mode === 'hub') return gw ? gw.rules.get('app.launchAtLogin', { machine: gw.router.hub() ?? undefined }) === true : null;
+    const p = await readPairing();
+    if (!p || !gatewayOrigin) return null;
+    try {
+      const res = await deps.fetch(`${gatewayOrigin}/api/settings?machine=${encodeURIComponent(p.machine)}`, { headers: { authorization: `Bearer ${p.token}` }, signal: AbortSignal.timeout(DEVICES_APP_HUB_PROBE_TIMEOUT_MS) });
+      if (!res.ok) return null;
+      const rule = (await res.json())?.rules?.find((/** @type {*} */ r) => r.id === 'app.launchAtLogin');
+      const v = rule?.machines?.[p.machine]?.value;
+      return typeof v === 'boolean' ? v : null;
+    } catch { return null; }
+  }
+
+  /** Brings the OS login item in line with the rule (only when it changed, and only for the installed app). */
+  async function syncLaunchAtLogin() {
+    const want = await readLaunchAtLogin();
+    if (want === null) return;
+    const changed = want !== wantLogin;
+    wantLogin = want;
+    if (changed) buildTrayMenu();
+    if (!loginAllowed() || want === loginItem) return;
+    app.setLoginItemSettings({ ...loginSettings(), openAtLogin: want });
+    loginItem = want;
+    log(`Start at login ${want ? 'on' : 'off'} (app.launchAtLogin).`);
+  }
+
+  /** The tray's checkbox: changes the rule for this machine (recorded in the settings history), then the OS. @param {boolean} on */
+  function setLaunchAtLogin(on) {
+    if (mode !== 'hub' || !gw) return;
+    const hub = gw.router.hub();
+    if (!hub) return;
+    gw.store.set({ rule: 'app.launchAtLogin', scope: 'machine', target: hub, value: on, by: 'tray' });
+    void syncLaunchAtLogin();
+  }
+
+  // ------------------------------------------------------------ quitting
+
+  /**
+   * "quit" closes everything, the doorway and the Rojo servers included; "restart" and "stop" leave the doorway
+   * holding requests (and Rojo running) for the next process, which "restart" also starts.
+   * @param {'quit'|'restart'|'stop'} [how]
+   */
+  async function quitApp(how = 'quit') {
+    if (isQuitting) return;
+    isQuitting = true;
+    log(`${how} requested`);
+    for (const t of intervals) timers.clearInterval(t);
+    tray?.setToolTip(`${APP_PRODUCT_NAME} - ${how === 'quit' ? 'quitting' : 'restarting'}, finishing calls in progress...`);
+    updater?.stop();
+    releases?.stop();
+    try { await device?.stop(); } catch (e) { log(`Device link stop failed: ${/** @type {Error} */ (e).message}`); }
+    if (gw) {
+      const quitting = how === 'quit' || !doorwayActive;
+      try {
+        // A real quit stops every Rojo server (ROJO_STOP_ON_QUIT); a restart or update leaves them for the next gateway to adopt.
+        if (quitting) await gw.features.rojo.shutdown({ quit: true });
+        await gw.close({ quitting, drainMs: APP_QUIT_DRAIN_FIRST ? NETWORK_GATEWAY_DRAIN_MS : 0 });
+      } catch (e) { log(`Gateway shutdown failed: ${/** @type {Error} */ (e).message}`); }
+    }
+    if (how === 'quit' && doorwayActive && !(await doorway.stop())) log('The doorway did not confirm it stopped.');
+    if (how === 'restart') app.relaunch({ args: loginSettings().args });
+    shutdownComplete = true;
+    app.quit();
+    // A quit that began outside the app was cancelled by before-quit so this could drain first, and Electron then
+    // ignores this app.quit(): leave anyway once everything is finished.
+    timers.setTimeout(() => app.exit(0), APP_QUIT_FORCE_EXIT_MS).unref?.();
+  }
+
+  return {
+    prepare, start, quit: quitApp, refreshTray, checkDoorway, syncLaunchAtLogin, announceRequest,
+    /** For tests: what the shell is doing now. */
+    get state() {
+      return {
+        mode, dataDir, isQuitting, shutdownComplete, doorwayActive, gatewayOrigin, windowOrigin, badge, approvalsWaiting, signedOut,
+        doorwayDown, wantLogin, loginItem, gateway: gw, device, window: mainWindow, tray, desktop: desktopAlert(), link,
+      };
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createShell>} Shell */

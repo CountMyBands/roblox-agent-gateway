@@ -1,0 +1,69 @@
+// @ts-check
+// The Electron entry of the v3 desktop app (package.json "main"). It only
+// gathers the real pieces and hands them to the shell (shell.js): Electron
+// itself, the real process runner and spawn, the gateway, the device side,
+// the doorway, the release relay and updater, the OS keychain (Electron's
+// safeStorage) and the first-run v2 import. This is the one file that passes
+// real processes and real ports; the tests drive shell.js with fakes and
+// never load this file.
+//
+//   electron app/main.js [--hidden] [--restart|--stop|--quit] [--pair <hub address> --code <code>]
+//
+// v2: electron/main.cjs (the same app; v3's shell starts v3's gateway in this process).
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import electron from 'electron';
+import { createShell } from './shell.js';
+import { createDoorwayControl } from './doorwayControl.js';
+import { createReleases } from './releases.js';
+import { createUpdater } from './updater.js';
+import * as macSigning from './macSigning.js';
+import * as macAccess from './macAccess.js';
+import { createGateway, loadMachines, VERSION } from '../src/core/gateway.js';
+import { createProcessRunner } from '../src/machines/hosts/run.js';
+import { resolveDevicePort } from '../src/machines/deviceLink.js';
+import { createPlaceHost } from '../src/machines/placeHost.js';
+import { startDevice } from '../src/devices/index.js';
+import { adoptV2Pairing } from '../src/devices/v2Pairing.js';
+import { createSecretStore } from '../src/secrets/index.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { RuleStore } from '../src/rules/store.js';
+import { migrateFromV2OnFirstRun, defaultV2Folder } from '../src/import/firstRun.js';
+import { chromiumUnsealer, dpapiWithRunner } from '../src/import/unseal.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const run = createProcessRunner();
+const { app } = electron;
+// Packaged, the icons are in resources/assets (package.json build.extraResources); in a checkout, beside this file.
+const resources = /** @type {*} */ (process).resourcesPath;
+const assetsDir = app.isPackaged && resources && fs.existsSync(path.join(resources, 'assets')) ? path.join(resources, 'assets') : path.join(here, 'assets');
+
+// No top-level await before prepare(): the data folder and the GPU switch must be set before Electron is ready.
+const mac = process.platform === 'darwin' ? { signing: macSigning, access: macAccess } : null;
+
+const shell = createShell({
+  electron,
+  assetsDir,
+  version: app.isPackaged ? app.getVersion() : VERSION,
+  deps: {
+    createGateway, loadMachines, resolveDevicePort, createSecretStore, createRegistry, RuleStore,
+    run, spawn, fetch,
+    doorwayControl: (/** @type {*} */ o) => createDoorwayControl({ ...o, spawn }),
+    createReleases, createUpdater, startDevice, createPlaceHost, mac,
+    // A machine paired with v2: its pairing (v2's device.json) is kept on the first start (src/devices/v2Pairing.js).
+    adoptV2Pairing,
+    // The first-run v2 import (src/import/firstRun.js): carries v2's config over on a fresh data folder, and v2's
+    // sealed Open Cloud keys once this app can open them (v2's safeStorage key, through DPAPI on Windows).
+    firstRunImport: ({ dataDir, secrets }) => {
+      const v2Dir = defaultV2Folder();
+      const unseal = process.platform === 'win32' ? chromiumUnsealer({ localStateFile: path.join(v2Dir, 'Local State'), dpapi: dpapiWithRunner(run) }) : undefined;
+      return migrateFromV2OnFirstRun({ dataDir, secrets, v2Dir, unseal });
+    },
+  },
+});
+
+if (shell.prepare()) {
+  app.whenReady().then(() => shell.start());
+}

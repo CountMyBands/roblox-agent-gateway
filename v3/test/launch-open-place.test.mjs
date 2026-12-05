@@ -100,7 +100,7 @@ test('a launch that never showed a process fails, and is not relaunched until th
   assert.match(r.message, /do not retry/);
   const refused = await s.open({ machine: 'agent', place_id: 5 });
   assert.equal(refused.status, 'refused');
-  assert.match(refused.message, /never connected\. It will not launch it again for another \d+s/);
+  assert.match(refused.message, /never connected \(failed: [^)]*no new Studio process appeared[^)]*\)\. It will not launch it again for another \d+s/, 'P24: v2 says why: (outcome: message)');
   assert.match(refused.message, /fixed in code: launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS/);
   s.clock.advance(COOLDOWN);
   s.hosts.get('agent').plan.kind = 'process';

@@ -11,6 +11,7 @@ import WebSocket from 'ws';
 import { createGateway } from '../src/core/gateway.js';
 import { createDeviceClient, hubBase } from '../src/devices/client.js';
 import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
+import { besidePort } from '../src/core/beside.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
@@ -140,6 +141,9 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
     assert.ok(gw.devices.connected('macbook'));
     await waitFor(() => gw.devices.status().macbook?.info, 5000, 'system info');
     assert.equal(gw.devices.status().macbook.app.hostname, 'macbook');
+    // An app with no Mac access (devices/client.js mac) offers no screenshots; its hello names the route it dialled.
+    assert.ok(!gw.devices.describe('macbook').capabilities.includes('screen.capture'));
+    assert.equal(gw.devices.describe('macbook').route, 'manual');
     assert.ok(!('win' in gw.devices.status()), 'only machines paired by code have a link');
 
     // Its Studios are listed with the rest, and a tool call is forwarded and answered there.
@@ -212,10 +216,15 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
 test('the link needs a device token of a machine paired by code; the admin header and other tokens are refused', async () => {
   const { gw, api } = await hub();
   try {
+    // No header at all opens (v2's app puts its token in the hello: DEVICES_V2_CLIENTS_ACCEPTED), but a hello with no token is refused.
     const none = raw(gw.devices.url, null);
+    await none.opened;
+    none.hello();
     await none.closed;
-    assert.equal(none.out.status, 401);
-    assert.equal(none.out.body.error, DEVICES_LINK_NEEDS_TOKEN_TEXT);
+    assert.equal(none.out.status, null, 'opened');
+    assert.equal(none.out.code, 1008);
+    assert.deepEqual(none.got.map((m) => [m.type, m.reason, m.constant]), [['reject', DEVICES_LINK_NEEDS_TOKEN_TEXT, 'devices.DEVICES_LINK_NEEDS_TOKEN']]);
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
 
     const admin = new WebSocket(gw.devices.url, { headers: { [NETWORK_ADMIN_TOKEN_HEADER]: gw.adminToken() } });
     const adminStatus = await new Promise((resolve) => { admin.on('unexpected-response', (_q, res) => { resolve(res.statusCode); admin.terminate(); }); admin.on('error', () => {}); });
@@ -238,8 +247,8 @@ test('the link needs a device token of a machine paired by code; the admin heade
     assert.equal(elsewhere.status, 401);
     const upgradeOnly = await fetch(`${gw.devices.base}/elsewhere`);
     assert.equal(upgradeOnly.status, 404);
-    // The same refusal from the same address in a row is recorded once.
-    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 1);
+    // The same refusal from the same address in a row is recorded once (the tokenless hello above was one, the upgrades one more).
+    assert.equal(decisions(gw, 'devices.DEVICES_LINK_NEEDS_TOKEN').length, 2);
     assert.equal(decisions(gw, 'devices.DEVICES_LINK_APP_MACHINES_ONLY').length, 1);
   } finally { await gw.close(); }
 });
@@ -333,7 +342,7 @@ test('observe mode: the link carries reads, and the router still refuses changes
 // ------------------------------------------------------------------ small parts
 
 test('ports, addresses and hub URLs', () => {
-  assert.equal(resolveDevicePort(), DEVICES_V3_DEV_PORT);
+  assert.equal(resolveDevicePort(), besidePort(DEVICES_V3_DEV_PORT) ?? DEVICES_PORT, 'the dev port until the cut-over (GATEWAY_RELEASE)');
   assert.equal(resolveDevicePort(null), DEVICES_PORT);
   assert.equal(hubBase('192.168.1.10:5760'), 'http://192.168.1.10:5760');
   assert.equal(hubBase(`ws://hub.tail.ts.net:5760${DEVICES_LINK_PATH}`), 'http://hub.tail.ts.net:5760');

@@ -112,6 +112,7 @@ export const SCREENING_REQUIRE_PROMPT_TEXT = 'No screening instructions at {path
  * Why: Only images are judged: the agent wrote the text, the approver can read it, and judging it produced noise.
  * v2: lib/assets/review.js:1-4; reference/screening-prompt.md:8-10
  * Was the fixed rule screening.includeText.
+ * Doc-only: false is the only value: src/features/uploads/screening.js sends images only.
  */
 export const SCREENING_INCLUDE_TEXT = false;
 
@@ -131,6 +132,7 @@ export const SCREENING_MAX_IMAGES_PER_CALL = 12;
  * Why: Calls for one request run one after another to spare the usage limit.
  * v2: lib/assets/review.js:460
  * Was the fixed rule screening.parallelCalls.
+ * Doc-only: 1 is the only value: src/features/uploads/screening.js runs a request's calls one after another.
  */
 export const SCREENING_PARALLEL_CALLS = 1;
 
@@ -151,6 +153,7 @@ export const SCREENING_VIEWABLE_EXTENSIONS = Object.freeze(['.png', '.jpg', '.jp
  * v2: lib/assets/review.js:392-393,427
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Was the fixed rule screening.worstVerdictWins.
+ * Doc-only: always: src/features/uploads/screening.js merges the verdicts worst-first.
  */
 export const SCREENING_WORST_VERDICT_WINS = true;
 
@@ -208,6 +211,7 @@ export const SCREENING_PROMPT_NO_IMAGES = "No images were attached. There is not
  *
  * Why: The model judges against a saved copy of the standards, fed in verbatim; it goes stale when Roblox changes them.
  * v2: lib/assets/review.js:112,136; reference/community-standards.md
+ * The path is relative to v3's own folder: v3 ships its own copy (v3/reference/, copied from v2's on 2026-12-04, parity P7), so it is there before the cut-over and, after v3 moves up to the repo root, at the root's reference/.
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule screening.standards.file.
  */
@@ -220,6 +224,7 @@ export const SCREENING_STANDARDS_FILE = 'reference/community-standards.md';
  * v2: reference/community-standards.md:1
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule screening.standards.sourceUrl.
+ * Doc-only: where the saved copy of the standards came from, for a person refreshing it.
  */
 export const SCREENING_STANDARDS_SOURCE_URL = 'https://about.roblox.com/community-standards';
 
@@ -457,6 +462,7 @@ export const SCREENING_IMAGE_KINDS = Object.freeze(['Images', 'Gamepasses', 'Gam
  * v2: lib/assets/service.js:1357-1362
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Was the rule screening.onError (a setting until 2026-12-04).
+ * Doc-only: always: a failed screening leaves the request to a person (src/features/uploads/service.js).
  */
 export const SCREENING_ON_ERROR = 'human';
 

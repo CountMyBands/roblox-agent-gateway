@@ -157,6 +157,8 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const accounts = new AccountStore(dir, { secrets, now });
   const roblox = deps.roblox ?? createRobloxClient({ fetch: deps.fetch, sleep: deps.sleep, now });
   const studio = createStudioAccess({ router, now, sleep: deps.sleep, requirePlace: deps.requirePlace });
+  // The machine a bad target_studio_id's refusal gives as an example, as v2 did ('<hub>:<id>').
+  const exampleMachine = () => String(router?.hubName?.() ?? router?.hub?.() ?? 'machine');
   /** @type {Record<string, ScreeningProvider>} one per screening engine (screening.engine, screening.fallbackEngine) */
   const providers = deps.screeningProviders
     ?? (deps.screeningProvider ? { claude: deps.screeningProvider, codex: deps.screeningProvider } : createScreeningProviders({ spawn: deps.spawn, env: deps.env, now }));
@@ -270,7 +272,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    * @param {string} tool @param {*} args @param {string} kind @param {{cookie?: boolean}} [needs]
    */
   async function targetContext(tool, args, kind, needs = {}) {
-    const parsed = parseTarget(args.target_studio_id);
+    const parsed = parseTarget(args.target_studio_id, exampleMachine());
     if ('problem' in parsed) throw new ToolError(`Every asset tool needs target_studio_id: the open Studio whose place this belongs to. ${parsed.problem}`);
     /** @type {Target} */
     const target = typeof router.target === 'function' ? router.target(parsed.fullId, tool) : parsed;
@@ -930,7 +932,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (!raw) return fail('upload_animations requires target_studio_id (machine-prefixed, from list_roblox_studios) of the Studio that holds the KeyframeSequences.');
     const paths = Array.isArray(args.instance_paths) ? args.instance_paths.map((/** @type {*} */ p) => String(p).trim()).filter(Boolean) : [];
     if (!paths.length) return fail('upload_animations requires instance_paths: a list of KeyframeSequence paths, e.g. ["game.Workspace.Rig.AnimSaves.Walk"]. The Animation Editor\'s Save creates them under <Rig>.AnimSaves.');
-    const parsed = parseTarget(raw);
+    const parsed = parseTarget(raw, exampleMachine());
     if ('problem' in parsed) return fail(`upload_animations requires explicit stateless routing. ${parsed.problem}`);
     /** @type {Target} */
     const target = typeof router.target === 'function' ? router.target(parsed.fullId, 'upload_animations') : parsed;
@@ -1170,7 +1172,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
 
   /** @param {*} args */
   async function contextTool(args) {
-    const parsed = parseTarget(args.target_studio_id);
+    const parsed = parseTarget(args.target_studio_id, exampleMachine());
     if ('problem' in parsed) throw new ToolError(`asset_context needs target_studio_id. ${parsed.problem}`);
     /** @type {Target} */
     const target = typeof router.target === 'function' ? router.target(parsed.fullId, 'asset_context') : parsed;

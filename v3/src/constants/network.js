@@ -8,9 +8,9 @@
 // ------------------------------------------------------------ ports
 
 /**
- * Port while built beside the live gateway.
+ * Port while v3 runs beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise the network.port rule (4747).
  *
- * Why: v3 listens here during development so it never takes the live gateway's port; cut-over empties it so the gateway port is used.
+ * Why: v3 listens here during development so it never takes the live gateway's port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the gateway port instead, unless a dev run asks for --beside.
  * v2: none: new in v3
  * Learned from: docs/REBUILD-PLAN.md §6.1
  * Applies to: mcp, activity
@@ -35,6 +35,15 @@ export const NETWORK_GATEWAY_INTERNAL_PORT = null;
  * Was the fixed rule network.relayInternalPort.
  */
 export const NETWORK_RELAY_INTERNAL_PORT = null;
+
+/**
+ * How many ports above the public port the gateway listens behind the doorway.
+ *
+ * Why: The doorway takes the public ports (the gateway port and the relay port) and the gateway and relay each listen one above theirs, so 4747 → 4748 and 4750 → 4751, as in v2.
+ * v2: electron/main.cjs:130-131 (port + 1, relayPort + 1)
+ * Applies to: the app shell
+ */
+export const NETWORK_INTERNAL_PORT_OFFSET = 1;
 
 /**
  * Gateway, relay and doorway listen on this PC only.
@@ -179,6 +188,145 @@ export const NETWORK_DOORWAY_NEVER_REPLAY_CHANGES = true;
  */
 export const NETWORK_DOORWAY_NEVER_REPLAY_CHANGES_TEXT = 'The gateway stopped while handling this request ({why}); it may or may not have run. Check the result before retrying.';
 
+/**
+ * After a restart, how long one machines check may take while warming (ms).
+ *
+ * Why: The doorway asks the new gateway's /api/status whether any machine is still connecting; a slow answer is treated as "not yet" and asked again.
+ * v2: lib/doorway.mjs:89 (fetchJson(..., 2000))
+ * Applies to: mcp
+ */
+export const NETWORK_DOORWAY_WARM_PROBE_TIMEOUT_MS = 2000;
+
+/**
+ * How long the doorway keeps an idle agent connection open (ms).
+ *
+ * Why: Agents reuse a connection between calls; a short keep-alive frees sockets of agents that went away.
+ * v2: lib/doorway.mjs:251 (server.keepAliveTimeout = 5000)
+ * Applies to: mcp
+ */
+export const NETWORK_DOORWAY_KEEP_ALIVE_MS = 5000;
+
+/**
+ * How long a caller has to send its request headers to the doorway (ms).
+ *
+ * Why: The request itself may be held for the whole hold window (no request timeout), but a client that never finishes its headers is cut off.
+ * v2: lib/doorway.mjs:253-254 (requestTimeout = 0, headersTimeout = 60_000)
+ * Applies to: mcp
+ */
+export const NETWORK_DOORWAY_HEADERS_TIMEOUT_MS = 60_000;
+
+/**
+ * How often an orphaned doorway checks whether to leave (ms).
+ *
+ * Why: NETWORK_DOORWAY_ORPHAN_EXIT_MS is checked on this timer; it needs no precision.
+ * v2: lib/doorway.mjs:263-268 (setInterval(..., 30_000))
+ * Applies to: mcp
+ */
+export const NETWORK_DOORWAY_ORPHAN_CHECK_MS = 30_000;
+
+/**
+ * How long the app waits for the doorway's /__doorway answer (ms).
+ *
+ * Why: The doorway answers at once when it is alive; a check that waits longer would hold up the tray timer.
+ * v2: electron/main.cjs:162-179 (fetchJson(..., 1500))
+ * Applies to: the app shell, the doorway watchdog
+ */
+export const NETWORK_DOORWAY_HEALTH_TIMEOUT_MS = 1500;
+
+/**
+ * How long the app waits for a doorway it started to answer (ms).
+ *
+ * Why: Plain node starts in well under a second; past this the app runs without a doorway and says so in desktop.log.
+ * v2: electron/main.cjs:246 (until(doorwayHealth, 8000))
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_START_WAIT_MS = 8000;
+
+/**
+ * How long the app waits for a doorway it asked to stop to go (ms).
+ *
+ * Why: A stopping doorway first answers the requests it holds; an older one that will not go is left alone and the app runs without a doorway.
+ * v2: electron/main.cjs:191-197 (until(..., 15000))
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_STOP_WAIT_MS = 15_000;
+
+/**
+ * How often the app asks while it waits for the doorway to start or stop (ms).
+ *
+ * Why: Short enough that startup is not slowed, long enough not to spin.
+ * v2: electron/main.cjs:181 (until(..., stepMs = 200))
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_POLL_MS = 200;
+
+/**
+ * Random bytes in the doorway's stop token (hex, so twice as many characters).
+ *
+ * Why: Only the app that started the doorway may stop it (POST /__doorway/stop with x-doorway-token); 24 bytes cannot be guessed.
+ * v2: electron/main.cjs:233 (crypto.randomBytes(24))
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_TOKEN_BYTES = 24;
+
+/**
+ * The header a closing gateway puts on the requests it turns away.
+ *
+ * Why: On the way out (an app restart or update) the gateway stops taking new work and answers anything that still arrives on an open connection with 503 and this header, which tells the doorway nothing was done, so it holds the request for the next gateway instead of passing the refusal on. The doorway (app/doorway.js DRAINING_HEADER) cannot import this file, so it holds the same name.
+ * v2: server.js:2990-3008 (DRAINING_HEADER, trackRequests); lib/doorway.mjs:24,157-161
+ * Applies to: mcp, dashboard
+ */
+export const NETWORK_DRAINING_HEADER = 'x-gateway-draining';
+
+/**
+ * How long a closing gateway lets calls already inside finish (ms).
+ *
+ * Why: A restart or update from the app first lets running tool calls and uploads finish (APP_QUIT_DRAIN_FIRST), for up to this long, before the process goes; new calls meanwhile wait in the doorway. Tests and dev runs close at once.
+ * v2: server.js:3337,3343-3360 (DRAIN_MS = 90_000)
+ * Applies to: mcp, the app shell
+ */
+export const NETWORK_GATEWAY_DRAIN_MS = 90_000;
+
+/**
+ * How often a draining gateway looks whether the calls inside have finished (ms).
+ *
+ * Why: Short, so a restart is not slowed once the last call ends.
+ * v2: server.js:3358 (sleep(100))
+ * Applies to: mcp, the app shell
+ */
+export const NETWORK_GATEWAY_DRAIN_POLL_MS = 100;
+
+// ------------------------------------------------------------ the doorway's watchdog (in the app)
+
+/**
+ * The app checks the doorway every (ms).
+ *
+ * Why: The doorway is its own process and can die while the app runs (on 2026-12-04 a machine-wide crash killed it and nothing served the public ports until someone relaunched it by hand); the app checks it on the tray's timer and starts a new one.
+ * v2: electron/main.cjs:685-688 (the tray's 5 s timer); electron/doorway-watchdog.cjs:1-5
+ * Learned from: 2026-12-04 (doorway died, no respawn)
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_WATCHDOG_CHECK_MS = 5000;
+
+/**
+ * Missed checks before a doorway whose process still runs counts as gone.
+ *
+ * Why: A doorway that has exited is replaced at once; one whose process is still there but does not answer (hung, or its pid now belongs to something else) gets this many checks first. The watchdog never kills anything: a respawn into a port still held just fails, and is retried.
+ * v2: electron/doorway-watchdog.cjs:7-11,39
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_WATCHDOG_SILENT_CHECKS = 3;
+
+/**
+ * Waits between failed doorway respawns (ms); the last one repeats.
+ *
+ * Why: A port held by something else would otherwise be retried every 5 s for ever; the gaps grow to a minute. While a respawn has failed, the app icon shows the badge, the dashboard shows the alert, and the window moves to the gateway's own port.
+ * v2: electron/doorway-watchdog.cjs:23 (DEFAULT_BACKOFF_MS)
+ * Applies to: the app shell
+ */
+export const NETWORK_DOORWAY_WATCHDOG_BACKOFF_MS = Object.freeze([5000, 15_000, 30_000, 60_000]);
+
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.
@@ -240,6 +388,76 @@ export const NETWORK_ADMIN_TOKEN_SECRET_NAME = 'gateway.adminToken';
  * Applies to: dashboard
  */
 export const NETWORK_ADMIN_TOKEN_BYTES = 32;
+
+// ------------------------------------------------------------ the hub's certificate (encrypted LAN sync)
+
+/**
+ * The hub's certificate file in the data folder (PEM; its private key is in the secret store).
+ *
+ * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. The gateway apps carry it over TLS pinned to this one certificate (src/tls/hubCert.js): self-signed, made once on first need, never rotated by itself, so no CA and no browser warnings. Its SHA-256 fingerprint is the pin a machine paired by code keeps with its pairing. Losing the file or the key makes a new certificate, and the paired machines must be paired again.
+ * v2: none: new in v3 (v2 synced only on the hub)
+ * Learned from: 2026-12-04 the user (Q17): LAN sync encrypted by default
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Add a machine > Code
+ */
+export const NETWORK_HUB_CERT_FILE = 'hub-cert.pem';
+
+/**
+ * Where the hub certificate's private key is kept: its name in the secret store (src/secrets/).
+ *
+ * Why: The key never goes in a plain file; a secret store that cannot be used gives a certificate for this run only (the paired machines' pin then does not match until the store works again).
+ * v2: none: new in v3
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_CERT_KEY_SECRET_NAME = 'gateway.hubCertKey';
+
+/**
+ * The hub certificate's name (its subject and issuer common name).
+ *
+ * Why: Nothing checks it (the pin is the certificate's fingerprint); it says what the certificate is to a person who looks.
+ * v2: none: new in v3
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_CERT_COMMON_NAME = 'Roblox Agent Gateway hub';
+
+/**
+ * The hub certificate's key curve (an ECDSA key; Node names it prime256v1, also called P-256).
+ *
+ * Why: Node's own crypto makes and signs with it, every TLS stack takes it, and its keys are small; no new native dependency.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_CERT_CURVE = 'prime256v1';
+
+/**
+ * The hub certificate's end date: RFC 5280's "no well-defined expiration" date.
+ *
+ * Why: It is never rotated by itself (a rotation would unpair every machine), and a pinned certificate gains nothing from expiring; the pin, not the date, is what the apps check.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_CERT_NOT_AFTER = '9999-12-31T23:59:59Z';
+
+/**
+ * The oldest TLS version the encrypted LAN link takes.
+ *
+ * Why: Both ends are the gateway's own Node (the hub's relay and the paired machine's app), so the newest version is always there.
+ * v2: none: new in v3
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_TLS_MIN_VERSION = 'TLSv1.3';
+
+/**
+ * Give up on a TLS connection to the hub that has not finished its handshake after (ms).
+ *
+ * Why: A pinned connection that hangs (the hub gone, a firewall dropping packets) closes instead of holding Studio's request open.
+ * v2: none: new in v3
+ * Applies to: rojo_connect
+ */
+export const NETWORK_HUB_TLS_CONNECT_TIMEOUT_MS = 10_000;
 
 // ------------------------------------------------------------ who is connected (MCP sessions)
 

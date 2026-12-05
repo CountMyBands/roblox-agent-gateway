@@ -48,7 +48,8 @@ test("the user's import (agent allowed) sends every copy to agent and refuses th
   for (const other of ['win', 'igloo']) {
     const p = pick(r, { asked: other });
     assert.equal(p.refusal.rule, 'playtests.allowed');
-    assert.equal(said(r, p.refusal), `Playtests are not allowed on '${other}'. They go to 'agent': leave out machine and open_test_copy picks one. (rule: Agents may open test copies here)`);
+    const where = other === 'win' ? 'the hub' : `'${other}'`;
+    assert.equal(said(r, p.refusal), `Playtests are not allowed on '${other}'. They go to 'agent': leave out machine and open_test_copy picks one. If something can only be tested on ${where}, list it as untested and tell the user. (rule: Agents may open test copies here)`);
   }
   // agent down: no fallback to the hub, and v2's wording
   const down = pick(r, { machines: [up('win'), up('agent', { state: 'down' })] });

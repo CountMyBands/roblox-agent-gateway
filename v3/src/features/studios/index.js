@@ -22,7 +22,7 @@ import { NotConnected, errorText, isServerError, isTimeout } from '../../machine
 import { fill, textOf, textResult } from '../../core/text.js';
 import { createHealth, realClock } from './health.js';
 import { createPlaces } from './places.js';
-import { describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from './identity.js';
+import { claimsProcess, describeUnknownStudio, identifyStudios, nameUnpublishedStudios, placeFromListedName } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
   HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MARKED_QUARANTINED_TEXT,
@@ -51,7 +51,7 @@ import {
  *
  * @typedef {object} Hooks  filled in by other features (see README.md); every one is optional
  * @property {(fullId: string) => *} [testCopyOf]          the test copy record when this Studio is one, else null
- * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null}|null|undefined)} [openedAs]  open_place's launch record
+ * @property {(fullId: string) => ({launched?: boolean, connectedAt?: number|null, pid?: number|null}|null|undefined)} [openedAs]  open_place's launch record
  * @property {(fullId: string) => string[]} [rojoProjectsOf] Rojo projects this window syncs (RojoLeases holders)
  * @property {(fullId: string) => ({state: string, label?: string|null}|null)} [playtestHolder] who holds its playtest turn
  *
@@ -574,6 +574,28 @@ export function createFeature(ctx) {
     return firstSeenAt - startedAt > PLAYTESTS_WARMUP_STARTUP_GRACE_MS ? { at: firstSeenAt, from: 'listed' } : { at: firstSeenAt, from: 'beforeGateway' };
   }
 
+  /**
+   * A listed Studio's OS process, for its Devices panel: the one open_place launched, else the one process its
+   * place, file or window title points to. {pid, age} (age: seconds it has run, null when the OS did not say) or {problem}.
+   * @param {string} fullId @returns {Promise<{pid: number, age: number|null}|{problem: string}>}
+   */
+  async function processOf(fullId) {
+    const machine = machineOf(fullId);
+    if (!machine || !isListed(fullId)) return { problem: 'that Studio is not open' };
+    const procs = await studioProcesses(machine);
+    if (!procs) return { problem: `the gateway cannot list the Studios on '${machine}'` };
+    // The list may be up to HEALTH_PROCESS_LIST_CACHE_MS old: its ages move on by that much.
+    const late = Math.max(0, (clock.now() - (processCache.get(machine)?.at || clock.now())) / 1000);
+    const found = (/** @type {StudioProcess} */ p) => ({ pid: p.pid, age: Number.isFinite(p.age) ? Math.round(Number(p.age) + late) : null });
+    const launched = hooks.openedAs?.(fullId)?.pid;
+    const own = launched ? procs.find((p) => p.pid === launched) : null;
+    if (own) return found(own);
+    const identity = identityOf(fullId, listed.get(machine)?.get(fullId)?.name ?? null);
+    const matches = procs.filter((p) => claimsProcess(/** @type {*} */ (identity), p));
+    if (matches.length === 1) return found(matches[0]);
+    return { problem: matches.length ? `${matches.length} Studio processes on '${machine}' match it` : `no Studio process on '${machine}' matches it` };
+  }
+
   /** A call is running on it, or an agent holds its playtest turn. @param {string} fullId */
   const inUse = (fullId) => busy(fullId) > 0 || Boolean(hooks.playtestHolder?.(fullId));
 
@@ -630,7 +652,7 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf,
     guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },

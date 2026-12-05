@@ -63,9 +63,10 @@ export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} *
  * @param {() => TestCopiesForClose|null} o.testCopies     the test-copies feature, once attached
  * @param {(targetStudioId: string) => Holder|null} [o.playtestHolder]  the playtests feature's holder of a window
  * @param {() => number} [o.now]
+ * @param {() => string} [o.exampleMachine]  the machine name refusals give as an example (the hub)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is closed unless the gateway is in full mode
  */
-export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now }) {
+export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now, exampleMachine = () => 'machine' }) {
   /** @param {Record<string, *>} value */
   const reply = (value) => value;
 
@@ -73,7 +74,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
   const refuse = (id, reason, init, extra = {}) => {
     const machine = id.includes(':') ? id.slice(0, id.indexOf(':')) : undefined;
     const d = activity.decide({ action: 'refuse', machine, studio: id, ...init });
-    return reply({ ok: false, status: 'refused', reason, target_studio_id: id, closed: false, error: d.forAgent(), ...extra });
+    return reply({ ok: false, status: 'refused', reason, ...(id ? { target_studio_id: id } : {}), closed: false, error: d.forAgent(), ...extra });
   };
 
   /** @param {string} id */
@@ -112,7 +113,8 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     const id = String(args.target_studio_id ?? '').trim();
     const colon = id.indexOf(':');
     if (colon <= 0 || !id.slice(colon + 1)) {
-      return refuse(id, 'bad_target', { constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', summary: `Refused close_studio: no usable target_studio_id ('${id}')`, agentText: `Invalid target_studio_id '${id}'. Call list_roblox_studios and use the full machine-prefixed id.` });
+      // v2's words (studio-closer.js:125-126); refuse leaves out target_studio_id when none was given.
+      return refuse(id, 'bad_target', { constant: 'tools.TOOLS_REQUIRE_TARGET_STUDIO_ID', summary: `Refused close_studio: no usable target_studio_id ('${id}')`, agentText: `Invalid target_studio_id '${id || '(missing)'}'. Call list_roblox_studios and use the full machine-prefixed id, for example '${exampleMachine()}:<id>'.` });
     }
     const machine = id.slice(0, colon);
     // GATEWAY_MODE: while the gateway only watches, no Studio is closed (the router refuses close_studio first; this covers callers inside the gateway).

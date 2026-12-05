@@ -19,6 +19,7 @@ import {
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_TUNNEL_RETRY_MIN_MS, ROJO_TUNNEL_UP_WAIT_MS,
 } from '../src/constants/rojo.js';
 import { STUDIO_HOST_RESULT_MARK } from '../src/constants/launches.js';
+import { makeSelfSignedCert } from '../src/tls/hubCert.js';
 
 const MAC_SYNCS = { 'rojo.maySync': 'yes' };
 const TAILNET_IP = '100.101.102.103';
@@ -192,48 +193,145 @@ test('a link rojo.links.allowed does not allow is refused naming the rule; an al
   assert.equal(ts.feature.leases.holderOf(ts.harbor.id), null);
 });
 
-test('Tailscale and LAN: Rojo stays on loopback, a relay on that address lets in only the lease holder\'s machine, and goes after', async () => {
-  for (const [link, ip, other] of [['tailscale', TAILNET_IP, 'lan'], ['lan', LAN_IP, 'tailscale']]) {
-    const w = await world({ links: ['thisPC', link], addresses: { tailscale: TAILNET_IP, lan: LAN_IP } });
-    await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
-    const first = w.procs.onPort(w.harbor.port);
-    assert.deepEqual(first.args.slice(2, 4), ['--address', '127.0.0.1']);
+test('Tailscale: Rojo stays on loopback, a relay on the tailnet address lets in only the lease holder\'s machine, and goes after', async () => {
+  const w = await world({ links: ['thisPC', 'tailscale'], addresses: { tailscale: TAILNET_IP, lan: LAN_IP } });
+  await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
+  const first = w.procs.onPort(w.harbor.port);
+  assert.deepEqual(first.args.slice(2, 4), ['--address', '127.0.0.1']);
 
-    const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
-    assert.equal(r.isError, false, r.text);
-    assert.equal(w.feature.leases.holderOf(w.harbor.id).link, link);
-    // Rojo was not touched: still the same loopback server. The relay listens on that address, on the project's port.
-    assert.equal(w.procs.killed.length, 0);
-    assert.equal(w.procs.onPort(w.harbor.port).pid, first.pid);
-    assert.deepEqual(w.procs.spawned.map((p) => p.args.slice(2, 4)), [['--address', '127.0.0.1']], `${link}: never rojo serve --address ${ip}`);
-    assert.deepEqual(w.relays.live(), [`${ip}:${w.harbor.port}`]);
-    assert.equal(w.relays.made[0].o.targetPort, w.harbor.port);
-    assert.equal(w.feature.api.list().find((p) => p.id === w.harbor.id).host, ip, 'the project list points the plugin at the relay');
-    assert.equal(w.studios.scripts.at(-1).host, ip);
-    assert.equal(w.feature.api.map().find((e) => e.project === w.harbor.id).link, link);
-    assert.equal(w.ssh.runs.length, 0, `${link} needs no project tunnel (and this world has no plugin API to forward)`);
-    assert.notEqual(link, other);
-    // Who it lets in: the Mac's plugin (it holds the lease), not the hub's, not an unknown or missing secret.
-    const check = w.relays.made[0].o.check;
-    const secrets = { agent: await w.feature.pluginSecrets.issue('agent'), win: await w.feature.pluginSecrets.issue('win') };
-    assert.deepEqual(await check(secrets.agent), { ok: true });
-    assert.equal((await check(secrets.win)).status, 403);
-    assert.equal((await check('ab'.repeat(32))).status, 401);
-    assert.equal((await check(undefined)).status, 401);
+  const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'tailscale');
+  // Rojo was not touched: still the same loopback server. The relay listens on that address, on the project's port.
+  assert.equal(w.procs.killed.length, 0);
+  assert.equal(w.procs.onPort(w.harbor.port).pid, first.pid);
+  assert.deepEqual(w.procs.spawned.map((p) => p.args.slice(2, 4)), [['--address', '127.0.0.1']], 'never rojo serve --address on the tailnet');
+  assert.deepEqual(w.relays.live(), [`${TAILNET_IP}:${w.harbor.port}`]);
+  assert.equal(w.relays.made[0].o.targetPort, w.harbor.port);
+  assert.equal(w.relays.made[0].o.tls, undefined, 'Tailscale stays plain HTTP: WireGuard encrypts it, and Studio connects to it directly');
+  assert.equal(w.feature.api.list().find((p) => p.id === w.harbor.id).host, TAILNET_IP, 'the project list points the plugin at the relay');
+  assert.equal(w.studios.scripts.at(-1).host, TAILNET_IP);
+  assert.equal(w.feature.api.map().find((e) => e.project === w.harbor.id).link, 'tailscale');
+  assert.equal(w.ssh.runs.length, 0, 'tailscale needs no project tunnel (and this world has no plugin API to forward)');
+  // Who it lets in: the Mac's plugin (it holds the lease), not the hub's, not an unknown or missing secret.
+  const check = w.relays.made[0].o.check;
+  const secrets = { agent: await w.feature.pluginSecrets.issue('agent'), win: await w.feature.pluginSecrets.issue('win') };
+  assert.deepEqual(await check(secrets.agent), { ok: true });
+  assert.equal((await check(secrets.win)).status, 403);
+  assert.equal((await check('ab'.repeat(32))).status, 401);
+  assert.equal((await check(undefined)).status, 401);
 
-    // Disconnecting closes the relay and points the list back at localhost.
-    await w.call('rojo_connect', { target_studio_id: 'agent:mac', action: 'disconnect' });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(w.relays.live(), []);
-    assert.equal(w.procs.onPort(w.harbor.port).pid, first.pid, 'Rojo never restarted');
-    assert.equal(w.feature.api.list().find((p) => p.id === w.harbor.id).host, 'localhost');
-  }
+  // Disconnecting closes the relay and points the list back at localhost.
+  await w.call('rojo_connect', { target_studio_id: 'agent:mac', action: 'disconnect' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(w.relays.live(), []);
+  assert.equal(w.procs.onPort(w.harbor.port).pid, first.pid, 'Rojo never restarted');
+  assert.equal(w.feature.api.list().find((p) => p.id === w.harbor.id).host, 'localhost');
+});
+
+/**
+ * Hollow Game on the hub and 'imac', a machine paired by code whose app answers rojo.forwards (a fake device link),
+ * plus the Mac reached over SSH; LAN allowed. The hub's certificate is a real one, made here.
+ */
+async function lanWorld({ links = ['thisPC', 'lan'], answer = null } = {}) {
+  const calls = [];
+  const state = { connected: true, connectedAt: '2026-12-04T10:00:00.000Z' };
+  const devices = {
+    call: async (machine, method, params) => {
+      calls.push({ machine, method, params });
+      return answer ? answer(params) : { forwards: params.forwards.map((f) => ({ ...f, listening: f.port })) };
+    },
+    describe: () => ({ ...state }),
+  };
+  const cert = makeSelfSignedCert();
+  const w = await createRojoWorld({
+    machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'imac', device: true }],
+    values: { global: { 'rojo.links.allowed': links }, machines: { agent: MAC_SYNCS, imac: MAC_SYNCS } },
+    gatewayWindows: ['agent:mac', 'imac:one'], addresses: { tailscale: null, lan: LAN_IP },
+    deps: { devices, hubCert: { ensure: async () => cert, pin: () => cert.pin } },
+  });
+  w.studios.add('win:copy', { name: 'Hollow Game copy', placeId: 555, testCopy: true }).add('agent:mac', { name: 'Hollow Game', placeId: 555 }).add('imac:one', { name: 'Hollow Game', placeId: 555 });
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) }).project;
+  return { ...w, harbor, calls, state, cert };
+}
+
+test('LAN, encrypted: a machine paired by code gets a TLS relay, Studio points at its own loopback, and its app is told the port to carry', async () => {
+  const w = await lanWorld();
+  await w.call('rojo_project', { action: 'start', project: 'Hollow Game' });
+  const r = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'lan');
+  // The relay on the LAN address, at the project's port, with the hub's certificate: never plain HTTP.
+  assert.deepEqual(w.relays.live(), [`${LAN_IP}:${w.harbor.port}`]);
+  assert.equal(typeof w.relays.made[0].o.tls, 'function');
+  assert.equal((await w.relays.made[0].o.tls()).pin, w.cert.pin);
+  // Studio there connects to its own machine; the app carries it.
+  assert.equal(w.feature.api.list().find((p) => p.id === w.harbor.id).host, 'localhost');
+  assert.equal(w.studios.scripts.at(-1).host, 'localhost');
+  assert.deepEqual(w.calls.map((c) => [c.machine, c.method, c.params.forwards]), [['imac', 'rojo.forwards', [{ port: w.harbor.port, host: LAN_IP, relayPort: w.harbor.port }]]]);
+  assert.deepEqual(w.procs.spawned.map((p) => p.args.slice(2, 4)), [['--address', '127.0.0.1']], 'Rojo itself stays on loopback');
+  // The relay's check is unchanged: only the holder's secret.
+  const check = w.relays.made[0].o.check;
+  assert.deepEqual(await check(await w.feature.pluginSecrets.issue('imac')), { ok: true });
+  assert.equal((await check(await w.feature.pluginSecrets.issue('agent'))).status, 403);
+
+  // Nothing changed: nothing is sent again. The app connects again: it is told again.
+  await w.feature.links.reconcile(w.feature.leases.list());
+  assert.equal(w.calls.length, 1);
+  w.state.connectedAt = '2026-12-04T10:05:00.000Z';
+  await w.feature.links.reconcile(w.feature.leases.list());
+  assert.equal(w.calls.length, 2);
+  assert.deepEqual(w.calls[1].params.forwards, w.calls[0].params.forwards);
+
+  // Disconnecting closes the relay and tells the app to carry nothing.
+  await w.call('rojo_connect', { target_studio_id: 'imac:one', action: 'disconnect' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(w.relays.live(), []);
+  assert.deepEqual(w.calls.at(-1).params.forwards, []);
+  assert.deepEqual(w.feature.links.forwards(), []);
+});
+
+test('LAN, encrypted: an app that cannot carry it, or is not connected, fails the connect with why and frees the lease', async () => {
+  const w = await lanWorld({ answer: (params) => ({ forwards: params.forwards.map((f) => ({ ...f, listening: f.port, error: "the hub at 192.168.1.20 showed a certificate that is not the one this machine was paired with; pair this machine again" })) }) });
+  const r = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.equal(r.isError, true);
+  assert.match(r.value.error, /^The gateway could not carry Hollow Game to 'imac' over the LAN, encrypted: port \d+: the hub at .* not the one this machine was paired with; pair this machine again\.$/);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+  assert.equal(w.studios.scripts.length, 0, 'Studio is not pointed at a port nobody carries');
+
+  const old = await lanWorld({ answer: () => { throw new Error("this app has no 'rojo.forwards'; update it"); } });
+  const o = await old.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.match(o.value.error, /encrypted: this app has no 'rojo\.forwards'; update it\.$/);
+
+  const off = await lanWorld();
+  off.state.connected = false;
+  const f = await off.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
+  assert.match(f.value.error, /encrypted: 'imac''s gateway app is not connected\.$/);
+  assert.equal(off.calls.length, 0);
+});
+
+test('LAN to a machine reached over SSH is refused naming ROJO_LINKS_LAN_ENCRYPTED, never sent in the clear; with the SSH tunnel allowed it uses that', async () => {
+  const w = await lanWorld();
+  const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code; 'agent' is reached over SSH, so it syncs over its SSH tunnel\. .*\(fixed in code: rojo\.ROJO_LINKS_LAN_ENCRYPTED\)$/);
+  const d = w.decisions().find((x) => x.constant === 'rojo.ROJO_LINKS_LAN_ENCRYPTED');
+  assert.equal(d.action, 'refuse');
+  assert.match(d.summary, /'agent' is reached over SSH, whose tunnel is the encrypted way there/);
+  assert.deepEqual(w.relays.made, [], 'no relay was opened for it');
+  const picker = w.feature.api.windows(w.harbor.id).windows.find((x) => x.target_studio_id === 'agent:mac');
+  assert.deepEqual({ allowed: picker.allowed, reason: picker.reason }, { allowed: false, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED' });
+
+  const both = await lanWorld({ links: ['thisPC', 'sshTunnel', 'lan'] });
+  const ok = await both.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(both.feature.leases.holderOf(both.harbor.id).link, 'sshTunnel');
 });
 
 test('a relay that cannot listen fails the connect with why and frees the lease', async () => {
-  const w = await world({ links: ['thisPC', 'lan'], addresses: { tailscale: null, lan: LAN_IP } });
+  const w = await lanWorld();
   w.relays.fail = 'could not listen on 192.168.1.20:34900 (EADDRINUSE)';
-  const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  const r = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
   assert.equal(r.isError, true);
   assert.match(r.value.error, /^The gateway could not offer Hollow Game over the LAN: could not listen on .*EADDRINUSE/);
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
@@ -241,7 +339,7 @@ test('a relay that cannot listen fails the connect with why and frees the lease'
   assert.equal(w.studios.scripts.length, 0, 'the plugin is not pointed at an address nothing listens on');
   // The next connect tries again.
   w.relays.fail = null;
-  const again = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  const again = await w.call('rojo_connect', { target_studio_id: 'imac:one', project: 'Hollow Game' });
   assert.equal(again.isError, false, again.text);
   assert.deepEqual(w.relays.live(), [`${LAN_IP}:${w.harbor.port}`]);
 });
@@ -258,6 +356,8 @@ test('the SSH tunnel wins when both it and Tailscale are allowed; the rule says 
   assert.deepEqual(chooseLink({ rules: r, host: 'win', machine: 'win', project: 'p', order: ROJO_LINKS_PREFERENCE, reach }), { link: 'thisPC' });
   assert.deepEqual(createRegistry().get('rojo.links.allowed'), ['thisPC', 'sshTunnel'], 'the SSH tunnel is on by default (the user, 2026-12-04)');
   assert.match(createRegistry().def('rojo.links.allowed').why, /tailscale and lan offer it .* through the gateway's relay, which lets in only the machine in your gateway that holds the sync/);
+  assert.match(createRegistry().def('rojo.links.allowed').why, /on the LAN the gateway app on a machine paired by code carries it encrypted/);
+  assert.doesNotMatch(createRegistry().def('rojo.links.allowed').why, /not encrypted/);
   assert.doesNotMatch(createRegistry().def('rojo.links.allowed').why, /can then read your source/);
 });
 

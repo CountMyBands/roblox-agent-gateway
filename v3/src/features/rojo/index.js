@@ -7,11 +7,12 @@
 //   sync.js      who syncs what (exclusive leases), the Studio side, the picker, the map
 //   links.js     how a project reaches a Studio on another machine (SSH tunnel, Tailscale, LAN)
 //   tunnel.js    one ssh -R forward, retried on its own
-//   relay.js     the Tailscale/LAN relay in front of the loopback Rojo (the lease holder's secret only)
+//   relay.js     the Tailscale/LAN relay in front of the loopback Rojo (the lease holder's secret only; the LAN over TLS)
 //   manager.js   the plugin API (HTTP, loopback only)
 //   pluginApi.js the gateway's own plugin's side of it (plugin/: the vendored plugin, model.js)
 //   pluginSecrets.js each machine's plugin secret (kept hashed in the secret store)
 //   remote.js    `rojo serve` on a machine other than the hub, over its SSH link
+//   pluginUpdates.js an out-of-date plugin reinstalled on its machine, its window restarted or told to
 // The leases are kept in ROJO_LEASES_FILE across restarts (ROJO_LEASES_KEEP_ACROSS_RESTARTS).
 //   adapters.js  processes, probes, the Rojo program and plugin files (fakes.js in tests)
 // v2: lib/rojo-projects.js, lib/rojo-tools.js; server.js:2789-2829, 3024, 3296-3324.
@@ -27,9 +28,13 @@ import { createSync } from './sync.js';
 import { createManager } from './manager.js';
 import { createLinks } from './links.js';
 import { createRemoteProcesses } from './remote.js';
+import { createPicker, hubHome, hubOs } from './picker.js';
+import { sshVia } from '../../machines/hosts/common.js';
 import { createPluginApi } from './pluginApi.js';
 import { createPluginSecrets } from './pluginSecrets.js';
-import { PLUGIN_BUILD, pluginModel } from './plugin/model.js';
+import { besidePort } from '../../core/beside.js';
+import { PLUGIN_BUILD, buildId, pluginModel } from './plugin/model.js';
+import { createPluginUpdates } from './pluginUpdates.js';
 import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
@@ -53,7 +58,8 @@ import {
  * @property {import('../../secrets/index.js').SecretStore} [secrets]  where the machines' plugin secrets are kept (hashed); default one in memory (this run only)
  * @property {string} [pluginsDir]              this PC's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER (Windows) or ROJO_PLUGIN_INSTALL_FOLDER_MAC
  * @property {import('../../machines/hosts/common.js').Run} [run]  the process runner, for installing the plugin on another machine and running Rojo there over SSH (tests: a fake); unset: neither
- * @property {{call: (machine: string, method: string, params?: *) => Promise<*>}} [devices]  the device link (machines/deviceLink.js), for installing the plugin on a machine paired by code through its app; unset: not there
+ * @property {{call: (machine: string, method: string, params?: *) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string}}} [devices]  the device link (machines/deviceLink.js), for installing the plugin on a machine paired by code through its app, and its encrypted LAN sync (rojo.forwards); unset: not there
+ * @property {import('../../tls/hubCert.js').HubCertSource} [hubCert]  the hub's certificate the LAN relay serves (tls/hubCert.js); unset: no LAN sync (never unencrypted)
  * @property {import('./tunnel.js').Spawn} [spawn]  starts the SSH tunnels' ssh processes; tests pass a fake, never real ssh
  * @property {() => import('./adapters.js').HubAddresses} [addresses]  this PC's tailnet and LAN addresses; default from its network interfaces
  * @property {(o: import('./relay.js').RelayOptions) => import('./relay.js').Relay} [relay]  makes the Tailscale/LAN relays; default relay.js (tests: fakes, or one on loopback)
@@ -61,7 +67,14 @@ import {
  * @property {RojoLeases} [leases]              share the gateway's leases (so the studios feature's rojoProjectsOf sees them)
  * @property {import('./sync.js').SyncDeps['studios']} [studios]  the studios feature's state (studios.studios)
  * @property {(fullId: string) => boolean} [isGatewayWindow]       the gateway opened this window (test copy or open_place launch)
+ * @property {(fullId: string, o: {stillIdle: () => boolean, why: string}) => Promise<import('./pluginUpdates.js').RestartResult>} [restartWindow]
+ *   the launch feature's restart (an idle window the gateway opened, closed and reopened) for a plugin update; unset: none restarted
+ * @property {(fullId: string) => boolean} [isBusy]                 an agent call is in flight there, or a playtest turn (studios inUse)
+ * @property {(fullId: string) => number|null} [lastCallAt]         when the last call to that window started (studios lastCallAt)
+ * @property {boolean} [installMissing]        install the plugin on every connected machine with no copy of this build (default true; createRojoWorld turns it off unless a test asks)
  * @property {(ms: number) => Promise<void>} [sleep]
+ * @property {string} [pickerHome]              the hub's home folder for the "Host a Rojo project here" picker (picker.js); default os.homedir(). Tests and the demo pass a temp folder
+ * @property {'windows'|'mac'} [pickerOs]       the hub's OS for the picker's folders; default this PC's
  */
 
 /** v2's reply: the value as JSON text and structuredContent; an error when it has one. @param {Record<string, *>} value @param {boolean} [isError] @returns {ToolResult} */
@@ -80,7 +93,7 @@ export function createFeature(ctx) {
   const { rules, activity, router, dataDir, deps = {} } = ctx;
   const now = ctx.now ?? Date.now;
   // While v3 is built beside the live gateway, its plugin API stays off v2's port (ROJO_MANAGER_V3_DEV_PORT).
-  const managerPort = deps.managerPort === undefined ? (ROJO_MANAGER_V3_DEV_PORT ?? ROJO_MANAGER_PORT) : deps.managerPort;
+  const managerPort = deps.managerPort === undefined ? (besidePort(ROJO_MANAGER_V3_DEV_PORT) ?? ROJO_MANAGER_PORT) : deps.managerPort;
   const leases = deps.leases ?? new RojoLeases({ rules });
   const sleep = deps.sleep ?? ((/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms)));
 
@@ -113,8 +126,9 @@ export function createFeature(ctx) {
     rules, activity, router, dataDir, now, processes: deps.processes ?? realProcesses,
     rojoCommand: deps.rojoCommand ?? (() => resolveRojoCommand({ dataDir, env: deps.env })),
     sleep, managerPort: managerPort ?? ROJO_MANAGER_PORT, remote: remoteFor,
-    // Every polling pass frees leases whose windows have been gone too long, and keeps the tunnels in line (a machine allowed to sync since).
-    onTick: () => { sync.sweep(); void links.reconcile(leases.list()); },
+    // Every polling pass frees leases whose windows have been gone too long, and keeps the tunnels in line (a machine allowed to sync since);
+    // windows still on an older plugin are restarted when due (pluginUpdates.js).
+    onTick: () => { sync.sweep(); void links.reconcile(leases.list()); void updates.tick(); },
   });
   const links = createLinks({
     rules, activity, router, projects, now, sleep, managerPort, ...(deps.spawn ? { spawn: deps.spawn } : {}),
@@ -123,6 +137,8 @@ export function createFeature(ctx) {
     machineOf: (secret) => pluginSecrets.machineOf(secret),
     holderOf: (id) => leases.holderOf(id)?.machine ?? null,
     ...(deps.relay ? { relay: deps.relay } : {}),
+    // Encrypted LAN sync: the relay serves the hub's certificate; a machine paired by code carries it through its app.
+    devices: deps.devices ?? null, hubCert: deps.hubCert ?? null,
   });
 
   // ------------------------------------------------------------ the leases on disk (ROJO_LEASES_FILE)
@@ -190,7 +206,32 @@ export function createFeature(ctx) {
   }
 
   const sync = createSync({ rules, activity, router, projects, leases, now, deps: { studios: deps.studios, isGatewayWindow: deps.isGatewayWindow, links, onChange: leasesChanged } });
-  const plugin = createPluginApi({ activity, router, projects, leases, sync, links });
+  // The plugin file an install writes: the gateway's build (ROJO_PLUGIN_MANAGED), else Rojo Multiplex.
+  const pluginFileToInstall = () => (ROJO_PLUGIN_MANAGED
+    ? (deps.pluginFile === undefined ? PLUGIN_BUILD : deps.pluginFile)
+    : (deps.legacyPluginFile === undefined ? bundledPlugin() : deps.legacyPluginFile));
+  /** The id of the build an install writes now (read again when the file changes, as after `npm run build:plugin`). @type {{key: string, id: string|null}|null} */
+  let buildCache = null;
+  const currentBuild = () => {
+    const file = ROJO_PLUGIN_MANAGED ? pluginFileToInstall() : null;
+    if (!file) return null;
+    let st;
+    try { st = fs.statSync(file); } catch { return null; }
+    const key = `${file}|${st.mtimeMs}|${st.size}`;
+    if (buildCache?.key !== key) buildCache = { key, id: buildId(fs.readFileSync(file, 'utf8')) };
+    return buildCache.id;
+  };
+  const updates = createPluginUpdates({
+    activity, router, dataDir, now, currentBuild,
+    install: (machine) => installPlugin({ machine }),
+    restartWindow: deps.restartWindow ?? null,
+    isGatewayWindow: deps.isGatewayWindow ?? ((id) => sync.gatewayWindow(id)),
+    isBusy: deps.isBusy, lastCallAt: deps.lastCallAt,
+    isListed: (id) => sync.isListed(id),
+    windows: () => sync.snapshot(),
+    installMissing: deps.installMissing !== false,
+  });
+  const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates });
   const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, machines: () => [...(router.backends?.keys?.() ?? [])] });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)
@@ -231,9 +272,7 @@ export function createFeature(ctx) {
    * @param {{machine?: *}} [o] @returns {Promise<{installed: string, removed: string[], machine: string|null}|{error: string}>}
    */
   async function installPlugin({ machine } = {}) {
-    const file = ROJO_PLUGIN_MANAGED
-      ? (deps.pluginFile === undefined ? PLUGIN_BUILD : deps.pluginFile)
-      : (deps.legacyPluginFile === undefined ? bundledPlugin() : deps.legacyPluginFile);
+    const file = pluginFileToInstall();
     if (!file || !fs.existsSync(file)) {
       return { error: ROJO_PLUGIN_MANAGED ? "The gateway's plugin is not built (npm run build:plugin)." : 'The gateway has no bundled Rojo Multiplex plugin to install.' };
     }
@@ -251,6 +290,7 @@ export function createFeature(ctx) {
       const where = id ?? router.hub?.() ?? '';
       const { installed: destination, removed } = writePluginFiles({ dir: deps.pluginsDir ?? pluginsFolder(deps.env), name, bytes: await bytesFor(where, false), remove: old });
       activity.event({ type: 'rojo', ...(id ? { machine: id } : {}), message: `installed ${what} at ${destination}${removed.length ? ` (removed ${removed.map((f) => path.basename(f)).join(', ')})` : ''}` });
+      if (ROJO_PLUGIN_MANAGED && where) updates.recordInstall(where);
       return { installed: destination, removed, machine: where || null };
     }
     const remoteId = /** @type {string} */ (id);
@@ -275,6 +315,7 @@ export function createFeature(ctx) {
       } catch (e) { return failed(e); }
     }
     activity.event({ type: 'rojo', machine: remoteId, message: `installed ${what} on '${id}' at ${out.installed}${out.removed.length ? ` (removed ${out.removed.map((f) => f.split(/[\\/]/).pop()).join(', ')})` : ''}` });
+    if (ROJO_PLUGIN_MANAGED) updates.recordInstall(remoteId);
     return { installed: out.installed, removed: out.removed, machine: remoteId };
   }
 
@@ -284,6 +325,20 @@ export function createFeature(ctx) {
     if ('error' in procs) return { error: procs.error, ...(router.backends?.get(host) ? {} : { notFound: true }) };
     return projects.addRemote(host, projectPath, { start });
   }
+
+  // The "Host a Rojo project here" picker (picker.js): the hub reads its own
+  // disk; another machine is reached as its Rojo is (remoteFor: a Mac over SSH).
+  const picker = createPicker({
+    hub: () => router.hub?.() ?? null,
+    host: (machine) => {
+      if (machine && machine === router.hub?.()) return { kind: 'local', os: deps.pickerOs ?? hubOs(), home: deps.pickerHome ?? hubHome() };
+      const procs = remoteFor(machine);
+      if ('error' in procs) return { error: procs.error, ...(router.backends?.get(machine) ? {} : { notFound: true }) };
+      return { kind: 'ssh', os: 'mac', via: sshVia(router.backends.get(machine).machine) };
+    },
+    projects: () => projects.list(),
+    activity, run: deps.run, dataDir, now,
+  });
 
   const api = {
     list: () => projects.list(),
@@ -295,11 +350,33 @@ export function createFeature(ctx) {
      * @param {{projectPath?: *, start?: boolean, machine?: *}} o
      */
     add({ projectPath, start = false, machine }) {
-      /** @param {*} out */
-      const answer = (out) => (out.refusal ? refused(out.refusal) : out);
       const host = machine == null || machine === '' ? null : String(machine);
+      /** @param {*} out */
+      const answer = (out) => {
+        // The picker's Recent list remembers every project added, removed or not since.
+        if (out.project) picker.remember(out.project.machine ?? host ?? router.hub?.() ?? '', out.project);
+        return out.refusal ? refused(out.refusal) : out;
+      };
       if (host && host !== router.hub?.()) return addOn(host, projectPath, start).then(answer);
       return answer(projects.add(projectPath, { start }));
+    },
+    /** The picker on a machine: its recent and found projects. @param {string} machine */
+    pickerDetect: (machine) => picker.detect(String(machine ?? '')),
+    /** The picker's autocomplete: one folder on a machine. @param {string} machine @param {*} dir */
+    pickerList: (machine, dir) => picker.list(String(machine ?? ''), dir),
+    /**
+     * Clones a git link on a machine (picker.js clone), then adds its project
+     * file there and starts it, as an add with start does. Several project
+     * files: the answer lists them for the window to pick one. None: the
+     * answer says where the clone is.
+     * @param {string} machine @param {*} url
+     */
+    async cloneAndHost(machine, url) {
+      const out = await picker.clone(String(machine ?? ''), url);
+      if ('error' in out) return out;
+      if (out.projects.length !== 1) return { cloned: out.dir, projects: out.projects };
+      const added = await api.add({ projectPath: out.projects[0], start: true, machine });
+      return { cloned: out.dir, projects: out.projects, ...added };
     },
     /** The machine a project's server runs on when it is not this PC, else null. @param {string} id */
     remoteHost(id) {
@@ -366,6 +443,8 @@ export function createFeature(ctx) {
     },
     /** The Devices map's rojo list. */
     map: () => sync.map(),
+    /** This window still runs an older plugin than the one on its machine: Devices shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT. @param {string} fullId */
+    pluginRestart: (fullId) => updates.restartNeeded(fullId),
   };
 
   const manager = managerPort === null ? null : createManager({ api, activity, port: managerPort });
@@ -588,6 +667,8 @@ export function createFeature(ctx) {
     links,
     api,
     manager,
+    /** Keeping every machine's plugin current (pluginUpdates.js). */
+    updates,
     /** Frees leases whose windows have been gone too long (also every polling pass). */
     sweepLeases: () => sync.sweep(),
     revalidateLeases,

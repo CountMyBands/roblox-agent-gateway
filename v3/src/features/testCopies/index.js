@@ -38,8 +38,10 @@ export function createFeature(ctx) {
   /** @type {NodeJS.Timeout|null} */
   let first = null;
   let sweeping = false;
+  // Set by stop(): a sweep due while the gateway shuts down asks stopped backends, which would start them again (v2: draining).
+  let stopping = false;
   const sweep = async () => {
-    if (sweeping) return;
+    if (sweeping || stopping) return;
     sweeping = true;
     try { await copies.sweep(); } catch (e) {
       activity.event({ type: 'test-copy', message: `closing unused test copies failed: ${e instanceof Error ? e.message : e}` });
@@ -76,6 +78,7 @@ export function createFeature(ctx) {
     sweep,
     start() {
       if (timer) return;
+      stopping = false;
       // GATEWAY_MODE: no sweep timers while the gateway only watches (each sweep would refuse anyway).
       if (guard.blocked('sweep', { summary: 'Did not start the test-copy sweeps (idle, unresponsive or stray Studios are left open and their files kept): observe mode' })) return;
       timer = setInterval(() => { void sweep(); }, TEST_COPIES_SWEEP_MS);
@@ -84,6 +87,7 @@ export function createFeature(ctx) {
       first.unref?.();
     },
     stop() {
+      stopping = true;
       if (timer) clearInterval(timer);
       if (first) clearTimeout(first);
       timer = null;

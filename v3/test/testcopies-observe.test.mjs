@@ -182,8 +182,9 @@ test("v2's copies are never v3's test copies: not swept, not counted, not closed
   assert.ok(s.agent.files.has(V2_COPY));
 });
 
-test('a gateway in GATEWAY_MODE (observe) never starts the sweeps', async () => {
-  const g = await startGateway([mockMachine('win')]);
+test('a gateway in observe mode never starts the sweeps', async () => {
+  // Explicit: GATEWAY_MODE itself turns full at the cut-over (GATEWAY_RELEASE), and dev runs beside v2 pass observe.
+  const g = await startGateway([mockMachine('win')], { mode: 'observe' });
   try {
     assert.equal(g.gw.router.mode, 'observe');
     const entries = await g.activity();

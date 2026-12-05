@@ -4,6 +4,7 @@
 // them"). The settings a person can change are in src/rules/catalog/tools.js.
 // Each constant says what it is, why it has this value and where it lived in
 // v2. Conventions: README.md.
+import { GATEWAY_RELEASE } from './app.js';
 
 // ------------------------------------------------------------ disabling
 
@@ -16,14 +17,6 @@
  */
 export const TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE = true;
 
-/**
- * Forget turned-off tools nobody offers.
- *
- * Why: Saving the Tools page keeps only names some connected machine or the gateway provides.
- * v2: server.js:3166-3173
- * Was the fixed rule tools.disabled.dropUnknown.
- */
-export const TOOLS_DISABLED_DROP_UNKNOWN = true;
 
 // -------------------------------------------------------- the catalog
 
@@ -246,7 +239,7 @@ export const TOOLS_INTENT_OPTIONAL_FOR = Object.freeze([
 /**
  * Studio tools replaced by the gateway's.
  *
- * Why: Roblox's own upload_image uploads from a URL as the Studio's user with no approval, so it is turned off once in favour of upload_images; the user can turn it back on.
+ * Why: Roblox's own upload_image uploads from a URL as the Studio's user with no approval, so the gateway never lists it and refuses every call to it; agents upload with upload_images, which waits for approval. Nobody can turn it back on (v2's dashboard could).
  * Same for everyone: Roblox's upload_image skips the approval gate, so it is always replaced by upload_images.
  * v2: server.js:167-170,791-794 (assets.shadowedBackendTools)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
@@ -265,12 +258,12 @@ export const TOOLS_SHADOWED = Object.freeze(['upload_image']);
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: tools
  * Agents are told: GATEWAY_MODE_TEXT.
- * The cut-over commit sets this to 'full'. Until then a gateway built for a
+ * The cut-over commit makes this 'full' (GATEWAY_RELEASE). Until then a gateway built for a
  * test or a dev run may pass its own mode (createGateway({mode}), new
  * Router({mode})); the router holds it as router.mode and everything reads it there.
  * Was the rule gateway.mode (a setting until 2026-12-04).
  */
-export const GATEWAY_MODE = 'observe';
+export const GATEWAY_MODE = GATEWAY_RELEASE ? 'full' : 'observe';
 
 /**
  * What agents are told when GATEWAY_MODE acts; {placeholders} are filled in at runtime.
@@ -287,6 +280,7 @@ export const GATEWAY_MODE_TEXT = "Refused: this gateway is in observe mode and o
  * Applies to: History
  * Agents are told: TOOLS_INTENT_REQUIRED_TEXT.
  * Was the rule tools.intent.required (a setting until 2026-12-04).
+ * Doc-only: always on: src/core/router.js adds intent to every listed tool (TOOLS_INTENT_REQUIRED_TEXT).
  */
 export const TOOLS_INTENT_REQUIRED = true;
 

@@ -205,6 +205,7 @@ test('gateway_status runs in observe mode (read-only), shows every part and neve
   const status = json(r);
   assert.deepEqual(status.machines.map((m) => m.name), ['win', 'agent']);
   for (const m of status.machines) for (const key of ['command', 'args', 'env', 'pid']) assert.equal(m[key], undefined, `${m.name} hides ${key}`);
+  for (const m of status.machines) assert.equal(typeof m.restarts, 'number', `${m.name} says how often it was restarted (v2's restarts, P28)`);
   assert.deepEqual(status.runPlaytest, { running: 0, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: 0 });
   assert.ok(Array.isArray(status.testCopies));
   assert.ok(status.signIn && typeof status.signIn === 'object');

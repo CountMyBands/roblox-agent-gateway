@@ -207,8 +207,8 @@ Today `lib/rojo-projects.js` runs one `rojo serve` per project, bound to **127.0
 | Link | How | Exposure | Default |
 |---|---|---|---|
 | **SSH tunnel** | The gateway adds `ssh -R <port>:127.0.0.1:<port>` (plus the manager port) to the machine's existing forward, like the transfer relay at :4750. The Studio plugin connects to `localhost` as it does today | none; the serve port stays on loopback | **preferred** when the machine is reached over SSH |
-| **Tailscale** | `rojo serve --address <hub tailnet IP>`. The plugin connects to `<hub>.ts.net:<port>` | your tailnet | opt-in rule |
-| **LAN** | `rojo serve --address <LAN IP>` | everyone on the LAN can read the source tree | opt-in rule, with a warning |
+| **Tailscale** | Rojo stays on loopback; a gateway relay on the hub's tailnet address forwards only for the plugin secret of the machine holding the sync (built 2026-12-04). The plugin connects to `<hub>.ts.net:<port>` | your tailnet (encrypted by Tailscale) | opt-in rule |
+| **LAN** | Rojo stays on loopback; the hub's relay serves TLS only, and the gateway app on a machine paired by code carries Studio's traffic to it, pinned to the hub's certificate (the user, 2026-12-04; `ROJO_LINKS_LAN_ENCRYPTED`). SSH machines use their SSH tunnel instead | only machines in the gateway, encrypted | opt-in rule |
 | **This PC** | today's behaviour | none | always |
 
 - **Studio side.** Studio asks once per plugin before it allows HTTP to a non-localhost host, so the SSH tunnel also avoids that prompt. The gateway records which machines have the plugin installed, and its version.
@@ -272,7 +272,7 @@ the user's call: **this repo, replacing v2**. The rollback point is the tag `v2-
 
 1. **Build side by side** on ports 5747+. Until cut-over the new gateway runs **observe-only** on the user's machines: it lists Studios and reads, but never launches, closes or plays. Two gateways launching on one machine would bring back the sign-out race, because the launch gap is per process. Launch tests use a spare machine or a test Roblox account.
 2. **Import** the user's config into a `alex.profile`. The import shows a diff of every value it carries over, including the rules he'd never seen.
-3. **Shadow week:** run the parity probe against both gateways daily. the user points one game's agents at :5747.
+3. **Parity probe, no shadow week** (dropped 2026-12-04): the parity gate's fixes are committed and `scripts/parity-probe.mjs` matches v2 against both gateways. What it misses is covered by the one-step rollback (step 5).
 4. **Switch:** stop the old app, and the new one takes over 127.0.0.1:4747, so agents' MCP config doesn't change. The old build stays installed, and its data folder is untouched.
 5. **Rollback** (one step): quit the new app and start the old one. Its config and data were never written to.
 
@@ -284,7 +284,7 @@ the user's call: **this repo, replacing v2**. The rollback point is the tag `v2-
 | 2b | features to parity (studios, copies, playtests, sign-in, transfer, uploads, rojo) | parity probe green against a spare machine |
 | 2c | dashboard from approved mock-ups | the user OKs each view live |
 | 2d | onboarding, installer, updater, signing, secrets, docs | a clean-VM install by a stranger |
-| 3 | the user's cut-over (§6.3) | a shadow week with no regressions |
+| 3 | the user's cut-over (§6.3, `docs/CUTOVER.md` after it; `v3/docs/CUTOVER.md` before) | parity gate green and the parity probe matching; rollback ready |
 | 4 | external beta | licensing chosen, signing in place |
 
 ---

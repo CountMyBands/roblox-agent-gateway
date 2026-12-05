@@ -7,8 +7,8 @@ import { defineRule, t } from '../define.js';
 const group = 'app';
 
 export default [
-  // Not shown in the Settings window yet (dashboard/views/settings.js NOT_SHOWN_YET):
-  // nothing reads it until the desktop app shell is in v3 (bug hunt G13).
+  // Read by the desktop app (app/shell.js syncLaunchAtLogin) for its own machine; on the
+  // machine page's Connection section (dashboard/views/settings.js, bug hunt G13).
   defineRule({
     id: 'app.launchAtLogin', title: 'Start at login', group,
     type: t.switch(), default: false, scopes: ['machine'],

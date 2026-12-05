@@ -102,8 +102,9 @@ export function shouldFallBack(message) {
 // --------------------------------------------------------------- the standards
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// v3/src/features/uploads -> the v3 folder, then the repo root (where v2 keeps reference/).
-const STANDARDS_CANDIDATES = [path.resolve(HERE, '..', '..', '..', SCREENING_STANDARDS_FILE), path.resolve(HERE, '..', '..', '..', '..', SCREENING_STANDARDS_FILE)];
+// src/features/uploads -> v3's own folder (v3/reference/ now; the repo root's reference/ after the cut-over
+// moves v3 up, so the same path works both times). Never v2's copy: v2 keeps its own.
+const STANDARDS_CANDIDATES = [path.resolve(HERE, '..', '..', '..', SCREENING_STANDARDS_FILE)];
 const standardsCache = { stamp: '', text: /** @type {string|null} */ (null), file: '' };
 
 /** The saved Community Standards, without the file's HTML comment header; '' when missing. */

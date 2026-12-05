@@ -149,6 +149,8 @@ function App:init()
 		gatewayWindow = nil,
 		gatewayHolds = nil,
 		gatewayNote = nil,
+		-- "Restart Studio to finish the update" (the report's answer), or nil.
+		gatewayRestart = nil,
 		confirmMove = nil,
 		syncDetails = false,
 	})
@@ -272,6 +274,9 @@ function App:reportToGateway()
 		return
 	end
 	self:applyGatewayAnswer(answer)
+	-- The gateway installed a newer plugin on this machine: the footer says so
+	-- until Studio loads it (a restart, or Studio reloading the changed file).
+	self:setState({ gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None })
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
 		self:setState({ gatewayNote = { text = why } })
@@ -1203,6 +1208,7 @@ function App:render()
 						projects = self.state.managedProjects,
 						online = self.state.managerOnline,
 						window = self.state.gatewayWindow,
+						restart = self.state.gatewayRestart,
 						holds = self.state.gatewayHolds,
 						note = self.state.gatewayNote,
 						confirmMove = self.state.confirmMove,

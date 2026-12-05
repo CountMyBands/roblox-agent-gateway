@@ -20,8 +20,8 @@ export const DATA_HISTORY_MAX_FILE_BYTES = 5_242_880;
 /**
  * Longest text kept per argument.
  *
- * Why: History keeps enough of each call to see what it did, never a whole script or payload (also arrays 20 items, depth 3, preview 300, error 1500, intent 500 characters).
- * v2: lib/call-history.js:22-27
+ * Why: History keeps enough of each call to see what it did, never a whole script or payload. v3's saved calls hold no arguments or results, so every text field (intent, message) is clipped to this (v2 also kept arguments: arrays 20 items, depth 3, preview 300, error 1500, intent 500 characters).
+ * v2: lib/call-history.js:22-27; v3: src/core/history.js
  * Applies to: history
  * Was the fixed rule data.history.maxTextChars.
  */
@@ -40,14 +40,6 @@ export const DATA_HISTORY_AGENT_CALLS_ONLY = true;
 
 // ------------------------------------------------------------ logs
 
-/**
- * Rotate the gateway log past (bytes).
- *
- * Why: At startup a gateway.log bigger than this is moved to one .old copy.
- * v2: server.js:171-174
- * Was the fixed rule data.logs.gatewayRotateBytes.
- */
-export const DATA_LOGS_GATEWAY_ROTATE_BYTES = 2_097_152;
 
 /**
  * Activity entries kept in memory.
@@ -91,24 +83,7 @@ export const DATA_IMAGES_PRUNE_EVERY_MS = 3_600_000;
 
 // ------------------------------------------------------------ launch records
 
-/**
- * Keep launch records for (h).
- *
- * Why: open_place remembers each launch (process, outcome, undo baseline) for de-dupe and cooldowns; finished records older than this are dropped.
- * v2: lib/place-launcher.js:48-49, 104-106 (<data>/launches.json)
- * Learned from: 72de798
- * Was the fixed rule data.launchRecords.keepHours.
- */
-export const DATA_LAUNCH_RECORDS_KEEP_HOURS = 24;
 
-/**
- * Most launch records kept.
- *
- * Why: Caps launches.json; records of launches still in progress are always kept.
- * v2: lib/place-launcher.js:50
- * Was the fixed rule data.launchRecords.max.
- */
-export const DATA_LAUNCH_RECORDS_MAX = 300;
 
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
@@ -117,13 +92,23 @@ export const DATA_LAUNCH_RECORDS_MAX = 300;
 /**
  * Data folder.
  *
- * Why: Config, history, logs, recordings, images and upload records all live here; empty uses the app's own folder (%APPDATA%\roblox-agent-gateway when installed).
+ * Why: Config, history, logs, recordings, images and upload records all live here; empty uses the app's own folder (DATA_FOLDER_NAME under %APPDATA% when installed).
  * Same for everyone: the app's own data folder; nobody moved it.
  * v2: server.js:49-51 (STUDIO_GATEWAY_DATA_DIR, else <repo>/data); electron/main.cjs:111-114 (packaged = userData, dev = the checkout)
  * Learned from: e95f30d
  * Was the rule data.folder (a setting until 2026-12-04).
  */
 export const DATA_FOLDER = null;
+
+/**
+ * The app's own data folder name, under %APPDATA% (Windows) or ~/Library/Application Support (macOS).
+ *
+ * Why: v3 keeps its own folder before and after the cut-over (GATEWAY_RELEASE does not change it), so v2's folder (roblox-agent-gateway) is never written to and the rollback (quit v3, start v2) finds v2's config and data as they were (docs/REBUILD-PLAN.md §6.3 step 5). v3 reads v2's folder only through the import (src/import/v2.js). The app shell sets its data folder to this name explicitly, never from package.json's name or productName, which may match v2's.
+ * v2: electron/main.cjs:117 (app.getPath("userData"), %APPDATA%\roblox-agent-gateway)
+ * Learned from: docs/REBUILD-PLAN.md §6.1; docs/CUTOVER.md
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ */
+export const DATA_FOLDER_NAME = 'agent-gateway-v3';
 
 /**
  * Calls kept in History.

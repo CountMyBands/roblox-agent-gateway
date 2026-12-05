@@ -2,8 +2,10 @@
 	The panel's bottom line: the gateway's status. Grey dot and this window's
 	name as the gateway sees it ("Windows PC › Hollow Game"); when the gateway
 	can't be reached, an orange dot, one line and Retry. A gear opens Rojo's
-	settings.
-	props: online, window, transparency, onRetry, onSettings
+	settings. When the gateway installed a newer plugin on this machine and
+	this window still runs the old one, the line says "Restart Studio to
+	finish the update" instead of the name (grey: nothing breaks meanwhile).
+	props: online, window, restart, transparency, onRetry, onSettings
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -28,6 +30,8 @@ return function(props)
 		local text
 		if offline then
 			text = "Can't reach the gateway"
+		elseif props.restart then
+			text = props.restart
 		elseif window then
 			text = `{window.machineLabel or window.machine} › {window.name or window.studioId}`
 		elseif props.online == nil then

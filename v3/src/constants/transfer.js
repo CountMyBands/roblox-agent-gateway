@@ -257,6 +257,7 @@ export const TRANSFER_INLINE_ALLOWED = true;
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the fixed rule transfer.inline.stashFolder.
+ * Doc-only: the name src/features/transfer/luau/base64.luau builds.
  */
 export const TRANSFER_INLINE_STASH_FOLDER = 'ServerStorage.__StudioGatewayTransfer_<key>';
 
@@ -291,6 +292,7 @@ export const TRANSFER_INLINE_PASTE_CHUNK_CHARS = 200_000;
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the fixed rule transfer.editModeOnly.
+ * Doc-only: always: src/features/transfer/index.js serializes and pastes in the Edit datamodel.
  */
 export const TRANSFER_EDIT_MODE_ONLY = true;
 
@@ -302,6 +304,7 @@ export const TRANSFER_EDIT_MODE_ONLY = true;
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: copy_instance
  * Was the fixed rule transfer.servicesCannotBeCopied.
+ * Doc-only: a Roblox limit: Studio cannot serialize the DataModel or a service.
  */
 export const TRANSFER_SERVICES_CANNOT_BE_COPIED = true;
 
@@ -400,9 +403,9 @@ export const TRANSFER_INSERT_EXAMPLE_PATH = 'C:/Users/you/Documents/GitHub/Proje
 // ---------------------------------------------------------------- added with the v3 transfer feature
 
 /**
- * Relay port while v3 is built beside the live gateway. null = use the transfer.relay.port rule.
+ * Relay port while v3 runs beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise the transfer.relay.port rule.
  *
- * Why: v3's relay must never take the live gateway's relay port (4750); like NETWORK_V3_DEV_PORT (5747) it sits at the dev gateway port + 3, and the cut-over sets it to null.
+ * Why: v3's relay must never take the live gateway's relay port (4750); like NETWORK_V3_DEV_PORT (5747) it sits at the dev gateway port + 3, and from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks the rule's port instead.
  * v2: none: new in v3
  * Learned from: docs/REBUILD-PLAN.md §6.1
  * Applies to: copy_instance, paste_instance, insert_instance
@@ -606,6 +609,7 @@ export const TRANSFER_RELAY_PORT = 4750;
  * Learned from: 42c7542
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the rule transfer.forward.enabled (a setting until 2026-12-04).
+ * Doc-only: always on: src/features/transfer/index.js forwards the relay to every remote ssh machine.
  */
 export const TRANSFER_FORWARD_ENABLED = true;
 
@@ -617,6 +621,7 @@ export const TRANSFER_FORWARD_ENABLED = true;
  * v2: server.js:1064 (backend transferUrl)
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the rule transfer.machineUrl (a setting until 2026-12-04).
+ * Doc-only: null is the only value: src/features/transfer/index.js uses the SSH forward, then Tailscale.
  */
 export const TRANSFER_MACHINE_URL = null;
 
@@ -639,6 +644,7 @@ export const TRANSFER_PUBLIC_URL = null;
  * v2: server.js:276-290,389-405
  * Applies to: copy_instance, paste_instance, insert_instance
  * Was the rule transfer.allowToggleHttpEnabled (a setting until 2026-12-04).
+ * Doc-only: always on: src/features/transfer/index.js passes ALLOW_TOGGLE to the Luau.
  */
 export const TRANSFER_ALLOW_TOGGLE_HTTP_ENABLED = true;
 

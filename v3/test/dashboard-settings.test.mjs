@@ -28,14 +28,14 @@ test('every rule has a place: global ones on a page, machine-only ones on each m
   }
 });
 
-test('G13: Start at login (app.launchAtLogin) stays in the catalog but is not shown until the app shell reads it', () => {
+test('G13: Start at login (app.launchAtLogin) is on the machine page now that the app shell reads it', () => {
   assert.ok(ids.has('app.launchAtLogin'), 'still a rule');
-  assert.ok(S.NOT_SHOWN_YET.has('app.launchAtLogin'));
-  const rows = [...Object.values(S.PAGES).flatMap((p) => p.sections), ...S.MACHINE_SECTIONS].flatMap((s) => s.rows);
-  assert.ok(!rows.includes('app.launchAtLogin'), 'on no page and no machine section');
+  assert.ok(!S.NOT_SHOWN_YET.has('app.launchAtLogin'));
+  const connection = S.MACHINE_SECTIONS.find((s) => s.title === 'Connection');
+  assert.ok(connection?.rows.includes('app.launchAtLogin'), 'in the Connection section');
   const placed = S.placeRules(defs.map((d) => ({ id: d.id, scopes: [...d.scopes] })));
-  assert.ok(!placed.machine.has('app.launchAtLogin'));
-  assert.ok(!placed.otherMachine.includes('app.launchAtLogin'), 'not under Other either');
+  assert.ok(placed.machine.has('app.launchAtLogin'));
+  assert.ok(!placed.otherMachine.includes('app.launchAtLogin'), 'not under Other too');
   for (const id of S.NOT_SHOWN_YET.keys()) assert.ok(ids.has(id), `${id} is a rule`);
 });
 

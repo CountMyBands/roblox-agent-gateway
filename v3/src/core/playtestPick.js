@@ -74,7 +74,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (name && !allowed.some((m) => m.id === name)) {
       return refuse({
         rule: 'playtests.allowed', machine: name, summary: `Refused a test copy on '${name}': it does not allow playtests`,
-        detail: { machine: name, allowed: allowed.map((m) => quoted(m.id)).join(', ') },
+        // {where}: v2's "the hub" when the hub was asked for (lib/test-copies.js:260), else the machine.
+        detail: { machine: name, allowed: allowed.map((m) => quoted(m.id)).join(', '), where: name === hub ? 'the hub' : quoted(name) },
       });
     }
     pool = name ? allowed.filter((m) => m.id === name) : allowed;

@@ -5,8 +5,10 @@
 // accessible list. Click a machine for what it is, how it connects and
 // what's open, and (the hub only) "Host a Rojo project here" where it may
 // host (hostRojo.js); click a Rojo project, on whichever machine hosts it, to
-// choose which window it syncs into.
-// Data: GET /api/devices-map every 3 s (paused while the page is hidden).
+// choose which window it syncs into; click a Studio window or test copy for its
+// basics (PID, uptime, place, state, file).
+// Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
+// window's panel asks GET /api/studio-process once when it opens (PID, age).
 import { h, render, icon, rojoMark, poll, svg, ago, STATUS } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
@@ -27,6 +29,16 @@ export function linkText(reach) {
   if (reach?.kind === 'device') return 'App';
   const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
   return via ? `SSH · ${via}` : 'SSH';
+}
+
+/**
+ * A window still running an older Studio plugin than the one now on its
+ * machine (the gateway restarts its own idle windows; never the user's or an
+ * unsaved one): a small grey tag, the full sentence in its tooltip.
+ * @param {*} studio a /devices-map studios row (or null)
+ */
+export function updateTag(studio) {
+  return studio?.pluginRestart ? h('span', { class: 'tag upd', tabindex: 0, 'data-tip': 'Restart Studio to finish the update' }, 'Restart to update') : null;
 }
 
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
@@ -173,11 +185,60 @@ export function buildModel(map, now = Date.now()) {
 
 /**
  * What clicking a row opens: a Rojo project (on whichever machine hosts it)
- * opens its picker; other rows open nothing.
- * @param {*} r a model row @returns {{kind: 'project', id: string}|null}
+ * opens its picker; a Studio window or test copy its basics (the user, 2026-12-04).
+ * @param {*} r a model row @returns {{kind: 'project'|'studio', id: string}|null}
  */
 export function rowTarget(r) {
-  return r?.kind === 'rojo' ? { kind: 'project', id: r.id } : null;
+  if (r?.kind === 'rojo') return { kind: 'project', id: r.id };
+  if (r?.kind === 'studio' || r?.kind === 'copy') return { kind: 'studio', id: r.id };
+  return null;
+}
+
+/** How long something has run: "40 s", "12 min", "2 h 14 min", "3 d 4 h". @param {number|null|undefined} seconds */
+export function uptimeText(seconds) {
+  if (!Number.isFinite(seconds) || /** @type {number} */ (seconds) < 0) return null;
+  const s = Math.floor(/** @type {number} */ (seconds));
+  if (s < 60) return `${s} s`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `${min} min`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} h${min % 60 ? ` ${min % 60} min` : ''}`;
+  return `${Math.floor(hr / 24)} d${hr % 24 ? ` ${hr % 24} h` : ''}`;
+}
+
+/**
+ * A Studio window's or test copy's side panel: a short key/value list (a copy's title is its purpose).
+ * proc: GET /api/studio-process's answer ({pid, age} or {problem}) plus at
+ * (when it was read), null while it loads. from: the copy row's "from <place> · <machine>".
+ * @param {*} map the /api/devices-map answer @param {string} id @param {{now: number, proc?: *, from?: string|null}} o
+ * @returns {null|{copy: boolean, title: string, facts: {k: string, v: string, sub?: string|null, mono?: boolean, wrap?: boolean, tip?: string|null, crit?: boolean}[]}}
+ */
+export function studioFacts(map, id, { now, proc = null, from = null }) {
+  const s = (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null;
+  const c = (map.testCopies ?? []).find((/** @type {*} */ x) => x.target === id) ?? null;
+  if (!s && !c) return null;
+  const machineId = String(id).slice(0, Math.max(0, String(id).indexOf(':')));
+  const status = windowStatus(s, { copy: c, now });
+  const pid = proc?.pid ?? c?.pid ?? null;
+  const age = Number.isFinite(proc?.age) ? proc.age + Math.max(0, (now - (proc.at ?? now)) / 1000) : null;
+  const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
+  const up = uptimeText(age ?? (Number.isFinite(opened) ? (now - opened) / 1000 : null));
+  const placeId = s?.place?.id ?? c?.placeId ?? null;
+  const rojo = [...new Set([
+    ...(map.rojo ?? []).filter((/** @type {*} */ r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === id).map((/** @type {*} */ r) => r.project),
+    ...(s?.rojo ?? []),
+  ])].map((p) => (map.rojo ?? []).find((/** @type {*} */ r) => r.project === p)?.name || p);
+  const facts = [
+    { k: 'State', v: status.word, tip: status.tip, crit: status.tone === 'crit' },
+    c && from ? { k: 'From', v: from.replace(/^from /, '') } : null,
+    { k: 'PID', v: pid ? String(pid) : proc ? 'Not found' : '…', mono: Boolean(pid), tip: !pid && proc?.problem ? String(proc.problem) : null },
+    { k: 'Up', v: up ?? '—' },
+    { k: 'Machine', v: (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label || machineId },
+    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || 'Place', sub: placeId ? String(placeId) : null } : null,
+    c?.file ? { k: 'File', v: c.file, mono: true, wrap: true } : null,
+    rojo.length ? { k: 'Rojo', v: `Syncing ${rojo.join(', ')}` } : null,
+  ].filter(Boolean);
+  return { copy: Boolean(c), title: c ? (c.purpose || s?.name || 'Playtest copy') : (s?.place?.name || s?.name || id), facts: /** @type {*} */ (facts) };
 }
 
 /**
@@ -203,7 +264,7 @@ export async function mount(ctx) {
   /** @type {*} */ let data = null;
   /** @type {string|null} */ let error = null;
   let mode = sessionStorage.getItem(MODE_KEY) === 'list' ? 'list' : 'map';
-  /** @type {null|{kind: 'machine', id: string}|{kind: 'project', id: string, picker: *, error: string|null, busy: boolean}} */
+  /** @type {null|{kind: 'machine', id: string}|{kind: 'project', id: string, picker: *, error: string|null, busy: boolean}|{kind: 'studio', id: string, proc: *}} */
   let panel = null;
   let zoom = 1; let px = 0; let py = 0; let moved = false; let lastSig = ''; let lastCount = -1;
 
@@ -357,10 +418,14 @@ export async function mount(ctx) {
       }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, r.port ? h('span', { class: 'mono' }, `:${r.port}`) : null, word ? h('span', { class: 'sep' }, '·') : null, word));
     }
     const cls = tone === 'crit' ? 'crit' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
-    const el = h('div', { class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}${r.from ? ' from' : ''}`, 'data-row': `studio:${r.id}` },
+    const on = panel?.kind === 'studio' && panel.id === r.id;
+    const el = h('button', {
+      class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${r.nested ? ` nested${r.solo ? ' solo' : ''}` : ''}${r.from ? ' from' : ''}${on ? ' on' : ''}`, 'data-row': `studio:${r.id}`,
+      'aria-label': `${r.kind === 'copy' ? 'Playtest copy' : 'Studio'} ${r.name}: details`, onclick: (/** @type {Event} */ e) => { e.stopPropagation(); openPanel(/** @type {*} */ (rowTarget(r))); },
+    },
       r.kind === 'copy' ? h('span', { class: 'ic', 'data-tip': 'Playtest copy' }, icon('flask')) : icon('studio'),
       r.from ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: r.from }, r.from)) : h('span', { class: 'nm' }, r.name),
-      h('span', { class: 'r' }, word));
+      h('span', { class: 'r' }, updateTag(r.studio), word));
     return el;
   }
 
@@ -442,21 +507,38 @@ export async function mount(ctx) {
           r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
           r.kind === 'rojo'
             ? h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.port ? h('span', { class: 'mono muted' }, ` :${r.port}`) : null)
-            : h('span', null, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
+            : h('button', { class: 'dv-lproj', onclick: () => openPanel(/** @type {*} */ (rowTarget(r))) }, r.name, r.kind === 'copy' ? h('span', { class: 'sr-only' }, ' (playtest copy)') : null),
           h('span', { class: 'r' },
             r.kind === 'rojo' && r.holder ? h('span', { class: 'dv-lsync' }, rojoMark(12), `Syncing to ${r.holderLabel}`) : null,
+            r.kind === 'rojo' ? null : updateTag(r.studio),
             r.status?.word ? h('span', { class: r.status.tone === 'crit' ? 'crit' : null, 'data-tip': r.status.tip }, r.status.word) : null)))))) : h('p', { class: 'muted' }, c.state.offline ? 'Can\'t see its Studios' : 'No Studio open')))));
   }
 
   // ---------------------------------------------------------- the side panel
-  function panelSig() { return panel ? [panel.kind, panel.id, panel.kind === 'project' ? [panel.error, panel.busy, JSON.stringify(panel.picker)] : null] : null; }
+  function panelSig() {
+    if (!panel) return null;
+    if (panel.kind === 'project') return [panel.kind, panel.id, panel.error, panel.busy, JSON.stringify(panel.picker)];
+    // A window's panel: its process, its file and the minute (the uptime ticks).
+    if (panel.kind === 'studio') return [panel.kind, panel.id, JSON.stringify(panel.proc), Math.floor(Date.now() / 60000), JSON.stringify((data?.testCopies ?? []).find((/** @type {*} */ c) => c.target === panel?.id) ?? null)];
+    return [panel.kind, panel.id];
+  }
   /** @param {*} p */
   function openPanel(p) {
-    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p;
+    panel = p.kind === 'project' ? { ...p, picker: null, error: null, busy: false } : p.kind === 'studio' ? { ...p, proc: null } : p;
     lastSig = '';
     draw();
     if (!moved) requestAnimationFrame(fit);
     if (panel.kind === 'project') void loadPicker(panel.id);
+    if (panel.kind === 'studio') void loadProcess(panel.id);
+  }
+
+  /** The window's OS process (PID and how long it has run), read once when its panel opens. @param {string} id */
+  async function loadProcess(id) {
+    let proc;
+    try { proc = await get(`/studio-process?id=${encodeURIComponent(id)}`); } catch (e) { proc = { problem: e?.message ?? 'Could not read it' }; }
+    if (panel?.kind !== 'studio' || panel.id !== id) return;
+    panel.proc = { ...proc, at: Date.now() };
+    draw();
   }
   function closePanel() { panel = null; lastSig = ''; draw(); if (!moved) requestAnimationFrame(fit); }
   const onKey = (/** @type {KeyboardEvent} */ e) => { if (e.key === 'Escape' && panel && !['settings', 'add-machine', 'connect', 'host-rojo'].some((o) => location.hash.includes(o))) closePanel(); };
@@ -529,6 +611,26 @@ export async function mount(ctx) {
             ? h('button', { class: 'btn', onclick: () => ctx.navigate(host.href) }, hostLabel)
             // The tip sits on a wrapper: a disabled button gets no hover.
             : h('span', { class: 'dv-host-off', tabindex: 0, 'data-tip': host.tip }, h('button', { class: 'btn', disabled: true }, hostLabel))) : null));
+      return;
+    }
+    if (panel.kind === 'studio') {
+      // A Studio window or test copy: the basics, grey labels (the user, 2026-12-04).
+      const id = panel.id;
+      const r = model.columns.flatMap((c) => c.groups.flatMap((g) => g.rows)).find((x) => x.id === id && x.kind !== 'rojo');
+      const f = studioFacts(data ?? {}, id, { now: Date.now(), proc: panel.proc, from: r?.from ?? null });
+      if (!f) {
+        render(panelEl, head(icon('studio'), 'Closed', 'Studio window'), h('div', { class: 'dv-pbody' }, h('p', { class: 'muted' }, 'This window is closed.')));
+        return;
+      }
+      render(panelEl,
+        head(f.copy ? icon('flask') : icon('studio'), f.title, f.copy ? 'Playtest copy' : 'Studio window'),
+        h('div', { class: 'dv-pbody' },
+          h('dl', { class: 'dv-kv dv-win' }, f.facts.flatMap((x) => [
+            h('dt', null, x.k),
+            h('dd', { class: x.wrap ? 'wrap' : null },
+              h('span', { class: `${x.mono ? 'mono' : ''}${x.crit ? ' crit' : ''}`.trim() || null, tabindex: x.tip ? 0 : null, 'data-tip': x.tip || null }, x.crit ? h('span', { class: 'dot bad' }) : null, x.v),
+              x.sub ? h('span', { class: 'mono muted' }, ` ${x.sub}`) : null),
+          ]))));
       return;
     }
     // A Rojo project: which window it syncs into.

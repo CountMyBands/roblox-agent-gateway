@@ -107325,6 +107325,8 @@ function App:init()
 		gatewayWindow = nil,
 		gatewayHolds = nil,
 		gatewayNote = nil,
+		-- "Restart Studio to finish the update" (the report's answer), or nil.
+		gatewayRestart = nil,
 		confirmMove = nil,
 		syncDetails = false,
 	})
@@ -107448,6 +107450,9 @@ function App:reportToGateway()
 		return
 	end
 	self:applyGatewayAnswer(answer)
+	-- The gateway installed a newer plugin on this machine: the footer says so
+	-- until Studio loads it (a restart, or Studio reloading the changed file).
+	self:setState({ gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None })
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
 		self:setState({ gatewayNote = { text = why } })
@@ -108379,6 +108384,7 @@ function App:render()
 						projects = self.state.managedProjects,
 						online = self.state.managerOnline,
 						window = self.state.gatewayWindow,
+						restart = self.state.gatewayRestart,
 						holds = self.state.gatewayHolds,
 						note = self.state.gatewayNote,
 						confirmMove = self.state.confirmMove,
@@ -114877,6 +114883,7 @@ return function(props)
 			Status = e(StatusLine, {
 				online = props.online,
 				window = props.window,
+				restart = props.restart,
 				transparency = props.transparency,
 				onRetry = props.onRetry,
 				onSettings = props.onNavigateSettings,
@@ -114894,8 +114901,10 @@ end
 	The panel's bottom line: the gateway's status. Grey dot and this window's
 	name as the gateway sees it ("Windows PC › Hollow Game"); when the gateway
 	can't be reached, an orange dot, one line and Retry. A gear opens Rojo's
-	settings.
-	props: online, window, transparency, onRetry, onSettings
+	settings. When the gateway installed a newer plugin on this machine and
+	this window still runs the old one, the line says "Restart Studio to
+	finish the update" instead of the name (grey: nothing breaks meanwhile).
+	props: online, window, restart, transparency, onRetry, onSettings
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -114920,6 +114929,8 @@ return function(props)
 		local text
 		if offline then
 			text = "Can't reach the gateway"
+		elseif props.restart then
+			text = props.restart
 		elseif window then
 			text = `{window.machineLabel or window.machine} › {window.name or window.studioId}`
 		elseif props.online == nil then
@@ -117674,6 +117685,8 @@ function Gateway.identity()
 		placeId = game.PlaceId,
 		place = game.Name,
 		pluginVersion = GatewayConfig.VERSION,
+		-- The build this copy was made from: the gateway reinstalls an older one.
+		pluginBuild = GatewayConfig.BUILD,
 	}
 end
 
@@ -117784,7 +117797,8 @@ return GatewayAuth
 	machine's copy of the plugin when it installs it
 	(features/rojo/plugin/model.js configSource): the port it finds the
 	gateway's plugin API on from that machine, the machine's id, and the
-	machine's own secret. What is here is the build's placeholder; the keys
+	machine's own secret, and the id of the build it was made from (BUILD: the
+	plugin reports it, so the gateway can reinstall an older copy). What is here is the build's placeholder; the keys
 	must stay the same as configSource's (a gateway test checks).
 ]]
 
@@ -117793,7 +117807,8 @@ return {
 	MACHINE = "",
 	SECRET = "",
 	SECRET_HEADER = "x-rag-plugin-secret",
-	VERSION = 2,
+	VERSION = 3,
+	BUILD = "",
 	FOLDER = "RobloxAgentGateway",
 	NAME = "Gateway",
 	REPORT_SECONDS = 3,

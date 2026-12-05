@@ -52,7 +52,7 @@ export const APPROVAL_TYPES = [
 
 /** A machine's page. '@reach' is the read-only "how it is reached" row. */
 export const MACHINE_SECTIONS = [
-  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled'] },
+  { title: 'Connection', rows: ['machines.label', '@reach', 'machines.os', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove', 'machines.allowOpenPlace', 'playtests.agentPlay', 'recordings.allowed'] },
   { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine', 'playtests.autoPick'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
@@ -61,11 +61,11 @@ export const MACHINE_SECTIONS = [
 ];
 /**
  * Rules kept in the catalog but not shown until something reads them, each
- * with why. app.launchAtLogin: v3 has no app shell yet, so a switch would save
- * and do nothing (bug hunt G13); show it on the machine page's Connection
- * section once the shell reads it.
+ * with why. Empty: app.launchAtLogin (bug hunt G13) is on the machine page's
+ * Connection section now that the desktop app (app/shell.js) reads it.
+ * @type {Map<string, string>}
  */
-export const NOT_SHOWN_YET = new Map([['app.launchAtLogin', 'nothing reads it until the desktop app shell is in v3']]);
+export const NOT_SHOWN_YET = new Map();
 
 /** Rows the hub's own page leaves out: the hub is always on and always approves. */
 const NOT_ON_HUB = new Set(['machines.enabled', 'devices.canApprove']);

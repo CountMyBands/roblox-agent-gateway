@@ -241,6 +241,7 @@ return function(props)
 			Status = e(StatusLine, {
 				online = props.online,
 				window = props.window,
+				restart = props.restart,
 				transparency = props.transparency,
 				onRetry = props.onRetry,
 				onSettings = props.onNavigateSettings,

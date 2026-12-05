@@ -154,7 +154,7 @@ export function mount(ctx) {
       const b = /** @type {*} */ (e)?.body ?? {};
       ssh.field = b.field ?? null;
       ssh.step = b.step ?? null;
-      ssh.error = /** @type {*} */ (e)?.status === 409 && !b.field ? 'Watching only: adding over SSH is off for now' : (b.error ?? /** @type {*} */ (e)?.message ?? String(e));
+      ssh.error = b.error ?? /** @type {*} */ (e)?.message ?? String(e);
     }
     ssh.busy = false;
     if (alive) { draw(); /** @type {HTMLElement|null} */ (root.querySelector(ssh.field ? `[data-field="${ssh.field}"]` : '.wdlg-f .primary'))?.focus(); }

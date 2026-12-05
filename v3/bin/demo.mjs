@@ -25,7 +25,7 @@
 //   node bin/demo.mjs [--machines 3|6] [--port <n>] [--observe] [--url-file <file.json>]
 //
 //   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
-//   --observe     switches to observe mode ("Watching only") once seeded.
+//   --observe     switches to observe mode once seeded (dev only; the dashboard never shows it).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -148,6 +148,20 @@ const MAC_PROJECT = '/Users/tester/Games/prairie-fort/default.project.json';
 const macRojo = new FakeRemoteHost({ machine: 'agent' });
 macRojo.project(MAC_PROJECT, { name: 'prairie-fort', servePlaceIds: [PLACES.orchard.placeId] });
 
+// "Host a Rojo project here" (picker.js): game repos the picker finds on the MacBook (in memory)
+// and on the hub (a made-up home folder in the temp data folder, never the real one), a few
+// plain folders for typing a path, and one repo a pasted link clones on the MacBook.
+for (const [repo, stems] of /** @type {[string, string[]][]} */ ([['Hollow-Game', ['default']], ['Diamond-Dig', ['default']], ["Dart Fishin'", ['game', 'lobby']], ['Box-Fight-Game', ['default']], ['Obby-Rush', ['default']]])) {
+  for (const stem of stems) macRojo.project(`/Users/tester/Documents/GitHub/${repo}/${stem}.project.json`, { name: repo.toLowerCase() });
+}
+for (const folder of ['Assets', 'Framework', 'Market Research']) macRojo.folders.add(`/Users/tester/Documents/GitHub/${folder}`);
+macRojo.repo('https://github.com/someone/Lights-Out.git', { 'default.project.json': JSON.stringify({ name: 'lights-out', tree: { $className: 'DataModel' } }) });
+const pickerHome = files; // the hub's made-up home: the demo's own repos (repos/) show under ~ too
+for (const [repo, stems] of /** @type {[string, string[]][]} */ ([['Prairie-Fort', ['game', 'lobby']], ['Sprint-Game', ['default']], ['Hobby-Game', ['default']], ['Squash Stack', ['default']], ['Chrono-Game', ['default']]])) {
+  fs.mkdirSync(path.join(pickerHome, 'Documents', 'GitHub', repo), { recursive: true });
+  for (const stem of stems) fs.writeFileSync(path.join(pickerHome, 'Documents', 'GitHub', repo, `${stem}.project.json`), JSON.stringify({ name: repo, tree: { $className: 'DataModel' } }));
+}
+
 // ------------------------------------------------------------ fakes
 
 const roblox = fakeRoblox();
@@ -177,6 +191,10 @@ const provider = fakeProvider((call) => {
 const clock = new FakeClock(Date.now());
 const windows = new FakeStudios();
 const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.id === 'agent' || m.id === 'mini' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
+// The user's own windows are running Studio processes (a PID and uptime in their Devices panel); test copies get theirs when launched.
+for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ['laptop', 'obby', 3356, 27]])) {
+  hosts.get(m)?.addProcess({ pid, placeId: PLACES[place].placeId, title: `${PLACES[place].name} - Roblox Studio` }, minutes * 60);
+}
 
 // The gateway's clock, shifted only while seeding the copy that "closes in 6 min".
 let shift = 0;
@@ -225,7 +243,7 @@ const gw = await createGateway({
       testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
-      rojo: { run: macRojo.run },
+      rojo: { run: macRojo.run, pickerHome },
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),
@@ -235,6 +253,7 @@ const gw = await createGateway({
 // process: its token stays in memory; its agent endpoint takes a free loopback port.
 const PAIRED = 'studio-imac';
 const deviceHost = new FakePlaceHost({ machine: PAIRED, os: 'mac', remote: false, clock });
+deviceHost.addProcess({ pid: 2871, placeId: PLACES.obby.placeId, title: `${PLACES.obby.name} - Roblox Studio` }, 64 * 60);
 const deviceSecrets = new MemorySecretStore();
 const device = await startDevice({
   secrets: deviceSecrets, placeHost: deviceHost, version: '3.0.0-demo', hostname: 'Studio-iMac', platform: 'darwin', agentMcpPort: 0,

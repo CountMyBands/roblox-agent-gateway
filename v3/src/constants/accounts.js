@@ -14,6 +14,7 @@
  * v2: lib/assets/accounts.js:10-12,80-90
  * Applies to: Approvals, Accounts
  * Was the fixed rule accounts.activeScope.
+ * Doc-only: the only mode: src/features/uploads/accounts.js keeps exactly one active account.
  */
 export const ACCOUNTS_ACTIVE_SCOPE = 'oneActiveForAll';
 
@@ -139,6 +140,7 @@ export const ACCOUNTS_CHANGE_ONLY_FROM_HUB_TEXT = 'Accounts can only be changed 
  * Why: A stored key or cookie shows as "set 2 days ago" and can be replaced or tested, never read back (rebuild plan 3.3). This replaces v2's eye icon.
  * v2: lib/assets/service.js:1601-1616 (reveal routes, removed in v3)
  * Safety rail: protects the Roblox account.
+ * Doc-only: always: no route answers a stored secret (src/features/uploads/accounts.js).
  */
 export const ACCOUNTS_SECRETS_NEVER_SHOWN = true;
 

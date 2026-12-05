@@ -27,7 +27,9 @@ import { fileURLToPath } from 'node:url';
 import { createRegistry } from '../rules/catalog/index.js';
 import { RuleStore } from '../rules/store.js';
 import { Activity } from './activity.js';
+import { createCallHistory } from './history.js';
 import { Backend } from '../machines/backend.js';
+import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router } from './router.js';
 import { startServer } from './server.js';
 import { apiRouter } from './api.js';
@@ -42,6 +44,7 @@ import { createRulesApplier } from './rulesApplied.js';
 import { DEVICES_V3_DEV_PORT } from '../constants/devices.js';
 import { RojoLeases } from './rojoLease.js';
 import { createSecretStore } from '../secrets/index.js';
+import { createHubCert } from '../tls/hubCert.js';
 import { undoStep } from '../features/launch/unsaved.js';
 import { createFeature as createStudios } from '../features/studios/index.js';
 import { createFeature as createPlaytests } from '../features/playtests/index.js';
@@ -54,6 +57,7 @@ import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
+import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { realPlaceHosts, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
@@ -74,7 +78,7 @@ import { SECRETS_STORE } from '../constants/accounts.js';
  * @property {() => number} [now]
  * @property {{find: (project: string) => {project: {id: string, name: string, projectPath: string}}|{error: string}, list?: () => {id: string}[]}} [projects]
  *   the projects open_test_copy and run_playtest find; default: the Rojo feature's (rojo.projects)
- * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
+ * @property {Partial<Record<'studios'|'playtests'|'signIn'|'launch'|'rojo'|'testCopies'|'uploads'|'transfer'|'images'|'devices'|'scripted'|'status', Record<string, *>>>} [features]  per-feature deps, merged last
  * @property {{run?: import('../machines/hosts/common.js').Run, start?: (b: Backend) => void, randomCode?: () => string, now?: () => number}} [addMachines]
  *   Add a machine (machines/registry.js, sshAdd.js, pairing.js): run tests an SSH address (default: deps.run; tests pass a fake runner here,
  *   never deps.run); start connects a new machine (default Backend.start; tests pass a no-op); randomCode, now: tests' known pairing code and clock
@@ -111,11 +115,14 @@ export function loadMachines(file) {
  *   port overrides the port rules (tests pass 0); mode overrides GATEWAY_MODE (tests pass 'full'); deps: see GatewayDeps
  *   machinesFile: where Add a machine writes new machines (the file `machines` came from); without it they last for this run
  *   devicePort: where machines paired by code connect (deviceLink.js resolveDevicePort(); tests 0); null (default) = no device port
+ * @param {{desktop?: () => *, releases?: import('../../app/releases.js').Releases|null}} [shell]  what the app shell (app/shell.js) adds:
+ *   desktop: its own alert for GET /api/status and /api/tray (the doorway down); releases: the hub's release relay for devices (/api/updates)
  */
-export async function createGateway({ machines, machinesFile = null, dataDir, port, devicePort = null, registry, mode, deps = {} }) {
+export async function createGateway({ machines, machinesFile = null, dataDir, port, devicePort = null, registry, mode, deps = {} }, shell = {}) {
   const rules = registry ?? createRegistry();
   const store = new RuleStore(dataDir, rules);
-  const activity = new Activity(rules);
+  // Agent calls are saved in <data>/history.jsonl, so History survives a restart (DATA_HISTORY_LIMIT).
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }) });
   const cacheDir = path.join(dataDir, 'cache');
 
   // The device link: a machine paired by code is reached through its app
@@ -131,6 +138,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   let endpointRef = null;
   /** @type {import('express').Router|null} */
   let apiRef = null;
+  /** @type {import('../tls/hubCert.js').HubCertSource|null} the hub's certificate (encrypted LAN sync), made once the secret store exists */
+  let hubCertRef = null;
   // Publishing on the tailnet changes this PC's Tailscale settings, so a dev
   // run beside v2 (DEVICES_V3_DEV_PORT) never does, unless a fake runner is given.
   const tailscaleRun = deps.devices?.run ?? deps.run ?? null;
@@ -148,6 +157,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     dashboard: () => apiRef,
     tailscale: { run: tailscaleRun, skip: devRun ? { constant: 'devices.DEVICES_V3_DEV_PORT', why: 'v3 runs beside the live gateway' } : null },
     hub: { name: 'agent-gateway', version: VERSION },
+    // Each welcome carries the hub certificate's pin, so a machine paired before pins gets it (ROJO_LINKS_LAN_ENCRYPTED).
+    hubPin: () => hubCertRef?.pin() ?? null,
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
   });
 
@@ -162,7 +173,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       activity.decide({ constant: 'machines.MACHINES_NAME_PATTERN', action: 'skip', summary: `Left out machine '${m.id}': its name breaks the allowed-name pattern`, detail: { machine: m.id } });
       continue;
     }
-    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices }));
+    // A local machine follows Studio updates; with a real runner the roblox-studio: registry key is read too (MACHINES_FOLLOW_STUDIO_UPDATES).
+    backends.push(new Backend(m, { rules, activity, cacheDir, clientVersion: VERSION, deviceLink: devices, ...(deps.run ? { studioMcp: createStudioMcpResolver({ run: deps.run }) } : {}) }));
   }
   const router = new Router({ rules, activity, backends, ...(mode ? { mode } : {}) });
   routerRef = router;
@@ -179,6 +191,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
 
   // 1. Where keys, cookies and tokens live.
   const secrets = deps.secrets ?? createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: deps.safeStorage } });
+  // The hub's certificate for encrypted LAN sync (tls/hubCert.js): made on first need, its key in the secret store.
+  const hubCert = createHubCert({ dataDir, secrets, activity, ...(deps.now ? { now: deps.now } : {}) });
+  hubCertRef = hubCert;
   const leases = new RojoLeases({ rules });
 
   // 2. Studios: every open window, its health and place.
@@ -222,11 +237,15 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       secrets,
       // Agents may take a project over only from a window the gateway opened: a test copy or an open_place launch.
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
+      // A plugin update restarts idle windows the gateway opened (the launch feature's restart), never the user's own.
+      restartWindow: (/** @type {string} */ id, /** @type {*} */ o) => L.restart(id, o),
+      isBusy: (/** @type {string} */ id) => S.inUse(id),
+      lastCallAt: (/** @type {string} */ id) => S.lastCallAt(id),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       // The process runner installs the Rojo plugin on a Mac or Windows machine over its SSH link (only real entry points pass one).
       ...(deps.run ? { run: deps.run } : {}),
       // A machine paired by code gets the plugin through its app, over the device link.
-      devices,
+      devices, hubCert,
       ...fd.rojo,
     },
   });
@@ -249,6 +268,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       queueLength: (/** @type {string} */ machine) => Object.entries(playtests.playtests.summary())
         .filter(([fullId]) => machineOf(fullId) === machine).reduce((n, [, q]) => n + q.waiting.length, 0),
       isActive: (/** @type {string} */ fullId) => S.inUse(fullId),
+      // The pre-copy hub save asks only idle or busy Studios (TEST_COPIES_SAVE_ONLY_STATUSES).
+      studioStatus: (/** @type {string} */ fullId) => S.status(fullId),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },
@@ -287,6 +308,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     return read ? { host: { readCapture: (relative) => read(relative) } } : { problem: `the place host for '${machine}' cannot read capture files` };
   } : undefined;
   const images = createImages({ ...ctx, deps: { ...(captureHost ? { captureHost } : {}), ...fd.images } });
+  // list_devices and machine_screenshot: the machines' apps over the device link (v2's apps too).
+  const deviceTools = createDeviceTools({ ...ctx, deps: { devices, secrets, hostFor: (m) => L.hostFor(m), openedAs: (id) => L.launcher.openedAs(id), studios: S, ...fd.devices } });
 
   // 11. run_playtest: a game's scripted tests in fresh test copies.
   const scripted = createScripted({
@@ -338,7 +361,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // and a test copy's slot at once (it crashed or was closed by hand).
   const unsubscribe = S.onGone((fullId) => { rojo.onStudioGone(fullId); testCopies.copies.windowGone(fullId); });
 
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, scripted, status];
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -359,7 +382,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
-    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;
@@ -368,11 +391,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools },
     info: () => ({ version: VERSION, port: listening }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
     onRulesChanged: () => { void applyRules(); },
+    // The app shell's alert and the release relay (app/shell.js), when the app runs this gateway.
+    desktop: shell.desktop ?? null, releases: shell.releases ?? null,
   });
   apiRef = api;
   endpointRef = createAgentEndpoint({ rules, router, version: VERSION });
@@ -392,6 +417,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   }
   listening = server.port;
   // The device port, where machines paired by code connect (and pair): this PC, and the LAN when devices.allowLan.
+  // The certificate first, so every welcome carries its pin.
+  if (devicePort !== null) await hubCert.ensure();
   if (devicePort !== null) await devices.listen({ port: devicePort, lan: rules.get('devices.allowLan') !== false });
 
   /** @param {{quitting?: boolean}} [o] */
@@ -409,7 +436,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, scripted, status },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */
@@ -419,10 +446,12 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
      * A gateway restart or update: the features stop, the Rojo servers keep running for the next gateway to adopt,
      * and the device port stays published on the tailnet. On a real app quit call features.rojo.shutdown({quit: true})
      * first, and close({quitting: true}), which also unpublishes it (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY).
-     * @param {{quitting?: boolean}} [o]
+     * drainMs: the app (app/shell.js) passes NETWORK_GATEWAY_DRAIN_MS, so calls inside finish and new ones wait in the
+     * doorway (server.js close); tests and dev runs close at once.
+     * @param {{quitting?: boolean, drainMs?: number}} [o]
      */
-    async close({ quitting = false } = {}) {
-      await server.close();
+    async close({ quitting = false, drainMs = 0 } = {}) {
+      await server.close({ drainMs });
       await stopAll({ quitting });
     },
   };

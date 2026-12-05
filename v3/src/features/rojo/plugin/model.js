@@ -11,7 +11,9 @@
 //   install pluginModel() writes one machine's settings into the built file:
 //           its GatewayConfig module (src/GatewayConfig.lua is the build's
 //           placeholder) gets the port the plugin finds the plugin API on from
-//           that machine, the machine's id and its own secret.
+//           that machine, the machine's id and its own secret, and the
+//           build's id (buildId), which the plugin reports so an older copy
+//           is reinstalled (../pluginUpdates.js).
 // Server side: ../pluginApi.js. Design: docs/rebuild/rojo-plugin.md.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -62,21 +64,33 @@ export function sourceHash() {
 /** A built model's hash (line endings ignored, as a checkout may change them). @param {string} text */
 export const modelHash = (text) => crypto.createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex');
 
+const BUILD_ID_CHARS = 16; // not-a-rule: enough of the hash to tell two builds apart
+
+/**
+ * A built plugin's id: its model hash, shortened. Each machine's copy carries
+ * the id of the build it was made from (GatewayConfig BUILD) and reports it,
+ * so the gateway can tell a copy from an older build (../pluginUpdates.js).
+ * @param {string} text the built model's text (before any machine's settings are written in)
+ */
+export const buildId = (text) => modelHash(text).slice(0, BUILD_ID_CHARS);
+
 /**
  * The GatewayConfig module for one machine: every value the plugin reads
  * from it, as Luau literals. Same keys as src/GatewayConfig.lua.
- * @param {{port: number, machine: string, secret: string}} o
+ * @param {{port: number, machine: string, secret: string, build?: string}} o  build: the build's id (buildId), '' for none
  */
-export function configSource({ port, machine, secret }) {
+export function configSource({ port, machine, secret, build = '' }) {
   const p = Number(port);
   if (!Number.isSafeInteger(p) || p <= 0) throw new Error(`not a port: ${port}`);
   if (typeof secret !== 'string' || !/^[0-9a-f]+$/.test(secret)) throw new Error('the plugin secret must be hex text');
+  if (typeof build !== 'string' || !/^[0-9a-f]*$/.test(build)) throw new Error('the build id must be hex text');
   const values = {
     PORT: String(p),
     MACHINE: luauString(machine),
     SECRET: luauString(secret),
     SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
     VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
+    BUILD: luauString(build),
     FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),
     NAME: luauString(ROJO_GATEWAY_PLUGIN_NAME),
     REPORT_SECONDS: String(ROJO_GATEWAY_PLUGIN_REPORT_SECONDS),
@@ -117,10 +131,10 @@ export function readBuild(file = PLUGIN_BUILD) {
 
 /**
  * The plugin file for one machine: the built model with that machine's
- * GatewayConfig written in.
+ * GatewayConfig written in, with the build's id (buildId of the built model).
  * @param {{port: number, machine: string, secret: string}} o @param {string} [built] the built model's text (default the checked-in build)
  */
 export function pluginModel({ port, machine, secret }, built = readBuild()) {
   const { start, end } = configSpan(built);
-  return `${built.slice(0, start)}<string name="Source">${cdata(configSource({ port, machine, secret }))}</string>${built.slice(end)}`;
+  return `${built.slice(0, start)}<string name="Source">${cdata(configSource({ port, machine, secret, build: buildId(built) }))}</string>${built.slice(end)}`;
 }

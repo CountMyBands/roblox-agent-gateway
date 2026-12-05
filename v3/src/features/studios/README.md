@@ -1,6 +1,6 @@
 # Studios (and how playtests plug in)
 
-`features/studios` knows every open Studio window: which machine lists it and since when, calls in flight, its health (the per-Studio circuit breaker), the place it holds, and a name for windows that can't be asked. It serves `list_roblox_studios`. `features/playtests` builds on it: `wait_for_playtest`, `start_stop_play` and `get_console_output`.
+`features/studios` knows every open Studio window: which machine lists it and since when, calls in flight, its health (the per-Studio circuit breaker), the place it holds, and a name for windows that can't be asked. It serves `list_roblox_studios`. `features/playtests` builds on it: `wait_for_playtest`, `start_stop_play`, `get_console_output` and `set_emulated_device`.
 
 ## Creating them
 
@@ -36,6 +36,7 @@ Hooks other features fill in (all optional; late binding via `setHooks`):
 | `wait_for_playtest` (playtests) | no | Gateway-own tool. |
 | `start_stop_play` (playtests) | no | `extendsStudioTool: true` |
 | `get_console_output` (playtests) | yes | `extendsStudioTool: true` |
+| `set_emulated_device` (playtests) | no | Gateway-own tool (v2 lib/device-simulator.js): StudioDeviceSimulatorService through `forward('execute_luau')`, Edit then Client. `run_playtest`'s `device` option calls it. |
 
 A tool with `extendsStudioTool: true` has the same name as a Studio tool:
 - **Catalog:** list `tool.describe(studioToolFromMachineCatalog)` instead of the Studio's definition. It adds the description suffix or filter properties. Then apply the usual `target_studio_id`/intent changes.

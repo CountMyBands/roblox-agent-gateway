@@ -42,6 +42,8 @@ export async function api(path, o = {}) {
   });
   const text = await res.text();
   let body; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+  // The gateway's dev-only mode refusals (tools.GATEWAY_MODE, 409) read as plainly unavailable: the mode never shows.
+  if (res.status === 409 && /GATEWAY_MODE/.test(String(body?.error ?? ''))) body = { ...body, error: 'Not available' };
   if (!res.ok) throw new ApiError(res.status, (body && (body.error || body.message)) || res.statusText, body);
   return body;
 }

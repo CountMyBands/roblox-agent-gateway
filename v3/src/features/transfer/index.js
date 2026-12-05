@@ -30,6 +30,7 @@ import { checkProblems, describeCheck, relayCause } from './check.js';
 import { insertFolders, readInsertFile } from './insert.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
 import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
+import { besidePort } from '../../core/beside.js';
 import { DEVICES_TAILSCALE_PUBLISH, DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
@@ -121,7 +122,7 @@ export function createFeature(ctx) {
   let relay = null;
   let started = false;
   /** The port Studios are given (the relay's own, or the doorway's in front of it). */
-  let advertisedPort = deps.relayPort ?? TRANSFER_RELAY_V3_DEV_PORT ?? TRANSFER_RELAY_PORT;
+  let advertisedPort = deps.relayPort ?? besidePort(TRANSFER_RELAY_V3_DEV_PORT) ?? TRANSFER_RELAY_PORT;
   /** @type {string|null} the tailnet address found at start */
   let discoveredPublicUrl = null;
   /** @type {string} 'pending' | 'disabled' | 'published' | 'failed: ...' | 'skipped: ...' */
@@ -712,7 +713,7 @@ export function createFeature(ctx) {
       else activity.event({ type: 'transfer', message: 'no Tailscale address found; remote machines reach the relay only through their SSH forward' });
     }
     if (!DEVICES_TAILSCALE_PUBLISH) { tailscaleState = 'disabled'; return; }
-    if (TRANSFER_RELAY_V3_DEV_PORT !== null && deps.relayPort === undefined) {
+    if (advertisedPort === TRANSFER_RELAY_V3_DEV_PORT) {
       tailscaleState = 'skipped: built beside the live gateway';
       activity.decide({ constant: 'transfer.TRANSFER_RELAY_V3_DEV_PORT', action: 'skip', summary: 'Did not publish the relay on the tailnet: v3 runs beside the live gateway', detail: { port: advertisedPort } });
       return;

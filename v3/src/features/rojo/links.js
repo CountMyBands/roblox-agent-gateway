@@ -10,12 +10,21 @@
 //              forward runs the other way (`ssh -N -L` over the host's link),
 //              to a Studio on the hub only (ROJO_REMOTE_HOST_LINKS).
 //   tailscale  Rojo stays on loopback; the gateway's relay (relay.js) listens
-//   lan        on this PC's tailnet or LAN address, on the project's port, and
-//              the plugin is pointed at it (the project list's `host`). The
-//              relay lets in only the plugin secret of the machine whose
+//              on this PC's tailnet address, on the project's port, and the
+//              plugin is pointed at it (the project list's `host`). WireGuard
+//              encrypts it.
+//   lan        Encrypted (ROJO_LINKS_LAN_ENCRYPTED): the relay listens on this
+//              PC's LAN address and speaks only TLS with the hub's certificate
+//              (tls/hubCert.js). Only a machine paired by code syncs over it:
+//              its gateway app listens on that machine's loopback at the
+//              project's port (devices/rojoForward.js, `rojo.forwards` over
+//              the device link) and carries each connection to the relay over
+//              TLS pinned to the certificate, so the plugin there is pointed at
+//              localhost. A machine reached over SSH is refused (its SSH tunnel
+//              is the encrypted way).
+//              Both relays let in only the plugin secret of the machine whose
 //              window holds the lease (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY),
-//              so nobody else on the network can read the source tree. The
-//              data goes straight over that network to this PC.
+//              so nobody else on the network can read the source tree.
 //
 // Which link is used: core/rojoAccess.js chooseLink (rojo.links.allowed, in
 // ROJO_LINKS_PREFERENCE order). The gateway's plugin reads its project list
@@ -31,7 +40,7 @@ import { chooseLink, maySync } from '../../core/rojoAccess.js';
 import { createTunnel } from './tunnel.js';
 import { createRelay } from './relay.js';
 import {
-  ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT, ROJO_PLUGIN_MANAGED,
+  ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_LAN_ENCRYPTED, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT, ROJO_PLUGIN_MANAGED,
   ROJO_REMOTE_HOST_LINKS, ROJO_TUNNEL_UP_WAIT_MS, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 
@@ -67,15 +76,20 @@ const SECOND = 1000;
  *   managerPort: number|null, spawn?: import('./tunnel.js').Spawn, addresses: () => HubAddresses,
  *   machineOf?: (secret: unknown) => Promise<string|null>, holderOf?: (project: string) => string|null,
  *   relay?: (o: import('./relay.js').RelayOptions) => import('./relay.js').Relay,
+ *   devices?: {call: (machine: string, method: string, params?: *) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string}}|null,
+ *   hubCert?: import('../../tls/hubCert.js').HubCertSource|null,
  * }} o  managerPort: this PC's plugin API port (null: none, so no manager tunnel); machineOf: the machine a plugin
  *   secret names (pluginSecrets.js); holderOf: the machine whose window holds a project's lease now; relay: makes the
- *   Tailscale/LAN relays (default relay.js; tests pass fakes or a loopback one)
+ *   Tailscale/LAN relays (default relay.js; tests pass fakes or a loopback one); devices: the device link, to tell a
+ *   machine paired by code which ports to carry (rojo.forwards); hubCert: the certificate the LAN relay serves
  */
-export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, relay = createRelay }) {
+export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, relay = createRelay, devices = null, hubCert = null }) {
   /** @type {Map<string, {key: string, tunnel: Tunnel, spec: TunnelSpec}>} machine|remotePort → the tunnel */
   const tunnels = new Map();
   /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → its relay */
   const relays = new Map();
+  /** @type {Map<string, {key: string, session: string, done: Promise<{error?: string}>}>} machine paired by code → the LAN forwards last sent to its app */
+  const forwards = new Map();
   let stopped = false;
 
   /**
@@ -98,6 +112,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     const refused = new Set();
     const r = relay({
       address, port: p.port, targetPort: p.port, check: relayCheck(p.id),
+      // The LAN only ever over TLS with the hub's certificate (ROJO_LINKS_LAN_ENCRYPTED); no certificate, no relay.
+      ...(link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? { tls: async () => (hubCert ? hubCert.ensure() : null) } : {}),
       log: (message) => activity.event({ type: 'rojo', message: `${p.name}: ${message}` }),
       onRefuse: ({ status, why, method, path, websocket }) => {
         const kind = `${status}|${websocket}`;
@@ -112,7 +128,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     });
     const ready = r.start();
     void ready.then((out) => {
-      activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s ${link} relay: ${out.error}` : `${p.name} offered on ${address}:${p.port} (${link}) through the gateway's relay, to the machine syncing it only` });
+      activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s ${link} relay: ${out.error}` : `${p.name} offered on ${address}:${p.port} (${link}${link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? ', encrypted' : ''}) through the gateway's relay, to the machine syncing it only` });
     });
     return { relay: r, ready, refused };
   }
@@ -124,6 +140,9 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     const args = transport?.args ?? [];
     return b?.remote && SSH.test(String(transport?.command ?? '')) && args.length >= MIN_SSH_ARGS ? transport : null;
   }
+
+  /** Whether a machine is paired by code (its gateway app carries the encrypted LAN sync). @param {string} machine */
+  const pairedByCode = (machine) => router.backends.get(machine)?.machine?.transport?.kind === 'device';
 
   /** @returns {HubAddresses} */
   function hub() {
@@ -154,7 +173,19 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       };
     }
     const a = hub();
-    return chooseLink({ rules, host, machine, project: project.name, reach: { ssh: Boolean(sshOf(machine)), tailscale: a.tailscale, lan: a.lan }, order: ROJO_LINKS_PREFERENCE });
+    const out = chooseLink({ rules, host, machine, project: project.name, reach: { ssh: Boolean(sshOf(machine)), tailscale: a.tailscale, lan: a.lan }, order: ROJO_LINKS_PREFERENCE });
+    // The LAN is encrypted by the gateway app on a machine paired by code; anything else would be plain HTTP, so it is refused.
+    if (out.link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED && !pairedByCode(machine)) {
+      const why = sshOf(machine) ? `'${machine}' is reached over SSH, whose tunnel is the encrypted way there` : `'${machine}' runs no gateway app to carry it`;
+      return {
+        refusal: {
+          constant: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', action: 'refuse', machine,
+          summary: `Refused Rojo sync of '${project.name}' from '${host}' to '${machine}' over the LAN: LAN sync is encrypted only through the gateway app on a machine paired by code (${why})`,
+          detail: { machine, host, project: project.name, why },
+        },
+      };
+    }
+    return out;
   }
 
   /** @param {string} machine @param {'R'|'L'} direction @param {number} remotePort */
@@ -251,6 +282,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       // A Tailscale or LAN holder whose address is gone keeps the last one; the sync fails visibly instead.
       if ((link === 'tailscale' || link === 'lan') && !address) { if (relays.has(id)) relayed.add(id); return; }
       const hosted = projects.hostOf(found.project);
+      // Where the plugin connects: the tailnet relay itself, or for the encrypted LAN its own machine's loopback (the app carries it).
+      const offered = link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? null : address;
       if (address && link && (!hosted || hosted === hubId)) {
         relayed.add(id);
         const key = `${address}|${found.project.port}`;
@@ -262,8 +295,10 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
         }
         await relays.get(id)?.ready;
       }
-      await projects.serveAt(found.project, address);
-    })).then(() => {}, (e) => { activity.event({ type: 'rojo', message: `could not set a Rojo address: ${e instanceof Error ? e.message : e}` }); });
+      await projects.serveAt(found.project, offered);
+    })).then(() => {}, (e) => { activity.event({ type: 'rojo', message: `could not set a Rojo address: ${e instanceof Error ? e.message : e}` }); })
+      // The relays listen first, so each app's check of its new forwards reaches them.
+      .then(() => { if (!stopped) sendForwards(entries, a); });
     // Relays no Tailscale or LAN lease needs any more go.
     for (const [id, { relay: r }] of relays) {
       if (relayed.has(id)) continue;
@@ -272,6 +307,62 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       activity.event({ type: 'rojo', message: `Rojo relay for ${projects.find(id).project?.name ?? id} closed: no sync over Tailscale or LAN needs it` });
     }
     return done;
+  }
+
+  /**
+   * The ports each machine paired by code must carry to this PC's LAN relay
+   * (ROJO_LINKS_LAN_ENCRYPTED): one per project its windows hold over the LAN.
+   * @param {Entry[]} entries @param {HubAddresses} a @returns {Map<string, {port: number, host: string, relayPort: number}[]>}
+   */
+  function forwardsWanted(entries, a) {
+    /** @type {Map<string, {port: number, host: string, relayPort: number}[]>} */
+    const out = new Map();
+    if (!ROJO_LINKS_LAN_ENCRYPTED || !a.lan) return out;
+    const hubId = router.hub?.() ?? null;
+    for (const { project: id, holder } of entries) {
+      if (holder?.link !== 'lan' || !pairedByCode(holder.machine)) continue;
+      const p = projects.find(id).project;
+      const host = p ? projects.hostOf(p) : null;
+      if (!p || (host && host !== hubId)) continue;
+      out.set(holder.machine, [...(out.get(holder.machine) ?? []), { port: p.port, host: a.lan, relayPort: p.port }].sort((x, y) => x.port - y.port));
+    }
+    return out;
+  }
+
+  /**
+   * Tells each machine paired by code the whole list of ports to carry, when
+   * it changed or its app connected again (its connectedAt), and an empty
+   * list once nothing there needs one. An app that is not connected now is
+   * told when it is (the next pass). @param {Entry[]} entries @param {HubAddresses} a
+   */
+  function sendForwards(entries, a) {
+    if (!devices) return;
+    const want = forwardsWanted(entries, a);
+    for (const machine of new Set([...want.keys(), ...forwards.keys()])) {
+      const list = want.get(machine) ?? [];
+      const key = JSON.stringify(list);
+      const d = devices.describe?.(machine) ?? { connected: true, connectedAt: '' };
+      if (!d.connected) continue;
+      const session = String(d.connectedAt ?? '');
+      const last = forwards.get(machine);
+      if (last && last.key === key && last.session === session) continue;
+      if (!last && !list.length) continue;
+      /** @type {Promise<{error?: string}>} */
+      const done = devices.call(machine, 'rojo.forwards', { forwards: list }).then((r) => {
+        const bad = (Array.isArray(r?.forwards) ? r.forwards : []).filter((/** @type {*} */ f) => f?.error);
+        return bad.length ? { error: bad.map((/** @type {*} */ f) => `port ${f.port}: ${f.error}`).join('; ') } : {};
+      }, (e) => ({ error: e instanceof Error ? e.message : String(e) }));
+      const entry = { key, session, done };
+      forwards.set(machine, entry);
+      void done.then((out) => {
+        if (forwards.get(machine) !== entry) return;
+        if (out.error) {
+          entry.key = ''; // tried again on the next pass
+          activity.event({ type: 'rojo', machine, message: `'${machine}''s app could not carry Rojo over the LAN: ${out.error}` });
+        } else if (!list.length) forwards.delete(machine);
+        else activity.event({ type: 'rojo', machine, message: `'${machine}''s app carries ${list.length === 1 ? `port ${list[0].port}` : `ports ${list.map((f) => f.port).join(', ')}`} to this PC's LAN relay, encrypted` });
+      });
+    }
   }
 
   /**
@@ -287,7 +378,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     if (choice.link === 'tailscale' || choice.link === 'lan') {
       const r = relays.get(project.id);
       const out = r ? await r.ready : { error: `this PC has no ${choice.link === 'lan' ? 'LAN' : 'tailnet'} address now` };
-      return out.error ? { error: `The gateway could not offer ${project.name} over ${choice.link === 'lan' ? 'the LAN' : 'Tailscale'}: ${out.error}.` } : {};
+      if (out.error) return { error: `The gateway could not offer ${project.name} over ${choice.link === 'lan' ? 'the LAN' : 'Tailscale'}: ${out.error}.` };
+      if (choice.link !== 'lan' || !ROJO_LINKS_LAN_ENCRYPTED) return {};
+      // The encrypted LAN: the app on that machine must carry the port before Studio is pointed at its loopback.
+      const d = devices?.describe?.(machine);
+      const why = !devices ? 'this gateway has no device link'
+        : d && !d.connected ? `'${machine}''s gateway app is not connected`
+          : null;
+      const carried = why ? { error: why } : await (forwards.get(machine)?.done ?? Promise.resolve({ error: `'${machine}''s app was not told to carry it` }));
+      return carried.error ? { error: `The gateway could not carry ${project.name} to '${machine}' over the LAN, encrypted: ${carried.error}.` } : {};
     }
     const need = [...wanted(entries).entries()].filter(([, s]) => s.holder === machine && (s.projectPort === project.port || s.projectPort === null));
     const deadline = now() + ROJO_TUNNEL_UP_WAIT_MS;
@@ -317,7 +416,9 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     /** Every tunnel, for diagnostics and tests. */
     list: () => [...tunnels.values()].map(({ tunnel, spec }) => ({ machine: spec.machine, what: spec.what, ...tunnel.summary() })),
     /** Every Tailscale/LAN relay: project, where it listens, its state. */
-    relays: () => [...relays].map(([project, { key, relay: r }]) => ({ project, at: key.replace('|', ':'), state: r.state() })),
+    relays: () => [...relays].map(([project, { key, relay: r }]) => ({ project, at: key.replace('|', ':'), state: r.state(), secure: r.secure?.() ?? false })),
+    /** The LAN forwards last sent to each machine paired by code. */
+    forwards: () => [...forwards].map(([machine, { key }]) => ({ machine, forwards: key ? JSON.parse(key) : null })),
     /** The gateway is stopping: every tunnel and relay goes (the next gateway starts what its leases need). */
     stop() {
       stopped = true;
@@ -325,6 +426,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       tunnels.clear();
       for (const { relay: r } of relays.values()) void r.close();
       relays.clear();
+      // The apps keep their forwards (the relay they reach is gone); the next gateway sends each its list.
+      forwards.clear();
     },
     start() { stopped = false; },
   };

@@ -106,6 +106,7 @@ export const UPLOADS_SNAPSHOTS_VERIFY_HASH = true;
  * Why: Snapshots back the approval history and previews; v2 never deletes them (null = forever).
  * v2: lib/assets/snapshots.js (no cleanup)
  * Was the fixed rule uploads.snapshots.keepDays.
+ * Doc-only: null is the only value: src/features/uploads/snapshots.js never deletes snapshots.
  */
 export const UPLOADS_SNAPSHOTS_KEEP_DAYS = null;
 
@@ -149,6 +150,7 @@ export const UPLOADS_AUTO_DECIDE_REQUIRE_FULL_COVERAGE = true;
  * v2: lib/assets/service.js:1394-1398; lib/assets/requests.js:220-227
  * Applies to: cancel_asset_request
  * Was the fixed rule uploads.cancel.who.
+ * Doc-only: 'anyAgent' is the only value: cancel_asset_request (src/features/uploads/service.js) records no caller.
  */
 export const UPLOADS_CANCEL_WHO = 'anyAgent';
 
@@ -605,6 +607,7 @@ export const UPLOADS_ROBLOX_BADGE_ICON_TIMEOUT_MS = 120_000;
  * v2: lib/assets/roblox.js:57-71
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Was the fixed rule uploads.roblox.uploadRetries.
+ * Doc-only: 0 is the only value: src/features/uploads/ never retries an upload.
  */
 export const UPLOADS_ROBLOX_UPLOAD_RETRIES = 0;
 
@@ -706,45 +709,9 @@ export const UPLOADS_TEXT_BADGE_QUOTA = 'Badges can never be deleted, so prefer 
  */
 export const UPLOADS_TEXT_CREDENTIAL_FIX = "Cannot upload: {problems}. Fix the upload account's key or cookie, then approve again.";
 
-/**
- * Card note: images.
- *
- * Why: Tells the approver the upload cannot be undone.
- * v2: lib/assets/service.js:101
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule uploads.text.cardNote.image.
- */
-export const UPLOADS_TEXT_CARD_NOTE_IMAGE = 'Images are permanent - Open Cloud cannot update or replace one after upload.';
 
-/**
- * Card note: audio quota.
- *
- * Why: Roblox's monthly audio quota, shown so the approver knows what an upload uses up.
- * v2: lib/assets/service.js:102
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule uploads.text.cardNote.audio.
- */
-export const UPLOADS_TEXT_CARD_NOTE_AUDIO = "Audio cannot be updated after upload, counts against the account's monthly audio quota (100/month ID-verified, 10/month otherwise), and moderation can lag a few minutes behind the id.";
 
-/**
- * Card note: video quota.
- *
- * Why: Roblox's daily video cap.
- * v2: lib/assets/service.js:103
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule uploads.text.cardNote.video.
- */
-export const UPLOADS_TEXT_CARD_NOTE_VIDEO = 'Video cannot be updated after upload and is capped at 20 uploads per day for ID-verified 13+ accounts.';
 
-/**
- * Card note: animations.
- *
- * Why: Animation assets are permanent and format-sensitive.
- * v2: lib/assets/service.js:105
- * Platform fact (Studio, Roblox or the OS).
- * Was the fixed rule uploads.text.cardNote.animation.
- */
-export const UPLOADS_TEXT_CARD_NOTE_ANIMATION = 'Animations must have been authored in Studio; only .rbxm/.rbxmx round-trip correctly. Animation assets cannot be deleted afterwards, only archived.';
 
 // ------------------------------------------------- added by the uploads feature (v3 build)
 
@@ -1117,6 +1084,7 @@ export const UPLOADS_AUTO_DECIDE_SPLIT_VIOLATIONS = true;
  * v2: lib/assets/service.js:1293-1294 (hard-coded)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Was the rule uploads.autoDecide.caution (a setting until 2026-12-04).
+ * Doc-only: always: src/features/uploads/service.js sends a caution verdict to a person.
  */
 export const UPLOADS_AUTO_DECIDE_CAUTION = 'human';
 
@@ -1138,6 +1106,7 @@ export const UPLOADS_LEDGER_DUPLICATE_CONTENT = 'warn';
  * v2: lib/assets/service.js:43,309-349 (assets.bleedImages)
  * Applies to: upload_images, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges
  * Was the rule uploads.images.bleedAlpha (a setting until 2026-12-04).
+ * Doc-only: always on: src/features/uploads/service.js bleeds every PNG headed for Roblox.
  */
 export const UPLOADS_IMAGES_BLEED_ALPHA = true;
 
@@ -1162,6 +1131,7 @@ export const UPLOADS_ATTRIBUTION_ENABLED = true;
  * Applies to: upload_images, upload_audios, upload_videos, upload_models, upload_meshes, upload_game_passes, upload_products, update_game_passes, update_products, upload_badges, update_badges, asset_request_status
  * Agents are told: UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT.
  * Was the rule uploads.onDecline.agentAction (a setting until 2026-12-04).
+ * Doc-only: the only value: src/features/uploads/service.js tells agents to fix each item and upload it again.
  */
 export const UPLOADS_ON_DECLINE_AGENT_ACTION = 'selfFix';
 

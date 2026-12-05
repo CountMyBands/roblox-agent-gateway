@@ -13,7 +13,10 @@
 //               (sync.claim, by 'plugin'), or is told to disconnect, saying
 //               why ("Synced to MacBook › Hollow Game now"); a lease
 //               whose window stopped syncing is released. The answer carries
-//               the project list too, so the panel stays current.
+//               the project list too, so the panel stays current. An
+//               out-of-date plugin (its version or build) is reinstalled on
+//               its machine, and its window restarted or told to restart
+//               (pluginUpdates.js).
 //   connect     the panel's Sync or Move here: the lease first (one window at
 //               a time, takeover only when asked, never from the user's own
 //               Studio for an agent: ROJO_CONNECT_KEEP_USER_STUDIO; the user
@@ -48,9 +51,10 @@ const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
  *   activity: import('../../core/activity.js').Activity, router: {backends?: Map<string, *>},
  *   projects: import('./projects.js').Projects, leases: import('../../core/rojoLease.js').RojoLeases,
  *   sync: ReturnType<typeof import('./sync.js').createSync>, links?: ReturnType<typeof import('./links.js').createLinks>|null,
- * }} o
+ *   updates?: import('./pluginUpdates.js').PluginUpdates|null,
+ * }} o  updates: keeping the plugin current (without it, an older version is only told so)
  */
-export function createPluginApi({ activity, router, projects, leases, sync, links = null }) {
+export function createPluginApi({ activity, router, projects, leases, sync, links = null, updates = null }) {
   /** session → the window it was matched to @type {Map<string, string>} */
   const sessions = new Map();
   /** Decisions already recorded for a session's unknown-window sync (so a report every few seconds records it once). @type {Set<string>} */
@@ -187,14 +191,19 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   function report(body) {
     const who = resolve(body);
     const connected = typeof body?.connected === 'string' && body.connected ? body.connected : null;
-    const update = Number(body?.pluginVersion) < ROJO_GATEWAY_PLUGIN_VERSION;
-    const base = { ok: true, studioId: who.fullId ?? null, update, ...(update ? { message: 'Restart Studio to use the updated plugin' } : {}) };
+    // The machine its secret names: only a pinned request gets its machine's plugin reinstalled.
+    const pinned = body?.pinned === true && typeof body?.machine === 'string' && body.machine ? body.machine : null;
+    const plugin = updates
+      ? updates.seen({ machine: pinned, fullId: who.fullId ?? null, version: body?.pluginVersion, build: body?.pluginBuild })
+      : { update: Number(body?.pluginVersion) < ROJO_GATEWAY_PLUGIN_VERSION };
+    if (updates) void updates.tick();
+    const base = { ok: true, studioId: who.fullId ?? null, ...plugin };
     if (!who.fullId) {
       if (connected && ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY) {
         const d = unknownWindow(body, who.why, `${body?.session}|${connected}`);
         return { ...base, ...view(who, body), action: 'disconnect', why: d ? d.agentText : `The gateway can't tell which Studio window this is (${who.why}).` };
       }
-      return { ...base, ...view(who, body), action: 'keep', ...(update ? {} : { message: "The gateway can't tell which window this is yet" }) };
+      return { ...base, ...view(who, body), action: 'keep', ...(plugin.message ? {} : { message: "The gateway can't tell which window this is yet" }) };
     }
     const target = { fullId: who.fullId, machine: who.machine };
     sync.onStudioSeen(target.fullId);

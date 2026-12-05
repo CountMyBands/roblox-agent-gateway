@@ -1,6 +1,6 @@
 # Test copies
 
-`open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`TEST_COPIES_SAVE_HUB_STUDIOS_FIRST`), downloads the place with the active account (`TEST_COPIES_DOWNLOAD_ACCOUNT`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
+`open_test_copy` makes a private copy of a game for one agent to playtest in: it saves the hub's open Studios of that place (`TEST_COPIES_SAVE_HUB_STUDIOS_FIRST`; only those the status reports idle or busy, `TEST_COPIES_SAVE_ONLY_STATUSES`, wired as `deps.studioStatus`), downloads the place with the active account (`TEST_COPIES_DOWNLOAD_ACCOUNT`), gives the file a unique dated name, delivers it to the machine `src/core/playtestPick.js` picked, and opens it there through the launch feature's `open_place`. Sweeps close copies agents left behind. v2: `lib/test-copies.js`.
 
 **Copy names.** A copy is `<project slug>-[n-]<yyyymmdd>-<hhmmss>.v3.rbxl` (`TEST_COPIES_FILE_NAME`, `TEST_COPIES_FILE_ENDING`). v2 writes its copies to the same machine folders (`~/.rag/places`, `%LOCALAPPDATA%\RAG\places`) as `<slug>-<stamp>.rbxl`, and its slugs never contain a dot, so `isTestCopyFile` (`TEST_COPIES_RECOGNISE_PATTERN`) never matches a v2 copy: no sweep, count, close or hub prune here ever takes one. v2's pattern doesn't match v3's names either.
 

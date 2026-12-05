@@ -16,6 +16,7 @@ import { createGateway } from '../src/core/gateway.js';
 import { createDeviceLink, defaultAgentAddress } from '../src/machines/deviceLink.js';
 import { startDevice } from '../src/devices/index.js';
 import { resolveAgentMcpPort } from '../src/devices/agentMcp.js';
+import { besidePort } from '../src/core/beside.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { Activity } from '../src/core/activity.js';
@@ -263,9 +264,10 @@ test('the device endpoint answers only to a loopback Host and fails fast before 
 });
 
 test('agent ports: the dev port until the cut-over, then the hub\'s own agent port', () => {
-  assert.equal(resolveAgentMcpPort(), DEVICES_AGENT_MCP_V3_DEV_PORT);
+  // GATEWAY_RELEASE empties the dev port at the cut-over.
+  assert.equal(resolveAgentMcpPort(), besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT);
   assert.equal(resolveAgentMcpPort(null), DEVICES_AGENT_MCP_PORT);
-  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${DEVICES_AGENT_MCP_V3_DEV_PORT}/mcp`);
+  assert.equal(defaultAgentAddress(), `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT}/mcp`);
 });
 
 // ------------------------------------------------------------------ 2. the hub's dashboard on the device port

@@ -21,6 +21,7 @@ import { LOOPBACK_NAMES, hostName } from '../core/server.js';
 import { AGENT_HEADERS } from '../core/agentEndpoint.js';
 import { errorText } from '../machines/backend.js';
 import { DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT } from '../constants/devices.js';
+import { besidePort } from '../core/beside.js';
 import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_GUARD_LOOPBACK_HOST_TEXT, NETWORK_JSON_BODY_LIMIT_BYTES } from '../constants/network.js';
 
 const FORBIDDEN = 403; // not-a-rule: HTTP status
@@ -29,10 +30,10 @@ const UNAVAILABLE = 503; // not-a-rule: HTTP status
 const FAILED = 500; // not-a-rule: HTTP status
 
 /**
- * The port the agent endpoint takes: the dev port while it is set, else DEVICES_AGENT_MCP_PORT.
- * @param {number|null} [devPort] DEVICES_AGENT_MCP_V3_DEV_PORT; the cut-over sets it to null
+ * The port the agent endpoint takes: the dev port beside a live gateway, else DEVICES_AGENT_MCP_PORT.
+ * @param {number|null} [devPort] default besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT): the dev port until the cut-over, then null
  */
-export function resolveAgentMcpPort(devPort = DEVICES_AGENT_MCP_V3_DEV_PORT) {
+export function resolveAgentMcpPort(devPort = besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT)) {
   return devPort ?? DEVICES_AGENT_MCP_PORT;
 }
 

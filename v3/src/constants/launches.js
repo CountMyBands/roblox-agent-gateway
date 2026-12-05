@@ -199,6 +199,7 @@ export const STUDIO_LAUNCH_WINDOWS_VIA_WMI = true;
  * Learned from: 72de798
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule studio.launch.remoteWindowsViaTask.
+ * Doc-only: the Windows place host over SSH always launches through a one-off scheduled task (src/machines/hosts/windows.js, Register-ScheduledTask).
  */
 export const STUDIO_LAUNCH_REMOTE_WINDOWS_VIA_TASK = true;
 
@@ -219,6 +220,7 @@ export const STUDIO_LAUNCH_PROTOCOL_TEMPLATE = 'roblox-studio:1+launchmode:edit+
  * v2: lib/place-hosts.js:10-16, 112-116
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule studio.launch.macFileViaBinary.
+ * Doc-only: the Mac place host always opens a file with the Studio binary's -task EditFile (src/machines/hosts/mac.js).
  */
 export const STUDIO_LAUNCH_MAC_FILE_VIA_BINARY = true;
 
@@ -475,7 +477,7 @@ export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS = 600000;
  * What agents are told when STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule studio.launch.relaunchCooldownMs.
  */
-export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected. It will not launch it again for another {wait}s. Tell the user rather than retrying.";
+export const STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS_TEXT = "The gateway launched {place} on '{machine}' {ago}s ago and it never connected ({outcome}: {message}). It will not launch it again for another {wait}s. Tell the user rather than retrying.";
 
 /**
  * Never close a window with unsaved edits.

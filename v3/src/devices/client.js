@@ -8,6 +8,9 @@
 // (DEVICES_PROTOCOL_VERSION, host name, OS, app version) and then answers what
 // the hub asks (DEVICES_HUB_DRIVEN_ONLY):
 //   ping, info                  is it there; system info (DEVICES_SHARE_SYSTEM_INFO)
+// On a machine the hub reaches over SSH the hub asks only those and the Mac
+// ones below (its welcome says presence: DEVICES_LINK_SSH_PRESENCE_ONLY), and
+// agents' calls here are refused with a line that names the hub's address.
 //   mcp.open / mcp.close        start or stop this machine's StudioMCP (the same
 //                               stdio link the hub uses for its own machines:
 //                               backend.js studioMcpTransport) and pass its
@@ -16,11 +19,27 @@
 //                               processes, launch, stop, write a place, sign-in
 //                               logs, captures); bytes cross in pieces of
 //                               DEVICES_LINK_CHUNK_BYTES
+//   screen.capture, permissions.status, permissions.show
+//                               on a Mac, when the app passes its Mac access (mac:
+//                               app/macAccess.js): an OS screenshot of a Studio's
+//                               window ({pid}) or the screen ({display: true}) for
+//                               machine_screenshot, and its privacy permissions;
+//                               the same names v2's Mac app answers, so the hub asks
+//                               both alike. The focus guard (FOCUS_GUARD_ENABLED)
+//                               runs in the app's Mac access for as long as the app
+//                               does; test copies open in the background (open -g)
 //   plugin.installChunk / plugin.install
 //                               the gateway's Studio plugin for this machine
 //                               (features/rojo/install.js), in pieces, then
 //                               written into this machine's plugins folder;
 //                               only the plugin file names the gateway writes
+//   rojo.forwards               encrypted LAN sync (ROJO_LINKS_LAN_ENCRYPTED,
+//                               rojoForward.js): the projects' ports to carry from
+//                               this machine's loopback to the hub's LAN relay over
+//                               TLS pinned to the hub's certificate. The pin comes
+//                               with the pairing, or (a pairing made before pins)
+//                               from the hub's welcome once; a different one later
+//                               is never taken: pair again
 // The one thing it starts on the link: its agents' MCP calls
 // (DEVICES_AGENT_MCP_VIA_LINK). agent() passes one HTTP request from the
 // app's own agent endpoint (agentMcp.js) to the hub as {type:'agent'} and
@@ -46,8 +65,10 @@ import { studioMcpTransport, errorText } from '../machines/backend.js';
 import { fill } from '../core/text.js';
 import { pluginsFolder } from '../features/rojo/adapters.js';
 import { checkPluginName, writePluginFiles } from '../features/rojo/install.js';
+import { createRojoForwards } from './rojoForward.js';
+import { normalPin } from '../tls/hubCert.js';
 import {
-  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
+  DEVICES_AGENT_MCP_LINK_DOWN_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_CLIENT_BETTER_ROUTE_CHECK_MS, DEVICES_CLIENT_BETTER_ROUTE_PROBE_MS, DEVICES_CLIENT_CONNECT_TIMEOUT_MS, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_CLIENT_RECONNECT_MAX_MS, DEVICES_CLIENT_RECONNECT_MIN_MS,
   DEVICES_CLIENT_REFUSED_PAUSE_MS, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_PATH, DEVICES_LINK_PIECES_ABANDONED_MS, DEVICES_MAX_MESSAGE_MB,
   DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PROTOCOL_VERSION, DEVICES_ROUTE_ORDER, DEVICES_SHARE_SYSTEM_INFO,
 } from '../constants/devices.js';
@@ -56,10 +77,13 @@ import {
  * @typedef {import('../secrets/index.js').SecretStore} SecretStore
  * @typedef {import('../machines/placeHost.js').PlaceHost} PlaceHost
  * @typedef {import('../machines/backend.js').Transport} Transport
- * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[]}} Pairing
+ * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null}} Pairing
+ *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync
  * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, machine?: string}} LinkState
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
+ * @typedef {{capture: (params: {pid?: number, display?: boolean}) => Promise<*>, status: () => Promise<*>, showPermissions: (why?: string|null) => void}} MacAccess
+ *   what the app on a Mac can do under its own privacy permissions (app/macAccess.js; tests: a fake)
  * @typedef {{method: string, headers: Record<string, string>, body?: *}} AgentRequest   one HTTP request from an agent on this machine
  * @typedef {{status: number, headers: Record<string, string>, body: string}} AgentReply
  */
@@ -93,6 +117,7 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   secrets: SecretStore,
  *   studioMcp: Transport,
  *   placeHost?: PlaceHost|null,
+ *   mac?: MacAccess|null,
  *   pluginsDir?: string|null,
  *   version?: string,
  *   hostname?: string,
@@ -102,16 +127,19 @@ const linkUrl = (base) => `${base.replace(/^http/, 'ws')}${DEVICES_LINK_PATH}`;
  *   onState?: (s: LinkState) => void,
  *   fetch?: typeof fetch,
  *   connect?: (url: string, options: WebSocket.ClientOptions) => WebSocket,
+ *   rojoForward?: {connect?: (o: import('node:tls').ConnectionOptions) => import('node:tls').TLSSocket, localPort?: (port: number) => number},
  *   now?: () => number,
  * }} o
  *   studioMcp: how this machine's StudioMCP starts ({command, args, env}); placeHost: this machine's own place host
  *   (createPlaceHost with remote: false and the app's process runner; tests: FakePlaceHost);
+ *   mac: on a Mac, the app's Mac access (screenshots and permissions, answered as screen.capture and permissions.*); null elsewhere
  *   pluginsDir: this machine's Studio plugins folder; default ROJO_PLUGIN_INSTALL_FOLDER(_MAC) (tests: a temp folder)
  *   fetch, connect: how it reaches the hub (pairing and route probes; the link): tests and the demo map made-up addresses to loopback
+ *   rojoForward: tests: how the LAN forwards reach the relay (tls.connect) and where they listen (rojoForward.js)
  */
 export function createDeviceClient({
-  secrets, studioMcp, placeHost = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
-  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now,
+  secrets, studioMcp, placeHost = null, mac = null, pluginsDir = null, version = '', hostname = os.hostname(), platform = process.platform,
+  timing = {}, log = () => {}, onState = () => {}, fetch: doFetch = fetch, connect = (url, options) => new WebSocket(url, options), now = Date.now, rojoForward = {},
 }) {
   const reconnectMinMs = timing.reconnectMinMs ?? DEVICES_CLIENT_RECONNECT_MIN_MS;
   const reconnectMaxMs = timing.reconnectMaxMs ?? DEVICES_CLIENT_RECONNECT_MAX_MS;
@@ -167,7 +195,9 @@ export function createDeviceClient({
     let body = {};
     try { body = await res.json(); } catch { /* not JSON */ }
     if (!res.ok || typeof body?.token !== 'string') throw Object.assign(new Error(String(body?.error ?? `pairing failed (HTTP ${res.status})`)), { status: res.status, reason: body?.reason ?? null });
-    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: base, machine: String(body.machine), token: body.token, routes: [] }));
+    // The hub certificate's pin comes with the pairing (encrypted LAN sync); a new pairing replaces the old pin.
+    hubPin = normalPin(body.hubCert?.sha256);
+    await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl: base, machine: String(body.machine), token: body.token, routes: [], hubPin }));
     log(`paired with ${base} as '${body.machine}'`);
     wake?.();
     return { machine: String(body.machine), label: String(body.label ?? ''), os: String(body.os ?? '') };
@@ -175,6 +205,8 @@ export function createDeviceClient({
 
   /** Forgets the pairing here (the hub unpairs on its side). */
   async function forget() {
+    hubPin = null;
+    await forwards.close();
     await secrets.delete(DEVICES_CLIENT_PAIRING_SECRET_NAME);
     try { socket?.close(); } catch { /* gone */ }
   }
@@ -210,6 +242,11 @@ export function createDeviceClient({
   let sendNow = null;
   /** Whether the hub's welcome said it takes agent calls. */
   let hubTakesAgents = false;
+  /** @type {string|null} the hub certificate's pin this machine keeps (tls/hubCert.js), for encrypted LAN sync */
+  let hubPin = null;
+  const forwards = createRojoForwards({ pin: () => hubPin, log, ...(rojoForward.connect ? { connect: rojoForward.connect } : {}), ...(rojoForward.localPort ? { localPort: rojoForward.localPort } : {}) });
+  /** Whether the hub's welcome said this machine is reached over SSH, its app listed only (DEVICES_LINK_SSH_PRESENCE_ONLY). */
+  let presence = false;
   /** @type {Map<number, {resolve: (r: AgentReply) => void, reject: (e: Error) => void}>} agent calls waiting for the hub */
   const agentCalls = new Map();
   let nextAgentId = 1;
@@ -239,6 +276,8 @@ export function createDeviceClient({
    */
   function agent(req) {
     const send = sendNow;
+    // Agents on a machine the hub reaches over SSH use the hub's own address.
+    if (send && presence) return Promise.reject(Object.assign(new Error(fill(DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, { machine: state.machine ?? '' })), { name: 'LinkDown' }));
     if (!send || !hubTakesAgents) return Promise.reject(new LinkDown(downReason()));
     const id = nextAgentId++;
     return new Promise((resolve, reject) => {
@@ -347,6 +386,8 @@ export function createDeviceClient({
       return host().writePlace(String(p.name ?? ''), bytes);
     },
     'plugin.installChunk': (p) => takePiece(p, 'plugin'),
+    // Encrypted LAN sync: the hub's whole list of ports to carry to its relay (rojoForward.js).
+    'rojo.forwards': (p) => forwards.set(p.forwards),
     // The gateway's Studio plugin, written here; only the gateway's own plugin file names (checkPluginName).
     'plugin.install': (p) => {
       const bytes = takeUpload(p, 'plugin');
@@ -378,6 +419,12 @@ export function createDeviceClient({
       if ((index + 1) * DEVICES_LINK_CHUNK_BYTES >= bytes.length) reads.delete(id);
       return { data: piece.toString('base64') };
     },
+    // On a Mac: screenshots and permissions, under the app's own privacy permissions (SCREENSHOTS_VIA_APP_ONLY).
+    ...(mac ? {
+      'screen.capture': (/** @type {*} */ p) => mac.capture(p.pid !== undefined ? { pid: p.pid } : { display: p.display === true }),
+      'permissions.status': () => mac.status(),
+      'permissions.show': async () => { mac.showPermissions('hub'); return mac.status(); },
+    } : {}),
   };
 
   // ------------------------------------------------------------ one connection
@@ -443,7 +490,7 @@ export function createDeviceClient({
       ws.on('open', () => {
         openedAt = now();
         send({
-          type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, hostname, os: platform,
+          type: 'hello', protocol: DEVICES_PROTOCOL_VERSION, machine: p.machine, route: route.kind, hostname, os: platform,
           client: { version, platform, arch: process.arch }, capabilities: Object.keys(METHODS),
           ...(agentMcpUrl ? { agentMcp: agentMcpUrl } : {}),
         });
@@ -460,11 +507,13 @@ export function createDeviceClient({
             clearTimeout(helloTimer);
             sendNow = send;
             hubTakesAgents = m.agents === true;
+            presence = m.presence === true;
             const beat = Number(m.heartbeatMs) || DEVICES_HEARTBEAT_MS;
             watchdog = setInterval(() => { if (now() - lastHeard > beat * missed) { log('the hub stopped answering'); ws.terminate(); } }, beat);
             watchdog.unref?.();
             if (Array.isArray(m.routes)) named = m.routes;
             void keepRoutes(p, m.routes);
+            void keepPin(p, m.hubCert);
             log(`connected to the hub via ${route.kind} as '${m.machine ?? p.machine}'`);
             setState({ state: 'connected', route: route.kind, machine: String(m.machine ?? p.machine) });
             // A better route (DEVICES_ROUTE_ORDER) that answers again takes over: back on the LAN at home.
@@ -515,7 +564,7 @@ export function createDeviceClient({
         clearTimeout(helloTimer);
         if (watchdog) clearInterval(watchdog);
         if (better) clearInterval(better);
-        if (sendNow === send) { sendNow = null; hubTakesAgents = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call'); }
+        if (sendNow === send) { sendNow = null; hubTakesAgents = false; presence = false; failAgentCalls(switched ? 'it is moving to a better route' : 'it closed during the call'); }
         if (socket === ws) socket = null;
         // The hub's sessions die with the link: stop this StudioMCP, drop pieces in flight.
         void closeMcp();
@@ -544,6 +593,26 @@ export function createDeviceClient({
     } catch (e) {
       send({ type: 'response', id: m.id, error: { message: errorText(e) } });
     }
+  }
+
+  /**
+   * The hub certificate's pin from its welcome: kept when this pairing has
+   * none yet (one made before pins); a different one is never taken (the
+   * hub's certificate is not the one this machine trusts): pair again.
+   * @param {Pairing} p @param {*} given
+   */
+  async function keepPin(p, given) {
+    const pin = normalPin(given?.sha256);
+    const kept = normalPin(p.hubPin);
+    if (!pin || pin === kept) return;
+    if (kept) { log("the hub's certificate is not the one this machine was paired with: LAN sync stays off until it is paired again"); return; }
+    hubPin = pin;
+    p.hubPin = pin;
+    try {
+      const current = await readPairing();
+      if (current && current.token === p.token && !normalPin(current.hubPin)) await secrets.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ ...current, hubPin: pin }));
+      log("kept the hub's certificate pin for encrypted LAN sync");
+    } catch (e) { log(`could not keep the hub's certificate pin: ${errorText(e)}`); }
   }
 
   /** Keeps the routes the hub named for the next time. @param {Pairing} p @param {*} routes */
@@ -582,6 +651,7 @@ export function createDeviceClient({
       for (const route of routesOf(p)) {
         if (stopped) return;
         setState({ state: 'connecting', route: route.kind, machine: p.machine });
+        hubPin = normalPin(p.hubPin);
         outcome = await dial(route, p);
         if (outcome.welcomed || outcome.rejected) break;
       }
@@ -604,6 +674,10 @@ export function createDeviceClient({
 
   return {
     pair, forget, agent,
+    /** The encrypted LAN sync forwards open here (rojoForward.js), for the app's status and tests. */
+    rojoForwards: () => forwards.list(),
+    /** Whether this machine keeps the hub certificate's pin (never needed by a view beyond yes/no). */
+    get pinned() { return Boolean(hubPin); },
     /** The agent endpoint's address on this machine (agentMcp.js), told to the hub from the next hello on. @param {string|null} url */
     setAgentMcpUrl(url) { agentMcpUrl = url; },
     /** @returns {string|null} */
@@ -621,6 +695,7 @@ export function createDeviceClient({
       try { socket?.terminate(); } catch { /* gone */ }
       failAgentCalls('the app stopped its link');
       await closeMcp();
+      await forwards.close();
       await running;
       running = null;
       setState({ state: 'stopped' });

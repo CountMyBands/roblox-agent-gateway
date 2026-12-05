@@ -80,6 +80,10 @@
 .dv-row .st.crit .dot { width: 7px; height: 7px; }
 button.dv-row { cursor: pointer; }
 button.dv-row:hover { background: var(--surface-3); }
+button.dv-row { width: 100%; font: inherit; text-align: left; }
+.dv-row.on { border-color: var(--muted); }
+/* A Studio window's panel (devices.js studioFacts): the key/value list, a long file path wraps. */
+.dv-win dd.wrap { overflow-wrap: anywhere; font-size: 12px; }
 .dv-row.pj.use { border-color: color-mix(in srgb, var(--ink-2) 48%, var(--line-2)); font-weight: 600; color: var(--ink); }
 .dv-row.pj.use > svg { color: var(--ink); }
 .dv-row.pj.idle { background: var(--panel); border-color: var(--line); color: var(--muted); }
@@ -233,8 +237,24 @@ button.dv-row:hover { background: var(--surface-3); }
 .dv-host-off { display: inline-flex; border-radius: var(--radius-sm); }
 .dv-host-off[data-tip]::after { white-space: normal; width: 260px; left: 0; transform: none; }
 
-/* Host a Rojo project (hostRojo.js, #/host-rojo/<machine>): one text box, one button, one line. */
-.hr-title { display: flex; align-items: center; gap: 10px; }
-.hr-label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
-.hr-field { height: 34px; width: 100%; box-sizing: border-box; }
+/* Host a Rojo project (hostRojo.js, #/host-rojo/<machine>): T3 Code's add-project picker, calm:
+   one box (search, path or git link), the list under it, one line and one button. Grey throughout. */
+.wdlg.hr { width: 600px; }
+.hr-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hr-on { color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-box { position: relative; }
+.hr-box > svg { position: absolute; left: 11px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--muted); pointer-events: none; }
+.hr-field { height: 36px; width: 100%; box-sizing: border-box; padding-left: 32px; font-size: 13px; }
 .hr-field[disabled] { opacity: .6; }
+.hr-list { margin: 10px -8px 0; height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.hr-group { padding: 10px 10px 4px; font-size: 12px; color: var(--muted); }
+.hr-row { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; flex: none; }
+.hr-row:hover, .hr-row.on { background: var(--raised); }
+.hr-row[aria-disabled="true"] { cursor: default; }
+.hr-row > svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.hr-row .tx { display: flex; flex-direction: column; min-width: 0; }
+.hr-row .nm { color: var(--ink); font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-row .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hr-none { padding: 12px 10px; font-size: 13px; color: var(--muted); }
+/* A window still on an older Studio plugin: a quiet grey tag (devices.js updateTag). */
+.dv-row .tag.upd { height: 18px; font-weight: 400; color: var(--muted); }

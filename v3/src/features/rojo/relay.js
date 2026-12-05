@@ -7,12 +7,20 @@
 // (ROJO_PLUGIN_SECRET_HEADER, pluginSecrets.js) names a machine in the
 // gateway, and only the machine whose window holds that project's lease. A
 // missing or unknown secret gets 401, another machine's 403; Rojo never sees
-// those requests. The data goes straight over the network to the relay on
-// this PC: no SSH and no other hop. One relay per project while a Tailscale or
-// LAN lease holds it (links.js starts and stops them); nothing polls.
+// those requests. One relay per project while a Tailscale or LAN lease holds
+// it (links.js starts and stops them); nothing polls.
+//
+// On the LAN it speaks only TLS (ROJO_LINKS_LAN_ENCRYPTED, `tls`): the hub's
+// certificate (tls/hubCert.js), which the app on the machine syncing pins
+// (devices/rojoForward.js); the secret check is the same, inside TLS. There is
+// no plain-HTTP listener on the LAN address. On the tailnet it stays plain
+// HTTP: Tailscale already encrypts, and Studio's own client connects to it
+// directly there.
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { ROJO_PLUGIN_SECRET_HEADER, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
+import { serverOptions } from '../../tls/hubCert.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
 const FORBIDDEN = 403; // not-a-rule: HTTP status
@@ -28,9 +36,10 @@ const STATUS_TEXT = { [UNAUTHORIZED]: 'Unauthorized', [FORBIDDEN]: 'Forbidden' }
  * @property {number} targetPort     the loopback Rojo's port
  * @property {string} [targetHost]   default ROJO_SERVE_ADDRESS
  * @property {Check} check
+ * @property {(() => Promise<{key: string, cert: string}|null>)|null} [tls]  serve TLS with this certificate (the LAN), never plain HTTP; null resolves: it does not start
  * @property {(o: {status: number, why: string, method: string, path: string, websocket: boolean}) => void} [onRefuse]  a request was refused (the caller records it)
  * @property {(message: string) => void} [log]
- * @typedef {{start: () => Promise<{error?: string}>, close: () => Promise<void>, state: () => 'starting'|'listening'|'failed'|'closed', error: () => string|null, address: () => {address: string, port: number}|null}} Relay
+ * @typedef {{start: () => Promise<{error?: string}>, close: () => Promise<void>, state: () => 'starting'|'listening'|'failed'|'closed', error: () => string|null, address: () => {address: string, port: number}|null, secure?: () => boolean}} Relay
  */
 
 /** The header's value, whatever its case or repetition. @param {http.IncomingHttpHeaders} headers */
@@ -47,7 +56,7 @@ function forwarded(headers) {
 }
 
 /** @param {RelayOptions} o @returns {Relay} */
-export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE_ADDRESS, check, onRefuse = () => {}, log = () => {} }) {
+export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE_ADDRESS, check, tls = null, onRefuse = () => {}, log = () => {} }) {
   /** @type {'starting'|'listening'|'failed'|'closed'} */
   let state = 'starting';
   /** @type {string|null} */
@@ -60,7 +69,8 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
     try { return await check(secret); } catch (e) { return { ok: false, status: UNAUTHORIZED, why: `the secret could not be checked (${e instanceof Error ? e.message : e})` }; }
   };
 
-  const server = http.createServer((req, res) => {
+  /** @type {http.RequestListener} */
+  const onRequest = (req, res) => {
     void judge(secretOf(req.headers)).then((v) => {
       if (!v.ok) {
         onRefuse({ status: v.status, why: v.why, method: String(req.method), path: String(req.url), websocket: false });
@@ -79,10 +89,11 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
       });
       req.pipe(upstream);
     });
-  });
+  };
 
   // A WebSocket (Rojo's live sync): checked the same way, then the bytes pass both ways untouched.
-  server.on('upgrade', (req, socket, head) => {
+  /** @param {http.IncomingMessage} req @param {import('node:stream').Duplex} socket @param {Buffer} head */
+  const onUpgrade = (req, socket, head) => {
     socket.on('error', () => {});
     void judge(secretOf(req.headers)).then((v) => {
       if (!v.ok) {
@@ -106,41 +117,70 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
         socket.pipe(upstream);
       });
     });
-  });
-  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
-  // Errors after it listens (a reset connection, accept failing) are logged, never thrown.
-  server.on('error', (e) => {
-    lastError = e.message;
-    if (state === 'listening') log(`relay on ${address}:${port}: ${e.message}`);
-  });
+  };
+
+  /** @type {http.Server|null} made on start: plain HTTP, or HTTPS with the hub's certificate */
+  let server = null;
+
+  /** @param {{key: string, cert: string}|null} cert */
+  function make(cert) {
+    const s = cert ? https.createServer(serverOptions(/** @type {*} */ (cert)), onRequest) : http.createServer(onRequest);
+    s.on('upgrade', onUpgrade);
+    s.on('connection', (c) => { sockets.add(c); c.on('close', () => sockets.delete(c)); });
+    // A client that is not TLS, or does not finish the handshake, gets nothing: no HTTP answer in the clear.
+    s.on('tlsClientError', (_e, c) => { c.destroy(); });
+    // Errors after it listens (a reset connection, accept failing) are logged, never thrown.
+    s.on('error', (e) => {
+      lastError = e.message;
+      if (state === 'listening') log(`relay on ${address}:${port}: ${e.message}`);
+    });
+    return s;
+  }
 
   return {
-    start: () => new Promise((resolve) => {
-      if (state === 'listening') return resolve({});
-      const failed = (/** @type {Error} */ e) => {
-        state = 'failed';
-        lastError = /** @type {*} */ (e).code ?? e.message;
-        resolve({ error: `could not listen on ${address}:${port} (${lastError})` });
-      };
-      server.once('error', failed);
-      server.listen(port, address, () => {
-        server.off('error', failed);
-        state = 'listening';
-        lastError = null;
-        resolve({});
+    async start() {
+      if (state === 'listening') return {};
+      /** @type {{key: string, cert: string}|null} */
+      let cert = null;
+      if (tls) {
+        try { cert = await tls(); } catch { cert = null; }
+        if (!cert) {
+          state = 'failed';
+          lastError = 'no certificate';
+          return { error: "the hub's certificate for encrypted LAN sync could not be made, and the LAN is never served unencrypted" };
+        }
+      }
+      if (state === 'closed') return { error: 'closed' };
+      const s = server ?? make(cert);
+      server = s;
+      return new Promise((resolve) => {
+        const failed = (/** @type {Error} */ e) => {
+          state = 'failed';
+          lastError = /** @type {*} */ (e).code ?? e.message;
+          resolve({ error: `could not listen on ${address}:${port} (${lastError})` });
+        };
+        s.once('error', failed);
+        s.listen(port, address, () => {
+          s.off('error', failed);
+          state = 'listening';
+          lastError = null;
+          resolve({});
+        });
       });
-    }),
+    },
     close: () => new Promise((resolve) => {
       state = 'closed';
       for (const s of sockets) s.destroy();
       sockets.clear();
-      if (!server.listening) return resolve(undefined);
+      if (!server?.listening) return resolve(undefined);
       server.close(() => resolve(undefined));
     }),
     state: () => state,
     error: () => lastError,
+    /** Whether it serves TLS (the LAN). */
+    secure: () => Boolean(tls),
     address: () => {
-      const a = server.address();
+      const a = server?.address();
       return a && typeof a === 'object' ? { address: a.address, port: a.port } : null;
     },
   };

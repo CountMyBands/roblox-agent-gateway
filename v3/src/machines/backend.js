@@ -21,6 +21,7 @@ import {
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
+import { createStudioMcpResolver } from './studioMcpPath.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -88,12 +89,18 @@ export class Backend {
 
   /**
    * @param {Machine} machine
-   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null}} o
+   * @param {{rules: Registry, activity: Activity, cacheDir?: string, clientVersion?: string, deviceLink?: DeviceLinks|null, studioMcp?: import('./studioMcpPath.js').StudioMcpResolver|null}} o
    *   deviceLink: how a machine paired by code is reached (src/core/gateway.js passes the hub's device link)
+   *   studioMcp: which StudioMCP.exe a local machine runs at each connect (studioMcpPath.js, MACHINES_FOLLOW_STUDIO_UPDATES);
+   *     default on a Windows hub: the newest Studio version folder, without the registry (gateway.js passes one that reads it
+   *     through deps.run); null: always the configured command
    */
-  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null }) {
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp }) {
     this.machine = machine;
     this.deviceLink = deviceLink;
+    this.studioMcp = studioMcp !== undefined ? studioMcp : process.platform === 'win32' ? createStudioMcpResolver() : null;
+    /** @type {string|null} the StudioMCP command the last connect ran, so a change of path is logged once */
+    this.studioMcpCommand = null;
     this.id = machine.id;
     this.rules = rules;
     this.activity = activity;
@@ -133,6 +140,8 @@ export class Backend {
     this.announcedDown = false;
     /** @type {{at: string, reason: string}|null} */
     this.lastRestart = null;
+    /** How many times restart() ran since the gateway started (gateway_status, as v2's rt.restarts). */
+    this.restarts = 0;
   }
 
   get ctx() { return { machine: this.id }; }
@@ -185,7 +194,9 @@ export class Backend {
           link = transport = tunnel;
         } else {
           if (!t?.command) throw new Error(`machine '${this.id}' has no Studio MCP command`);
-          const stdio = studioMcpTransport(t);
+          const command = await this.#currentCommand(t.command);
+          if (generation !== this.generation || !this.enabled) return false;
+          const stdio = studioMcpTransport(command === t.command ? t : { ...t, command });
           link = transport = stdio;
           const stderr = stdio.stderr;
           if (stderr && DATA_LOGS_BACKEND_STDERR) {
@@ -228,6 +239,32 @@ export class Backend {
       }
     })();
     return this.connecting;
+  }
+
+  /**
+   * The StudioMCP command to start: a local machine's pinned Studio version is
+   * swapped for the Studio installed now (MACHINES_FOLLOW_STUDIO_UPDATES), and
+   * Activity records it once each time the path changes.
+   * v2: server.js connect(), lib/studio-mcp-path.js (local Windows backends only; v2 logged it at every connect).
+   * @param {string} configured @returns {Promise<string>}
+   */
+  async #currentCommand(configured) {
+    if (this.remote || !this.studioMcp) return configured;
+    const resolved = await this.studioMcp(configured).catch(() => ({ command: configured, changed: false }));
+    const command = resolved.command || configured;
+    const before = this.studioMcpCommand ?? configured;
+    this.studioMcpCommand = command;
+    if (command !== before) {
+      const folder = (/** @type {string} */ p) => path.win32.basename(path.win32.dirname(p));
+      this.activity.decide({
+        constant: 'machines.MACHINES_FOLLOW_STUDIO_UPDATES', action: 'other', machine: this.id,
+        summary: command === configured
+          ? `Machine '${this.id}' runs its configured Studio MCP server again (${folder(command)})`
+          : `Machine '${this.id}' runs the current Studio's MCP server (${folder(command)}); its command names ${folder(configured)}, an older Studio version`,
+        detail: { command, configured, previous: before },
+      });
+    }
+    return command;
   }
 
   /** @param {Client} client @returns {Promise<Tool[]>} */
@@ -298,6 +335,7 @@ export class Backend {
   async restart(reason) {
     if (!this.enabled) throw new Error(`machine '${this.id}' is not enabled`);
     this.lastRestart = { at: new Date().toISOString(), reason };
+    this.restarts += 1;
     this.activity.event({ type: 'machine', machine: this.id, message: `restarting: ${reason}` });
     await this.stop();
     this.backoff = null;
@@ -337,7 +375,7 @@ export class Backend {
   summary() {
     return {
       name: this.id, label: this.label, state: this.state, remote: this.remote, tools: this.tools.length, toolsFrom: this.toolsFrom,
-      connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null, lastError: this.lastError, inFlight: this.inFlight, lastRestart: this.lastRestart,
+      connectedAt: this.connectedAt ? new Date(this.connectedAt).toISOString() : null, lastError: this.lastError, inFlight: this.inFlight, lastRestart: this.lastRestart, restarts: this.restarts,
     };
   }
 }

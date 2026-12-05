@@ -5,6 +5,7 @@
   "description": "Roblox Agent Gateway: one MCP endpoint for AI agents across every machine running Studio, with every rule visible and editable.",
   "license": "FSL-1.1-ALv2",
   "type": "module",
+  "main": "app/main.js",
   "engines": {
     "node": ">=24"
   },
@@ -13,12 +14,83 @@
     "check:rules": "node scripts/check-hidden-rules.mjs",
     "build:plugin": "node scripts/build-plugin.mjs",
     "check": "npm run check:rules && npm test",
-    "dev": "node bin/dev.mjs"
+    "dev": "node bin/dev.mjs",
+    "cutover:plan": "node scripts/cutover.mjs --plan"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "express": "^4.21.0",
     "ws": "^8.23.1",
     "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "electron": "^43.3.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.robloxagentgateway.app",
+    "productName": "Roblox Agent Gateway",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "app/**/*",
+      "!app/mac/*.swift",
+      "!app/mac/build-mac-tools.sh",
+      "src/**/*",
+      "dashboard/**/*",
+      "reference/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "extraResources": [
+      {
+        "from": "app/assets",
+        "to": "assets"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "app/assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "bin/rojo",
+          "to": "rojo"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "app/assets/icon-1024.png",
+      "category": "public.app-category.developer-tools",
+      "extraFiles": [
+        {
+          "from": "bin/mac-tools",
+          "to": "MacOS",
+          "filter": [
+            "rag-mac-control"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSScreenCaptureUsageDescription": "Roblox Agent Gateway takes screenshots of Roblox Studio windows for your agents.",
+        "LSMinimumSystemVersion": "14.0"
+      },
+      "identity": null
+    }
   }
 }

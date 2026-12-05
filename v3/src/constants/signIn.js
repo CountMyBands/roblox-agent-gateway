@@ -68,6 +68,7 @@ export const SIGN_IN_PERSIST_STATE = true;
  * Applies to: gateway_status, dashboard
  * Agents are told: SIGN_IN_ONLY_USER_CLEARS_TEXT.
  * Was the fixed rule signIn.onlyUserClears.
+ * Doc-only: always: no code signs in for the user; the watch clears the alert once Studio is signed in (src/features/signIn/).
  */
 export const SIGN_IN_ONLY_USER_CLEARS = true;
 
@@ -232,6 +233,7 @@ export const SIGN_IN_LOG_FOLDERS = Object.freeze(['%LOCALAPPDATA%\\Roblox\\logs'
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: open_place, open_test_copy, run_playtest, gateway_status, dashboard
  * Was the rule signIn.enabled (a setting until 2026-12-04).
+ * Doc-only: always on: src/features/signIn/index.js always watches.
  */
 export const SIGN_IN_ENABLED = true;
 

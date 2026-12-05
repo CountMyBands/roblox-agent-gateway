@@ -29,9 +29,9 @@ export default [
     type: t.switch(), default: false, scopes: ['machine'], safetyRail: true, level: 'essential',
     why: "Agents' test copies open only on machines where this is on, so nobody playtests on a PC someone is using; with it off everywhere, the hub plays. An ordinary per-machine permission, not a role.",
     learnedFrom: { date: '2026-12-04', ref: '8185413, 9c90cb1; the user: playtests on several machines' },
-    agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one.",
+    agentText: "Playtests are not allowed on '{machine}'. They go to {allowed}: leave out machine and open_test_copy picks one. If something can only be tested on {where}, list it as untested and tell the user.",
     appliesTo: [...copies, 'instructions'],
-    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262',
+    v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26)',
   }),
 
   // ---------------------------------------------------------------- who may play where
@@ -40,7 +40,7 @@ export default [
     type: t.switch(), default: true, scopes: ['global', 'machine'], level: 'essential',
     why: 'Turns agent playtests off on a machine whose Studio is in use by a person.',
     learnedFrom: { ref: '28bec85' },
-    agentText: "Play is turned off for agents on '{target}'. This is final - do not queue, wait or retry. Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn it back on.",
+    agentText: "Play is turned off for agents on '{target}'. This is final - do not queue, wait or retry. Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn it back on for '{machine}' (Settings › Agents may start Play on '{machine}').",
     appliesTo: [...play, ...queue], v2: 'server.js:2353-2377 (disabledTools <m>:start_stop_play); lib/playtest-queue.js:99-109',
   }),
   defineRule({

@@ -45,6 +45,8 @@ function Gateway.identity()
 		placeId = game.PlaceId,
 		place = game.Name,
 		pluginVersion = GatewayConfig.VERSION,
+		-- The build this copy was made from: the gateway reinstalls an older one.
+		pluginBuild = GatewayConfig.BUILD,
 	}
 end
 

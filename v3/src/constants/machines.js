@@ -47,9 +47,39 @@ export const MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS = Object.freeze(['__hidden
  * v2: server.js:1520-1530; lib/studio-mcp-path.js:14-51 (Windows: registry roblox-studio command, else newest Versions folder by StudioMCP.exe mtime)
  * Learned from: 4d204a8
  * Platform fact (Studio, Roblox or the OS).
+ * Applies to: a local Windows machine whose command names a Roblox\Versions\version-*\StudioMCP.exe, at every (re)connect (src/machines/studioMcpPath.js); Activity records each change of path once. SSH machines (Mac: MACHINES_SSH_REMOTE_MAC, Windows: MACHINES_SSH_REMOTE_WINDOWS's mcp.bat) and paired devices already start the current Studio's server, as in v2.
  * Was the fixed rule machines.followStudioUpdates.
  */
 export const MACHINES_FOLLOW_STUDIO_UPDATES = true;
+
+/**
+ * A StudioMCP.exe inside one Studio version's folder (a regular expression, case-insensitive); group 1 is the Versions folder.
+ *
+ * Why: Roblox installs every Studio update into a new %LOCALAPPDATA%\Roblox\Versions\version-<hash> folder, so only a command of this shape goes stale with an update; any other command (a wrapper, a path outside Versions) is left alone.
+ * v2: lib/studio-mcp-path.js:14 (VERSIONED)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MACHINES_FOLLOW_STUDIO_UPDATES
+ */
+export const MACHINES_STUDIO_VERSIONED_MCP = String.raw`^(.*[\\/]Roblox[\\/]Versions)[\\/]version-[^\\/]+[\\/]StudioMCP\.exe$`;
+
+/**
+ * The registry key whose default value is the command the roblox-studio: protocol opens (reg query <key> /ve).
+ *
+ * Why: Studio's installer points the protocol at the Studio it installed last, so the StudioMCP.exe beside that RobloxStudioBeta.exe is the current one; the newest version folder is only the fallback.
+ * v2: lib/studio-mcp-path.js:17-24 (registeredStudioExe)
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MACHINES_FOLLOW_STUDIO_UPDATES
+ */
+export const MACHINES_STUDIO_PROTOCOL_REGISTRY_KEY = 'HKCU\\Software\\Classes\\roblox-studio\\shell\\open\\command';
+
+/**
+ * How long reading the roblox-studio: registry key may take (ms).
+ *
+ * Why: reg query answers at once; a hung one must not hold the machine's connect, which then falls back to the newest version folder.
+ * v2: lib/studio-mcp-path.js:19 (timeout: 10_000)
+ * Applies to: MACHINES_FOLLOW_STUDIO_UPDATES
+ */
+export const MACHINES_STUDIO_REGISTRY_TIMEOUT_MS = 10_000;
 
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
@@ -79,6 +109,7 @@ export const MACHINES_HUB_LOCKED_TEXT = 'The hub changes only through Change hub
  *
  * Why: the user (2026-12-04): the hub row says "Change hub…", never "Unlock"; the lock itself is not something a person turns off.
  * v2: none: new in v3.
+ * Doc-only: the dashboard is static and cannot import src/, so dashboard/views/settings.js writes the same label; keep the two alike.
  */
 export const MACHINES_HUB_CHANGE_LABEL = 'Change hub…';
 
@@ -90,6 +121,7 @@ export const MACHINES_HUB_CHANGE_LABEL = 'Change hub…';
  * v2: server.js:1029 (remote: true, or command basename ssh/ssh.exe)
  * Platform fact (Studio, Roblox or the OS).
  * Was the rule machines.remote (a setting until 2026-12-04).
+ * Doc-only: 'auto' is the only mode: Backend.remote (src/machines/backend.js) is true exactly for ssh and paired machines.
  */
 export const MACHINES_REMOTE = 'auto';
 

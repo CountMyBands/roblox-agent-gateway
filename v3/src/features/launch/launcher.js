@@ -107,12 +107,13 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {SignInWatch|null} [o.signIn]   null: no sign-in watch (tests)
  * @param {string} o.dataDir
  * @param {() => number} [o.now]
+ * @param {() => string} [o.exampleMachine]  the machine name refusals give as an example (the hub)
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [o.sleep]
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {} }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, exampleMachine = () => 'machine' }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -150,7 +151,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /** @param {Record<string, *>} args @returns {Spec|{error: string}} */
   function parseSpec(args) {
     const machine = String(args.machine ?? '').trim();
-    if (!machine) return { error: "open_place needs machine: a machine name from list_roblox_studios (its machines list)." };
+    if (!machine) return { error: `open_place needs machine: the machine name from list_roblox_studios (e.g. '${exampleMachine()}').` };
     const hasPlace = given(args.place_id);
     const hasFile = typeof args.file === 'string' && args.file.trim() !== '';
     if (hasPlace === hasFile) return { error: 'open_place needs exactly one of place_id (a published place) or file (an absolute .rbxl/.rbxlx path on that machine).' };
@@ -437,7 +438,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const cooldown = STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS;
     if (record?.launched && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && record.outcomeAt && t - record.outcomeAt < cooldown) {
       const wait = seconds(cooldown - (t - record.outcomeAt));
-      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome } }) };
+      return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS', summary: `Refused to relaunch ${describePlace(spec)} on '${spec.machine}' for ${wait}s: its last launch never connected (${record.outcome})`, detail: { place: describePlace(spec), machine: spec.machine, ago: seconds(t - record.launchedAt), wait, outcome: record.outcome, message: record.message ?? '' } }) };
     }
     if (spec.file && !(await host.fileExists(spec.file))) {
       return { result: refuse(spec, { constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', summary: `Refused to open '${spec.file}' on '${spec.machine}': no such file`, detail: { problem: `There is no file at '${spec.file}' on '${spec.machine}'. Check the path with the user.` } }) };

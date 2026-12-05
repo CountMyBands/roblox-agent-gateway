@@ -110,6 +110,15 @@ test('the hub Studio is always saved first (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST),
   assert.match(w.warning, /could not be saved first.*fixed in code: testCopies\.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST/);
 });
 
+test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {
+  const statuses = { 'win:idle': 'idle', 'win:busy': 'busy', 'win:sick': 'unresponsive', 'win:jail': 'quarantined', 'win:new': 'gone' };
+  const s = await setup({ deps: { studioStatus: (id) => statuses[id] } });
+  for (const id of Object.keys(statuses)) s.studios.add('win', { id: id.slice(4), name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.deepEqual([...s.studios.saved].sort(), ['win:busy', 'win:idle', 'win:new']);
+  assert.deepEqual(r.saved.map((x) => x.target_studio_id).sort(), ['win:busy', 'win:idle', 'win:new']);
+});
+
 test('the download falls back to the cookie when the key is refused (ACCOUNTS_COOKIE_ALLOWED)', async () => {
   const s = await setup({ roblox: { keyWorks: false } });
   const r = await s.open({ project: 'harbor', open: false });

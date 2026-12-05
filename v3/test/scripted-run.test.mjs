@@ -67,6 +67,7 @@ function setup({ projects, open, studio, now, turn } = {}) {
   const playtests = {
     tools: [
       { name: 'wait_for_playtest', async handler(args) { calls.push({ tool: 'wait_for_playtest', args }); return turn ? turn(args) : text({ ok: true, status: 'granted', ticket: 'pt_1' }); } },
+      { name: 'set_emulated_device', async handler(args) { calls.push({ tool: 'set_emulated_device', args }); return text({ ok: true }); } },
       { name: 'start_stop_play', async handler(args, callCtx) { calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' }); return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.'); } },
     ],
   };
@@ -97,7 +98,6 @@ function setup({ projects, open, studio, now, turn } = {}) {
         return text(JSON.stringify({ Id: id, Ok: true, Result: { Ok: true, Seconds: 3.2, Cases: names.map((n) => ({ Suite: n, Case: 'works', Status: 'pass', Seconds: 1, Side: n === 'Hud' ? 'Client' : 'Server' })) } }));
       }
       case 'log': return text(JSON.stringify(dm === 'Server' ? [{ t: 1, k: 'E', m: 'boom' }] : []));
-      case 'set_emulated_device': return text('ok');
       case 'video_capture': return text(args.is_start ? 'recording' : 'stopped {"artifacts":{"video":"C:/clips/a.mp4"}}');
       default: return text(`unexpected ${kind}`, true);
     }

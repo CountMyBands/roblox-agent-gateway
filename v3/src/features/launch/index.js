@@ -14,6 +14,7 @@
 // v2: lib/place-launcher.js, lib/studio-closer.js; server.js:819-826, 2455-2461, 2880-2887.
 import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
+import { createRestarter } from './restart.js';
 import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
@@ -53,6 +54,8 @@ export function createFeature(ctx) {
   const sleep = deps.sleep ?? realSleep;
   // One guard for the launch and test-copies features (GATEWAY_MODE): every host handed out refuses changes while observing.
   const guard = createModeGuard({ router, activity });
+  // The machine v2's refusals name as an example ("e.g. 'win'"): this install's hub, else its first machine (P28).
+  const exampleMachine = () => String(router.hubName?.() ?? router.hub?.() ?? 'machine');
   const hostFor = guard.guardHostFor(deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost }));
   const studios = deps.studios ?? createStudioAccess({ router, rules, placeOf: deps.placeOf });
   /** @type {import('./closer.js').TestCopiesForClose|null} */
@@ -64,9 +67,12 @@ export function createFeature(ctx) {
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse: deps.findUniverse ?? universeLookup(deps.fetch ?? fetch),
     onConnected: (fullId) => { void baselines?.capture(fullId); },
+    exampleMachine,
   });
   baselines = createBaselines({ studios, launcher, activity });
-  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now });
+  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine });
+  // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
+  const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
 
   /** @type {FeatureTool[]} */
   const tools = [
@@ -143,6 +149,8 @@ export function createFeature(ctx) {
     guard,
     /** Lets close_studio close test copies through the test-copies feature. @param {{testCopies: import('./closer.js').TestCopiesForClose}} o */
     attach(o) { testCopies = o.testCopies; },
+    /** Ends an idle window the gateway opened and opens the same place or copy again (restart.js); never the user's own or an unsaved one. @param {string} fullId @param {{stillIdle?: () => boolean, why?: string}} [o] */
+    restart(fullId, o) { return restarter.restart(fullId, o); },
     /** For other features: run housekeeping in a window without it counting as the user's edits. @template T @param {string} fullId @param {() => Promise<T>} task */
     keepingUndoBaseline(fullId, task) { return /** @type {ReturnType<typeof createBaselines>} */ (baselines).keeping(fullId, task); },
     stop() { launcher.shutdown(); },

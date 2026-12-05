@@ -50,12 +50,34 @@
 //
 // Messages (JSON text frames; DEVICES_PROTOCOL_VERSION):
 //   app → hub  {type:'hello', protocol, machine?, hostname, os, client:{version, platform, arch}, capabilities, agentMcp?}
-//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, agents} | {type:'reject', reason, constant}
+//   hub → app  {type:'welcome', protocol, hub, machine, heartbeatMs, routes, agents, hubCert?:{sha256}} | {type:'reject', reason, constant}
+//              hubCert: the hub certificate's pin (tls/hubCert.js) for encrypted LAN sync; an app paired before pins keeps it once
 //   hub → app  {type:'routes', routes}                  (the routes changed: Tailscale published)
 //   app → hub  {type:'agent', id, method, headers, body} hub → app {type:'agent-reply', id, status, headers, body}
 //   hub → app  {type:'request', id, method, params}     app → hub {type:'response', id, result} | {type:'response', id, error:{message}}
 //   both       {type:'ping', t} | {type:'pong', t}
 //   both       {type:'mcp', channel, message}           app → hub {type:'mcp-closed', channel, reason}
+//
+// A machine reached over SSH (DEVICES_LINK_SSH_PRESENCE_ONLY): its app (v3's,
+// with the token its v2 app held, or v2's below) connects to be listed only:
+// a presence session gets no Studio link, place host or agent calls, and is
+// asked only for what its hello advertised (screenshots, permissions, update).
+// This PC's own token opens no link (DEVICES_LINK_APP_MACHINES_ONLY).
+//
+// v2's app (DEVICES_V2_CLIENTS_ACCEPTED): the machines paired with v2 run
+// client/rag-client.mjs, which opens the socket with no header and puts its
+// machine and token in the hello. A socket with no Authorization (and no
+// admin) header opens, and its first message must be that hello with a token
+// whose hash the hub keeps (auth.callerOf). The session it becomes is the
+// same as a v3 app's, marked v2: it is listed (list_devices), pinged, asked
+// for info, and asked only for what its hello advertised (screen.capture on a
+// Mac); it never carries a Studio or a place host, so its machine (SSH, as in
+// v2) is left alone. Mapping:
+//   v2 app → hub {type:'hello', protocol:1, device, route, token, url?, client:{version, platform, arch, hostname, runtime, app?}, capabilities}
+//                  device → machine; client.hostname → hostname; client.platform → os; client.app (else client.version) → version
+//   hub → v2 app {type:'welcome', ...} as above (it reads hub, routes, heartbeatMs; the rest it ignores);
+//                  a change of routes is sent as a new welcome (v2 ignores {type:'routes'}), as v2's hub did
+//   both         ping/pong, request/response: the same frames
 // v2: lib/devices.js (the WebSocket server, sessions, heartbeat, pair/unpair), client/rag-client.mjs.
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -68,6 +90,7 @@ import { NotConnected, errorText } from './backend.js';
 import { osOf } from './placeHost.js';
 import { fill } from '../core/text.js';
 import { serveDashboard } from '../core/server.js';
+import { besidePort } from '../core/beside.js';
 import { Decision } from '../rules/decision.js';
 import {
   DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_TAILSCALE_PUBLISH,
@@ -75,6 +98,7 @@ import {
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
   DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT, DEVICES_REQUEST_TIMEOUT_MS, DEVICES_SHARE_SYSTEM_INFO, DEVICES_V3_DEV_PORT,
+  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_V2_CLIENTS_ACCEPTED, DEVICES_V2_CLIENTS_ACCEPTED_TEXT,
 } from '../constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../constants/machines.js';
 import { NETWORK_ADMIN_TOKEN_HEADER, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LAN_ADDRESS } from '../constants/network.js';
@@ -100,6 +124,11 @@ import {
  * @property {number} connectedAt
  * @property {number} lastHeard
  * @property {{hostname: string|null, os: string|null, version: string|null, capabilities: string[], agentMcp: string|null}} app  what its hello said (agentMcp: its agents' own endpoint there)
+ * @property {boolean} v2                     v2's app (DEVICES_V2_CLIENTS_ACCEPTED)
+ * @property {boolean} presence               an app on a machine the hub reaches over SSH (v2's, or v3's: DEVICES_LINK_SSH_PRESENCE_ONLY):
+ *   listed and asked only for what it advertised; never a Studio link, a place host or agent calls
+ * @property {string|null} route              the route its hello says it dialled ('lan', 'tailscale', 'manual'), when it says
+ * @property {Record<string, string>} client  its hello's client details (strings only), for list_devices
  * @property {Record<string, *>|null} info   its system info, when it answered
  * @property {string|null} address           where it connected from
  * @property {Map<number, {resolve: (v: *) => void, reject: (e: Error) => void, timer: NodeJS.Timeout}>} pending
@@ -147,7 +176,7 @@ function agentAddress(v) {
   } catch { return null; }
 }
 /** Where an agent on a paired device connects when its app has not said (DEVICES_AGENT_MCP_PORT). */
-export const defaultAgentAddress = () => `http://127.0.0.1:${DEVICES_AGENT_MCP_V3_DEV_PORT ?? DEVICES_AGENT_MCP_PORT}/mcp`;
+export const defaultAgentAddress = () => `http://127.0.0.1:${besidePort(DEVICES_AGENT_MCP_V3_DEV_PORT) ?? DEVICES_AGENT_MCP_PORT}/mcp`;
 
 /** The Tailscale CLI on this PC (TRANSFER_TAILSCALE_BINARY, else its usual install places, else PATH). */
 function tailscaleBinary() {
@@ -158,10 +187,10 @@ function tailscaleBinary() {
 }
 
 /**
- * The device port v3 listens on: the dev port while it is set, else DEVICES_PORT.
- * @param {number|null} [devPort] DEVICES_V3_DEV_PORT; the cut-over sets it to null
+ * The device port v3 listens on: the dev port beside a live gateway, else DEVICES_PORT.
+ * @param {number|null} [devPort] default besidePort(DEVICES_V3_DEV_PORT): the dev port until the cut-over, then null
  */
-export function resolveDevicePort(devPort = DEVICES_V3_DEV_PORT) {
+export function resolveDevicePort(devPort = besidePort(DEVICES_V3_DEV_PORT)) {
   return devPort ?? DEVICES_PORT;
 }
 
@@ -216,8 +245,10 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   timing?: Timing,
  *   now?: () => number,
  *   lanAt?: () => string|null,
+ *   hubPin?: () => string|null,
  * }} o
  *   lanAt: this PC's LAN address for the LAN listener (default lanAddress(); tests pass a second loopback address)
+ *   hubPin: the hub certificate's pin (tls/hubCert.js), sent in each welcome to a machine paired by code; null: none
  *   machines: the router's backends (read at call time); authorize: auth.callerOf (a device's Bearer token);
  *   pairing: the code exchange POST /api/pair answers on the device port;
  *   agents: answers a device's agents' MCP requests (agentEndpoint.js handleLink, as that device); without it they are refused;
@@ -225,7 +256,7 @@ export function lanAddress(interfaces = os.networkInterfaces()) {
  *   tailscale: run: the process runner for the Tailscale CLI (only real entry points pass one; tests a fake);
  *   skip: why not to publish this run (a dev run beside v2), named in a Decision
  */
-export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress() }) {
+export function createDeviceLink({ machines, activity, rules, authorize, pairing = () => null, agents = null, dashboard = () => null, tailscale = {}, hub = { name: 'agent-gateway', version: '' }, timing = {}, now = Date.now, lanAt = () => lanAddress(), hubPin = () => null }) {
   const heartbeatMs = timing.heartbeatMs ?? DEVICES_HEARTBEAT_MS;
   const missed = timing.missedHeartbeats ?? DEVICES_MISSED_HEARTBEATS;
   const helloTimeoutMs = timing.helloTimeoutMs ?? DEVICES_HELLO_TIMEOUT_MS;
@@ -293,7 +324,24 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   function call(machine, method, params = {}, { timeoutMs = requestTimeoutMs } = {}) {
     const session = sessions.get(machine);
     if (!session) return Promise.reject(new NotConnected(waiting(machine)));
+    // v2's app is asked only for what its hello advertised (v2: lib/devices.js:361).
+    if (session.presence && !session.app.capabilities.includes(method)) return Promise.reject(new Error(lacks(session, method)));
     return request(session, method, params, timeoutMs);
+  }
+
+  /** The line for a method an app did not offer (DEVICES_APP_LACKS_METHOD_TEXT). @param {Session} session @param {string} method */
+  const lacks = (session, method) => fill(DEVICES_APP_LACKS_METHOD_TEXT, { machine: session.machine, version: session.app.version ?? '?', method });
+
+  /**
+   * Whether a machine's app offers a method (its hello's capabilities), and
+   * if not, why: {ok: true} | {ok: false, problem}. For tools that need one
+   * (machine_screenshot: screen.capture).
+   * @param {string} machine @param {string} method
+   */
+  function offers(machine, method) {
+    const session = sessions.get(machine);
+    if (!session) return { ok: false, connected: false, problem: '' };
+    return session.app.capabilities.includes(method) ? { ok: true, connected: true, problem: '' } : { ok: false, connected: true, problem: lacks(session, method) };
   }
 
   // ------------------------------------------------------------ a Studio MCP session over the link
@@ -371,7 +419,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    * A new Studio MCP session to a machine's app, or null while it is not connected.
    * @param {string} machine @returns {Link|null}
    */
-  const transport = (machine) => (sessions.has(machine) ? /** @type {Link} */ (/** @type {*} */ (new LinkTransport(machine))) : null);
+  const transport = (machine) => (sessions.has(machine) && !sessions.get(machine)?.presence ? /** @type {Link} */ (/** @type {*} */ (new LinkTransport(machine))) : null);
 
   // ------------------------------------------------------------ the place host over the link
 
@@ -495,6 +543,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     /** @type {LinkReply} */
     let reply;
     if (!agents) reply = rpcFailure(UNAVAILABLE, "This hub does not take agent calls from its devices' apps.");
+    // DEVICES_LINK_SSH_PRESENCE_ONLY: a machine reached over SSH has no agent endpoint through its app.
+    else if (session.presence) reply = rpcFailure(UNAVAILABLE, fill(DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, { machine: session.machine }));
     else {
       try {
         reply = await agents(session.machine, { method: String(m.method ?? ''), headers: m.headers && typeof m.headers === 'object' ? m.headers : {}, body: m.body });
@@ -507,11 +557,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * Refuses a connection after it opened (a bad hello): a Decision, the reason to the app, then close.
-   * @param {Socket} socket @param {string} machine @param {string} constant @param {string} line @param {string} summary
+   * @param {Socket} socket @param {string} machine '' when the app has not proved one @param {string} constant @param {string} line @param {string} summary
    */
   function rejectSocket(socket, machine, constant, line, summary) {
     const key = `${constant} ${machine}`;
-    if (key !== lastRefusal) activity.decide({ constant, action: 'refuse', machine, agentText: line, summary, detail: { machine } });
+    if (key !== lastRefusal) activity.decide({ constant, action: 'refuse', ...(machine ? { machine } : {}), agentText: line, summary, detail: { machine } });
     lastRefusal = key;
     try { socket.send(JSON.stringify({ type: 'reject', reason: line, constant })); } catch { /* closing anyway */ }
     try { socket.close(CLOSE_POLICY, 'rejected'); } catch { /* gone */ }
@@ -521,29 +571,90 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
    * The app's hello: refused, or the connection becomes the machine's session.
    * @param {Socket} socket @param {string} machine @param {*} data @param {string|null} address @returns {Session|null}
    */
-  function hello(socket, machine, data, address) {
+  function hello(socket, machine, data, address, presence = false) {
     const m = parse(data);
-    if (m?.type !== 'hello' || Number(m.protocol) !== DEVICES_PROTOCOL_VERSION) {
-      const theirs = m?.type === 'hello' ? String(m.protocol ?? 'none') : 'none';
-      rejectSocket(socket, machine, 'devices.DEVICES_PROTOCOL_VERSION', fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs, ours: DEVICES_PROTOCOL_VERSION }),
-        `Refused '${machine}''s app: it speaks device protocol ${theirs}, the hub ${DEVICES_PROTOCOL_VERSION}`);
-      return null;
-    }
+    if (!protocolOk(socket, machine, m)) return null;
     if (m.machine !== undefined && m.machine !== machine) {
       rejectSocket(socket, machine, 'devices.DEVICES_LINK_NEEDS_TOKEN', DEVICES_LINK_NEEDS_TOKEN_TEXT, `Refused an app that says it is '${String(m.machine).slice(0, SHOWN_CHARS)}' but holds '${machine}''s token`);
       return null;
     }
     const client = m.client && typeof m.client === 'object' ? m.client : {};
+    return open(socket, machine, address, m, {
+      hostname: text(m.hostname), os: text(m.os), version: text(client.version),
+      capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [], agentMcp: presence ? null : agentAddress(m.agentMcp),
+    }, { v2: false, presence });
+  }
+
+  /** @param {*} v @returns {string|null} a device's own text, cut to SHOWN_CHARS */
+  const text = (v) => (typeof v === 'string' ? v.slice(0, SHOWN_CHARS) : null);
+
+  /**
+   * The hello's protocol must be the hub's; else the app is refused and told to update.
+   * @param {Socket} socket @param {string} machine @param {*} m
+   */
+  function protocolOk(socket, machine, m) {
+    if (m?.type === 'hello' && Number(m.protocol) === DEVICES_PROTOCOL_VERSION) return true;
+    const theirs = m?.type === 'hello' ? String(m.protocol ?? 'none') : 'none';
+    rejectSocket(socket, machine, 'devices.DEVICES_PROTOCOL_VERSION', fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs, ours: DEVICES_PROTOCOL_VERSION }),
+      `Refused ${machine ? `'${machine}''s` : 'an'} app: it speaks device protocol ${theirs}, the hub ${DEVICES_PROTOCOL_VERSION}`);
+    return false;
+  }
+
+  /**
+   * v2's hello on a socket that came with no header (DEVICES_V2_CLIENTS_ACCEPTED):
+   * {type:'hello', protocol, device, route, token, url?, client:{version, platform, arch, hostname, runtime, app?}, capabilities}.
+   * Its token must be one auth knows, for the machine it names; refused, or the connection becomes that machine's session.
+   * @param {Socket} socket @param {*} data @param {http.IncomingMessage} req @returns {Promise<Session|null>}
+   */
+  async function helloV2(socket, data, req) {
+    const m = parse(data);
+    const said = typeof m?.device === 'string' ? m.device.slice(0, SHOWN_CHARS) : '';
+    if (!protocolOk(socket, machines().has(said) ? said : '', m)) return null;
+    /** @type {Caller|null} */
+    let caller = null;
+    if (typeof m.token === 'string' && m.token) {
+      try { caller = await authorize(/** @type {*} */ ({ headers: { authorization: `Bearer ${m.token}` }, socket: req.socket })); } catch { caller = null; }
+    }
+    const machine = caller?.device;
+    if (!machine || machine !== m.device) {
+      rejectSocket(socket, machines().has(said) ? said : '', 'devices.DEVICES_LINK_NEEDS_TOKEN', DEVICES_LINK_NEEDS_TOKEN_TEXT,
+        `Refused a v2 app from ${req.socket.remoteAddress ?? 'an unknown address'}${said ? ` that says it is '${said}'` : ''}: no valid device token`);
+      return null;
+    }
+    if (!machines().get(machine)?.remote) {
+      rejectSocket(socket, machine, 'devices.DEVICES_LINK_APP_MACHINES_ONLY', fill(DEVICES_LINK_APP_MACHINES_ONLY_TEXT, { machine }), `Refused v2's app on '${machine}': the hub reaches it another way`);
+      return null;
+    }
+    if (machines().get(machine)?.machine?.transport?.kind === 'device') {
+      rejectSocket(socket, machine, 'devices.DEVICES_V2_CLIENTS_ACCEPTED', fill(DEVICES_V2_CLIENTS_ACCEPTED_TEXT, { machine }), `Refused v2's app on '${machine}': that machine was paired by code and runs the v3 app`);
+      return null;
+    }
+    if (socket.readyState !== socket.OPEN) return null;
+    const client = m.client && typeof m.client === 'object' ? m.client : {};
+    return open(socket, machine, address(req), m, {
+      hostname: text(client.hostname), os: text(client.platform), version: text(client.app) ?? text(client.version),
+      capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [], agentMcp: null,
+    }, { v2: true, presence: true });
+  }
+
+  /** @param {http.IncomingMessage} req */
+  const address = (req) => req.socket.remoteAddress ?? null;
+
+  /**
+   * A hello that passed: the connection becomes the machine's session (the newest wins), it is welcomed,
+   * asked for its system info, and a machine paired by code comes back at once.
+   * @param {Socket} socket @param {string} machine @param {string|null} from @param {*} m the hello
+   * @param {Session['app']} app @param {{v2: boolean, presence: boolean}} kind @returns {Session}
+   */
+  function open(socket, machine, from, m, app, { v2, presence }) {
+    const client = m.client && typeof m.client === 'object' ? m.client : {};
+    /** @type {Record<string, string>} */
+    const details = {};
+    for (const [k, v] of Object.entries(client)) if (typeof v === 'string') details[k] = v.slice(0, SHOWN_CHARS);
     /** @type {Session} */
     const session = {
-      machine, socket, connectedAt: now(), lastHeard: now(), address, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
-      app: {
-        hostname: typeof m.hostname === 'string' ? m.hostname.slice(0, SHOWN_CHARS) : null,
-        os: typeof m.os === 'string' ? m.os.slice(0, SHOWN_CHARS) : null,
-        version: typeof client.version === 'string' ? client.version.slice(0, SHOWN_CHARS) : null,
-        capabilities: Array.isArray(m.capabilities) ? m.capabilities.map(String) : [],
-        agentMcp: agentAddress(m.agentMcp),
-      },
+      machine, socket, connectedAt: now(), lastHeard: now(), address: from, info: null, pending: new Map(), channels: new Map(), closed: false, toldHubDriven: false,
+      app, v2, presence, client: details, route: ['lan', 'tailscale', 'manual'].includes(m.route) ? m.route : null,
     };
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     lastRefusal = '';
@@ -554,45 +665,75 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       closeSession(old, 'replaced by a newer connection');
       activity.decide({ constant: 'devices.DEVICES_ONE_CONNECTION_PER_DEVICE', action: 'close', machine, summary: `Closed '${machine}''s older device link: its app connected again`, detail: { machine } });
     }
-    trySend(session, { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine, heartbeatMs, routes: routes(), agents: Boolean(agents) });
-    activity.event({ type: 'device', machine, message: `app connected (${[session.app.hostname, session.app.os, session.app.version && `app ${session.app.version}`].filter(Boolean).join(', ') || 'no details'})` });
+    trySend(session, welcome(session));
+    activity.event({ type: 'device', machine, message: `${v2 ? "v2's app" : 'app'} connected${presence ? ' (listed only: the hub reaches this machine over SSH)' : ''} (${[session.app.hostname, session.app.os, session.app.version && `app ${session.app.version}`].filter(Boolean).join(', ') || 'no details'})` });
     // System info for list_devices; a slow answer is simply skipped.
     if (DEVICES_SHARE_SYSTEM_INFO) {
       request(session, 'info', {}, infoTimeoutMs).then((info) => { session.info = { ...(info && typeof info === 'object' ? info : {}), at: new Date(now()).toISOString() }; }, () => {});
     }
-    // The machine comes back at once, not at its next reconnect attempt.
+    // A machine paired by code comes back at once, not at its next reconnect attempt. v2's app carries no Studio:
+    // its machine is reached its own way (SSH), and is left alone.
     const backend = machines().get(machine);
-    if (backend?.enabled && backend.state !== 'connected') {
+    if (!presence && backend?.enabled && backend.state !== 'connected') {
       backend.backoff = null;
       void backend.connect();
     }
     return session;
   }
 
-  /** A socket past the token check: waits for its hello, then carries messages. @param {Socket} socket @param {string} machine @param {http.IncomingMessage} req */
-  function accept(socket, machine, req) {
+  /** The welcome a session gets (and v2's app again whenever the routes change). @param {Session} session */
+  const welcome = (session) => {
+    // A machine paired by code gets the hub certificate's pin (encrypted LAN sync, ROJO_LINKS_LAN_ENCRYPTED); v2's app and presence links don't sync.
+    const pin = session.presence || session.v2 ? null : hubPin();
+    return { type: 'welcome', protocol: DEVICES_PROTOCOL_VERSION, hub, machine: session.machine, heartbeatMs, routes: routes(), agents: !session.presence && Boolean(agents), ...(session.presence ? { presence: true } : {}), ...(pin ? { hubCert: { sha256: pin } } : {}) };
+  };
+
+  /** Tells every connected app the routes changed: {type:'routes'}, or a new welcome for v2's app, which reads only that. */
+  function pushRoutes() {
+    for (const session of sessions.values()) trySend(session, session.v2 ? welcome(session) : { type: 'routes', routes: routes() });
+  }
+
+  /**
+   * A socket past the upgrade: waits for its hello, then carries messages.
+   * machine: the one its Bearer token proved; null for a socket with no header, whose hello must be v2's (DEVICES_V2_CLIENTS_ACCEPTED).
+   * presence: the machine is reached over SSH, so its app is listed only (DEVICES_LINK_SSH_PRESENCE_ONLY).
+   * @param {Socket} socket @param {string|null} machine @param {http.IncomingMessage} req @param {boolean} [presence]
+   */
+  function accept(socket, machine, req, presence = false) {
     /** @type {Session|null} */
     let session = null;
     /** @type {number|null} */
     let tooBig = null;
-    const address = req.socket.remoteAddress ?? null;
+    let saidHello = false;
+    const who = () => session?.machine ?? machine ?? '';
     const helloTimer = setTimeout(() => {
-      rejectSocket(socket, machine, 'devices.DEVICES_HELLO_TIMEOUT_MS', fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: 'none', ours: DEVICES_PROTOCOL_VERSION }), `Closed a connection from '${machine}''s app: it never said hello`);
+      rejectSocket(socket, machine ?? '', 'devices.DEVICES_HELLO_TIMEOUT_MS', fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: 'none', ours: DEVICES_PROTOCOL_VERSION }),
+        `Closed a connection from ${machine ? `'${machine}''s app` : req.socket.remoteAddress ?? 'an unknown address'}: it never said hello`);
     }, helloTimeoutMs);
     helloTimer.unref?.();
     socket.on('message', (data) => {
       if (session) { receive(session, data); return; }
+      // v2's app says nothing more until it is welcomed; anything before the hello is checked is dropped.
+      if (saidHello) return;
+      saidHello = true;
       clearTimeout(helloTimer);
       if (socket.readyState !== socket.OPEN) return;
-      session = hello(socket, machine, data, address);
+      if (machine) { session = hello(socket, machine, data, address(req), presence); return; }
+      void helloV2(socket, data, req).then((s) => {
+        if (!s) return;
+        // Closed while its token was being checked: it ends at once.
+        if (socket.readyState !== socket.OPEN) closeSession(s, 'connection closed');
+        else session = s;
+      });
     });
     socket.on('error', (e) => {
       if (/** @type {*} */ (e)?.code === TOO_BIG) tooBig = maxBytes;
     });
     socket.on('close', () => {
       clearTimeout(helloTimer);
+      const m = who();
       if (tooBig !== null) {
-        activity.decide({ constant: 'devices.DEVICES_MAX_MESSAGE_MB', action: 'close', machine, summary: `Closed the device link to '${machine}': its app sent a message over ${DEVICES_MAX_MESSAGE_MB} MB`, detail: { machine, maxMB: DEVICES_MAX_MESSAGE_MB } });
+        activity.decide({ constant: 'devices.DEVICES_MAX_MESSAGE_MB', action: 'close', ...(m ? { machine: m } : {}), summary: `Closed the device link to ${m ? `'${m}'` : 'an app'}: its app sent a message over ${DEVICES_MAX_MESSAGE_MB} MB`, detail: { machine: m, maxMB: DEVICES_MAX_MESSAGE_MB } });
       }
       if (session) closeSession(session, tooBig !== null ? `a message over ${DEVICES_MAX_MESSAGE_MB} MB` : 'connection closed');
     });
@@ -615,7 +756,9 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
 
   /**
    * An app asking to open the link: its token must be a device token of a
-   * machine paired by code (never the admin header).
+   * machine paired by code (never the admin header). A socket with no
+   * header at all is v2's app (DEVICES_V2_CLIENTS_ACCEPTED): it opens, and its
+   * hello must carry the token.
    * @param {http.IncomingMessage} req @param {import('node:stream').Duplex} socket @param {Buffer} head
    */
   async function handleUpgrade(req, socket, head) {
@@ -623,6 +766,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     let pathname = '';
     try { pathname = new URL(req.url ?? '/', 'http://device-port').pathname; } catch { /* not a path */ }
     if (pathname !== DEVICES_LINK_PATH || closing) { socket.destroy(); return; }
+    if (DEVICES_V2_CLIENTS_ACCEPTED && req.headers.authorization === undefined && req.headers[NETWORK_ADMIN_TOKEN_HEADER] === undefined) {
+      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, null, req));
+      return;
+    }
     /** @type {Caller|null} */
     let caller = null;
     try { caller = await authorize(req); } catch { caller = null; }
@@ -632,6 +779,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       return;
     }
     const backend = machines().get(machine);
+    // A machine reached over SSH: its app (v3's, holding the token its v2 app held) connects to be listed only.
+    if (backend?.machine?.transport?.kind !== 'device' && DEVICES_LINK_SSH_PRESENCE_ONLY && backend?.remote) {
+      wss.handleUpgrade(req, socket, head, (ws) => accept(ws, machine, req, true));
+      return;
+    }
     if (backend?.machine?.transport?.kind !== 'device') {
       refuseUpgrade(socket, req, FORBIDDEN, 'devices.DEVICES_LINK_APP_MACHINES_ONLY', fill(DEVICES_LINK_APP_MACHINES_ONLY_TEXT, { machine }), `Refused a device link for '${machine}': the hub reaches it another way`, machine);
       return;
@@ -787,7 +939,10 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     const want = lan && (listening.port ?? 0) > 0;
     if (want === wantLan) return { ...listening };
     wantLan = want;
+    const before = JSON.stringify(routes());
     await listenAll();
+    // Connected apps keep the routes for their next connection (v2: setAllowLan pushed them too).
+    if (JSON.stringify(routes()) !== before) pushRoutes();
     return { ...listening };
   }
 
@@ -830,7 +985,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
       tailnet.state = 'published';
       tailnet.host = host;
       activity.event({ type: 'device', message: `device port published on the tailnet as ${host}:${port}` });
-      for (const session of sessions.values()) trySend(session, { type: 'routes', routes: routes() });
+      pushRoutes();
     } else {
       tailnet.state = `failed: ${String(r.problem || r.stderr || `exit ${r.code}`).trim().slice(0, SHOWN_CHARS)}`;
       activity.event({ type: 'device', message: `tailscale serve failed for the device port (${tailnet.state.slice('failed: '.length)})` });
@@ -895,6 +1050,20 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   /**
+   * One machine's app as list_devices shows it, whatever reaches its Studio
+   * (v2's app on a machine reached over SSH included); never a token.
+   * @param {string} machine
+   */
+  function describe(machine) {
+    const s = sessions.get(machine);
+    if (!s) return { connected: false, lastGone: lastGone.get(machine) ?? null };
+    return {
+      connected: true, v2: s.v2, presence: s.presence, route: s.route, connectedAt: new Date(s.connectedAt).toISOString(), lastHeardAt: new Date(s.lastHeard).toISOString(),
+      client: { ...s.client }, app: s.app.version, hostname: s.app.hostname, os: s.app.os, capabilities: [...s.app.capabilities], info: s.info,
+    };
+  }
+
+  /**
    * Stops the link: every app is told the hub is going, the port closes. The
    * tailnet publication stays for the next gateway unless the app is quitting
    * (DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY).
@@ -917,7 +1086,11 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   }
 
   return {
-    listen, setLan, close, transport, placeHost, call, drop, status, routes, hubUrl,
+    listen, setLan, close, transport, placeHost, call, drop, status, routes, hubUrl, describe, offers,
+    /** The hub's name and version, as its welcome gives them. */
+    hub: { ...hub },
+    /** This PC's LAN address for the device port (lanAt), for list_devices. */
+    lanAddress: () => lanAt(),
     /** The device port on the tailnet: {state, host}. */
     get tailnet() { return { ...tailnet }; },
     /** Whether a machine's app is connected now. @param {string} machine */

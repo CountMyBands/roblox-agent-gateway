@@ -28,12 +28,13 @@ import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
-  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
+  TEST_COPIES_SAVE_ONLY_STATUSES,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -60,6 +61,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(machine: string) => number} [queueLength] agents waiting in the machine's playtest queues (playtests feature)
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
+ * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
@@ -191,7 +193,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       }
     }
     const tried = failures.length ? ` (${failures.join('; ')})` : ' (the active account has neither an Open Cloud key nor a cookie)';
-    throw new Error(`Could not download place ${placeId}${tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.`);
+    throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }
 
   /** @param {number} placeId @param {number} reuseSeconds */
@@ -276,6 +278,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const listed = await studios.listOn(hub);
       for (const s of listed) {
         if (testCopyOf(s.target_studio_id)) continue;
+        // TEST_COPIES_SAVE_ONLY_STATUSES: a quarantined or unresponsive Studio would hold the copy up to the save timeout.
+        // listOn just listed it, so 'gone' only means the status has not seen this window yet: it counts as idle.
+        const status = deps.studioStatus?.(s.target_studio_id) ?? 'idle';
+        if (!TEST_COPIES_SAVE_ONLY_STATUSES.includes(status === 'gone' ? 'idle' : status)) continue;
         if ((await studios.placeIdOf(s.target_studio_id, s.name)) === placeId) ids.push(s.target_studio_id);
       }
     } catch { ids = []; }

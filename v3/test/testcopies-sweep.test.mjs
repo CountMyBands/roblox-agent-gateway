@@ -116,3 +116,16 @@ test('the feature starts and stops its timers', async () => {
   s.tc.stop();
   await s.tc.sweep();
 });
+
+test('P23: once the feature is stopped (the gateway shutting down), a sweep that comes due does nothing', async () => {
+  const s = await setup();
+  const r = await s.openCopy();
+  s.clock.advance(30 * MIN);
+  let swept = 0;
+  const real = s.tc.copies.sweep;
+  s.tc.copies.sweep = async (...a) => { swept++; return real(...a); };
+  s.tc.stop();
+  await s.tc.sweep();
+  assert.equal(swept, 0, 'no machine is asked while stopping');
+  assert.ok(s.hosts.get('agent').files.has(r.file), 'the copy is left for the next start');
+});

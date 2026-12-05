@@ -19,14 +19,19 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { errorText } from '../machines/backend.js';
 import { createAgentEndpoint, SESSION_HEADER, sessionIdOf } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
-import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT } from '../constants/network.js';
+import { besidePort } from './beside.js';
+import { NETWORK_GUARD_LOOPBACK_HOST, NETWORK_JSON_BODY_LIMIT_BYTES, NETWORK_LOOPBACK_ONLY, NETWORK_V3_DEV_PORT, NETWORK_DRAINING_HEADER, NETWORK_GATEWAY_DRAIN_POLL_MS } from '../constants/network.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
  * @typedef {import('./router.js').Router} Router
  * @typedef {import('./activity.js').Activity} Activity
- * @typedef {{url: string, port: number, host: string, close: () => Promise<void>}} RunningServer
+ * @typedef {{url: string, port: number, host: string, close: (o?: {drainMs?: number}) => Promise<void>, readonly inflight: number}} RunningServer
+ *   close({drainMs}): with drainMs (the app's restart or quit: NETWORK_GATEWAY_DRAIN_MS) it stops listening, turns away
+ *   requests that still arrive on open connections as unavailable with NETWORK_DRAINING_HEADER (the doorway holds those for the
+ *   next gateway), and waits up to drainMs for the requests inside to finish; without it (tests, dev runs) it closes at once
  */
+const UNAVAILABLE = 503; // not-a-rule: HTTP status
 
 // HTTP status codes (protocol, not policy).
 const OK = 200; // not-a-rule: HTTP status
@@ -61,10 +66,10 @@ export function hostName(hostHeader) {
 
 /**
  * The port v3 listens on: the dev port while it is set, else the gateway port.
- * @param {Registry} rules @param {number|null} [devPort] NETWORK_V3_DEV_PORT; the cut-over sets it to null
+ * @param {Registry} rules @param {number|null} [devPort] default besidePort(NETWORK_V3_DEV_PORT): the dev port until the cut-over, then null
  * @returns {number}
  */
-export function resolvePort(rules, devPort = NETWORK_V3_DEV_PORT) {
+export function resolvePort(rules, devPort = besidePort(NETWORK_V3_DEV_PORT)) {
   return devPort ?? rules.get('network.port');
 }
 
@@ -77,6 +82,24 @@ export function resolvePort(rules, devPort = NETWORK_V3_DEV_PORT) {
 export async function startServer({ rules, router, activity, version, port, api, auth = null }) {
   const app = express();
   app.disable('x-powered-by');
+
+  // Draining (close with drainMs): new requests are turned away with a header that tells the doorway nothing was done;
+  // requests already inside finish. v2: server.js trackRequests.
+  let draining = false;
+  let inflight = 0;
+  app.use((_req, res, next) => {
+    if (draining) {
+      res.set(NETWORK_DRAINING_HEADER, '1').set('connection', 'close');
+      res.status(UNAVAILABLE).json({ error: 'Roblox Agent Gateway is restarting; try again in a moment.' });
+      return;
+    }
+    inflight++;
+    let counted = true;
+    const done = () => { if (counted) { counted = false; inflight--; } };
+    res.on('finish', done);
+    res.on('close', done);
+    next();
+  });
 
   // A page that rebinds its own name to this PC still sends its own Host.
   app.use((req, res, next) => {
@@ -138,9 +161,19 @@ export async function startServer({ rules, router, activity, version, port, api,
     url: `http://127.0.0.1:${actual}/mcp`,
     port: actual,
     host,
-    close: () => new Promise((resolve) => {
+    get inflight() { return inflight; },
+    close: async ({ drainMs = 0 } = {}) => {
+      const closed = new Promise((resolve) => { http.close(() => resolve(undefined)); });
+      if (drainMs > 0) {
+        draining = true;
+        http.closeIdleConnections?.();
+        const deadline = Date.now() + drainMs;
+        if (inflight) activity.event({ type: 'gateway', message: `draining: waiting for ${inflight} request(s) to finish` });
+        while (inflight > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, NETWORK_GATEWAY_DRAIN_POLL_MS));
+        if (inflight) activity.event({ type: 'gateway', message: `drain gave up after ${Math.round(drainMs / 1000)} s with ${inflight} request(s) still running` });
+      }
       http.closeAllConnections?.();
-      http.close(() => resolve());
-    }),
+      await closed;
+    },
   };
 }

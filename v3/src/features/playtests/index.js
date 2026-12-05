@@ -12,6 +12,7 @@ import { createPlaytestQueue } from './queue.js';
 import { createPlay } from './play.js';
 import { CONSOLE_FILTER_PROPERTIES, createConsole } from './console.js';
 import { playRefusal, playSetting } from './agentPlay.js';
+import { createEmulatedDevice } from './device.js';
 import { PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE, PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE, PLAYTESTS_TRANSITION_TOOLS } from '../../constants/playtests.js';
 import { TOOLS_CONSOLE_FILTERS, TOOLS_START_STOP_PLAY_DESCRIPTION_SUFFIX } from '../../constants/tools.js';
 import { AGENT_TEXT_REFUSALS_CALL_FAILED, AGENT_TEXT_REFUSALS_CALL_TIMED_OUT, AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE, AGENT_TEXT_REFUSALS_TRANSITION_TIMED_OUT } from '../../constants/agentText.js';
@@ -84,6 +85,7 @@ export function createFeature(ctx) {
   studios.setHooks({ playtestHolder: (fullId) => queue.holderOf(fullId) });
   const play = createPlay({ rules, activity, studios, queue, clock, sleep, hooks });
   const consoleTool = createConsole({ rules, activity, studios, router });
+  const emulated = createEmulatedDevice({ activity, studios });
 
   /**
    * The fallback when the router gives no callCtx.forward: the call goes
@@ -158,9 +160,15 @@ export function createFeature(ctx) {
     handler: (args) => queue.toolWait(args ?? {}),
   };
 
+  const setEmulatedDevice = {
+    ...emulated.tool,
+    /** @param {Record<string, *>} args @param {CallCtx} [callCtx] */
+    handler: (args, callCtx) => emulated.setDevice(args ?? {}, forwardOf(callCtx)),
+  };
+
   return {
     name: 'playtests',
-    tools: [waitForPlaytest, startStopPlay, getConsoleOutput],
+    tools: [waitForPlaytest, startStopPlay, getConsoleOutput, setEmulatedDevice],
     playtests: {
       /** Adds the datamodel hint to any forwarded Studio call that failed mid transition. */
       decorateResult: play.decorateResult,

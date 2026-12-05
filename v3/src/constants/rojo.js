@@ -20,9 +20,9 @@
 export const ROJO_MANAGER_PORT = 34_871;
 
 /**
- * Plugin API port while v3 is built beside the live gateway. null = ROJO_MANAGER_PORT.
+ * Plugin API port while v3 runs beside a live gateway (until the cut-over, or bin/dev.mjs --beside); otherwise ROJO_MANAGER_PORT.
  *
- * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; the cut-over sets it to null.
+ * Why: The live gateway (v2) serves the Rojo Multiplex plugin on ROJO_MANAGER_PORT; a v3 dev run must never take that port (it would grab it the moment v2 restarts, and the user's plugin would talk to the wrong gateway). Like NETWORK_V3_DEV_PORT (5747) it sits beside the dev gateway port; from the cut-over (GATEWAY_RELEASE) besidePort() (src/core/beside.js) picks ROJO_MANAGER_PORT instead.
  * v2: none: new in v3
  * Learned from: docs/REBUILD-PLAN.md §6.1
  * Applies to: rojo_projects, rojo_project, rojo_connect, Projects
@@ -275,6 +275,7 @@ export const ROJO_CONNECT_TAKEOVER_NOTICE = "Took Rojo project '{project}' over 
  * Applies to: rojo_connect
  * Agents are told: ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT.
  * Was the fixed rule rojo.connect.avoidUserStudios.
+ * Doc-only: only told to agents, in rojo_connect's description (src/features/rojo/index.js reads ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT); nothing enforces it.
  */
 export const ROJO_CONNECT_AVOID_USER_STUDIOS = true;
 
@@ -293,6 +294,7 @@ export const ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT = "Not the user's Studio (auto
  * Applies to: rojo_project
  * Agents are told: ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT.
  * Was the fixed rule rojo.project.askBeforeStoppingOthers.
+ * Doc-only: only told to agents, in rojo_project's description (src/features/rojo/index.js reads ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT); nothing enforces it.
  */
 export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS = true;
 
@@ -318,7 +320,7 @@ export const ROJO_LINKS_FORWARD_MANAGER_PORT = true;
 /**
  * Which allowed link a cross-machine sync uses, best first.
  *
- * Why: The SSH tunnel keeps everything on loopback, encrypted, and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale and LAN reach Rojo through the gateway's relay on that network's address (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY), and LAN traffic is not encrypted, so they come after.
+ * Why: The SSH tunnel keeps everything on loopback, encrypted, and spares Studio its per-host HTTP prompt, so it wins whenever rojo.links.allowed lets it and the machine is reached over SSH; Tailscale and LAN reach Rojo through the gateway's relay on that network's address (ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY), the LAN encrypted between the gateway's apps (ROJO_LINKS_LAN_ENCRYPTED), so they come after.
  * v2: new in v3
  * Applies to: rojo_connect, Map
  * Agents are told: ROJO_LINKS_PREFERENCE_TEXT.
@@ -333,13 +335,30 @@ export const ROJO_LINKS_PREFERENCE_TEXT = "Rojo project '{project}' is hosted on
 /**
  * Tailscale and LAN syncs go through a relay that lets in only the machine holding the sync.
  *
- * Why: the user: a LAN sync "should only allow devices added to the rag network", the data still going straight over the LAN. Rojo itself stays on loopback (ROJO_SERVE_ADDRESS); for a Tailscale or LAN lease the gateway runs a small relay (features/rojo/relay.js) on this PC's tailnet or LAN address, on the project's port, that passes HTTP and WebSocket traffic to it. Only a request carrying a plugin secret (ROJO_PLUGIN_SECRET_HEADER) of a machine in the gateway gets in (else 401), and only that of the machine whose window holds the project's lease (else 403); Rojo never sees the rest. One Decision per project and kind of refusal. One relay per project while such a lease holds it; nothing polls.
+ * Why: the user: a LAN sync "should only allow devices added to the rag network", the data still going straight over the LAN. Rojo itself stays on loopback (ROJO_SERVE_ADDRESS); for a Tailscale or LAN lease the gateway runs a small relay (features/rojo/relay.js) on this PC's tailnet or LAN address, on the project's port, that passes HTTP and WebSocket traffic to it (on the LAN only over TLS, ROJO_LINKS_LAN_ENCRYPTED). Only a request carrying a plugin secret (ROJO_PLUGIN_SECRET_HEADER) of a machine in the gateway gets in (else 401), and only that of the machine whose window holds the project's lease (else 403); Rojo never sees the rest. One Decision per project and kind of refusal. One relay per project while such a lease holds it; nothing polls.
  * v2: none (v2 synced only on the hub)
  * Learned from: 2026-12-04 the user: LAN sync open only to machines added to RAG, over the LAN
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: rojo_connect, Projects, Map
  */
 export const ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY = true;
+
+/**
+ * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
+ *
+ * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing (machines/pairing.js); a pairing made before pins gets it once over the device link's welcome, and a different one is never taken afterwards. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.
+ * v2: none (v2 synced only on the hub)
+ * Learned from: 2026-12-04 the user (Q17): LAN sync encrypted, by default
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects, Map
+ * Agents are told: ROJO_LINKS_LAN_ENCRYPTED_TEXT.
+ */
+export const ROJO_LINKS_LAN_ENCRYPTED = true;
+
+/**
+ * What agents are told when ROJO_LINKS_LAN_ENCRYPTED refuses a LAN sync to a machine reached over SSH; {placeholders} are filled in at runtime.
+ */
+export const ROJO_LINKS_LAN_ENCRYPTED_TEXT = "Rojo project '{project}' reaches '{machine}' over the LAN only encrypted, through the gateway app on a machine paired by code; '{machine}' is reached over SSH, so it syncs over its SSH tunnel. Ask the user to allow the SSH tunnel (Settings, Rojo), or use a Studio on '{host}'.";
 
 /**
  * The SSH tunnel's ssh arguments, before the machine's own.
@@ -705,11 +724,11 @@ export const ROJO_GATEWAY_PLUGIN_NAME = 'Gateway';
 /**
  * The gateway's plugin version.
  *
- * Why: The plugin reports it; an older one than this gateway writes is told to ask for a Studio restart after the plugin is reinstalled. Raise it whenever the plugin or its contract with pluginApi.js changes (2: the one plugin with Rojo built in).
+ * Why: The plugin reports it; one older than this gateway writes is out of date, and the gateway reinstalls it on its machine (ROJO_GATEWAY_PLUGIN_AUTO_UPDATE). Raise it whenever the plugin or its contract with pluginApi.js changes (2: the one plugin with Rojo built in; 3: it also reports its build and shows "Restart Studio to finish the update"). A rebuild without a contract change is caught by the build id each copy carries.
  * v2: none
  * Applies to: rojo_connect, Projects
  */
-export const ROJO_GATEWAY_PLUGIN_VERSION = 2;
+export const ROJO_GATEWAY_PLUGIN_VERSION = 3;
 
 /**
  * The gateway's plugin folder in Studio's CoreGui.
@@ -844,6 +863,75 @@ export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY = true;
  */
 export const ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY_TEXT = "The gateway can't tell which Studio window this is on '{machine}' ({why}), so it can't sync here by hand. Sync it from the gateway's Devices page.";
 
+// ------------------------------------------- keeping the plugin current (features/rojo/pluginUpdates.js)
+
+/**
+ * An out-of-date plugin is reinstalled on its machine by itself.
+ *
+ * Why: the user (2026-12-04, Q14 b): when a machine's Studio plugin is out of date, the gateway reinstalls it. A plugin is out of date when it reports an older ROJO_GATEWAY_PLUGIN_VERSION, or a build id other than the build this gateway installs (each copy carries its build's id in GatewayConfig). The first report from that machine starts the install, through the same paths as Install Studio plugin (this PC, a Mac or Windows machine over SSH, a machine paired by code); at most once per machine and build (ROJO_GATEWAY_PLUGIN_UPDATES_FILE), so a failed or unloaded install never loops. Each install writes a new machine secret and ROJO_PLUGIN_SECRETS_PER_MACHINE keeps the one before, which is why there is no automatic retry: a second would lock out the Studios still running the old copy.
+ * v2: none (v2 installs Rojo Multiplex by hand only)
+ * Learned from: 2026-12-04 the user (Q14 b): the gateway reinstalls an out-of-date plugin itself
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_AUTO_UPDATE = true;
+
+/**
+ * The file that remembers which plugin build each machine was given.
+ *
+ * Why: At most one automatic install per machine and build, across gateway restarts too: {schemaVersion, machines: {<machine>: {build, version, at, ok, error?}}}, written whole and renamed into place. A missing or unreadable file starts empty (one more install per machine at worst).
+ * v2: none
+ * Applies to: Projects
+ */
+export const ROJO_GATEWAY_PLUGIN_UPDATES_FILE = 'rojo-plugin-updates.json';
+
+/**
+ * How long after an install the gateway waits for open Studios to load the new plugin on their own (s).
+ *
+ * Why: Studio reloads a local plugin whose file changed when "Reload plugins on file changed" is on (Studio Settings; Rojo's own plugin workflow relies on it), so a window may update with no restart. One that still reports the old build after this wait needs a restart: a test copy or an idle window the gateway opened is restarted (ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS); any other shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT.
+ * v2: none
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS = 30;
+
+/**
+ * Test copies and idle windows the gateway opened are restarted to load an updated plugin.
+ *
+ * Why: the user (2026-12-04, Q14 b): Studio loads a plugin file at start, so a window still running the old copy is closed and the same place or copy reopened (the launch feature's close and open), only when it is idle: no agent call in flight or in the last ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, not in Play, no playtest turn, no unsaved changes. The user's own windows (not opened by the gateway) and any window with unsaved changes are never restarted: they show ROJO_GATEWAY_PLUGIN_RESTART_TEXT on Devices and in the plugin. The reopened window gets a new target_studio_id.
+ * v2: none
+ * Learned from: 2026-12-04 the user (Q14 b): restart Studio after reinstalling, never his own windows
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Projects, Devices, open_place, open_test_copy
+ */
+export const ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS = true;
+
+/**
+ * How long a window the gateway opened must have had no agent call before it is restarted for a plugin update (s).
+ *
+ * Why: "No call in flight" alone would restart a window between two calls of the same agent's work; a minute without a call means nobody is using it right now.
+ * v2: none
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS = 60;
+
+/**
+ * How often a window waiting for its plugin-update restart is checked again (s).
+ *
+ * Why: A busy, playing or unsaved window is looked at again later rather than on every report; the unsaved check asks Studio, so it is kept rare.
+ * v2: none
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS = 30;
+
+/**
+ * What a window still running an out-of-date plugin shows (the plugin's footer, Devices' window row).
+ *
+ * Why: The new plugin is on that machine; this window loads it once Studio restarts. Grey, no colour: nothing breaks meanwhile.
+ * v2: none
+ * Applies to: Projects, Devices
+ */
+export const ROJO_GATEWAY_PLUGIN_RESTART_TEXT = 'Restart Studio to finish the update';
+
 // ------------------------------------------- projects hosted on another machine (features/rojo/remote.js)
 
 /**
@@ -939,3 +1027,124 @@ export const ROJO_TUNNEL_SSH_ARGS_LOCAL = '-v -N -o ExitOnForwardFailure=yes -L 
  * Applies to: rojo_connect
  */
 export const ROJO_TUNNEL_LOCAL_UP_PATTERN = 'local forwarding listening on';
+
+// ------------------------------------------- the "Host a Rojo project here" picker (features/rojo/picker.js)
+
+/**
+ * Folders searched for Rojo project files on a machine, per OS (`~` is that machine's home).
+ *
+ * Why: The picker offers the projects already on the machine without anyone typing a path; game repos live in a handful of usual folders (the user's in Documents/GitHub), so only those are searched, never the whole disk.
+ * v2: none (v2's projects were added by path, all under ~/Documents/GitHub on the hub)
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_PROJECT_FOLDERS = Object.freeze({
+  windows: Object.freeze(['~/Documents/GitHub', '~/Documents/Games', '~/Documents/Projects']),
+  mac: Object.freeze(['~/Documents/GitHub', '~/Documents/Games', '~/Games', '~/Developer', '~/Projects']),
+});
+
+/**
+ * How many folder levels below each of ROJO_PICKER_PROJECT_FOLDERS the picker looks for project files.
+ *
+ * Why: A repo's project file sits in its top folder (GitHub/Hollow-Game/default.project.json), sometimes one folder lower; deeper is packages and build output, and costs time on every open.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_SCAN_DEPTH = 2;
+
+/**
+ * Most project files the picker lists as found on one machine.
+ *
+ * Why: Keeps the list readable and the SSH answer small; recent projects are listed before found ones anyway.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_SCAN_MAX = 60;
+
+/**
+ * Most folders the picker opens on the hub while it looks for project files.
+ *
+ * Why: A projects folder full of large repos must not make the window slow to open; the search stops here and lists what it found.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_SCAN_MAX_FOLDERS = 2000;
+
+/**
+ * Folder names the picker never looks inside when it searches (hidden folders, starting with a dot, are skipped too).
+ *
+ * Why: Package folders hold other people's project files, not games to host.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_SKIP_FOLDERS = Object.freeze(['node_modules', 'Packages', 'DevPackages', 'ServerPackages']);
+
+/**
+ * Most entries the picker lists from one folder while a path is typed.
+ *
+ * Why: The suggestions are filtered by what is typed; a folder with thousands of entries is cut here (the answer says it was cut).
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_LIST_MAX = 400;
+
+/**
+ * The picker lists folders only inside the machine's home folder, or inside a project the gateway already knows there.
+ *
+ * Why: Browsing is read-only, but it is another machine's disk: the user's own folders are where games live, and system folders are none of the dashboard's business.
+ * v2: none
+ * Safety rail: protects the user's machines or work.
+ * Applies to: Devices (Host a Rojo project here)
+ * Agents are told: ROJO_PICKER_HOME_ONLY_TEXT.
+ */
+export const ROJO_PICKER_HOME_ONLY = true;
+
+/**
+ * What the dashboard is told when ROJO_PICKER_HOME_ONLY acts; {placeholders} are filled in at runtime.
+ */
+export const ROJO_PICKER_HOME_ONLY_TEXT = "Only folders in the home folder on '{machine}' can be browsed here, or inside a project the gateway already knows there.";
+
+/**
+ * Where a pasted git link is cloned on a machine, per OS (`~` is that machine's home); the clone is the repo's own name inside it.
+ *
+ * Why: The folder the machine's other game repos live in (ROJO_PICKER_PROJECT_FOLDERS' first), so a cloned game sits beside them and is found next time.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_CLONE_FOLDER = Object.freeze({ windows: '~/Documents/GitHub', mac: '~/Documents/GitHub' });
+
+/**
+ * Time limit of one clone (ms).
+ *
+ * Why: A game repo with art can take a minute or two over a slow link; past this the clone is stopped and the window says so.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_CLONE_TIMEOUT_MS = 180_000;
+
+/**
+ * What the picker takes as a git link: https://, ssh:// or git@host:owner/repo, with no password or token in it.
+ *
+ * Why: Anything else is a path or a name; a link carrying a token would be written into Activity and the repo's config, so it is not taken.
+ * v2: none
+ * Safety rail: protects the user's machines or work.
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_GIT_URL_PATTERN = '^(?:https://[A-Za-z0-9.-]+(?::\\d+)?/|ssh://(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9.-]+(?::\\d+)?/|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)[A-Za-z0-9._~/-]+$';
+
+/**
+ * File in the data folder that remembers the projects added on each machine.
+ *
+ * Why: The picker's Recent list keeps a project after it was removed, so hosting it again is one click.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_RECENT_FILE = 'rojo-recent.json';
+
+/**
+ * Most recent projects remembered per machine.
+ *
+ * Why: The Recent list is for the few projects in use; older ones are still found by the search or by path.
+ * v2: none
+ * Applies to: Devices (Host a Rojo project here)
+ */
+export const ROJO_PICKER_RECENT_MAX = 12;

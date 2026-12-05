@@ -75,7 +75,6 @@ button, input, select { font: inherit; color: inherit; }
 .nav svg *, .side-foot svg *, .set-nav-i svg * { vector-effect: non-scaling-stroke; stroke-width: var(--nav-icon-stroke); }
 .count { margin-left: auto; font-size: 12px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .side-foot { margin-top: auto; border-top: 1px solid var(--line); padding-top: 8px; }
-.watching { display: flex; align-items: center; gap: 8px; padding: 8px 10px 0; font-size: 12px; color: var(--muted); }
 .version { padding: 4px 10px 0; font-size: 12px; color: var(--faint); }
 
 /* Main */

@@ -40,10 +40,11 @@ export const TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE = true;
 export const TEST_COPIES_DOWNLOAD_VIA = 'keyThenCookie';
 
 /**
- * What agents are told when TEST_COPIES_DOWNLOAD_VIA acts; {placeholders} are filled in at runtime.
+ * What agents are told when no TEST_COPIES_DOWNLOAD_VIA route could download the place; {placeholders} are filled in at runtime ({tried}: each route's error, or that the account has neither).
  * Was the agentText of the fixed rule testCopies.download.via.
+ * v2: lib/test-copies.js:162
  */
-export const TEST_COPIES_DOWNLOAD_VIA_TEXT = 'The place could not be downloaded: the Open Cloud key needs legacy-asset:manage ("Place downloads") for this place.';
+export const TEST_COPIES_DOWNLOAD_VIA_TEXT = "Could not download place {placeId}{tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.";
 
 /**
  * Place download time limit (ms).
@@ -286,6 +287,7 @@ export const TEST_COPIES_PURPOSE_MAX_CHARS = 80;
  * v2: server.js:3028,3038
  * Applies to: open_test_copy, run_playtest
  * Was the fixed rule testCopies.touchOnEveryCall.
+ * Doc-only: the router touches the copy before and after every call that names it, always (src/core/router.js #run, hooks.touch; gateway.js wires it to testCopies.copies.touch).
  */
 export const TEST_COPIES_TOUCH_ON_EVERY_CALL = true;
 
@@ -495,6 +497,17 @@ export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST = true;
 export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT = 'The hub Studio could not be saved first, so this copy is the place as Roblox last saved it (an earlier save or autosave) and may not have the code synced since. Check that your change is in it before trusting a result.';
 
 /**
+ * Which hub Studios the pre-copy save asks: only those the status reports idle or busy.
+ *
+ * Why: A save waits up to TEST_COPIES_HUB_SAVE_TIMEOUT_MS; asking a quarantined or unresponsive Studio held every open_test_copy (and run_playtest) for minutes per window and nearly always failed anyway. Those are skipped, so the copy comes from Roblox's last save and TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT warns when none was saved. A window the status has not listed yet ('gone' there) was just listed by the save's own list, so it counts as idle.
+ * Same for everyone: nobody wants a copy held 5 minutes on a Studio that is not answering.
+ * v2: server.js:2851-2857 (saveLatest saves only Studios listed with state "ok")
+ * Learned from: parity gate P22 (2026-12-04)
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_SAVE_ONLY_STATUSES = Object.freeze(['idle', 'busy']);
+
+/**
  * Account that downloads the place.
  *
  * Why: Downloading a place needs a Roblox credential; today the active upload account's place key or cookie is used.
@@ -504,6 +517,7 @@ export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT = 'The hub Studio could not
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: open_test_copy, run_playtest
  * Was the rule testCopies.download.account (a setting until 2026-12-04).
+ * Doc-only: the gateway always hands the test copies the active upload account's place key and cookie (src/core/gateway.js, testCopies deps.credentials).
  */
 export const TEST_COPIES_DOWNLOAD_ACCOUNT = 'activeUploadAccount';
 

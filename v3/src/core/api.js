@@ -14,6 +14,7 @@ import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { errorText } from '../machines/backend.js';
 import { mayHost } from './rojoAccess.js';
+import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
@@ -35,6 +36,7 @@ import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
  * @property {ReturnType<typeof import('../features/uploads/index.js').createFeature>} uploads
  * @property {ReturnType<typeof import('../features/rojo/index.js').createFeature>} [rojo]        without it the map lists the leases and /api/rojo is absent
  * @property {ReturnType<typeof import('../features/scripted/index.js').createFeature>} [scripted] run_playtest's recent runs (testRuns)
+ * @property {ReturnType<typeof import('../features/devices/index.js').createFeature>} [devices]  list_devices' list, for GET /devices
  *
  * @typedef {{registry: import('../machines/registry.js').MachineRegistry, ssh: import('../machines/sshAdd.js').SshAdd, pairing: import('../machines/pairing.js').Pairing}} AddMachines
  */
@@ -67,9 +69,11 @@ function statusOf(e) {
  * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
+ *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
+ *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
  * @returns {import('express').Router}
  */
-export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding, devices }) {
+export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -132,7 +136,11 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const entries = activity.list().filter((e) => !kind || (kind === 'call' ? e.kind === 'event' && e.type === 'call' : e.kind === kind)).map(withReadOnly);
     res.json({ entries });
   });
-  api.get('/status', (_req, res) => { res.json(router.status()); });
+  api.get('/status', (_req, res) => { res.json(desktop ? { ...router.status(), desktop: desktop() } : router.status()); });
+  // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
+  api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
+  // App updates for paired devices (app/releases.js), when the app runs this gateway.
+  if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }));
 
   // ------------------------------------------------------------ the Devices map
 
@@ -179,6 +187,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         kind: copy ? 'testCopy' : 'user', ...(copy ? { purpose: copy.purpose ?? null } : {}),
         status: s.status, inUse: s.inUse, heldBy: s.playtestHolder, rojo: s.rojo, openedAt: s.openedAt, lastCallAt: s.lastCallAt,
         lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
+        // Still on an older Studio plugin than the one on its machine: Devices shows "Restart Studio to finish the update".
+        ...(rojo?.api.pluginRestart?.(s.target_studio_id) ? { pluginRestart: true } : {}),
       };
     });
     const machines = [...router.backends.values()].map((b) => {
@@ -225,6 +235,11 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     };
   }
   api.get('/devices-map', need('any'), route(() => devicesMap()));
+  // One Studio's OS process for its Devices panel, asked when the panel opens: {pid, age} (seconds it has run) or {problem}.
+  api.get('/studio-process', need('any'), route((req) => studios.studios.processOf(String(req.query.id ?? ''))));
+  // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
+  // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).
+  if (features.devices) { const deviceTools = features.devices; api.get('/devices', need('any'), route(() => deviceTools.list())); }
 
   // ------------------------------------------------------------ uploads
 
@@ -252,7 +267,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // ------------------------------------------------------------ history and playtests
 
-  api.get('/history', need('any'), route(() => ({ calls: activity.list().filter((e) => e.kind === 'event' && e.type === 'call').map(withReadOnly) })));
+  // Saved History (core/history.js): the calls from before a restart too.
+  api.get('/history', need('any'), route(() => ({ calls: activity.calls().map(withReadOnly) })));
 
   api.get('/playtests', need('any'), route(() => {
     const timeline = activity.list().filter((e) => (e.kind === 'event' && (PLAYTEST_EVENTS.has(e.type) || (e.type === 'call' && PLAYTEST_TOOLS.has(e.tool))))
@@ -308,6 +324,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     }));
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
     api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
+    // "Host a Rojo project here" (features/rojo/picker.js): read-only on the hub's own disk; another machine is
+    // reached over its SSH link, so that is behind full(). A clone is a real action wherever it runs.
+    const pickerReaches = (/** @type {import('express').Request} */ req) => otherMachine(req.params.machine);
+    api.get('/rojo/picker/:machine', need('hub', 'look for Rojo projects on machines'), fullWhen('look for Rojo projects on another machine', pickerReaches), rojoRoute((req) => R.pickerDetect(req.params.machine)));
+    api.get('/rojo/picker/:machine/list', need('hub', 'browse folders on machines'), fullWhen('browse folders on another machine', pickerReaches), rojoRoute((req) => R.pickerList(req.params.machine, req.query.dir)));
+    api.post('/rojo/picker/:machine/clone', need('hub', 'clone repositories'), full('clone repositories and start Rojo projects'), route(async (req, res) => {
+      const out = await R.cloneAndHost(req.params.machine, req.body?.url);
+      send(res, out, out?.project && !out.existing ? CREATED : undefined);
+    }));
   }
 
   // ------------------------------------------------------------ settings

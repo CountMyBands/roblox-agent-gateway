@@ -10,7 +10,9 @@
 // DEVICES_PAIR_CODE_MAX_ATTEMPTS wrong codes void it. Each pairing and each
 // refusal is a Decision in Activity. The window also shows the hub address
 // the app should dial (deviceLink.js hubUrl(): the tailnet first, then the
-// LAN, DEVICES_HUB_URL_PREFER), from issue() and status().
+// LAN, DEVICES_HUB_URL_PREFER), from issue() and status(). The answer also
+// carries the hub certificate's pin (tls/hubCert.js), which the app keeps with
+// its pairing for encrypted LAN sync (ROJO_LINKS_LAN_ENCRYPTED).
 // v2: lib/devices.js:604-613 (pair: a token for the device's app, view-only until the hub allows approvals),
 // scripts/install-device.mjs (the token travelled in device.json over SSH).
 import crypto from 'node:crypto';
@@ -45,11 +47,12 @@ export function osFromReport(os) {
 }
 
 /**
- * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null)}} o
+ * @param {{auth: Auth, registry: MachineRegistry, activity: Activity, now?: () => number, randomCode?: () => string, hubAddress?: () => ({kind: string, url: string}|null), hubPin?: () => Promise<string|null>|string|null}} o
  *   randomCode: tests pass a known code; default DEVICES_PAIR_CODE_DIGITS random digits;
- *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC
+ *   hubAddress: the address a new device dials (the device link's hubUrl()); null while none is open beyond this PC;
+ *   hubPin: the hub certificate's pin (tls/hubCert.js), given to the new device; null: none (its LAN sync waits for the link's welcome)
  */
-export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null }) {
+export function createPairing({ auth, registry, activity, now = Date.now, randomCode, hubAddress = () => null, hubPin = () => null }) {
   const key = crypto.randomBytes(KEY_BYTES);
   /** @param {string} code */
   const hashOf = (code) => crypto.createHmac('sha256', key).update(code).digest();
@@ -110,7 +113,7 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
   /**
    * POST /api/pair: the device's code and what it is, for a device token.
    * @param {*} body {code, hostname, os}
-   * @returns {Promise<{machine: string, label: string, os: string, token: string}>}
+   * @returns {Promise<{machine: string, label: string, os: string, token: string, hubCert?: {sha256: string}}>}
    */
   async function exchange(body) {
     const b = body ?? {};
@@ -158,7 +161,10 @@ export function createPairing({ auth, registry, activity, now = Date.now, random
       summary: `Paired '${hostname}' as '${id}' by code; the code is used up. Its dashboard is view-only until the hub allows approvals.`,
       detail: { machine: id, hostname, os },
     });
-    return { machine: id, label: hostname, os, token };
+    /** @type {string|null} */
+    let pin = null;
+    try { pin = await hubPin(); } catch { pin = null; }
+    return { machine: id, label: hostname, os, token, ...(pin ? { hubCert: { sha256: pin } } : {}) };
   }
 
   return { issue, status, cancel, exchange };

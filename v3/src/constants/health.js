@@ -124,25 +124,6 @@ export const HEALTH_IGNORE_TIMEOUT_WHILE_BUSY = true;
 
 // ------------------------------------------------------------ host commands (process list, launch, file delivery)
 
-/**
- * Machine command timeout (ms).
- *
- * Why: Limit for each PowerShell, shell or ssh command the gateway runs on a machine (process lists, launches, log scans).
- * v2: lib/place-hosts.js:38 (RUN_TIMEOUT)
- * Learned from: 72de798
- * Was the fixed rule health.hostCommandTimeoutMs.
- */
-export const HEALTH_HOST_COMMAND_TIMEOUT_MS = 60_000;
-
-/**
- * File read timeout (ms).
- *
- * Why: Limit for copying a file (such as a recording) back from a machine.
- * v2: lib/place-hosts.js:39, 198 (READ_TIMEOUT)
- * Was the fixed rule health.hostReadTimeoutMs.
- */
-export const HEALTH_HOST_READ_TIMEOUT_MS = 300_000;
-
 // ------------------------------------------------------------ quarantine (per-Studio circuit breaker)
 
 /**

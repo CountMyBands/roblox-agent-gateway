@@ -33,12 +33,12 @@ export function validatePlaceReport(report) {
   return { info: { placeId: report.placeId, universeId: report.universeId, creatorId: report.creatorId, creatorType: report.creatorType, name } };
 }
 
-/** "<machine>:<studio id>", or a problem. @param {*} raw @returns {Target|{problem: string}} */
-export function parseTarget(raw) {
+/** "<machine>:<studio id>", or a problem. @param {*} raw @param {string} [example] the machine the problem names as an example @returns {Target|{problem: string}} */
+export function parseTarget(raw, example = 'machine') {
   const fullId = String(raw ?? '').trim();
   const colon = fullId.indexOf(':');
-  if (!fullId) return { problem: 'target_studio_id is missing: pass the machine-prefixed id from list_roblox_studios.' };
-  if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `'${fullId}' is not a target_studio_id: pass the machine-prefixed id from list_roblox_studios, '<machine>:<id>'.` };
+  // v2's words (server.js:2104), the example being this install's hub (P28).
+  if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `Invalid target_studio_id '${fullId || '(missing)'}'. Call list_roblox_studios and use the full machine-prefixed id, for example '${example}:<id>'.` };
   return { fullId, machine: fullId.slice(0, colon), studioId: fullId.slice(colon + 1) };
 }
 

@@ -102,6 +102,7 @@ export const PLAYTESTS_TRANSIENT_ERROR_HINTS = true;
  * Learned from: 28bec85
  * Applies to: wait_for_playtest
  * Was the fixed rule playtests.agentPlay.refuseQueue.
+ * Doc-only: always: src/features/playtests/queue.js refuses at once where Play is off (its Decision names playtests.agentPlay).
  */
 export const PLAYTESTS_AGENT_PLAY_REFUSE_QUEUE = true;
 
@@ -477,6 +478,7 @@ export const PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS = 15_000;
  * v2: lib/scripted-playtests.js:459-465
  * Applies to: run_playtest
  * Was the fixed rule playtests.scripted.reportName.
+ * Doc-only: the name writeReport() in src/features/scripted/index.js builds.
  */
 export const PLAYTESTS_SCRIPTED_REPORT_NAME = '<game>-YYYY-MM-DD-HHMM';
 
@@ -898,6 +900,7 @@ export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT = "'{machine}' allows playtest
  * Only told to agents; the gateway does not enforce it.
  * Applies to: wait_for_playtest, start_stop_play
  * Was the rule playtests.queue.enforced (a setting until 2026-12-04).
+ * Doc-only: false is the only value: start_stop_play never checks for a turn (src/features/playtests/play.js).
  */
 export const PLAYTESTS_QUEUE_ENFORCED = false;
 

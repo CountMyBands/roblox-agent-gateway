@@ -20,7 +20,9 @@ const OVERLAYS = {
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 let cleanupView = null; let cleanupOverlay = null; let currentTab = null;
-let uploadsWaiting = 0; let gatewayDown = false; let mode = 'observe';
+let uploadsWaiting = 0; let gatewayDown = false;
+/** The desktop app's doorway alert from /api/status (app/shell.js desktopAlert): the agents' port stopped answering. */
+let doorwayDown = null;
 
 function drawSidebar() {
   const route = parse();
@@ -30,7 +32,6 @@ function drawSidebar() {
   render($('side-foot'),
     h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
     h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),
-    mode === 'observe' ? h('div', { class: 'watching', 'data-tip': 'Running beside the current gateway: it watches, it does not launch, play, edit or upload' }, navIcon('eye'), 'Watching only') : null,
     h('div', { class: 'version' }, 'v3.0.0'));
 }
 
@@ -78,14 +79,15 @@ async function route() {
 }
 
 function drawBanner() {
-  render($('banner'), gatewayDown ? h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.') : null);
+  if (gatewayDown) { render($('banner'), h('div', { class: 'banner-down', role: 'alert' }, 'The gateway is not answering. Agents cannot reach Studio until it is back.')); return; }
+  render($('banner'), doorwayDown ? h('div', { class: 'banner-down', role: 'alert' }, `Agents' port ${doorwayDown.port ?? ''} stopped answering. The app keeps trying to bring it back.`) : null);
 }
 
 async function refreshShell() {
   try {
     const status = await get('/status');
     gatewayDown = false;
-    mode = status?.mode ?? status?.gateway?.mode ?? mode;
+    doorwayDown = status?.desktop?.doorway ?? null;
     if (signedIn()) {
       const uploads = await get('/uploads').catch(() => null);
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);

@@ -20,7 +20,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createRojoWorld, FakeRemoteHost } from '../src/features/rojo/fakes.js';
 import {
-  CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash,
+  CONFIG_MODULE, PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_DIR, buildId, configSource, configSpan, modelHash, pluginModel, readBuild, sourceHash,
 } from '../src/features/rojo/plugin/model.js';
 import { connectScript } from '../src/features/rojo/luau.js';
 import { mockMachine, startGateway } from './helpers.mjs';
@@ -172,7 +172,8 @@ test('pluginModel writes one machine\'s GatewayConfig into the build and changes
   const secret = 'ab'.repeat(32);
   const xml = pluginModel({ port: 5871, machine: 'win', secret });
   const config = configOf(xml);
-  assert.equal(config, configSource({ port: 5871, machine: 'win', secret }));
+  assert.equal(config, configSource({ port: 5871, machine: 'win', secret, build: buildId(readBuild()) }));
+  assert.match(config, /	BUILD = "[0-9a-f]{16}",/, 'the build it was made from (pluginUpdates.js)');
   assert.match(config, /\tPORT = 5871,\n\tMACHINE = "win",\n\tSECRET = "(ab){32}",\n\tSECRET_HEADER = "x-rag-plugin-secret",/);
   assert.match(config, new RegExp(`VERSION = ${ROJO_GATEWAY_PLUGIN_VERSION},`));
   assert.match(config, new RegExp(`FOLDER = "${ROJO_GATEWAY_PLUGIN_FOLDER}",`));
@@ -515,10 +516,13 @@ test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_
   // The only window with place 777 is found without a stamp.
   const other = await w.post('report', w.plugin('s-o', { placeId: 777, place: 'Other' }));
   assert.equal(other.body.studioId, 'win:other');
-  // An older plugin is told to restart Studio after the update.
+  // An older plugin is reinstalled on its machine, then told to restart Studio (pluginUpdates.js).
   const old = await w.post('report', w.plugin('s-o', { placeId: 777, pluginVersion: 1 }));
   assert.equal(old.body.update, true);
-  assert.match(old.body.message, /Restart Studio/);
+  await w.feature.updates.settle();
+  const again = await w.post('report', w.plugin('s-o', { placeId: 777, pluginVersion: 1 }));
+  assert.equal(again.body.restart, true);
+  assert.match(again.body.message, /^Restart Studio to finish the update$/);
 });
 
 test('rojo_connect drives the gateway plugin\'s folder (stamping the window), passes the address, and still drives Rojo Multiplex\'s', () => {

@@ -3,7 +3,8 @@
 	machine's copy of the plugin when it installs it
 	(features/rojo/plugin/model.js configSource): the port it finds the
 	gateway's plugin API on from that machine, the machine's id, and the
-	machine's own secret. What is here is the build's placeholder; the keys
+	machine's own secret, and the id of the build it was made from (BUILD: the
+	plugin reports it, so the gateway can reinstall an older copy). What is here is the build's placeholder; the keys
 	must stay the same as configSource's (a gateway test checks).
 ]]
 
@@ -12,7 +13,8 @@ return {
 	MACHINE = "",
 	SECRET = "",
 	SECRET_HEADER = "x-rag-plugin-secret",
-	VERSION = 2,
+	VERSION = 3,
+	BUILD = "",
 	FOLDER = "RobloxAgentGateway",
 	NAME = "Gateway",
 	REPORT_SECONDS = 3,

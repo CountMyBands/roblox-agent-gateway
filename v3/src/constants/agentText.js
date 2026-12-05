@@ -113,6 +113,16 @@ export const AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE = "Open Studio only through open
 export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to {playtestMachines}, never {hub} or any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
+ * Playtests go only to the one machine that allows them.
+ *
+ * Why: Sent instead of AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE when exactly one machine, not the hub, allows playtests: v2's own sentence (v2 had one playtest machine), with that machine's name filled in at runtime.
+ * v2: server.js:2711 (instructions(), config.playtestMachine)
+ * Learned from: parity gate P20 (2026-12-04)
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {playtestMachines} only, never {hub} or any other machine: leave out machine and open_test_copy picks it. If {playtestMachines} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+
+/**
  * Playtests go only to machines that allow them, the hub among them.
  *
  * Why: Sent instead of the sentence above when the hub itself allows playtests.
@@ -169,15 +179,44 @@ export const AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO = 'Drive a playtest onl
 /**
  * Never use the real mouse, keyboard or window focus.
  *
- * Why: People work on the machines where Studios run; taking their input or focus disrupts them.
+ * Why: People work on the machines where Studios run; taking their input or focus disrupts them. {occupied} is AGENT_TEXT_INSTRUCTIONS_OCCUPIED_SOMEONE, or AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS when the install's machines say whose they are.
  * v2: server.js:2700-2717 (instructions())
  * Learned from: 9b94652
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
- * Was the fixed rule agentText.instructions.noOsInput (v2 said "those machines have people working on them", the user's own setup).
+ * Was the fixed rule agentText.instructions.noOsInput.
  */
-export const AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT = "Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: someone may be working on that machine.";
+export const AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT = "Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: {occupied}.";
+
+/**
+ * Who may be at the machines, when nothing says.
+ *
+ * Why: A fresh install knows nothing about who uses its machines, so it does not claim anyone does.
+ * v2: none (v2 always said v2's own words; AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS)
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_OCCUPIED_SOMEONE = 'someone may be working on that machine';
+
+/**
+ * Who is at the machines, when they say whose they are.
+ *
+ * Why: When an enabled machine other than the hub is labelled as someone's own ("<name>'s PC", as the machines a v2 import brings), people are known to work on those machines, and agents are told so in v2's words. {who} is 'people' for two or more owners, else 'someone'. Rendered from the machines at runtime, so a fresh install stays neutral.
+ * v2: server.js:2714 (instructions(), the end of the line)
+ * Learned from: parity gate P20 (2026-12-04)
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS = 'those machines have {who} working on them';
+
+/**
+ * Instruction sentences that continue the line before them instead of starting a rule line of their own.
+ *
+ * Why: v2 wrote some rules as two or three sentences on one line; split onto lines of their own they read differently (the save_image sentence's "it" lost the image it meant).
+ * v2: server.js:2708-2718 (instructions(): one "- " line per rule)
+ * Learned from: parity gate P20 (2026-12-04)
+ * Applies to: MCP instructions
+ */
+export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'autoPickOff', 'noOsInput', 'cancelNotDecline', 'noShellBase64']);
 
 /**
  * Use the gateway's tools over hand-made Luau.
@@ -233,7 +272,7 @@ export const AGENT_TEXT_INSTRUCTIONS_IMAGES_SAVED_ON_HUB = 'Every image a tool r
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.noShellBase64.
  */
-export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus often blocks those commands as malicious).";
+export const AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64 = "Copy it where you need it with save_image; never write or decode an image's base64 through PowerShell or another shell (antivirus blocks those commands as malicious).";
 
 /**
  * Restart a machine only when it is down.
@@ -311,20 +350,20 @@ export const AGENT_TEXT_REFUSALS_PLAY_DISABLED = "Play is turned off for agents 
 /**
  * Fix when Play is off everywhere.
  *
- * Why: Fills {fix} when Play is off on every machine.
+ * Why: Fills {fix} when Play is off on every machine. v3 has no Tools page: it names the setting where it lives (parity P25).
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixEverywhere.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn start_stop_play back on in the gateway dashboard's Tools page.";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_EVERYWHERE = "Ask the user to turn it back on (Settings › Agents may start Play).";
 
 /**
  * Fix when Play is off on one machine.
  *
- * Why: Fills {fix} when Play is off on one machine.
+ * Why: Fills {fix} when Play is off on one machine. v3 has no Tools page: it names the setting where it lives (parity P25).
  * v2: server.js:2378
  * Was the fixed rule agentText.refusals.playDisabledFixMachine.
  */
-export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn start_stop_play back on for '{machine}' in the gateway dashboard's Tools page.";
+export const AGENT_TEXT_REFUSALS_PLAY_DISABLED_FIX_MACHINE = "Pick another Studio whose agentPlay is true in list_roblox_studios, or ask the user to turn it back on for '{machine}' (Settings › Agents may start Play on '{machine}').";
 
 /**
  * Refusal: tool turned off.
@@ -468,17 +507,6 @@ export const AGENT_TEXT_NOTES_TEST_COPY = 'A test copy (open_test_copy): a priva
 export const AGENT_TEXT_NOTES_CLOSE_YOUR_COPY = "This is your test copy. If you are done testing, close it now with close_studio { target_studio_id: '{target}' }.";
 
 /**
- * Note: play start was held.
- *
- * Why: Explains the delay so agents do not add a wait of their own.
- * v2: server.js:2517-2519
- * Learned from: 9c90cb1
- * Applies to: start_stop_play
- * Was the fixed rule agentText.notes.warmup.
- */
-export const AGENT_TEXT_NOTES_WARMUP = 'The gateway held this start for {seconds}s: the window had just connected, and Studio crashes when play starts while a place is still loading. No need to wait yourself.';
-
-/**
  * Note: where a returned image was saved.
  *
  * Why: {savedAt} is "Image saved at <path>." (or "Images saved at <paths>."); agents copy images with save_image instead of decoding them in a shell.
@@ -502,7 +530,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereWithHub', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
 
 /**
  * What the hub is.
@@ -563,12 +591,15 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   rulesHeading: AGENT_TEXT_INSTRUCTIONS_RULES_HEADING,
   openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,
   playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
+  playtestsWhereOne: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE,
   playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
   autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
   parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,
   queuePlay: AGENT_TEXT_INSTRUCTIONS_QUEUE_PLAY,
   driveInsideStudio: AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO,
   noOsInput: AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT,
+  occupiedSomeone: AGENT_TEXT_INSTRUCTIONS_OCCUPIED_SOMEONE,
+  occupiedByOwners: AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS,
   useGatewayTools: AGENT_TEXT_INSTRUCTIONS_USE_GATEWAY_TOOLS,
   uploadsWaitForApproval: AGENT_TEXT_INSTRUCTIONS_UPLOADS_WAIT_FOR_APPROVAL,
   cancelNotDecline: AGENT_TEXT_INSTRUCTIONS_CANCEL_NOT_DECLINE,

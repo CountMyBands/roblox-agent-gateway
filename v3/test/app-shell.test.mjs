@@ -1,0 +1,356 @@
+// The desktop app shell (app/shell.js) driven with a fake Electron and fake
+// deps: no window opens, nothing listens, no process starts, and the data
+// folder is a temp folder. Covers the hub and device start, the doorway and
+// its watchdog alert, the quit order, Start at login and the approval
+// notification.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
+import { doorwayPorts } from '../app/doorwayControl.js';
+import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
+import { APP_DESKTOP_LOG_FILE } from '../src/constants/app.js';
+import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
+import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
+
+const TOKEN = 'fake/admin+token';
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const tempDirs = [];
+after(() => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+function fakeElectron({ isPackaged = false, lock = true } = {}) {
+  const calls = [];
+  const notes = [];
+  const windows = [];
+  const appEvents = new EventEmitter();
+  const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-v3-shell-'));
+  tempDirs.push(appData);
+  const app = {
+    isPackaged,
+    getPath: (name) => { assert.equal(name, 'appData'); return appData; },
+    setPath: (name, value) => calls.push(['setPath', name, value]),
+    getAppPath: () => '/app',
+    disableHardwareAcceleration: () => calls.push(['noGpu']),
+    requestSingleInstanceLock: () => lock,
+    on: (event, fn) => appEvents.on(event, fn),
+    setAppUserModelId: (id) => calls.push(['appId', id]),
+    quit: () => calls.push(['quit']),
+    exit: () => calls.push(['exit']),
+    relaunch: (o) => calls.push(['relaunch', o]),
+    setLoginItemSettings: (o) => calls.push(['loginItem', o]),
+  };
+  class BrowserWindow {
+    constructor(options) {
+      this.options = options; this.urls = []; this.flashed = []; this.events = new EventEmitter(); this.focused = false;
+      this.webContents = { setWindowOpenHandler: () => {}, on: () => {} };
+      windows.push(this);
+    }
+    on(e, fn) { this.events.on(e, fn); }
+    once(e, fn) { this.events.once(e, fn); }
+    loadURL(url) { this.urls.push(url); return Promise.resolve(); }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    isFocused() { return this.focused; }
+    show() {} focus() {} hide() {} restore() {}
+    flashFrame(on) { this.flashed.push(on); }
+    setOverlayIcon(_icon, text) { calls.push(['overlay', text]); }
+  }
+  class Notification {
+    static isSupported() { return true; }
+    constructor(o) { notes.push(o); }
+    on() {} show() {}
+  }
+  class Tray {
+    constructor() { this.tips = []; this.menus = []; }
+    setToolTip(t) { this.tips.push(t); }
+    setContextMenu(m) { this.menus.push(m); }
+    setImage() {}
+    on() {}
+  }
+  const image = { isEmpty: () => false, resize() { return this; } };
+  const electron = {
+    app, BrowserWindow, Notification, Tray,
+    Menu: { setApplicationMenu: () => {}, buildFromTemplate: (t) => t },
+    nativeImage: { createFromPath: () => image, createFromDataURL: () => image },
+    shell: { openExternal: () => {} },
+    safeStorage: { fake: true },
+  };
+  return { electron, calls, notes, windows, appEvents, appData, dataDir: path.join(appData, DATA_FOLDER_NAME) };
+}
+
+function fakeTimers() {
+  const intervals = [];
+  return {
+    intervals,
+    setInterval: (fn, ms) => { const t = { fn, ms }; intervals.push(t); return t; },
+    clearInterval: (t) => { t.cleared = true; },
+    setTimeout: () => ({ unref() {} }),
+  };
+}
+
+function fakeGateway({ launchAtLogin = false } = {}) {
+  const order = [];
+  const events = new EventEmitter();
+  const activity = { entries: [], event(e) { this.entries.push(e); } };
+  const gw = {
+    order, activity, stored: [],
+    server: { port: 0 },
+    adminToken: () => TOKEN,
+    router: {
+      mode: 'full', hub: () => 'win',
+      backends: new Map([['win', { id: 'win', label: 'This PC', enabled: true, state: 'connected', restart: async () => {} }]]),
+    },
+    rules: { get: (id) => (id === 'app.launchAtLogin' ? launchAtLogin : undefined) },
+    store: { set: (o) => { gw.stored.push(o); launchAtLogin = o.value; } },
+    features: {
+      uploads: { api: { events, list: () => ({ needsYou: 0 }) } },
+      signIn: { watch: { signedOut: () => [] } },
+      rojo: { shutdown: async (o) => { order.push(['rojo.shutdown', o]); } },
+    },
+    close: async (o) => { order.push(['close', o]); },
+  };
+  return gw;
+}
+
+function fakeDoorway({ active = true } = {}) {
+  const d = {
+    active, alive: true, stops: 0, ensures: 0, respawnOk: true,
+    control: null,
+  };
+  d.make = ({ ports }) => {
+    d.control = {
+      ports,
+      ensure: async () => { d.ensures++; return d.ensures === 1 ? d.active : d.respawnOk; },
+      health: async () => (d.alive ? { ok: true } : null),
+      stop: async () => { d.stops++; return true; },
+    };
+    return d.control;
+  };
+  return d;
+}
+
+function hubDeps({ gw, doorway, firstRun = null }) {
+  const seen = { gatewayOptions: null, firstRun: [], releases: [] };
+  return {
+    seen,
+    deps: {
+      createSecretStore: () => ({ get: async () => null }),
+      createRegistry: () => ({ get: (id) => (id === 'network.port' ? 4747 : undefined) }),
+      RuleStore: class {},
+      doorwayControl: doorway.make,
+      createReleases: () => ({ start: () => seen.releases.push('start'), stop: () => seen.releases.push('stop') }),
+      loadMachines: (file) => JSON.parse(fs.readFileSync(file, 'utf8')).machines,
+      resolveDevicePort: () => 0,
+      run: async () => ({ code: 0, stdout: '', stderr: '' }),
+      createGateway: async (o, shell) => {
+        seen.gatewayOptions = o; seen.shell = shell;
+        gw.server.port = o.port;
+        return gw;
+      },
+      firstRunImport: async (o) => {
+        seen.firstRun.push(o);
+        return firstRun ?? { ran: false, why: 'test', announce: (activity) => activity.event({ type: 'import', message: 'announced' }) };
+      },
+    },
+  };
+}
+
+async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [] } = {}) {
+  const e = fakeElectron({ isPackaged });
+  const gw = fakeGateway({ launchAtLogin });
+  const doorway = fakeDoorway({ active });
+  const { deps, seen } = hubDeps({ gw, doorway });
+  const timers = fakeTimers();
+  const shell = createShell({ electron: e.electron, deps, argv, platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers });
+  assert.equal(shell.prepare(), true);
+  await shell.start();
+  await tick();
+  return { e, gw, doorway, seen, timers, shell, ports: doorwayPorts(4747) };
+}
+
+const logOf = (e) => { try { return fs.readFileSync(path.join(e.dataDir, APP_DESKTOP_LOG_FILE), 'utf8'); } catch { return ''; } };
+
+test('thisPc and lifecycle flags', () => {
+  assert.equal(thisPc('win32').id, 'win');
+  assert.equal(thisPc('darwin').transport.kind, 'local');
+  assert.equal(thisPc('linux'), null);
+  assert.equal(lifecycleFlag(['x', '--restart']), '--restart');
+  assert.equal(lifecycleFlag(['x']), null);
+});
+
+test('prepare: v3 data folder, single instance; a second copy quits', () => {
+  const e = fakeElectron({ lock: false });
+  const shell = createShell({ electron: e.electron, deps: {}, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
+  assert.equal(shell.prepare(), false);
+  assert.deepEqual(e.calls.find((c) => c[0] === 'setPath'), ['setPath', 'userData', e.dataDir]);
+  assert.ok(e.calls.some((c) => c[0] === 'quit'));
+});
+
+test('hub start behind the doorway: first-run import, seeded machines file, gateway on the inner port, window on #admin', async () => {
+  const { e, gw, seen, shell, ports, timers } = await startHub();
+  assert.equal(seen.firstRun.length, 1, 'the first-run import hook ran once');
+  assert.equal(seen.firstRun[0].dataDir, e.dataDir);
+  assert.ok(seen.firstRun[0].secrets, 'and got the secret store');
+  const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
+  assert.deepEqual(machines.map((m) => m.id), ['win'], 'seeded with this PC');
+  assert.equal(seen.gatewayOptions.port, ports.gateway);
+  assert.equal(seen.gatewayOptions.deps.features.transfer.relayListenPort, ports.relayUpstream);
+  assert.equal(seen.gatewayOptions.deps.safeStorage, e.electron.safeStorage, 'the OS keychain is Electron safeStorage');
+  assert.equal(typeof seen.shell.desktop, 'function');
+  assert.ok(gw.activity.entries.some((x) => x.message === 'announced'), 'the import was announced in Activity');
+  assert.equal(e.windows.length, 1);
+  assert.equal(e.windows[0].urls[0], `http://127.0.0.1:${ports.public}/#admin=${encodeURIComponent(TOKEN)}`);
+  assert.equal(shell.state.mode, 'hub');
+  assert.equal(shell.state.doorwayActive, true);
+  assert.deepEqual(seen.releases, ['start']);
+  assert.ok(timers.intervals.length >= 2, 'tray and watchdog timers');
+  assert.ok(!logOf(e).includes(TOKEN) && !logOf(e).includes(encodeURIComponent(TOKEN)), 'the token is never logged');
+  assert.ok(e.calls.some((c) => c[0] === 'appId'));
+});
+
+test('hub start without a doorway: the gateway takes the public port, no relay override, no watchdog', async () => {
+  const { e, seen, ports, shell } = await startHub({ active: false });
+  assert.equal(seen.gatewayOptions.port, ports.public);
+  assert.equal(seen.gatewayOptions.deps.features, undefined);
+  assert.equal(e.windows[0].urls[0].startsWith(`http://127.0.0.1:${ports.public}/#admin=`), true);
+  assert.equal(await shell.checkDoorway(), null, 'no watchdog');
+});
+
+test('--hidden starts without a window', async () => {
+  const { e } = await startHub({ argv: ['--hidden'] });
+  assert.equal(e.windows.length, 0);
+});
+
+test('a v2 data folder (config.json) is refused and the app quits', async () => {
+  const e = fakeElectron();
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: 'x', timers: fakeTimers() });
+  shell.prepare();
+  fs.writeFileSync(path.join(e.dataDir, 'config.json'), '{}');
+  await shell.start();
+  assert.ok(e.calls.some((c) => c[0] === 'quit'));
+  assert.match(logOf(e), /v2 data folder/);
+});
+
+test('doorway down and not coming back: dashboard alert, badge, notification, window on the gateway port; back when it answers', async () => {
+  const { e, doorway, shell, ports } = await startHub();
+  doorway.alive = false;
+  doorway.respawnOk = false;
+  const snap = await shell.checkDoorway();
+  assert.equal(snap.state, 'failed');
+  await tick();
+  const alert = shell.state.desktop;
+  assert.equal(alert.doorway.state, 'failed');
+  assert.equal(alert.doorway.port, ports.public);
+  assert.ok(e.notes.some((n) => /can't reach the gateway/.test(n.title)));
+  assert.equal(e.windows[0].urls.at(-1), `http://127.0.0.1:${ports.gateway}/#admin=${encodeURIComponent(TOKEN)}`, 'the window moved to the gateway port');
+  await shell.refreshTray();
+  assert.equal(shell.state.badge?.art, 'signin', 'the doorway badge');
+  assert.ok(e.calls.some((c) => c[0] === 'overlay'), 'the taskbar overlay is set');
+
+  doorway.alive = true;
+  const back = await shell.checkDoorway();
+  assert.equal(back.state, 'up');
+  assert.equal(shell.state.desktop, null);
+  assert.equal(e.windows[0].urls.at(-1), `http://127.0.0.1:${ports.public}/#admin=${encodeURIComponent(TOKEN)}`);
+});
+
+test('quit: Rojo stops, the gateway closes as a quit with the drain, then the doorway stops', async () => {
+  const { e, gw, doorway, shell } = await startHub();
+  await shell.quit('quit');
+  assert.deepEqual(gw.order, [['rojo.shutdown', { quit: true }], ['close', { quitting: true, drainMs: NETWORK_GATEWAY_DRAIN_MS }]]);
+  assert.equal(doorway.stops, 1);
+  assert.ok(e.calls.some((c) => c[0] === 'quit'));
+  assert.ok(!e.calls.some((c) => c[0] === 'relaunch'));
+});
+
+test('restart: Rojo and the doorway stay up for the next process, which is relaunched', async () => {
+  const { e, gw, doorway, shell } = await startHub();
+  await shell.quit('restart');
+  assert.deepEqual(gw.order, [['close', { quitting: false, drainMs: NETWORK_GATEWAY_DRAIN_MS }]]);
+  assert.equal(doorway.stops, 0);
+  assert.ok(e.calls.some((c) => c[0] === 'relaunch'));
+});
+
+test('restart without a doorway is a full quit for the gateway (nobody holds the port)', async () => {
+  const { gw, shell } = await startHub({ active: false });
+  await shell.quit('restart');
+  assert.deepEqual(gw.order.map((x) => x[0]), ['rojo.shutdown', 'close']);
+  assert.equal(gw.order[1][1].quitting, true);
+});
+
+test('a second start with --quit quits the running copy', async () => {
+  const { e, gw } = await startHub();
+  e.appEvents.emit('second-instance', {}, ['app', '--quit']);
+  await tick(); await tick();
+  assert.ok(gw.order.some((x) => x[0] === 'close'));
+});
+
+test('Start at login follows app.launchAtLogin, only for the installed app', async () => {
+  const dev = await startHub({ launchAtLogin: true, isPackaged: false });
+  await dev.shell.syncLaunchAtLogin();
+  assert.ok(!dev.e.calls.some((c) => c[0] === 'loginItem'), 'a dev run never registers itself');
+  assert.equal(dev.shell.state.wantLogin, true);
+
+  const installed = await startHub({ launchAtLogin: true, isPackaged: true });
+  await installed.shell.syncLaunchAtLogin();
+  const items = installed.e.calls.filter((c) => c[0] === 'loginItem');
+  assert.equal(items.length, 1, 'set once, not on every refresh');
+  assert.equal(items[0][1].openAtLogin, true);
+  installed.gw.store.set({ rule: 'app.launchAtLogin', scope: 'machine', target: 'win', value: false, by: 'test' });
+  await installed.shell.syncLaunchAtLogin();
+  assert.equal(installed.e.calls.filter((c) => c[0] === 'loginItem').at(-1)[1].openAtLogin, false);
+});
+
+test('a new approval request: notification (silent when sound is off) and the taskbar flashes', async () => {
+  const { e, gw } = await startHub();
+  gw.features.uploads.api.events.emit('request', { request: { title: 'Sword mesh' }, notify: { sound: false, bringToFront: false } });
+  await tick();
+  const note = e.notes.find((n) => n.title === 'Approval needed');
+  assert.ok(note);
+  assert.equal(note.silent, true);
+  assert.match(note.body, /Sword mesh/);
+  assert.deepEqual(e.windows[0].flashed, [true]);
+  gw.features.uploads.api.events.emit('request', { request: { title: 'Loud' }, notify: { sound: true } });
+  assert.equal(e.notes.at(-1).silent, false);
+});
+
+test('device mode: a pairing starts the device side and opens the hub dashboard at #device=', async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [{ kind: 'lan', url: 'http://lan.test:4760' }] };
+  const fetched = [];
+  const started = [];
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => started.push('stopped') }; },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
+    fetch: async (url, o) => {
+      fetched.push([url, o.headers.authorization]);
+      if (url.endsWith('/api/connect')) return { ok: url.startsWith('http://lan.test') };
+      if (url.includes('/api/tray')) return { ok: true, json: async () => ({ machines: [], approvals: 2, signIn: [] }) };
+      return { ok: false };
+    },
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  assert.equal(shell.state.mode, 'device');
+  assert.equal(started[0].secrets !== undefined, true);
+  assert.ok(started.includes('updater'));
+  assert.equal(shell.state.gatewayOrigin, 'http://lan.test:4760', 'the LAN route answered first');
+  assert.equal(e.windows[0].urls[0], `http://lan.test:4760/#device=${encodeURIComponent(pairing.token)}`);
+  assert.ok(fetched.every(([, auth]) => auth === `Bearer ${pairing.token}`));
+  await shell.refreshTray();
+  assert.ok(e.notes.some((n) => n.title === 'Approval needed'), 'a device learns of approvals from the hub');
+  assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'a device never seeds a hub config');
+  assert.ok(!logOf(e).includes(pairing.token));
+  await shell.quit('quit');
+  assert.ok(started.includes('stopped'));
+});

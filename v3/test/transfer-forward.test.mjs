@@ -8,8 +8,9 @@ import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/transfer/index.js';
 import { createRelayForward, relayForwardArgs } from '../src/features/transfer/forward.js';
-import { TRANSFER_FORWARD_RETRY_MAX_MS, TRANSFER_FORWARD_RETRY_MIN_MS } from '../src/constants/transfer.js';
+import { TRANSFER_FORWARD_RETRY_MAX_MS, TRANSFER_FORWARD_RETRY_MIN_MS, TRANSFER_RELAY_V3_DEV_PORT } from '../src/constants/transfer.js';
 import { tmpDir } from './helpers.mjs';
+import { besideByDefault } from '../src/core/beside.js';
 
 const SSH_ARGS = ['-T', '-i', 'key', '-o', 'BatchMode=yes', 'user@host', 'StudioMCP'];
 
@@ -155,15 +156,18 @@ test('Tailscale: the tailnet name becomes the fallback address; publishing is sk
   const { spawn } = fakeSpawn();
 
   // relayListenPort: listen on a free port but advertise the dev port, as with a doorway in front.
-  const beside = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayListenPort: 0, spawn, tailscale } });
-  await beside.start();
-  try {
-    assert.equal(beside.port, 5750, 'advertises TRANSFER_RELAY_V3_DEV_PORT, never 4750');
-    assert.deepEqual(beside.relayUrlsFor('mac'), ['http://hub.tail1234.ts.net:5750']);
-    assert.match(beside.summary().tailscale, /^skipped/);
-    assert.equal(calls.some((c) => c.startsWith('serve')), false, 'never changes Tailscale settings while v3 runs beside v2');
-    assert.ok(activity.list().some((e) => e.constant === 'transfer.TRANSFER_RELAY_V3_DEV_PORT' && e.action === 'skip'));
-  } finally { await beside.stop(); }
+  // Only while v3 runs beside v2 by default: from the cut-over (GATEWAY_RELEASE) the rule's port applies.
+  if (besideByDefault()) {
+    const beside = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayListenPort: 0, spawn, tailscale } });
+    await beside.start();
+    try {
+      assert.equal(beside.port, TRANSFER_RELAY_V3_DEV_PORT, 'advertises TRANSFER_RELAY_V3_DEV_PORT, never 4750');
+      assert.deepEqual(beside.relayUrlsFor('mac'), [`http://hub.tail1234.ts.net:${TRANSFER_RELAY_V3_DEV_PORT}`]);
+      assert.match(beside.summary().tailscale, /^skipped/);
+      assert.equal(calls.some((c) => c.startsWith('serve')), false, 'never changes Tailscale settings while v3 runs beside v2');
+      assert.ok(activity.list().some((e) => e.constant === 'transfer.TRANSFER_RELAY_V3_DEV_PORT' && e.action === 'skip'));
+    } finally { await beside.stop(); }
+  }
 
   calls.length = 0;
   const own = createFeature({ rules, activity, router, dataDir: tmpDir(), deps: { relayPort: 0, spawn, tailscale } });

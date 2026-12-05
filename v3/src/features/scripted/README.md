@@ -31,7 +31,7 @@ const scripted = createScripted({
     playtests,                                    // the feature: its wait_for_playtest and start_stop_play tool handlers are called
     closeStudio: (args) => L.closer.close(args),  // close_studio's work for each copy
     projects: deps.projects ?? NO_PROJECTS,       // find(q) -> {project} | {error}; list() -> [{id}] is needed for project 'all'
-    forward: (name, args, o) => router.forward(name, args, o),  // execute_luau, set_emulated_device, video_capture
+    forward: (name, args, o) => router.forward(name, args, o),  // execute_luau, video_capture (set_emulated_device is the playtests feature's tool)
     ...(deps.sleep ? { sleep: deps.sleep } : {}),
     ...fd.scripted,
   },

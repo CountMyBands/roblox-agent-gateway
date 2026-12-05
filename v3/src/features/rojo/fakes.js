@@ -8,6 +8,7 @@
 // processes are in memory). Used by test/rojo-*.test.mjs.
 import { EventEmitter } from 'node:events';
 import { STUDIO_HOST_RESULT_MARK } from '../../constants/launches.js';
+import { ROJO_PICKER_CLONE_FOLDER, ROJO_PICKER_PROJECT_FOLDERS, ROJO_PICKER_SCAN_DEPTH, ROJO_PICKER_SCAN_MAX, ROJO_PICKER_SKIP_FOLDERS } from '../../constants/rojo.js';
 
 /**
  * @typedef {import('./adapters.js').RojoProcesses} RojoProcesses
@@ -181,6 +182,12 @@ export class FakeRemoteHost {
     this.lastLine = null;
     /** @type {Map<string, string>} path → text */
     this.files = new Map();
+    /** The home folder there (the picker's ls refuses outside it). */
+    this.home = '/Users/tester';
+    /** @type {Set<string>} empty folders there, beside the ones files imply */
+    this.folders = new Set();
+    /** @type {Map<string, Record<string, string>>} git link → the files a clone gets */
+    this.repos = new Map();
     this.procs = new FakeRojoProcesses({ firstPid: 7000 }); // not-a-rule: fake pids
     /** @type {{op: string, script: string, input: Buffer|null}[]} */
     this.calls = [];
@@ -223,6 +230,31 @@ export class FakeRemoteHost {
       }
       if (op === 'kill') { await p.kill(num('pid')); return mark({ ok: true }); }
       if (op === 'install') return { code: 0, stdout: `${STUDIO_HOST_RESULT_MARK}true\n`, stderr: '' };
+      // The picker (picker.js): find, ls and clone, answered from the files in memory.
+      const b64 = (/** @type {string} */ text) => Buffer.from(text).toString('base64');
+      if (op === 'find') {
+        const roots = ROJO_PICKER_PROJECT_FOLDERS.mac.map((f) => `${this.home}/${f.slice(2)}`);
+        const found = roots.flatMap((root) => this.projectsBelow(root, ROJO_PICKER_SCAN_DEPTH + 1)).slice(0, ROJO_PICKER_SCAN_MAX);
+        return mark({ home: b64(this.home), b64: b64(found.join('\n')) });
+      }
+      if (op === 'ls') {
+        const dir = quoted(/d='((?:[^']|'\\'')*)'/) ?? '';
+        const home = b64(this.home);
+        if (!/any=1/.test(script) && dir !== this.home && !dir.startsWith(`${this.home}/`)) return mark({ outside: true, home });
+        const children = this.childrenOf(dir);
+        if (!children) return mark({ missing: true, home });
+        return mark({ home, b64: b64(children.join('\n')) });
+      }
+      if (op === 'clone') {
+        const name = quoted(/name='((?:[^']|'\\'')*)'/) ?? '';
+        const url = quoted(/-- '((?:[^']|'\\'')*)'/) ?? '';
+        const dir = `${this.home}/${ROJO_PICKER_CLONE_FOLDER.mac.slice(2)}/${name}`;
+        if (this.childrenOf(dir)) return mark({ exists: true, dir: b64(dir) });
+        const repo = this.repos.get(url);
+        if (!repo) return mark({ error: b64(`fatal: repository '${url}' not found`) });
+        for (const [rel, text] of Object.entries(repo)) this.files.set(`${dir}/${rel}`, text);
+        return mark({ dir: b64(dir), b64: b64(this.projectsBelow(dir, ROJO_PICKER_SCAN_DEPTH).join('\n')) });
+      }
       return { code: 1, stdout: '', stderr: `the fake host has no answer for: ${script.slice(0, 80)}` }; // not-a-rule: message width
     };
   }
@@ -235,6 +267,35 @@ export class FakeRemoteHost {
 
   /** The live Rojo servers there, as their ports. */
   serving() { return [...this.procs.procs.values()].filter((x) => x.alive).map((x) => x.port); }
+
+  /** A repo a clone of `url` gets: relative path → text. @param {string} url @param {Record<string, string>} files */
+  repo(url, files) { this.repos.set(url, files); return this; }
+
+  /**
+   * Project files below a folder, at most `levels` folders down (as the picker's find), skipping hidden and package folders.
+   * @param {string} root @param {number} levels
+   */
+  projectsBelow(root, levels) {
+    return [...this.files.keys()].filter((f) => {
+      if (!f.startsWith(`${root}/`) || !/\.project\.jsonc?$/.test(f)) return false;
+      const parts = f.slice(root.length + 1).split('/');
+      return parts.length <= levels && parts.slice(0, -1).every((d) => !d.startsWith('.') && !ROJO_PICKER_SKIP_FOLDERS.includes(d));
+    }).sort();
+  }
+
+  /** A folder's entries as the picker's ls answers them (d/<folder>, f/<project file>), or null when there is no such folder. @param {string} dir */
+  childrenOf(dir) {
+    const below = [...this.files.keys(), ...this.folders].filter((f) => f.startsWith(`${dir}/`));
+    if (!below.length && !this.folders.has(dir)) return null;
+    /** @type {Set<string>} */
+    const out = new Set();
+    for (const f of below) {
+      const parts = f.slice(dir.length + 1).split('/');
+      if (parts.length > 1 || this.folders.has(f)) out.add(`d/${parts[0]}`);
+      else if (/\.project\.jsonc?$/.test(parts[0])) out.add(`f/${parts[0]}`);
+    }
+    return [...out].sort();
+  }
 }
 
 /**
@@ -266,12 +327,14 @@ export class FakePluginStudios {
 
   /**
    * A backend-like machine for new Router({backends}).
-   * @param {string} id @param {{remote?: boolean, enabled?: boolean}} [o]
+   * @param {string} id @param {{remote?: boolean, enabled?: boolean, device?: boolean}} [o]  device: paired by code (reached through its app, not SSH)
    */
-  backend(id, { remote = false, enabled = true } = {}) {
+  backend(id, { remote = false, enabled = true, device = false } = {}) {
+    const transport = device ? { kind: 'device', command: '', args: [] }
+      : { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `me@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] };
     return {
-      id, label: `${id} label`, enabled, state: 'connected', remote, generation: 1,
-      machine: { id, transport: { kind: remote ? 'ssh' : 'local', command: remote ? 'ssh' : 'StudioMCP', args: remote ? ['-T', `me@${id}`, '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] : [] } },
+      id, label: `${id} label`, enabled, state: 'connected', remote: remote || device, generation: 1,
+      machine: { id, transport },
       tools: [{ name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' }, code: { type: 'string' }, datamodel_type: { type: 'string' } } } }],
       summary() { return { name: id }; },
       /** @param {string} name @param {Record<string, *>} args */
@@ -315,7 +378,7 @@ export class FakePluginStudios {
  * fake plugin Studios, a fake clock and a temp data folder. Nothing real is
  * started or touched; the plugin API is off unless managerPort is given (0).
  * @param {{
- *   machines?: {id: string, remote?: boolean, enabled?: boolean}[], values?: *, mode?: 'observe'|'full',
+ *   machines?: {id: string, remote?: boolean, enabled?: boolean, device?: boolean}[], values?: *, mode?: 'observe'|'full',
  *   serveOnSpawn?: boolean, managerPort?: number|null, gatewayWindows?: string[], dataDir?: string,
  *   procs?: FakeRojoProcesses, studios?: FakePluginStudios, ssh?: FakeSsh, addresses?: {tailscale: string|null, lan: string|null}, deps?: Record<string, *>,
  *   remote?: FakeRemoteHost,
@@ -351,6 +414,8 @@ export async function createRojoWorld(o = {}) {
       isGatewayWindow: (/** @type {string} */ id) => gatewayWindows.has(id) || Boolean(studios.windows.get(id)?.testCopy),
       sleep: async (/** @type {number} */ ms) => { t += ms; },
       spawn: ssh.spawn, addresses: () => addresses, relay: relays.relay,
+      // No install on every connected machine by itself unless a test asks (pluginUpdates.js): the plugin tests count installs and secrets.
+      installMissing: false,
       ...(o.remote ? { run: o.remote.run } : {}),
       ...o.deps,
     },

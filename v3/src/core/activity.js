@@ -2,7 +2,8 @@
 // The in-memory activity feed: every Decision the gateway makes (each naming
 // its rule or constant), plus plain events such as a machine connecting.
 // Newest last, trimmed to DATA_LOGS_ACTIVITY_ENTRIES. Read-only from outside:
-// GET /api/activity.
+// GET /api/activity. With a saved History (history.js), agent calls are also
+// kept on disk, and the feed starts with the newest of them after a restart.
 import { Decision } from '../rules/decision.js';
 import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
 
@@ -14,11 +15,12 @@ import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
  */
 
 export class Activity {
-  /** @param {Registry} rules */
-  constructor(rules) {
+  /** @param {Registry} rules @param {{history?: import('./history.js').CallHistory|null}} [o] */
+  constructor(rules, { history = null } = {}) {
     this.rules = rules;
+    this.history = history;
     /** @type {(EventEntry|DecisionEntry)[]} */
-    this.entries = [];
+    this.entries = history ? /** @type {EventEntry[]} */ (history.list().slice(-DATA_LOGS_ACTIVITY_ENTRIES)) : [];
   }
 
   /**
@@ -41,9 +43,16 @@ export class Activity {
     return [...this.entries];
   }
 
+  /** Agent calls for History, oldest first: the saved History when there is one (it keeps more than the feed). @returns {EventEntry[]} */
+  calls() {
+    if (this.history) return /** @type {EventEntry[]} */ (this.history.list());
+    return /** @type {EventEntry[]} */ (this.entries.filter((e) => e.kind === 'event' && e.type === 'call'));
+  }
+
   /** @param {EventEntry|DecisionEntry} entry */
   #push(entry) {
     this.entries.push(entry);
+    this.history?.record(entry);
     const keep = DATA_LOGS_ACTIVITY_ENTRIES;
     if (this.entries.length > keep) this.entries.splice(0, this.entries.length - keep);
   }

@@ -83,6 +83,24 @@ export const SCREENSHOTS_VIA_APP_ONLY_TEXT = "macOS has not allowed screen recor
 export const SCREENSHOTS_TIMEOUT_MS = 45_000;
 
 /**
+ * What agents are told when machine_screenshot names neither a Studio nor a machine.
+ *
+ * Why: v2's wording: the two ways to say what to capture.
+ * v2: lib/machine-control.js:42
+ * Applies to: machine_screenshot
+ */
+export const SCREENSHOTS_NEED_TARGET_TEXT = "machine_screenshot needs a target_studio_id (that Studio's window) or a machine (the whole screen).";
+
+/**
+ * What machine_screenshot adds after a failure to reach the machine's app.
+ *
+ * Why: v2's wording: screenshots run only inside the app on that machine (SCREENSHOTS_VIA_APP_ONLY), so the fix is the app, never another route.
+ * v2: lib/machine-control.js:50
+ * Applies to: machine_screenshot
+ */
+export const SCREENSHOTS_APP_NEEDED_TEXT = 'Screenshots run inside the Roblox Agent Gateway app on that machine (a Mac), which must be open and up to date.';
+
+/**
  * Switch to JPEG above (MB).
  *
  * Why: Larger screenshots go back as JPEG so they fit one device message.
@@ -109,6 +127,7 @@ export const SCREENSHOTS_JPEG_MAX_SIDE_PX = 2560;
  * v2: lib/recorder/mac-control.swift:60-64
  * Applies to: machine_screenshot
  * Was the fixed rule screenshots.minWindowSize.
+ * Doc-only: the value lives in the app's Mac helper (app/mac/mac-control.swift), which the focus guard (app/macAccess.js) runs; no JavaScript acts on it.
  */
 export const SCREENSHOTS_MIN_WINDOW_SIZE = '200x150';
 
@@ -220,6 +239,7 @@ export const EMULATED_DEVICE_OWN_COPY_ONLY_TEXT = "Use it in your own test copy,
  * Learned from: 9b94652
  * Applies to: open_test_copy
  * Was the fixed rule focusGuard.userPickMs.
+ * Doc-only: the value lives in the app's Mac helper (app/mac/mac-control.swift), which the focus guard (app/macAccess.js) runs; no JavaScript acts on it.
  */
 export const FOCUS_GUARD_USER_PICK_MS = 1500;
 
@@ -230,6 +250,7 @@ export const FOCUS_GUARD_USER_PICK_MS = 1500;
  * v2: lib/recorder/mac-control.swift:132-133
  * Applies to: open_test_copy
  * Was the fixed rule focusGuard.modifierMs.
+ * Doc-only: the value lives in the app's Mac helper (app/mac/mac-control.swift), which the focus guard (app/macAccess.js) runs; no JavaScript acts on it.
  */
 export const FOCUS_GUARD_MODIFIER_MS = 400;
 
@@ -240,6 +261,7 @@ export const FOCUS_GUARD_MODIFIER_MS = 400;
  * v2: lib/recorder/mac-control.swift:165-167
  * Applies to: open_test_copy
  * Was the fixed rule focusGuard.secondHandBackMs.
+ * Doc-only: the value lives in the app's Mac helper (app/mac/mac-control.swift), which the focus guard (app/macAccess.js) runs; no JavaScript acts on it.
  */
 export const FOCUS_GUARD_SECOND_HAND_BACK_MS = 500;
 
@@ -262,6 +284,15 @@ export const FOCUS_GUARD_RESTART_MIN_MS = 2000;
  * Was the fixed rule focusGuard.restartMaxMs.
  */
 export const FOCUS_GUARD_RESTART_MAX_MS = 300_000;
+
+/**
+ * A focus guard that ran this long starts its restart gaps over (ms).
+ *
+ * Why: A helper that ran a while and then stopped is not failing in a loop, so it is restarted after FOCUS_GUARD_RESTART_MIN_MS again.
+ * v2: electron/mac-access.cjs:237 (Date.now() - started > 60_000 resets failures)
+ * Applies to: open_test_copy
+ */
+export const FOCUS_GUARD_STEADY_MS = 60_000;
 
 // ---------------------------------------------------------------- Mac permissions helper
 
@@ -326,6 +357,24 @@ export const MAC_PERMISSIONS_SCREEN_RECORDING_PANE = 'x-apple.systempreferences:
  * Was the fixed rule macPermissions.accessibilityPane.
  */
 export const MAC_PERMISSIONS_ACCESSIBILITY_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+
+/**
+ * Permissions window width (px).
+ *
+ * Why: Fits its two switches and their one-line captions; it cannot be resized.
+ * v2: electron/mac-access.cjs:110-118 (620 x 660)
+ * Applies to: the app shell (Mac)
+ */
+export const MAC_PERMISSIONS_WINDOW_WIDTH = 620;
+
+/**
+ * Permissions window height (px).
+ *
+ * Why: As MAC_PERMISSIONS_WINDOW_WIDTH.
+ * v2: electron/mac-access.cjs:110-118
+ * Applies to: the app shell (Mac)
+ */
+export const MAC_PERMISSIONS_WINDOW_HEIGHT = 660;
 
 // ---------------------------------------------------------------- added with the v3 images feature
 
@@ -428,16 +477,11 @@ export const RECORDINGS_STOPPED_BY_PLAY_TEXT = 'The gateway stopped this recordi
  * Learned from: 9b94652 (machine_input removed)
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: instructions, machine_screenshot, user_mouse_input, user_keyboard_input, set_emulated_device
- * Agents are told: OS_INPUT_BLOCKED_TEXT.
+ * Agents are told: AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO and AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT (the instructions).
  * Was the rule osInput.blocked (a setting until 2026-12-04).
+ * Doc-only: no gateway tool moves a machine's real mouse or keyboard; the instructions say so (AGENT_TEXT_INSTRUCTIONS_DRIVE_INSIDE_STUDIO, AGENT_TEXT_INSTRUCTIONS_NO_OS_INPUT).
  */
 export const OS_INPUT_BLOCKED = true;
-
-/**
- * What agents are told when OS_INPUT_BLOCKED acts; {placeholders} are filled in at runtime.
- * Was the agentText of the rule osInput.blocked.
- */
-export const OS_INPUT_BLOCKED_TEXT = "Drive a playtest only from inside Studio: user_mouse_input, user_keyboard_input, set_emulated_device and execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front.";
 
 /**
  * JPEG quality.
@@ -459,6 +503,7 @@ export const SCREENSHOTS_JPEG_QUALITY = 80;
  * Learned from: 81d3625
  * Applies to: save_image, machine_screenshot, screen_capture
  * Was the rule images.saveAll (a setting until 2026-12-04).
+ * Doc-only: always on: src/core/router.js saves every image a tool returns (src/features/images/saved.js).
  */
 export const IMAGES_SAVE_ALL = true;
 
@@ -471,6 +516,7 @@ export const IMAGES_SAVE_ALL = true;
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Applies to: save_image
  * Was the rule images.saveImage.allowedFolders (a setting until 2026-12-04).
+ * Doc-only: null is the only value: save_image writes to any absolute path on the hub (src/features/images/saved.js).
  */
 export const IMAGES_SAVE_IMAGE_ALLOWED_FOLDERS = null;
 
