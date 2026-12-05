@@ -99,6 +99,18 @@ export const APP_QUIT_DRAIN_FIRST = true;
 export const APP_QUIT_FORCE_EXIT_MS = 3000;
 
 /**
+ * A window open when the app stops for an update or restart opens again in the next app, if it starts within (ms).
+ *
+ * Why: An update stops the app (its window goes with it) and starts the new one hidden, so the window the user was using vanished mid-click and left nothing behind. The old app notes its window was showing (APP_REOPEN_WINDOW_FILE); the next start shows its window even with --hidden.
+ * Applies to: the desktop app, npm run update
+ * Learned from: the user, 2026-12-05 (Uploads went blank during a deploy)
+ */
+export const APP_REOPEN_WINDOW_WITHIN_MS = 600_000;
+
+/** The note an app stopping for an update leaves in its data folder when its window was showing (APP_REOPEN_WINDOW_WITHIN_MS). */
+export const APP_REOPEN_WINDOW_FILE = 'reopen-window.json';
+
+/**
  * Open web links in the browser.
  *
  * Why: The app window never opens other sites; http(s) links go to the default browser.

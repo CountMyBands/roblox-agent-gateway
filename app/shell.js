@@ -41,7 +41,7 @@ import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
 import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
-  APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_SINGLE_INSTANCE,
+  APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
@@ -103,7 +103,8 @@ export function thisPc(platform = process.platform) {
  */
 export function createShell({ electron, deps, argv = process.argv, platform = process.platform, assetsDir, version, env = process.env, timers = { setInterval, clearInterval, setTimeout } }) {
   const { app, BrowserWindow, Menu, Notification, Tray, nativeImage } = electron;
-  const hiddenAtLaunch = argv.includes('--hidden');
+  // --hidden (start at login, npm run update) keeps the window closed, unless the app before had it open (APP_REOPEN_WINDOW_WITHIN_MS).
+  let hiddenAtLaunch = argv.includes('--hidden');
   /** @type {string} */
   let dataDir = '';
   /** @type {'hub'|'device'|null} */
@@ -196,6 +197,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         shutdownComplete = true; app.quit(); return;
       }
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
+      if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
       log(`starting as ${mode === 'hub' ? 'the hub' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
@@ -209,6 +211,16 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   }
 
   const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
+
+  /** Whether the app before left a fresh note that its window was open (APP_REOPEN_WINDOW_FILE); the note is used up. */
+  function reopenNoted() {
+    const file = path.join(dataDir, APP_REOPEN_WINDOW_FILE);
+    try {
+      const at = Number(JSON.parse(fs.readFileSync(file, 'utf8'))?.at);
+      fs.rmSync(file, { force: true });
+      return Number.isFinite(at) && Date.now() - at < APP_REOPEN_WINDOW_WITHIN_MS;
+    } catch { return false; }
+  }
 
   /**
    * Another start asked the hub to re-pair a Mac over SSH (DEVICES_REPAIR_OVER_SSH): only this
@@ -825,6 +837,10 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     if (isQuitting) return;
     isQuitting = true;
     log(`${how} requested`);
+    // Stopping for an update or restart with the window open: the next app shows it again (APP_REOPEN_WINDOW_WITHIN_MS).
+    if (how !== 'quit' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible?.() && !mainWindow.isMinimized?.()) {
+      try { fs.writeFileSync(path.join(dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now() })); } catch (e) { log(`could not note the open window: ${/** @type {Error} */ (e).message}`); }
+    }
     for (const t of intervals) timers.clearInterval(t);
     tray?.setToolTip(`${APP_PRODUCT_NAME} - ${how === 'quit' ? 'quitting' : 'restarting'}, finishing calls in progress...`);
     updater?.stop();

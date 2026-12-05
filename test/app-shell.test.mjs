@@ -14,7 +14,7 @@ import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_DESKTOP_LOG_FILE } from '../src/constants/app.js';
+import { APP_DESKTOP_LOG_FILE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
 import { makeSelfSignedCert } from '../src/tls/hubCert.js';
@@ -254,6 +254,36 @@ test('hub start without a doorway: the gateway takes the public port, no relay o
 test('--hidden starts without a window', async () => {
   const { e } = await startHub({ argv: ['--hidden'] });
   assert.equal(e.windows.length, 0);
+});
+
+test('an update stopping the app with its window open opens the window again in the next app, even with --hidden (APP_REOPEN_WINDOW_WITHIN_MS)', async () => {
+  const { e, shell } = await startHub();
+  assert.equal(e.windows.length, 1);
+  await shell.quit('stop');
+  const note = path.join(e.dataDir, APP_REOPEN_WINDOW_FILE);
+  assert.ok(fs.existsSync(note), 'the stopping app noted its open window');
+
+  // The next app, started hidden by npm run update, in the same data folder.
+  const next = fakeElectron();
+  fs.mkdirSync(next.dataDir, { recursive: true });
+  fs.copyFileSync(note, path.join(next.dataDir, APP_REOPEN_WINDOW_FILE));
+  const { deps } = hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() });
+  const shell2 = createShell({ electron: next.electron, deps, argv: ['--hidden'], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  assert.equal(shell2.prepare(), true);
+  await shell2.start();
+  await tick();
+  assert.equal(next.windows.length, 1, 'shown again');
+  assert.equal(fs.existsSync(path.join(next.dataDir, APP_REOPEN_WINDOW_FILE)), false, 'the note is used up');
+
+  // A plain quit, or a note too old, leaves --hidden hidden.
+  const old = fakeElectron();
+  fs.mkdirSync(old.dataDir, { recursive: true });
+  fs.writeFileSync(path.join(old.dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now() - APP_REOPEN_WINDOW_WITHIN_MS - 1 }));
+  const shell3 = createShell({ electron: old.electron, deps: hubDeps({ gw: fakeGateway(), doorway: fakeDoorway() }).deps, argv: ['--hidden'], platform: 'win32', assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+  assert.equal(shell3.prepare(), true);
+  await shell3.start();
+  await tick();
+  assert.equal(old.windows.length, 0);
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {

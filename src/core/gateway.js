@@ -58,7 +58,7 @@ import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
-import { realPlaceHosts, studioProcessLister } from '../machines/placeHost.js';
+import { osOf, realPlaceHosts, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 
@@ -393,7 +393,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const adding = {
     registry: machineRegistry,
     ssh: createSshAdd({ registry: machineRegistry, router, activity, run: am.run ?? deps.run ?? null }),
-    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => router.backends.get(id)?.machine ?? null, run: am.run ?? deps.run ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
+    pairing: createPairing({ auth, registry: machineRegistry, activity, hubAddress: () => devices.hubUrl(), hubPin: async () => (await hubCert.ensure())?.pin ?? null, machineOf: (id) => { const m = router.backends.get(id)?.machine; return m ? { ...m, os: osOf(m, rules, m.transport?.kind === 'ssh') ?? undefined } : null; }, run: am.run ?? deps.run ?? null, ...(am.now ?? deps.now ? { now: am.now ?? deps.now } : {}), ...(am.randomCode ? { randomCode: am.randomCode } : {}) }),
   };
   authRef = auth;
   pairingRef = adding.pairing;

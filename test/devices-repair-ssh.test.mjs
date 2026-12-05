@@ -78,3 +78,22 @@ test('re-pair over SSH refuses what is not a Mac reached over SSH, and the flag 
   assert.equal(repairTarget(['app.exe', '--allow-file-access-from-files', '--repair-device=agent']), 'agent');
   assert.equal(repairTarget(['app.exe', '--repair-device', '--allow-file-access-from-files']), null);
 });
+
+test('re-pair over SSH through the gateway: an SSH machine whose Studio MCP is a Mac app counts as a Mac with no os in its config', async () => {
+  const { createGateway } = await import('../src/core/gateway.js');
+  const { testDeps, tmpDir } = await import('./helpers.mjs');
+  const fs = await import('node:fs');
+  const dataDir = tmpDir();
+  const runs = [];
+  const run = async (command, args, o) => { runs.push({ command, args, input: o?.input }); return { code: 0, stdout: 'REPAIRtrue\n', stderr: '' }; };
+  const machine = { id: 'agent', label: "MacBook (SSH)", enabled: false, transport: { kind: 'ssh', command: 'ssh', args: ['-T', 'me@mac.example', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'], env: {} } };
+  const gw = await createGateway({ machines: [machine], dataDir, port: 0, deps: testDeps({ addMachines: { run } }) });
+  try {
+    // No device address is open in a test, so it stops there: past the Mac check, before any token or ssh.
+    await assert.rejects(gw.adding.pairing.repairOverSsh('agent'), /no address a device can dial/);
+    assert.equal(runs.length, 0);
+  } finally {
+    await gw.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
