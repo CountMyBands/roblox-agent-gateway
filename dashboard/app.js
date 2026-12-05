@@ -21,6 +21,8 @@ const OVERLAYS = {
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 let cleanupView = null; let cleanupOverlay = null; let currentTab = null;
 let uploadsWaiting = 0; let gatewayDown = false;
+/** The gateway's version from /api/status, for the sidebar's foot. */
+let gatewayVersion = null;
 /** The desktop app's doorway alert from /api/status (app/shell.js desktopAlert): the agents' port stopped answering. */
 let doorwayDown = null;
 
@@ -32,7 +34,7 @@ function drawSidebar() {
   render($('side-foot'),
     h('a', { href: '#/settings', class: route.overlay === 'settings' ? 'on' : null }, navIcon('settings'), 'Settings'),
     h('a', { href: '#/connect', class: route.overlay === 'connect' ? 'on' : null }, navIcon('connect'), 'Connect'),
-    h('div', { class: 'version' }, 'v3.0.0'));
+    h('div', { class: 'version' }, gatewayVersion ? `v${gatewayVersion}` : ''));
 }
 
 /** @returns {{tab: string, overlay: string|null, rest: string[]}} */
@@ -88,6 +90,7 @@ async function refreshShell() {
     const status = await get('/status');
     gatewayDown = false;
     doorwayDown = status?.desktop?.doorway ?? null;
+    gatewayVersion = typeof status?.version === 'string' ? status.version : gatewayVersion;
     if (signedIn()) {
       const uploads = await get('/uploads').catch(() => null);
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);

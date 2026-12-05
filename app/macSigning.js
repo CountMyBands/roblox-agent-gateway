@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAC_SIGNING_CODESIGN_TIMEOUT_MS, MAC_SIGNING_MODE, MAC_SIGNING_REOPEN_HIDDEN, MAC_SIGNING_RETRY_MINUTES } from '../src/constants/app.js';
+import { defaultV2Folder } from '../src/import/firstRun.js';
 
 /** The signing script in this package; a copy in the data folder is what runs (app.asar cannot be read by /bin/sh). */
 export const SIGN_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mac', 'sign-app.sh');
@@ -26,8 +27,22 @@ const OWNER_ONLY = 0o700; // not-a-rule: POSIX mode (owner only)
 /** @param {string} text */
 const shQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
-/** @param {string} dataDir */
-export const signingDir = (dataDir) => path.join(dataDir, 'signing');
+/** The files that make an identity (sign-app.sh): all three, none empty. */
+const IDENTITY_FILES = ['identity.sha1', 'keychain-password', 'rag-signing.keychain-db'];
+/** @param {string} dir */
+export const hasIdentity = (dir) => IDENTITY_FILES.every((name) => { try { return fs.statSync(path.join(dir, name)).size > 0; } catch { return false; } });
+
+/**
+ * The folder with this Mac's signing identity. v2's (<v2 data>/signing) wins when it holds one: macOS keeps each
+ * privacy grant with the certificate the app was signed with, so the grants a person gave v2 work only while v3 signs
+ * with that same certificate. v3 once made its own identity beside its own data and every grant went Off
+ * at the cut-over. A Mac that never ran v2 makes one in <data>/signing.
+ * @param {string} dataDir @param {{v2Dir?: string}} [o]
+ */
+export function signingDir(dataDir, { v2Dir = defaultV2Folder() } = {}) {
+  const v2 = path.join(v2Dir, 'signing');
+  return hasIdentity(v2) ? v2 : path.join(dataDir, 'signing');
+}
 
 /** The .app bundle this process runs from, or null outside one. @param {string} [execPath] */
 export function bundleOf(execPath = process.execPath) {
@@ -36,8 +51,8 @@ export function bundleOf(execPath = process.execPath) {
 }
 
 /** Copies sign-app.sh into the signing folder and answers its path. @param {string} dataDir */
-export function installSignScript(dataDir) {
-  const dir = signingDir(dataDir);
+export function installSignScript(dataDir, { v2Dir = defaultV2Folder() } = {}) {
+  const dir = signingDir(dataDir, { v2Dir });
   fs.mkdirSync(dir, { recursive: true, mode: OWNER_ONLY });
   const target = path.join(dir, 'sign-app.sh');
   fs.writeFileSync(target, fs.readFileSync(SIGN_SOURCE), { mode: OWNER_ONLY });
@@ -63,12 +78,12 @@ async function designatedRequirement(run, bundle) {
 }
 
 /**
- * @param {{dataDir: string, run: import('../src/machines/hosts/common.js').Run, bundle?: string|null}} o
+ * @param {{dataDir: string, run: import('../src/machines/hosts/common.js').Run, bundle?: string|null, v2Dir?: string}} o
  */
-export async function signatureStatus({ dataDir, run, bundle = bundleOf() }) {
+export async function signatureStatus({ dataDir, run, bundle = bundleOf(), v2Dir = defaultV2Folder() }) {
   if (!bundle) return { stable: false, bundle: null, requirement: null, detail: 'not running from an app bundle' };
   let identity = null;
-  try { identity = fs.readFileSync(path.join(signingDir(dataDir), 'identity.sha1'), 'utf8').trim(); } catch { /* not made yet */ }
+  try { identity = fs.readFileSync(path.join(signingDir(dataDir, { v2Dir }), 'identity.sha1'), 'utf8').trim(); } catch { /* not made yet */ }
   const requirement = await designatedRequirement(run, bundle);
   const stable = isStable(requirement, identity);
   return {
@@ -98,16 +113,16 @@ export function resignScript({ pid, bundle, signScript, dir, log }) {
 /**
  * Call before anything else starts. Answers {restarting: true} when the caller must quit at once (the script signs
  * and reopens the app), else the signature's status.
- * @param {{app: {isPackaged: boolean, getVersion: () => string}, dataDir: string, run: import('../src/machines/hosts/common.js').Run, log?: (line: string) => void, platform?: string, pid?: number, bundle?: string|null, now?: () => number}} o
+ * @param {{app: {isPackaged: boolean, getVersion: () => string}, dataDir: string, run: import('../src/machines/hosts/common.js').Run, log?: (line: string) => void, platform?: string, pid?: number, bundle?: string|null, now?: () => number, v2Dir?: string}} o
  */
-export async function ensureStableSignature({ app, dataDir, run, log = () => {}, platform = process.platform, pid = process.pid, bundle = bundleOf(), now = Date.now }) {
+export async function ensureStableSignature({ app, dataDir, run, log = () => {}, platform = process.platform, pid = process.pid, bundle = bundleOf(), now = Date.now, v2Dir = defaultV2Folder() }) {
   if (platform !== 'darwin' || !app.isPackaged || MAC_SIGNING_MODE !== 'localIdentity') return { stable: false, skipped: true };
   let signScript;
-  try { signScript = installSignScript(dataDir); } catch (e) { log(`could not install sign-app.sh: ${/** @type {Error} */ (e).message}`); return { stable: false, error: /** @type {Error} */ (e).message }; }
-  const status = await signatureStatus({ dataDir, run, bundle });
+  try { signScript = installSignScript(dataDir, { v2Dir }); } catch (e) { log(`could not install sign-app.sh: ${/** @type {Error} */ (e).message}`); return { stable: false, error: /** @type {Error} */ (e).message }; }
+  const status = await signatureStatus({ dataDir, run, bundle, v2Dir });
   if (status.stable || !status.bundle) return status;
 
-  const dir = signingDir(dataDir);
+  const dir = signingDir(dataDir, { v2Dir });
   const attemptFile = path.join(dir, 'attempt.json');
   let attempt = null;
   try { attempt = JSON.parse(fs.readFileSync(attemptFile, 'utf8')); } catch { /* first try */ }
