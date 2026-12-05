@@ -285,6 +285,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       isActive: (/** @type {string} */ fullId) => S.inUse(fullId),
       // The pre-copy hub save asks only idle or busy Studios (TEST_COPIES_SAVE_ONLY_STATUSES).
       studioStatus: (/** @type {string} */ fullId) => S.status(fullId),
+      // TEST_COPIES_WARN_STALE_CODE: the project's Rojo sync, asked of the hub Studios saved before the copy.
+      syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },

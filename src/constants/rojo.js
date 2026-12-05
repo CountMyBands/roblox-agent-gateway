@@ -447,6 +447,45 @@ export const ROJO_LEASES_KEEP_ACROSS_RESTARTS = true;
  */
 export const ROJO_LEASES_DROP_PLACE_MISMATCH = true;
 
+/**
+ * A window whose sync drops on its own (its plugin reports it no longer syncs, without the person disconnecting) is
+ * reconnected by the gateway, keeping its lease meanwhile: up to ROJO_SYNC_REATTACH_TRIES tries, ROJO_SYNC_REATTACH_EVERY_MS apart.
+ *
+ * Why: A dropped sync used to free the lease at the plugin's next report, silently, and nothing ever reconnected it, so
+ * the place kept old code and every test copy made from it ran that (orchestrator, 2026-12-05: "Re-attach after
+ * restarts"). A person's Disconnect (the panel, or rojo_connect disconnect) tells the gateway and is never undone; a
+ * sync still down after the last try lets the lease go as before and stays marked down (ROJO_SYNC_DOWN_ALERT_MS).
+ * Applies to: the Studio plugin, rojo_connect, Map, Projects
+ * Learned from: orchestrator, 2026-12-05 (Jungle Base stalled at an old Build after a restart)
+ */
+export const ROJO_SYNC_REATTACH = true;
+
+/** How many times the gateway reconnects a dropped sync before it lets the lease go (ROJO_SYNC_REATTACH). */
+export const ROJO_SYNC_REATTACH_TRIES = 4;
+
+/** How long the gateway waits between reconnect tries of a dropped sync (ms; ROJO_SYNC_REATTACH): a crashed Rojo server is restarted within this. */
+export const ROJO_SYNC_REATTACH_EVERY_MS = 15_000;
+
+/**
+ * A dropped sync still down after this long (ms) is written to Activity once, and shows as down on Devices and Projects (syncDown) until it is back.
+ *
+ * Why: the user must act when a sync stays down (its place goes stale and so does every test copy of it), and a sync that
+ * reconnects within seconds needs nothing from him. Calm UI: colour only when he must act.
+ * Applies to: Activity, Map, Projects, rojo_projects
+ * Learned from: orchestrator, 2026-12-05 ("Make a dropped sync visible")
+ */
+export const ROJO_SYNC_DOWN_ALERT_MS = 30_000;
+
+/** How long the gateway waits for one hub window's Rojo status when checking a test copy's code (s; TEST_COPIES_WARN_STALE_CODE). */
+export const ROJO_SYNC_CHECK_SECONDS = 5;
+
+/** What a test copy's answer says when its code may be old (TEST_COPIES_WARN_STALE_CODE); {project}, {window}, {since}, {windows}. */
+export const ROJO_SYNC_STALE_COPY_TEXT = Object.freeze({
+  down: "{project}'s Rojo sync into {window} has been down since {since}, so this copy may have old code.",
+  notSynced: 'No Studio on the hub is syncing {project} right now ({windows}), so this copy may have old code.',
+  noWindow: "No Studio on the hub has {project}'s place open, so this copy is the place as it was last saved, which may be old code.",
+});
+
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.

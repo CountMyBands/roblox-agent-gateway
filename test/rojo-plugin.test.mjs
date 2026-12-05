@@ -27,7 +27,7 @@ import { mockMachine, startGateway } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
-  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX,
+  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES,
 } from '../src/constants/rojo.js';
 
 // ------------------------------------------------------------ the model file
@@ -511,8 +511,13 @@ test('a sync the gateway did not grant takes the lease by the agents\' rules or 
   const hand = await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor', connected: w.harbor.id }));
   assert.equal(hand.body.action, 'keep');
   assert.deepEqual(hand.body.holds, { id: w.harbor.id, name: 'Hollow Game', by: 'plugin' });
-  await w.post('report', w.plugin('s-harbor', { connected: null }));
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'the session is remembered; not syncing any more frees it');
+  // Not syncing any more without a Disconnect: the sync dropped. The lease stays while the gateway reconnects it
+  // (ROJO_SYNC_REATTACH); still down after the last try, the lease goes.
+  const drop = async () => { await w.post('report', w.plugin('s-harbor', { connected: null })); await new Promise((r) => setTimeout(r, 20)); };
+  await drop();
+  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'win:harbor', 'the session is remembered; a dropped sync keeps its lease while it is reconnected');
+  for (let i = 0; i < ROJO_SYNC_REATTACH_TRIES; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await drop(); }
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'still down after the last try: the lease goes');
 
   // A Sync from the panel: until the plugin reports the sync, "not connected" keeps the lease.
   await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id }));
@@ -520,7 +525,7 @@ test('a sync the gateway did not grant takes the lease by the agents\' rules or 
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
   w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
   await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor' }));
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'after the grace, a window that never synced lets it go');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'win:harbor', 'after the grace, a window that is not syncing is reconnected, not dropped at once');
 });
 
 test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY); one it can is found by place', async (t) => {

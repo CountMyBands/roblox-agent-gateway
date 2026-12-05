@@ -28,7 +28,7 @@ import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
-  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
@@ -62,6 +62,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(targetStudioId: string) => boolean} [isActive]  a playtest is held or a call is running there (playtests + router)
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
+ * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
@@ -505,6 +506,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       try { saved = await saveLatest(placeId); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
       if (TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved')) reuseSeconds = 0;
     }
+    // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?
+    /** @type {string|null} */
+    let staleCode = null;
+    if (placeId && saved && TEST_COPIES_WARN_STALE_CODE && deps.syncCheck) {
+      const windows = saved.map((s) => s.target_studio_id).filter((id) => typeof id === 'string');
+      try { staleCode = await deps.syncCheck(project.id, /** @type {string[]} */ (windows)); } catch { staleCode = null; }
+    }
     /** @type {Awaited<ReturnType<typeof build>>} */
     let copy;
     try { copy = await build(project, { placeId, placeFile, reuseSeconds }); } catch (e) {
@@ -527,6 +535,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     saveRegistry();
 
     const saveWarning = saved?.some((s) => !['Saved', 'NotNeeded'].includes(s.status));
+    const staleWarning = staleCode
+      ? activity.decide({ constant: 'testCopies.TEST_COPIES_WARN_STALE_CODE', action: 'other', machine: hub, summary: `A test copy of ${project.name} may have old code: ${staleCode}`, agentText: staleCode, detail: { project: project.id, placeId } }).forAgent()
+      : null;
+    const warnings = [
+      ...(staleWarning ? [staleWarning] : []),
+      ...(saveWarning ? [activity.decide({ constant: 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent()] : []),
+    ];
     /** @type {Record<string, *>} */
     const value = {
       ok: true,
@@ -539,7 +554,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),
-      ...(saveWarning ? { warning: activity.decide({ constant: 'testCopies.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST', action: 'other', machine: hub, summary: `The hub Studio could not be saved before a copy of place ${placeId}`, detail: { placeId } }).forAgent() } : {}),
+      ...(warnings.length ? { warning: warnings.join(' ') } : {}),
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
     };
     if (args.open !== false) {

@@ -94,7 +94,7 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
   links:   [{ machineId, transport: 'thisPC'|'ssh', state: 'inUse'|'standby'|'offline' }],
   studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count)
   testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ..., plus closesAt (lastUsedAt + TEST_COPIES_IDLE_CLOSE_MINUTES while open)
-  rojo: [{ project, holder, also, name, label, host, port, state, link, syncing, placeIds }],   // the Rojo feature's api.map(), plus the project's servePlaceIds; link: how the holder gets it ('thisPC'|'sshTunnel'|'tailscale'|'lan'; 'thisPC' while idle); syncing.tunnel: {state, error?} for an SSH tunnel
+  rojo: [{ project, holder, also, name, label, host, port, state, link, syncing, syncDown, placeIds }],   // the Rojo feature's api.map(), plus the project's servePlaceIds; link: how the holder gets it ('thisPC'|'sshTunnel'|'tailscale'|'lan'; 'thisPC' while idle); syncing.tunnel: {state, error?} for an SSH tunnel; syncDown: {studioId, label, machine, since (ISO), retrying, tries} while its sync dropped on its own over ROJO_SYNC_DOWN_ALERT_MS ago and is not back (colour the project's row and its window's row: the user must act; retrying false = the gateway gave up), else null
 }
 ```
 

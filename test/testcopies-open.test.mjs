@@ -110,6 +110,20 @@ test('the hub Studio is always saved first (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST),
   assert.match(w.warning, /could not be saved first.*fixed in code: testCopies\.TEST_COPIES_SAVE_HUB_STUDIOS_FIRST/);
 });
 
+test("a copy whose project's Rojo sync is down says it may have old code (TEST_COPIES_WARN_STALE_CODE); one synced says nothing", async () => {
+  const asked = [];
+  let answer = "Jungle Base's Rojo sync into Jungle Base has been down since 12:00:00Z, so this copy may have old code.";
+  const s = await setup({ deps: { syncCheck: async (project, windows) => { asked.push({ project, windows }); return answer; } } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const down = await s.open({ project: 'harbor', open: false });
+  assert.deepEqual(asked, [{ project: 'harbor', windows: ['win:main'] }], 'asked about the hub Studios just saved');
+  assert.match(down.warning, /has been down since 12:00:00Z, so this copy may have old code\./);
+  assert.ok(s.activity.list().some((e) => e.constant === 'testCopies.TEST_COPIES_WARN_STALE_CODE'));
+  answer = null;
+  const fine = await s.open({ project: 'harbor', open: false });
+  assert.ok(!fine.warning, 'a synced project: no warning');
+});
+
 test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {
   const statuses = { 'win:idle': 'idle', 'win:busy': 'busy', 'win:sick': 'unresponsive', 'win:jail': 'quarantined', 'win:new': 'gone' };
   const s = await setup({ deps: { studioStatus: (id) => statuses[id] } });

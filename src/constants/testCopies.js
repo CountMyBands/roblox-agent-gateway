@@ -497,6 +497,18 @@ export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST = true;
 export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT = 'The hub Studio could not be saved first, so this copy is the place as Roblox last saved it (an earlier save or autosave) and may not have the code synced since. Check that your change is in it before trusting a result.';
 
 /**
+ * A copy's answer warns when its project's Rojo sync is not live in a hub Studio of its place: the sync dropped, no hub
+ * window is connected to the project, or none has the place open (ROJO_SYNC_STALE_COPY_TEXT). Each hub window of the
+ * place is asked for its Rojo status, so a window whose plugin never reports (an old plugin) still counts when it syncs.
+ *
+ * Why: For an hour on 2026-12-05 every Jungle Base copy ran old code while its sync was down, and no answer said so;
+ * agents trusted the results. The copy is still made (the warning is for the agent to read before trusting a result).
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: orchestrator, 2026-12-05 ("Make stale copies loud")
+ */
+export const TEST_COPIES_WARN_STALE_CODE = true;
+
+/**
  * Which hub Studios the pre-copy save asks: only those the status reports idle or busy.
  *
  * Why: A save waits up to TEST_COPIES_HUB_SAVE_TIMEOUT_MS; asking a quarantined or unresponsive Studio held every open_test_copy (and run_playtest) for minutes per window and nearly always failed anyway. Those are skipped, so the copy comes from Roblox's last save and TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT warns when none was saved. A window the status has not listed yet ('gone' there) was just listed by the save's own list, so it counts as idle.

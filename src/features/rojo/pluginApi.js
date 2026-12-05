@@ -268,6 +268,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (project && project.id === connected) {
         try {
           sync.claim({ target, project, by: 'plugin' });
+          sync.back(project.id);
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} started syncing ${project.name} in Studio` });
         } catch (e) {
           if (!(e instanceof RuleRefusal)) throw e;
@@ -276,12 +277,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
         }
       }
     } else if (!connected && held && !sync.isConnecting(target.fullId)) {
-      if (leases.release(held, target.fullId)) {
+      // Nobody disconnected it (the panel's Disconnect tells the gateway first): the sync dropped. ROJO_SYNC_REATTACH
+      // keeps the lease and reconnects it; after the last try, or with it off, the lease goes as before.
+      const project = projects.find(held).project;
+      const { release } = project && project.id === held ? sync.dropped(target, project) : { release: true };
+      if (release && leases.release(held, target.fullId)) {
         sync.changed();
         activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} stopped syncing ${held} in Studio` });
       }
     } else if (connected && connected === held) {
       sync.connectDone(target.fullId);
+      sync.back(held);
     }
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
   }
@@ -344,6 +350,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     const fullId = who.fullId;
     sync.connectDone(fullId);
     const released = sync.projectsOf(fullId).filter((p) => leases.release(p, fullId));
+    for (const p of released) sync.forgetDown(p);
     if (released.length) {
       sync.changed();
       activity.event({ type: 'rojo', machine: who.machine, studio: fullId, message: `${fullId} stopped syncing ${released.join(', ')} from Studio` });

@@ -20,12 +20,19 @@
 // v2: lib/rojo-tools.js toolConnect() (no leases in v2).
 import { RuleRefusal } from '../../rules/decision.js';
 import { maySync, syncRefusal } from '../../core/rojoAccess.js';
-import { textOf } from '../../core/text.js';
+import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
-import { ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH } from '../../constants/rojo.js';
+import {
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_STALE_COPY_TEXT,
+} from '../../constants/rojo.js';
 
 const SECOND = 1000;
+/** HH:MM:SSZ of a time, as Activity shows it. @param {number} ms */
+const clockTime = (ms) => `${new Date(ms).toISOString().slice(11, 19)}Z`; // not-a-rule: the time part of an ISO string
+/** Whether a plugin's status report says it syncs this project (the plugin's status, or v2's connected flag). @param {*} report @param {string} projectId */
+const syncs = (report, projectId) => Boolean(report) && (report.status === 'Connected' || report.connected === true) && report.projectId === projectId;
 
 /**
  * @typedef {import('../../rules/decision.js').Decision} Decision
@@ -68,6 +75,13 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const connecting = new Map();
   /** @param {string} fullId */
   const rowOf = (fullId) => snapshot().find((s) => s.target_studio_id === fullId) ?? null;
+  /**
+   * Syncs that dropped on their own, by project (ROJO_SYNC_REATTACH): the window, since when, the reconnect tries.
+   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean}>}
+   */
+  const downs = new Map();
+  /** Windows a reconnect runs in now. @type {Set<string>} */
+  const reattaching = new Set();
 
   /** A window opened by the gateway (agents may take a project from it). @param {string} fullId */
   function gatewayWindow(fullId) {
@@ -163,8 +177,116 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const freed = leases.sweep(now());
     for (const d of freed) record(d);
     const mismatched = dropPlaceMismatches(rows);
+    for (const d of downs.values()) alertIfLong(d);
     if (freed.length || mismatched) changed();
     return freed.length + mismatched;
+  }
+
+  // ------------------------------------------------------------ dropped syncs (ROJO_SYNC_REATTACH)
+
+  /**
+   * A window's plugin says it no longer syncs the project its lease names, though nobody disconnected it: the sync
+   * dropped. The lease is kept and the gateway reconnects it, a try at a time; after the last one the lease goes
+   * (release: true), and the project stays marked down until it syncs again.
+   * @param {Target} target @param {Project} project @returns {{release: boolean}}
+   */
+  function dropped(target, project) {
+    let d = downs.get(project.id);
+    if (!d || d.studioId !== target.fullId) {
+      d = { project: project.id, name: project.name, studioId: target.fullId, machine: target.machine, label: windowName(rowOf(target.fullId)), since: now(), tries: 0, nextAt: now(), alerted: false, gaveUp: false };
+      downs.set(project.id, d);
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${ROJO_SYNC_REATTACH ? '; reconnecting it' : ''}` });
+    }
+    alertIfLong(d);
+    if (!ROJO_SYNC_REATTACH || d.gaveUp) return { release: true };
+    if (d.tries >= ROJO_SYNC_REATTACH_TRIES) {
+      if (reattaching.has(target.fullId) || now() < d.nextAt) return { release: false };
+      d.gaveUp = true;
+      activity.decide({
+        constant: 'rojo.ROJO_SYNC_REATTACH', action: 'other', machine: target.machine, studio: target.fullId,
+        summary: `Stopped reconnecting ${project.name} in ${d.label ?? target.fullId} after ${d.tries} tries; its lease goes and the sync stays down until someone connects it again`,
+        detail: { project: project.id, tries: d.tries },
+      });
+      return { release: true };
+    }
+    if (now() >= d.nextAt && !reattaching.has(target.fullId)) {
+      d.tries += 1;
+      d.nextAt = now() + ROJO_SYNC_REATTACH_EVERY_MS;
+      void reattach(target, project, d);
+    }
+    return { release: false };
+  }
+
+  /** One reconnect try: the same connect script rojo_connect runs, to the address the project is served on. @param {Target} target @param {Project} project @param {*} d */
+  async function reattach(target, project, d) {
+    reattaching.add(target.fullId);
+    expectSync(target.fullId);
+    try {
+      const pub = projects.publicProject(project);
+      const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS, host: pub.host, port: pub.port });
+      const ok = !run.error && syncs(run.report, project.id);
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: ok ? `reconnected ${project.name} in ${d.label ?? target.fullId} (try ${d.tries})` : `reconnecting ${project.name} in ${d.label ?? target.fullId} failed (try ${d.tries} of ${ROJO_SYNC_REATTACH_TRIES}): ${run.error ?? run.report?.status ?? 'no answer'}` });
+      // Not back() yet: the plugin's next report saying it syncs is what counts (a "connected" it never confirms
+      // must not reset the tries).
+    } catch (e) {
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `reconnecting ${project.name} failed (try ${d.tries}): ${e instanceof Error ? e.message : e}` });
+    } finally {
+      reattaching.delete(target.fullId);
+      connecting.delete(target.fullId);
+    }
+  }
+
+  /** A down sync still down after ROJO_SYNC_DOWN_ALERT_MS: one Decision, for the user. @param {*} d */
+  function alertIfLong(d) {
+    if (d.alerted || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return;
+    d.alerted = true;
+    activity.decide({
+      constant: 'rojo.ROJO_SYNC_DOWN_ALERT_MS', action: 'other', machine: d.machine, studio: d.studioId,
+      summary: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} dropped ${Math.round((now() - d.since) / SECOND)} s ago and is not back${d.gaveUp ? '' : '; the gateway keeps reconnecting it'}. Its place, and every test copy of it, may have old code until it is.`,
+      detail: { project: d.project, studio: d.studioId, since: new Date(d.since).toISOString(), tries: d.tries },
+    });
+  }
+
+  /** The project syncs again (its plugin reports it, or someone connected it): no longer down. @param {string} projectId */
+  function back(projectId) {
+    const d = downs.get(projectId);
+    if (!d) return;
+    downs.delete(projectId);
+    if (d.alerted) activity.event({ type: 'rojo', machine: d.machine, studio: d.studioId, message: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} is back, after ${Math.round((now() - d.since) / SECOND)} s` });
+  }
+
+  /** Someone disconnected it on purpose, or its window is gone: not a drop to report or reconnect. @param {string} projectId */
+  function forgetDown(projectId) { downs.delete(projectId); }
+
+  /**
+   * A project's sync that is down now (ROJO_SYNC_DOWN_ALERT_MS passed), for Devices and Projects (syncDown), or null.
+   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number}|null}
+   */
+  function downOf(projectId) {
+    const d = downs.get(projectId);
+    if (!d || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return null;
+    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying: !d.gaveUp, tries: d.tries };
+  }
+
+  /**
+   * Why a test copy of this project's place may hold old code, or null (TEST_COPIES_WARN_STALE_CODE): each hub window
+   * of the place is asked for its Rojo status (an old plugin that never reports still answers), and one connected to
+   * the project is enough. Projects with no servePlaceIds can't be judged.
+   * @param {string} projectRef @param {string[]} windows the hub Studios of the place (saved just before the copy)
+   * @returns {Promise<string|null>}
+   */
+  async function codeWarning(projectRef, windows) {
+    const found = projects.find(projectRef);
+    const project = 'project' in found ? found.project : null;
+    if (!project || !(projects.publicProject(project).placeIds ?? []).length) return null;
+    const d = downs.get(project.id);
+    if (d) return fill(ROJO_SYNC_STALE_COPY_TEXT.down, { project: project.name, window: d.label ?? d.studioId, since: clockTime(d.since) });
+    if (!windows.length) return fill(ROJO_SYNC_STALE_COPY_TEXT.noWindow, { project: project.name });
+    for (const id of windows) {
+      const run = await send(id, 'status', { timeoutSeconds: ROJO_SYNC_CHECK_SECONDS }).catch(() => null);
+      if (run && !run.error && syncs(run.report, project.id)) return null;
+    }
+    return fill(ROJO_SYNC_STALE_COPY_TEXT.notSynced, { project: project.name, windows: windows.map((id) => windowName(rowOf(id)) ?? id).join(', ') });
   }
 
   /**
@@ -240,6 +362,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     connecting.delete(target.fullId);
     if (run.error) return failed(run.error);
     activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
+    back(project.id);
     return { report: run.report, lease, previous, link };
   }
 
@@ -272,6 +395,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const refusal = accessRefusal(project, target);
     if (refusal) refuse(refusal);
     sweep();
+    // A sync the gateway gave up reconnecting starts a new round of tries when someone connects it again (it stays
+    // down until its plugin says it syncs).
+    const down = downs.get(project.id);
+    if (down?.gaveUp) Object.assign(down, { gaveUp: false, tries: 0, nextAt: now() + ROJO_SYNC_REATTACH_EVERY_MS });
     const holder = leases.holderOf(project.id);
     if (holder && holder.studioId !== target.fullId && by !== 'user' && ROJO_CONNECT_KEEP_USER_STUDIO && !gatewayWindow(holder.studioId)) {
       refuse({
@@ -299,6 +426,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const run = await send(target.fullId, 'disconnect', { timeoutSeconds, forward });
     if (run.error) return { error: run.error, released: [] };
     const released = projectsOf(target.fullId).filter((p) => leases.release(p, target.fullId));
+    for (const p of released) forgetDown(p);
     if (released.length) {
       changed();
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${target.fullId} disconnected from ${released.join(', ')}` });
@@ -416,7 +544,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const l = leases.holderOf(p.id);
       return {
         project: p.id, name: p.name, label: p.label, host: p.machine, port: p.port, state: p.state, link: l?.link ?? 'thisPC',
-        holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port),
+        holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port), syncDown: downOf(p.id),
       };
     });
     // Leases on projects no longer configured (removed while synced).
@@ -428,6 +556,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   return {
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
+    dropped, back, forgetDown, downOf, codeWarning,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
@@ -438,6 +567,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     isListed: (fullId) => Boolean(rowOf(fullId)),
     /** A Studio left its machine's list: start its grace clock, record any project freed. @param {string} fullId */
     onStudioGone(fullId) {
+      for (const d of [...downs.values()]) if (d.studioId === fullId) forgetDown(d.project);
       const freed = leases.onStudioGone(fullId, now());
       for (const d of freed) record(d);
       if (freed.length) changed();
