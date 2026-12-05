@@ -12,6 +12,8 @@
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
 //       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
+//   npm run update -- --set ... --by "<who and why>"   names the change in the settings history
+//       (e.g. --by "the user is back from the gym"); recorded as "<who and why> (npm run update)"
 //
 // With uncommitted edits in the checkout (another session's work in progress),
 // the build is packed from a clean copy of HEAD (git archive, plus the ignored
@@ -46,6 +48,8 @@ const SETS = process.argv.flatMap((arg, i) => (arg === "--set" ? [process.argv[i
   try { value = JSON.parse(m[2]); } catch { value = m[2]; }
   return { rule: m[1], value, ...(m[3] ? { scope: "machine", target: m[3] } : {}) };
 });
+const BY_AT = process.argv.indexOf("--by");
+const BY = BY_AT >= 0 && process.argv[BY_AT + 1] ? `${process.argv[BY_AT + 1]} (npm run update)` : "npm run update";
 const DATA_DIR = path.join(process.env.APPDATA || "", DATA_FOLDER_NAME);
 if (SETS.length) {
   const registry = createRegistry();
@@ -188,7 +192,7 @@ if (fromDist.length) {
 
 // Settings asked for with --set, while no app holds the rules in memory.
 for (const set of SETS) {
-  const change = new RuleStore(DATA_DIR, createRegistry()).set({ ...set, by: "npm run update" });
+  const change = new RuleStore(DATA_DIR, createRegistry()).set({ ...set, by: BY });
   say(`set ${change.rule}${change.target ? ` for ${change.target}` : ""}: ${JSON.stringify(change.from)} -> ${JSON.stringify(change.to)}`);
 }
 
