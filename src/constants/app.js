@@ -164,6 +164,23 @@ export const APP_REOPEN_WINDOW_WITHIN_MS = 600_000;
  */
 export const APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE = 20;
 
+/**
+ * How long the app's main process may be busy before desktop.log and Activity say so (ms). The main process runs the gateway
+ * and owns the window: while it is busy the window cannot repaint or take a click, Windows shows it "Not Responding" with a
+ * plain icon, and Electron's 'unresponsive' (a hung page) never fires, so without this nothing was written.
+ *
+ * Why: the user (2026-12-06, 3.0.184): "the gateway just froze, I was just on the Keys page, and it also lost its icon"; desktop.log had
+ * nothing after start-up and the hub answered again afterwards.
+ * Applies to: the desktop app (hub and device), desktop.log, Activity
+ */
+export const APP_MAIN_STALL_LOG_MS = 2000;
+
+/** How often the main-process stall watch looks (APP_MAIN_STALL_LOG_MS), in ms: a late look is a busy stretch. */
+export const APP_MAIN_STALL_CHECK_MS = 500;
+
+/** How many Activity lines logged during a busy stretch the stall line names (APP_MAIN_STALL_LOG_MS), newest last. */
+export const APP_MAIN_STALL_ACTIVITY_LINES = 3;
+
 /** The longest console error kept in desktop.log (characters); longer ones are cut, with an ellipsis. */
 export const APP_WINDOW_CONSOLE_ERROR_MAX_CHARS = 2000;
 

@@ -35,6 +35,7 @@ import path from 'node:path';
 import { pickBadge, plural, tooltip, trayState } from './badge.js';
 import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
+import { createStallWatch } from './stallWatch.js';
 import { trayStatus } from '../src/core/tray.js';
 import { hubBase } from '../src/devices/client.js';
 import { pinnedFetch, secureUrl, tlsFor } from '../src/devices/hubTls.js';
@@ -43,6 +44,7 @@ import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
   APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
+  APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
 } from '../src/constants/app.js';
@@ -114,6 +116,7 @@ const CHROMIUM_CONSOLE_ERROR = 3; // not-a-rule: Chromium's numeric console leve
 const USER_ABORTED = -3; // not-a-rule: Chromium's ERR_ABORTED (a navigation replaced by another)
 const MB = 1024 * 1024; // not-a-rule: bytes per MB
 const MINUTE_MS = 60_000; // not-a-rule: one minute, the unit of APP_ERRORS_TO_ACTIVITY_PER_MINUTE
+const SECOND_MS = 1000; // not-a-rule: ms per second, for the stall line
 const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rule: Electron's setCertificateVerifyProc answers
 
 /**
@@ -238,6 +241,24 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
 
   /** Logs an error to desktop.log and tells Activity. @param {string} text */
   const logError = (text) => { log(text); appError(text); };
+
+  /**
+   * APP_MAIN_STALL_LOG_MS: a stretch the main process was too busy to answer (the window froze; agents' calls waited too), with the
+   * Activity lines logged during it, which name what it was doing.
+   */
+  function watchStalls() {
+    const watch = createStallWatch({
+      now: () => Date.now(), everyMs: APP_MAIN_STALL_CHECK_MS, logAfterMs: APP_MAIN_STALL_LOG_MS,
+      onStall: (busyMs, startedAt) => {
+        const from = new Date(startedAt).toISOString();
+        /** @type {*[]} */
+        const during = (gw?.activity?.list?.() ?? []).filter((/** @type {*} */ e) => typeof e.at === 'string' && e.at >= from && e.type !== 'call');
+        const said = during.slice(-APP_MAIN_STALL_ACTIVITY_LINES).map((/** @type {*} */ e) => String(e.message ?? e.summary ?? e.type ?? '').slice(0, APP_ERROR_ACTIVITY_CHARS)).filter(Boolean);
+        logError(`The app's main process was busy for ${(busyMs / SECOND_MS).toFixed(1)} s from ${from}: the window could not repaint or take clicks, and agents' calls waited${said.length ? `. Logged meanwhile: ${said.join(' | ')}` : ''}`);
+      },
+    });
+    intervals.push(timers.setInterval(() => watch.tick(), APP_MAIN_STALL_CHECK_MS));
+  }
 
   // ------------------------------------------------------------ before ready
 
@@ -523,6 +544,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     createTray();
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     if (watchdog) intervals.push(timers.setInterval(() => void checkDoorway(), NETWORK_DOORWAY_WATCHDOG_CHECK_MS));
+    watchStalls();
   }
 
   /** The app's alert for the dashboard (GET /api/status "desktop"): the doorway down and not coming back. */
@@ -623,6 +645,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
     // Move the window to a better address (back on the LAN) while nobody is looking at it, so a reload never interrupts.
     intervals.push(timers.setInterval(() => void repickHub(), DEVICES_APP_REPICK_MS));
+    watchStalls();
     // New releases come through the hub (releases.js → updater.js).
     updater = deps.createUpdater({
       isPackaged: app.isPackaged, version, dataDir, run: deps.run,

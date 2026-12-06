@@ -606,6 +606,17 @@ window.addEventListener('unhandledrejection', (ev) => pageThrew(ev.reason));
 window.addEventListener('hashchange', route);
 window.addEventListener('rag:refresh-shell', () => { void refreshShell(); });
 
+// A page busy for a second or more froze the window (the user, 2026-12-06: "the gateway just froze, I was just on the Keys page"):
+// say so on the console at error level, which the app writes to desktop.log (APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE).
+const LONG_TASK_LOG_MS = 1000;
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      if (e.duration >= LONG_TASK_LOG_MS) console.error(`[dashboard] the page was busy for ${Math.round(e.duration)} ms on ${currentTab ?? 'start'} (the window could not take clicks)`);
+    }
+  }).observe({ type: 'longtask', buffered: true });
+} catch { /* no long-task timing in this browser */ }
+
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();

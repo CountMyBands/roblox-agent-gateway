@@ -14,6 +14,8 @@ import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag, refusedForProtocol } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
+import { APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
+import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { DEVICES_CLIENT_PAIRING_SECRET_NAME } from '../src/constants/devices.js';
@@ -352,6 +354,35 @@ test("the window's console errors and a crashed renderer go to desktop.log, toke
   for (let i = 0; i < APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE + 5; i++) wc.emit('console-message', { level: 'error', message: `loop ${i}` });
   log = logOf(e);
   assert.equal((log.match(/window console error/g) ?? []).length, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, 'capped within the minute');
+});
+
+test('APP_MAIN_STALL_LOG_MS (the user, 2026-12-06: "the gateway just froze ... and it also lost its icon"): a late timer is a busy main process, logged with what Activity said meanwhile', async () => {
+  // The watch itself: on time, nothing; a stretch at or past the limit, its length and start.
+  let t = 1000;
+  const stalls = [];
+  const w = createStallWatch({ now: () => t, everyMs: 500, logAfterMs: 2000, onStall: (ms, at) => stalls.push([ms, at]) });
+  t += 500; w.tick();
+  t += 2400; w.tick();
+  t += 2600; w.tick();
+  assert.deepEqual(stalls, [[2100, 4400]], '1.9 s late is under the limit; 2.1 s late is logged, from when it began');
+
+  // In the app: desktop.log and Activity get one line naming the Activity lines logged during it (never the agents' calls).
+  const { e, gw, timers } = await startHub();
+  const watch = timers.intervals.find((x) => x.ms === APP_MAIN_STALL_CHECK_MS);
+  assert.ok(watch, 'the stall watch runs');
+  const realNow = Date.now;
+  const late = realNow() + APP_MAIN_STALL_CHECK_MS + APP_MAIN_STALL_LOG_MS + 1500;
+  gw.activity.list = () => [
+    { kind: 'event', type: 'call', at: new Date(late - 1000).toISOString(), message: 'run_playtest' },
+    { kind: 'event', type: 'test-copy', at: new Date(late - 1000).toISOString(), message: 'downloaded place 1 (28352461 bytes, Open Cloud key)' },
+  ];
+  try {
+    Date.now = () => late;
+    watch.fn();
+  } finally { Date.now = realNow; }
+  const log = logOf(e);
+  assert.match(log, /The app's main process was busy for [34]\.\d s from \S+: the window could not repaint or take clicks, and agents' calls waited\. Logged meanwhile: downloaded place 1 \(28352461 bytes, Open Cloud key\)/);
+  assert.doesNotMatch(log, /Logged meanwhile: run_playtest/);
 });
 
 test('a v2 data folder (config.json) is refused and the app quits', async () => {
