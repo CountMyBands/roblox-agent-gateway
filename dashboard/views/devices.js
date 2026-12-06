@@ -1651,8 +1651,6 @@ export async function mount(ctx) {
       gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
       'on ',
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
-      // the user 2026-12-06: the window's few facts on this line, quiet, instead of a Technical fold.
-      winFacts ? h('span', { class: 'dv-facts', title: c?.file || null }, ` · ${winFacts}`) : null,
     ];
 
     // "Agent working" is the agent card's green dot below; the header doesn't repeat it.
@@ -1678,6 +1676,9 @@ export async function mount(ctx) {
         h('div', { class: 'pt' },
           h('div', { class: 'ptitle', title: displayName }, displayName),
           h('div', { class: 'psub' }, subBits),
+          // the user 2026-12-06: the window's few facts, quiet, under the "on <machine>" line instead of a Technical fold
+          // (their own line: glued onto "on …" they wrap mid-list in the narrow panel).
+          winFacts ? h('div', { class: 'psub dv-facts', title: c?.file || null }, winFacts) : null,
           stateBits.length ? h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
           !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
             class: 'btn small',
