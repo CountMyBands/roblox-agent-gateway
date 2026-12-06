@@ -38,7 +38,7 @@ export const PAGES = {
     title: 'All machines', group: 'Machines', icon: 'devices', sections: [
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
-      { title: 'Tools', rows: ['@tools'] },
+      { title: 'Tools', rows: ['tools.studioGenerateBlocked', '@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
     ],
   },

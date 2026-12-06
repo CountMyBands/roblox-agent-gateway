@@ -86,6 +86,31 @@ test('turned-off tools: hidden when off everywhere, refused per machine with the
   assert.equal((await decisions('tools.disabled')).at(-1).machine, 'test-mac');
 });
 
+test("Studio's generate tools (the user, 2026-12-06: \"No, they can't use them\"): hidden from agents and refused with a Decision while tools.studioGenerateBlocked is on, its default", async (t) => {
+  assert.equal(g.gw.router.rules.get('tools.studioGenerateBlocked'), true, 'on by default');
+  let names = (await g.client.listTools()).tools.map((x) => x.name);
+  assert.ok(!names.includes('generate_mesh'), 'not listed');
+  assert.ok(names.includes('echo'));
+  const r = await g.call('generate_mesh', { target_studio_id: 'main-pc:alpha', prompt: 'a chair', intent: 'Make a chair' });
+  assert.equal(r.isError, true);
+  assert.equal(textOf(r), "Studio's generate tools are turned off in Roblox Agent Gateway. (rule: Block Studio's generate tools)");
+  const d = (await decisions('tools.studioGenerateBlocked')).at(-1);
+  assert.deepEqual([d.action, d.detail.tool, d.machine], ['refuse', 'generate_mesh', 'main-pc']);
+  // A feature's forward (not internal) is refused too.
+  const f = await g.gw.router.forward('generate_mesh', { target_studio_id: 'main-pc:alpha', prompt: 'x' });
+  assert.match(textOf(f), /generate tools are turned off/);
+  // Settings: GET /api/tools says they are blocked.
+  const tools = await g.api('GET', '/tools');
+  assert.deepEqual([tools.body.generate.rule, tools.body.generate.blocked, tools.body.generate.tools.includes('segment_mesh')], ['tools.studioGenerateBlocked', true, true]);
+  // Switched off in Settings: listed and forwarded again.
+  await withRules(t, [{ rule: 'tools.studioGenerateBlocked', value: false }]);
+  names = (await g.client.listTools()).tools.map((x) => x.name);
+  assert.ok(names.includes('generate_mesh'));
+  const ok = await g.call('generate_mesh', { target_studio_id: 'main-pc:alpha', prompt: 'a chair', intent: 'Make a chair' });
+  assert.equal(ok.isError, false, textOf(ok));
+  assert.equal((await g.api('GET', '/tools')).body.generate.blocked, false);
+});
+
 test('an unknown or turned-off machine is refused by a Decision naming machines.enabled', async (t) => {
   const r = await g.call('get_studio_state', { target_studio_id: 'nowhere:alpha' });
   assert.equal(r.isError, true);

@@ -259,6 +259,21 @@ export const TOOLS_INTENT_OPTIONAL_FOR = Object.freeze([
 export const TOOLS_SHADOWED = Object.freeze(['upload_image']);
 
 /**
+ * Studio's AI generate tools: each one creates assets on Roblox under whatever account Studio is signed into, with no key, no
+ * screening and no approval (meshes, textures, materials, avatars, scenes, procedural models, animations; auto_setup_avatar rigs and
+ * uploads an avatar's parts; segment_mesh makes new meshes from one). While the Settings rule tools.studioGenerateBlocked is on
+ * (its default), agents never see them and every call is refused with a Decision.
+ *
+ * Why: the user (2026-12-06), asked whether these should follow the Keys rule: "No, they can't use them."
+ * Learned from: 2026-12-06, the user via the orchestrator
+ * Applies to: the tools listed here; wait_job_finished (it only waits on a job) and store_image (local) stay
+ */
+export const TOOLS_STUDIO_GENERATE = Object.freeze([
+  'generate_mesh', 'generate_texture', 'generate_material', 'generate_avatar', 'generate_scene', 'generate_procedural_model',
+  'generate_animation', 'auto_setup_avatar', 'segment_mesh',
+]);
+
+/**
  * What the gateway may do.
  *
  * Why: While v3 is built beside the live gateway it only lists Studios and forwards read-only tools, because two gateways launching on one machine bring back the sign-out race; cut-over sets it to full.

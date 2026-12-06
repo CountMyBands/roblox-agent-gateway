@@ -73,8 +73,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1). 33 since
   // "Agents may open places" became open_place and open_test_copy's switches per machine. 32 since
   // "Gateway may pick this machine" (autoPick) merged into "Playtests here" (the user, Q2 B). 37 since
-  // the three approval switches became one per asset type (the user, 2026-12-05: the two lists).
-  assert.ok(list.length <= 37, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // the three approval switches became one per asset type (the user, 2026-12-05: the two lists). 38 since
+  // "Block Studio's generate tools" (the user, 2026-12-06: a visible rule in Settings, on by default).
+  assert.ok(list.length <= 38, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {
