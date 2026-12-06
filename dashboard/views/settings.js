@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -394,7 +394,7 @@ export async function mount(ctx) {
       ]);
       Object.assign(cache, { settings, status, map, tools, history });
       st.loadError = null;
-    } catch (e) { st.loadError = e?.message ?? String(e); }
+    } catch (e) { st.loadError = humanError(e, 'Could not load settings.'); }
     if (alive) draw();
   }
 
@@ -455,7 +455,7 @@ export async function mount(ctx) {
         showToast(body.reset ? 'Reset to default' : 'Saved');
       }
     } catch (e) {
-      st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
+      st.errors.set(key, humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, ''));
     }
     if (alive) draw();
   }
@@ -468,7 +468,7 @@ export async function mount(ctx) {
       st.errors.delete(key);
       await reloadAfter(c.rule);
     } catch (e) {
-      st.errors.set(key, String(e?.message ?? e).replace(/^rule [\w.]+: /, ''));
+      st.errors.set(key, humanError(e, 'Could not save setting.').replace(/^rule [\w.]+: /, ''));
       if (st.lockDialog) { st.lockDialog.error = st.errors.get(key); st.lockDialog.busy = false; if (alive) draw(); throw e; }
     }
     if (alive) draw();
@@ -750,7 +750,7 @@ export async function mount(ctx) {
       const pairBroken = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
       const gone = st.unpaired?.has(m.id) || pairBroken;
       const unpair = async () => {
-        try { await del(`/devices/${encodeURIComponent(m.id)}/tokens`); (st.unpaired ??= new Set()).add(m.id); st.errors.delete(`unpair|${m.id}`); notifyShell(); } catch (e) { st.errors.set(`unpair|${m.id}`, e?.message ?? String(e)); }
+        try { await del(`/devices/${encodeURIComponent(m.id)}/tokens`); (st.unpaired ??= new Set()).add(m.id); st.errors.delete(`unpair|${m.id}`); notifyShell(); } catch (e) { st.errors.set(`unpair|${m.id}`, humanError(e, 'Could not unpair this machine.')); }
         if (alive) draw();
       };
       const err = st.errors.get(`unpair|${m.id}`);
@@ -870,7 +870,7 @@ export async function mount(ctx) {
         st.hubDialog = null;
         await load();
         return;
-      } catch (e) { d.error = e?.message ?? String(e); d.busy = false; }
+      } catch (e) { d.error = humanError(e, 'Could not change the hub.'); d.busy = false; }
       draw();
     };
     const close = () => { st.hubDialog = null; draw(); };

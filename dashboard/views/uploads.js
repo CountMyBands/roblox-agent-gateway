@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, notifyShell } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -333,7 +333,7 @@ export async function mount(ctx) {
       notifyShell();
     } catch (e) {
       if (e?.status === 403 && (e.body?.reason === 'devices.canApprove' || !isHub())) S.viewOnly = true;
-      else S.failures.set(k, e?.message || 'The decision did not go through.');
+      else S.failures.set(k, humanError(e, 'The decision did not go through.'));
     } finally {
       S.busy.delete(k);
       lastJson = '';
@@ -848,7 +848,7 @@ export async function mount(ctx) {
       stagedOf(id).clear();
       notifyShell();
     } catch (e) {
-      S.reviewError = e?.message || 'It could not be reopened.';
+      S.reviewError = humanError(e, 'It could not be reopened.');
     }
     lastJson = '';
     await load();

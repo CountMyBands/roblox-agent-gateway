@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, humanError, showToast, notifyShell, STATUS } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, STATUS } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -504,9 +504,7 @@ export function closeAskText(name, w) {
  */
 export function closeErrorText(e) {
   if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
-  const text = String(e?.body?.error ?? e?.message ?? '');
-  const cut = text.indexOf(' (fixed in code');
-  return (cut >= 0 ? text.slice(0, cut) : text) || 'It could not be closed';
+  return humanError(e, 'It could not be closed');
 }
 
 /**
@@ -785,7 +783,11 @@ export async function mount(ctx) {
       const picker = await get(`/rojo/projects/${encodeURIComponent(id)}/windows`);
       if (sel?.kind === 'rojo' && sel.id === id) { sel.picker = picker; lastSig = ''; draw(); }
     } catch (e) {
-      if (sel?.kind === 'rojo' && sel.id === id) { sel.said = { ok: false, text: humanError(e) }; lastSig = ''; draw(); }
+      if (sel?.kind === 'rojo' && sel.id === id) {
+        const err = describeError(e, 'Could not load windows.');
+        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
+        lastSig = ''; draw();
+      }
     }
   }
   async function loadProcess(id) {
@@ -851,10 +853,11 @@ export async function mount(ctx) {
           sel.ask = { kind: 'stop', win: e.body.window ?? null };
           break;
         }
-        // Roblox busy (a publish): calm grey, Try again (the confirm again, never by itself), its words under Technical.
+        // Roblox busy (a publish) or other studio action failure: calm plain text, raw details under Technical.
+        const err = describeError(e, 'That did not work.');
         sel.said = e?.body?.busy
-          ? { ok: false, calm: true, retry: step, tech: e.body.technical ?? null, text: humanError(e) }
-          : { ok: false, text: step === 'stop' ? closeErrorText(e) : humanError(e, 'That did not work.') };
+          ? { ok: false, calm: true, retry: step, tech: err.technical, text: err.text }
+          : { ok: false, calm: Boolean(err.technical), tech: err.technical, text: step === 'stop' ? closeErrorText(e) : err.text };
         break;
       }
     }
@@ -870,7 +873,10 @@ export async function mount(ctx) {
       showToast(verb === 'stop' ? `Stopped ${id}` : verb === 'start' ? `Started ${id}` : `Restarted ${id}`);
       notifyShell();
     } catch (e) {
-      if (sel) sel.said = { ok: false, text: humanError(e) };
+      if (sel) {
+        const err = describeError(e);
+        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
+      }
     }
     if (sel) { sel.busy = null; lastSig = ''; draw(); }
     void refresh();
@@ -884,7 +890,35 @@ export async function mount(ctx) {
       showToast(body.action === 'move' ? 'Sync moved' : 'Sync disconnected');
       notifyShell();
     } catch (e) {
-      if (sel) sel.said = { ok: false, text: humanError(e) };
+      if (sel) {
+        const err = describeError(e, 'Could not move sync.');
+        sel.said = {
+          ok: false,
+          calm: true,
+          text: err.text,
+          tech: err.technical,
+          action: err.action === 'restart' && body.target_studio_id ? { kind: 'restart-window', studioId: body.target_studio_id } : null,
+        };
+      }
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    await refresh();
+  }
+
+  async function restartWindowFromRojo(studioId, projectId) {
+    if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
+    sel.busy = 'restart-win'; lastSig = ''; draw();
+    try {
+      const out = await post('/studio-action', { id: studioId, action: 'restart' });
+      if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
+      sel.said = null;
+      showToast(out?.message || 'Studio restarted');
+      notifyShell();
+    } catch (e) {
+      if (sel && sel.kind === 'rojo' && sel.id === projectId) {
+        const err = describeError(e, 'Could not restart Studio.');
+        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
+      }
     }
     if (sel) { sel.busy = null; lastSig = ''; draw(); }
     await refresh();
@@ -1173,10 +1207,18 @@ export async function mount(ctx) {
                 h('span', { class: `radio${!holderId ? ' on' : ''}` }),
                 h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None'), h('div', { class: 'csub' }, 'Keep serving, sync no window')),
                 holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'none' }) }, 'Choose') : null)),
-          sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
-          entry?.port ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+          sel.said ? h('div', { class: 'dv-said-calm' },
+            h('p', { class: 'dv-said' }, sel.said.text),
+            sel.said.action?.kind === 'restart-window' && hub
+              ? h('button', {
+                class: 'btn small', disabled: busy,
+                onclick: () => void restartWindowFromRojo(sel.said.action.studioId, sel.id),
+              }, sel.busy === 'restart-win' ? 'Restarting…' : 'Restart')
+              : null) : null,
+          (entry?.port || sel.said?.tech) ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
-            h('dl', { class: 'tech-kv' }, h('dt', null, 'Port'), h('dd', { class: 'mono' }, String(entry.port)), h('dt', null, 'Project ID'), h('dd', { class: 'mono' }, sel.id))) : null));
+            entry?.port ? h('dl', { class: 'tech-kv' }, h('dt', null, 'Port'), h('dd', { class: 'mono' }, String(entry.port)), h('dt', null, 'Project ID'), h('dd', { class: 'mono' }, sel.id)) : null,
+            sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null) : null));
       return;
     }
 
@@ -1288,8 +1330,7 @@ export async function mount(ctx) {
         sel.ask ? askBox() : null,
         sel.said?.calm ? h('div', { class: 'dv-said-calm' },
           h('p', { class: 'dv-said' }, sel.said.text),
-          h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again'),
-          sel.said.tech ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono dv-said-tech' }, sel.said.tech)) : null)
+          sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
         droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
           h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),
@@ -1320,7 +1361,8 @@ export async function mount(ctx) {
             pid ? [h('dt', null, 'PID'), h('dd', { class: 'mono' }, String(pid))] : null,
             up ? [h('dt', null, 'Up'), h('dd', null, up)] : null,
             s?.place?.id ? [h('dt', null, 'Place ID'), h('dd', { class: 'mono' }, String(s.place.id))] : null,
-            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null))));
+            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null),
+          sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null)));
   }
 
   applyRoute(ctx.rest);

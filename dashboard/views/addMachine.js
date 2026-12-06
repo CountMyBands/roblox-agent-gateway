@@ -11,7 +11,7 @@
 // add the checks show the host key trusted on first contact as one grey line
 // (the full SHA256 fingerprint on hover), and a machine without Studio is
 // added with its Studio row in amber and one line on what to do.
-import { h, render, icon, poll } from '../ui.js';
+import { h, render, icon, poll, humanError } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }];
@@ -81,7 +81,7 @@ export function mount(ctx) {
     try {
       const r = await post('/devices/pairing');
       Object.assign(code, { value: r.code, state: 'waiting', expiresAt: r.expiresAt, machine: null, hub: r.hub ?? null });
-    } catch (e) { code.error = e?.message ?? String(e); }
+    } catch (e) { code.error = humanError(e, 'Could not create a pairing code.'); }
     code.busy = false;
     if (alive) draw();
   }
@@ -154,7 +154,7 @@ export function mount(ctx) {
       const b = /** @type {*} */ (e)?.body ?? {};
       ssh.field = b.field ?? null;
       ssh.step = b.step ?? null;
-      ssh.error = b.error ?? /** @type {*} */ (e)?.message ?? String(e);
+      ssh.error = humanError(e, 'Could not add this machine.');
     }
     ssh.busy = false;
     if (alive) { draw(); /** @type {HTMLElement|null} */ (root.querySelector(ssh.field ? `[data-field="${ssh.field}"]` : '.wdlg-f .primary'))?.focus(); }

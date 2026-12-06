@@ -110,12 +110,83 @@ export function localDateTime(t) {
   return sameDay ? `Today, ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-/** Human-friendly error text: strips "(fixed in code...)" and agent-facing prompts. @param {*} e @param {string} [fallback] */
+const RAW_ID_PREFIX = /^(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\s*/i;
+const RAW_UUID_RE = /\b(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const OLD_PLUGIN_RE = /not one the gateway installed|old plugin|outdated plugin|restart studio to finish the update/i;
+
+/**
+ * Turns a gateway/fetch error into a calm human sentence plus optional
+ * technical detail (for a folded Technical section) and action hint.
+ * Never returns raw Studio IDs, "RAG request failed", HTTP codes, or JSON.
+ * @param {*} e @param {string} [fallback]
+ * @returns {{text: string, technical: string|null, reason: string|null, action: 'restart'|null}}
+ */
+export function describeError(e, fallback = 'That did not work.') {
+  const body = e?.body && typeof e.body === 'object' ? e.body : null;
+  const reason = typeof body?.reason === 'string' ? body.reason : (typeof body?.code === 'string' ? body.code : null);
+  const rawErr = String(body?.error ?? e?.message ?? (typeof e === 'string' ? e : '')).trim();
+  const explicitTech = typeof body?.technical === 'string' && body.technical.trim() ? body.technical.trim() : null;
+
+  let text = rawErr.replace(/\s*\(fixed in code[\s\S]*$/i, '').trim();
+
+  const isOldPlugin = Boolean(reason && /old_?plugin|plugin_?(?:mismatch|restart|outdated|stale|unauthorized)/i.test(reason))
+    || OLD_PLUGIN_RE.test(text);
+  if (isOldPlugin) {
+    const cleanServer = !RAW_UUID_RE.test(text) && !/RAG(?:\s*\([^)]*\))?\s+request failed|HTTP\s*(?:error)?\s*:?\s*\d{3}|[{}]/i.test(text)
+      && !/not one the gateway installed/i.test(text);
+    const calm = cleanServer && text ? text : 'This window runs an old plugin. Restart it to sync.';
+    return {
+      text: calm,
+      technical: explicitTech ?? (rawErr && rawErr !== calm ? rawErr : null),
+      reason,
+      action: 'restart',
+    };
+  }
+
+  // Unwrap embedded JSON error payloads (e.g. `win:uuid: RAG (...) request failed: Unknown HTTP error: 401: {"error":"..."}`).
+  const jsonStart = text.indexOf('{');
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(text.slice(jsonStart));
+      if (parsed && typeof parsed === 'object') {
+        const inner = String(parsed.error ?? parsed.message ?? '').trim();
+        if (inner) text = inner;
+      }
+    } catch { /* not valid JSON; handled below */ }
+  }
+
+  text = text
+    .replace(RAW_ID_PREFIX, '')
+    .replace(/RAG(?:\s*\(Roblox Agent Gateway\))?\s+request failed:\s*/gi, '')
+    .replace(/(?:Unknown\s+)?HTTP(?:\s+error)?\s*:?\s*\d{3}\s*:?\s*/gi, '')
+    .replace(RAW_ID_PREFIX, '')
+    .replace(RAW_UUID_RE, '')
+    .replace(/\s*\(fixed in code[\s\S]*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[:\s-]+/, '')
+    .trim();
+
+  if (OLD_PLUGIN_RE.test(text)) {
+    return {
+      text: 'This window runs an old plugin. Restart it to sync.',
+      technical: explicitTech ?? (rawErr || null),
+      reason,
+      action: 'restart',
+    };
+  }
+  if (/ask the user to close/i.test(text)) {
+    text = 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
+  } else if (!text || /[{}]/.test(text) || /^Error:\s*$/i.test(text)) {
+    text = fallback;
+  }
+
+  const technical = explicitTech ?? (rawErr && rawErr !== text ? rawErr : null);
+  return { text, technical, reason, action: null };
+}
+
+/** Human-friendly error text: strips IDs, HTTP wrappers, JSON, and agent-facing prompts. @param {*} e @param {string} [fallback] */
 export function humanError(e, fallback = 'That did not work.') {
-  const raw = String(e?.body?.error ?? e?.message ?? e ?? '');
-  const clean = raw.replace(/\s*\(fixed in code[\s\S]*$/i, '').trim();
-  if (/ask the user to close/i.test(clean)) return 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
-  return clean || fallback;
+  return describeError(e, fallback).text;
 }
 
 /** Calm bottom-center toast (optional Undo button). */

@@ -581,3 +581,30 @@ test('two copies of the same game (open or still opening with empty target) each
   assert.equal(checkActions?.name, 'JB download check');
   assert.equal(checkActions?.actions[0].off, 'Not opened yet');
 });
+
+test('describeError and humanError: strip studio ids, RAG request failed, HTTP codes and JSON; old plugin offers Restart and keeps raw text under Technical', async () => {
+  const { describeError, humanError } = await import('../dashboard/ui.js');
+  const rawOldPlugin = 'win:581aa022-293d-47d6-a425-72093385383b: RAG (Roblox Agent Gateway) request failed: Unknown HTTP error: 401: {"error":"This plugin is not one the gateway installed on this machine. Install the gateway\'s plugin from its Projects page, then restart Studio."}';
+  const oldErr = describeError({ status: 502, body: { error: rawOldPlugin } });
+  assert.equal(oldErr.text, 'This window runs an old plugin. Restart it to sync.');
+  assert.equal(oldErr.action, 'restart');
+  assert.equal(oldErr.technical, rawOldPlugin);
+
+  // Server sends structured reason + clean message + technical
+  const reasonErr = describeError({ status: 409, body: { error: 'This window runs an old plugin. Restart it to sync.', reason: 'old_plugin', technical: rawOldPlugin } });
+  assert.equal(reasonErr.text, 'This window runs an old plugin. Restart it to sync.');
+  assert.equal(reasonErr.action, 'restart');
+  assert.equal(reasonErr.technical, rawOldPlugin);
+
+  // Any other wrapped studio/HTTP/JSON error unwraps to clean message + technical
+  const wrapped = describeError({ status: 500, body: { error: 'win:581aa022-293d-47d6-a425-72093385383b: RAG (Roblox Agent Gateway) request failed: Unknown HTTP error: 500: {"error":"Rojo could not reach port 34913."}' } });
+  assert.equal(wrapped.text, 'Rojo could not reach port 34913.');
+  assert.equal(wrapped.action, null);
+  assert.ok(wrapped.technical?.includes('Unknown HTTP error: 500'));
+
+  // Plain server error stays plain with no redundant technical fold
+  const plain = describeError({ status: 409, body: { error: 'This machine is not connected.' } });
+  assert.equal(plain.text, 'This machine is not connected.');
+  assert.equal(plain.technical, null);
+  assert.equal(humanError({ status: 502, body: { error: rawOldPlugin } }), 'This window runs an old plugin. Restart it to sync.');
+});

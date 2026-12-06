@@ -14,7 +14,7 @@
 // (POST /api/rojo/projects {machine, projectPath, start: true}); the result is
 // one line in the footer. The new project shows in that machine's column on
 // the next Devices poll. Only the hub adds projects.
-import { h, render, icon, rojoMark, svg } from '../ui.js';
+import { h, render, icon, rojoMark, svg, humanError } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const CONFLICT = 409; // not-a-rule: HTTP status of an action the gateway does not take now
@@ -43,7 +43,7 @@ export async function addProject({ machine, projectPath, post: send }) {
     return { ok: true, project: r?.project ?? null, existing: r?.existing === true };
   } catch (e) {
     const err = /** @type {*} */ (e);
-    return { ok: false, status: Number.isInteger(err?.status) ? err.status : null, error: String(err?.body?.error ?? err?.message ?? err) };
+    return { ok: false, status: Number.isInteger(err?.status) ? err.status : null, error: humanError(err, 'Could not add project.') };
   }
 }
 
@@ -238,7 +238,7 @@ export async function mount(ctx) {
     let out;
     try { out = await get(`${base}/list?dir=${encodeURIComponent(dir)}`); } catch (e) {
       const b = /** @type {*} */ (e)?.body;
-      out = { dir, parent: null, entries: [], ...(b?.outside ? { outside: true } : { error: String(b?.error ?? '') }) };
+      out = { dir, parent: null, entries: [], ...(b?.outside ? { outside: true } : { error: humanError(e, 'Could not open folder.') }) };
     }
     asking.delete(dir);
     listings.set(dir, out);
@@ -274,7 +274,8 @@ export async function mount(ctx) {
       const b = err?.body ?? {};
       busy = null;
       if (b.exists && b.dir) { result = { text: 'Already there', name: null, tip: b.dir, tone: 'calm' }; if (alive) { setQuery(`${b.dir}${sepOf()}`); drawAll(); } return; }
-      result = err?.status === CONFLICT ? { text: 'Not available', name: null, tip: null, tone: 'calm' } : { text: String(b.error ?? err?.message ?? err), name: null, tip: String(b.error ?? ''), tone: 'bad' };
+      const cloneErr = humanError(err, 'Could not clone repository.');
+      result = err?.status === CONFLICT ? { text: 'Not available', name: null, tip: null, tone: 'calm' } : { text: cloneErr, name: null, tip: cloneErr, tone: 'bad' };
       if (alive) drawAll();
       return;
     }

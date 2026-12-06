@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
@@ -552,7 +552,7 @@ function pageThrew(e) {
   console.error('[dashboard] a page hit an error', e);
   if (viewState !== 'ok') return;
   void gatewayGone(e).then((gone) => {
-    if (gone) { if (downSince === null) downSince = Date.now(); reconnect(); } else viewProblem = String(e?.message ?? e);
+    if (gone) { if (downSince === null) downSince = Date.now(); reconnect(); } else viewProblem = humanError(e, 'Something went wrong.');
     drawBanner();
     if (!gone && !$('view').childElementCount) {
       viewState = 'error';
