@@ -19,6 +19,8 @@ import {
   PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
+  PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API,
 } from '../../constants/playtests.js';
 
 /**
@@ -34,6 +36,23 @@ import {
  * @typedef {{name: string, source: string}} Module
  * @typedef {{serverDir: string|null, clientDir: string|null, harness: Record<string, string|null>, units: Module[], serverSuites: Module[], clientSuites: Module[]}} Tests
  */
+
+const CLIENTS_LINE = new RegExp(PLAYTESTS_SCRIPTED_CLIENTS_LINE, 'm');
+
+/**
+ * How many clients a suite asks for: its `-- clients = N` line (PLAYTESTS_SCRIPTED_CLIENTS_LINE) in either half, the
+ * larger if both; 1 without one.
+ * @param {Tests} tests @param {string} name @returns {number}
+ */
+export function suiteClients(tests, name) {
+  let clients = 1;
+  for (const suite of [...tests.serverSuites, ...tests.clientSuites]) {
+    if (suite.name !== name) continue;
+    const asked = Number(CLIENTS_LINE.exec(suite.source)?.[1]);
+    if (asked > clients) clients = asked;
+  }
+  return clients;
+}
 
 /** @type {Files} */
 export const nodeFiles = {
@@ -155,7 +174,10 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 /** @param {string} name @returns {string} */
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
-const SCRIPTS = Object.freeze({ inject: load('inject'), units: load('units'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log') });
+const SCRIPTS = Object.freeze({
+  inject: load('inject'), units: load('units'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
+});
 
 /** A JS value as a Luau string literal (JSON escapes are Luau escapes). @param {*} v */
 const str = (v) => JSON.stringify(String(v ?? ''));
@@ -208,6 +230,33 @@ export const pollLuau = (id) => fillLuau(SCRIPTS.poll, { ...PROTOCOL, ID: str(id
 /** One datamodel's LogService errors since a Unix time (s). @param {number} since */
 export const logLuau = (since) => fillLuau(SCRIPTS.log, { SINCE: Number(since) || 0, MAX_CHARS: PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, LIMIT: PLAYTESTS_SCRIPTED_MAX_ERRORS });
 
+const MULTI = { SCRIPT: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT), MAX_CHARS: PLAYTESTS_SCRIPTED_ERROR_MAX_CHARS, LIMIT: PLAYTESTS_SCRIPTED_MAX_ERRORS };
+
+/**
+ * Edit Luau that writes the gateway's multi-client scripts into the copy and starts a Studio multiplayer test of
+ * these suites with a server and `clients` clients; answers STARTED at once (multiPollLuau collects the report).
+ * @param {{id: string, names: string[], clients: number, bootSeconds: number, suiteSeconds: number}} o
+ */
+export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds }) {
+  const server = fillLuau(SCRIPTS.multiServer, {
+    ...LAYOUT, ...PROTOCOL, ...MULTI, ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE),
+    CLIENT_NUMBER_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE), CLIENT_API: str(PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API), SUITES_FOLDER: str(SUITES_FOLDER),
+    POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS,
+  });
+  const client = fillLuau(SCRIPTS.multiClient, { ...MULTI, BOOT_SECONDS: Math.ceil(bootSeconds) });
+  const request = { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds };
+  return fillLuau(SCRIPTS.multiStart, {
+    ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
+    SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
+  });
+}
+
+/** Edit Luau answering the multi-client test's JSON report for this id once it ended, or WAITING. @param {string} id */
+export const multiPollLuau = (id) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+
+/** Edit Luau removing the gateway's multi-client scripts from the copy. */
+export const multiCleanLuau = () => fillLuau(SCRIPTS.multiClean, MULTI);
+
 // ------------------------------------------------------------ the report
 
 /** Seconds to one decimal place. @param {number} seconds */
@@ -220,7 +269,8 @@ export const round = (seconds) => Math.round(seconds * 10) / 10; // not-a-rule: 
 export function caseLine(result) {
   const status = String(result.Status || '?').toUpperCase();
   const metrics = result.Metrics ? ` ${Object.entries(result.Metrics).map(([k, v]) => `${k}=${v}`).join(' ')}` : '';
-  const side = result.Side && result.Side !== 'Server' && result.Side !== 'Edit' ? ` [${result.Side}]` : '';
+  // A multi-client case (Clients) names its side even on the server: [Server], [Client 1], [Client 2].
+  const side = result.Side && (result.Clients || (result.Side !== 'Server' && result.Side !== 'Edit')) ? ` [${result.Side}]` : '';
   const message = result.Message ? `: ${String(result.Message).split('\n')[0]}` : '';
   return `${status} ${result.Suite} > ${result.Case}${side} (${result.Seconds ?? '?'}s)${metrics}${message}`;
 }

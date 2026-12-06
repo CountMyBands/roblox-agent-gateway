@@ -198,5 +198,22 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
     }
   }
 
-  return { warmup, waitForTransition, datamodelHint, decorateResult, startStopPlay };
+  /**
+   * A Play that starts some other way than start_stop_play (run_playtest's multi-client test, started from the copy's
+   * Edit by StudioTestService) gets what start_stop_play gives one: the refusal where agents may not play, the
+   * warm-up hold, and the recordings hold (Play starting on a machine empties its capture folder).
+   * @template T @param {string} fullId @param {() => Promise<T>} start
+   * @returns {Promise<{ok: true, value: T}|{ok: false, error: string}>}
+   */
+  async function guardedStart(fullId, start) {
+    const t = studios.parse(fullId);
+    if ('problem' in t) return { ok: false, error: t.problem };
+    const refused = playRefusal({ rules, fullId, label: t.backend.label });
+    if (refused) return { ok: false, error: activity.decide(refused.decision).forAgent() };
+    await warmup(fullId);
+    if (hooks.beforePlayStart) await hooks.beforePlayStart(fullId);
+    try { return { ok: true, value: await start() }; } finally { hooks.afterPlayStart?.(fullId); }
+  }
+
+  return { warmup, waitForTransition, datamodelHint, decorateResult, startStopPlay, guardedStart };
 }

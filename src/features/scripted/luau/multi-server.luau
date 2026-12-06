@@ -1,0 +1,163 @@
+--@include find-folders
+-- run_playtest's multi-client session, in the test server (a Script the gateway writes into the copy). Idle unless the
+-- test's arguments carry the gateway's request. Waits for every client's harness, runs the suites' server halves here
+-- and their client halves on every client at once, and ends the test with one JSON report, which
+-- ExecuteMultiplayerTestAsync answers in the copy's Edit (multi-start).
+local StudioTestService = game:FindService("StudioTestService")
+if not StudioTestService then return end
+local gotArgs, testArgs = pcall(StudioTestService.GetTestArgs, StudioTestService)
+if (not gotArgs) or (type(testArgs) ~= "table") or (type(testArgs[__ARGS_KEY__]) ~= "table") then return end
+local request = testArgs[__ARGS_KEY__]
+
+local HttpService = game:GetService("HttpService")
+local LogService = game:GetService("LogService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local started = os.clock()
+local errors = {}
+LogService.MessageOut:Connect(function(message, kind)
+	if kind == Enum.MessageType.MessageError and #errors < __LIMIT__ then table.insert(errors, "Server: " .. string.sub(message, 1, __MAX_CHARS__)) end
+end)
+
+-- Each client's console errors, asked for at the end (the LocalScript of the same name answers).
+local logs = Instance.new("RemoteFunction")
+logs.Name = __SCRIPT__
+logs.Parent = ReplicatedStorage
+
+local function fail(case, message)
+	return { Suite = "(harness)", Case = case, Side = "Server", Status = "fail", Message = message }
+end
+
+local function waitUntil(deadline, done)
+	while (not done()) and os.clock() < deadline do task.wait(__POLL_SECONDS__) end
+	return done()
+end
+
+local function run()
+	local clients = request.Clients
+	local ready = {}
+	local booted = waitUntil(started + request.BootSeconds, function()
+		ready = {}
+		for _, player in Players:GetPlayers() do
+			if player:GetAttribute(__READY_ATTRIBUTE__) and player.Character and player.Character.PrimaryPart then table.insert(ready, player) end
+		end
+		return #ready >= clients
+	end)
+	if not booted then
+		return { Ok = false, Cases = { fail("(boot)", `{#ready} of {clients} clients had the PlayTest harness ready {request.BootSeconds}s after the test started`) } }
+	end
+	table.sort(ready, function(a, b) return a.Name < b.Name end)
+	while #ready > clients do table.remove(ready) end
+	local bootSeconds = os.clock() - started
+	for i, player in ready do player:SetAttribute(__CLIENT_NUMBER_ATTRIBUTE__, i) end
+
+	local roots = findFolders()
+	local protocol = game:GetService(__PROTOCOL_SERVICE__):FindFirstChild(__PROTOCOL_FOLDER__)
+	local clientAPI = protocol and protocol:FindFirstChild(__CLIENT_API__)
+	if (not roots.Server) or (not roots.Client) or (not clientAPI) then
+		return { Ok = false, Cases = { fail("(run)", "the PlayTest harness (its folders or " .. __CLIENT_API__ .. ") is missing in the test server") } }
+	end
+	local Runner = require(roots.Client[__RUNNER_MODULE__])
+	local names = request.Names
+	local start = os.clock()
+	local deadline = start + request.SuiteSeconds
+
+	-- Every client's halves at once.
+	local jobs = {}
+	for i, player in ready do
+		local job = { Side = `Client {i}`, Done = false }
+		table.insert(jobs, job)
+		task.spawn(function()
+			local ok, report = pcall(clientAPI.InvokeClient, clientAPI, player, { Kind = "Suite", Names = names })
+			job.Report = if ok and type(report) == "table" then report else { Error = tostring(report) }
+			job.Done = true
+		end)
+	end
+
+	-- The server's halves, with every client named.
+	local function clientOf(i, message) return clientAPI:InvokeClient(ready[i], message) end
+	local server = { Done = false }
+	local suites = roots.Server:FindFirstChild(__SUITES_FOLDER__)
+	task.spawn(function()
+		local ok, results = pcall(Runner.RunSuites, Runner, suites, names, { Side = "Server", Context = {
+			clients = #ready,
+			player = function() return ready[1] end,
+			players = function() return table.clone(ready) end,
+			client = function(message) return clientOf(1, message) end,
+			clientOf = clientOf,
+			observer = function() return ready[2] end,
+			observerClient = function(message) return clientOf(2, message) end,
+		} })
+		server.Results = if ok then results else { fail("(server)", tostring(results)) }
+		server.Done = true
+	end)
+
+	waitUntil(deadline, function()
+		if not server.Done then return false end
+		for _, job in jobs do
+			if not job.Done then return false end
+		end
+		return true
+	end)
+
+	local results = {}
+	local found = {}
+	for _, module in if suites then suites:GetChildren() else {} do
+		if module:IsA("ModuleScript") then found[module.Name] = true end
+	end
+	if server.Done then
+		for _, result in server.Results do table.insert(results, result) end
+	else
+		table.insert(results, { Suite = "(server)", Case = "(run)", Side = "Server", Status = "timeout", Message = `still running after {request.SuiteSeconds}s` })
+	end
+	for _, job in jobs do
+		if not job.Done then
+			table.insert(results, { Suite = "(client)", Case = "(run)", Side = job.Side, Status = "timeout", Message = `still running after {request.SuiteSeconds}s` })
+			continue
+		end
+		if job.Report.Error then table.insert(results, { Suite = "(client)", Case = "(run)", Side = job.Side, Status = "fail", Message = tostring(job.Report.Error) }) end
+		for _, result in job.Report.Cases or {} do
+			result.Side = job.Side
+			table.insert(results, result)
+		end
+		for _, name in job.Report.Found or {} do found[name] = true end
+	end
+	for _, name in names or {} do
+		if not found[name] then
+			table.insert(results, { Suite = name, Case = "(missing)", Side = "Server", Status = "fail", Message = `No suite named "{name}" in PlayTest/Suites on the server or the client` })
+		end
+	end
+	for _, result in results do result.Clients = #ready end
+
+	-- Each client's console errors.
+	for i, player in ready do
+		local answer = nil
+		task.spawn(function()
+			local ok, list = pcall(logs.InvokeClient, logs, player)
+			answer = if ok and type(list) == "table" then list else {}
+		end)
+		waitUntil(os.clock() + __LOG_WAIT_SECONDS__, function() return answer ~= nil end)
+		for _, message in answer or {} do
+			if #errors < __LIMIT__ then table.insert(errors, `Client {i}: {message}`) end
+		end
+	end
+
+	local passed, failed = 0, 0
+	for _, result in results do
+		if result.Status == "pass" then passed += 1 else failed += 1 end
+	end
+	return {
+		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results,
+		Seconds = math.floor((os.clock() - start) * 1000) / 1000, BootSeconds = math.floor(bootSeconds * 10) / 10,
+	}
+end
+
+task.spawn(function()
+	local ok, report = pcall(run)
+	if not ok then report = { Ok = false, Cases = { fail("(run)", tostring(report)) } } end
+	report.Errors = errors
+	local encoded, json = pcall(HttpService.JSONEncode, HttpService, report)
+	if not encoded then json = HttpService:JSONEncode({ Ok = false, Cases = { fail("(report)", "could not encode the report: " .. tostring(json)) }, Errors = errors }) end
+	StudioTestService:EndTest(json)
+end)

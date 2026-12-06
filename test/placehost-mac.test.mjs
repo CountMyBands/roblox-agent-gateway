@@ -217,17 +217,50 @@ test('Mac: stopStudio is SIGTERM, 3 s of checks, then SIGKILL; only a test copy 
   // v2's command, for a v3 copy (TEST_COPIES_FILE_ENDING): v2's names end .rbxl, v3's .v3.rbxl.
   const v2Copy = '/Users/me/.rag/places/harbor-20261204-120000.rbxl';
   const v3Copy = '/Users/me/.rag/places/harbor-20261204-120000.v3.rbxl';
-  const a = host(['GATEWAY_JSON:true']);
+  // Each stop first reads the process tree for Studios it started (STUDIO_CLOSE_ENDS_PLAY_CHILDREN; none here), then is v2's.
+  const a = host(['', 'GATEWAY_JSON:true']);
   await a.host.stopStudio(321, { file: v3Copy });
-  assertV2({ calls: a.fake.calls.map((/** @type {*} */ c) => ({ ...c, args: c.args.map((/** @type {string} */ x) => x.replaceAll(v3Copy, v2Copy)) })) }, 'macSsh.stop');
-  const old = host(['GATEWAY_JSON:true']);
+  assert.equal(a.fake.calls[0].args.at(-1), 'ps -axww -o pid=,ppid=,command=');
+  assertV2({ calls: a.fake.calls.slice(1).map((/** @type {*} */ c) => ({ ...c, args: c.args.map((/** @type {string} */ x) => x.replaceAll(v3Copy, v2Copy)) })) }, 'macSsh.stop');
+  const old = host(['', 'GATEWAY_JSON:true']);
   await old.host.stopStudio(321, { file: v2Copy });
-  assert.doesNotMatch(String(old.fake.calls[0].args.at(-1)), /rm -f/, "v2's own copy is never deleted");
-  const b = host(['GATEWAY_JSON:true']);
+  assert.doesNotMatch(String(old.fake.calls[1].args.at(-1)), /rm -f/, "v2's own copy is never deleted");
+  const b = host(['', 'GATEWAY_JSON:true']);
   await b.host.stopStudio(321, { file: '/Users/me/Games/Hollow.rbxl' });
-  assert.doesNotMatch(String(b.fake.calls[0].args.at(-1)), /rm -f/);
-  const stuck = host(['GATEWAY_JSON:false']);
+  assert.doesNotMatch(String(b.fake.calls[1].args.at(-1)), /rm -f/);
+  const stuck = host(['', 'GATEWAY_JSON:false']);
   await assert.rejects(stuck.host.stopStudio(321), /process 321 is still running after SIGKILL/);
+  // A tree that can't be read still lets the Studio close.
+  const blind = host([new Error('ps failed'), 'GATEWAY_JSON:true']);
+  await blind.host.stopStudio(321);
+  assert.equal(blind.fake.calls.length, 2);
+});
+
+test('Mac: a Studio\'s multi-client test server and clients are found by parent pid and end before it (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)', async () => {
+  const STUDIO = '/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio';
+  const tree = [
+    '    1     0 /sbin/launchd',
+    `  321     1 ${STUDIO} -task EditFile -localPlaceFile /Users/me/.rag/places/harbor-20261206-090000.v3.rbxl`,
+    `  400   321 ${STUDIO} -task StartServer -edittargetid x -editpid 321 -numTestServerPlayersUponStartup 2`,
+    `  401   400 ${STUDIO} -rbxTransportToken bG9j -playerEmulatorSerializedValues {}`,
+    `  402   400 ${STUDIO} -rbxTransportToken bG9j -playerEmulatorSerializedValues {}`,
+    '  403   321 /Applications/RobloxStudio.app/Contents/MacOS/RobloxCrashHandler --studioPid 321',
+    `  500     1 ${STUDIO} -task EditFile -localPlaceFile /Users/me/Games/Mine.rbxl`,
+    `  501   500 ${STUDIO} -task StartServer -editpid 500`,
+  ].join('\n');
+  // Deepest first, only Studios, only below this one.
+  const a = host([tree]);
+  assert.deepEqual(await a.host.playChildren(321), [401, 402, 400]);
+  const b = host([tree, 'GATEWAY_JSON:true', 'GATEWAY_JSON:true']);
+  await b.host.stopStudio(321);
+  const stopAll = String(b.fake.calls[1].args.at(-1));
+  assert.match(stopAll, /^pp='401 402 400'; kill \$pp 2>\/dev\/null;/);
+  assert.match(stopAll, /kill -9 \$p/);
+  assert.match(String(b.fake.calls[2].args.at(-1)), /^kill 321 /, 'the Studio itself after its test Studios');
+  const stuck = host(['GATEWAY_JSON:false']);
+  await assert.rejects(stuck.host.stopProcesses([400, 401]), /processes 400, 401 are still running after SIGKILL/);
+  await assert.rejects(a.host.stopProcesses(/** @type {*} */ (['1; reboot'])), /not a process id/);
+  await assert.rejects(a.host.playChildren(/** @type {*} */ ('1; reboot')), /not a process id/);
 });
 
 test('Mac: the sign-in scan reads ~/Library/Logs/Roblox and answers the raw lines', async () => {

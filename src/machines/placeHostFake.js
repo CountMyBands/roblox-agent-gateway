@@ -221,6 +221,8 @@ export class FakePlaceHost {
     this.logPlaces = [];
     this.nextPid = 1000;
     this.nextWindow = 1;
+    /** @type {Map<number, number>} pid → the pid of the Studio that started it */
+    this.parents = new Map();
   }
 
   /** @param {string} name */
@@ -228,11 +230,40 @@ export class FakePlaceHost {
     if (this.failures[name]) throw this.failures[name];
   }
 
-  /** A Studio process that was already running (the user's own, say). @param {Partial<PlaceProcess>} p @param {number} [ageSeconds] */
-  addProcess(p, ageSeconds = 0) {
+  /**
+   * A Studio process that was already running (the user's own, say); parent: the Studio that started it (a
+   * multi-client test's server or client). @param {Partial<PlaceProcess>} p @param {number} [ageSeconds] @param {number} [parent]
+   */
+  addProcess(p, ageSeconds = 0, parent) {
     const pid = p.pid ?? this.nextPid++;
     this.processes.set(pid, { pid, age: null, title: null, placeId: null, file: null, commandLine: '', ...p, startedAt: this.clock.now() - ageSeconds * 1000 });
+    if (parent != null) this.parents.set(pid, parent);
     return pid;
+  }
+
+  /** A multi-client test started by the Studio pid: a server and its clients. @param {number} pid @param {number} [clients] @returns {number[]} server, then clients */
+  addPlayTest(pid, clients = 2) {
+    const server = this.addProcess({ commandLine: `RobloxStudio -task StartServer -editpid ${pid} -numTestServerPlayersUponStartup ${clients}` }, 0, pid);
+    const players = Array.from({ length: clients }, (_, i) => this.addProcess({ commandLine: `RobloxStudio -rbxTransportToken x -instanceId StudioPlayer_${i}` }, 0, server));
+    return [server, ...players];
+  }
+
+  /** @param {number} pid */
+  async playChildren(pid) {
+    this.#maybeFail('playChildren');
+    /** @type {number[]} */
+    const out = [];
+    const walk = (/** @type {number} */ parent) => {
+      for (const [child, of] of this.parents) if (of === parent && this.processes.has(child)) { walk(child); out.push(child); }
+    };
+    walk(pid);
+    return out;
+  }
+
+  /** @param {number[]} pids */
+  async stopProcesses(pids) {
+    this.#maybeFail('stopProcesses');
+    for (const pid of pids) { this.stops.push({ pid, file: null }); this.processes.delete(pid); }
   }
 
   /** Writes a sign-in line in a new newest log. @param {'dialog'|'success'} kind @param {number} [at] */
@@ -283,6 +314,8 @@ export class FakePlaceHost {
   /** @param {number} pid @param {{file?: string|null}} [o] */
   async stopStudio(pid, { file = null } = {}) {
     this.#maybeFail('stopStudio');
+    // As on a Mac (STUDIO_CLOSE_ENDS_PLAY_CHILDREN): its test server and clients end first.
+    if (this.os === 'mac') await this.stopProcesses(await this.playChildren(pid));
     this.stops.push({ pid, file });
     const proc = this.processes.get(pid);
     this.processes.delete(pid);

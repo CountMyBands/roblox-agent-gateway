@@ -746,6 +746,26 @@ export const STUDIO_HOST_SH = Object.freeze(['/bin/sh', '-c']);
 export const STUDIO_HOST_MAC_PROCESS_LIST = 'ps -axww -o pid=,etime=,command=';
 
 /**
+ * How a Mac lists its processes with their parents, to find the Studios a Studio started (a multi-client test's
+ * server, and the clients the server starts).
+ *
+ * Why: a test's server and clients carry no place or file of the copy's on their command line; only the parent pid
+ *   ties them to it (ps on 'agent', 2026-12-06: StartServer's parent is the copy's Studio, each client's the server).
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_MAC_PROCESS_TREE = 'ps -axww -o pid=,ppid=,command=';
+
+/**
+ * Closing a Studio ends the Studios it started first (a multi-client test's server and clients), then the Studio.
+ *
+ * Why: a copy's test server and clients outlive the copy when it is killed, and stay open with no window of the
+ *   gateway's to close them (strays from hand-driven two-client tests, 2026-12-06).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: close_studio, open_test_copy, run_playtest
+ */
+export const STUDIO_CLOSE_ENDS_PLAY_CHILDREN = true;
+
+/**
  * Check whether an ended Studio is gone every (ms).
  *
  * Why: A close answers as soon as the process is gone; on a Mac SIGKILL follows after STUDIO_CLOSE_MAC_KILL_GRACE_MS of these checks.

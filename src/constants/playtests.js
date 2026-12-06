@@ -340,6 +340,104 @@ export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
 export const PLAYTESTS_SCRIPTED_PACKED_TEXT = 'Ran in {copies} instead of {asked} because {why}; the suites meant for each of the {asked} copies still ran in a fresh Play session of their own, one after another.';
 
 /**
+ * Most clients a multi-client suite plays with (a suite's `-- clients = N` line, or run_playtest's clients: N). A
+ * suite asking for more plays with this many, and the answer says so.
+ *
+ * Why: a Studio multiplayer test is a server process plus one process per client beside the copy's own Studio, each
+ *   about as heavy as a copy (ps on 'agent', 2026-12-06: 350-630 MB each at start). Two clients is four Studio
+ *   processes, the most the 24 GB Mac held without critical memory pressure (2026-12-06 readings: warn from 4 Studios).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MAX_CLIENTS = 2;
+
+/**
+ * Scripted copy slots (PLAYTESTS_SCRIPTED_MAX_COPIES) a copy running multi-client suites holds while it runs them; it
+ * waits in line until that many are free, and gives the extra back once its sessions are done. Such a copy never takes
+ * a warm copy or one handed on (each holds one slot), and its suites never share a copy or a Play session with others.
+ *
+ * Why: a server plus PLAYTESTS_SCRIPTED_MAX_CLIENTS clients is three more Studio processes on the Mac, so the copy
+ *   counts as all the scripted copies there may be at once: the Mac never runs more Studios than the measured limit
+ *   (orchestrator, 2026-12-06: "count a multi-client copy as heavier in the cap").
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS = 3;
+
+/**
+ * How long a multi-client session's server and clients get to close by themselves after the test ends, before the
+ * gateway ends them (ms).
+ *
+ * Why: StudioTestService:EndTest closes the test's Studios a moment after it answers; any still there after this
+ *   (a hang, a timeout, a crash of the test) would stay open on the Mac with no window of the gateway's to close
+ *   (two strays and a hung relaunch from hand-driven two-client tests, 2026-12-06).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS = 10_000;
+
+/**
+ * Check whether a multi-client session's server and clients have closed every (ms), within
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS.
+ *
+ * Why: the session's slots are given back as soon as its processes are gone.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS = 2_000;
+
+/**
+ * The line in a suite module that asks for clients, as a regular expression over the module's source; its group is
+ * the number. A Luau comment, so the module itself is unchanged: `-- clients = 2` in either half of the suite.
+ *
+ * The harness contract: any game's PlayTest suites follow it (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CLIENTS_LINE = '^\\s*--\\s*clients\\s*=\\s*(\\d+)\\s*$';
+
+/**
+ * The key of StudioTestService's test arguments that carries a multi-client session's request to the gateway's
+ * script in the test server; a test started without it (by hand, or a game's own) leaves that script idle.
+ *
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY = 'GatewayRunPlaytest';
+
+/**
+ * Player attribute giving each client of a multi-client session its number (1, 2, ...; players by name), so a client
+ * half knows which client it is (1 is the one t.player() and t.client() name on the server).
+ *
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE = 'PlayTestClient';
+
+/**
+ * Name of the gateway's own scripts written into a copy for multi-client sessions: a Script in ServerScriptService
+ * that runs the suites in the test server, and a LocalScript in StarterPlayerScripts that answers each client's
+ * console errors. Both are idle in any other Play and are removed after the session.
+ *
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT = 'GatewayMultiClient';
+
+/**
+ * How long a multi-client session's server waits for each client's console errors at the end (s).
+ *
+ * Why: a client that stopped answering must not hold the report; its errors are left out instead.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS = 5;
+
+/**
+ * The RemoteFunction in the harness's folder (PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER) through which the server runs a
+ * client's suite halves: invoked with {Kind = "Suite", Names = {...}}, the client answers {Cases, Found} or {Error}.
+ * A multi-client session runs every client's halves through it.
+ *
+ * The harness contract: any game's PlayTest harness follows these names (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API = 'ClientAPI';
+
+/**
  * Gap between scripted copy launches (ms).
  *
  * Why: Copies launched seconds apart can lose their Studio connection or race the Roblox sign-in.

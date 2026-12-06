@@ -777,3 +777,14 @@ export const TEST_COPIES_OPEN_FAILED_PLAIN = true;
  * What agents are told when TEST_COPIES_OPEN_FAILED_PLAIN applies; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_OPEN_FAILED_TEXT = 'The test copy failed to open on {machine}, so there is no copy to playtest in. Do not use another window (not the user\'s own Studios, not one on its Start Page): follow the error, or report the test as untested with it.';
+
+/**
+ * A multi-client test's server and clients count toward a machine's test copies (testCopies.maxPerMachine), each as
+ * one copy: a Mac with a copy running a two-client test has room for that many fewer copies.
+ *
+ * Why: each is a Studio process about as heavy as a copy (ps on 'agent', 2026-12-06: 350-630 MB each at start), and the
+ *   cap is the most Studios the Mac holds without critical memory pressure (2026-12-06 readings: warn from 4 Studios).
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_COUNT_PLAY_PROCESSES = true;

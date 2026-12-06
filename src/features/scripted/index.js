@@ -43,10 +43,12 @@ import {
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
+  PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS,
 } from '../../constants/playtests.js';
 import {
-  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
-  summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
+  reportMarkdown, requestLuau, round, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
 } from './harness.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { parseStopResult } from '../images/recordings.js';
@@ -62,8 +64,10 @@ import { parseStopResult } from '../images/recordings.js';
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
  *
  * @typedef {object} Deps  everything Studio- or disk-bound (tests pass fakes); read at call time, so setHooks may fill them later
- * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>}}} [testCopies]  the test-copies feature (required to run)
- * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[]}} [playtests]  the playtests feature: its wait_for_playtest and start_stop_play (required to run)
+ * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>, playChildren?: (target: string) => Promise<{ok: true, pids: number[]}|{ok: false, error: string}>, stopPlayChildren?: (target: string) => Promise<{ok: true, stopped: number[]}|{ok: false, error: string}>}}} [testCopies]
+ *   the test-copies feature (required to run); playChildren/stopPlayChildren: a copy's multi-client test Studios
+ * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[], playtests?: {play?: {guardedStart?: <T>(fullId: string, start: () => Promise<T>) => Promise<{ok: true, value: T}|{ok: false, error: string}>}}}} [playtests]
+ *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), and the holds before a Play it does not start (guardedStart)
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
@@ -217,6 +221,7 @@ export function createFeature(ctx) {
    * @property {string} label
    * @property {string} project   its game's project id (hand-offs)
    * @property {string} setup     its emulated device (setupOf)
+   * @property {number} weight    slots it needs at once (PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS for a multi-client copy, else 1)
    * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
    * @property {() => boolean} queued
    * @property {(handed: Warm|null) => void} resolve  null: a slot; else a copy handed on, its slot with it
@@ -261,27 +266,38 @@ export function createFeature(ctx) {
    * the copy another run of the same game handed on with its slot (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
    * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
    * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
+   * @param {number} [weight] slots needed at once (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
    * @returns {Promise<Warm|null>}
    */
-  async function takeSlot(label, queued, group, onMove, project, setup) {
-    if (running < PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running++; return null; }
+  async function takeSlot(label, queued, group, onMove, project, setup, weight = 1) {
+    if (running + weight <= PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running += weight; return null; }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) endForUpdate(label);
+    const needs = weight > 1 ? `${weight} copy slots (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
     activity.decide({
-      constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
-      summary: `${label} waits in line for a copy slot: ${running} scripted copies are open, the most at once, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`, detail: { running, label, ahead: slotQueue.length },
+      constant: weight > 1 ? 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' : 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
+      summary: `${label} waits in line for ${needs}: ${running} of ${PLAYTESTS_SCRIPTED_MAX_COPIES} scripted copy slots are taken, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`, detail: { running, label, ahead: slotQueue.length, weight },
     });
     // Nobody is using the warm copies while someone waits: they give up their slots.
     return new Promise((resolve, reject) => {
-      slotQueue.push({ group, label, project, setup, passed: 0, queued, resolve, reject, moved: onMove });
+      slotQueue.push({ group, label, project, setup, weight, passed: 0, queued, resolve, reject, moved: onMove });
       onMove();
       makeRoom(null);
     });
   }
-  function giveSlot() {
-    const next = slotQueue.shift();
-    // The slot passes on as it is: running stays the same.
-    if (next) next.resolve(null); else running--;
+  /** Gives back n slots: the first in line takes them once its whole weight fits (first come, first served). @param {number} [n] */
+  function giveSlot(n = 1) {
+    running -= n;
+    admit();
     moved();
+  }
+  /** Lets the first in line in while its weight fits; while it doesn't, warm copies give up their slots for it. */
+  function admit() {
+    while (slotQueue.length && running + slotQueue[0].weight <= PLAYTESTS_SCRIPTED_MAX_COPIES) {
+      const next = /** @type {SlotWaiter} */ (slotQueue.shift());
+      running += next.weight;
+      next.resolve(null);
+    }
+    if (slotQueue.length && warm.length) void makeRoom(null);
   }
   /**
    * Where in slotQueue a copy of this game on this setup may go (PLAYTESTS_SCRIPTED_WARM_HANDOFF): the first run of
@@ -292,7 +308,8 @@ export function createFeature(ctx) {
     if (!PLAYTESTS_SCRIPTED_WARM_HANDOFF) return -1;
     for (let i = 0; i < slotQueue.length; i++) {
       const w = slotQueue[i];
-      if (w.project === project && w.setup === setup) return i;
+      // A multi-client copy needs more slots than a handed-on copy brings.
+      if (w.weight === 1 && w.project === project && w.setup === setup) return i;
       if (w.passed >= PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED) return -1;
     }
     return -1;
@@ -520,15 +537,95 @@ export function createFeature(ctx) {
     return null;
   }
 
+  // ------------------------------------------------------------ multi-client sessions
+  // A suite asking for clients (`-- clients = N`, or clients: N) plays in a Studio multiplayer test started from the
+  // copy's Edit: a server process and N client processes beside the copy. The gateway's own script in the test server
+  // (luau/multi-server.luau) waits for every client's harness, runs the server halves there and the client halves on
+  // every client at once, and ends the test with one report, which the copy's Edit keeps for multiPollLuau. The test's
+  // Studios close with it; any left after PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS (a hang, a timeout) are ended.
+
+  /**
+   * Waits for a copy's multi-client test Studios to close by themselves, then ends any still there.
+   * @param {string} target @param {string} label
+   */
+  async function endPlayChildren(target, label) {
+    const copies = deps.testCopies?.copies;
+    if (!copies?.playChildren || !copies.stopPlayChildren) return;
+    let left = await copies.playChildren(target);
+    for (let i = 0; i < Math.ceil(PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS / PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS) && left.ok && left.pids.length; i++) {
+      await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS);
+      left = await copies.playChildren(target);
+    }
+    if (left.ok && !left.pids.length) return;
+    const stopped = await copies.stopPlayChildren(target);
+    const grace = round(PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS / SECOND);
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS', action: 'close', machine: machineOf(target), studio: target,
+      summary: stopped.ok
+        ? `${label}: ended the ${stopped.stopped.length} test ${stopped.stopped.length === 1 ? 'Studio' : 'Studios'} (pids ${stopped.stopped.join(', ')}) the multi-client test left beside ${target} after ${grace} s`
+        : `${label}: could not end the multi-client test's Studios beside ${target}: ${stopped.error}`,
+      detail: stopped.ok ? { pids: stopped.stopped } : { error: stopped.error, ...(left.ok ? { pids: left.pids } : {}) },
+    });
+  }
+
+  /**
+   * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
+   * its report, then make sure its Studios are gone and the gateway's scripts are out of the copy.
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void}} o
+   * @returns {Promise<{report: Record<string, *>, errors: string[]}>}
+   */
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap }) {
+    say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${of}`);
+    const id = `mc_${randomId()}`;
+    const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND) });
+    const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+    // The test's server waits for the clients (boot), runs the suites, then asks each client for its errors.
+    const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS;
+    let raw = 'WAITING';
+    try {
+      const guard = deps.playtests?.playtests?.play?.guardedStart;
+      const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
+      if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
+      if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+      const deadline = now() + waitMs;
+      while (raw === 'WAITING' && now() < deadline) raw = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+      lap('suites');
+    } finally {
+      say(`closing the multi-client test's Studios beside ${target}${of}`);
+      await endPlayChildren(target, label).catch(() => {});
+      await luau(target, multiCleanLuau(), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS).catch(() => null);
+      lap('stop');
+    }
+    /** @type {Record<string, *>|null} */
+    let report = null;
+    try { report = JSON.parse(raw); } catch { /* not JSON */ }
+    if (raw === 'WAITING') {
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
+        summary: `${label}: the multi-client test of ${session.join(', ')} gave no report within ${round(waitMs / SECOND)} s`, detail: { suites: session, clients, waitMs },
+      });
+    }
+    const errors = Array.isArray(report?.Errors) ? report.Errors.map(String) : [];
+    if (report && Array.isArray(report.Cases)) {
+      delete report.Errors;
+      return { report, errors };
+    }
+    const message = raw === 'WAITING' ? `no report from the multi-client test within ${round(waitMs / SECOND)}s` : String(report?.Error ?? raw).slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
+    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors };
+  }
+
   // ------------------------------------------------------------ one copy's share
 
   /**
    * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number}} o
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
+   *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1 }) {
+    // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
+    const weight = clients > 1 ? Math.min(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MAX_COPIES) : 1;
     /** @type {Record<string, number>} */
     const timing = {};
     /** @type {Record<string, *>} */
@@ -556,8 +653,9 @@ export function createFeature(ctx) {
     const setup = setupOf(device, orientation);
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
-    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 ? takeWarm(project.id, setup) : null;
-    if (!reuse) reuse = await takeSlot(label, () => !callCtx.started?.(), group, inLine, project.id, setup);
+    // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
+    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 && weight === 1 ? takeWarm(project.id, setup) : null;
+    if (!reuse) reuse = await takeSlot(label, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
     const slotAt = now();
     /** @type {string|null} */
     let target = null;
@@ -633,6 +731,12 @@ export function createFeature(ctx) {
       const playable = sessions.filter((x) => x.length);
       for (const [n, session] of playable.entries()) {
         const of = playable.length > 1 ? ` (Play session ${n + 1} of ${playable.length})` : '';
+        if (clients > 1) {
+          const played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap });
+          reports.push(played.report);
+          logged.push(...played.errors);
+          continue;
+        }
         say(`waiting for a Play turn on ${target}${of}`);
         let turn = await callPlay('wait_for_playtest', { target_studio_id: target, label, wait_seconds: PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS });
         const ticket = valueOf(turn.result)?.ticket;
@@ -721,6 +825,8 @@ export function createFeature(ctx) {
     } finally {
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
       if (target) { holds.push(now() - slotAt); holds.splice(0, Math.max(0, holds.length - PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES)); }
+      // A multi-client copy's test Studios are gone (multiSession): it goes on as any copy, with one slot.
+      if (weight > 1) giveSlot(weight - 1);
       // stop() may have closed it already.
       const open = target !== null && openCopies.has(target);
       const notKept = !open ? null : warmRefusal({ sha256, runs, out });
@@ -769,20 +875,43 @@ export function createFeature(ctx) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: tests.units.map((u) => u.name), suites: available } };
     }
     const code = await codeInfo(repoDir, git);
-    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, suites.length)));
+    // Multi-client suites (`-- clients = N`, or clients: N for every suite asked) play apart from the rest: in a copy of
+    // their own, each in a multiplayer test of its own (never packed with others), at most PLAYTESTS_SCRIPTED_MAX_CLIENTS clients.
+    const askedClients = args.clients == null ? null : Math.max(1, Math.trunc(Number(args.clients)) || 1);
+    const wantsClients = (/** @type {string} */ name) => askedClients ?? suiteClients(tests, name);
+    const over = suites.filter((name) => wantsClients(name) > PLAYTESTS_SCRIPTED_MAX_CLIENTS);
+    if (over.length) {
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_CLIENTS', action: 'other',
+        summary: `${label}: ${over.join(', ')} asked for more than ${PLAYTESTS_SCRIPTED_MAX_CLIENTS} clients; they play with ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}`, detail: { suites: over, most: PLAYTESTS_SCRIPTED_MAX_CLIENTS },
+      });
+    }
+    /** @type {Map<number, string[]>} multi-client suites by their number of clients */
+    const multi = new Map();
+    for (const name of suites) {
+      const n = Math.min(wantsClients(name), PLAYTESTS_SCRIPTED_MAX_CLIENTS);
+      if (n > 1) multi.set(n, [...(multi.get(n) ?? []), name]);
+    }
+    const solo = suites.filter((name) => Math.min(wantsClients(name), PLAYTESTS_SCRIPTED_MAX_CLIENTS) <= 1);
+    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, solo.length)));
     // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
-    const { copies, why } = copiesNow(asked, label, suites.length);
+    const { copies, why } = solo.length > 1 ? copiesNow(asked, label, solo.length) : { copies: asked, why: null };
     // The suites each asked-for copy would run; a packed copy runs those of several, each in a Play session of its own.
-    const wanted = suites.length ? partition(suites, asked) : [[]];
+    const wanted = solo.length ? partition(solo, asked) : (multi.size ? [] : [[]]);
     /** @type {string[][][]} */
     const buckets = Array.from({ length: Math.min(copies, wanted.length) }, () => []);
     wanted.forEach((g, i) => buckets[i % buckets.length].push(g));
     const packed = why ? fill(PLAYTESTS_SCRIPTED_PACKED_TEXT, { copies: `${buckets.length} ${buckets.length === 1 ? 'copy' : 'copies'}`, asked, why }) : null;
+    // Each copy's share: the solo copies first (they take their slots before a multi-client copy waits for its), then one
+    // copy per number of clients with each of its suites in a multiplayer test of its own.
+    /** @type {{sessions: string[][], clients: number}[]} */
+    const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
-    const runs = await Promise.all(buckets.map((bucket, i) => runInCopy(project, tests, label, callCtx, {
-      unit: wantUnits && first(i), filter: args.filter, suites: bucket.flat(), sessions: bucket, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
-      device: args.device, orientation: args.orientation, clip: args.clip === true && first(i), onOpened,
-    })));
+    const runs = await Promise.all(shares.map((share, i) => runInCopy(project, tests, label, callCtx, {
+      unit: wantUnits && first(i), filter: args.filter, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
+      ...(share.clients > 1 ? { clients: share.clients, clip: false } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
+    }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
     const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
     /** @type {Record<string, *>} */
@@ -796,7 +925,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),
@@ -1103,6 +1232,7 @@ export function createFeature(ctx) {
         unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
         copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
+        clients: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_CLIENTS, description: `Play every suite asked with a server and this many clients, each suite in its own test. A suite can ask itself with a '-- clients = ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}' line.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },

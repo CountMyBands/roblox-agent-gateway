@@ -261,6 +261,35 @@ test('RECORDINGS_HOLD_PLAY_STARTS: start_stop_play waits on beforePlayStart befo
   assert.deepEqual(order.slice(2), ['before mac:b', 'after mac:b'], 'a start Studio refuses still ends the hold');
 });
 
+test("guardedStart: a Play the gateway starts another way (run_playtest's multi-client test) gets start_stop_play's refusal, warm-up and recordings hold", async (t) => {
+  const order = [];
+  let now = Date.parse('2026-12-06T10:00:00Z');
+  const s = setup([fakeBackend('mac', [{ id: 'a', name: 'A' }])], {
+    now: () => now, values: { machines: { mac: { 'playtests.warmupSeconds': 10 } } },
+    hooks: {
+      openedAs: () => ({ launched: true, connectedAt: now - 4000 }),
+      beforePlayStart: async (id) => { order.push(`before ${id}`); },
+      afterPlayStart: (id) => { order.push(`after ${id}`); },
+    },
+  });
+  t.after(s.stop);
+  const started = await s.feature.playtests.play.guardedStart('mac:a', async () => { order.push('start'); return 'STARTED'; });
+  assert.deepEqual(started, { ok: true, value: 'STARTED' });
+  assert.deepEqual(s.slept, [6000], 'held until the window is playtests.warmupSeconds old');
+  assert.deepEqual(order, ['before mac:a', 'start', 'after mac:a']);
+  // A start that throws still ends the hold.
+  await assert.rejects(s.feature.playtests.play.guardedStart('mac:a', async () => { throw new Error('no'); }), /no/);
+  assert.deepEqual(order.slice(3), ['before mac:a', 'after mac:a']);
+  // Where agents may not play, nothing starts.
+  const off = setup([fakeBackend('mac', [{ id: 'a', name: 'A' }])], { values: { machines: { mac: { 'tools.disabled': ['start_stop_play'] } } } });
+  t.after(off.stop);
+  let ran = false;
+  const refused = await off.feature.playtests.play.guardedStart('mac:a', async () => { ran = true; });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /^Play is turned off for agents on 'mac:a'/);
+  assert.equal(ran, false);
+});
+
 test('a call that fails mid transition gets a hint saying which mode Studio settled in', async (t) => {
   const mac = fakeBackend('mac', [{ id: 'a', name: 'A' }]);
   const s = setup([mac]);

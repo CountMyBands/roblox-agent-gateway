@@ -37,8 +37,9 @@ import {
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
-  TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES,
+  TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
 } from '../../constants/testCopies.js';
+import { parseProcessRole } from '../studios/identity.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
 import { ACCOUNTS_COOKIE_USER_AGENT } from '../../constants/accounts.js';
@@ -484,7 +485,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       /** @type {number} */
       let open;
       try {
-        open = (await reach.host.listStudioProcesses()).filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length + mine.length;
+        const procs = await reach.host.listStudioProcesses();
+        open = procs.filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length + mine.length;
+        // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do.
+        if (TEST_COPIES_COUNT_PLAY_PROCESSES) open += procs.filter((p) => { const { role } = parseProcessRole(p); return role === 'server' || role === 'client'; }).length;
       } catch (e) {
         last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errText(e)}`, detail: { machine } };
         reasons.push(`could not check the Studios open on '${machine}'`);
@@ -1076,8 +1080,54 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return listed + (kind === 'test' ? startingOn(machine).filter((s) => !s.file).length : 0);
   };
 
+  /**
+   * A test copy's own Studio process (the recorded pid while it still holds the copy's file, else by file), as
+   * closeCopy finds it. @param {string} targetStudioId
+   * @returns {Promise<{ok: true, host: import('../../machines/placeHost.js').PlaceHost, pid: number|null}|{ok: false, error: string}>}
+   */
+  async function copyProcess(targetStudioId) {
+    const copy = testCopyOf(String(targetStudioId || '').trim());
+    if (!copy) return { ok: false, error: `'${targetStudioId}' is not a test copy the gateway opened.` };
+    const reach = hostFor(copy.machine);
+    if ('problem' in reach) return { ok: false, error: reach.problem.summary };
+    /** @type {import('../../machines/placeHost.js').PlaceProcess[]} */
+    let procs;
+    try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, error: `Could not list the Studios on '${copy.machine}': ${errText(e)}` }; }
+    const proc = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file))) || procs.find((p) => sameFile(p.file, copy.file));
+    return { ok: true, host: reach.host, pid: proc?.pid ?? null };
+  }
+
+  /**
+   * The Studios a test copy started that are still running (a multi-client test's server and clients; run_playtest).
+   * @param {string} targetStudioId @returns {Promise<{ok: true, pids: number[]}|{ok: false, error: string}>}
+   */
+  async function playChildren(targetStudioId) {
+    const found = await copyProcess(targetStudioId);
+    if (!found.ok) return found;
+    if (!found.host.playChildren) return { ok: false, error: 'this machine cannot list the Studios a Studio started' };
+    if (found.pid === null) return { ok: true, pids: [] };
+    try { return { ok: true, pids: await found.host.playChildren(found.pid) }; } catch (e) { return { ok: false, error: errText(e) }; }
+  }
+
+  /**
+   * Ends the Studios a test copy started (a multi-client test's server and clients), leaving the copy open.
+   * @param {string} targetStudioId @returns {Promise<{ok: true, stopped: number[]}|{ok: false, error: string}>}
+   */
+  async function stopPlayChildren(targetStudioId) {
+    const found = await copyProcess(targetStudioId);
+    if (!found.ok) return found;
+    if (!found.host.playChildren || !found.host.stopProcesses) return { ok: false, error: 'this machine cannot end the Studios a Studio started' };
+    if (found.pid === null) return { ok: true, stopped: [] };
+    try {
+      const pids = await found.host.playChildren(found.pid);
+      if (pids.length) await found.host.stopProcesses(pids);
+      return { ok: true, stopped: pids };
+    } catch (e) { return { ok: false, error: errText(e) }; }
+  }
+
   return {
     open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
+    playChildren, stopPlayChildren,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */

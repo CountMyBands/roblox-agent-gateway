@@ -21,7 +21,8 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import { RECORDINGS_CAPTURE_FOLDER_MAC } from '../../constants/capture.js';
 import {
-  STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE, STUDIO_HOST_MAC_PROCESS_LIST,
+  STUDIO_CLOSE_ENDS_PLAY_CHILDREN, STUDIO_CLOSE_MAC_KILL_GRACE_MS, STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE,
+  STUDIO_HOST_MAC_PROCESS_LIST, STUDIO_HOST_MAC_PROCESS_TREE,
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
   STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
@@ -97,6 +98,17 @@ export function macStop(pid, file = null) {
     + `if kill -0 ${p} 2>/dev/null; then kill -9 ${p}; sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; fi; if kill -0 ${p} 2>/dev/null; then echo ${MARK}false; else echo ${MARK}true${remove}; fi`;
 }
 
+/**
+ * SIGTERM to several processes, a few seconds of checks, then SIGKILL to any left; true once all are gone.
+ * @param {number[]} pids
+ */
+export function macStopAll(pids) {
+  const list = pids.map(checkPid).join(' ');
+  const anyAlive = 'a=0; for p in $pp; do kill -0 $p 2>/dev/null && a=1; done';
+  return `pp='${list}'; kill $pp 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
+    + `k=0; for p in $pp; do kill -0 $p 2>/dev/null && kill -9 $p && k=1; done; [ $k = 1 ] && sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; ${anyAlive}; if [ $a = 0 ]; then echo ${MARK}true; else echo ${MARK}false; fi`;
+}
+
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
@@ -149,6 +161,38 @@ export function parseMacProcesses(stdout) {
   return out;
 }
 
+/**
+ * The Studios a Studio started, from `ps -o pid=,ppid=,command=` output: every Studio process below it in the process
+ * tree (a multi-client test's server, and the clients the server starts), deepest first. Other children (a crash
+ * handler) are left alone, and so is anything below them.
+ * @param {string} stdout @param {number} pid @returns {number[]}
+ */
+export function macPlayChildren(stdout, pid) {
+  /** @type {Map<number, {pid: number, studio: boolean}[]>} */
+  const byParent = new Map();
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!match) continue;
+    const [, child, parent, command] = match;
+    const kids = byParent.get(Number(parent)) ?? [];
+    kids.push({ pid: Number(child), studio: STUDIO_BINARY.test(command) });
+    byParent.set(Number(parent), kids);
+  }
+  /** @type {number[]} */
+  const out = [];
+  const seen = new Set([pid]);
+  const walk = (/** @type {number} */ parent) => {
+    for (const child of byParent.get(parent) ?? []) {
+      if (seen.has(child.pid) || !child.studio) continue;
+      seen.add(child.pid);
+      walk(child.pid);
+      out.push(child.pid);
+    }
+  };
+  walk(pid);
+  return out;
+}
+
 // ------------------------------------------------------------ the host
 
 /**
@@ -183,7 +227,23 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
     },
 
     async stopStudio(pid, { file = null } = {}) {
+      checkPid(pid);
+      // STUDIO_CLOSE_ENDS_PLAY_CHILDREN: its test server and clients first; once it is gone they belong to no one.
+      if (STUDIO_CLOSE_ENDS_PLAY_CHILDREN) {
+        const children = await this.playChildren(pid).catch(() => []);
+        if (children.length) await this.stopProcesses(children).catch(() => {});
+      }
       if (!saidTrue(await sh(macStop(pid, file)))) throw new Error(`process ${pid} is still running after SIGKILL`);
+    },
+
+    async playChildren(pid) {
+      const p = checkPid(pid);
+      return macPlayChildren(await sh(STUDIO_HOST_MAC_PROCESS_TREE), p);
+    },
+
+    async stopProcesses(pids) {
+      if (!pids.length) return;
+      if (!saidTrue(await sh(macStopAll(pids)))) throw new Error(`processes ${pids.join(', ')} are still running after SIGKILL`);
     },
 
     async writePlace(name, bytes) {

@@ -412,6 +412,32 @@ test('copies being built or launched count against the limit, so agents asking t
   assert.equal(s.hosts.get('agent').launches.length, 2, 'only two Studios were launched');
 });
 
+test("a multi-client test's server and clients take room as copies (TEST_COPIES_COUNT_PLAY_PROCESSES); its copy finds and ends them, and closing the copy ends them first (STUDIO_CLOSE_ENDS_PLAY_CHILDREN)", async () => {
+  const s = await setup(CAP(4));
+  const host = s.hosts.get('agent');
+  const a = await s.open({ project: 'harbor', purpose: 'duel' });
+  assert.equal(a.ok, true, JSON.stringify(a));
+  const id = a.opened.target_studio_id;
+  const copyPid = [...host.processes.values()].find((p) => p.file === a.file).pid;
+  const [server, ...players] = host.addPlayTest(copyPid, 2);
+  assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [...players, server] });
+  // The copy, its server and two clients: four of four.
+  const b = await s.open({ project: 'harbor', purpose: 'next' });
+  assert.equal(b.ok, false);
+  assert.match(b.error, /'agent' already has 4 test copies open, its limit/);
+  // Ended on their own, the copy stays open.
+  assert.deepEqual(await s.tc.copies.stopPlayChildren(id), { ok: true, stopped: [...players, server] });
+  assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [] });
+  assert.ok(host.processes.has(copyPid));
+  // close_studio on a copy still running a test ends the test's Studios too.
+  const again = host.addPlayTest(copyPid, 2);
+  const closed = await s.close(id);
+  assert.equal(closed.closed, true, JSON.stringify(closed));
+  for (const pid of [copyPid, ...again]) assert.equal(host.processes.has(pid), false, `pid ${pid} is gone`);
+  assert.deepEqual(await s.tc.copies.playChildren(id), { ok: true, pids: [] });
+  assert.deepEqual(await s.tc.copies.playChildren('agent:nope'), { ok: false, error: "'agent:nope' is not a test copy the gateway opened." });
+});
+
 test('a copy closed with close_studio wakes an agent waiting for room at once', async () => {
   const s = await setup(CAP(1));
   const a = await s.open({ project: 'harbor' });
