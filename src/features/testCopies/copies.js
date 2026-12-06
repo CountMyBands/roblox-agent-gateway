@@ -34,7 +34,7 @@ import {
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -865,7 +865,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const [key, r] of registry) {
       const launch = launcher.stateOf(r.machine, r.file);
       const ended = launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened && !making(r);
-      const stale = !r.opened && t - Date.parse(r.openedAt) > TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY;
+      // A copy built with open: false leaves after TEST_COPIES_BUILT_KEEP_MINUTES (never while it is being opened).
+      const stale = !r.opened && !making(r) && t - Date.parse(r.openedAt) > Math.min(TEST_COPIES_BUILT_KEEP_MINUTES * MINUTE, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY);
       if (ended || stale) { registry.delete(key); changed = true; continue; }
       const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
       const used = target ? lastUsed.get(target) : undefined;

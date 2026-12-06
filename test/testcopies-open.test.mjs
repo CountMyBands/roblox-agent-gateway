@@ -467,3 +467,14 @@ test("the user's Restart on a copy keeps its file and purpose (even with edits);
   assert.equal(stopped.unsaved_work, 'test_copy');
   assert.deepEqual(s.tc.copies.list(), [], 'closed and gone from the list');
 });
+
+test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false (never opened) leaves the list after a few minutes, not days', async () => {
+  const s = await setup();
+  const r = await s.open({ project: 'harbor', open: false, purpose: 'download check' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['download check', 'built']]);
+  s.clock.advance(9 * 60 * 1000);
+  assert.equal(s.tc.copies.list().length, 1, 'still there within the window (an agent may open it)');
+  s.clock.advance(2 * 60 * 1000);
+  assert.deepEqual(s.tc.copies.list(), [], 'gone from the list and Devices');
+});

@@ -223,6 +223,17 @@ export const TEST_COPIES_MACHINE_FOLDER_WINDOWS = '%LOCALAPPDATA%\\RAG\\places';
 export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
 
 /**
+ * Minutes a copy built with open: false (delivered, never opened) stays on the copy list; then it leaves the list and Devices. Its file
+ * stays on the machine until TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, and an open_place of it after that is an ordinary window.
+ *
+ * Why: the rebuild worker's own download check (open_test_copy {open: false}, 2026-12-05 23:35Z) sat greyed out under the Mac's Test copies
+ * for hours, and Devices counted it ("5 of 4"); a built record only left after TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS.
+ * Learned from: 2026-12-05, the user ("what is wrong with JB download check, it's just not doing anything")
+ * Applies to: open_test_copy, Devices
+ */
+export const TEST_COPIES_BUILT_KEEP_MINUTES = 10;
+
+/**
  * Clear the copy folder of files older than (days).
  *
  * Why: Copies left behind by crashes are deleted on each delivery so they don't fill the machine's disk.
