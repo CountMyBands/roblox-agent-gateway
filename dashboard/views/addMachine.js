@@ -12,7 +12,7 @@
 // (the full SHA256 fingerprint on hover), and a machine without Studio is
 // added with its Studio row in amber and one line on what to do.
 import { h, render, icon, poll, humanError } from '../ui.js';
-import { get, post, isHub } from '../api.js';
+import { get, post, del, isHub } from '../api.js';
 
 export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }];
 const SOON = 'Coming soon';
@@ -55,6 +55,18 @@ export function shortKey(fp) {
 /** The hub address as the app takes it: host:port, without the scheme. @param {{kind: string, url: string}|null|undefined} hub */
 export function hubShown(hub) {
   return hub?.url ? String(hub.url).replace(/^https?:\/\//, '').replace(/\/$/, '') : '';
+}
+
+/**
+ * Cancel on the Code tab: a code still waiting is dropped on the hub (DELETE /api/devices/pairing), so it
+ * pairs nothing after the user said Cancel. A failed drop still closes; the code then runs out on its own.
+ * @param {{state: string, value: string|null}} code @param {() => Promise<*>} drop
+ */
+export async function dropWaitingCode(code, drop) {
+  if (code.state !== 'waiting' || !code.value) return false;
+  try { await drop(); } catch { return false; }
+  code.state = 'none'; code.value = null;
+  return true;
 }
 
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (hash: string) => void}} ctx */
@@ -104,7 +116,8 @@ export function mount(ctx) {
 
   /** The one line under the Code tab, and its buttons. */
   function codeFoot() {
-    const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: () => ctx.closeOverlay() }, label);
+    // Cancel drops a code still waiting, so it can no longer pair anything (QA 2026-12-06); Close (after pairing) only closes.
+    const close = (label = 'Cancel') => h('button', { type: 'button', class: 'btn', 'data-autofocus': '', onclick: async () => { if (label === 'Cancel') await dropWaitingCode(code, () => del('/devices/pairing')); ctx.closeOverlay(); } }, label);
     if (!hub) return [h('div', { class: 'addm-line' }, 'Only the hub can pair machines'), h('div', { class: 'r' }, close('Close'))];
     if (code.error) return [h('div', { class: 'addm-line', role: 'alert', title: code.error }, h('span', { class: 'dot bad' }), h('span', { class: 't' }, code.error)), h('div', { class: 'r' }, close(), h('button', { type: 'button', class: 'btn primary', onclick: newCode }, 'New code'))];
     if (code.busy) return [h('div', { class: 'addm-line' }, h('span', { class: 'ring' }), 'Making a code…'), h('div', { class: 'r' }, close())];

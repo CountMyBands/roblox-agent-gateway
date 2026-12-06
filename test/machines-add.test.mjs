@@ -446,6 +446,25 @@ test('the window\'s helpers: minutes left and the SSH check marks', async () => 
   assert.equal(A.shortKey(null), '');
 });
 
+test('Add a machine › Cancel drops a code still waiting, so it pairs nothing (QA 2026-12-06: it stayed valid 10 min)', async () => {
+  globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '' });
+  globalThis.sessionStorage = /** @type {*} */ ({ getItem: () => null, setItem: () => {} });
+  globalThis.history = /** @type {*} */ ({ replaceState: () => {} });
+  const A = await import('../dashboard/views/addMachine.js');
+  const g = await gateway();
+  try {
+    const made = await g.api('POST', '/devices/pairing');
+    assert.equal(made.status, 201, made.text);
+    const code = { state: 'waiting', value: made.body.code };
+    assert.equal(await A.dropWaitingCode(code, () => g.api('DELETE', '/devices/pairing')), true);
+    assert.deepEqual([code.state, code.value], ['none', null]);
+    assert.equal((await g.api('GET', '/devices/pairing')).body.state, 'none');
+    const late = await g.api('POST', '/pair', { code: CODE, hostname: 'Late-PC', os: 'win32' }, { as: null });
+    assert.notEqual(late.status, 201, 'the cancelled code pairs nothing');
+    assert.equal(await A.dropWaitingCode({ state: 'paired', value: null }, async () => { throw new Error('never called'); }), false, 'after pairing, Close only closes');
+  } finally { await g.close(); }
+});
+
 test('G15: a secret store that fails while pairing leaves no machine behind that could never sign in', async () => {
   const { MemorySecretStore } = await import('../src/secrets/index.js');
   const { DEVICES_TOKEN_SECRET_PREFIX } = await import('../src/constants/devices.js');
