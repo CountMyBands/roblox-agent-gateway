@@ -191,6 +191,16 @@ test('Connect copies the real MCP URL for every agent; Add a machine has Code an
   assert.deepEqual(A.TABS.map((t) => t.label), ['Code', 'SSH']);
 });
 
+test('Jump to finds Settings pages by name or by a setting on them ("port" finds Network; QA 2026-12-06: it found none)', async () => {
+  const J = await import('../dashboard/jump.js');
+  assert.deepEqual(J.SETTINGS_JUMP.map((p) => p.id).filter((id) => id !== 'changes'), Object.keys(S.PAGES), 'every Settings page, in its order');
+  for (const p of J.SETTINGS_JUMP.filter((x) => x.id !== 'changes')) assert.equal(p.title, S.PAGES[p.id].title, p.id);
+  assert.deepEqual(J.settingsJumpRows('port'), [{ label: 'Network', sub: 'Settings', hash: '#/settings/network', ic: 'settings' }]);
+  assert.deepEqual(J.settingsJumpRows('screening').map((r) => r.hash), ['#/settings/uploads']);
+  assert.deepEqual(J.settingsJumpRows('undo').map((r) => r.hash), ['#/settings/changes']);
+  assert.deepEqual(J.settingsJumpRows(''), [], 'an empty query keeps the list short');
+});
+
 test("Connect's VS Code tab shows only VS Code, not claude-code or codex (QA 2026-12-06: it said 'Claude Code connected')", () => {
   const vscode = C.CLIENTS.find((c) => c.id === 'vscode');
   const at = '2026-12-06T03:00:00.000Z';

@@ -10,6 +10,7 @@
 // (the error goes to the console), and the sidebar keeps working.
 import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
+import { settingsJumpRows } from './jump.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
 const VIEW_LOAD_TIMEOUT_MS = 8000;
@@ -295,6 +296,7 @@ function buildJumpRows(q) {
     if (match(tab.label, 'tab page')) things.push({ label: tab.label, sub: '', hash: `#/${tab.id}`, ic: tab.icon });
   }
   if (match('Settings', 'rules preferences')) things.push({ label: 'Settings', sub: '', hash: '#/settings', ic: 'settings' });
+  things.push(...settingsJumpRows(t));
   if (match('Connect', 'mcp client claude codex cursor')) things.push({ label: 'Connect', sub: '', hash: '#/connect', ic: 'connect' });
   if (things.length) groups.push({ group: t ? 'Matches' : 'Go to', rows: things.slice(0, t ? 12 : 8) });
   return groups;
