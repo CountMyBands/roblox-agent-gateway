@@ -107337,7 +107337,8 @@ function App:init()
 	})
 
 	-- RAG's logo on the toolbar only where this place may load it (Icons): else Rojo's R.
-	Icons.check(function()
+	-- In a place the gateway serves, the first project list also probes it (applyGatewayAnswer).
+	self.useRagIcon = function()
 		self:setState(function(state)
 			return {
 				toolbarIcon = if state.toolbarIcon == Assets.Images.PluginButtonWarning
@@ -107345,7 +107346,8 @@ function App:init()
 					else Icons.normal(),
 			}
 		end)
-	end)
+	end
+	Icons.check(self.useRagIcon)
 
 	self.automationApi = AutomationApi.new(self)
 	self.lastExternalStatus = self:getExternalStatus()
@@ -107430,6 +107432,8 @@ function App:applyGatewayAnswer(answer)
 		-- Studios on this machine sync only what the user picks on the dashboard.
 		gatewayPickOnly = answer.pickOnly == true,
 	})
+	-- A place the gateway serves: RAG's logo is shared with it, so try it once (Icons.probe).
+	Icons.probe(answer.projects, self.useRagIcon)
 end
 
 -- The gateway did not answer (or refused this plugin: message says why).
@@ -118064,16 +118068,26 @@ return {
           <string name="Name">Icons</string>
           <string name="Source"><![CDATA[--[[
 	The toolbar's and notifications' icon. RAG's hub logo is an uploaded image
-	(Assets.Images.GatewayButton), and Studio refuses an uploaded image in a
-	place whose owner may not use it: in a group's game, Output fills with
-	"Unable to load plugin icon ... User is not authorized to access Asset" and
-	the button is blank. So RAG's logo is used only where it can load: a local
-	file (PlaceId 0), or a place owned by whoever owns the image. Everywhere
-	else Rojo's own public R mark, which loads in any place. The check asks
-	the image's owner (MarketplaceService), never loads the image itself, and
-	starts on Rojo's mark until it answers.
+	(Assets.Images.GatewayButton, and GatewayButtonWarning), and Studio refuses
+	an uploaded image in an experience that has no permission to use it: Output
+	fills with "The experience doesn't have access permission to use asset id
+	..." and "Unable to load plugin icon", and the button is blank. So the
+	toolbar starts on Rojo's own public R, which loads anywhere, and switches
+	to RAG's logo once it is known to load here:
+
+	  check   a local file (PlaceId 0), or a place owned by whoever owns the
+	          image: asked through MarketplaceService, nothing is loaded
+	  probe   a place the gateway serves (one of its Rojo projects' places):
+	          the images' owner shares them with those experiences in Creator
+	          Hub (Permissions, Add experiences), so the logo is loaded once,
+	          off screen, and used only if both images load
+
+	Loading an image the experience may not use writes one error to Output,
+	so nothing is loaded in any other place: someone else's game always gets
+	Rojo's R, quietly.
 ]]
 
+local ContentProvider = game:GetService("ContentProvider")
 local MarketplaceService = game:GetService("MarketplaceService")
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -118082,8 +118096,10 @@ local Plugin = Rojo.Plugin
 local Assets = require(Plugin.Assets)
 
 local Icons = {
-	-- RAG's logo can load in this place (set by check).
+	-- RAG's logo loads in this place (set by check or probe).
 	rag = false,
+	-- probe ran (it loads at most once per session).
+	probed = false,
 }
 
 function Icons.normal(): string
@@ -118097,6 +118113,13 @@ end
 -- The id inside an "rbxassetid://123" string.
 local function idOf(content: string): number?
 	return tonumber(string.match(content, "%d+$"))
+end
+
+local function use(onChange)
+	if not Icons.rag then
+		Icons.rag = true
+		onChange(true)
+	end
 end
 
 --[[
@@ -118125,9 +118148,62 @@ function Icons.check(onChange)
 			end)
 			usable = ok and Icons.placeMayUse(info, game.PlaceId, game.CreatorType, game.CreatorId)
 		end
-		if usable and not Icons.rag then
-			Icons.rag = true
-			onChange(true)
+		if usable then
+			use(onChange)
+		end
+	end)
+end
+
+--[[
+	Whether this place is one the gateway serves: a project in its list names
+	it (placeMatches, or the place id among placeIds). Only such a place is
+	probed.
+]]
+function Icons.served(projects, placeId: number): boolean
+	if placeId == 0 or type(projects) ~= "table" then
+		return false
+	end
+	for _, project in projects do
+		if type(project) == "table" then
+			if project.placeMatches == true then
+				return true
+			end
+			if type(project.placeIds) == "table" and table.find(project.placeIds, placeId) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Whether one image loads here, from an off-screen ImageLabel (a bare id string can fail uncached).
+local function loads(content: string): boolean
+	local image = Instance.new("ImageLabel")
+	image.Image = content
+	local status = nil
+	local ok = pcall(function()
+		ContentProvider:PreloadAsync({ image }, function(_, fetched)
+			status = fetched
+		end)
+	end)
+	image:Destroy()
+	return ok and status == Enum.AssetFetchStatus.Success
+end
+
+--[[
+	In a place the gateway serves, loads RAG's two images once, off screen,
+	and calls onChange(true) if both load. The warning image is tried only
+	after the normal one loads, so a place without permission logs one error,
+	not two.
+]]
+function Icons.probe(projects, onChange)
+	if Icons.rag or Icons.probed or not Icons.served(projects, game.PlaceId) then
+		return
+	end
+	Icons.probed = true
+	task.spawn(function()
+		if loads(Assets.Images.GatewayButton) and loads(Assets.Images.GatewayButtonWarning) then
+			use(onChange)
 		end
 	end)
 end

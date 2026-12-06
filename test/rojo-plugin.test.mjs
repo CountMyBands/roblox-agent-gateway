@@ -144,10 +144,19 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // The toolbar shows RAG's uploaded logo only where the place may load it, else Rojo's public R.
   const icons = child(plugin, 'Icons').props.Source;
   assert.match(icons, /then Assets\.Images\.GatewayButton else Assets\.Images\.PluginButton/);
-  assert.match(icons, /GetProductInfo\(/, 'asks who owns the image, never loads it');
+  assert.match(icons, /GetProductInfo\(/, 'asks who owns the image first, which loads nothing');
+  // A place the gateway serves (the user shares the images with those experiences) loads them once, off screen,
+  // from an ImageLabel (a bare id string fails uncached); any other place is never probed, so it logs nothing.
+  assert.match(icons, /function Icons\.probe\(projects, onChange\)/);
+  assert.match(icons, /not Icons\.served\(projects, game\.PlaceId\)/, 'only a place the gateway serves is probed');
+  assert.match(icons, /Instance\.new\("ImageLabel"\)/);
+  assert.match(icons, /status == Enum\.AssetFetchStatus\.Success/);
+  assert.match(icons, /loads\(Assets\.Images\.GatewayButton\) and loads\(Assets\.Images\.GatewayButtonWarning\)/,
+    'both images must load, the warning one only after the normal one');
   const app = child(plugin, 'App').props.Source;
   assert.doesNotMatch(app, /Assets\.Images\.GatewayButton/, 'the App never names the uploaded icon directly');
-  assert.match(app, /Icons\.check\(/);
+  assert.match(app, /Icons\.check\(self\.useRagIcon\)/);
+  assert.match(app, /Icons\.probe\(answer\.projects, self\.useRagIcon\)/, "the gateway's answer probes a served place");
   const page = panel('ProjectsPage');
   assert.match(page, /Brand = e\(Header,/, "the page's header is the branded one");
   assert.match(page, /e\(ProjectCard, \{/);

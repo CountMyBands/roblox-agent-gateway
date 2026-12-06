@@ -157,7 +157,8 @@ function App:init()
 	})
 
 	-- RAG's logo on the toolbar only where this place may load it (Icons): else Rojo's R.
-	Icons.check(function()
+	-- In a place the gateway serves, the first project list also probes it (applyGatewayAnswer).
+	self.useRagIcon = function()
 		self:setState(function(state)
 			return {
 				toolbarIcon = if state.toolbarIcon == Assets.Images.PluginButtonWarning
@@ -165,7 +166,8 @@ function App:init()
 					else Icons.normal(),
 			}
 		end)
-	end)
+	end
+	Icons.check(self.useRagIcon)
 
 	self.automationApi = AutomationApi.new(self)
 	self.lastExternalStatus = self:getExternalStatus()
@@ -250,6 +252,8 @@ function App:applyGatewayAnswer(answer)
 		-- Studios on this machine sync only what the user picks on the dashboard.
 		gatewayPickOnly = answer.pickOnly == true,
 	})
+	-- A place the gateway serves: RAG's logo is shared with it, so try it once (Icons.probe).
+	Icons.probe(answer.projects, self.useRagIcon)
 end
 
 -- The gateway did not answer (or refused this plugin: message says why).
