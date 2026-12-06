@@ -134,7 +134,7 @@ export function createFeature(ctx) {
     sleep, managerPort: managerPort ?? ROJO_MANAGER_PORT, remote: remoteFor,
     // Every polling pass frees leases whose windows have been gone too long, and keeps the tunnels in line (a machine allowed to sync since);
     // windows still on an older plugin are restarted when due (pluginUpdates.js).
-    onTick: () => { sync.sweep(); void links.reconcile(leases.list()); void updates.tick(); },
+    onTick: () => { sync.sweep(); noteSyncs(); void links.reconcile(leases.list()); void updates.tick(); },
   });
   const links = createLinks({
     rules, activity, router, projects, now, sleep, managerPort, ...(deps.spawn ? { spawn: deps.spawn } : {}),
@@ -205,9 +205,28 @@ export function createFeature(ctx) {
     saveLeases();
   }
 
-  /** A lease changed: save it, then bring the tunnels and serve addresses in line. */
+  /** The projects a window held at the last look (noteSyncs). @type {Set<string>} */
+  let heldBefore = new Set();
+  /**
+   * Projects' lastSyncedAt (the user: sort the Projects page "by recently synced too"):
+   * a project whose sync started or stopped since the last look is marked now
+   * and the projects file saved. Run on every lease change and every polling
+   * pass, so a lease freed by any path counts. A project synced right now
+   * reads now (syncedAt).
+   */
+  function noteSyncs() {
+    const held = new Set(leases.list().filter((e) => e.holder).map((e) => e.project));
+    const moved = [...held].filter((id) => !heldBefore.has(id)).concat([...heldBefore].filter((id) => !held.has(id)));
+    heldBefore = held;
+    if (moved.length) projects.markSynced(moved, now());
+  }
+  /** A project's lastSyncedAt for the dashboard: now while a window holds its sync. @param {{id: string, lastSyncedAt: string|null}} p */
+  const syncedAt = (p) => (leases.holderOf(p.id) ? new Date(now()).toISOString() : p.lastSyncedAt);
+
+  /** A lease changed: save it, note the sync time, then bring the tunnels and serve addresses in line. */
   function leasesChanged() {
     saveLeases();
+    noteSyncs();
     void links.reconcile(leases.list());
   }
 
@@ -422,7 +441,7 @@ export function createFeature(ctx) {
   const api = {
     list: () => projects.list(),
     /** Every project, each with its places (placesOf): the dashboard's list (the plugin API keeps list(), with no other machines' windows). */
-    listWithPlaces: () => projects.list().map((p) => ({ ...p, places: placesOf(p) })),
+    listWithPlaces: () => projects.list().map((p) => ({ ...p, lastSyncedAt: syncedAt(p), places: placesOf(p) })),
     openPlace,
     summary: () => ({ ...projects.summary(), machines: sync.syncMachines() }),
     /**
@@ -527,7 +546,7 @@ export function createFeature(ctx) {
       return out.ok ? out : { ...out, ...(out.reason ? { refused: true } : {}) };
     },
     /** The Devices map's rojo list. */
-    map: () => sync.map(),
+    map: () => sync.map().map((e) => ({ ...e, lastSyncedAt: e.state === 'removed' ? null : syncedAt({ id: e.project, lastSyncedAt: e.lastSyncedAt ?? null }) })),
     /** This window still runs an older plugin than the one on its machine: Devices shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT. @param {string} fullId */
     pluginRestart: (fullId) => updates.restartNeeded(fullId),
     /**
@@ -844,6 +863,7 @@ export function createFeature(ctx) {
       links.start();
       await projects.start();
       loadLeases();
+      noteSyncs();
       // The tunnels and serve addresses the kept leases need (ssh forwards end with the gateway).
       await links.reconcile(leases.list());
       await manager?.listen();

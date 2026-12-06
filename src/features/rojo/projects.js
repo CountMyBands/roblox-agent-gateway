@@ -58,6 +58,7 @@ import {
  * @property {string|null} detail
  * @property {ServerInfo|null} server
  * @property {number|null} startedAt
+ * @property {number|null} lastSyncedAt  the last time a window held its sync (set when a sync starts or stops; kept in the file); null = never
  * @property {number} failures
  * @property {number} retryAt
  * @property {boolean} [external]     answering, but not started by the gateway
@@ -236,6 +237,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         address: typeof entry.address === 'string' && entry.address ? entry.address : null,
         desiredRunning: entry.desiredRunning === true, pid: Number(entry.pid) || null,
         state: 'stopped', detail: null, server: null, startedAt: entry.startedAt || null, failures: 0, retryAt: 0,
+        lastSyncedAt: Number.isFinite(Date.parse(entry.lastSyncedAt)) ? Date.parse(entry.lastSyncedAt) : null,
         logPath: path.join(logsDir, `${id}.log`),
       });
     }
@@ -251,6 +253,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
         ...(p.host && p.placeIds ? { placeIds: p.placeIds } : {}),
         ...(p.address ? { address: p.address } : {}),
         ...(p.pid ? { pid: p.pid, startedAt: p.startedAt } : {}),
+        ...(p.lastSyncedAt ? { lastSyncedAt: new Date(p.lastSyncedAt).toISOString() } : {}),
       })),
     };
     const tmp = `${configPath}.tmp`;
@@ -488,6 +491,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       detail: p.detail,
       pid: p.pid,
       desiredRunning: p.desiredRunning,
+      lastSyncedAt: p.lastSyncedAt ? new Date(p.lastSyncedAt).toISOString() : null,
       placeIds: (isRemote(p) ? p.placeIds : projectPlaceIds(p.projectPath)) ?? p.server?.expectedPlaceIds ?? null,
       ...(isRemote(p) ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
@@ -557,7 +561,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     /** @type {Project} */
     const project = {
       id, name: projectName(projectPath), projectPath, folderPath: path.dirname(projectPath), port: nextPort(), host: null, address: null,
-      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, failures: 0, retryAt: 0,
+      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, lastSyncedAt: null, failures: 0, retryAt: 0,
       logPath: path.join(logsDir, `${id}.log`),
     };
     projects.set(id, project);
@@ -609,7 +613,7 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     /** @type {Project} */
     const project = {
       id, name, projectPath, folderPath: path.posix.dirname(projectPath), port: nextPort(), host: machine, placeIds, address: null,
-      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, failures: 0, retryAt: 0,
+      desiredRunning: false, pid: null, state: 'stopped', detail: null, server: null, startedAt: null, lastSyncedAt: null, failures: 0, retryAt: 0,
       logPath: path.join(logsDir, `${id}.log`),
     };
     projects.set(id, project);
@@ -791,7 +795,22 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
     await Promise.all(running.map((p) => stop(p, { keepDesired: true })));
   }
 
+  /**
+   * A sync of these projects started or stopped at `at`: their lastSyncedAt
+   * moves there and the file is saved once (nothing is written while a sync
+   * just goes on). @param {string[]} ids @param {number} at
+   */
+  function markSynced(ids, at) {
+    let moved = false;
+    for (const id of ids) {
+      const p = projects.get(id);
+      if (p && p.lastSyncedAt !== at) { p.lastSyncedAt = at; moved = true; }
+    }
+    if (moved) save();
+  }
+
   return {
+    markSynced,
     load, start, shutdown, refresh, list, find, add, addRemote, setRunning, stop, restart, remove, waitRunning, serveAt, publicProject, logLines, clearLog, errorLog, summary,
     hostOf, hostRefusal, isRemote, configPath,
     /** Every project's id (the leases list idle projects too). */

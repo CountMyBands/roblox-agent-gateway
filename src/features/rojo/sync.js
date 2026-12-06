@@ -660,6 +660,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port), syncDown: downOf(p.id),
         // ROJO_CONNECT_SAME_GAME_ONLY: every window it could sync into, compatible false for another game's.
         candidates: compatibility(p.id),
+        // The last time a window held its sync (projects.js; the feature's map() reads now while one does).
+        lastSyncedAt: p.lastSyncedAt ?? null,
       };
     });
     // Leases on projects no longer configured (removed while synced).
