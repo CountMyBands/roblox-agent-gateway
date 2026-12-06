@@ -22,7 +22,7 @@ import { createBaselines } from './unsaved.js';
 import { createStudioAccess } from './studios.js';
 import { createModeGuard } from './observe.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
-import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
+import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_WAIT_MS, STUDIO_UNDO_BASELINE_WAIT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -46,6 +46,8 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
  * @property {() => Promise<string|{apiKey: string, why?: string}>} [publishKey]  the Keys tab's Publish key, '' when none (Publish)
  * @property {import('./publish.js').Publisher|null} [publisher]  replaces the Open Cloud publisher (tests)
+ * @property {(fullId: string) => {project: string, by: string}[]} [rojoSyncsOf]  the Rojo syncs a window holds (the Restart button carries them: ROJO_CONNECT_CARRY_ON_RESTART)
+ * @property {(fromId: string, toId: string, held: {project: string, by: string}[]) => Promise<*>} [carrySyncs]  the Rojo feature connects them into the reopened window
  *
  * @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, hidden?: boolean, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}} FeatureTool
  */
@@ -77,6 +79,25 @@ export function createFeature(ctx) {
 
   /** @type {ReturnType<typeof createBaselines>|null} */
   let baselines = null;
+  /**
+   * Restarts whose window held Rojo syncs (ROJO_CONNECT_CARRY_ON_RESTART), by machine and place, until the reopened
+   * window connects: then the Rojo feature connects the same projects there. Kept at most STUDIO_LAUNCH_CONNECT_TIMEOUT_MS.
+   * @type {Map<string, {fromId: string, held: {project: string, by: string}[], at: number}>}
+   */
+  const carries = new Map();
+  /** @param {string} machine @param {*} place */
+  const carryKey = (machine, place) => (place?.file ? `${machine}|file:${place.file}` : `${machine}|place:${place?.place_id}`);
+  /** @param {string} fromId @param {string} toId @param {{project: string, by: string}[]} held */
+  const carry = (fromId, toId, held) => { void Promise.resolve(deps.carrySyncs?.(fromId, toId, held)).catch(() => {}); };
+  /** A window the gateway launched connected: a restart waiting on it gets its syncs. @param {string} fullId */
+  function carryTo(fullId) {
+    const opened = launcher.openedAs(fullId);
+    if (!opened || !carries.size) return;
+    const key = carryKey(opened.machine, opened.place);
+    const c = carries.get(key);
+    carries.delete(key);
+    if (c && now() - c.at <= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) carry(c.fromId, fullId, c.held);
+  }
   const findUniverse = deps.findUniverse ?? universeLookup(deps.fetch ?? fetch);
   // TEST_COPIES_NOT_CONNECTING_AFTER: copies failing one after another on a machine raise one alert.
   const copyStreaks = createCopyStreaks({
@@ -87,7 +108,7 @@ export function createFeature(ctx) {
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse,
-    onConnected: (fullId) => { void baselines?.capture(fullId); },
+    onConnected: (fullId) => { void baselines?.capture(fullId); carryTo(fullId); },
     startPageOf: (machine, since) => deps.startPageOf?.(machine, since) ?? Promise.resolve(null),
     onSettled: (record) => { copyStreaks.settled(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
@@ -108,6 +129,11 @@ export function createFeature(ctx) {
   const userActions = createUserActions({
     activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName,
     placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder,
+    syncsOf: (id) => deps.rojoSyncsOf?.(id) ?? [],
+    carryOnReopen: ({ fromId, machine, place, held, targetStudioId }) => {
+      if (targetStudioId) carry(fromId, targetStudioId, held);
+      else carries.set(carryKey(machine, place), { fromId, held, at: now() });
+    },
   });
 
   /** @type {FeatureTool[]} */

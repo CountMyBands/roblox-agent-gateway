@@ -632,6 +632,26 @@ export const ROJO_CONNECT_TAKEOVER_TEXT = "Rojo project '{project}' is syncing t
 export const ROJO_CONNECT_RELEASE_AFTER_GONE_MS = 120000;
 
 /**
+ * A project whose window is no longer open is freed at once when another window on the same machine asks for it, without waiting ROJO_CONNECT_RELEASE_AFTER_GONE_MS.
+ *
+ * Why: The two-minute wait is for list blips, when a machine's whole list drops while it reconnects. A window missing from a live list (its machine lists other windows) while a new window of the project's place on the same machine asks is a closed window that was reopened; making the new one wait only blocks the sync, and the agents' rojo_connect was refused as "the user's own Studio holds it".
+ * v2: none
+ * Learned from: 2026-12-06 09:28Z: Jungle Base's Studio was restarted from its panel; the reopened window's rojo_connect at 09:29:34Z was refused for the closed window, and 9 workers waited
+ * Applies to: rojo_connect, the plugin's Connect, Map
+ */
+export const ROJO_CONNECT_FREE_GONE_HOLDER = true;
+
+/**
+ * The Restart button on a window (Devices, the window panel) carries the window's Rojo syncs to the reopened window of the same place.
+ *
+ * Why: A restart closes the window and opens the same place as a new window with a new target_studio_id; the sync stayed with the closed one, so the reopened place had no sync and test copies made from it ran old code until someone reconnected it. The same projects are connected into the reopened window as soon as it connects (the same project, folder and place: nothing else changes).
+ * v2: none
+ * Learned from: 2026-12-06 09:28Z: Jungle Base restarted from its panel lost its sync for three minutes; two test runs used old code
+ * Applies to: POST /api/studio-action (restart), rojo_connect, Map
+ */
+export const ROJO_CONNECT_CARRY_ON_RESTART = true;
+
+/**
  * What agents are told when ROJO_CONNECT_RELEASE_AFTER_GONE_MS acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule rojo.connect.releaseAfterGoneMs.
  */

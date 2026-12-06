@@ -24,7 +24,7 @@ import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
 import {
-  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
   ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
@@ -103,6 +103,16 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       try { return deps.isGatewayWindow(fullId) === true; } catch { return false; }
     }
     return rowOf(fullId)?.testCopy === true;
+  }
+
+  /**
+   * The holder's window is closed, not in a list blip (ROJO_CONNECT_FREE_GONE_HOLDER): its machine's Studio list is
+   * live (it lists other windows) and the window is not in it.
+   * @param {{studioId: string, machine: string}} holder
+   */
+  function goneFromList(holder) {
+    const rows = snapshot();
+    return !rows.some((r) => r.target_studio_id === holder.studioId) && rows.some((r) => r.machine === holder.machine);
   }
 
   /** A lease changed: save and re-link (the feature's onChange). */
@@ -476,7 +486,17 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     // down until its plugin says it syncs).
     const down = downs.get(project.id);
     if (down?.gaveUp) Object.assign(down, { gaveUp: false, tries: 0, nextAt: now() + ROJO_SYNC_REATTACH_EVERY_MS });
-    const holder = leases.holderOf(project.id);
+    let holder = leases.holderOf(project.id);
+    if (holder && holder.studioId !== target.fullId && holder.machine === target.machine && ROJO_CONNECT_FREE_GONE_HOLDER && goneFromList(holder) && leases.release(project.id, holder.studioId)) {
+      activity.decide({
+        constant: 'rojo.ROJO_CONNECT_FREE_GONE_HOLDER', action: 'other', machine: holder.machine, studio: holder.studioId,
+        summary: `Freed Rojo project '${project.name}' from ${holder.label ? `${holder.label} (${holder.studioId})` : holder.studioId} on '${holder.machine}' at once: that window is no longer open there, and ${target.fullId} asked for it`,
+        detail: { project: project.id, holder: holder.label ? `${holder.label} (${holder.studioId})` : holder.studioId, holderId: holder.studioId, holderMachine: holder.machine, asking: target.fullId },
+      });
+      forgetDown(project.id);
+      changed();
+      holder = null;
+    }
     if (holder && holder.studioId !== target.fullId && by !== 'user' && ROJO_CONNECT_KEEP_USER_STUDIO && !gatewayWindow(holder.studioId)) {
       refuse({
         constant: 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO', action: 'refuse', machine: target.machine, studio: target.fullId,

@@ -246,3 +246,47 @@ test('observe mode lists projects but runs no rojo_project or rojo_connect; desc
   assert.match(tools.rojo_projects.description, /on machine 'win' \(remote machines have no Rojo\)/);
   assert.deepEqual(tools.rojo_projects.inputSchema.required, [], 'rojo_projects only reads: intent optional');
 });
+
+test('ROJO_CONNECT_FREE_GONE_HOLDER: a window closed while holding a project frees it at once for a window of the same machine (no two-minute wait)', async () => {
+  const w = await harbor();
+  assert.equal((await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' })).ok, true);
+  // the user restarts his Studio: the old window leaves the list, the same place opens as a new one.
+  w.studios.windows.delete('win:alex');
+  w.studios.add('win:alex2', { name: 'Hollow Game', placeId: 555 });
+  const r = await w.call('rojo_connect', { target_studio_id: 'win:alex2', project: 'Hollow Game' });
+  assert.equal(r.isError, false, r.text);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex2'), [w.id]);
+  const freed = w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_FREE_GONE_HOLDER');
+  assert.equal(freed.length, 1);
+  assert.match(freed[0].summary, /^Freed Rojo project 'Hollow Game' from .*win:alex.* at once: that window is no longer open there, and win:alex2 asked for it$/);
+  // A window still listed is never freed this way: the user's own Studio keeps it.
+  const other = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game' });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /ROJO_CONNECT_KEEP_USER_STUDIO/);
+  // Nor a window on another machine: the Mac waits out ROJO_CONNECT_RELEASE_AFTER_GONE_MS.
+  w.studios.windows.delete('win:alex2');
+  const mac = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
+  assert.equal(mac.isError, true, mac.text);
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_FREE_GONE_HOLDER').length, 1);
+});
+
+test('ROJO_CONNECT_CARRY_ON_RESTART: carrySyncs connects the closed window\'s projects into the reopened one, unless someone took them meanwhile', async () => {
+  const w = await harbor();
+  assert.equal((await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' })).ok, true);
+  const held = w.feature.syncsHeld('win:alex');
+  assert.deepEqual(held, [{ project: w.id, by: 'user' }]);
+  w.studios.windows.delete('win:alex');
+  w.studios.add('win:alex2', { name: 'Hollow Game', placeId: 555 });
+  const out = await w.feature.carrySyncs('win:alex', 'win:alex2', held);
+  assert.deepEqual(out, [{ project: w.id, ok: true }]);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex2'), [w.id]);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex'), []);
+  assert.deepEqual(w.studios.scripts.at(-1) && [w.studios.scripts.at(-1).fullId, w.studios.scripts.at(-1).action, w.studios.scripts.at(-1).project], ['win:alex2', 'connect', w.id]);
+  const [carried] = w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_CARRY_ON_RESTART');
+  assert.match(carried.summary, /^Carried the Rojo sync of 'Hollow Game' from win:alex to the reopened win:alex2 after a restart$/);
+
+  // Taken by another window before the reopened one connected: left where it is.
+  w.studios.add('win:alex3', { name: 'Hollow Game', placeId: 555 });
+  assert.deepEqual(await w.feature.carrySyncs('win:gone', 'win:alex3', [{ project: w.id, by: 'user' }]), []);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex2'), [w.id]);
+});

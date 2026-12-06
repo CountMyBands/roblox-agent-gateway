@@ -39,7 +39,7 @@ import { createPluginUpdates } from './pluginUpdates.js';
 import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
   ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
@@ -615,6 +615,46 @@ export function createFeature(ctx) {
     return reply({ error: `Unknown action '${action}'. Use add, remove, start, stop or restart.` });
   }
 
+  /**
+   * The Restart button reopened a window's place (ROJO_CONNECT_CARRY_ON_RESTART): each project the closed window
+   * synced is connected into the reopened one, unless another window took it meanwhile. A Decision each.
+   * @param {string} fromId @param {string} toId @param {{project: string, by: string}[]} held
+   */
+  async function carrySyncs(fromId, toId, held) {
+    if (!ROJO_CONNECT_CARRY_ON_RESTART) return [];
+    /** @type {{fullId: string, machine: string}} */
+    let t;
+    try { t = target(toId); } catch (e) {
+      activity.event({ type: 'rojo', studio: toId, message: `Could not carry the Rojo syncs of ${fromId} to the reopened ${toId}: ${e instanceof Error ? e.message : e}` });
+      return [];
+    }
+    const out = [];
+    for (const { project: id, by } of held) {
+      const project = byId(id);
+      if (!project) continue;
+      const holder = leases.holderOf(id);
+      if (holder && holder.studioId !== fromId) continue; // taken since (or already here): theirs now
+      if (holder) leases.release(id, fromId);
+      /** @type {string|null} */
+      let error = null;
+      try {
+        const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+        error = r.error ?? null;
+      } catch (e) {
+        error = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+      }
+      activity.decide({
+        constant: 'rojo.ROJO_CONNECT_CARRY_ON_RESTART', action: error ? 'skip' : 'other', machine: t.machine, studio: toId,
+        summary: error
+          ? `Could not carry the Rojo sync of '${project.name}' from ${fromId} to the reopened ${toId}: ${error}. Connect it again with rojo_connect.`
+          : `Carried the Rojo sync of '${project.name}' from ${fromId} to the reopened ${toId} after a restart`,
+        detail: { project: id, from: fromId, to: toId, ...(error ? { error } : {}) },
+      });
+      out.push({ project: id, ok: !error, ...(error ? { error } : {}) });
+    }
+    return out;
+  }
+
   /** @param {Record<string, *>} args @param {{forward?: import('./sync.js').Forward}} [callCtx] */
   async function toolConnect(args, callCtx = {}) {
     const action = args.action || 'connect';
@@ -787,6 +827,9 @@ export function createFeature(ctx) {
     onStudioGone: (/** @type {string} */ fullId) => sync.onStudioGone(fullId),
     /** The Studios feature's rojoProjectsOf hook. */
     rojoProjectsOf: (/** @type {string} */ fullId) => sync.projectsOf(fullId),
+    /** The syncs a window holds and who started each (the Restart button reads them before it closes the window). @param {string} fullId */
+    syncsHeld: (fullId) => leases.save().filter((l) => l.studioId === fullId).map((l) => ({ project: l.project, by: l.by })),
+    carrySyncs,
     async start() {
       links.start();
       await projects.start();

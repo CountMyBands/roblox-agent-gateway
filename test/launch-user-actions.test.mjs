@@ -9,11 +9,11 @@ import { mockMachine, startGateway } from './helpers.mjs';
 
 const GAP = 15000;
 
-async function setup(o = {}) {
+async function setup(o = {}, deps = {}) {
   const w = await createFakeWorld(o);
   w.router.mode = 'full';
   const holders = new Map();
-  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null } });
+  const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, sleep: w.clock.sleep, findUniverse: async (id) => id, playtestHolder: (id) => holders.get(id) ?? null, ...deps } });
   const run = (id, action) => launch.userActions.run(id, action);
   const mine = () => w.activity.list().filter((e) => e.type === 'studio-action');
   return { ...w, launch, run, holders, mine };
@@ -62,6 +62,31 @@ test('Restart closes the window and opens the same place on the same machine thr
   // The launch gap holds: a second launch on win right after waits.
   await s.launch.launcher.open({ machine: 'win', place_id: 6, wait_seconds: 0 });
   assert.ok(launches[1].at - launches[0].at >= GAP, 'studio.launch.gapMs still spaces it');
+});
+
+test("ROJO_CONNECT_CARRY_ON_RESTART: Restart hands the window's Rojo syncs to the reopened window once it connects", async () => {
+  /** @type {*[]} */
+  const carried = [];
+  const s = await setup({}, {
+    rojoSyncsOf: (id) => (id === 'win:mine' ? [{ project: 'hollow-game', by: 'user' }] : []),
+    carrySyncs: async (...a) => { carried.push(a); },
+  });
+  s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
+  s.studios.add('win', { id: 'plain', name: 'Sim (placeId: 6)', placeId: 6 });
+  s.hosts.get('win').addProcess({ placeId: 5 }, 600);
+  s.hosts.get('win').addProcess({ placeId: 6 }, 700);
+  const r = await s.run('win:mine', 'restart');
+  assert.equal(r.ok, true, r.error);
+  // The reopened window connects (open_place for the same place waits for that launch).
+  const again = await s.launch.launcher.open({ machine: 'win', place_id: 5 });
+  assert.equal(again.status, 'connected', again.message);
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(carried, [['win:mine', again.target_studio_id, [{ project: 'hollow-game', by: 'user' }]]]);
+  // A window with no sync carries nothing.
+  assert.equal((await s.run('win:plain', 'restart')).ok, true);
+  await s.launch.launcher.open({ machine: 'win', place_id: 6 });
+  await new Promise((res) => setImmediate(res));
+  assert.equal(carried.length, 1);
 });
 
 test("STUDIO_CLOSE_MATCH_BY_LOG: Restart on a Windows PC whose Studios show no title or place (Second PC over SSH) finds the window by each process's own log", async () => {

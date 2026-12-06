@@ -245,6 +245,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
+      // The Restart button carries a window's Rojo syncs to the reopened window (ROJO_CONNECT_CARRY_ON_RESTART); the Rojo feature starts below.
+      rojoSyncsOf: (fullId) => rojo.syncsHeld(fullId),
+      carrySyncs: (fromId, toId, held) => rojo.carrySyncs(fromId, toId, held),
       // STUDIO_LAUNCH_START_PAGE_FAIL_MS: a launch whose Studio came up on its Start Page fails within a minute.
       startPageOf: (machine, since) => S.startPageWindow(machine, since),
       // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).

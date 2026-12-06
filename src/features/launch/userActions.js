@@ -45,8 +45,11 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'r
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {import('./publish.js').Publisher|null} [o.publisher]
  * @param {(fullId: string) => *} [o.playtestHolder]
+ * @param {(fullId: string) => {project: string, by: string}[]} [o.syncsOf] the Rojo syncs a window holds (ROJO_CONNECT_CARRY_ON_RESTART)
+ * @param {(o: {fromId: string, machine: string, place: {place_id: number}|{file: string}, held: {project: string, by: string}[], targetStudioId: string|null}) => void} [o.carryOnReopen]
+ *   a restart reopened the window's place: its syncs go to the new window once it connects
  */
-export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null }) {
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, syncsOf = () => [], carryOnReopen = () => {} }) {
   /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
   const nameOf = (id) => {
     const copy = testCopies()?.testCopyOf(id);
@@ -179,6 +182,8 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       return { ok: false, error: message };
     }
     const machine = id.slice(0, id.indexOf(':'));
+    // Read before the close: the reopened window gets the same syncs (ROJO_CONNECT_CARRY_ON_RESTART).
+    const held = syncsOf(id);
     // The reopened window keeps its owner: the user's own (a second user's, the user's) stays theirs, never "opened by an agent"; one an agent opened stays the agent's.
     const agentsWindow = launcher.openedAs(id)?.launched === true;
     const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
@@ -190,6 +195,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Not waited for.
     const again = await launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow });
     const ok = Boolean(again.ok) || again.status === 'starting';
+    if (ok && held.length) carryOnReopen({ fromId: id, machine, place, held, targetStudioId: /** @type {*} */ (again).target_studio_id ?? null });
     const message = ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id) : say(STUDIO_USER_ACTION_TEXTS.reopenFailed, id, { error: String(again.message ?? again.status ?? 'it could not be opened') });
     record(id, message, ok);
     return ok ? { ok: true, message, target_studio_id: /** @type {*} */ (again).target_studio_id ?? null } : { ok: false, error: message };
