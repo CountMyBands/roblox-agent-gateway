@@ -14,3 +14,10 @@ test("Settings' Rojo icon is the R mark as a mask in currentColor, not the red i
   assert.match(css, /\.set-rojo \{[^}]*background-color: currentColor;[^}]*mask: url\(\.\.\/rojo-r\.png\)/);
   assert.match(css, /\.set-nav-i \.set-rojo \{ color: var\(--muted\); \}/);
 });
+
+test("the Devices map's sync chips keep Rojo's red R; the R elsewhere stays the grey mask", () => {
+  const css = read('../dashboard/views/devices.css');
+  assert.match(css, /\.dv-lk\.rojo \.rojo-r \{[^}]*background: url\(\.\.\/rojo-r\.png\)[^}]*mask: none;/, 'chips draw the red image');
+  const theme = read('../dashboard/theme.css');
+  assert.match(theme, /\.rojo-r \{[^}]*color: var\(--faint\);[^}]*mask: url\(rojo-r\.png\)/, 'grey mask by default');
+});
