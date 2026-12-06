@@ -821,7 +821,7 @@ test('a window action that fails: the gateway\'s plain line (userError or error)
   assert.equal(restart.technical, 'pid 5532 shows Place1');
 });
 
-test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyramid reference captures"): its game line is "Chrono Game", never "Place Chrono Game"; only open_test_copy copies sit under Test copies', () => {
+test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyramid reference captures", a copy of another file labelled "Chrono Game"): never "Place Chrono Game", and no game line it can\'t back up; only open_test_copy copies sit under Test copies', () => {
   const map = sampleMap();
   map.testCopies.push({ machine: 'agent', target: 'agent:pyr', purpose: 'Pyramid reference captures', state: 'open', file: '/Users/j/.rag/places/chrono-game-20261206-022923.v3.rbxl', placeId: null, project: 'Chrono Game' });
   map.studios.push({ id: 'agent:pyr', machine: 'agent', name: 'chrono-game-20261206-022923.v3.rbxl', place: null, project: 'Chrono Game', kind: 'testCopy', owner: 'testCopy', purpose: 'Pyramid reference captures', status: 'idle', inUse: false });
@@ -831,8 +831,13 @@ test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyra
   map.machines.find((m) => m.id === 'agent').projects.push({ key: null, name: null, rojo: [], studios: ['agent:ref'], testCopies: [] });
   const mac = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
   const copy = mac.groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
-  assert.deepEqual([copy.name, copy.from], ['Pyramid reference captures', 'Chrono Game']);
+  assert.deepEqual([copy.name, copy.from], ['Pyramid reference captures', null], 'no place id: the agent\'s project label is not shown as its game');
   assert.ok(!JSON.stringify(mac).includes('Place Christmas'), 'no "Place " glued onto a name');
+  // The same copy made from the game's own place (a place id): its game line is the project.
+  map.testCopies.at(-1).placeId = '10000000000004';
+  map.machines.find((m) => m.id === 'agent').projects.find((p) => p.key === 'Chrono Game').testCopies[0].placeId = '10000000000004';
+  const withPlace = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
+  assert.equal(withPlace.from, 'Chrono Game');
   const win = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.id === 'agent:ref');
   assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));

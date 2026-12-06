@@ -93,7 +93,9 @@ export function copyGame(c, map, s = null) {
     const rn = gameNameFrom(r?.name);
     if (rn) return rn;
   }
-  return gameNameFrom(c?.project) ?? gameNameFrom(s?.place?.name) ?? gameNameFrom(s?.name) ?? null;
+  // The copy's project is only the agent's label unless the copy came from a known place: a copy of another file
+  // ("Pyramid reference captures", project "Chrono Game") never claims that game (the user 2026-12-06).
+  return (c?.placeId ? gameNameFrom(c?.project) : null) ?? gameNameFrom(s?.place?.name) ?? gameNameFrom(s?.name) ?? null;
 }
 
 /**
@@ -520,8 +522,10 @@ export function buildModel(map, now = Date.now()) {
         // The row's second line is just the game (the user, 2026-12-05); the panel's From also says where it is open.
         // The game's name (never the copy's own file name, see nameOf); the copy's Rojo project only when the place has no name.
         for (const c of copies) {
-          const game = c.game ?? gameNameFrom(g.name) ?? 'Test copy';
-          testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: `${game}${where}` });
+          // A group keyed by a place id has the server's name for that place; one keyed by a name is only the agent's
+          // label (a copy of another file can carry it): no game line rather than a wrong one.
+          const game = c.game ?? (/^\d+$/.test(String(g.key ?? '')) ? gameNameFrom(g.name) : null);
+          testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: game ? `${game}${where}` : null });
         }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
       }
@@ -713,6 +717,8 @@ export function closeAskText(name, w) {
  */
 export function closeErrorText(e) {
   if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
+  // An older gateway's close_studio words for agents (40bfa6a sends userError instead): only Close says "close it".
+  if (!e?.body?.userError && /ask the user to close/i.test(String(e?.body?.error ?? e?.message ?? ''))) return 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
   return humanError(e, 'It could not be closed');
 }
 

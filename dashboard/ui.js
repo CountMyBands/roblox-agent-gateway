@@ -193,9 +193,7 @@ export function describeError(e, fallback = 'That did not work.') {
       action: 'restart',
     };
   }
-  if (/ask the user to close/i.test(text)) {
-    text = 'Could not find the matching Studio process on that machine. Close it directly in Roblox Studio.';
-  } else if (!text || /[{}]/.test(text) || /^Error:\s*$/i.test(text)) {
+  if (!text || /[{}]/.test(text) || /^Error:\s*$/i.test(text)) {
     text = fallback;
   }
 
