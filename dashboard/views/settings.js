@@ -129,9 +129,13 @@ const LINE = {
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
 
-/** The four ways a Rojo project may reach another machine (rojo.links.allowed's items). */
-const LINK_KINDS = [
-  { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project.' },
+/**
+ * The four ways a Rojo project may reach another machine (rojo.links.allowed's items). This PC has no
+ * switch: a Studio on the machine that holds the project always syncs over loopback (chooseLink in
+ * src/core/rojoAccess.js ignores the item), so a switch there would do nothing.
+ */
+export const LINK_KINDS = [
+  { id: 'thisPC', title: 'This PC', line: 'Studios on the machine that holds the project. Always on.', fixed: true },
   { id: 'sshTunnel', title: 'SSH tunnel', line: 'Through the gateway\'s own connection to a machine.' },
   { id: 'tailscale', title: 'Tailscale', line: 'To machines in your gateway, over your tailnet.' },
   { id: 'lan', title: 'LAN', line: 'To machines in your gateway, encrypted over your local network.' },
@@ -588,7 +592,7 @@ export async function mount(ctx) {
     return [
       ...kinds.map((k) => h('div', { class: 'set-row', 'data-rule': rule.id },
         h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, k.title, k.id !== 'thisPC' && rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: shares your source code further' }, sicon('shield')) : null), k.line ? h('div', { class: 'set-desc' }, k.line) : null),
-        h('div', { class: 'set-ctl' }, sw(on.has(k.id), (v) => set(v ? [...(eff.value ?? []), k.id] : (eff.value ?? []).filter((x) => x !== k.id)), k.title, `${fk}${k.id}`)))),
+        h('div', { class: 'set-ctl' }, k.fixed ? null : sw(on.has(k.id), (v) => set(v ? [...(eff.value ?? []), k.id] : (eff.value ?? []).filter((x) => x !== k.id)), k.title, `${fk}${k.id}`)))),
       reset || st.errors.has(fk) ? h('div', { class: 'set-row set-row-foot' }, h('div', { class: 'set-txt' }, errLine(fk)), h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null)) : null,
     ];
   }

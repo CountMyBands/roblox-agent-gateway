@@ -263,3 +263,12 @@ test('G5: a tool off globally is off on every machine: the machine grid shows it
     assert.deepEqual(g.gw.router.toolsOff('win'), { everywhere: ['execute_luau'], here: ['execute_luau'] });
   } finally { await g.close(); }
 });
+
+test("Rojo links: This PC has no switch, because a sync on the project's own machine always runs over loopback (QA 2026-12-06: the switch did nothing)", async () => {
+  const { chooseLink } = await import('../src/core/rojoAccess.js');
+  const rules = { get: (/** @type {string} */ id) => (id === 'rojo.links.allowed' ? [] : undefined) };
+  const r = chooseLink({ rules: /** @type {*} */ (rules), host: 'win', machine: 'win', project: 'p', reach: { ssh: false, tailscale: null, lan: null }, order: ['sshTunnel', 'tailscale', 'lan'] });
+  assert.equal(r.link, 'thisPC', 'with every link off, the same machine still syncs');
+  assert.deepEqual(S.LINK_KINDS.filter((k) => k.fixed).map((k) => k.id), ['thisPC']);
+  assert.match(S.LINK_KINDS[0].line, /Always on/);
+});
