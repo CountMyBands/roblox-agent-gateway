@@ -179,6 +179,8 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       return { ok: false, error: message };
     }
     const machine = id.slice(0, id.indexOf(':'));
+    // The reopened window keeps its owner: the user's own (a second user's, the user's) stays theirs, never "opened by an agent"; one an agent opened stays the agent's.
+    const agentsWindow = launcher.openedAs(id)?.launched === true;
     const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
     if (!closed.ok) {
       const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.userError || closed.error || closed.message || 'it could not be closed' });
@@ -186,7 +188,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
     }
     // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Not waited for.
-    const again = await launcher.open({ machine, ...place, wait_seconds: 0 });
+    const again = await launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow });
     const ok = Boolean(again.ok) || again.status === 'starting';
     const message = ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id) : say(STUDIO_USER_ACTION_TEXTS.reopenFailed, id, { error: String(again.message ?? again.status ?? 'it could not be opened') });
     record(id, message, ok);

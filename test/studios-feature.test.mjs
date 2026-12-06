@@ -346,3 +346,31 @@ test('a test copy with no place of its own (PlaceId 0) is named by its project, 
   assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:jb').name, 'Jungle Base (test copy): Retry GunStore');
   assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:old').name, 'Place 777 (test copy): check');
 });
+
+test("the gateway's own reads keep a Studio busy but never in use: Devices showed a second user's own windows as an agent working while they were read over SSH (2026-12-06)", async () => {
+  const igloo = fakeBackend('igloo', [{ id: 'late', name: 'its too soon for that', place: place(100000000000001) }], { remote: true });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const call = igloo.call;
+  igloo.call = async (tool, args) => { if (tool === 'get_studio_state') await gate; return call(tool, args); };
+  const s = setup([igloo]);
+  await s.list();
+  const reading = s.studios.studioState('igloo:late');
+  await Promise.resolve();
+  assert.equal(s.studios.busy('igloo:late'), 1, 'other probes still leave it alone');
+  assert.equal(s.studios.inUse('igloo:late'), false, 'but nobody is working in it');
+  assert.equal(s.studios.status('igloo:late'), 'idle');
+  release();
+  await reading;
+  // An agent's own call does make it in use (the router sends it through the studios feature's guard, as gateway.js wires it).
+  s.router.hooks.guardCall = s.studios.guardCall;
+  let agentRelease;
+  const agentGate = new Promise((resolve) => { agentRelease = resolve; });
+  igloo.call = async (tool, args) => { if (tool === 'echo') await agentGate; return call(tool, args); };
+  const agentCall = s.router.call('echo', { target_studio_id: 'igloo:late' });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(s.studios.inUse('igloo:late'), true);
+  agentRelease();
+  await agentCall;
+  assert.equal(s.studios.inUse('igloo:late'), false);
+});

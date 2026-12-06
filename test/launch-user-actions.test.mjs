@@ -129,6 +129,9 @@ test("Restart on Second PC: a window listed by name alone reopens the place it r
     { pid: branch, log: 'b_20261204T234419Z_Studio_E613E_last.log', placeId: 100000000000002, file: null },
   ];
   assert.deepEqual((await s.launch.userActions.check('win:late')).restart, { off: null }, 'Restart is offered');
+  const opens = [];
+  const open = s.launch.launcher.open;
+  s.launch.launcher.open = (args, o = {}) => { opens.push(o.byUser === true); return open(args, o); };
   const r = await s.run('win:late', 'restart');
   assert.equal(r.ok, true, r.error);
   assert.deepEqual(host.stops.map((x) => x.pid), [late]);
@@ -137,6 +140,8 @@ test("Restart on Second PC: a window listed by name alone reopens the place it r
   assert.equal(b.ok, true, b.error);
   assert.deepEqual(host.stops.map((x) => x.pid), [late, branch]);
   assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000002, universeId: 100000000000002 });
+  // Restarted by the user, they stay the user's own windows: never "opened by an agent".
+  assert.deepEqual(opens, [true, true], "both reopened as the user's (byUser)");
 });
 
 test('Restart on a window whose place is unknown says so and changes nothing', async () => {

@@ -148,6 +148,13 @@ export function createFeature(ctx) {
   const machineOf = (fullId) => { const i = fullId.indexOf(':'); return i > 0 ? fullId.slice(0, i) : null; };
   /** @param {string} fullId */
   const busy = (fullId) => inFlight.get(fullId) || 0;
+  /** @type {Map<string, number>} fullId → the gateway's own calls in flight there (place and state reads), part of busy() */
+  const ownInFlight = new Map();
+  /** @param {string} fullId @param {number} delta */
+  const markOwn = (fullId, delta) => {
+    const n = (ownInFlight.get(fullId) || 0) + delta;
+    if (n > 0) ownInFlight.set(fullId, n); else ownInFlight.delete(fullId);
+  };
   /** @param {string} fullId @param {number} delta */
   const markBusy = (fullId, delta) => {
     const n = busy(fullId) + delta;
@@ -364,7 +371,9 @@ export function createFeature(ctx) {
     if ('problem' in t) return { error: t.problem };
     if (!t.backend.tools.some((x) => x.name === tool)) return { error: `Tool '${tool}' is not provided by machine '${t.machine}' (${t.backend.label}).` };
     try {
-      const result = /** @type {ToolResult} */ (await guardCall(t, tool, timeoutMs, () => t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs)));
+      markOwn(fullId, 1);
+      let result;
+      try { result = /** @type {ToolResult} */ (await guardCall(t, tool, timeoutMs, () => t.backend.call(tool, withStudioId(t.backend, tool, args, t.studioId), timeoutMs))); } finally { markOwn(fullId, -1); }
       return result.isError ? { error: textOf(result) } : { text: textOf(result) };
     } catch (e) {
       if (isTimeout(e) && !(e instanceof NotConnected)) {
@@ -752,7 +761,9 @@ export function createFeature(ctx) {
   }
 
   /** A call is running on it, or an agent holds its playtest turn. @param {string} fullId */
-  const inUse = (fullId) => busy(fullId) > 0 || Boolean(hooks.playtestHolder?.(fullId));
+  // In use: an agent's call or a playtest turn there. The gateway's own place and state reads keep it busy() (so other
+  // probes wait) but never make it "in use": Devices showed a second user's own windows as an agent working while they were read over SSH (2026-12-06).
+  const inUse = (fullId) => busy(fullId) - (ownInFlight.get(fullId) || 0) > 0 || Boolean(hooks.playtestHolder?.(fullId));
 
   /** @param {string} fullId */
   const isListed = (fullId) => { const m = machineOf(fullId); return Boolean(m && listed.get(m)?.has(fullId)); };
