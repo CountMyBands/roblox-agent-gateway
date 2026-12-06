@@ -286,12 +286,12 @@ function machineAlertTitle(a) {
 
 /**
  * A machine alert's one plain line for the side panel and its button
- * ('activity': see what failed there; null: nothing on the dashboard can fix it yet).
+ * ('turnOnMcp': POST /machines/:id/studio-mcp; 'activity': see what failed there; null: no fix on the dashboard).
  * The gateway's full sentence (a.text) and cause go under Technical.
- * @param {*} a @returns {{line: string, button: 'activity'|null}}
+ * @param {*} a @returns {{line: string, button: 'turnOnMcp'|'activity'|null}}
  */
 export function machineAlertFix(a) {
-  if (a?.id === 'studioMcpOff') return { line: 'In Studio there, open Assistant settings and turn on Studio as MCP server.', button: null };
+  if (a?.id === 'studioMcpOff') return { line: 'Turn it on here, or in Studio’s Assistant settings there.', button: 'turnOnMcp' };
   if (a?.id === 'copiesNotConnecting') {
     const cause = typeof a.cause === 'string' && a.cause.trim() ? a.cause.trim() : '';
     return { line: cause || 'The last copies opened but never connected.', button: 'activity' };
@@ -1063,6 +1063,31 @@ export async function mount(ctx) {
     void refresh();
   }
 
+  /** A machine issue's fix result, by "<machine>:<issue key>": {busy} while it runs, then {text, bad}. */
+  const fixSaid = new Map();
+  /**
+   * A machine issue's fix button (1fdff27): turnOnMcp → POST /machines/:id/studio-mcp {on: true};
+   * updateApp → POST /machines/:id/app-update (the hub readies its version; the app installs it itself).
+   * The answer's text replaces the issue's line; a refusal (409) says why and the button goes.
+   * @param {string} machineId @param {{key: string, fix: string|null}} it
+   */
+  async function runMachineFix(machineId, it) {
+    const k = `${machineId}:${it.key}`;
+    if (fixSaid.get(k)?.busy) return;
+    fixSaid.set(k, { busy: true }); lastSig = ''; draw();
+    try {
+      const res = it.fix === 'turnOnMcp'
+        ? await post(`/machines/${encodeURIComponent(machineId)}/studio-mcp`, { on: true })
+        : await post(`/machines/${encodeURIComponent(machineId)}/app-update`, {});
+      fixSaid.set(k, { text: res?.text || (it.fix === 'turnOnMcp' ? 'Studio MCP is on.' : 'The update is ready.'), bad: false });
+      notifyShell();
+    } catch (e) {
+      fixSaid.set(k, { text: humanError(e, it.fix === 'turnOnMcp' ? 'Could not turn on Studio MCP.' : 'Could not ready the update.'), bad: true });
+    }
+    lastSig = ''; draw();
+    void refresh();
+  }
+
   async function runRojoSync(id, body) {
     if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
     sel.busy = 'sync'; sel.said = null; sel.ask = null; lastSig = ''; draw();
@@ -1296,6 +1321,8 @@ export async function mount(ctx) {
         }))) : null);
       // health first (one plain line + its fix), then alerts health doesn't cover; the gateway's longer sentences go under Technical.
       const issues = machineIssues(m);
+      // A fix's answer is forgotten once its issue clears, so a later return starts fresh with its button.
+      for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !issues.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
       const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
       const acct = m.studioAccount ?? null;
       const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct);
@@ -1318,19 +1345,27 @@ export async function mount(ctx) {
           m.signIn === 'signed_out' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
             h('div', null, h('b', null, `Studio signed out${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`), h('div', null, `Open Roblox Studio on ${c.label} and sign in. Launches and publishing wait until then.`))) : null,
-          c.state.offline && c.state.error ? h('div', { class: 'dv-alert' },
+          // An app refused for its protocol has its own issue below ("Update app"), not this generic one.
+          c.state.offline && c.state.error && m.health?.reason !== 'relayMisconfigured' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
             h('div', null,
               h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
               h('div', null, c.state.pairAgain ? pairingCopy(m).body : 'The gateway cannot reach this machine right now.'))) : null,
-          issues.map((it) => h('div', { class: 'dv-alert dv-alert-act', 'data-issue': it.key },
-            h('span', { class: 'dot bad' }),
-            h('div', { class: 'dv-alert-t' },
-              h('b', null, it.title, it.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(it.since)}`) : null),
-              it.line ? h('div', null, it.line) : null),
-            it.fix === 'activity'
-              ? h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed')
-              : null)),
+          issues.map((it) => {
+            const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
+            const fixLabel = it.fix === 'turnOnMcp' ? 'Turn on MCP' : it.fix === 'updateApp' ? 'Update app' : null;
+            return h('div', { class: 'dv-alert dv-alert-act', 'data-issue': it.key },
+              h('span', { class: 'dot bad' }),
+              h('div', { class: 'dv-alert-t' },
+                h('b', null, it.title, it.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(it.since)}`) : null),
+                // After a fix: its own answer replaces the line (a refusal says why; the button goes).
+                said?.text ? h('div', null, said.text) : it.line ? h('div', null, it.line) : null),
+              it.fix === 'activity'
+                ? h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed')
+                : fixLabel && hub && (!said || said.busy)
+                  ? h('button', { class: 'btn small', disabled: Boolean(said?.busy), onclick: () => void runMachineFix(c.id, it) }, said?.busy ? `${fixLabel}…` : fixLabel)
+                  : null);
+          }),
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
               h('span', { class: 'dv-agent-who' }, agentInfo.agent),
