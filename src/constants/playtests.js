@@ -342,15 +342,39 @@ export const PLAYTESTS_SCRIPTED_OPEN_GAP_MS = 12_000;
 export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
 
 /**
- * Always use a fresh copy.
+ * How long a run's copy stays open after the run, kept warm for the next run of the same game (ms); 0: every run
+ * opens a fresh copy and closes it (as 9effae8 did).
  *
- * Why: A kept copy drifts from the saved place without the repo knowing, so every run opens a new one.
- * v2: lib/scripted-playtests.js:3-5,315
- * Learned from: 9effae8
+ * Why: opening and loading a copy was most of every run (Daily Usage, 2026-12-06: 75% of 1,400 runs' time went to
+ *   waiting for, opening and closing copies), and agents re-run the same game minutes apart while they fix it.
+ *   A warm copy is reused only when it is the place a fresh copy would be made from (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
+ *   It holds its scripted slot and its place under the Mac's cap (testCopies.maxPerMachine) like any copy, and it is
+ *   closed at once when any run or copy is waiting in line, when an update is waiting, or after this long unused.
+ * v2: lib/scripted-playtests.js kept warm copies until 9effae8 (2026-12-03) dropped them: it could not tell a stale copy.
  * Applies to: run_playtest
- * Was the fixed rule playtests.scripted.freshCopyEveryRun.
  */
-export const PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN = true;
+export const PLAYTESTS_SCRIPTED_KEEP_WARM_MS = 5 * 60_000;
+
+/**
+ * A warm copy is reused only when a fresh copy would be made from the very same place file: before each reuse, the
+ * hub's Studios of the place are saved and its latest saved version fetched, as open_test_copy does, and the file's
+ * SHA-256 must match the one the warm copy was made from. Otherwise, or when a hub Studio could not be saved, or the
+ * check fails, the warm copy is closed and a fresh one opened.
+ *
+ * Why: a copy is a save of the user's place, which changes in Studio (Rojo syncs, edits) without the repo knowing, so
+ *   repo state could never tell a stale copy (9effae8). The bytes a fresh copy would hold can (2026-12-06).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY = true;
+
+/**
+ * Most runs one warm copy serves before it is closed.
+ *
+ * Why: a run's unit tests execute in the copy's Edit data model and may leave things behind; a bound keeps any such
+ *   drift short while still saving most opens (2026-12-06).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WARM_MAX_RUNS = 5;
 
 /**
  * Unit test run time limit (ms).

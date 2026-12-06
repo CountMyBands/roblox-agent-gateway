@@ -18,6 +18,7 @@
 // sweeps do nothing (the launch feature's guard, observe.js).
 // v2: lib/test-copies.js; server.js:2830-2878 (wiring, saveLatest), 2896-2933 (sweep).
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { purposeFrom } from '../../core/testCopy.js';
@@ -77,6 +78,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
+ * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null}} CopyRecord
@@ -350,6 +352,46 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return results;
   }
 
+  // ------------------------------------------------------------ what a fresh copy would hold
+
+  /** @type {Map<string, {mtimeMs: number, size: number, sha256: string}>} */
+  const hashes = new Map();
+  /** The sha256 hash of a place file, kept while its time and size stay the same. @param {string} file */
+  function hashOf(file) {
+    const st = fs.statSync(file);
+    const known = hashes.get(file);
+    if (known && known.mtimeMs === st.mtimeMs && known.size === st.size) return known.sha256;
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    hashes.set(file, { mtimeMs: st.mtimeMs, size: st.size, sha256 });
+    return sha256;
+  }
+
+  /**
+   * What a fresh copy of the project would be made from right now, by the same steps open() takes (the hub's Studios of
+   * the place saved first, then the place's latest saved version, downloaded again after a save): its sha256 hash. A copy
+   * made from the same bytes holds the same place (run_playtest's warm copies, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
+   * unsure: a hub Studio could not be saved, so the place may lag what Rojo synced.
+   * @param {string} projectRef
+   * @returns {Promise<{ok: true, sha256: string, unsure?: string}|{ok: false, error: string}>}
+   */
+  async function placeState(projectRef) {
+    try {
+      const found = deps.projects.find(projectRef);
+      if ('error' in found) return { ok: false, error: found.error };
+      const placeId = projectPlaceId(found.project);
+      if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) return { ok: false, error: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: found.project.name }) };
+      /** @type {{target_studio_id?: string, status: string, error?: string}[]} */
+      let saved;
+      try { saved = await saveLatest(/** @type {number} */ (placeId)); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      const reuseSeconds = TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved') ? 0 : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
+      const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
+      const snap = await snapshot(/** @type {number} */ (placeId), reuseSeconds);
+      return { ok: true, sha256: hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
+    } catch (e) {
+      return { ok: false, error: errText(e) };
+    }
+  }
+
   // ------------------------------------------------------------ where it goes
 
   // A copy holds a slot under testCopies.maxPerMachine from the moment its
@@ -512,7 +554,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine || undefined, summary: `Refused a test copy: ${fullText}${got ? ', its limit,' : ','} after waiting ${Math.round(waited / SECOND)}s`, agentText, detail }) };
         }
         // Room may be freed by closing a copy nobody is using (run_playtest's warm copies).
-        if (got && first) await room.makeRoom?.(first.machine);
+        if (got && first) await (room.makeRoom ?? deps.makeRoom)?.(first.machine);
         await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, waitMs - waited));
       }
     } finally {
@@ -665,7 +707,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       purpose,
       ...(reference ? { kind: 'reference', reference } : {}),
       project: { id: project.id, name: project.name },
-      snapshot: placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) },
+      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),
@@ -1032,7 +1074,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   };
 
   return {
-    open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
+    open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */

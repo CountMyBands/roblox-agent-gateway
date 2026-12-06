@@ -322,6 +322,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
+      // A full machine with someone waiting: run_playtest's warm copies give up their places (PLAYTESTS_SCRIPTED_KEEP_WARM_MS).
+      makeRoom: (/** @type {string} */ machine) => scripted.makeRoom(machine),
       unresponsive: () => S.healthSummary().filter((h) => h.quarantined).map((h) => ({ targetStudioId: h.targetStudioId, since: h.since, quarantined: true })),
       ...fd.testCopies,
     },

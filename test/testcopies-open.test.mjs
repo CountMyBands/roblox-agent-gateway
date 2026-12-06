@@ -294,7 +294,8 @@ test('a place file on the hub is copied without downloading; the place comes fro
   fs.writeFileSync(src, '<roblox xml place>');
   const r = await s.open({ project: 'harbor', place_file: src, open: false });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.snapshot, { file: src });
+  assert.equal(r.snapshot.file, src);
+  assert.match(r.snapshot.sha256, /^[0-9a-f]{64}$/, 'what the copy was made from, for run_playtest warm copies');
   assert.match(r.file, /\.rbxlx$/, 'an XML place keeps its extension');
   assert.equal(s.roblox.calls.length, 0);
   assert.match((await s.open({ project: 'harbor', place_file: 'C:\\nope\\x.rbxl' })).error, /There is no file at/);
@@ -464,6 +465,44 @@ test('an open_test_copy behind others in line is told so when its wait runs out'
   assert.equal(behind.ok, false);
   assert.match(behind.error, /^1 other test copies were waiting for room ahead of this call, and room did not reach it in the 60s it waited\. Call open_test_copy again/);
   assert.equal((await ahead).ok, false, 'the one ahead ran out of its own wait later');
+});
+
+test('an open_test_copy waiting on a full machine asks run_playtest to close a warm copy there (deps.makeRoom)', async () => {
+  const asked = [];
+  let warmCopy = null;
+  const s = await setup({ ...CAP(1), deps: { makeRoom: async (machine) => { asked.push(machine); if (warmCopy) { s.hosts.get('agent').stopStudio(warmCopy); warmCopy = null; } } } });
+  warmCopy = s.hosts.get('agent').addProcess({ file: '/Users/tester/.rag/places/hollow-game-20261206-100000.v3.rbxl' }, 60);
+  const t0 = s.clock.now();
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(asked, ['agent']);
+  assert.ok(s.hosts.get('agent').launches[0].at - t0 <= 5_000, 'opened at the next look, not after a minute');
+});
+
+test('placeState: what a fresh copy would be made from now (save first, download after a save), the same hash as the copy made from it', async () => {
+  let version = 1;
+  const roblox = fakeRoblox();
+  // The place's latest saved version: its bytes change when version does.
+  const fetch = async (url, init) => (String(url).startsWith('https://cdn.test/place/') ? new Response(Buffer.from(`<roblox place v${version}>`)) : roblox.fetch(url, init));
+  const s = await setup({ deps: { fetch } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.snapshot.sha256, /^[0-9a-f]{64}$/);
+  const same = await s.tc.copies.placeState('harbor');
+  assert.deepEqual(same, { ok: true, sha256: r.snapshot.sha256 }, 'unchanged place: the same bytes');
+  assert.equal(s.studios.saved.length, 2, 'the hub Studio is saved first, as for a copy');
+
+  // Nothing new saved: within TEST_COPIES_REUSE_SNAPSHOT_SECONDS the snapshot is reused, exactly as a fresh copy would be.
+  version = 2;
+  assert.equal((await s.tc.copies.placeState('harbor')).sha256, r.snapshot.sha256);
+  s.clock.advance(61_000);
+  const changed = await s.tc.copies.placeState('harbor');
+  assert.equal(changed.ok, true);
+  assert.notEqual(changed.sha256, r.snapshot.sha256, 'the place downloaded again: new bytes mean a changed place');
+  const next = await s.open({ project: 'harbor' });
+  assert.equal(next.snapshot.sha256, changed.sha256, 'and a fresh copy now is made from those bytes');
+  assert.deepEqual(await s.tc.copies.placeState('nope'), { ok: false, error: "No Rojo project 'nope'." });
 });
 
 test('with two machines allowed, the one with fewer copies takes it', async () => {

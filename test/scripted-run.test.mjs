@@ -20,7 +20,7 @@ import {
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
-  PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -49,20 +49,23 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place } = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const calls = [];
   let copyN = 0;
   const sent = new Map(); // target -> {id, names}
+  // place: () => {sha256, unsure?}: what a fresh copy would be made from (warm copies); without it, copies carry no hash and are never kept.
   const testCopies = {
     copies: {
       async open(args, callCtx) {
         calls.push({ tool: 'open_test_copy', args, callCtx });
         if (open) { const r = await open(args, copyN, callCtx); if (r) return r; }
         const target = `agent:copy${++copyN}`;
-        return { ok: true, purpose: args.purpose, opened: { ok: true, status: 'connected', target_studio_id: target } };
+        return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
+      ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
+      touch: (target) => { calls.push({ tool: 'touch', target }); },
     },
   };
   const playtests = {
@@ -165,7 +168,7 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
 
   // The close is a Decision naming its constant.
   const close = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close');
-  assert.equal(close.constant, 'playtests.PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN');
+  assert.equal(close.constant, 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS');
   assert.equal(close.studio, 'agent:copy1');
 });
 
@@ -674,6 +677,117 @@ test('run_playtest on a full Mac waits in the test copies\' line with no give-up
   const ended = await t.run({ project: 'Game' });
   assert.equal(ended.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
   assert.ok(t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'));
+});
+
+// ------------------------------------------------------------ warm copies
+
+test('a run\'s copy is kept warm and reused by the next run of the game while the place is unchanged; a changed place gets a fresh copy', async () => {
+  const { projects } = oneProject(tmp());
+  let current = { sha256: 'aaa' };
+  const s = setup({ projects, place: () => current });
+  const first = (await s.run({ project: 'Game' })).value;
+  assert.equal(first.ok, true);
+  assert.deepEqual(first.kept_warm, ['agent:copy1']);
+  assert.deepEqual(s.closed, [], 'not closed: kept warm');
+  assert.equal(s.feature.summary().running, 1, 'the warm copy keeps its slot, and its place under the Mac cap');
+  assert.deepEqual(s.feature.warm().map((w) => [w.project, w.target, w.runs]), [['Game', 'agent:copy1', 1]]);
+  assert.ok(s.calls.some((c) => c.tool === 'touch' && c.target === 'agent:copy1'), 'its idle clock restarts, so the sweep leaves it to the warm timer');
+
+  // Same place: no copy opened, the warm one is checked and used.
+  const second = (await s.run({ project: 'Game' })).value;
+  assert.equal(second.ok, true);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 1, 'no new copy');
+  assert.equal(second.copies[0].warm, 'reused');
+  assert.equal(second.copies[0].target_studio_id, 'agent:copy1');
+  assert.equal(s.calls.filter((c) => c.tool === 'placeState').length, 1, 'checked against what a fresh copy would hold');
+  assert.equal(s.calls.filter((c) => c.tool === 'inject' && c.target === 'agent:copy1').length, 2, 'the tests are written in from disk every run');
+  assert.equal(s.feature.runs.list()[0].copies[0], 'agent:copy1');
+
+  // The place changed (a save after a Rojo sync): the warm copy closes, a fresh one is opened in its slot.
+  current = { sha256: 'bbb' };
+  const third = (await s.run({ project: 'Game' })).value;
+  assert.equal(third.ok, true);
+  assert.equal(third.copies[0].warm, undefined);
+  assert.equal(third.copies[0].target_studio_id, 'agent:copy2');
+  assert.deepEqual(s.closed, ['agent:copy1']);
+  const stale = s.activity.list().find((e) => e.kind === 'decision' && e.action === 'close' && e.studio === 'agent:copy1');
+  assert.equal(stale.constant, 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS');
+  assert.match(stale.summary, /not reused: Game's place changed since the copy was made/);
+  assert.deepEqual(s.feature.warm().map((w) => w.target), ['agent:copy2']);
+  assert.equal(s.feature.summary().running, 1);
+
+  // A hub Studio that could not be saved: the place may lag Rojo, so no reuse.
+  current = { sha256: 'bbb', unsure: 'win:main could not be saved first (Failed)' };
+  const fourth = (await s.run({ project: 'Game' })).value;
+  assert.equal(fourth.copies[0].target_studio_id, 'agent:copy3');
+  assert.ok(s.activity.list().some((e) => e.action === 'close' && /the place may lag Rojo: win:main could not be saved first/.test(e.summary)));
+  await s.feature.stop();
+});
+
+test('warm copies give way: to anyone waiting in line, to an update, after the most runs, on another device, or when the warm copy stopped answering', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
+  await s.run({ project: 'Game' });
+  assert.equal(s.feature.warm().length, 1);
+  // Someone waits for room on the Mac (open_test_copy or a run): the oldest warm copy there closes and frees its slot.
+  await s.feature.makeRoom('agent');
+  assert.deepEqual(s.closed, ['agent:copy1']);
+  assert.equal(s.feature.summary().running, 0);
+  assert.ok(s.activity.list().some((e) => e.action === 'close' && /waiting in line, so the warm copy gives up its place/.test(e.summary)));
+
+  // An update starting closes warm copies, so it waits for nothing they hold.
+  await s.run({ project: 'Game' });
+  let pending = true;
+  s.feature.setHooks({ updatePending: () => pending });
+  s.feature.updateHeld();
+  await until(() => s.closed.includes('agent:copy2') && s.feature.summary().running === 0);
+  assert.equal(s.feature.summary().running, 0);
+  // While an update waits, a run's copy is not kept.
+  const during = (await s.run({ project: 'Game' })).value;
+  assert.equal(during.kept_warm, undefined);
+  assert.ok(s.closed.includes('agent:copy3'));
+  pending = false;
+
+  // Another emulated device: the warm copy is not that run's (it stays for its own setup).
+  await s.run({ project: 'Game' });
+  const phone = (await s.run({ project: 'Game', suites: ['Round'], device: 'iPhone 14' })).value;
+  assert.notEqual(phone.copies[0].target_studio_id, 'agent:copy4');
+  assert.deepEqual(s.feature.warm().map((w) => w.target).sort(), ['agent:copy4', 'agent:copy5']);
+
+  // A warm copy that no longer answers is closed and a fresh copy takes its slot.
+  const t = setup({ projects, place: () => ({ sha256: 'aaa' }), studio: (kind, target) => (kind === 'inject' && target === 'agent:copy1' && t.dead ? 'Studio is not connected' : undefined) });
+  await t.run({ project: 'Game' });
+  t.dead = true;
+  const fresh = (await t.run({ project: 'Game' })).value;
+  assert.equal(fresh.ok, true, JSON.stringify(fresh));
+  assert.equal(fresh.copies[0].target_studio_id, 'agent:copy2');
+  assert.ok(t.activity.list().some((e) => e.action === 'close' && e.studio === 'agent:copy1' && /writing the tests into the warm copy failed/.test(e.summary)));
+  assert.equal(t.feature.summary().running, 1, 'one slot all along');
+
+  // At most PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs per warm copy.
+  const u = setup({ projects, place: () => ({ sha256: 'aaa' }) });
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_WARM_MAX_RUNS; i++) await u.run({ project: 'Game', suites: [] });
+  assert.deepEqual(u.closed, ['agent:copy1'], `closed after ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS} runs`);
+  assert.ok(u.activity.list().some((e) => e.action === 'close' && new RegExp(`it served ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS} runs, the most`).test(e.summary)));
+  for (const f of [s, t, u]) await f.feature.stop();
+});
+
+test('a run waiting in line for a slot closes a warm copy of another game to get one', async () => {
+  const one = oneProject(tmp());
+  const other = { id: 'p2', name: 'Other', projectPath: makeRepo(tmp()).projectPath };
+  const projects = { find: (q) => (q === 'Other' || q === 'p2' ? { project: other } : one.projects.find(q)), list: () => [{ id: 'p1' }, { id: 'p2' }] };
+  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await s.run({ project: 'Game', copies: 1 }, { intent: `warm ${i}` });
+  // Sequential runs reuse one warm copy; fill every slot with warm copies of Game at once instead.
+  const all = await Promise.all([0, 1, 2].map(() => s.run({ project: 'Game', copies: 1 })));
+  for (const r of all) assert.equal(r.value.ok, true);
+  assert.equal(s.feature.warm().length, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  assert.equal(s.feature.summary().running, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  const r = await s.run({ project: 'Other' });
+  assert.equal(r.value.ok, true);
+  assert.equal(s.closed.length, 1, 'the oldest warm copy gave up its slot');
+  assert.equal(s.feature.summary().running, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  await s.feature.stop();
 });
 
 // ------------------------------------------------------------ harness helpers

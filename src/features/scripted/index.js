@@ -1,9 +1,12 @@
 // @ts-check
 // run_playtest: a game's whole scripted check in one tool call, with no agent
 // turns in between. For one game (or "all") it
-//   1. opens a fresh test copy through the test-copies feature (never a
-//      reused one: the copy is a save of the user's place, which changes in
-//      Studio without the repo knowing), named by the run's label;
+//   1. takes a test copy: a warm one this game's last run left open, when a
+//      fresh copy would be made from the very same place file (its sha256
+//      hash, checked after saving the hub's Studios: the place changes in
+//      Studio without the repo knowing), else a fresh one through the
+//      test-copies feature, named by the run's intent, after waiting its turn
+//      in line when the Mac is full;
 //   2. writes the game's test harness and its unit modules and suites from
 //      the repo on disk into it (harness.js), so the tests are always the
 //      files on disk, synced or not;
@@ -12,7 +15,9 @@
 //      both through the playtests feature, waits for the harness, runs the
 //      suites through its Request/Response attributes, reads console errors,
 //      records one clip if asked, and stops Play;
-//   5. closes the copy and answers JSON.
+//   5. keeps the copy warm for the next run of the game for a while, or
+//      closes it, and answers JSON (or, in the background, keeps it for
+//      result_of).
 // Suites can be spread over up to PLAYTESTS_SCRIPTED_MAX_COPIES copies at
 // once (one agent's calls in one message run one after another, so this is
 // how a batch runs in parallel). Results can be written as a release-check
@@ -35,6 +40,7 @@ import {
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
+  PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -276,15 +282,14 @@ export function createFeature(ctx) {
       slotQueue.splice(slotQueue.indexOf(w), 1);
       try { endForUpdate(w.label); } catch (e) { w.reject(/** @type {Error} */ (e)); }
     }
+    // Warm copies give up their places: the update waits for nothing they hold.
+    for (const entry of [...warm]) void closeWarm(entry, 'an update is waiting');
     // Runs waiting for room on the Mac look again now, and end the same way (their giveUp).
     deps.testCopies?.copies?.wakeWaiters?.();
     moved();
   }
-  /**
-   * Room for someone in line: closes warm copies nobody is using (item: warm copies). machine: only those on it, null: any.
-   * @param {string|null} _machine
-   */
-  async function makeRoom(_machine) { /* no warm copies yet */ }
+  /** Room for someone in line: closes a warm copy nobody is using (on that machine; null: any). Set with the warm copies below. */
+  let makeRoom = async (/** @type {string|null} */ _machine) => {};
 
   /**
    * Opens a fresh copy. Launches are spaced out: several within a few
@@ -349,11 +354,11 @@ export function createFeature(ctx) {
     return run;
   }
 
-  /** @param {string} target @param {string} label */
-  async function closeCopy(target, label) {
+  /** @param {string} target @param {string} label @param {string} [why] why it closes (default: the run is done with it and does not keep it) */
+  async function closeCopy(target, label, why) {
     activity.decide({
-      constant: 'playtests.PLAYTESTS_SCRIPTED_FRESH_COPY_EVERY_RUN', action: 'close', machine: machineOf(target), studio: target,
-      summary: `Closing ${target}: ${label} is done with it (every run uses a fresh copy)`, detail: { label },
+      constant: 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS', action: 'close', machine: machineOf(target), studio: target,
+      summary: `Closing ${target}: ${why ?? `${label} is done with it`}`, detail: { label },
     });
     let reply;
     try { reply = await need('closeStudio')({ target_studio_id: target }); } catch (e) { reply = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
@@ -364,10 +369,90 @@ export function createFeature(ctx) {
     }
   }
 
+  // ------------------------------------------------------------ warm copies
+  // A run's copy may stay open for the next run of the same game (PLAYTESTS_SCRIPTED_KEEP_WARM_MS). It keeps its
+  // scripted slot and its place under the Mac's cap, and is reused only when a fresh copy would hold the very same
+  // place (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY). It is closed after that long unused, at once when anyone is
+  // waiting in line (makeRoom), when an update is waiting, or after PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs.
+
+  /** @typedef {{project: string, name: string, target: string, sha256: string, setup: string, runs: number, since: number, timer: NodeJS.Timeout|null}} Warm */
+  /** @type {Warm[]} oldest first */
+  const warm = [];
+  let stopping = false;
+  /** The emulated device a copy was left on: only a run asking for the same one may reuse it. @param {string} [device] @param {string} [orientation] */
+  const setupOf = (device, orientation) => `${device ?? ''}|${orientation ?? ''}`;
+  const someoneWaits = () => slotQueue.length > 0 || openQueue.length > 0 || roomWaiting() > 0;
+
+  /** Closes a warm copy and frees its slot. @param {Warm} entry @param {string} why */
+  async function closeWarm(entry, why) {
+    const i = warm.indexOf(entry);
+    if (i < 0) return;
+    warm.splice(i, 1);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (openCopies.has(entry.target)) await closeCopy(entry.target, `the warm copy of ${entry.name}`, why).catch(() => {});
+    giveSlot();
+  }
+  /** Room for someone in line: the oldest warm copy (on machine, or anywhere) closes. @param {string|null} machine */
+  makeRoom = async (machine) => {
+    const entry = warm.find((w) => !machine || machineOf(w.target) === machine);
+    if (entry) await closeWarm(entry, 'a run or copy is waiting in line, so the warm copy gives up its place');
+  };
+  /** The newest warm copy of the project left on the same setup, taken out of the pool (its slot goes with it). @param {string} projectId @param {string} setup */
+  function takeWarm(projectId, setup) {
+    for (let i = warm.length - 1; i >= 0; i--) {
+      const entry = warm[i];
+      if (entry.project !== projectId || entry.setup !== setup) continue;
+      warm.splice(i, 1);
+      if (entry.timer) clearTimeout(entry.timer);
+      return entry;
+    }
+    return null;
+  }
+  /** Leaves the copy open, holding its slot, for the next run of the project. @param {Omit<Warm, 'since'|'timer'>} o */
+  function keepWarm(o) {
+    /** @type {Warm} */
+    const entry = { ...o, since: now(), timer: null };
+    warm.push(entry);
+    entry.timer = setTimeout(() => { void closeWarm(entry, `kept warm ${Math.round(PLAYTESTS_SCRIPTED_KEEP_WARM_MS / SECOND)} s and no run of ${o.name} came`); }, PLAYTESTS_SCRIPTED_KEEP_WARM_MS);
+    entry.timer.unref?.();
+    // Its idle clock restarts now, so the test copies' sweep (TEST_COPIES_IDLE_CLOSE_MINUTES) leaves it to this timer.
+    need('testCopies').copies.touch?.(o.target);
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS', action: 'other', machine: machineOf(o.target), studio: o.target,
+      summary: `Kept ${o.target} open for the next run of ${o.name}, up to ${Math.round(PLAYTESTS_SCRIPTED_KEEP_WARM_MS / SECOND)} s (run ${o.runs} of at most ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS})`, detail: { project: o.project, runs: o.runs },
+    });
+  }
+  /**
+   * Why the copy a run used is not kept warm, or null when it is.
+   * @param {{sha256: string|null, runs: number, out: Record<string, *>}} o @returns {string|null}
+   */
+  function warmRefusal({ sha256, runs, out }) {
+    if (!(PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0)) return 'warm copies are off';
+    if (stopping) return 'the gateway is stopping';
+    if (out.error) return 'the run broke';
+    if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
+    if (!sha256) return 'what it was made from is unknown';
+    if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
+    if (someoneWaits()) return 'someone is waiting in line for a copy';
+    if (deps.updatePending?.()) return 'an update is waiting';
+    return null;
+  }
+  /** Why a warm copy can't be reused now (null: it can). @param {Project} project @param {Warm} entry @returns {Promise<string|null>} */
+  async function staleWhy(project, entry) {
+    if (!PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY) return null;
+    const check = need('testCopies').copies.placeState;
+    if (!check) return 'the gateway cannot check what a fresh copy would hold';
+    const state = await check(project.id).catch((/** @type {unknown} */ e) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    if (!state.ok) return `could not check the place: ${state.error}`;
+    if (state.unsure) return `the place may lag Rojo: ${state.unsure}`;
+    if (state.sha256 !== entry.sha256) return `${project.name}'s place changed since the copy was made`;
+    return null;
+  }
+
   // ------------------------------------------------------------ one copy's share
 
   /**
-   * Open, inject, units (when asked), suites (when any), clip, close.
+   * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
    * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
    */
@@ -386,25 +471,64 @@ export function createFeature(ctx) {
     // In line: each move is a progress line with the place and the wait (positionOf, estimateSeconds).
     const inLine = () => { if (group.phase !== 'queued') phase('queued'); say(lineText(group)); };
     const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
-    await takeSlot(label, () => !callCtx.started?.(), group, inLine);
+    const setup = setupOf(device, orientation);
+    // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
+    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 ? takeWarm(project.id, setup) : null;
+    if (!reuse) await takeSlot(label, () => !callCtx.started?.(), group, inLine);
     const slotAt = now();
     /** @type {string|null} */
     let target = null;
-    try {
+    /** @type {string|null} the snapshot the copy in use was made from */
+    let sha256 = null;
+    let runs = 1;
+    /** A fresh copy: open it, mark it the run's. */
+    const openFresh = async () => {
       say(`opening a test copy of ${project.name}`);
       phase('opening');
       const opened = await openCopy(project, label, callCtx, group, phase, onMove);
       target = opened.target;
-      group.target = target;
-      phase('running');
+      sha256 = typeof opened.copy.snapshot?.sha256 === 'string' ? opened.copy.snapshot.sha256 : null;
+      runs = 1;
       openCopies.add(target);
       onOpened(target);
       if (opened.copy.warning) out.warning = opened.copy.warning;
+    };
+    try {
+      if (reuse) {
+        phase('opening');
+        say(`checking that the warm copy ${reuse.target} still holds ${project.name}'s latest place`);
+        const stale = await staleWhy(project, reuse);
+        if (stale) {
+          await closeCopy(reuse.target, label, `not reused: ${stale}`).catch(() => {});
+          reuse = null;
+        } else {
+          target = reuse.target;
+          sha256 = reuse.sha256;
+          runs = reuse.runs + 1;
+          out.warm = true;
+          onOpened(target);
+          activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `${label} reuses the warm copy ${target} (run ${runs}): the place is unchanged` });
+        }
+      }
+      if (!target) await openFresh();
+      group.target = target;
+      phase('running');
       out.target_studio_id = target;
       lap('open');
 
       say(`writing the tests into ${target}`);
-      const injected = await luau(target, injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      let injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      if (out.warm && (injected.isError || !/^OK /.test(injected.text))) {
+        // The warm copy stopped answering (closed by hand, crashed): a fresh one instead, in the same slot.
+        await closeCopy(/** @type {string} */ (target), label, `not reused: writing the tests into the warm copy failed (${injected.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})`).catch(() => {});
+        delete out.warm;
+        target = null;
+        await openFresh();
+        group.target = target;
+        phase('running');
+        out.target_studio_id = target;
+        injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
+      }
       if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
       lap('inject');
 
@@ -501,12 +625,20 @@ export function createFeature(ctx) {
       out.timing = timing;
       return out;
     } finally {
-      say(target ? `closing ${target}` : 'done');
-      // stop() may have closed it already.
-      if (target && openCopies.has(target)) await closeCopy(target, label).catch(() => {});
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
       if (target) { holds.push(now() - slotAt); holds.splice(0, Math.max(0, holds.length - PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES)); }
-      giveSlot();
+      // stop() may have closed it already.
+      const open = target !== null && openCopies.has(target);
+      const notKept = !open ? null : warmRefusal({ sha256, runs, out });
+      if (open && !notKept) {
+        say(`keeping ${target} warm for the next run of ${project.name}`);
+        keepWarm({ project: project.id, name: project.name, target: /** @type {string} */ (target), sha256: /** @type {string} */ (sha256), setup, runs });
+        out.kept_warm = true;
+      } else {
+        say(target ? `closing ${target}` : 'done');
+        if (open) await closeCopy(/** @type {string} */ (target), label, `${label} is done with it (not kept warm: ${notKept})`).catch(() => {});
+        giveSlot();
+      }
       group.phase = 'done';
     }
   }
@@ -554,7 +686,8 @@ export function createFeature(ctx) {
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
+      ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       seconds: round((now() - started) / SECOND),
     };
@@ -893,7 +1026,11 @@ export function createFeature(ctx) {
     },
     injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
-    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting() }),
+    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting(), warm: warm.length }),
+    /** Room on a full machine for someone waiting (test copies' claim, for open_test_copy too): the oldest warm copy there closes. @param {string|null} machine */
+    makeRoom: (machine) => makeRoom(machine),
+    /** Warm copies now, oldest first: {project, target, runs, since}. */
+    warm: () => warm.map((w) => ({ project: w.name, target: w.target, runs: w.runs, since: new Date(w.since).toISOString() })),
     /**
      * Background runs still going whose call has answered, for a pending update (the router's playtestsRunning): the update
      * waits for them by name, as it waits for a run_playtest call in flight. A queued one ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
@@ -906,6 +1043,8 @@ export function createFeature(ctx) {
     setHooks(more) { Object.assign(deps, more); },
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
     async stop() {
+      stopping = true;
+      for (const entry of warm.splice(0)) if (entry.timer) clearTimeout(entry.timer);
       if (!openCopies.size || !deps.closeStudio) return;
       const closing = Promise.all([...openCopies].map((target) => closeCopy(target, 'run_playtest (gateway stopping)').catch(() => {})));
       /** @type {NodeJS.Timeout|undefined} */
