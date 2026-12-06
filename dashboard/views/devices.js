@@ -363,21 +363,22 @@ export function copyId(c, machine = '', idx = 0) {
 /**
  * A copy of a place file that is not one of its project's own places (the user 2026-12-06: the "Build the Pyramid"
  * reference file): just a place opened on that machine, so it sits under Studio windows, not Test copies, and does
- * not count toward the copies limit. The gateway's kind says so (Devices health); before it does, a copy with no
- * place id was made from a file (place_file), which is how reference copies are made.
- * @param {*} c a map.testCopies record or grouped copy entry @param {*} [map] /api/devices-map
+ * not count in the box's "N of max". Only the gateway says so (295b834: kind 'reference', the referenceCopies list,
+ * a studios row of kind 'reference'); never guessed from a missing place id (a place_file copy of the project's own
+ * place, "Saved 20261205.rbxl", is a test copy).
+ * @param {*} c a copy record, grouped copy entry or studios row @param {*} [map] /api/devices-map
  */
 export function isReferenceCopy(c, map = null) {
   if (!c) return false;
-  if (typeof c.kind === 'string') return c.kind === 'reference';
-  if ((map?.testCopies ?? []).some((/** @type {*} */ x) => typeof x?.kind === 'string')) return false;
-  return Boolean(c.file) && !c.placeId;
+  if (c.kind === 'reference') return true;
+  if (typeof c.kind === 'string') return false;
+  return (map?.referenceCopies ?? []).some((/** @type {*} */ x) => (x?.target && x.target === (c.target ?? c.id)) || (x?.file && x.file === c.file));
 }
 
-/** A reference copy's name: its source file or place, else what the agent called it. @param {*} c @param {*} [s] */
+/** A reference copy's name: the gateway's `reference` (the place file's name), else what the agent called it. @param {*} c @param {*} [s] */
 export function referenceName(c, s = null) {
-  const src = c?.sourceName ?? c?.sourceFile ?? c?.source ?? null;
-  if (typeof src === 'string' && src.trim()) return src.trim().split(/[\\/]/).pop().replace(/\.rbxlx?$/i, '');
+  if (typeof c?.reference === 'string' && c.reference.trim()) return c.reference.trim();
+  if (s?.kind === 'reference' && typeof s.name === 'string' && s.name.trim()) return s.name.trim();
   const purpose = typeof c?.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
   return purpose ?? (s?.place?.name || 'Place file');
 }
@@ -386,9 +387,16 @@ export function referenceName(c, s = null) {
 function findCopy(map, id) {
   if (!id) return null;
   const list = map?.testCopies ?? [];
+  const refs = map?.referenceCopies ?? [];
   return list.find((/** @type {*} */ c) => c.target && c.target === id)
     ?? list.find((/** @type {*} */ c, i) => copyId(c, c.machine, i) === id)
+    ?? refs.find((/** @type {*} */ c) => (c.target && c.target === id) || refCopyId(c) === id)
     ?? null;
+}
+
+/** A reference copy's row id while it has no window yet. @param {*} c */
+function refCopyId(c) {
+  return `ref:${c?.target || c?.file || c?.reference || ''}`;
 }
 
 /**
@@ -497,7 +505,7 @@ export function buildModel(map, now = Date.now()) {
           : baseStatus;
         placed.add(id);
         studioCount += 1;
-        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null };
+        return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null, reference: s?.kind === 'reference' };
       };
       for (const r of hosted.filter((x) => rojoGroup.get(x) === g)) {
         const holder = holderOf(r);
@@ -566,7 +574,21 @@ export function buildModel(map, now = Date.now()) {
     }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
     // The box's top right: copies used of the machine's limit, always (the user 2026-12-06); amber only when full.
-    if (Number.isFinite(m.testCopiesMax) && m.testCopiesMax > 0) Object.assign(testCopies, { count: `${realCopies} of ${m.testCopiesMax}`, full: realCopies >= m.testCopiesMax });
+    // A reference copy still starting has no window row yet: it shows under Studio windows from referenceCopies (295b834).
+    for (const rc of map.referenceCopies ?? []) {
+      if (rc?.machine !== m.id || (rc.target && studios.has(rc.target))) continue;
+      refRows.push({ kind: 'copy', id: refCopyId(rc), target: rc.target || null, copy: rc, name: referenceName(rc), game: null, status: windowStatus(undefined, { copy: rc, now }), syncDown: null, sessionNote: null, studio: null, reference: true, nested: false, solo: false, from: null, fromWhere: null });
+    }
+    // The gateway's own counts when it sends them (testCopiesOpen leaves reference copies out; the limit counts both).
+    const usedCopies = Number.isFinite(m.testCopiesOpen) ? m.testCopiesOpen : realCopies;
+    const refsOpen = Number.isFinite(m.referenceCopiesOpen) ? m.referenceCopiesOpen : 0;
+    if (Number.isFinite(m.testCopiesMax) && m.testCopiesMax > 0) {
+      Object.assign(testCopies, {
+        count: `${usedCopies} of ${m.testCopiesMax}`,
+        full: usedCopies + refsOpen >= m.testCopiesMax,
+        countTip: refsOpen ? `${refsOpen} reference ${refsOpen === 1 ? 'copy' : 'copies'} open too; the limit counts ${refsOpen === 1 ? 'it' : 'them'}` : null,
+      });
+    }
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the
     // map card (the user, 2026-12-05: "all games projects that are running Rojo
@@ -1353,7 +1375,7 @@ export async function mount(ctx) {
           }, icon('settings'))),
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
-          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: `dv-gcount${g.full ? ' full' : ''}` }, g.count) : null),
+          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: `dv-gcount${g.full ? ' full' : ''}`, title: g.countTip || null }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
   }
@@ -1748,7 +1770,7 @@ export async function mount(ctx) {
 
     render(panelEl,
       h('div', { class: 'dv-phead' },
-        h('div', { class: 'pic' }, c && !(modelRow ? modelRow.reference : isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
+        h('div', { class: 'pic' }, c && !(modelRow?.reference || s?.kind === 'reference' || isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
           h('div', { class: 'ptitle', title: displayName }, displayName),
           // the user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".

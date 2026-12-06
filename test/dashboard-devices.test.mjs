@@ -824,7 +824,7 @@ test('a window action that fails: the gateway\'s plain line (userError or error)
   assert.equal(restart.technical, 'pid 5532 shows Place1');
 });
 
-test('a reference copy (the user 2026-12-06: a copy of another place file, "Pyramid reference captures" labelled "Chrono Game") is a Studio window: never "Place Chrono Game", no game line, not counted in Test copies "N of max"', () => {
+test('a copy from a place file with no place id ("Pyramid reference captures" labelled "Chrono Game"): never "Place Chrono Game", no game line it can\'t back up, and a test copy unless the gateway says reference (never guessed)', () => {
   const map = sampleMap();
   map.testCopies.push({ machine: 'agent', target: 'agent:pyr', purpose: 'Pyramid reference captures', state: 'open', file: '/Users/j/.rag/places/chrono-game-20261206-022923.v3.rbxl', placeId: null, project: 'Chrono Game' });
   map.studios.push({ id: 'agent:pyr', machine: 'agent', name: 'chrono-game-20261206-022923.v3.rbxl', place: null, project: 'Chrono Game', kind: 'testCopy', owner: 'testCopy', purpose: 'Pyramid reference captures', status: 'idle', inUse: false });
@@ -833,15 +833,13 @@ test('a reference copy (the user 2026-12-06: a copy of another place file, "Pyra
   map.studios.push({ id: 'agent:ref', machine: 'agent', name: 'Build the Pyramid', place: null, project: null, kind: 'opened', owner: 'opened', status: 'idle', inUse: false });
   map.machines.find((m) => m.id === 'agent').projects.push({ key: null, name: null, rojo: [], studios: ['agent:ref'], testCopies: [] });
   const mac = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
-  const copy = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.target === 'agent:pyr');
-  assert.deepEqual([copy.name, copy.from, copy.reference], ['Pyramid reference captures', null, true], 'no place id: a reference copy under Studio windows, no game line');
-  const copiesBox = mac.groups.find((g) => g.name === 'Test copies');
-  assert.ok(!copiesBox || !copiesBox.rows.some((r) => r.target === 'agent:pyr'), 'not in the Test copies box');
-  if (copiesBox?.count) assert.ok(!copiesBox.count.startsWith(String(copiesBox.rows.length + 1)), 'not counted');
-  // The gateway's kind (Devices health) wins over the guess.
-  assert.equal(D.isReferenceCopy({ kind: 'testCopy', file: 'x.rbxl', placeId: null }), false);
+  // A place_file copy of the project's own place ("Saved 20261205.rbxl") has no place id too: only kind says reference.
+  const copy = mac.groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
+  assert.deepEqual([copy.name, copy.from, Boolean(copy.reference)], ['Pyramid reference captures', null, false], 'no place id, no kind: a test copy, no game line');
+  assert.equal(D.isReferenceCopy({ kind: 'test', file: 'x.rbxl', placeId: null }), false);
+  assert.equal(D.isReferenceCopy({ file: 'x.rbxl', placeId: null }), false, 'never guessed');
   assert.equal(D.isReferenceCopy({ kind: 'reference', placeId: '1' }), true);
-  assert.equal(D.referenceName({ sourceFile: 'C:/Games/Build the Pyramid reference.rbxl', purpose: 'Pyramid reference captures' }), 'Build the Pyramid reference');
+  assert.equal(D.referenceName({ reference: 'Pt 2 Build the Pyramid', purpose: 'Pyramid reference captures' }), 'Pt 2 Build the Pyramid');
   assert.ok(!JSON.stringify(mac).includes('Place Christmas'), 'no "Place " glued onto a name');
   // The same copy made from the game's own place (a place id): its game line is the project.
   map.testCopies.at(-1).placeId = '10000000000004';
@@ -870,4 +868,29 @@ test('a refused Move here reads as one short line naming machines as the user kn
   assert.ok(!/'(agent|win)'/.test([host.text, lan.text, other.text].join(' ')), 'no raw machine ids in the line');
   const plugin = D.syncRefusal(err({ ok: false, error: "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio." }), nameOf);
   assert.deepEqual([plugin.text, plugin.action], ['Plugin not installed', 'install'], 'a fix-it error keeps its own line and button');
+});
+
+test('reference copies from the gateway (295b834): a studios row of kind reference is a Studio window named after its file; one still starting comes from referenceCopies; the box says testCopiesOpen of max, amber when the limit (which counts references) is reached', () => {
+  const map = sampleMap();
+  const mac = map.machines.find((m) => m.id === 'agent');
+  Object.assign(mac, { testCopiesMax: 3, testCopiesOpen: 2, referenceCopiesOpen: 1 });
+  map.referenceCopies = [
+    { machine: 'agent', target: 'agent:pyr2', kind: 'reference', reference: 'Pt 2 Build the Pyramid', purpose: 'Pyramid reference captures', state: 'open', file: '/Users/j/.rag/places/chrono-game-20261206-031000.v3.rbxl', placeId: null, project: 'Chrono Game' },
+    { machine: 'agent', target: null, kind: 'reference', reference: 'Castle sketch', purpose: 'look at the castle', state: 'opening', file: '/Users/j/.rag/places/castle-20261206-031100.v3.rbxl', placeId: null, project: 'Castle' },
+  ];
+  map.studios.push({ id: 'agent:pyr2', machine: 'agent', name: 'Pt 2 Build the Pyramid', place: null, project: null, kind: 'reference', owner: 'testCopy', purpose: 'Pyramid reference captures', status: 'idle', inUse: false });
+  mac.projects.push({ key: null, name: null, rojo: [], studios: ['agent:pyr2'], testCopies: [] });
+  const col = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
+  const windows = col.groups.find((g) => g.name === 'Studio windows').rows;
+  const open = windows.find((r) => r.id === 'agent:pyr2');
+  assert.deepEqual([open.kind, open.name, open.reference], ['studio', 'Pt 2 Build the Pyramid', true]);
+  const starting = windows.find((r) => r.reference && r.kind === 'copy');
+  assert.equal(starting.name, 'Castle sketch', 'a reference copy with no window yet still shows, named after its file');
+  const box = col.groups.find((g) => g.name === 'Test copies');
+  assert.ok(!box.rows.some((r) => r.reference), 'never in the Test copies box');
+  assert.deepEqual([box.count, box.full], ['2 of 3', true], "the gateway's testCopiesOpen; full once references fill the limit");
+  assert.match(box.countTip, /1 reference copy open too/);
+  // With referenceCopies listed, a test copy with no place id is still a test copy (no guessing).
+  assert.equal(D.isReferenceCopy({ file: '/x/jungle-base.v3.rbxl', placeId: null }, map), false);
+  assert.equal(D.isReferenceCopy({ target: 'agent:pyr2' }, map), true);
 });

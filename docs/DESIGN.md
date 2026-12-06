@@ -69,7 +69,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
   3. Clean horizontal divider line.
   4. Agent card (`Claude Code` / active agent: who is working, latest action/intent, `"View in Activity ›"` link), only when there is one.
   5. A `Technical ▸` fold only for a failure's raw words; never for facts.
-- **Reference copies:** a copy of a place file that isn't one of its project's own places (`kind: 'reference'`, else no place id) is just a place opened there: a Studio window row with the window icon, named after its source file, not in `Test copies` and not counted in its `N of max` (the box header's top right, grey, amber when full).
+- **Reference copies:** a copy of a place file that isn't one of its project's own places (only when the gateway says so: a studios row or `referenceCopies` entry of `kind: 'reference'`; never guessed) is just a place opened there: a Studio window row with the window icon, named after its file (`reference`), not in `Test copies` and not counted in its `N of max` (`testCopiesOpen`, the box header's top right, grey). The box turns amber when the limit is reached, which counts reference copies too (`referenceCopiesOpen`, said on hover).
 - **Uploads Waiting & History:** Identical `384px` right side panel with `← 1 of N →` stepper, `Esc ×`, large preview stage (`Space` lightbox), file title, verdict/outcome card, and actions (`Decline D` / `Approve A` + `Next flagged F` on Waiting; metadata + `Copy Asset ID` / `Review it myself` on History).
 
 ---
