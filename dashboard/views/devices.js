@@ -65,6 +65,8 @@ const NO_GAME_NAME = /^(?:unidentified|unresponsive|opening) studio\b|\.rbxlx?$/
 function gameNameFrom(v) {
   if (typeof v !== 'string') return null;
   let t = v.trim().replace(PLACE_ID_SUFFIX, '').trim();
+  // An older map's "Place <name>" fallback glued onto a real name (the user 2026-12-06: "Place Chrono Game").
+  if (/^Place \D/.test(t)) t = t.slice(6).trim();
   const agent = AGENT_COPY_NAME.exec(t);
   if (agent) t = agent[1].trim();
   if (!t || RAW_TARGET_ID.test(t) || GENERIC_DATAMODEL_NAME.test(t) || NO_GAME_NAME.test(t) || COPY_FILE_NAME.test(t) || /^\d+$/.test(t) || /^Place \d+$/.test(t)) return null;
@@ -382,7 +384,8 @@ export function buildModel(map, now = Date.now()) {
     // Not a test copy's own window: Studio names an unpublished copy after its file ("jungle-base-….v3.rbxl").
     for (const s of studios.values()) if (s.project === key && s.place?.name && s.kind !== 'testCopy') return s.place.name;
     const r = rojo.find((x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
-    return r?.name ?? `Place ${key}`;
+    // "Place <id>" only when all we have is a number; a key that is already a name (a copy's project "Chrono Game") is the name.
+    return r?.name ?? (/^\d+$/.test(String(key)) ? `Place ${key}` : String(key));
   };
   const labelOf = (/** @type {string} */ id) => machineName((map.machines ?? []).find((m) => m.id === id)?.label, id);
 

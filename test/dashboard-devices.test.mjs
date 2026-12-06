@@ -820,3 +820,20 @@ test('a window action that fails: the gateway\'s plain line (userError or error)
   assert.equal(restart.text, "Could not restart its too soon for that: the gateway can't tell which Studio on that machine is this window");
   assert.equal(restart.technical, 'pid 5532 shows Place1');
 });
+
+test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyramid reference captures"): its game line is "Chrono Game", never "Place Chrono Game"; only open_test_copy copies sit under Test copies', () => {
+  const map = sampleMap();
+  map.testCopies.push({ machine: 'agent', target: 'agent:pyr', purpose: 'Pyramid reference captures', state: 'open', file: '/Users/j/.rag/places/chrono-game-20261206-022923.v3.rbxl', placeId: null, project: 'Chrono Game' });
+  map.studios.push({ id: 'agent:pyr', machine: 'agent', name: 'chrono-game-20261206-022923.v3.rbxl', place: null, project: 'Chrono Game', kind: 'testCopy', owner: 'testCopy', purpose: 'Pyramid reference captures', status: 'idle', inUse: false });
+  map.machines.find((m) => m.id === 'agent').projects.push({ key: 'Chrono Game', name: null, rojo: [], studios: [], testCopies: [{ target: 'agent:pyr', purpose: 'Pyramid reference captures', state: 'open', file: null, placeId: null, project: 'Chrono Game' }] });
+  // An open_place window with no place name yet: a Studio window, never a copy.
+  map.studios.push({ id: 'agent:ref', machine: 'agent', name: 'Build the Pyramid', place: null, project: null, kind: 'opened', owner: 'opened', status: 'idle', inUse: false });
+  map.machines.find((m) => m.id === 'agent').projects.push({ key: null, name: null, rojo: [], studios: ['agent:ref'], testCopies: [] });
+  const mac = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
+  const copy = mac.groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
+  assert.deepEqual([copy.name, copy.from], ['Pyramid reference captures', 'Chrono Game']);
+  assert.ok(!JSON.stringify(mac).includes('Place Christmas'), 'no "Place " glued onto a name');
+  const win = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.id === 'agent:ref');
+  assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
+  assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
+});
