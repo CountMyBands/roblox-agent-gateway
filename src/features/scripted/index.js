@@ -21,6 +21,7 @@
 // harness and the tests come from disk.
 // v2: lib/scripted-playtests.js; server.js:2888-2897, 3345-3346.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf } from '../../core/text.js';
@@ -29,7 +30,7 @@ import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
-  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
 } from '../../constants/playtests.js';
@@ -466,6 +467,35 @@ export function createFeature(ctx) {
     for (const id of [...answers.keys()]) if (!keep.has(id)) answers.delete(id);
     for (const id of [...sessions.keys()]) if (!keep.has(id)) sessions.delete(id);
   };
+  // The recent runs and their answers are kept in the data folder (PLAYTESTS_SCRIPTED_RUNS_FILE), so result_of finds them after a restart.
+  const runsFile = ctx.dataDir ? path.join(ctx.dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE) : null;
+  const bootAt = new Date(now()).toISOString();
+  const saveRuns = () => {
+    if (!runsFile) return;
+    try {
+      const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+      fs.mkdirSync(path.dirname(runsFile), { recursive: true });
+      fs.writeFileSync(`${runsFile}.tmp`, `${JSON.stringify({ runs: recent, answers: kept })}\n`, 'utf8');
+      fs.renameSync(`${runsFile}.tmp`, runsFile);
+    } catch (e) {
+      activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
+  if (runsFile) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(runsFile, 'utf8'));
+      for (const r of (Array.isArray(saved?.runs) ? saved.runs : []).slice(0, PLAYTESTS_SCRIPTED_RECENT_RUNS)) {
+        if (!r?.id) continue;
+        if (r.state === 'running') {
+          // Still going when the gateway stopped: its copies were closed with it.
+          r.state = 'failed';
+          r.finishedAt = bootAt;
+          answers.set(r.id, { ok: false, error: `This run was cut off: the gateway restarted at ${bootAt} while it ran. Re-run it.` });
+        } else if (saved.answers?.[r.id]) answers.set(r.id, saved.answers[r.id]);
+        recent.push(r);
+      }
+    } catch { /* none kept yet */ }
+  }
 
   /**
    * open_test_copy's harness option: writes the game's PlayTest harness and its unit modules and suites from the repo
@@ -510,7 +540,7 @@ export function createFeature(ctx) {
     } else run = recent.find((r) => r.id === which);
     if (!run) {
       const known = recent.filter((r) => ofProject(r)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
-      return { value: { ok: false, error: `No recent run_playtest ${which === 'last' ? `of ${query}` : which}. ${known.length ? `Recent runs: ${known.join('; ')}.` : 'None is kept for it.'}` }, isError: true };
+      return { value: { ok: false, error: `No run_playtest ${which === 'last' ? `of ${query}` : which} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs. Re-run it.${known.length ? ` Recent runs: ${known.join('; ')}.` : ''}` }, isError: true };
     }
     if (run.state === 'running') {
       return { value: { ok: true, run: run.id, state: 'running', startedAt: run.startedAt, copies: run.copies, ...(run.report ? { report: run.report } : {}), note: `Still running; call run_playtest with result_of: '${run.id}' again later.` }, isError: false };
@@ -557,6 +587,7 @@ export function createFeature(ctx) {
     recent.splice(PLAYTESTS_SCRIPTED_RECENT_RUNS);
     if (callCtx.session) sessions.set(record.id, callCtx.session);
     prune();
+    saveRuns();
     // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of).
     const tail = base ? ` (report: ${base}.md)` : '';
     const send = callCtx.progress;
@@ -601,6 +632,7 @@ export function createFeature(ctx) {
     record.seconds = round((now() - startedAt) / SECOND);
     record.report = value.report ?? null;
     record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
+    saveRuns();
     activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
     return { value, isError: !value.ok };
   }

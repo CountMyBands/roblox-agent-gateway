@@ -49,7 +49,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir } = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const calls = [];
@@ -108,7 +108,7 @@ function setup({ projects, open, studio, now, turn } = {}) {
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
-    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); } }, ...(now ? { now } : {}),
+    rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); } }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
       sleep: async (ms) => { sleeps.push(ms); },
@@ -313,6 +313,36 @@ test('run_playtest: every progress message names the run; result_of gives a cut-
   const b = await broken.run({ project: 'Game', report: true });
   assert.equal(b.value.ok, false);
   assert.ok(!b.value.report || fs.existsSync(b.value.report.markdown));
+});
+
+test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCRIPTED_RUNS_FILE); a run cut off by the restart, or one not kept, says to re-run it', async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  const before = setup({ projects, dataDir });
+  const { value } = await before.run({ project: 'Game' }, { intent: 'x', session: 'sess-A' });
+  assert.equal(value.ok, true);
+  const file = path.join(dataDir, 'playtest-runs.json');
+  assert.ok(fs.existsSync(file), 'the runs are saved in the data folder');
+
+  // A run still going when the gateway stopped, as the file would hold it.
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  saved.runs.unshift({ ...saved.runs[0], id: 'run_cut', state: 'running', finishedAt: null });
+  fs.writeFileSync(file, JSON.stringify(saved));
+
+  const after = setup({ projects, dataDir });
+  const byId = await after.run({ project: 'Game', result_of: value.run }, {});
+  assert.equal(byId.result.isError, false);
+  assert.equal(byId.value.run, value.run);
+  assert.equal(byId.value.state, 'passed');
+  assert.equal(byId.value.suites.passed, 2, 'the whole answer survives the restart');
+  const cut = await after.run({ project: 'Game', result_of: 'run_cut' }, {});
+  assert.equal(cut.result.isError, true);
+  assert.equal(cut.value.state, 'failed');
+  assert.match(cut.value.error, /cut off: the gateway restarted at .* while it ran\. Re-run it\./);
+  const missing = await after.run({ project: 'Game', result_of: 'run_gone' }, {});
+  assert.equal(missing.result.isError, true);
+  assert.match(missing.value.error, /No run_playtest run_gone is kept: it ran before the gateway restarted at .*, or it is older than the last \d+ runs\. Re-run it\./);
+  assert.equal(after.calls.filter((c) => c.tool === 'open_test_copy').length, 0, 'result_of never starts a run');
 });
 
 test('run_playtest: result_of while the run is still going says so and names the run', async () => {

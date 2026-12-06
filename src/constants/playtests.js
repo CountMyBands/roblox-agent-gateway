@@ -1098,6 +1098,16 @@ export const PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 20;
 
 /**
+ * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.
+ *
+ * Why: result_of must still find a run after the gateway restarts (an update): an agent whose call was cut off asks for its answer later.
+ *   A run still going when the gateway stopped comes back as failed, saying so.
+ * v2: none: new in v3
+ * Applies to: run_playtest (result_of), dashboard
+ */
+export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
+
+/**
  * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
  *
  * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.
