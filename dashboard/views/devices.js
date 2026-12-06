@@ -351,30 +351,28 @@ export function buildModel(map, now = Date.now()) {
     }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
-    // Only active projects on the map and list (the user, 2026-12-05: "a Studio
-    // window and projects that are syncing"): a group shows when it has a
-    // window or copy, a project syncing, or a Rojo server that failed (it needs
-    // him). Idle and stopped projects stay in the side panel and the pickers.
-    const shows = (/** @type {*} */ g) => g.rows.some((/** @type {*} */ r) => r.kind !== 'rojo' || r.holder || r.status?.tone === 'crit' || r.status?.tone === 'warn');
-    const filled = groups.filter((g) => g.rows.length);
-    const hidden = filled.filter((g) => !shows(g));
-    // Separate lists (the user, 2026-12-05): the machine's Rojo projects, its
-    // Studio windows, then its test copies. A syncing project's wire runs to
-    // its window wherever that is (the Syncing pill).
-    const shown = filled.filter(shows).filter((g) => g !== testCopies).flatMap((g) => g.rows);
-    const projects = shown.filter((r) => r.kind === 'rojo').map((r) => ({ ...r, inlineHolder: false }));
-    const windows = shown.filter((r) => r.kind === 'studio');
+    // Every project running Rojo (serving now), syncing, or broken shows on the
+    // map card (the user, 2026-12-05: "all games projects that are running Rojo
+    // should show up in the devices menu"). Stopped projects stay folded behind
+    // the header's "N more projects" count and in the machine side panel.
+    const showRojo = (/** @type {*} */ r) => r.state === 'running' || r.state === 'starting' || Boolean(r.holder) || r.status?.tone === 'crit' || r.status?.tone === 'warn';
+    const allRows = groups.filter((g) => g !== testCopies).flatMap((g) => g.rows);
+    const allRojo = allRows.filter((r) => r.kind === 'rojo').map((r) => ({ ...r, inlineHolder: false }));
+    const rojoTier = (/** @type {*} */ r) => (r.holder ? 0 : r.status?.tone === 'crit' || r.status?.tone === 'warn' ? 1 : 2);
+    const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
+    const hiddenRows = allRojo.filter((r) => !showRojo(r)).sort((a, b) => a.name.localeCompare(b.name));
+    const windows = allRows.filter((r) => r.kind === 'studio');
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
       testCopies,
     ].filter((g) => g.rows.length);
-    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hidden: hidden.length, hub, now });
+    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hidden: hiddenRows.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {
       id: m.id, label: m.label || m.id, hub, machine: m, link, groups: lists, state,
-      // The projects left off the map: the side panel lists them, a click opens the project's picker.
-      hidden: hidden.flatMap((g) => g.rows),
+      // Stopped projects left off the map: listed in the machine side panel so a click can start them.
+      hidden: hiddenRows,
       laptop: /macbook|laptop/i.test(m.label || ''),
     };
   });
@@ -1147,7 +1145,13 @@ export async function mount(ctx) {
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
-          panelSection('Rojo projects', rojoRows)));
+          panelSection('Rojo projects', rojoRows),
+          c.hidden.length ? h('details', { class: 'tech-fold' },
+            h('summary', null, `${c.hidden.length} stopped ${c.hidden.length === 1 ? 'project' : 'projects'} ▸`),
+            h('ul', { class: 'dv-open' }, c.hidden.map((r) => h('li', null, h('button', {
+              class: 'dv-open-b',
+              onclick: () => selectThing('rojo', r.id, { prev: { kind: 'machine', id: c.id } }),
+            }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null));
       return;
     }
 

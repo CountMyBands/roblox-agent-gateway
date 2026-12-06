@@ -151,20 +151,17 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win' }], 'one exclusive wire, none for the idle project');
 });
 
-test("the model: only active projects on the map (the user): a project with no window that isn't syncing is left off, counted quietly, and listed in the side panel", () => {
+test('the model: every project running Rojo shows on the map (the user); stopped projects stay folded in hidden', () => {
   const map = sampleMap();
   map.rojo.push({ project: 'lobby-ui', name: 'lobby-ui', host: 'win', port: 34874, state: 'stopped', holder: null, also: [], syncing: null, placeIds: [999] });
   map.rojo.push({ project: 'shop-ui', name: 'shop-ui', host: 'win', port: 34875, state: 'running', holder: null, also: [], syncing: null, placeIds: [998] });
   const win = D.buildModel(map, NOW).columns[0];
-  assert.deepEqual(win.groups[0].rows.map((r) => r.id), ['hollow-game', 'diamond-dig'], 'stopped and idle projects without a window are not drawn');
-  assert.deepEqual(win.hidden.map((r) => [r.id, r.status.word]), [['lobby-ui', 'Stopped'], ['shop-ui', 'Idle']], 'the side panel lists them');
+  assert.deepEqual(win.groups[0].rows.map((r) => r.id), ['hollow-game', 'diamond-dig', 'shop-ui'], 'every running Rojo project shows on the map, syncing first');
+  assert.deepEqual(win.hidden.map((r) => [r.id, r.status.word]), [['lobby-ui', 'Stopped']], 'only stopped projects stay folded');
   assert.deepEqual(D.rowTarget(win.hidden[0]), { kind: 'project', id: 'lobby-ui' }, 'a click opens its picker, where it can be started');
-  assert.equal(win.state.sub, '2 Studios · 2 more projects');
+  assert.equal(win.state.sub, '2 Studios · 1 more project');
 
-  // Syncing into a window on another machine: active, so drawn.
-  map.rojo.at(-1).holder = { studioId: 'agent:harbor' }; map.rojo.at(-1).syncing = { target_studio_id: 'agent:harbor', machine: 'agent', name: 'Hollow Game' };
-  assert.ok(D.buildModel(map, NOW).columns[0].groups[0].rows.some((r) => r.id === 'shop-ui'), 'a syncing project shows');
-  // A Rojo server that failed needs the user: drawn.
+  // A Rojo server that failed needs the user: drawn even when not running.
   map.rojo.find((r) => r.project === 'lobby-ui').state = 'error';
   assert.ok(D.buildModel(map, NOW).columns[0].groups[0].rows.some((r) => r.id === 'lobby-ui'), 'a failed one shows');
 });
@@ -185,9 +182,9 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   assert.deepEqual(D.rowTarget(harbor.rows[0]), { kind: 'studio', id: 'agent:harbor' }, 'a window row opens its basics');
   assert.ok(m.syncs.some((s) => s.host === 'agent' && s.from === 'harbor-mac-1a2b' && s.to === 'agent:harbor'), 'the Syncing wire');
   assert.ok(!m.columns[0].groups.flatMap((g) => g.rows).some((r) => r.id === 'harbor-mac-1a2b'), 'never in the hub\'s column');
-  // A stopped one on the Mac says so, as on the hub.
+  // A stopped one on the Mac folds into hidden and says Stopped, as on the hub.
   map.rojo.at(-1).state = 'stopped'; map.rojo.at(-1).holder = null; map.rojo.at(-1).syncing = null;
-  const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).find((r) => r.kind === 'rojo');
+  const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').hidden.find((r) => r.kind === 'rojo');
   assert.equal(stopped.status.word, 'Stopped');
 });
 
