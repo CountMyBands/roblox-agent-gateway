@@ -15,9 +15,16 @@ test("Settings' Rojo icon is the R mark as a mask in currentColor, not the red i
   assert.match(css, /\.set-nav-i \.set-rojo \{ color: var\(--muted\); \}/);
 });
 
-test("the Devices map's sync chips keep Rojo's red R; the R elsewhere stays the grey mask", () => {
-  const css = read('../dashboard/views/devices.css');
-  assert.match(css, /\.dv-lk\.rojo \.rojo-r \{[^}]*background: url\(\.\.\/rojo-r\.png\)[^}]*mask: none;/, 'chips draw the red image');
+test("rojoMark is Rojo's red R everywhere (sync chips, panels, picker, Host project): the image, never a grey mask", () => {
   const theme = read('../dashboard/theme.css');
-  assert.match(theme, /\.rojo-r \{[^}]*color: var\(--faint\);[^}]*mask: url\(rojo-r\.png\)/, 'grey mask by default');
+  const rule = theme.match(/\.rojo-r \{[^}]*\}/)?.[0] ?? '';
+  assert.match(rule, /background: url\(rojo-r\.png\)/, 'draws the red image');
+  assert.doesNotMatch(rule, /mask|currentColor/, 'no grey mask');
+  assert.doesNotMatch(read('../dashboard/views/devices.css'), /\.rojo-r \{[^}]*mask/, 'no override in Devices');
+});
+
+test('Projects: a game group title has no folder icon; each place row inside has it', () => {
+  const js = read('../dashboard/views/projects.js');
+  assert.match(js, /h\('div', \{ class: 'pj-ghead' \}, h\('span', null, entry\.game\)\)/);
+  assert.doesNotMatch(js, /nested \? null : icon\('folder'\)/);
 });

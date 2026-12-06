@@ -191,8 +191,8 @@ details > summary::-webkit-details-marker { display: none; }
 .tech-kv dt { color: var(--muted); }
 .tech-kv dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; display: flex; align-items: center; gap: 6px; }
 
-/* The Rojo R (rojoMark): its mark as a mask in the facts' grey, never Rojo red. */
-.rojo-r { display: inline-block; flex: none; vertical-align: -1px; color: var(--faint); background-color: currentColor; -webkit-mask: url(rojo-r.png) center / contain no-repeat; mask: url(rojo-r.png) center / contain no-repeat; }
+/* The Rojo R (rojoMark): Rojo's own red mark everywhere it shows (the user 2026-12-06: never grey). */
+.rojo-r { display: inline-block; flex: none; vertical-align: -1px; background: url(rojo-r.png) center / contain no-repeat; }
 
 .tcard-link {
   border: 0; background: none; padding: 0; color: var(--ink-2); font: inherit; font-size: 12px;

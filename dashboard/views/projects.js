@@ -324,7 +324,8 @@ export async function mount(ctx) {
           entries.length
             ? h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
               ? h('li', { class: 'pj-group', 'data-game': entry.game },
-                h('div', { class: 'pj-ghead' }, icon('folder'), h('span', null, entry.game)),
+                // The game title has no icon; each place inside keeps the folder icon like any project row (the user 2026-12-06).
+                h('div', { class: 'pj-ghead' }, h('span', null, entry.game)),
                 h('ul', { class: 'pj-glist' }, entry.items.map((it) => projectRow(it.project, { label: it.label, nested: true }))))
               : projectRow(entry.project, { label: entry.label, nested: false }))))
             : h('p', { class: 'muted', style: { margin: '4px 0 0', fontSize: '13px' } }, filter === 'active' ? 'No active projects here.' : 'No projects hosted here yet.'));
@@ -455,7 +456,7 @@ export async function mount(ctx) {
       title: p.folderPath || p.projectPath || null,
       onclick: () => toggleOpen(p.id),
     },
-    nested ? null : icon('folder'),
+    icon('folder'),
     h('span', { class: 'pj-name' }, label),
     rowBadge,
     h('span', { class: 'pj-chev', 'aria-hidden': 'true' }, icon('down'))),

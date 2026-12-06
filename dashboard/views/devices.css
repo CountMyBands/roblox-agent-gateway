@@ -139,8 +139,7 @@
 }
 .dv-lk.rojo:hover { background: var(--raised); border-color: var(--muted); }
 .dv-lk.rojo.hi { border-color: var(--accent); }
-/* The sync arrows' chips keep Rojo's own red R (the user 2026-12-06); everywhere else the R is grey (theme.css). */
-.dv-lk.rojo .rojo-r { display: block; flex: none; background: url(../rojo-r.png) center / contain no-repeat; -webkit-mask: none; mask: none; }
+.dv-lk.rojo .rojo-r { display: block; flex: none; }
 /* A sync's chip: a round grey R on its own arrow (the user 2026-12-06: lanes apart, chips never on top of each other). */
 .dv-lk.rojo.dot { width: 24px; height: 24px; padding: 0; gap: 0; }
 .dv-lk.rojo .lbl { display: inline-block; line-height: 1; }
