@@ -47,8 +47,13 @@ after(async () => { await b?.close(); await srv?.close(); stub?.close(); await g
 test('History: Copy Asset ID copies and says Copied, with no page error', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=1#/uploads&admin=test`);
   await b.eval(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } })`);
-  await b.waitFor(`[...document.querySelectorAll('[role=tab]')].some((x) => x.textContent.trim().startsWith('History'))`, 15000, 'the History tab');
-  await b.eval(`[...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.trim().startsWith('History')).click()`);
+  // One tab list on the page (the user 2026-12-06): Waiting · All · Uploaded · Declined, no topbar toggle.
+  await b.waitFor(`[...document.querySelectorAll('.up-strip [role=tab]')].map((x) => x.textContent.trim().replace(/\\d+$/, '')).join('|') === 'Waiting|All|Uploaded|Declined'`, 15000, 'the one tab list');
+  assert.equal(await b.eval(`[...document.querySelectorAll('.topbar [role=tab], #actions [role=tab]')].length`), 0, 'no Waiting/History toggle in the top bar');
+  // Nothing waits here: the page opens on All, and Waiting carries no count.
+  await b.waitFor(`document.querySelector('.up-strip [aria-selected=true]')?.textContent.trim() === 'All'`, 10000, 'All picked when nothing waits');
+  assert.equal(await b.eval(`document.querySelector('.up-strip .up-cnt') === null`), true);
+  await b.eval(`[...document.querySelectorAll('.up-strip [role=tab]')].find((x) => x.textContent.trim() === 'Uploaded').click()`);
   await b.waitFor(`[...document.querySelectorAll('main *')].some((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin')`, 10000, 'the uploaded tile');
   await b.eval(`[...document.querySelectorAll('main *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin').click()`);
   await b.waitFor(`[...document.querySelectorAll('main button')].some((x) => x.textContent.trim() === 'Copy Asset ID')`, 5000, 'the Copy Asset ID button');

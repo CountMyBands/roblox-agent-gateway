@@ -235,17 +235,25 @@ function resultOf(request, row) {
 
 // ------------------------------------------------------------------ the view
 
+/** A link's first word → its tab. */
+const ROUTE_TABS = /** @type {Record<string, 'waiting'|'all'|'uploaded'|'declined'>} */ ({ waiting: 'waiting', history: 'all', all: 'all', uploaded: 'uploaded', declined: 'declined' });
+
 /** @param {*} ctx */
 export async function mount(ctx) {
   const root = ctx.view();
   const rest = ctx.rest ?? [];
+  // One tab list on the page (the user 2026-12-06: "just put these tabs in this tab list"): Waiting · All · Uploaded ·
+  // Declined. Old links keep working: #/uploads/history is All.
+  const routeTab = ROUTE_TABS[rest[0]] ?? null;
   const S = {
-    tab: rest[0] === 'history' || rest[0] === 'uploaded' ? 'history' : 'waiting',
+    tab: routeTab && routeTab !== 'waiting' ? 'history' : 'waiting',
+    /** a tab came from the link or a click; else the first answer picks Waiting when something waits, All when not */
+    tabPicked: Boolean(routeTab),
     list: /** @type {*} */ (null),
     error: '',
     sel: rest[1] ? { id: rest[1], i: rest[2] !== undefined ? Number(rest[2]) : null } : null,
-    histSel: (rest[0] === 'history' || rest[0] === 'uploaded') && rest[1] ? `${rest[1]}:${rest[2] ?? 0}` : null,
-    filter: 'all', histFilter: 'all', search: '',
+    histSel: routeTab && routeTab !== 'waiting' && rest[1] ? `${rest[1]}:${rest[2] ?? 0}` : null,
+    filter: 'all', histFilter: routeTab && routeTab !== 'waiting' ? routeTab : 'all', search: '',
     /** @type {Map<string, Map<number, 'approve'|'decline'>>} */ staged: new Map(),
     /** @type {Map<string, string>} */ busy: new Map(),
     /** @type {Map<string, string>} */ failures: new Map(),
@@ -289,6 +297,7 @@ export async function mount(ctx) {
       if (json === lastJson) return;
       lastJson = json;
       S.list = list;
+      if (!S.tabPicked) { S.tabPicked = true; if (!pending().length) S.tab = 'history'; }
       // Staged choices for requests that are gone, or images no longer on them, are dropped.
       for (const k of [...S.staged.keys()]) if (!pending().some((r) => String(r.id) === k)) S.staged.delete(k);
     } catch (e) {
@@ -375,16 +384,33 @@ export async function mount(ctx) {
   }
 
   function drawActions() {
-    const n = S.list?.needsYou ?? pending().length;
+    // The top bar keeps only History's search (a box there keeps its focus while the page redraws).
     render(ctx.actions(),
       S.tab !== 'waiting' ? h('input', {
         class: 'field up-search', type: 'search', placeholder: 'Search history…', value: S.search, 'aria-label': 'Search',
         oninput: (e) => { S.search = e.target.value; drawBody(); },
-      }) : whereBadge(),
-      h('div', { class: 'seg up-tabs', role: 'tablist' },
-        [['waiting', 'Waiting'], ['history', 'History']].map(([id, label]) => h('button', {
-          class: S.tab === id ? 'on' : null, role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { if (S.tab !== id) S.histSel = null; S.tab = id; draw(); },
+      }) : whereBadge());
+  }
+
+  /** The page's one tab list: Waiting (its count only when something waits) · All · Uploaded · Declined. Cancelled and Expired sit in All. */
+  function tabStrip() {
+    const n = S.list?.needsYou ?? pending().length;
+    const cur = S.tab === 'waiting' ? 'waiting' : S.histFilter;
+    return h('div', { class: 'up-strip' },
+      h('div', { class: 'seg up-filter up-tabs', role: 'tablist', 'aria-label': 'Uploads' },
+        [['waiting', 'Waiting'], ['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', {
+          class: cur === id ? 'on' : null, role: 'tab', 'aria-selected': String(cur === id), onclick: () => pickTab(/** @type {*} */ (id)),
         }, label, id === 'waiting' && n ? h('span', { class: 'up-cnt' }, String(n)) : null))));
+  }
+
+  /** @param {'waiting'|'all'|'uploaded'|'declined'} id */
+  function pickTab(id) {
+    S.tabPicked = true;
+    if (id === 'waiting') { if (S.tab !== 'waiting') S.histSel = null; S.tab = 'waiting'; } else {
+      if (S.tab !== 'history' || S.histFilter !== id) S.histSel = null;
+      S.tab = 'history'; S.histFilter = id;
+    }
+    draw();
   }
 
   // It only ever showed on the hub, naming the hub: nothing the user didn't know (2026-12-06).
@@ -402,7 +428,7 @@ export async function mount(ctx) {
     const top = scroller ? scroller.scrollTop : 0;
     if (S.error && !S.list) render(root, h('div', { class: 'empty' }, S.error));
     else if (!S.list) render(root, h('div', { class: 'empty' }, ' '));
-    else render(root, S.tab === 'history' ? historyView() : waitingView());
+    else render(root, h('div', { class: 'up-page' }, tabStrip(), S.tab === 'history' ? historyView() : waitingView()));
     const again = root.querySelector('.up-grid-wrap');
     if (again) again.scrollTop = top;
     const sumEl = root.querySelector('.up-scr-sum');
@@ -774,10 +800,6 @@ export async function mount(ctx) {
       h('section', { class: 'up-ws' },
         h('div', { class: `up-split${sel ? ' has-insp' : ''}` },
           h('div', { class: 'up-grid-pane' },
-            h('div', { class: 'up-bar' },
-              h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
-                [['all', 'All'], ['uploaded', 'Uploaded'], ['declined', 'Declined']].map(([id, label]) => h('button', { class: S.histFilter === id ? 'on' : null, onclick: () => { S.histFilter = id; drawBody(); } }, label))),
-              h('span', { class: 'up-bar-r muted' }, `${shown.length} ${shown.length === 1 ? 'item' : 'items'}`)),
             h('div', { class: 'up-grid-wrap' },
               shown.length ? h('div', { class: 'up-grid big' }, shown.map((x) => {
                 // Every tile names its outcome (the user); grey unless it did not go up for a reason (muted red).
@@ -862,10 +884,18 @@ export async function mount(ctx) {
   await load();
   const stop = poll(load, POLL_MS);
   document.addEventListener('keydown', onKey);
+  // A link to another tab while Uploads is open (#/uploads/history → All).
+  const onSubroute = (/** @type {*} */ e) => {
+    const r = e.detail;
+    const t = r?.tab === 'uploads' ? ROUTE_TABS[r.rest?.[0]] : null;
+    if (t) pickTab(t);
+  };
+  window.addEventListener('rag:subroute', onSubroute);
   return () => {
     alive = false;
     stop();
     document.removeEventListener('keydown', onKey);
+    window.removeEventListener('rag:subroute', onSubroute);
     for (const p of blobs.values()) p.then((u) => URL.revokeObjectURL(u), () => {});
   };
 }

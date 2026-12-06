@@ -209,7 +209,7 @@ test('end to end: the gateway restarts mid-navigation (the user\'s Uploads click
       await until(notBlank(r), `${r.hash} not blank while the gateway is down`);
       await srv.start();
     } else await b?.eval(`location.hash = ${JSON.stringify(r.hash)}`);
-    if (r.hash === '#/uploads/history') await b?.eval(`[...document.querySelectorAll('.up-tabs button')].find((x) => x.textContent.startsWith('History'))?.click()`);
+    if (r.hash === '#/uploads/history') await b?.eval(`[...document.querySelectorAll('.up-tabs button')].find((x) => x.textContent.startsWith('All'))?.click()`);
     await until(shown(r), `${r.hash} in the same window`, 30000);
     if (r.overlay) { await b?.eval(`location.hash = '#/devices'`); }
   }

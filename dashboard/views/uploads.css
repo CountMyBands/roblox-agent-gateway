@@ -1,8 +1,11 @@
 /* Uploads: Waiting (request rail + thumbnail grid + bottom detail) and History.
    Mock-ups: gemini/r16/uploads-grid.html, uploads-partial.html, history-grid.html. */
 
-.view:has(> .up) { overflow: hidden; }
-.up { display: flex; height: 100%; min-height: 0; }
+.view:has(> .up-page) { overflow: hidden; }
+/* The page's one tab list (Waiting · All · Uploaded · Declined) above whichever view it picks. */
+.up-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.up-strip { flex: none; display: flex; align-items: center; gap: 12px; padding: 9px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.up { display: flex; flex: 1; min-height: 0; }
 .up-none { align-items: center; justify-content: center; }
 .up-none .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .up-none-ic { width: 28px; height: 28px; color: var(--faint); }
