@@ -19,7 +19,11 @@
   padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; cursor: grab;
 }
 .ky-key-card.dragging-src { opacity: .45; border-style: dashed; }
-.ky-key-card.crit, .ky-key-card.held { border: 1.5px solid var(--critical); }
+/* The app's attention style (Devices' .dv-alert): a red stroke and a faint red wash, no inner box. */
+.ky-key-card.crit, .ky-key-card.held {
+  border-color: color-mix(in srgb, var(--critical) 55%, var(--line-2));
+  background: color-mix(in srgb, var(--critical) 8%, var(--page));
+}
 .ky-key-h { display: flex; align-items: center; gap: 7px; }
 .ky-key-h .grip { color: var(--faint); display: inline-flex; flex: none; }
 .ky-key-h .grip svg { width: 14px; height: 14px; }
@@ -32,14 +36,9 @@
 .ky-key-st.warn { color: var(--warn); font-weight: 500; }
 .ky-key-st.crit { color: var(--critical); font-weight: 500; }
 .ky-key-sub { font-size: 12px; color: var(--muted); }
-.ky-held-box {
-  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm);
-  border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2));
-  background: color-mix(in srgb, var(--critical) 8%, var(--page));
-}
-.ky-held-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ky-held-txt { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ky-held-btn { flex: none; }
+.ky-held-line { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+.ky-held-txt { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
+.ky-held-when { flex: none; margin-left: 4px; color: var(--muted); }
 .ky-held-tech { margin-top: 2px; }
 .ky-held-detail { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
 .ky-hold-ask { display: flex; flex-direction: column; gap: 8px; }
@@ -61,6 +60,7 @@
 .ky-slot-l { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ky-slot-nm { font-size: 13.5px; font-weight: 500; color: var(--ink); }
 .ky-slot-qual { font-size: 11.5px; color: var(--muted); }
+.ky-slot-qual .miss { color: var(--warn); }
 
 /* Droppable slot box — compact right-aligned picker sized to fit the longest key name */
 .ky-drop {

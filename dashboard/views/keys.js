@@ -39,10 +39,21 @@ function keyHasScopes(key, slot) {
   return { state: missing.length ? 'warn' : 'ok', missing };
 }
 
-function scopeText(slot, allSlots) {
-  if (slot.studio || slot.studioOnly) return 'no key needed';
+/**
+ * The scopes a slot needs, each marked when its key lacks it (slot.missing / slot.grantMissing):
+ * the missing ones are the only amber words on the line, so the right side can just say "Missing scope".
+ * @returns {{t: string, miss: boolean, tip?: string}[]}
+ */
+export function scopeParts(slot, allSlots) {
+  if (slot.studio || slot.studioOnly) return [{ t: 'no key needed', miss: false }];
   const raw = Array.isArray(slot.needs) ? slot.needs : [];
-  const base = raw.filter((n) => n.for !== 'grant' && !n.grant).map((n) => `${n.name}:${n.operation}`);
+  const hasKey = Boolean(slot.keyId) && !slot.fallback;
+  const lacks = new Set(hasKey ? (slot.missing ?? []).map((m) => `${m.name}:${m.operation}`) : []);
+  const lacksGrant = new Set(hasKey ? (slot.grantMissing ?? []).map((m) => `${m.name}:${m.operation}`) : []);
+  const base = raw.filter((n) => n.for !== 'grant' && !n.grant).map((n) => {
+    const t = `${n.name}:${n.operation}`;
+    return { t, miss: lacks.has(t), tip: lacks.has(t) ? `${slot.keyLabel || 'This key'} lacks ${t}` : undefined };
+  });
   const grantItems = [
     ...raw.filter((n) => n.for === 'grant' || n.grant),
     ...(Array.isArray(slot.grantNeeds) ? slot.grantNeeds : []),
@@ -53,11 +64,17 @@ function scopeText(slot, allSlots) {
     const label = `${g.name}:${g.operation}`;
     if (seen.has(label)) continue;
     seen.add(label);
-    grant.push(`${label} (to grant game use)`);
+    const miss = lacksGrant.has(label);
+    grant.push({ t: `${label} (to grant game use)`, miss, tip: miss ? `${slot.keyLabel || 'This key'} uploads, but can't give games use of them` : undefined });
   }
   const hasSeparatePublish = (allSlots ?? []).some((s) => s.use === 'publish');
-  const prefix = slot.use === 'place' && !hasSeparatePublish ? ['download + publish'] : [];
-  return [...prefix, ...base, ...grant].join(' · ');
+  const prefix = slot.use === 'place' && !hasSeparatePublish ? [{ t: 'download + publish', miss: false }] : [];
+  return [...prefix, ...base, ...grant];
+}
+
+/** The same as one plain string (tests, tooltips). */
+export function scopeText(slot, allSlots) {
+  return scopeParts(slot, allSlots).map((x) => x.t).join(' · ');
 }
 
 function downloadFallbackKey(keys, excludeId) {
@@ -253,11 +270,18 @@ export async function mount(ctx) {
     const holdBusy = busyId === `hold:${k.id}`;
     const heldWhen = k.held?.at ? (ago(k.held.at) === 'now' ? 'just now' : `${ago(k.held.at)} ago`) : '';
     const manualReason = manual && typeof k.held?.reason === 'string' ? k.held.reason.trim() : '';
-    const heldHeadline = manual
-      ? `On hold (you)${manualReason ? `: ${manualReason}` : ''}`
-      : 'On hold: account moderated';
-    const rawHeldText = typeof k.held?.text === 'string' ? k.held.text.trim() : '';
-    const heldLongText = rawHeldText && rawHeldText.toLowerCase() !== heldHeadline.toLowerCase() ? rawHeldText : null;
+    // One short line under the name (the user: "make this shorter, like a red stroke, like the rest of the error stuff").
+    const heldWord = manual ? 'On hold (you)' : 'Account moderated';
+    const heldLine = manual ? (manualReason || 'Nothing signs with it') : 'Clear it once the ban is over';
+    // Roblox's own words for a moderation hold go under Technical; a hold you made has nothing more to say.
+    const rawHeldText = !manual && typeof k.held?.text === 'string' ? k.held.text.trim() : '';
+    const heldLongText = rawHeldText || null;
+    const clearHold = async () => {
+      busyId = `clear:${k.id}`; draw();
+      try { data = await post(`/keys/${encodeURIComponent(k.id)}/clear-hold`, {}); showToast(`Cleared hold on ${k.label}`); }
+      catch (e) { showToast(humanError(e, 'Could not clear hold.')); }
+      busyId = null; notifyShell(); draw();
+    };
 
     const putOnHold = async () => {
       if (holdBusy) return;
@@ -294,27 +318,13 @@ export async function mount(ctx) {
         h('span', { class: 'nm' }, k.label),
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       isHeld
-        ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), manual ? 'On hold' : 'Held')
+        ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), heldWord)
         : h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
           isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
           k.status === 'ok' ? 'Scopes OK' : isWarn ? 'Missing scope' : k.status === 'unchecked' ? 'Unchecked' : k.status)),
-    h('div', { class: 'ky-key-sub' }, `${summaryText}${k.check?.at ? ` · Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : ''}`),
-    isHeld ? h('div', { class: 'ky-held-box' },
-      h('div', { class: 'ky-held-line' },
-        h('span', { class: 'dot bad' }),
-        h('span', { class: 'ky-held-txt', title: heldHeadline },
-          heldHeadline,
-          heldWhen ? h('span', { class: 'muted' }, ` · ${heldWhen}`) : null),
-        hub ? h('button', {
-          class: 'btn small ky-held-btn', disabled: clearBusy,
-          'data-tip': manual ? 'Resume signing with this key' : 'Only once its ban is over',
-          onclick: async () => {
-            busyId = `clear:${k.id}`; draw();
-            try { data = await post(`/keys/${encodeURIComponent(k.id)}/clear-hold`, {}); showToast(`Cleared hold on ${k.label}`); }
-            catch (e) { showToast(humanError(e, 'Could not clear hold.')); }
-            busyId = null; notifyShell(); draw();
-          },
-        }, clearBusy ? 'Clearing…' : 'Clear hold') : null)) : null,
+    isHeld
+      ? h('div', { class: 'ky-key-sub ky-held-line', title: heldLongText || heldLine }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
+      : h('div', { class: 'ky-key-sub' }, `${summaryText}${k.check?.at ? ` · Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : ''}`),
     isHeld && heldLongText ? h('details', { class: 'tech-fold ky-held-tech' },
       h('summary', null, 'Technical ▸'),
       h('p', { class: 'ky-held-detail' }, heldLongText)) : null,
@@ -339,10 +349,18 @@ export async function mount(ctx) {
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small warn', disabled: holdBusy, onclick: () => void putOnHold() }, holdBusy ? 'Holding…' : 'Put on hold'),
             h('button', { class: 'btn small', disabled: holdBusy, onclick: () => { holdingKeyId = null; holdReason = ''; draw(); } }, 'Cancel')))
+        : hub && isHeld ? h('div', { class: 'ky-key-acts' },
+          h('button', {
+            class: 'btn small', disabled: clearBusy,
+            'data-tip': manual ? 'Sign with this key again' : 'Only once its ban is over',
+            onclick: () => void clearHold(),
+          }, clearBusy ? 'Clearing…' : 'Clear hold'),
+          h('button', { class: 'btn small ghost', onclick: () => openDialog('edit', k) }, 'Edit'),
+          h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; holdingKeyId = null; draw(); } }, 'Remove'))
         : hub ? h('div', { class: 'ky-key-acts' },
           h('button', { class: 'btn small', disabled: busyId === k.id, onclick: async () => { busyId = k.id; draw(); try { data = await post(`/keys/${encodeURIComponent(k.id)}/check`, {}); showToast(`Refreshed ${k.label}`); } catch (e) { showToast(humanError(e)); } busyId = null; notifyShell(); draw(); } }, busyId === k.id ? 'Refreshing…' : 'Refresh'),
           h('button', { class: 'btn small ghost', onclick: () => openDialog('edit', k) }, 'Edit'),
-          !isHeld ? h('button', { class: 'btn small ghost', onclick: () => { holdingKeyId = k.id; holdReason = ''; removingKeyId = null; draw(); } }, 'Hold') : null,
+          h('button', { class: 'btn small ghost', onclick: () => { holdingKeyId = k.id; holdReason = ''; removingKeyId = null; draw(); } }, 'Hold'),
           h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; holdingKeyId = null; draw(); } }, 'Remove')) : null,
     isOpen && (k.permissions?.granted ?? []).length ? h('div', { class: 'ky-scopes' },
       k.permissions.granted.map((s) => h('span', { class: 'ky-scope' }, '✓ ', `${s.name} ${(s.operations ?? []).join('/')}`))) : null);
@@ -405,32 +423,36 @@ export async function mount(ctx) {
     }, '×') : null,
     h('span', { class: 'chev', 'aria-hidden': 'true' }, '▾'));
 
-    const slotWhy = slot.warning
-      ? h('span', { class: `ky-slot-why ${isCrit ? 'crit' : isWarn ? 'warn' : 'muted'}`, title: slot.warning }, slot.warning)
-      : isHeldSlot
-        ? h('span', { class: 'ky-slot-why muted' }, isManualHold(k) || slot.status === 'held' ? 'On hold (you)' : 'Held')
-        : !isStudio && !slot.fallback && slot.status === 'missing' && slot.missing?.length
-          ? h('span', { class: 'ky-slot-why warn' }, `missing ${slot.missing.map((m) => `${m.name}:${m.operation}`).join(', ')}`)
-          : !isStudio && !slot.fallback && slot.status === 'failed'
-            ? h('span', { class: 'ky-slot-why crit' }, 'check failed')
+    // Short words on the right; the exact scope is marked amber in the line under the slot name.
+    const heldManual = isHeldSlot && (slot.status === 'held' || isManualHold(k));
+    const slotWhy = isHeldSlot
+      ? h('span', { class: `ky-slot-why ${heldManual ? 'muted' : 'crit'}`, title: slot.warning || null }, heldManual ? 'On hold (you)' : 'Account moderated')
+      : isWarn
+        ? h('span', { class: 'ky-slot-why warn', title: slot.warning || null }, 'Missing scope')
+        : isCrit
+          ? h('span', { class: 'ky-slot-why crit', title: slot.warning || null }, 'Check failed')
+          : slot.warning
+            ? h('span', { class: 'ky-slot-why muted', title: slot.warning }, slot.warning)
             : null;
 
-    const scopes = scopeText(slot, allSlots);
-    const slotQual = placeFallback?.label
-      ? `Test copies download with ${placeFallback.label} meanwhile${scopes ? ` · ${scopes}` : ''}`
-      : scopes || null;
+    const parts = scopeParts(slot, allSlots);
+    const slotQual = [
+      placeFallback?.label ? h('span', null, `Test copies download with ${placeFallback.label} meanwhile`) : null,
+      ...parts.map((x) => h('span', { class: x.miss ? 'miss' : null, title: x.tip || null }, x.t)),
+    ].filter(Boolean).flatMap((el, i) => (i ? [' · ', el] : [el]));
+    // Why Studio's sign-in can't take this slot (studioWhy), or why it is Studio-only (why).
     const slotTip = isStudioOnly
       ? slot.why
-      : (slot.use === 'place' || slot.use === 'publish') && slot.studioWhy
-        ? slot.studioWhy
-        : isHeldSlot
-          ? k?.held?.text
+      : isHeldSlot
+        ? (k?.held?.text || slot.warning || null)
+        : !slotSupportsStudio(slot) && slot.studioWhy
+          ? slot.studioWhy
           : null;
 
     return h('li', { class: `ky-slot-row${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
       h('div', { class: 'ky-slot-l', 'data-tip': slotTip || null },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
-        slotQual ? h('span', { class: 'ky-slot-qual' }, slotQual) : null),
+        slotQual.length ? h('span', { class: 'ky-slot-qual' }, slotQual) : null),
       slotWhy,
       dropEl,
       isMenu ? slotMenu(slot, keys) : null);
