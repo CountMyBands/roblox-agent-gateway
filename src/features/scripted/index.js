@@ -41,6 +41,7 @@ import {
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
+  PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -206,9 +207,21 @@ export function createFeature(ctx) {
   //   1. waiting for room on the Mac (test copies' own line, which open_test_copy shares): copies.waitingForRoom();
   //   2. waiting for the open chain (one scripted launch at a time, PLAYTESTS_SCRIPTED_OPEN_GAP_MS apart): openQueue;
   //   3. waiting for a scripted copy slot (PLAYTESTS_SCRIPTED_MAX_COPIES): slotQueue.
-  // A slot that frees passes straight to the first in slotQueue, so nobody arriving later takes it.
+  // A slot that frees passes straight to the first in slotQueue, so nobody arriving later takes it. A copy a run is
+  // done with may go, slot and all, to the first in slotQueue running the same game (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
 
-  /** @typedef {{group: Group, label: string, queued: () => boolean, resolve: () => void, reject: (e: Error) => void, moved: () => void}} SlotWaiter */
+  /**
+   * @typedef {object} SlotWaiter
+   * @property {Group} group
+   * @property {string} label
+   * @property {string} project   its game's project id (hand-offs)
+   * @property {string} setup     its emulated device (setupOf)
+   * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
+   * @property {() => boolean} queued
+   * @property {(handed: Warm|null) => void} resolve  null: a slot; else a copy handed on, its slot with it
+   * @property {(e: Error) => void} reject
+   * @property {() => void} moved
+   */
   /** @type {SlotWaiter[]} */
   const slotQueue = [];
   /** @type {{group: Group, moved: () => void}[]} groups waiting for their turn to open (openChain) */
@@ -243,19 +256,22 @@ export function createFeature(ctx) {
   const moved = () => { for (const w of [...openQueue, ...slotQueue]) w.moved(); };
 
   /**
-   * Takes a scripted copy slot, waiting in line for one (PLAYTESTS_SCRIPTED_MAX_COPIES).
+   * Takes a scripted copy slot, waiting in line for one (PLAYTESTS_SCRIPTED_MAX_COPIES). Answers null for a slot, or
+   * the copy another run of the same game handed on with its slot (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
    * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
+   * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
+   * @returns {Promise<Warm|null>}
    */
-  async function takeSlot(label, queued, group, onMove) {
-    if (running < PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running++; return; }
+  async function takeSlot(label, queued, group, onMove, project, setup) {
+    if (running < PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running++; return null; }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) endForUpdate(label);
     activity.decide({
       constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
       summary: `${label} waits in line for a copy slot: ${running} scripted copies are open, the most at once, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`, detail: { running, label, ahead: slotQueue.length },
     });
     // Nobody is using the warm copies while someone waits: they give up their slots.
-    await new Promise((resolve, reject) => {
-      slotQueue.push({ group, label, queued, resolve: () => resolve(undefined), reject, moved: onMove });
+    return new Promise((resolve, reject) => {
+      slotQueue.push({ group, label, project, setup, passed: 0, queued, resolve, reject, moved: onMove });
       onMove();
       makeRoom(null);
     });
@@ -263,7 +279,34 @@ export function createFeature(ctx) {
   function giveSlot() {
     const next = slotQueue.shift();
     // The slot passes on as it is: running stays the same.
-    if (next) next.resolve(); else running--;
+    if (next) next.resolve(null); else running--;
+    moved();
+  }
+  /**
+   * Where in slotQueue a copy of this game on this setup may go (PLAYTESTS_SCRIPTED_WARM_HANDOFF): the first run of
+   * the same game and setup, unless someone ahead of it was passed over too often already. -1: nobody.
+   * @param {string} project @param {string} setup
+   */
+  function handOnTo(project, setup) {
+    if (!PLAYTESTS_SCRIPTED_WARM_HANDOFF) return -1;
+    for (let i = 0; i < slotQueue.length; i++) {
+      const w = slotQueue[i];
+      if (w.project === project && w.setup === setup) return i;
+      if (w.passed >= PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED) return -1;
+    }
+    return -1;
+  }
+  /** Hands the copy, and its slot, to the run at slotQueue[i]; anyone ahead of it was passed over once more. @param {Warm} entry @param {number} i */
+  function handOn(entry, i) {
+    const [taker] = slotQueue.splice(i, 1);
+    for (const w of slotQueue.slice(0, i)) w.passed++;
+    need('testCopies').copies.touch?.(entry.target);
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF', action: 'other', machine: machineOf(entry.target), studio: entry.target,
+      summary: `Handed ${entry.target} straight to ${taker.label}, waiting in line${i ? ` (${i} ${i === 1 ? 'run' : 'runs'} of other games ahead of it wait on)` : ''}: no close and reopen (run ${entry.runs + 1} of at most ${PLAYTESTS_SCRIPTED_WARM_MAX_RUNS})`,
+      detail: { project: entry.project, runs: entry.runs, skipped: i },
+    });
+    taker.resolve(entry);
     moved();
   }
   /** @param {string} label @returns {never} */
@@ -373,7 +416,8 @@ export function createFeature(ctx) {
   // A run's copy may stay open for the next run of the same game (PLAYTESTS_SCRIPTED_KEEP_WARM_MS). It keeps its
   // scripted slot and its place under the Mac's cap, and is reused only when a fresh copy would hold the very same
   // place (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY). It is closed after that long unused, at once when anyone is
-  // waiting in line (makeRoom), when an update is waiting, or after PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs.
+  // waiting in line (makeRoom), when an update is waiting, or after PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs. With a line,
+  // a run's copy is not kept but handed straight to a waiting run of the same game (handOn), else closed.
 
   /** @typedef {{project: string, name: string, target: string, sha256: string, setup: string, runs: number, since: number, timer: NodeJS.Timeout|null}} Warm */
   /** @type {Warm[]} oldest first */
@@ -433,7 +477,6 @@ export function createFeature(ctx) {
     if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
     if (!sha256) return 'what it was made from is unknown';
     if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
-    if (someoneWaits()) return 'someone is waiting in line for a copy';
     if (deps.updatePending?.()) return 'an update is waiting';
     return null;
   }
@@ -482,8 +525,9 @@ export function createFeature(ctx) {
     const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
     const setup = setupOf(device, orientation);
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
+    // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 ? takeWarm(project.id, setup) : null;
-    if (!reuse) await takeSlot(label, () => !callCtx.started?.(), group, inLine);
+    if (!reuse) reuse = await takeSlot(label, () => !callCtx.started?.(), group, inLine, project.id, setup);
     const slotAt = now();
     /** @type {string|null} */
     let target = null;
@@ -641,13 +685,20 @@ export function createFeature(ctx) {
       // stop() may have closed it already.
       const open = target !== null && openCopies.has(target);
       const notKept = !open ? null : warmRefusal({ sha256, runs, out });
-      if (open && !notKept) {
+      // With runs waiting in line, the copy goes on to one of the same game (handOn), else closes for them.
+      const taker = open && !notKept ? handOnTo(project.id, setup) : -1;
+      const reusable = { project: project.id, name: project.name, target: /** @type {string} */ (target), sha256: /** @type {string} */ (sha256), setup, runs };
+      if (taker >= 0) {
+        say(`handing ${target} to the next run of ${project.name} in line`);
+        handOn({ ...reusable, since: now(), timer: null }, taker);
+        out.handed_on = true;
+      } else if (open && !notKept && !someoneWaits()) {
         say(`keeping ${target} warm for the next run of ${project.name}`);
-        keepWarm({ project: project.id, name: project.name, target: /** @type {string} */ (target), sha256: /** @type {string} */ (sha256), setup, runs });
+        keepWarm(reusable);
         out.kept_warm = true;
       } else {
         say(target ? `closing ${target}` : 'done');
-        if (open) await closeCopy(/** @type {string} */ (target), label, `${label} is done with it (not kept warm: ${notKept})`).catch(() => {});
+        if (open) await closeCopy(/** @type {string} */ (target), label, `${label} is done with it (not kept warm: ${notKept ?? 'someone is waiting in line for a copy'})`).catch(() => {});
         giveSlot();
       }
       group.phase = 'done';
@@ -698,6 +749,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
+      ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
       copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       seconds: round((now() - started) / SECOND),

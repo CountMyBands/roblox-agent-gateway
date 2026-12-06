@@ -349,7 +349,8 @@ export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
  *   waiting for, opening and closing copies), and agents re-run the same game minutes apart while they fix it.
  *   A warm copy is reused only when it is the place a fresh copy would be made from (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
  *   It holds its scripted slot and its place under the Mac's cap (testCopies.maxPerMachine) like any copy, and it is
- *   closed at once when any run or copy is waiting in line, when an update is waiting, or after this long unused.
+ *   closed at once when any run or copy is waiting in line (unless handed on, PLAYTESTS_SCRIPTED_WARM_HANDOFF), when
+ *   an update is waiting, or after this long unused.
  * v2: lib/scripted-playtests.js kept warm copies until 9effae8 (2026-12-03) dropped them: it could not tell a stale copy.
  * Applies to: run_playtest
  */
@@ -375,6 +376,29 @@ export const PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY = true;
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_WARM_MAX_RUNS = 5;
+
+/**
+ * When a run is done with its copy and runs wait in line for a copy slot, the copy (and its slot) goes straight to
+ * the first of them that runs the same game on the same emulated device, instead of closing. That run still checks
+ * the copy holds the place a fresh copy would (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY), and a copy still serves
+ * at most PLAYTESTS_SCRIPTED_WARM_MAX_RUNS runs. false: the copy closes whenever anyone waits.
+ *
+ * Why: with a line, warm copies were never kept, so every run paid about 95 s to open, warm up and close a copy
+ *   (playtest-runs.json, 2026-12-06: about 280 s per copy, Jungle Base 80% of runs); handing it on cuts a 19-deep
+ *   line from about 30 min to about 22 min with no more copies on the Mac.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WARM_HANDOFF = true;
+
+/**
+ * How many hand-offs (PLAYTESTS_SCRIPTED_WARM_HANDOFF) may skip over one run waiting in line for another game.
+ * After that, copies close and their slots go to the front of the line again.
+ *
+ * Why: a hand-off jumps the line for the same game; the bound keeps a run of a less-tested game from waiting behind
+ *   a busy one indefinitely (2026-12-06).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED = 2;
 
 /**
  * Unit test run time limit (ms).

@@ -21,6 +21,7 @@ import {
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
+  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -806,6 +807,97 @@ test('a run waiting in line for a slot closes a warm copy of another game to get
   assert.equal(r.value.ok, true);
   assert.equal(s.closed.length, 1, 'the oldest warm copy gave up its slot');
   assert.equal(s.feature.summary().running, PLAYTESTS_SCRIPTED_MAX_COPIES);
+  await s.feature.stop();
+});
+
+test('with a line, a finished copy goes straight to the next run of the same game, slot and all; a run of another game is passed over at most PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED times', async () => {
+  assert.equal(PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, 2, 'the steps below pass Other over twice');
+  const one = oneProject(tmp());
+  const other = { id: 'p2', name: 'Other', projectPath: makeRepo(tmp()).projectPath };
+  const projects = { find: (q) => (q === 'Other' || q === 'p2' ? { project: other } : one.projects.find(q)), list: () => [{ id: 'p1' }, { id: 'p2' }] };
+  const gates = new Map(); // target -> lets its Play turn through
+  let free = false;
+  const s = setup({
+    projects, place: () => ({ sha256: 'aaa' }),
+    turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
+  });
+  const start = async (project, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project, suites: ['Round'], unit: false }, { intent })));
+  const opened = () => s.calls.filter((c) => c.tool === 'open_test_copy').length;
+  const g = [];
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) g.push(await start('Game', `G${i}`));
+  await until(() => gates.size === 3);
+  const o = await start('Other', 'O');
+  g.push(await start('Game', 'G3'));
+  assert.equal(o.queue.position, 1);
+  assert.equal(g[3].queue.position, 2);
+
+  // G0 is done with copy1: G3, the first run of Game in line, gets it; Other, ahead of it, is passed over once.
+  gates.get('agent:copy1')(); gates.delete('agent:copy1');
+  await until(() => gates.has('agent:copy1'));
+  assert.deepEqual(s.closed, [], 'no close and reopen');
+  assert.equal(opened(), 3, 'no copy opened');
+  assert.equal(s.feature.summary().running, 3, 'the slot went with the copy');
+  const handed = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF');
+  assert.equal(handed.length, 1);
+  assert.match(handed[0].summary, /^Handed agent:copy1 straight to run_playtest .*Game.*\(1 run of other games ahead of it wait on\)/);
+  assert.equal(s.calls.filter((c) => c.tool === 'placeState').length, 1, 'the taker still checks the place is unchanged');
+
+  // Once more: G4 takes copy2, and Other has been passed over twice.
+  g.push(await start('Game', 'G4'));
+  gates.get('agent:copy2')(); gates.delete('agent:copy2');
+  await until(() => gates.has('agent:copy2'));
+  assert.equal(opened(), 3);
+  // A third time it may not: copy3 closes and its slot goes to Other, at the front.
+  g.push(await start('Game', 'G5'));
+  gates.get('agent:copy3')(); gates.delete('agent:copy3');
+  await until(() => opened() === 4);
+  assert.deepEqual(s.closed, ['agent:copy3']);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy')[3].args.purpose, 'O');
+  assert.ok(s.activity.list().some((e) => e.action === 'close' && e.studio === 'agent:copy3' && /someone is waiting in line for a copy/.test(e.summary)));
+
+  free = true;
+  for (const go of gates.values()) go();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const answer = async (run) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {})));
+  const g0 = await answer(g[0]);
+  assert.deepEqual(g0.handed_on, ['agent:copy1']);
+  const g3 = await answer(g[3]);
+  assert.equal(g3.ok, true, JSON.stringify(g3));
+  assert.deepEqual(g3.copies.map((c) => [c.target_studio_id, c.warm]), [['agent:copy1', 'reused']]);
+  assert.equal((await answer(g[4])).copies[0].target_studio_id, 'agent:copy2');
+  for (const r of g) assert.equal((await answer(r)).ok, true);
+  await s.feature.stop();
+});
+
+test('PLAYTESTS_SCRIPTED_WARM_HANDOFF goes only to the same game on the same device, never while an update waits', async () => {
+  const { projects } = oneProject(tmp());
+  const gates = new Map();
+  let free = false;
+  let pending = false;
+  const s = setup({
+    projects, place: () => ({ sha256: 'aaa' }),
+    turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
+  });
+  s.feature.setHooks({ updatePending: () => pending });
+  const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', suites: ['Round'], unit: false, ...args }, { intent })));
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await start({}, `G${i}`);
+  await until(() => gates.size === 3);
+  await start({ device: 'iPhone 14' }, 'phone');
+  gates.get('agent:copy1')(); gates.delete('agent:copy1');
+  await until(() => s.closed.includes('agent:copy1'));
+  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF').length, 0, 'another device: closed, not handed on');
+  await until(() => gates.has('agent:copy4'));
+
+  // A run waits, an update is waiting too (one that has its copy goes on): the copy closes.
+  await start({}, 'G4');
+  pending = true;
+  gates.get('agent:copy2')(); gates.delete('agent:copy2');
+  await until(() => s.closed.includes('agent:copy2'));
+  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_WARM_HANDOFF').length, 0);
+  pending = false;
+  free = true;
+  for (const go of gates.values()) go();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
   await s.feature.stop();
 });
 
