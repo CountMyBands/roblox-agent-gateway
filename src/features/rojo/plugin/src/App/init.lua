@@ -12,7 +12,6 @@ local Log = require(Packages.Log)
 local Promise = require(Packages.Promise)
 local Http = require(Packages.Http)
 
-local Assets = require(Plugin.Assets)
 local Icons = require(Plugin.Icons)
 local Version = require(Plugin.Version)
 local Config = require(Plugin.Config)
@@ -156,18 +155,14 @@ function App:init()
 		syncDetails = false,
 	})
 
-	-- RAG's logo on the toolbar only where this place may load it (Icons): else Rojo's R.
-	-- In a place the gateway serves, the first project list also probes it (applyGatewayAnswer).
-	self.useRagIcon = function()
+	-- RAG's logo on the toolbar; an image that does not load here falls back to Rojo's R (Icons).
+	Icons.check(function()
 		self:setState(function(state)
 			return {
-				toolbarIcon = if state.toolbarIcon == Assets.Images.PluginButtonWarning
-					then Icons.warning()
-					else Icons.normal(),
+				toolbarIcon = if Icons.isWarning(state.toolbarIcon) then Icons.warning() else Icons.normal(),
 			}
 		end)
-	end
-	Icons.check(self.useRagIcon)
+	end)
 
 	self.automationApi = AutomationApi.new(self)
 	self.lastExternalStatus = self:getExternalStatus()
@@ -252,8 +247,6 @@ function App:applyGatewayAnswer(answer)
 		-- Studios on this machine sync only what the user picks on the dashboard.
 		gatewayPickOnly = answer.pickOnly == true,
 	})
-	-- A place the gateway serves: RAG's logo is shared with it, so try it once (Icons.probe).
-	Icons.probe(answer.projects, self.useRagIcon)
 end
 
 -- The gateway did not answer (or refused this plugin: message says why).
