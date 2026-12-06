@@ -527,7 +527,6 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     api.delete('/keys/cookie', hub('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
     api.post('/keys/cookie/check', hub('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
     // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it.
-    api.post('/keys/options', hub('change key options'), route((req, res) => keys.setOptions(req.body ?? {}, callerOf(res))));
     api.post('/keys/uses/:use', hub('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
     api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
     api.delete('/keys/:id', hub('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));

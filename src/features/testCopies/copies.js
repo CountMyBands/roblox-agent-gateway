@@ -204,14 +204,16 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const jar = cookie ? { via: 'cookie', url: fill(TEST_COPIES_DOWNLOAD_URL_COOKIE, { placeId }), headers: { Cookie: `.ROBLOSECURITY=${cookie}`, 'User-Agent': ACCOUNTS_COOKIE_USER_AGENT } } : null;
     for (const route of TEST_COPIES_DOWNLOAD_VIA === 'keyThenCookie' ? [key, jar] : [jar, key]) if (route) routes.push(route);
     const failures = [];
-    let moderated = false;
-    // KEYS_HOLD_MODERATED: once the place key is held, the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS) get a turn after the rest.
-    const holdPlaceKey = async () => {
-      if (moderated) return;
-      moderated = true;
+    let moderated = Boolean(c.held);
+    // TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: whenever the Place downloads key cannot download (no key in the slot, held, or Roblox refused it),
+    // the download-only keys get a turn after the rest.
+    let fellBack = false;
+    const fallBack = async () => {
+      if (fellBack) return;
+      fellBack = true;
       for (const k of await c.fallbacks()) routes.push(openCloud(k.apiKey, `Open Cloud key ${k.label} (download only)`, k.keyId));
     };
-    if (c.held) await holdPlaceKey();
+    if (!key) await fallBack();
     for (const route of routes) {
       try {
         const location = deliveryLocation(JSON.parse((await fetchBytes(route.url, { ...route.headers, Accept: 'application/json' })).toString('utf8')));
@@ -221,10 +223,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         return { bytes, via: route.via };
       } catch (e) {
         failures.push(`${route.via}: ${errText(e)}`);
-        if (route.keyId && c.noteError(route.keyId, errText(e)) && route.keyId === c.keyId) await holdPlaceKey();
+        // KEYS_HOLD_MODERATED: a key Roblox refuses as moderated is held.
+        const held = Boolean(route.keyId && c.noteError(route.keyId, errText(e)));
+        if (route === key) { moderated = moderated || held; await fallBack(); }
       }
     }
-    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : ' (the active account has neither an Open Cloud key nor a cookie)';
+    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : ' (the active account has neither an Open Cloud key nor a cookie, and no other key can read places)';
     if (moderated) throw Object.assign(new Error(fill(TEST_COPIES_DOWNLOAD_MODERATED_TEXT, { placeId, label: c.label || c.keyId, tried })), { moderated: true });
     throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }

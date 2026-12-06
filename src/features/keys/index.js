@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_AUTO_GRANT_DEFAULT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_GENERIC_SLOT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { fill } from '../../core/text.js';
 
@@ -33,8 +33,8 @@ const NOT_FOUND = 404; // not-a-rule: HTTP status
 /** Roblox answers a key it doesn't know with a bad-request or unauthorized status. */
 const BAD_KEY = [BAD_REQUEST, UNAUTHORIZED];
 const ERROR_CHARS = 200; // not-a-rule: how much of Roblox's error text a status line keeps
-/** Every slot: the upload uses, then the generic Open Cloud one (the user asked for it). */
-const SLOT_USES = [...ACCOUNTS_KEYS_USES, KEYS_GENERIC_USE];
+/** Every slot: the upload uses, then the generic Open Cloud one while there is one (KEYS_GENERIC_SLOT). */
+const SLOT_USES = KEYS_GENERIC_SLOT ? [...ACCOUNTS_KEYS_USES, KEYS_GENERIC_USE] : [...ACCOUNTS_KEYS_USES];
 /** @param {string} use */
 const useLabel = (use) => (use === KEYS_GENERIC_USE ? KEYS_GENERIC_LABEL : /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[use] || use);
 
@@ -112,23 +112,17 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
   let checks = {};
-  /**
-   * The Keys tab's switches, kept with the checks: autoGrant is KEYS_AUTO_GRANT_DEFAULT until the switch is used
-   * (autoGrantChosen). A saved autoGrant without that mark was only written beside a key check, never chosen, so it follows the default.
-   */
-  let options = { autoGrant: KEYS_AUTO_GRANT_DEFAULT, autoGrantChosen: false };
   /** @type {Record<string, {at: string, reason: string}>} keys held because Roblox said their account is moderated (KEYS_HOLD_MODERATED) */
   let holds = {};
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     checks = saved.checks ?? {};
     holds = saved.holds && typeof saved.holds === 'object' ? saved.holds : {};
-    if (typeof saved.options?.autoGrant === 'boolean' && saved.options.autoGrantChosen === true) options = { autoGrant: saved.options.autoGrant, autoGrantChosen: true };
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks, options, holds }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
   /** A key's owner from its last check: {userId, name} (name only when it is the account's own user), or null. @param {*} account @param {*} key */
@@ -192,7 +186,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       : { set: false };
     // What a key can be used for, with the words Uploads uses (ACCOUNTS_KEY_USE_LABELS), for the Add and Replace pills.
     const uses = SLOT_USES.map((id) => ({ id, label: useLabel(id) }));
-    return { keys, cookie, gateway: await gatewaySecrets(), uses, slots: await slots(), options: { ...options } };
+    return { keys, cookie, gateway: await gatewaySecrets(), uses, slots: await slots() };
   }
 
   /**
@@ -301,7 +295,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       const key = active ? await A.pick(active, use) : null;
       return key ? out(active, key, 'generic') : null;
     }
-    const g = pinnedTo(KEYS_GENERIC_USE);
+    const g = KEYS_GENERIC_SLOT ? pinnedTo(KEYS_GENERIC_USE) : null;
     return g ? out(g.account, g.key, 'generic') : null;
   }
 
@@ -381,6 +375,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    * Server-side only: the value never reaches a view. Marks the key used.
    */
   async function genericKey() {
+    if (!KEYS_GENERIC_SLOT) return null;
     for (const account of store().accounts) {
       const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(KEYS_GENERIC_USE));
       if (!key) continue;
@@ -417,22 +412,6 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     if (!ACCOUNTS_KEYS_USES.includes(use)) return "the Generic Open Cloud slot is empty: Studio's sign-in is used";
     const active = store().active();
     return active ? store().whyNoKey(active, use) : 'no key has been added';
-  }
-
-  /**
-   * The Keys tab's switches (hub only): autoGrant, whether an approved upload an alt's key made is granted "Use" in the
-   * place's experience (can't be undone; KEYS_AUTO_GRANT_DEFAULT). @param {{autoGrant?: *}} input @param {*} _caller
-   */
-  async function setOptions(input, _caller) {
-    if (input?.autoGrant !== undefined) {
-      if (typeof input.autoGrant !== 'boolean') throw Object.assign(new Error('autoGrant is true or false.'), { status: BAD_REQUEST });
-      if (input.autoGrant !== options.autoGrant || !options.autoGrantChosen) {
-        options = { autoGrant: input.autoGrant, autoGrantChosen: true };
-        saveChecks();
-        activity.event({ type: 'keys', message: input.autoGrant ? "Automatic grants on: an alt's approved audio, video, animation or model upload is granted Use in the game (can't be undone)" : 'Automatic grants off' });
-      }
-    }
-    return list();
   }
 
   // The uploads service signs with what the Keys tab resolves (who owns each key, the auto-grant switch).
@@ -490,15 +469,28 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return out;
   }
 
-  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), autoGrant: () => options.autoGrant, noteError });
+  // KEYS_GENERIC_SLOT off: a key stored in the Generic slot leaves it (it signs nothing until it is dropped on a slot).
+  if (!KEYS_GENERIC_SLOT) {
+    const moved = [];
+    for (const account of store().accounts) {
+      for (const key of account.keys ?? []) {
+        if (!(key.uses ?? []).includes(KEYS_GENERIC_USE)) continue;
+        key.uses = key.uses.filter((/** @type {string} */ u) => u !== KEYS_GENERIC_USE);
+        moved.push(key.label || key.id);
+      }
+    }
+    if (moved.length) {
+      store().save();
+      activity.event({ type: 'keys', message: `The Generic Open Cloud slot is gone: ${moved.join(', ')} left it (Open Cloud calls sign with Studio's sign-in; an empty upload slot refuses)` });
+    }
+  }
+
+  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), noteError });
 
   return {
     list,
     check,
     checkOf,
-    setOptions,
-    /** The auto-grant switch now. */
-    autoGrant: () => options.autoGrant,
     whyNoKey,
     assign,
     genericKey,

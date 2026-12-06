@@ -134,7 +134,7 @@ test('agents see Studio\'s own open_cloud_invoke with the gateway\'s note, route
   assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ['endpoint', 'intent', 'method', 'target_studio_id']);
 });
 
-test('in the gateway: the Keys tab\'s Generic slot decides who signs, read on every call (Studio, then the key, then Studio again)', async () => {
+test('in the gateway: open_cloud_invoke always signs with Studio\'s sign-in; there is no Generic slot to drop a key on (KEYS_GENERIC_SLOT off)', async () => {
   const sent = [];
   const fetch = async (url, init) => {
     if (url === KEYS_INTROSPECT_URL) return new Response(JSON.stringify({ name: 'alt', enabled: true, expired: false, scopes: [{ name: 'universe', operations: ['read'] }] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -144,19 +144,14 @@ test('in the gateway: the Keys tab\'s Generic slot decides who signs, read on ev
   const g = await startGateway([mockMachine('win', { MOCK_OPEN_CLOUD: '1' })], { mode: 'full', deps: { fetch } });
   try {
     const call = () => g.call('open_cloud_invoke', { target_studio_id: 'win:alpha', intent: 'Read the universe', method: 'GET', endpoint: '/cloud/v2/universes/1', scopes: ['universe:read'] });
-    assert.match(textOf(await call()), /from studio/, 'an empty Generic slot keeps Studio\'s sign-in');
+    assert.match(textOf(await call()), /from studio/, "Studio's sign-in");
     let r = await g.api('POST', '/keys', { label: 'Alt', value: KEY, uses: [] });
     assert.equal(r.status, 200, r.text);
+    assert.deepEqual(r.body.keys[0].uses, [], 'a new key lands in no slot');
     r = await g.api('POST', '/keys/uses/openCloud', { keyId: r.body.keys[0].id });
-    assert.equal(r.status, 200, r.text);
-    const signed = await call();
-    assert.equal(signed.isError, false, textOf(signed));
-    assert.deepEqual(JSON.parse(textOf(signed)), { status: 200, body: '{"displayName":"Hollow"}', signed_with: "Generic Open Cloud key 'Alt'" });
-    assert.deepEqual(sent, [{ url: 'https://apis.roblox.com/cloud/v2/universes/1', key: KEY }]);
-    r = await g.api('POST', '/keys/uses/openCloud', { keyId: null });
-    assert.equal(r.status, 200, r.text);
-    assert.match(textOf(await call()), /from studio/, 'emptied again: back to Studio, no restart');
-    assert.equal(sent.length, 1);
+    assert.equal(r.status, 400, 'no Generic slot');
+    assert.match(textOf(await call()), /from studio/, 'still Studio\'s sign-in');
+    assert.equal(sent.length, 0, 'no key ever signed');
     assert.doesNotMatch(JSON.stringify(await g.activity()), new RegExp(KEY));
   } finally { await g.close(); }
 });

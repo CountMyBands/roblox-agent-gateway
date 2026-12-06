@@ -91,7 +91,7 @@ test('apply carries everything into an empty v3 folder, in v3 shapes, and never 
   assert.equal(account.id, 'acc-1');
   assert.equal(await accounts.keyFor(account, 'image'), 'FAKE-OPEN-CLOUD-KEY-AAAA');
   assert.equal(await accounts.keyFor(account, 'audio'), 'opened:FAKE-SEALED-KEY-BBBB');
-  assert.equal(await accounts.keyFor(account, 'badge'), 'FAKE-LEGACY-KEY-DDDD', "v2's lone apiKey, in no slot, fills the empty Generic slot");
+  assert.equal(await accounts.keyFor(account, 'badge'), '', "v2's lone apiKey lands in no slot and signs nothing until dropped on one (KEYS_GENERIC_SLOT off)");
   assert.equal(await accounts.cookieFor(account), 'FAKE-ROBLOSECURITY-CCCC');
   const view = JSON.stringify(await accounts.list());
   assert.ok(!view.includes('FAKE-'), 'the view never holds a secret');

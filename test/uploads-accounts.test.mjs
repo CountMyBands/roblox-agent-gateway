@@ -61,13 +61,13 @@ test('a blank secret keeps what is stored; a key can be relabelled or removed; r
   assert.equal((await u.feature.api.accounts.list()).accounts.length, 0);
 });
 
-test('a key marked for a kind of upload signs it before the Generic one (the first key, in no slot, fills the empty Generic slot)', async () => {
+test('a key marked for a kind of upload signs it; a key in no slot signs nothing (no Generic slot: KEYS_GENERIC_SLOT off)', async () => {
   const u = await makeUploads();
   const { account } = await u.feature.api.accounts.save({ label: 'A', key: { value: 'GENERAL' } }, u.hub);
   await u.feature.api.accounts.save({ id: account.id, key: { value: 'PRODUCTS-ONLY', uses: ['product'] } }, u.hub);
   const store = u.feature.service.accounts;
   assert.equal(await store.keyFor(store.active(), 'product'), 'PRODUCTS-ONLY');
-  assert.equal(await store.keyFor(store.active(), 'image'), 'GENERAL');
+  assert.equal(await store.keyFor(store.active(), 'image'), '', 'the key in no slot does not fill the gap');
   await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
   assert.equal(u.roblox.calls.find((c) => /developer-products$/.test(c.path) && c.method === 'POST').headers['x-api-key'], 'PRODUCTS-ONLY');
 });

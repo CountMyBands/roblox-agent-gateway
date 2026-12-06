@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys } from '../src/features/keys/index.js';
-import { KEYS_AUTO_GRANT_DEFAULT, KEYS_INTROSPECT_URL } from '../src/constants/accounts.js';
+import { KEYS_AUTO_GRANT, KEYS_INTROSPECT_URL } from '../src/constants/accounts.js';
 import { MODEL, TARGET, makeUploads, writePng, writeWav } from './uploads-fakes.mjs';
 
 const MAIN = 'MAIN-KEY-VALUE';
@@ -65,28 +65,15 @@ test('an alt key in a slot signs; its asset is created as the alt; open-use kind
   assert.equal(done.grant ?? null, null);
 });
 
-test('audio by an alt: with automatic grants turned off the card warns and nothing is granted', async () => {
-  const { u, keys, card, grants } = await setup();
-  await keys.setOptions({ autoGrant: false }, u.hub.caller);
-  await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
-  const c = await card(1);
-  assert.deepEqual(c.grant, { needed: true, universeId: '2', experienceName: 'Fake Game', assetType: 'Audios', auto: false });
-  assert.equal(c.warning, "Alt Guy will own it, so Fake Game can't use it until Alt Guy grants it on Creator Hub (automatic grants are off in Keys).");
-  assert.ok(u.feature.api.get(1).banners.some((b) => b.text === c.warning), 'and as a banner on the card');
-  await u.feature.api.approve(1, u.hub);
-  assert.equal(grants().length, 0);
-  assert.equal(u.feature.api.list().history[0].grant ?? null, null);
-});
-
 test('audio by an alt with automatic grants on: a key without asset-permissions:write warns; one with it grants the game Use at approval', async () => {
   const without = await setup();
   await without.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(without.u.dataDir, 'boom.wav') }], model: MODEL });
   assert.match((await without.card(1)).warning, /\(its key lacks asset-permissions:write\)\.$/);
 
   const s = await setup({ altScopes: [...ASSETS, GRANTS] });
-  assert.equal(KEYS_AUTO_GRANT_DEFAULT, true, "the user's answer 4 = A");
-  assert.equal((await s.keys.list()).options.autoGrant, true, 'on by default');
-  await assert.rejects(s.keys.setOptions({ autoGrant: 'yes' }, s.u.hub.caller), /true or false/);
+  assert.equal(KEYS_AUTO_GRANT, true, "the user's answer 4 = A, and no switch");
+  assert.equal((await s.keys.list()).options, undefined, 'the Keys view has no switch');
+  assert.equal(s.keys.setOptions, undefined);
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await s.card(1);
   assert.equal(c.grant.auto, true);
@@ -102,18 +89,16 @@ test('audio by an alt with automatic grants on: a key without asset-permissions:
   assert.equal(done.result.items[0].grant.ok, true);
 });
 
-test('a switch someone used is kept across a restart; one never used follows the default, even if a key check wrote it off', async () => {
-  // Each on its own hub: a restarted copy writes keys.json too, so two in one folder would race.
-  const restart = (s) => createKeys({ uploads: s.u.feature, secrets: s.u.secrets, dataDir: path.join(s.u.dataDir, 'uploads'), activity: s.u.activity, fetch: introspection() });
-  // Before: keys.json kept autoGrant false beside every key check, though nobody chose it.
-  const never = await setup();
-  fs.writeFileSync(path.join(never.u.dataDir, 'uploads', 'keys.json'), JSON.stringify({ checks: {}, options: { autoGrant: false } }));
-  assert.equal(restart(never).autoGrant(), KEYS_AUTO_GRANT_DEFAULT, 'never chosen: the default');
-  for (const choice of [false, true]) {
-    const s = await setup();
-    await s.keys.setOptions({ autoGrant: choice }, s.u.hub.caller);
-    assert.equal(restart(s).autoGrant(), choice, `chosen ${choice ? 'on' : 'off'}: kept`);
-  }
+test('KEYS_AUTO_GRANT: there is no switch; an old keys.json with options loses them on the next save, and grants stay on', async () => {
+  const s = await setup();
+  const file = path.join(s.u.dataDir, 'uploads', 'keys.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...saved, options: { autoGrant: false, autoGrantChosen: true } }));
+  const again = createKeys({ uploads: s.u.feature, secrets: s.u.secrets, dataDir: path.join(s.u.dataDir, 'uploads'), activity: s.u.activity, fetch: introspection() });
+  const alt = (await again.list()).keys.find((k) => k.label === 'Alt key');
+  await again.check(alt.id);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).options, undefined, 'options dropped from keys.json');
+  assert.equal(again.autoGrant, undefined);
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {
@@ -134,19 +119,13 @@ test('a product signed by an alt warns on its card and still goes ahead (Q3 = A)
   assert.equal(u.feature.api.list().history[0].uploadedAs.keyLabel, 'the user main');
 });
 
-test('a use with no key and a Generic key without its scopes is refused at approval with why, and the card says so', async () => {
+test('an empty slot is refused at approval with why, and the card says so: no other key fills it (KEYS_GENERIC_SLOT off)', async () => {
   const { u, keys, card } = await setup();
-  const alt = (await keys.list()).keys.find((/** @type {*} */ k) => k.label === 'Alt key');
   await keys.assign('audio', null, u.hub.caller);
-  void alt;
-  // The Generic key (the user's) has asset scopes, so it covers audio; take them away by emptying Generic too.
-  const main = (await keys.list()).keys.find((/** @type {*} */ k) => k.label === 'the user main');
-  await keys.assign('openCloud', null, u.hub.caller);
-  void main;
   await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await card(1);
   assert.equal(c.signer, null);
-  assert.match(c.warning, /no key in the audio slot, and the Generic Open Cloud slot is empty/);
+  assert.match(c.warning, /no key in the audio slot: drop a key on it in Keys/);
   const r = await u.feature.api.approve(1, u.hub);
   assert.equal(r.state, 'failed');
   assert.match(r.error, /no key in the audio slot/);
@@ -192,14 +171,14 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
 });
 
-test('KEYS_HOLD_MODERATED: a held Generic key refuses open_cloud_invoke, never falling back to Studio\'s sign-in', async () => {
-  const { u, keys } = await setup();
+test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"; with no Generic slot (KEYS_GENERIC_SLOT off) open_cloud_invoke has no key, so Studio\'s sign-in', async () => {
+  const { keys } = await setup();
   const main = (await keys.list()).keys.find((k) => k.label === 'the user main');
   assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
-  assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
-  const g = await keys.genericKey();
-  assert.match(g.held, /'the user main' is moderated/);
-  assert.equal(g.apiKey, '');
+  const other = (await keys.list()).keys.find((k) => k.label === 'Alt key');
+  assert.equal(keys.noteError(other.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
+  assert.equal((await keys.list()).keys.find((k) => k.label === 'Alt key').held, null);
+  assert.equal(await keys.genericKey(), null);
 });
 
 test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {

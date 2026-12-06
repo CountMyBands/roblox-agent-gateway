@@ -193,7 +193,7 @@ test('/api/keys: the hub only; adds, checks, replaces, removes through the route
   } finally { await g.close(); }
 });
 
-test('slots (the user: "drag and drop a key in for each situation"): one key per slot, one key in many slots; a dropped key that lacks a scope is flagged, not refused; an empty slot takes the Generic key only when it has the scopes, else "no key" with why', async () => {
+test('slots (the user: "drag and drop a key in for each situation"): one key per slot, one key in many slots; a dropped key that lacks a scope is flagged, not refused; an empty slot is "no key" with why (no Generic slot: KEYS_GENERIC_SLOT)', async () => {
   const BANDS = { ...GOOD, name: 'altaccount', scopes: [{ name: 'asset', operations: ['read', 'write'] }, { name: 'game-pass', operations: ['write'], universeIds: ['42'] }] };
   const ALL = { ...GOOD, scopes: [...GOOD.scopes, { name: 'legacy-asset', operations: ['manage'] }, { name: 'developer-product', operations: ['write'] }] };
   const { u, keys } = await setup({ ALL: { body: ALL }, BANDS: { body: BANDS } });
@@ -201,10 +201,10 @@ test('slots (the user: "drag and drop a key in for each situation"): one key per
   view = await keys.add({ label: 'altaccount', value: 'BANDS', uses: ['gamepass'] }, u.hub.caller);
   const id = (label) => view.keys.find((k) => k.label === label).id;
   const slot = (v, use) => v.slots.find((s) => s.use === use);
-  assert.deepEqual(view.slots.map((s) => s.use), ['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'openCloud']);
+  assert.deepEqual(view.slots.map((s) => s.use), ['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place']);
   assert.deepEqual([slot(view, 'image').keyLabel, slot(view, 'image').status, slot(view, 'image').fallback], ['mainaccount', 'ok', false]);
   assert.deepEqual([slot(view, 'place').status, slot(view, 'gamepass').keyLabel], ['ok', 'altaccount']);
-  assert.deepEqual([slot(view, 'video').keyId, slot(view, 'video').status, slot(view, 'video').why], [null, 'none', 'no key in the video slot, and the Generic Open Cloud slot is empty'], 'every key is in a slot, so nothing signs Video');
+  assert.deepEqual([slot(view, 'video').keyId, slot(view, 'video').status, slot(view, 'video').why], [null, 'none', 'no key in the video slot: drop a key on it in Keys'], 'nothing signs Video');
 
   // A drop that lacks a scope is allowed and flagged.
   view = await keys.assign('badge', id('altaccount'), u.hub.caller);
@@ -225,18 +225,15 @@ test('slots (the user: "drag and drop a key in for each situation"): one key per
   assert.deepEqual([slot(view, 'place').keyId, slot(view, 'place').status], [null, 'none']);
   assert.equal(await A.keyFor(A.active(), 'place'), '', 'and its uploads are refused');
 
-  // The Generic key covers the gaps it has the scopes for, and only those.
-  view = await keys.assign('openCloud', id('altaccount'), u.hub.caller);
-  assert.deepEqual([slot(view, 'video').keyLabel, slot(view, 'video').fallback, slot(view, 'video').fallbackFrom, slot(view, 'video').status], ['altaccount', true, 'generic', 'ok']);
-  assert.deepEqual([slot(view, 'place').keyId, slot(view, 'place').status], [null, 'none'], 'altaccount has no place scopes');
-  assert.equal(slot(view, 'place').why, 'no key in the place slot, and the Generic Open Cloud key "altaccount" lacks legacy-asset:manage, universe-places:write');
+  // No Generic slot (KEYS_GENERIC_SLOT off): nothing fills the gaps.
+  await assert.rejects(keys.assign('openCloud', id('altaccount'), u.hub.caller), /No such use/);
   assert.equal(await A.whyNoKey(A.active(), 'place'), slot(view, 'place').why);
 
   await assert.rejects(keys.assign('teleport', null, u.hub.caller), /No such use/);
   await assert.rejects(keys.assign('image', 'nope', u.hub.caller), /No such key/);
 });
 
-test("Studio's sign-in (the user's rule, answer 3): Animations go only through it, fixed, and take no key; a key slot never takes it; the empty Generic slot is it", async () => {
+test("Studio's sign-in (the user's rule, answer 3): Animations go only through it, fixed, and take no key; a key slot never takes it; there is no Generic slot", async () => {
   const { u, keys } = await setup({ [SECRET]: { body: GOOD } });
   let view = await keys.add({ label: 'main', value: SECRET, uses: ['image'] }, u.hub.caller);
   const id = view.keys[0].id;
@@ -251,8 +248,7 @@ test("Studio's sign-in (the user's rule, answer 3): Animations go only through i
   assert.equal(slot(view, 'animation').status, 'studio', 'picking it again changes nothing');
   await assert.rejects(keys.assign('image', KEYS_STUDIO_SIGN_IN, u.hub.caller), /^Error: Studio has no upload tool for Images/);
   assert.equal(slot(await keys.list(), 'image').keyLabel, 'main', 'the key stays');
-  view = await keys.assign('openCloud', KEYS_STUDIO_SIGN_IN, u.hub.caller);
-  assert.deepEqual([slot(view, 'openCloud').status, slot(view, 'openCloud').studio], ['studio', true]);
+  await assert.rejects(keys.assign('openCloud', KEYS_STUDIO_SIGN_IN, u.hub.caller), /No such use/);
 });
 
 test('/api/keys/uses/:use pins and unpins a key; no token, no change', async () => {
@@ -262,75 +258,62 @@ test('/api/keys/uses/:use pins and unpins a key; no token, no change', async () 
     const id = (await g.api('POST', '/keys', { label: 'Main', value: SECRET, uses: [] })).body.keys[0].id;
     let r = await g.api('POST', '/keys/uses/badge', { keyId: id });
     assert.equal(r.status, 200, r.text);
-    assert.deepEqual(r.body.keys[0].uses, ['openCloud', 'badge'], 'the first key, in no slot, filled the Generic slot');
+    assert.deepEqual(r.body.keys[0].uses, ['badge'], 'a new key lands in no slot by itself (KEYS_UNSLOTTED_KEY_FILLS_GENERIC off)');
     assert.equal(r.body.slots.find((s) => s.use === 'badge').status, 'missing');
     r = await g.api('POST', '/keys/uses/badge', { keyId: null });
-    assert.deepEqual(r.body.keys[0].uses, ['openCloud']);
+    assert.deepEqual(r.body.keys[0].uses, []);
+    assert.equal((await g.api('POST', '/keys/options', { autoGrant: false })).status, 404, 'no switches: the options route is gone');
+    assert.equal(r.body.options, undefined);
     assert.equal((await g.api('POST', '/keys/uses/nope', { keyId: id })).status, 400);
     // (A device's refusal is in gateway-e2e.test.mjs, on a gateway with that machine.)
     assert.equal((await g.api('POST', '/keys/uses/badge', { keyId: id }, { as: null })).status, 401);
   } finally { await g.close(); }
 });
 
-test('the Generic Open Cloud slot (the user, 2026-12-05): empty, its calls keep Studio\'s sign-in; a key dragged in signs them, and every upload slot left empty falls back to it', async () => {
-  const { u, keys, tick } = await setup();
-  let view = await keys.add({ label: 'my generic key', value: SECRET, uses: ['image'] }, u.hub.caller);
-  const slot = (v) => v.slots.find((s) => s.use === 'openCloud');
-  assert.deepEqual([slot(view).label, slot(view).generic, slot(view).status, slot(view).keyId], ['Generic Open Cloud', true, 'studio', null]);
-  assert.equal(await keys.genericKey(), null, 'empty: Studio\'s sign-in');
-  assert.ok(view.uses.some((x) => x.id === 'openCloud' && x.label === 'Generic Open Cloud'));
-
-  // Any key may also go in the generic slot.
-  const id = view.keys[0].id;
-  view = await keys.assign('openCloud', id, u.hub.caller);
-  assert.deepEqual(view.keys[0].uses, ['image', 'openCloud']);
-  assert.deepEqual([slot(view).keyLabel, slot(view).status], ['my generic key', 'ok']);
-  tick(60_000);
-  const g = await keys.genericKey();
-  assert.deepEqual([g.keyId, g.label, g.apiKey, g.scopes.map((s) => s.name), g.at], [id, 'my generic key', SECRET, ['asset', 'game-pass', 'universe-places'], '2026-12-05T12:00:00.000Z'], 'with its last check');
-  assert.equal((await keys.list()).keys[0].lastUsedAt, '2026-12-05T12:01:00.000Z');
-  assert.doesNotMatch(JSON.stringify(await keys.list()), new RegExp(SECRET), 'the value never reaches a view');
-
-  // Images emptied: it falls back to the Generic key (use slot -> Generic -> Studio's sign-in for non-upload calls only).
-  view = await keys.assign('image', null, u.hub.caller);
-  assert.deepEqual(view.keys[0].uses, ['openCloud']);
+test('KEYS_GENERIC_SLOT off (the user, 2026-12-05): no Generic slot; a stored Generic assignment leaves it at start, with an Activity line; open_cloud_invoke gets no key; an empty slot never falls back', async () => {
+  const { u, keys } = await setup();
+  const view = await keys.add({ label: 'my old generic key', value: SECRET, uses: ['image'] }, u.hub.caller);
+  assert.equal(view.slots.find((s) => s.use === 'openCloud'), undefined);
+  assert.ok(!view.uses.some((x) => x.id === 'openCloud'));
   const A = u.feature.service.accounts;
-  assert.equal((await A.pick(A.active(), 'image'))?.id, id, 'uploads sign with it');
-  const img = view.slots.find((s) => s.use === 'image');
-  assert.deepEqual([img.keyId, img.fallback, img.fallbackFrom], [id, true, 'generic'], 'the empty slot shows what it falls back to');
-  assert.equal((await keys.resolve('image')).source, 'generic');
-  // Out of the Generic slot too, it is in no slot and signs nothing.
-  view = await keys.assign('openCloud', null, u.hub.caller);
-  assert.deepEqual([view.slots.find((s) => s.use === 'image').status, slot(view).status], ['none', 'studio'], 'the Generic slot itself never falls back to a key');
+  // A key stored in the Generic slot (before this change).
+  A.accounts[0].keys[0].uses = ['image', 'openCloud'];
+  A.save();
+  const again = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: introspection({ [SECRET]: { body: GOOD } }).fetch });
+  assert.deepEqual((await again.list()).keys[0].uses, ['image'], 'taken out of the Generic slot');
+  assert.deepEqual(JSON.parse(fs.readFileSync(A.file, 'utf8')).accounts[0].keys[0].uses, ['image'], 'and saved');
+  assert.ok(u.activity.list().some((e) => /The Generic Open Cloud slot is gone: my old generic key left it/.test(e.message ?? '')));
+  assert.equal(await again.genericKey(), null, "open_cloud_invoke: Studio's sign-in");
+  // Images emptied: nothing signs it.
+  await again.assign('image', null, u.hub.caller);
   assert.equal(await A.pick(A.active(), 'image'), null);
+  assert.equal(await again.resolve('image'), null);
 });
 
 test('resolve (the user: "Keys are set on the hub and can be changed out at any given time"): which key signs a use right now and whose it is, never its value; a key swapped into the slot signs from then on', async () => {
   const ALT = 'ALT-KEY-VALUE-456';
   const { u, keys } = await setup({ [SECRET]: { body: GOOD }, [ALT]: { body: { ...GOOD, name: 'altaccount', authorizedUserId: 222 } } });
   let view = await keys.add({ label: 'Main', value: SECRET, uses: ['image', 'audio'] }, u.hub.caller);
-  view = await keys.add({ label: 'Alt', value: ALT, uses: ['openCloud'] }, u.hub.caller);
+  view = await keys.add({ label: 'Alt', value: ALT, uses: ['video'] }, u.hub.caller);
   const id = (label) => view.keys.find((k) => k.label === label).id;
   assert.equal(view.keys.find((k) => k.label === 'Alt').owner.userId, '222', 'the chip can show whose key it is');
   assert.equal(view.projects, undefined, 'one global set of slots: no per-game keys');
 
   let r = await keys.resolve('image');
   assert.deepEqual([r.keyId, r.label, r.source, r.owner.userId], [id('Main'), 'Main', 'slot', '111']);
-  assert.deepEqual([(await keys.resolve('openCloud')).keyId, (await keys.resolve('openCloud')).source], [id('Alt'), 'slot']);
-  assert.deepEqual([(await keys.resolve('video')).keyId, (await keys.resolve('video')).source], [id('Alt'), 'generic'], 'an empty upload slot: the Generic key, which has its scopes');
-  assert.equal(await keys.resolve('badge'), null, 'but not for Badges: it lacks legacy-universe.badge:write');
-  assert.equal(await keys.whyNoKey('badge'), 'no key in the badge slot, and the Generic Open Cloud key "Alt" lacks legacy-universe.badge:write');
+  assert.deepEqual([(await keys.resolve('video')).keyId, (await keys.resolve('video')).source], [id('Alt'), 'slot']);
+  assert.equal(await keys.resolve('badge'), null, 'an empty slot: nothing');
+  assert.equal(await keys.whyNoKey('badge'), 'no key in the badge slot: drop a key on it in Keys');
   assert.equal(await keys.whyNoKey('image'), '');
   // The alt dragged into Images: from now on it signs them (an upload still waiting reads this when it runs),
-  // Main keeps Audio and the alt keeps Generic: one key fills many slots, each slot has one key.
+  // Main keeps Audio: one key fills many slots, each slot has one key.
   view = await keys.assign('image', id('Alt'), u.hub.caller);
   r = await keys.resolve('image');
   assert.deepEqual([r.keyId, r.source, r.owner.userId], [id('Alt'), 'slot', '222']);
-  assert.deepEqual(view.keys.map((k) => [k.label, k.uses]), [['Main', ['audio']], ['Alt', ['openCloud', 'image']]]);
+  assert.deepEqual(view.keys.map((k) => [k.label, k.uses]), [['Main', ['audio']], ['Alt', ['video', 'image']]]);
   assert.doesNotMatch(JSON.stringify(r), /KEY-VALUE/);
 
-  await keys.remove(id('Alt'), u.hub.caller);
-  assert.equal(await keys.resolve('openCloud'), null, 'no generic key: Studio\'s sign-in');
+  assert.equal(await keys.resolve('openCloud'), null, "no Generic slot: Studio's sign-in");
   assert.equal(await keys.whyNoKey('openCloud'), "the Generic Open Cloud slot is empty: Studio's sign-in is used");
 });
 

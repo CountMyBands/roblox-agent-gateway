@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import {
-  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, KEYS_GENERIC_USE, KEYS_UNSLOTTED_KEY_FILLS_GENERIC,
+  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, KEYS_GENERIC_SLOT, KEYS_GENERIC_USE, KEYS_UNSLOTTED_KEY_FILLS_GENERIC,
 } from '../../constants/accounts.js';
 
 /**
@@ -158,7 +158,7 @@ export class AccountStore {
         }
         if (label !== undefined) key.label = String(label).trim();
         // The Keys tab's Generic Open Cloud slot is a use too (KEYS_GENERIC_USE): the fallback for an empty slot (ACCOUNTS_KEYS_PICK_ORDER).
-        if (Array.isArray(uses)) key.uses = uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use) || use === KEYS_GENERIC_USE);
+        if (Array.isArray(uses)) key.uses = uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use) || (KEYS_GENERIC_SLOT && use === KEYS_GENERIC_USE));
         // A new key in no slot fills an empty Generic slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC).
         if (added && !key.uses.length && KEYS_UNSLOTTED_KEY_FILLS_GENERIC && ![...this.accounts, account].some((a) => a.keys?.some((k) => k.uses?.includes(KEYS_GENERIC_USE)))) key.uses = [KEYS_GENERIC_USE];
         if (value && clean(value)) await this.secrets.set(secretName.key(account.id, key.id), clean(value));
@@ -253,6 +253,7 @@ export class AccountStore {
   async whyNoKey(account, use) {
     if (await this.pick(account, use)) return '';
     const slot = use ? `no key in the ${use} slot` : 'no key for this';
+    if (!KEYS_GENERIC_SLOT) return `${slot}: drop a key on it in Keys`;
     const generic = (account?.keys ?? []).find((k) => k.uses?.includes(KEYS_GENERIC_USE));
     if (!generic || !(await this.secrets.has(secretName.key(account?.id ?? '', generic.id)))) return `${slot}, and the Generic Open Cloud slot is empty`;
     const covers = this.genericCovers && use ? await this.genericCovers(generic, use) : { ok: true };

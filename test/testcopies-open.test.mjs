@@ -211,6 +211,26 @@ test('a place key refused as moderated whose fallback cannot read the place eith
   assert.match(r.error, /the download account is moderated .*\(Open Cloud key: HTTP 403: User is moderated; Open Cloud key other \(download only\): HTTP 403: User is moderated\)\. Do not retry/);
 });
 
+test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: an empty Place downloads slot, or a key Roblox refuses for any reason, falls back to the keys that can read places', async () => {
+  const roblox = moderatedRoblox();
+  const fallbacks = async () => [{ keyId: 'k-bands', label: 'altaccount', apiKey: 'BANDS' }];
+  // No key in the slot (the user moving keys): not "neither a key nor a cookie".
+  const empty = await setup({ deps: { fetch: roblox.fetch, credentials: () => ({ apiKey: '', fallbacks, noteError: () => false }) } });
+  const r = await empty.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.snapshot.via, 'Open Cloud key altaccount (download only)');
+  // A key Roblox refuses (here: no access), not moderated: the fallback too, and nothing is held.
+  const noted = [];
+  const refusing = async (url, init = {}) => (init.headers?.['x-api-key'] === 'NOACCESS'
+    ? new Response(JSON.stringify({ errors: [{ message: 'Forbidden' }] }), { status: 403, headers: { 'content-type': 'application/json' } })
+    : roblox.fetch(url, init));
+  const refused = await setup({ deps: { fetch: refusing, credentials: () => ({ apiKey: 'NOACCESS', keyId: 'k-x', label: 'x', fallbacks, noteError: (k) => { noted.push(k); return false; } }) } });
+  const r2 = await refused.open({ project: 'harbor', open: false });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.equal(r2.snapshot.via, 'Open Cloud key altaccount (download only)');
+  assert.deepEqual(noted, ['k-x'], 'asked whether it was moderated; it was not');
+});
+
 test('a place file on the hub is copied without downloading; the place comes from the project or place_id', async () => {
   const s = await setup();
   const src = path.join(s.dataDir, 'Saved.rbxlx');

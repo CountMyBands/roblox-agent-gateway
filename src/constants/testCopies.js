@@ -47,12 +47,14 @@ export const TEST_COPIES_DOWNLOAD_VIA = 'keyThenCookie';
 export const TEST_COPIES_DOWNLOAD_VIA_TEXT = "Could not download place {placeId}{tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.";
 
 /**
- * When the Place downloads key is held (KEYS_HOLD_MODERATED), a place download (a test copy's snapshot, the window panel's latest version)
- * is tried with each other key whose last check grants TEST_COPIES_DOWNLOAD_SCOPE, in the Keys tab's order. Download only: no slot moves,
- * and the Place downloads slot, publishing and every upload stay on their own keys.
+ * Whenever the Place downloads key cannot download a place (no key in the slot, the key held under KEYS_HOLD_MODERATED, or Roblox refused
+ * it), the download (a test copy's snapshot, the window panel's latest version) is tried with each other key whose last check grants
+ * TEST_COPIES_DOWNLOAD_SCOPE, in the Keys tab's order. Download only: no slot moves, and the Place downloads slot, publishing and every
+ * upload stay on their own keys.
  *
  * Why: mainaccount (Place downloads) was banned for 3 days on 2026-12-05 23:11Z and every Jungle Base test copy failed with
- * "User is moderated"; altaccount' key reads the same group places.
+ * "User is moderated"; altaccount' key reads the same group places. Widened the same night: a JB copy failed with "neither an Open Cloud
+ * key nor a cookie" while the Place downloads slot was empty for a moment, so any failure of the slot now falls back.
  * Learned from: 2026-12-05, the mainaccount ban (orchestrator, urgent: get place downloads working during the ban, without uploading anything)
  * Applies to: open_test_copy, run_playtest, the window panel's Publish download
  */

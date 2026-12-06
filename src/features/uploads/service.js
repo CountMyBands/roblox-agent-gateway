@@ -56,7 +56,7 @@ import {
 import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
-  ACCOUNTS_USE_FOR_TYPE, KEYS_AUTO_GRANT_DEFAULT, KEYS_SCOPES_FOR_USE,
+  ACCOUNTS_USE_FOR_TYPE, KEYS_AUTO_GRANT, KEYS_SCOPES_FOR_USE,
 } from '../../constants/accounts.js';
 
 /** The uses whose requests create assets (Open Cloud's Assets API, scope asset:write), as against things made inside an experience. */
@@ -77,7 +77,6 @@ const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes
  *   resolve: (use: string) => Promise<Signer|null>,
  *   checkOf: (keyId: string) => {ok: boolean, scopes?: {name: string, operations: string[]}[]}|null,
  *   check?: (keyId: string) => Promise<*>,
- *   autoGrant: () => boolean,
  *   noteError?: (keyId: string, error: string) => boolean,
  * }} KeysHook  the Keys tab (features/keys), bound by the integrator: service.useKeys(hook)
  */
@@ -301,7 +300,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!UPLOADS_ALT_KEY_CREATES_AS_OWNER) return { creator: own, grant: null, warning: null };
       const creator = { type: 'user', id: ownerId };
       if (!kind || !UPLOADS_ALT_KEY_GRANT_TYPES.includes(kind)) return { creator, grant: null, warning: null };
-      const on = keysHook ? keysHook.autoGrant() : KEYS_AUTO_GRANT_DEFAULT;
+      const on = KEYS_AUTO_GRANT;
       const auto = on && keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
       return {
         creator,

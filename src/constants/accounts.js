@@ -40,11 +40,12 @@ export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'mod
 /**
  * Which key signs a request.
  *
- * Why: One slot per job, Generic covers the gaps (the user): the key in that use's slot, else the Generic Open Cloud key when its last check has the scopes the use needs, else none (the upload is refused, saying why). No other key signs by default; a key in no slot is moved into an empty Generic slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC).
+ * Why: One slot per job (the user): the key in that use's slot, else none (the upload is refused, saying why). No other key signs; the Generic
+ * Open Cloud slot that once covered the gaps is gone (KEYS_GENERIC_SLOT, the user 2026-12-05), and a key in no slot signs nothing.
  * v2: lib/assets/accounts.js:149-155 (scoped, general, legacyApiKey)
  * Was the fixed rule accounts.keys.pickOrder.
  */
-export const ACCOUNTS_KEYS_PICK_ORDER = Object.freeze(['scoped', 'generic']);
+export const ACCOUNTS_KEYS_PICK_ORDER = Object.freeze(['scoped']);
 
 /**
  * A blank secret field keeps the stored one.
@@ -230,13 +231,25 @@ export const KEYS_GATEWAY_SECRETS = Object.freeze([
 export const KEYS_GENERIC_USE = 'openCloud';
 
 /**
+ * Whether the Keys tab has the Generic Open Cloud slot (KEYS_GENERIC_USE). Off: open_cloud_invoke always signs with Studio's sign-in (its
+ * upload gate, UPLOADS_OPEN_CLOUD_GATED, and the Activity line per write stay), an empty upload slot refuses with no fall-through, and a key
+ * stored in the Generic slot is taken out of it at start (Activity says so) and signs nothing until it is dropped on a slot.
+ *
+ * Why: the user (2026-12-05) had the row removed: one key per slot, nothing signing in the gaps.
+ * Learned from: 2026-12-05, the user's Keys screenshot (orchestrator)
+ * Applies to: Keys, open_cloud_invoke, every upload tool
+ */
+export const KEYS_GENERIC_SLOT = false;
+
+/**
  * A key in no slot goes into the Generic Open Cloud slot when that slot is empty: v2's "marked for everything" key and the first key added.
+ * Off with KEYS_GENERIC_SLOT (the user 2026-12-05): a new key lands in no slot by itself.
  *
  * Why: Only a slot's key signs (ACCOUNTS_KEYS_PICK_ORDER), so a key in no slot would sign nothing; this keeps the keys carried from v2 and a first pasted key working, and shows it where the user can drag it out.
  * v2: lib/assets/accounts.js:149-155 (the general key)
  * Applies to: Keys, uploads
  */
-export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = true;
+export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = false;
 
 /**
  * The generic slot's name in the Keys tab.
@@ -309,12 +322,13 @@ export const KEYS_STUDIO_SIGN_IN_TEXT = Object.freeze({
 });
 
 /**
- * Whether an approved upload an alt's key made is granted "Use" in the place's experience automatically, until the Keys tab's switch is used.
+ * An approved upload an alt's key made (audio, video, animation or model) is granted "Use" in the place's experience, always: there is no
+ * switch (the Keys tab's "Let my game use what an alt uploads" row is gone, and keys.json no longer keeps options).
  *
- * Why: the user chose it on (his answer 4 = A): an alt's audio, video, animation or model is useless in his game until it is granted. The grant
- * can't be undone, so the approval card says so ("Grants <game> use (can't be undone)", UPLOADS_ALT_KEY_TEXT.granted). A switch someone
- * used keeps its choice (keys.json options.autoGrantChosen); one never used follows this default, so the flip reaches a hub with no token or decryption.
- * Learned from: 2026-12-05, alt-account keys (orchestrator: "auto-grant OFF"; then the user's answer 4 = A, on)
- * Applies to: Keys (POST /api/keys/options), uploads
+ * Why: the user chose it on (his answer 4 = A): an alt's audio, video, animation or model is useless in his game until it is granted. Then he had
+ * the switch removed (2026-12-05). The grant can't be undone, so the approval card says so ("Grants <game> use (can't be undone)",
+ * UPLOADS_ALT_KEY_TEXT.granted), and it happens only when he approves.
+ * Learned from: 2026-12-05, alt-account keys (the user's answer 4 = A; his Keys screenshot: the row removed)
+ * Applies to: uploads
  */
-export const KEYS_AUTO_GRANT_DEFAULT = true;
+export const KEYS_AUTO_GRANT = true;
