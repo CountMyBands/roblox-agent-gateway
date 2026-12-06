@@ -101,7 +101,7 @@ async function setup({ cloud = fakeCloud(), key = 'KEY-P', universe = 77 } = {})
 test("Publish saves the window first, then publishes it; Activity records it as the user's", async () => {
   const s = await setup();
   s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
-  assert.deepEqual(await s.check('win:mine'), { publish: { off: null } });
+  assert.deepEqual(await s.check('win:mine'), { publish: { off: null }, restart: { off: null } });
   const r = await s.run('win:mine', 'publish');
   assert.deepEqual(r, { ok: true, message: 'Published Hollow Game (version 42)', version: 42 });
   assert.deepEqual(s.studios.saved, ['win:mine'], 'saved first');
