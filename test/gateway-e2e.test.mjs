@@ -165,7 +165,9 @@ test('open_test_copy records its purpose from the intent, and the copy appears o
   const agent = map.body.machines.find((m) => m.id === 'agent');
   assert.deepEqual(agent.roles, ['playtests']);
   const group = agent.projects.find((p) => p.key === String(PLACE.placeId));
-  assert.deepEqual(group.testCopies, [{ target, purpose: 'Verify the edge cleanup fix', state: 'open' }]);
+  // file, placeId and project name the copy exactly, so a copy with no window yet never borrows another game's card.
+  assert.deepEqual(group.testCopies, [{ target, purpose: 'Verify the edge cleanup fix', state: 'open', file: map.body.testCopies[0].file, placeId: String(PLACE.placeId), project: 'Hollow Game' }]);
+  assert.match(group.testCopies[0].file, /hollow-game-.*\.rbxl$/);
   const win = map.body.machines.find((m) => m.id === 'win');
   assert.ok(win.roles.includes('hub'));
   assert.deepEqual(win.projects.find((p) => p.key === String(PLACE.placeId))?.studios, ['win:main'], 'the hub Studio groups by its place');

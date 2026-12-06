@@ -253,7 +253,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     }
     const machines = [...router.backends.values()].map((b) => {
       const mine = rows.filter((s) => s.machine === b.id);
-      /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string}[]}>} */
+      /** @type {Map<string, {key: string|null, name: string|null, rojo: string[], studios: string[], testCopies: {target: string, purpose: string|null, state: string, file: string|null, placeId: string|null, project: string|null}[]}>} */
       const groups = new Map();
       const group = (/** @type {string|null} */ key, /** @type {string|null} */ name) => {
         const k = key ?? '';
@@ -268,7 +268,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         for (const p of s.rojo ?? []) if (!g.rojo.includes(p)) g.rojo.push(p);
       }
       for (const c of enrichedCopies.filter((x) => x.machine === b.id)) {
-        group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state });
+        // file names the copy exactly, so a copy with no window yet never borrows another copy's game on Devices.
+        group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state, file: c.file ?? null, placeId: c.placeId ?? null, project: c.project ?? null });
       }
       const via = b.remote ? reachVia(b) : null;
       return {
