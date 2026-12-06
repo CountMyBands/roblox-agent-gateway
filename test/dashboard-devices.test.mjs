@@ -426,6 +426,10 @@ test("a window panel's buttons (the user): Save, Publish, Restart, Close; the us
   assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW })).publish[0], 'Checking the upload key…', 'while the server is asked');
   const noScope = 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys';
   assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: noScope } })).publish[0], noScope, "the server's reason, as is");
+  // e6c694b: Restart off only when the gateway can't tell which place to reopen; null when it works.
+  const unknown = "The gateway doesn't know which place this window has open: close it in Studio and open it again there";
+  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: unknown } })).restart[0], unknown);
+  assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: null } })).restart[0], null);
   const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
   assert.equal(copy?.copy, true);
   assert.equal(copy?.name, 'Wave 3 check');

@@ -680,11 +680,12 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
  * confirm before Close and Restart (unsaved edits are thrown away) and before
  * Publish (it updates the live game); test copies the gateway opened close and
  * restart at once and are never published. publish: the server's answer for
- * this window (GET /api/studio-action/check), undefined while it is being asked.
- * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number, publish?: {off: string|null}}} o
+ * this window (GET /api/studio-action/check), undefined while it is being asked; restart: the same answer's restart
+ * (off when the gateway can't tell which place or file to reopen; e6c694b).
+ * @param {*} map the /api/devices-map answer @param {string} id @param {{hub: boolean, now: number, publish?: {off: string|null}, restart?: {off: string|null}|null}} o
  * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
  */
-export function windowActions(map, id, { hub, now, publish }) {
+export function windowActions(map, id, { hub, now, publish, restart = null }) {
   const s = id ? (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null : null;
   const c = findCopy(map, id);
   if (!s && !c) return null;
@@ -710,7 +711,7 @@ export function windowActions(map, id, { hub, now, publish }) {
       { key: 'save', label: 'Save', off: all ?? noPlace ?? stuck, confirm: false },
       // Publish saves first, so a window that can't save can't publish.
       ...(c ? [] : [{ key: /** @type {const} */ ('publish'), label: 'Publish', off: all ?? noPlace ?? stuck ?? (publish ? publish.off : 'Checking the upload key…'), confirm: true }]),
-      { key: 'restart', label: 'Restart', off: all ?? noPlace, confirm: !c },
+      { key: 'restart', label: 'Restart', off: all ?? noPlace ?? restart?.off ?? null, confirm: !c },
       { key: 'stop', label: 'Close', off: all, confirm: !c },
     ],
   };
@@ -1114,7 +1115,7 @@ export async function mount(ctx) {
 
   function selectThing(kind, id, { fromRoute = false, prev = null } = {}) {
     if (!fromRoute && sel?.kind === kind && sel?.id === id) { dismissSel(); return; }
-    sel = { kind, id, picker: null, proc: null, publish: undefined, ask: null, busy: null, said: null, prev, techOpen: false };
+    sel = { kind, id, picker: null, proc: null, publish: undefined, restart: null, ask: null, busy: null, said: null, prev, techOpen: false };
     if (!fromRoute) {
       const target = hashFor(sel);
       if (location.hash !== target) history.pushState(null, '', target);
@@ -1186,8 +1187,8 @@ export async function mount(ctx) {
   }
   async function loadPublish(id) {
     try {
-      const out = (await get(`/studio-action/check?id=${encodeURIComponent(id)}`))?.publish ?? { off: null };
-      if (sel?.kind === 'studio' && sel.id === id) { sel.publish = out; lastSig = ''; draw(); }
+      const out = await get(`/studio-action/check?id=${encodeURIComponent(id)}`);
+      if (sel?.kind === 'studio' && sel.id === id) { sel.publish = out?.publish ?? { off: null }; sel.restart = out?.restart ?? null; lastSig = ''; draw(); }
     } catch { /* ignore */ }
   }
 
@@ -1772,7 +1773,9 @@ export async function mount(ctx) {
     const droppedRojo = studioId ? (data?.rojo ?? []).find((r) => r.syncDown?.studioId === studioId) ?? null : null;
     const syncedRojo = studioId ? (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === studioId) ?? null : null;
     const agentInfo = studioId ? latestAgentFor(activityEntries, { studioId }) : null;
-    const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish });
+    const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish, restart: sel.restart });
+    // The gateway can't tell which place to reopen (e6c694b): no Restart anywhere, its one line instead.
+    const restartOff = sel.restart?.off ?? null;
     // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
       ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
@@ -1865,7 +1868,7 @@ export async function mount(ctx) {
           factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
           stateBits.length ? h('div', { class: `dv-phead-state${!stateText ? '' : status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
-          !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
+          !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).filter((act) => !(act.key === 'restart' && restartOff)).map((act) => h('button', {
             class: 'btn small',
             disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
             title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,
@@ -1878,12 +1881,14 @@ export async function mount(ctx) {
           h('p', { class: 'dv-said' }, sel.said.text),
           sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
+        restartOff && !(winIssue?.fix === 'restart') ? h('p', { class: 'dv-said dv-restart-off' }, restartOff) : null,
         winIssue ? h('div', { class: 'dv-alert dv-alert-act', 'data-issue': winIssue.key },
           h('span', { class: 'dot bad' }),
           h('div', { class: 'dv-alert-t' },
             h('b', null, winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
-            winIssue.line ? h('div', null, winIssue.line) : null),
-          winIssue.fix === 'restart' && hub && studioId ? h('button', {
+            // Its fix can't run: the gateway's line replaces "Restart it…".
+            winIssue.fix === 'restart' && restartOff ? h('div', null, restartOff) : winIssue.line ? h('div', null, winIssue.line) : null),
+          winIssue.fix === 'restart' && hub && studioId && !restartOff ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             title: machineSignedOut ? `${machineLabel} is signed out` : null,

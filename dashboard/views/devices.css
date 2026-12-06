@@ -257,5 +257,7 @@
 .dv-choice-head:first-child { border-top: 0; }
 .dv-choice-head + .dv-choice { border-top: 0; }
 .dv-choice-none { border-top: 1px solid var(--line-2); }
+/* Restart can't run (the gateway doesn't know which place to reopen): its one line, grey. */
+.dv-restart-off { color: var(--muted); }
 
 .tcard-elsewhere { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; border-top: 1px solid var(--hair); }
