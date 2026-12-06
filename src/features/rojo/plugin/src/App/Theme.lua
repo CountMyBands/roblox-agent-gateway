@@ -23,7 +23,13 @@ local Roact = require(Packages.Roact)
 
 local strict = require(script.Parent.Parent.strict)
 
-local BRAND_COLOR = Color3.fromHex("E13835")
+-- The gateway's green (the dashboard's --accent), in Rojo's red's place: filled
+-- buttons, checkboxes (2026-12-06: "have our green as a theme").
+local BRAND_COLOR = Color3.fromHex("34D399")
+-- Text on the green: dark, as white on it is hard to read.
+local ON_BRAND_COLOR = Color3.fromHex("0B2A1F")
+-- The dashboard's --critical, for Disconnect (its .btn.danger: tinted, not filled).
+local DANGER_COLOR = Color3.fromHex("FF6A3D")
 
 local Context = Roact.createContext({})
 
@@ -67,12 +73,36 @@ function StudioProvider:updateTheme()
 				ActionFillColor = Color3.fromHex("FFFFFF"),
 				ActionFillTransparency = 0.8,
 				Enabled = {
-					TextColor = Color3.fromHex("FFFFFF"),
+					TextColor = ON_BRAND_COLOR,
 					BackgroundColor = BRAND_COLOR,
 				},
 				Disabled = {
-					TextColor = Color3.fromHex("FFFFFF"),
+					TextColor = ON_BRAND_COLOR,
 					BackgroundColor = BRAND_COLOR,
+				},
+			},
+			Danger = {
+				ActionFillColor = DANGER_COLOR,
+				ActionFillTransparency = 0.85,
+				Enabled = {
+					TextColor = DANGER_COLOR,
+					BorderColor = studioTheme
+						:GetColor(Enum.StudioStyleGuideColor.CheckedFieldBorder, Enum.StudioStyleGuideModifier.Disabled)
+						:Lerp(DANGER_COLOR, 0.55),
+					BackgroundColor = studioTheme
+						:GetColor(Enum.StudioStyleGuideColor.MainBackground)
+						:Lerp(DANGER_COLOR, 0.14),
+				},
+				Disabled = {
+					TextColor = studioTheme:GetColor(
+						Enum.StudioStyleGuideColor.ButtonText,
+						Enum.StudioStyleGuideModifier.Disabled
+					),
+					BorderColor = studioTheme:GetColor(
+						Enum.StudioStyleGuideColor.CheckedFieldBorder,
+						Enum.StudioStyleGuideModifier.Disabled
+					),
+					BackgroundColor = studioTheme:GetColor(Enum.StudioStyleGuideColor.MainBackground),
 				},
 			},
 			Bordered = {
@@ -103,7 +133,7 @@ function StudioProvider:updateTheme()
 		Checkbox = {
 			Active = {
 				-- Active checkboxes use brand theming, not Studio theming.
-				IconColor = Color3.fromHex("FFFFFF"),
+				IconColor = ON_BRAND_COLOR,
 				BackgroundColor = BRAND_COLOR,
 			},
 			Inactive = {

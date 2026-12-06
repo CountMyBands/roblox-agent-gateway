@@ -56,7 +56,7 @@ local function VersionIndicator(props)
 				Text = Version.display(Config.version),
 				FontFace = theme.Font.Thin,
 				TextSize = theme.TextSize.Body,
-				TextColor3 = theme.Header.VersionColor,
+				TextColor3 = theme.SubTextColor,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextTransparency = props.transparency,
 				BackgroundTransparency = 1,
@@ -65,7 +65,7 @@ local function VersionIndicator(props)
 				AutomaticSize = Enum.AutomaticSize.X,
 			}, {
 				Padding = e("UIPadding", {
-					PaddingLeft = UDim.new(0, 6),
+					PaddingLeft = UDim.new(0, 2),
 					PaddingRight = UDim.new(0, 6),
 				}),
 			}),
@@ -73,6 +73,8 @@ local function VersionIndicator(props)
 	end)
 end
 
+-- The gateway's brand in Rojo's place (2026-12-06): RAG's hub mark,
+-- "RAG + Rojo", then Rojo's version, as Rojo's own header lays out its logo.
 local function Header(props)
 	return Theme.with(function(theme)
 		return e("Frame", {
@@ -81,26 +83,40 @@ local function Header(props)
 			BackgroundTransparency = 1,
 		}, {
 			Logo = e("ImageLabel", {
-				Image = Assets.Images.Logo,
-				ImageColor3 = theme.Header.LogoColor,
+				Image = Assets.Images.GatewayButton,
 				ImageTransparency = props.transparency,
+				ScaleType = Enum.ScaleType.Fit,
 
-				Size = UDim2.new(0, 60, 0, 27),
+				Size = UDim2.new(0, 24, 0, 24),
 
 				LayoutOrder = 1,
 				BackgroundTransparency = 1,
 			}),
 
+			Name = e("TextLabel", {
+				Text = "RAG + Rojo",
+				FontFace = theme.Font.Bold,
+				TextSize = theme.TextSize.Large,
+				TextColor3 = theme.TextColor,
+				TextTransparency = props.transparency,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				BackgroundTransparency = 1,
+
+				Size = UDim2.new(0, 0, 1, 0),
+				AutomaticSize = Enum.AutomaticSize.X,
+				LayoutOrder = 2,
+			}),
+
 			VersionIndicator = e(VersionIndicator, {
 				transparency = props.transparency,
-				layoutOrder = 2,
+				layoutOrder = 3,
 			}),
 
 			Layout = e("UIListLayout", {
 				VerticalAlignment = Enum.VerticalAlignment.Center,
 				FillDirection = Enum.FillDirection.Horizontal,
 				SortOrder = Enum.SortOrder.LayoutOrder,
-				Padding = UDim.new(0, 15),
+				Padding = UDim.new(0, 8),
 			}),
 		})
 	end)

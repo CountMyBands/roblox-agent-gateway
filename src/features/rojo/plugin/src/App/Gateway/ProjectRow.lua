@@ -1,7 +1,7 @@
 --[[
 	One project under "Other projects" in the gateway panel (Gemini's layout):
 	its name, the machine that hosts it, and one button. A project this
-	window syncs is not a row: it is the ActiveCard on top.
+	window syncs is not a row: it is the ProjectCard on top.
 
 	  free              "Sync"
 	  another window    "Move here" (when this window may take it), and
@@ -60,7 +60,7 @@ local function windowName(holder)
 	if holder == nil then
 		return ""
 	end
-	return `{holder.machineLabel or holder.machine} › {holder.name or holder.studioId}`
+	return `{style.machine(holder.machineLabel or holder.machine)} › {holder.name or holder.studioId}`
 end
 
 local function divider(theme, transparency, order)
@@ -184,7 +184,7 @@ return function(props)
 				})
 			end
 
-			local sub = project.hostLabel or project.machine or ""
+			local sub = style.machine(project.hostLabel or project.machine)
 			if project.state and project.state ~= "running" then
 				sub ..= ` · {project.state}`
 			end

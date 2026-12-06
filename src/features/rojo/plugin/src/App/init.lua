@@ -1155,7 +1155,12 @@ function App:render()
 	-- The gateway's one plugin: Rojo's client with the gateway's project list.
 	local pluginName = GatewayConfig.NAME
 	local status = self.state.appStatus
-	local showProjects = status == AppStatus.NotConnected or (status == AppStatus.Connected and not self.state.syncDetails)
+	-- The gateway's page shows every state but Rojo's own Details, Accept and
+	-- Settings pages: connecting and a failed sync too, in its card.
+	local showProjects = status == AppStatus.NotConnected
+		or status == AppStatus.Connecting
+		or status == AppStatus.Error
+		or (status == AppStatus.Connected and not self.state.syncDetails)
 
 	local function createPageElement(appStatus, additionalProps)
 		additionalProps = additionalProps or {}
@@ -1200,11 +1205,14 @@ function App:render()
 				}, {
 					Tooltips = e(Tooltip.Container, nil),
 
-					-- The gateway's project list (Rojo's not-connected page, and the
-					-- connected one until Details is opened).
+					-- The gateway's project list (Rojo's not-connected, connecting
+					-- and error pages, and the connected one until Details is opened).
 					ProjectsPage = e(Page, {
 						component = ProjectsPage,
 						active = showProjects,
+						status = status,
+						sessionId = self.managedProjectId,
+						errorMessage = self.state.errorMessage,
 						projects = self.state.managedProjects,
 						online = self.state.managerOnline,
 						window = self.state.gatewayWindow,
@@ -1236,6 +1244,19 @@ function App:render()
 						onRetry = function()
 							self:refreshManagedProjects()
 						end,
+						onDismissError = function()
+							self:setState({
+								appStatus = AppStatus.NotConnected,
+								toolbarIcon = Assets.Images.GatewayButton,
+							})
+						end,
+						onTryAgain = function(project)
+							self:setState({
+								appStatus = AppStatus.NotConnected,
+								toolbarIcon = Assets.Images.GatewayButton,
+							})
+							self:syncProject(project)
+						end,
 						onNavigateSettings = function()
 							self.backPage = status
 							self:setState({
@@ -1258,10 +1279,6 @@ function App:render()
 						onReject = function()
 							self.confirmationBindable:Fire("Reject")
 						end,
-					}),
-
-					Connecting = createPageElement(AppStatus.Connecting, {
-						text = self.state.connectingText,
 					}),
 
 					Connected = e(Page, {
@@ -1295,17 +1312,6 @@ function App:render()
 						onBack = function()
 							self:setState({
 								appStatus = self.backPage or AppStatus.NotConnected,
-							})
-						end,
-					}),
-
-					Error = createPageElement(AppStatus.Error, {
-						errorMessage = self.state.errorMessage,
-
-						onClose = function()
-							self:setState({
-								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.GatewayButton,
 							})
 						end,
 					}),

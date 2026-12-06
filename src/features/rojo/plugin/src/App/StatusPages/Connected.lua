@@ -473,7 +473,7 @@ function ConnectedPage:render()
 
 				Disconnect = e(TextButton, {
 					text = "Disconnect",
-					style = "Solid",
+					style = "Danger",
 					transparency = self.props.transparency,
 					layoutOrder = 2,
 					onClick = self.props.onDisconnect,

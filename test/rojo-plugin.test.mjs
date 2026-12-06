@@ -123,26 +123,44 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   for (const name of ['ServeSession', 'ApiContext', 'Config', 'Settings', 'Gateway', 'GatewayAuth', CONFIG_MODULE, 'placeProjects']) {
     assert.equal(child(plugin, name).cls, 'ModuleScript', name);
   }
-  for (const name of ['ProjectsPage', 'ActiveCard', 'ProjectRow', 'SyncPill', 'StatusLine', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
-  assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, 'the gateway\'s list replaces it');
+  for (const name of ['ProjectsPage', 'ProjectCard', 'ProjectRow', 'Button', 'style']) child(plugin, 'App', 'Gateway', name);
+  for (const gone of ['ActiveCard', 'SyncPill', 'StatusLine']) {
+    assert.equal(child(plugin, 'App', 'Gateway').children.some((c) => c.props.Name === gone), false, `${gone} is gone (the user, 2026-12-06)`);
+  }
+  assert.equal(child(plugin, 'App', 'StatusPages').children.some((c) => c.props.Name === 'NotConnected'), false, "the gateway's list replaces it");
 
-  // The panel is Gemini's layout (the user, B): the sync here pinned in one card on top, the rest under
-  // "Other projects", Move here confirmed in its row; the red pill (R mark + "Syncing") in the header.
+  // The panel looks like Rojo's own connected page (the user, 2026-12-06): the "RAG + Rojo" header with
+  // the last sync on the right, one card naming the project and the machine, the buttons under it.
   const panel = (name) => child(plugin, 'App', 'Gateway', name).props.Source;
+  const header = child(plugin, 'App', 'Components', 'Header').props.Source;
+  assert.match(header, /Text = "RAG \+ Rojo"/, "RAG + Rojo in place of Rojo's wordmark");
+  assert.match(header, /Image = Assets\.Images\.GatewayButton/, "RAG's hub mark");
+  assert.doesNotMatch(header, /Assets\.Images\.Logo/);
   const page = panel('ProjectsPage');
-  assert.match(page, /e\(ActiveCard, \{/);
-  assert.match(page, /caption\("Other projects"/);
-  assert.match(page, /e\(SyncPill, \{\s*text = "Syncing"/, 'the header shows the pill while this window syncs');
-  assert.match(page, /Text = "Projects"/, 'else "Projects" and the count');
-  assert.doesNotMatch(page, /"This place"|"Other places"/, 'no place sections (Fable\'s layout)');
-  const card = panel('ActiveCard');
-  for (const text of ['"This window"', '`Served from {host}`', '`Agent syncing {name}`', '`Details · {changes.ago} ›`', 'text = "Disconnect"']) assert.ok(card.includes(text), text);
-  assert.doesNotMatch(card, /SyncPill|ImageLabel|ImageButton/, 'no icon in the card: the R mark is only on the header\'s pill');
+  assert.match(page, /Brand = e\(Header,/, "the page's header is the branded one");
+  assert.match(page, /e\(ProjectCard, \{/);
+  assert.match(page, /timeUtil\.elapsedToText\(/, '"2 minutes ago", as Rojo says it');
+  assert.match(page, /Assets\.Images\.Icons\.SyncSuccess/);
+  for (const text of ['"Connecting…"', '"Not syncing"', '"Other projects"', '"Projects"', `"Can't reach the gateway"`]) assert.ok(page.includes(text), text);
+  for (const [key, label] of [['Details', 'Details'], ['Settings', 'Settings'], ['Disconnect', 'Disconnect'], ['Cancel', 'Cancel'], ['Dismiss', 'Dismiss'], ['TryAgain', 'Try again'], ['Sync', 'Sync']]) {
+    assert.ok(page.includes(`button("${key}", "${label}"`), `the ${label} button`);
+  }
+  assert.match(page, /button\("Disconnect", "Disconnect", props\.onDisconnect, \{ kind = "danger"/, 'Disconnect is tinted, not filled');
+  assert.match(page, /HorizontalAlignment = Enum\.HorizontalAlignment\.Right/, 'buttons right-aligned, as in Rojo');
+  assert.doesNotMatch(page, /SyncPill|StatusLine|Agent syncing|Served from/, 'no pill, footer or ambiguous title');
+  const card = panel('ProjectCard');
+  for (const text of ['`port {project.port}`', 'style.machine(project.hostLabel or project.machine)', '"Agent"', 'style.Critical']) assert.ok(card.includes(text), text);
+  assert.doesNotMatch(card, /Agent syncing|Served from|This window/);
   const row = panel('ProjectRow');
   for (const text of ['`Move {name} here?`', '"Stops it there and syncs here."', 'text = "Move here"', 'text = "Cancel"', '"In " .. windowName(holder)']) assert.ok(row.includes(text), text);
-  assert.equal(row.match(/style\.Amber/g)?.length, 1, 'amber only on the confirm\'s Move here: no amber border or dot');
+  assert.equal(row.match(/style\.Amber/g)?.length, 1, "amber only on the confirm's Move here: no amber border or dot");
+  // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes, the sync tick.
+  const theme = child(plugin, 'App', 'Theme').props.Source;
+  assert.match(theme, /local BRAND_COLOR = Color3\.fromHex\("34D399"\)/, "the dashboard's --accent");
+  assert.match(theme, /Danger = \{/, "Rojo's Details page Disconnect is the same tinted danger button");
+  assert.match(child(plugin, 'App', 'StatusPages', 'Connected').props.Source, /text = "Disconnect",\s*style = "Danger"/);
   for (const source of [page, card, row]) {
-    assert.doesNotMatch(source, /Not syncing|Spinner|Refresh/, 'no "Not syncing" labels, spinners or refresh button');
+    assert.doesNotMatch(source, /Spinner|Refresh/, 'no spinners or refresh button: the panel polls');
   }
   assert.equal(child(plugin, CONFIG_MODULE).props.Source.match(/NAME = "([^"]+)"/)?.[1], 'Gateway', 'the dock tab and toolbar say "Gateway"');
   const names = [];
