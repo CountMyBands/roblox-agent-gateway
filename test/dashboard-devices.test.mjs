@@ -811,3 +811,12 @@ test('no redundant words (the user, 2026-12-06): machine names without (local)/(
   assert.equal(err.action, 'install');
   assert.match(String(err.technical), /Install Studio plugin/, 'the gateway\'s sentence goes under Technical');
 });
+
+test('a window action that fails: the gateway\'s plain line (userError or error) shows, its technical detail goes under Technical (c9efe92)', async () => {
+  const { describeError } = await import('../dashboard/ui.js');
+  const close = { body: { ok: false, reason: 'no_process', error: "Could not find the Studio process for 'igloo:abc' on 'igloo'; ask the user to close it.", userError: "Could not close its too soon for that: the gateway can't tell which Studio on that machine is this window", technical: 'pids 4120 (Hollow Game), 5532 (its too soon for that)' } };
+  assert.deepEqual([D.closeErrorText(close), describeError(close).technical], ["Could not close its too soon for that: the gateway can't tell which Studio on that machine is this window", 'pids 4120 (Hollow Game), 5532 (its too soon for that)']);
+  const restart = describeError({ body: { error: "Could not restart its too soon for that: the gateway can't tell which Studio on that machine is this window", technical: 'pid 5532 shows Place1' } });
+  assert.equal(restart.text, "Could not restart its too soon for that: the gateway can't tell which Studio on that machine is this window");
+  assert.equal(restart.technical, 'pid 5532 shows Place1');
+});

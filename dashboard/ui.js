@@ -139,6 +139,10 @@ export function describeError(e, fallback = 'That did not work.') {
   const reason = typeof body?.reason === 'string' ? body.reason : (typeof body?.code === 'string' ? body.code : null);
   const rawErr = String(body?.error ?? e?.message ?? (typeof e === 'string' ? e : '')).trim();
   const explicitTech = typeof body?.technical === 'string' && body.technical.trim() ? body.technical.trim() : null;
+  // The gateway's own plain line for the user (POST /studios/close's no_process, c9efe92): shown as it is,
+  // its agent-facing error and technical detail under Technical.
+  const userError = typeof body?.userError === 'string' && body.userError.trim() ? body.userError.trim() : null;
+  if (userError) return { text: userError, technical: explicitTech ?? (rawErr && rawErr !== userError ? rawErr : null), reason, action: null };
 
   let text = rawErr.replace(/\s*\(fixed in code[\s\S]*$/i, '').trim();
 
