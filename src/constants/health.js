@@ -54,6 +54,28 @@ export const HEALTH_TOOLS_LIST_TIMEOUT_MS = 30_000;
 export const HEALTH_PING_TIMEOUT_MS = 5000;
 
 /**
+ * Longest wait for a machine's link to close when it is stopped (ms).
+ *
+ * Why: Closing a stdio link ends the Studio MCP process politely (stdin closed, then SIGTERM, about 4 s in the MCP SDK),
+ * but a process that never exits, or a link whose close never settles, made stop() wait forever: under load it hung
+ * clean checks, and in the live app a stop that never ends would hang an update. After this long the process tree is
+ * killed and stop() returns.
+ * Learned from: clean checks hung in testcopies-gone and machines-add (2026-12-06)
+ */
+export const HEALTH_STOP_CLOSE_TIMEOUT_MS = 10_000;
+
+/**
+ * Longest wait for each step of stopping the gateway (ms): the device link, each feature, the machines.
+ *
+ * Why: A step whose stop never settled kept the whole gateway from stopping: clean checks hung after their last test,
+ * and in the live app an update would hang with it. A step that runs over is logged by name and the stop goes on.
+ * Longer than the longest wait a step has on purpose (run_playtest closing its copies, PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS,
+ * and a machine's link, HEALTH_STOP_CLOSE_TIMEOUT_MS), so it only cuts a step that is stuck.
+ * Learned from: clean checks hung in testcopies-gone and machines-add (2026-12-06)
+ */
+export const HEALTH_STOP_STEP_TIMEOUT_MS = 30_000;
+
+/**
  * Resend a call once after the link breaks.
  *
  * Why: When the MCP server process or its pipe dies mid-call, nothing reached Studio, so the link is restarted and the call sent once more.

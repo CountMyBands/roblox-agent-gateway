@@ -8,6 +8,7 @@
 // on disk so a down machine's tools stay listed, and can be pinged without
 // reaching any Studio. Every number here comes from a rule.
 // v2: server.js addRuntime/connect/markDown/stop/restart/backendAnswers/callOnBackend.
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -16,7 +17,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
-  HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
+  HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill } from '../core/text.js';
@@ -42,6 +43,21 @@ export const errorText = (e) => (e instanceof Error ? e.message : String(e));
 export const isTimeout = (e) => (e instanceof McpError && e.code === ErrorCode.RequestTimeout) || /timed?\s*out|timeout/i.test(errorText(e));
 /** The server answered with a JSON-RPC error: it is alive, nothing to restart. @param {unknown} e */
 export const isServerError = (e) => e instanceof McpError && e.code !== ErrorCode.ConnectionClosed && e.code !== ErrorCode.RequestTimeout;
+
+/**
+ * Ends a process and every process it started (taskkill /T on Windows); never throws.
+ * @param {number} pid @returns {Promise<void>}
+ */
+export function killProcessTree(pid) {
+  return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve());
+      return;
+    }
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    resolve();
+  });
+}
 
 /** The machine could not be reached, so nothing was sent. */
 export class NotConnected extends Error {
@@ -94,9 +110,14 @@ export class Backend {
    *   studioMcp: which StudioMCP.exe a local machine runs at each connect (studioMcpPath.js, MACHINES_FOLLOW_STUDIO_UPDATES);
    *     default on a Windows hub: the newest Studio version folder, without the registry (gateway.js passes one that reads it
    *     through deps.run); null: always the configured command
+   * @param {{closeTimeoutMs?: number, killTree?: (pid: number) => Promise<void>}} [timing]
+   *   closeTimeoutMs: how long stop() waits for the link to close (HEALTH_STOP_CLOSE_TIMEOUT_MS; tests shorten it);
+   *   killTree: what ends the process tree after that (killProcessTree)
    */
-  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp }) {
+  constructor(machine, { rules, activity, cacheDir, clientVersion = '', deviceLink = null, studioMcp }, { closeTimeoutMs = HEALTH_STOP_CLOSE_TIMEOUT_MS, killTree = killProcessTree } = {}) {
     this.machine = machine;
+    this.closeTimeoutMs = closeTimeoutMs;
+    this.killTree = killTree;
     this.deviceLink = deviceLink;
     this.studioMcp = studioMcp !== undefined ? studioMcp : process.platform === 'win32' ? createStudioMcpResolver() : null;
     /** @type {string|null} the StudioMCP command the last connect ran, so a change of path is logged once */
@@ -142,6 +163,9 @@ export class Backend {
     this.lastRestart = null;
     /** How many times restart() ran since the gateway started (gateway_status, as v2's rt.restarts). */
     this.restarts = 0;
+    /** Stopped as turned off (stop({disabled: true}): a machine turned off, or the gateway stopping); only start() connects
+     * again, so a late call or restart after the gateway stopped never starts a Studio MCP process nobody will stop. */
+    this.halted = false;
   }
 
   get ctx() { return { machine: this.id }; }
@@ -162,12 +186,13 @@ export class Backend {
 
   /** Starts connecting if the machine is on. */
   start() {
+    this.halted = false;
     if (this.enabled) void this.connect();
   }
 
   /** @returns {Promise<boolean>} connected */
   connect() {
-    if (!this.enabled) return Promise.resolve(false);
+    if (!this.enabled || this.halted) return Promise.resolve(false);
     if (this.state === 'connected') return Promise.resolve(true);
     if (this.connecting) return this.connecting;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
@@ -181,7 +206,7 @@ export class Backend {
       // Closes this attempt's process; its close/error events are then ignored.
       const discard = () => {
         if (transport) this.#retired.add(transport);
-        return client?.close().catch(() => {});
+        return client ? this.#closeWithin(client, transport) : undefined;
       };
       try {
         const t = this.machine.transport;
@@ -298,7 +323,7 @@ export class Backend {
     if (generation !== this.generation || !this.enabled) return;
     // A link that reported an error may still have a live process: end it.
     if (this.transport) this.#retired.add(this.transport);
-    void this.client?.close().catch(() => {});
+    if (this.client) void this.#closeWithin(this.client, this.transport);
     this.client = null; this.transport = null; this.pid = null; this.connectedAt = null;
     this.state = 'down';
     this.lastError = errorText(error);
@@ -322,18 +347,46 @@ export class Backend {
   /** Closes the link; disabled = turned off (no reconnect until started again). @param {{disabled?: boolean}} [o] */
   async stop({ disabled = false } = {}) {
     ++this.generation;
+    if (disabled) this.halted = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     const client = this.client;
-    if (this.transport) this.#retired.add(this.transport);
+    const link = this.transport;
+    if (link) this.#retired.add(link);
     this.client = null; this.transport = null; this.pid = null; this.connectedAt = null; this.connecting = null;
     this.state = disabled || !this.enabled ? 'disabled' : 'down';
-    if (client) await client.close().catch(() => {});
+    if (client) await this.#closeWithin(client, link);
+  }
+
+  /**
+   * Closes a client, but never waits longer than the rule allows: after that
+   * the link's process tree is killed (HEALTH_STOP_CLOSE_TIMEOUT_MS).
+   * @param {Client} client @param {Link|null} link
+   */
+  async #closeWithin(client, link) {
+    const pid = link?.pid ?? null; // read first: the SDK forgets its process as close() starts
+    /** @type {NodeJS.Timeout|undefined} */
+    let timer;
+    const closed = await Promise.race([
+      client.close().then(() => true, () => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), this.closeTimeoutMs); }),
+    ]);
+    clearTimeout(timer);
+    if (closed) return;
+    this.activity.decide({
+      constant: 'health.HEALTH_STOP_CLOSE_TIMEOUT_MS', action: 'close', machine: this.id,
+      summary: pid
+        ? `Machine '${this.id}': its Studio MCP link did not close within ${this.closeTimeoutMs / 1000} s, so its process ${pid} and the processes it started were killed`
+        : `Machine '${this.id}': its link did not close within ${this.closeTimeoutMs / 1000} s; stopped without waiting for it`,
+      detail: { pid, timeoutMs: this.closeTimeoutMs },
+    });
+    if (pid) await this.killTree(pid);
   }
 
   /** Drops the link and connects again at once. @param {string} reason @returns {Promise<boolean>} */
   async restart(reason) {
     if (!this.enabled) throw new Error(`machine '${this.id}' is not enabled`);
+    if (this.halted) throw new Error(`machine '${this.id}' is stopped`);
     this.lastRestart = { at: new Date().toISOString(), reason };
     this.restarts += 1;
     this.activity.event({ type: 'machine', machine: this.id, message: `restarting: ${reason}` });

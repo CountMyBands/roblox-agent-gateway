@@ -32,6 +32,7 @@ import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router } from './router.js';
 import { startServer } from './server.js';
+import { stopStep } from './stopStep.js';
 import { apiRouter } from './api.js';
 import { createAuth, loadAdminToken } from './auth.js';
 import { createMachineRegistry } from '../machines/registry.js';
@@ -528,12 +529,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** @param {{quitting?: boolean}} [o] */
   async function stopAll({ quitting = false } = {}) {
     unsubscribe();
-    await devices.close({ quitting });
+    // Each step has a time limit (HEALTH_STOP_STEP_TIMEOUT_MS): one stop that never settles must not hang an update.
+    await stopStep('the device link', () => devices.close({ quitting }), { activity });
     for (const f of [...features].reverse()) {
-      try { await /** @type {*} */ (f).stop?.(); } catch { /* stopping anyway */ }
+      await stopStep(`the ${/** @type {*} */ (f).name ?? 'unnamed'} feature`, () => /** @type {*} */ (f).stop?.(), { activity });
     }
     // Every machine, those added while running (Add a machine) included.
-    await Promise.all([...router.backends.values()].map((b) => b.stop({ disabled: true })));
+    await Promise.all([...router.backends.values()].map((b) => stopStep(`machine '${b.id}'`, () => b.stop({ disabled: true }), { activity })));
   }
 
   return {
