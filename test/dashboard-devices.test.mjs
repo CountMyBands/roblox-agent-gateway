@@ -937,3 +937,31 @@ test('reference copies from the gateway (295b834): a studios row of kind referen
   assert.equal(D.isReferenceCopy({ file: '/x/jungle-base.v3.rbxl', placeId: null }, map), false);
   assert.equal(D.isReferenceCopy({ target: 'agent:pyr2' }, map), true);
 });
+
+test('a restarted window (map.restarting): its row says Restarting… until the new window connects, a failed reopen says why in one line, and the sync picker no longer offers it (the user 2026-12-06 20:37Z)', () => {
+  const map = sampleMap();
+  // a second user's window was closed by Restart; the new one is still opening.
+  map.studios = map.studios.filter((s) => s.id !== 'igloo:orchard');
+  map.restarting = [{ id: 'igloo:orchard', machine: 'igloo', name: 'Prairie Fort', since: new Date(NOW - 5000).toISOString(), error: null }];
+  const igloo = D.buildModel(map, NOW).columns.find((c) => c.id === 'igloo');
+  const row = igloo.groups.flatMap((g) => g.rows).find((r) => r.id === 'igloo:orchard');
+  assert.deepEqual([row.kind, row.name, row.status.word, row.status.tone, row.restarting], ['studio', 'Prairie Fort', 'Restarting…', 'idle', true]);
+  assert.equal(D.rowTarget(row), null, 'nothing to select in a window that is gone');
+  // The old row, if the map still lists it, is replaced rather than shown twice.
+  const both = sampleMap();
+  both.restarting = map.restarting;
+  const rows = D.buildModel(both, NOW).columns.find((c) => c.id === 'igloo').groups.flatMap((g) => g.rows).filter((r) => r.id === 'igloo:orchard');
+  assert.deepEqual(rows.map((r) => r.status.word), ['Restarting…']);
+  // A reopen that failed: red, one line saying why.
+  const failed = D.restartingRow({ id: 'igloo:orchard', machine: 'igloo', name: 'Prairie Fort', since: null, error: "Stopped Prairie Fort but could not open it again: Second PC is signed out of Roblox" });
+  assert.deepEqual([failed.status.word, failed.status.tone, failed.status.flag], ["Didn't reopen", 'crit', "Didn't reopen"]);
+  assert.match(failed.status.tip, /^Stopped Prairie Fort but could not open it again: /);
+  assert.equal(D.restartingRow({ id: 'win:x', machine: 'win', name: '', since: null, error: null }).name, 'win:x');
+  // The picker skips the closed window.
+  const picker = { holder: null, windows: [
+    { target_studio_id: 'agent:harbor', machine: 'agent', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
+    { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
+  ] };
+  const restartingHollow = { ...sampleMap(), restarting: [{ id: 'win:harbor', machine: 'win', name: 'Hollow Game', since: null, error: null }] };
+  assert.deepEqual(D.syncChoices(picker, restartingHollow, (m) => m).choices.map((c) => c.id), ['agent:harbor']);
+});

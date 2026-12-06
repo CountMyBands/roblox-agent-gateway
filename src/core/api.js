@@ -334,6 +334,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       hub, machines, links, studios: rows,
       testCopies: enrichedCopies,
       referenceCopies,
+      // The user's restarts still reopening, or that didn't come back (STUDIO_USER_RESTART_ANSWER_MS): Devices' "Restarting…" rows.
+      restarting: features.launch?.userActions?.restarting?.() ?? [],
       // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
       // missing: its project file on this PC is gone (the map leaves an idle one out).
       rojo: rojo ? (() => {

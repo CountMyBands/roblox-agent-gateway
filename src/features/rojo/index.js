@@ -39,11 +39,11 @@ import { createPluginUpdates } from './pluginUpdates.js';
 import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
   ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
-  ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
+  ROJO_PLUGIN_MISSING_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
 } from '../../constants/rojo.js';
 
 /**
@@ -617,7 +617,9 @@ export function createFeature(ctx) {
 
   /**
    * The Restart button reopened a window's place (ROJO_CONNECT_CARRY_ON_RESTART): each project the closed window
-   * synced is connected into the reopened one, unless another window took it meanwhile. A Decision each.
+   * synced is connected into the reopened one, unless another window took it meanwhile. A Decision each. Studio lists
+   * a window before it runs its plugins, so while the gateway plugin isn't there yet the connect is tried again
+   * (ROJO_CONNECT_CARRY_RETRY_MS apart, up to ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS).
    * @param {string} fromId @param {string} toId @param {{project: string, by: string}[]} held
    */
   async function carrySyncs(fromId, toId, held) {
@@ -629,20 +631,28 @@ export function createFeature(ctx) {
       return [];
     }
     const out = [];
+    const until = now() + ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS;
     for (const { project: id, by } of held) {
       const project = byId(id);
       if (!project) continue;
-      const holder = leases.holderOf(id);
-      if (holder && holder.studioId !== fromId) continue; // taken since (or already here): theirs now
-      if (holder) leases.release(id, fromId);
       /** @type {string|null} */
       let error = null;
-      try {
-        const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
-        error = r.error ?? null;
-      } catch (e) {
-        error = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+      let taken = false;
+      for (;;) {
+        const holder = leases.holderOf(id);
+        if (holder && holder.studioId !== fromId) { taken = true; break; } // taken since (or already here): theirs now
+        if (holder) leases.release(id, fromId);
+        try {
+          const r = await sync.connect({ target: t, project, by, picked: by === 'user', timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
+          error = r.error ?? null;
+        } catch (e) {
+          error = e instanceof RuleRefusal ? e.decision.summary : e instanceof Error ? e.message : String(e);
+        }
+        // The reopened window's plugin is still starting: try again shortly, while there is time.
+        if (!error || !error.includes(ROJO_PLUGIN_MISSING_TEXT) || now() + ROJO_CONNECT_CARRY_RETRY_MS > until) break;
+        await sleep(ROJO_CONNECT_CARRY_RETRY_MS);
       }
+      if (taken) continue;
       activity.decide({
         constant: 'rojo.ROJO_CONNECT_CARRY_ON_RESTART', action: error ? 'skip' : 'other', machine: t.machine, studio: toId,
         summary: error

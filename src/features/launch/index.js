@@ -108,9 +108,15 @@ export function createFeature(ctx) {
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse,
-    onConnected: (fullId) => { void baselines?.capture(fullId); carryTo(fullId); },
+    onConnected: (fullId) => {
+      void baselines?.capture(fullId);
+      carryTo(fullId);
+      // A restart that reopened this place is done: Devices drops its "Restarting…" row.
+      const opened = launcher.openedAs(fullId);
+      if (opened) userActions.reopened(opened.machine, opened.place);
+    },
     startPageOf: (machine, since) => deps.startPageOf?.(machine, since) ?? Promise.resolve(null),
-    onSettled: (record) => { copyStreaks.settled(record); deps.onLaunchSettled?.(record); },
+    onSettled: (record) => { copyStreaks.settled(record); userActions.launchEnded(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
   });
   baselines = createBaselines({ studios, launcher, activity });
@@ -127,7 +133,7 @@ export function createFeature(ctx) {
     },
   }) : null;
   const userActions = createUserActions({
-    activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName,
+    activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName, now, sleep,
     placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder,
     syncsOf: (id) => deps.rojoSyncsOf?.(id) ?? [],
     carryOnReopen: ({ fromId, machine, place, held, targetStudioId }) => {

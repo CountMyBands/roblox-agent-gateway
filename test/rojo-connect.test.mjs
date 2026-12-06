@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { RojoLeases } from '../src/core/rojoLease.js';
-import { ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS } from '../src/constants/rojo.js';
+import { ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_PLUGIN_MISSING_TEXT } from '../src/constants/rojo.js';
 
 /** A world with the Hollow Game project and windows: the user's own Studio, an open_place window and a test copy on win, one Studio on the Mac. */
 async function harbor(o = {}) {
@@ -289,4 +289,39 @@ test('ROJO_CONNECT_CARRY_ON_RESTART: carrySyncs connects the closed window\'s pr
   w.studios.add('win:alex3', { name: 'Hollow Game', placeId: 555 });
   assert.deepEqual(await w.feature.carrySyncs('win:gone', 'win:alex3', [{ project: w.id, by: 'user' }]), []);
   assert.deepEqual(w.feature.rojoProjectsOf('win:alex2'), [w.id]);
+});
+
+test('ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS: a reopened window whose gateway plugin is still starting gets the sync once the plugin runs, not "None" (2026-12-06 20:36Z, Hollow Game)', async () => {
+  const w = await harbor();
+  assert.equal((await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' })).ok, true);
+  const held = w.feature.syncsHeld('win:alex');
+  w.studios.windows.delete('win:alex');
+  // Listed in MCP before Studio runs its plugins: the first tries find no gateway plugin; it starts on the third.
+  w.studios.add('win:alex2', { name: 'Hollow Game', placeId: 555, plugin: 'missing' });
+  const push = w.studios.scripts.push.bind(w.studios.scripts);
+  /** @type {Record<string, number>} */
+  const tries = {};
+  w.studios.scripts.push = (/** @type {*} */ s) => {
+    tries[s.fullId] = (tries[s.fullId] ?? 0) + 1;
+    if (s.fullId === 'win:alex2' && tries[s.fullId] === 3) /** @type {*} */ (w.studios.windows.get('win:alex2')).plugin = 'ok';
+    return push(s);
+  };
+  assert.deepEqual(await w.feature.carrySyncs('win:alex', 'win:alex2', held), [{ project: w.id, ok: true }]);
+  assert.equal(tries['win:alex2'], 3);
+  assert.deepEqual(w.feature.rojoProjectsOf('win:alex2'), [w.id]);
+  const carried = w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_CARRY_ON_RESTART');
+  assert.equal(carried.length, 1, 'one Decision, for the carry that worked');
+  assert.match(carried[0].summary, /^Carried the Rojo sync of 'Hollow Game' from win:alex to the reopened win:alex2 after a restart$/);
+
+  // A plugin that never starts: tried every ROJO_CONNECT_CARRY_RETRY_MS until ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, then one Decision says why.
+  w.studios.windows.delete('win:alex2');
+  w.studios.add('win:alex3', { name: 'Hollow Game', placeId: 555, plugin: 'missing' });
+  const never = await w.feature.carrySyncs('win:alex2', 'win:alex3', [{ project: w.id, by: 'user' }]);
+  assert.equal(never.length, 1);
+  assert.equal(never[0].ok, false);
+  assert.ok(String(never[0].error).includes(ROJO_PLUGIN_MISSING_TEXT), never[0].error);
+  assert.equal(tries['win:alex3'], ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS / ROJO_CONNECT_CARRY_RETRY_MS + 1);
+  const last = w.decisions().filter((d) => d.constant === 'rojo.ROJO_CONNECT_CARRY_ON_RESTART');
+  assert.equal(last.length, 2, 'one more Decision, not one per try');
+  assert.match(last[1].summary, /^Could not carry the Rojo sync of 'Hollow Game'/);
 });

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { mockMachine, startGateway } from './helpers.mjs';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
 
@@ -89,6 +90,38 @@ test("ROJO_CONNECT_CARRY_ON_RESTART: Restart hands the window's Rojo syncs to th
   assert.equal(carried.length, 1);
 });
 
+test("STUDIO_USER_RESTART_ANSWER_MS: Restart answers once the window is closed; Devices lists it as restarting until the reopened window connects, or with why it didn't (the user 2026-12-06: \"it didn't disappear\")", async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  s.studios.add('win', { id: 'late', name: 'its too soon for that (placeId: 7)', placeId: 7 });
+  host.addProcess({ placeId: 7 }, 600);
+  // The reopened window takes a minute to connect: the click is not held for it.
+  host.plan = { ...host.plan, connectAfterMs: 60_000 };
+  const r = await s.run('win:late', 'restart');
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.message, 'Restarting its too soon for that');
+  assert.deepEqual(s.launch.userActions.restarting().map((x) => [x.id, x.machine, x.name, x.error]), [['win:late', 'win', 'its too soon for that', null]]);
+  // It connects: the row goes, the new window takes its place.
+  const again = await s.launch.launcher.open({ machine: 'win', place_id: 7 });
+  assert.equal(again.status, 'connected', again.message);
+  assert.deepEqual(s.launch.userActions.restarting(), []);
+
+  // A reopen that never connects: the row says why, Activity has the line, and it goes after STUDIO_USER_RESTART_SHOW_FAILED_MS.
+  s.studios.add('win', { id: 'sim', name: 'Sim (placeId: 8)', placeId: 8 });
+  host.addProcess({ placeId: 8 }, 700);
+  host.plan = { ...host.plan, connectAfterMs: null };
+  assert.equal((await s.run('win:sim', 'restart')).ok, true);
+  // Studio never lists it: past STUDIO_LAUNCH_CONNECT_TIMEOUT_MS the launch gives up.
+  for (let i = 0; i < 40 && !s.launch.userActions.restarting()[0]?.error; i++) await s.clock.sleep(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS / 10);
+  const failed = s.launch.userActions.restarting();
+  assert.equal(failed.length, 1);
+  assert.match(String(failed[0].error), /^Stopped Sim but could not open it again: /);
+  assert.equal(s.mine().at(-1).message, failed[0].error);
+  assert.equal(s.mine().at(-1).failed, true);
+  s.clock.advance(STUDIO_USER_RESTART_SHOW_FAILED_MS + 1);
+  assert.deepEqual(s.launch.userActions.restarting(), []);
+});
+
 test("STUDIO_CLOSE_MATCH_BY_LOG: Restart on a Windows PC whose Studios show no title or place (Second PC over SSH) finds the window by each process's own log", async () => {
   const s = await setup();
   const host = s.hosts.get('win');
@@ -164,6 +197,9 @@ test("Restart on Second PC: a window listed by name alone reopens the place it r
   const b = await s.run('win:branch', 'restart');
   assert.equal(b.ok, true, b.error);
   assert.deepEqual(host.stops.map((x) => x.pid), [late, branch]);
+  // The click is answered once the window is closed (STUDIO_USER_RESTART_ANSWER_MS), before the launch gap after the
+  // first reopen ends; the reopen follows.
+  for (let i = 0; i < 200 && host.launches.length < 2; i++) await new Promise((r) => setImmediate(r));
   assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000002, universeId: 100000000000002 });
   // Restarted by the user, they stay the user's own windows: never "opened by an agent".
   assert.deepEqual(opens, [true, true], "both reopened as the user's (byUser)");

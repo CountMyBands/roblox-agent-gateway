@@ -914,6 +914,28 @@ export const STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not insta
 export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh arguments to reuse.";
 
 /**
+ * How long the Restart button's request waits for the reopen to get going before it answers (ms).
+ *
+ * Why: Reopening waits for the gap after the machine's previous launch, looks up the place and waits until the new Studio process appears. That can take a minute, and the button sat on "Restarting…" all that time with the closed window still listed. The request now answers once the window is closed and the reopen has started. Refusals that come quickly (signed out, cooldown) still answer the click. Devices shows a "Restarting…" row until the new window connects, or one line on why it didn't.
+ * Same for everyone: how long a click waits, not a preference.
+ * v2: none: v2's dashboard had no window buttons
+ * Learned from: the user, 2026-12-06 20:37Z: "I just restarted a window on Second PC and it didn't disappear"
+ * Applies to: POST /api/studio-action (restart), GET /api/devices-map (restarting)
+ */
+export const STUDIO_USER_RESTART_ANSWER_MS = 3000;
+
+/**
+ * How long Devices keeps a "Didn't reopen" row for a restart whose window never came back (ms).
+ *
+ * Why: A reopen that fails after the click has been answered (it never connected, or it was refused late) has nowhere else to say why. The row shows the reason long enough to be seen, then goes; Activity keeps the line.
+ * Same for everyone: display timing, not a preference.
+ * v2: none
+ * Learned from: the user, 2026-12-06 (STUDIO_USER_RESTART_ANSWER_MS)
+ * Applies to: GET /api/devices-map (restarting)
+ */
+export const STUDIO_USER_RESTART_SHOW_FAILED_MS = 600_000;
+
+/**
  * What the dashboard's window buttons (Save, Restart, Stop) say back, and what Activity records as the user's.
  *
  * Why: these are the user's own clicks on a Studio window or test copy (userActions.js), so the answer names the window and says plainly what happened or why not; {name} is the window, {error} the reason.

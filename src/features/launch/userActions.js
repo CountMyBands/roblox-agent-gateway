@@ -14,6 +14,10 @@
 //            through the normal launch path (launcher.open: the launch gap,
 //            sign-in checks and warm-up hold as for any launch). A test copy
 //            restarts through restart.js and keeps its file, purpose and name.
+//            The click is answered once the window is closed and the reopen has
+//            started (STUDIO_USER_RESTART_ANSWER_MS); restarting() lists the
+//            restarts still reopening (Devices' "Restarting…" row) and the ones
+//            that didn't come back, with why.
 //   publish  a published place only (never a test copy or a file): saves it,
 //            then publish.js downloads that saved version and posts it to
 //            Open Cloud as the live version. The dashboard confirms first
@@ -22,7 +26,7 @@
 // publish checks it here.
 import { fill } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
-import { STUDIO_USER_ACTION_TEXTS } from '../../constants/launches.js';
+import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean}} ActionResult
@@ -48,8 +52,10 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'r
  * @param {(fullId: string) => {project: string, by: string}[]} [o.syncsOf] the Rojo syncs a window holds (ROJO_CONNECT_CARRY_ON_RESTART)
  * @param {(o: {fromId: string, machine: string, place: {place_id: number}|{file: string}, held: {project: string, by: string}[], targetStudioId: string|null}) => void} [o.carryOnReopen]
  *   a restart reopened the window's place: its syncs go to the new window once it connects
+ * @param {() => number} [o.now]
+ * @param {(ms: number) => Promise<void>} [o.sleep]
  */
-export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, syncsOf = () => [], carryOnReopen = () => {} }) {
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, syncsOf = () => [], carryOnReopen = () => {}, now = Date.now, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }) }) {
   /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
   const nameOf = (id) => {
     const copy = testCopies()?.testCopyOf(id);
@@ -65,6 +71,23 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   const named = new Map();
   /** @param {string} text @param {string} id @param {Record<string, *>} [vars] */
   const say = (text, id, vars = {}) => fill(text, { name: named.get(id) ?? nameOf(id), ...vars });
+
+  /**
+   * The user's restarts still reopening, by the closed window's id, until the reopened window connects; one that
+   * didn't come back keeps its reason (error) for STUDIO_USER_RESTART_SHOW_FAILED_MS. key: machine and place, as the
+   * launcher keys the reopen.
+   * @type {Map<string, {id: string, machine: string, name: string, key: string, since: number, error: string|null, failedAt: number|null}>}
+   */
+  const reopening = new Map();
+  /** @param {string} machine @param {*} place */
+  const reopenKey = (machine, place) => (place?.file ? `${machine}|file:${place.file}` : `${machine}|place:${place?.place_id}`);
+  /** A reopen that did not come back: recorded once, kept with its reason. @param {string} id @param {string} error */
+  function reopenFailed(id, error) {
+    const r = reopening.get(id);
+    if (!r || r.error) return;
+    Object.assign(r, { error: say(STUDIO_USER_ACTION_TEXTS.reopenFailed, id, { error }), failedAt: now() });
+    record(id, r.error, false);
+  }
 
   /**
    * The window is gone: its machine lists its Studios and this one is not among them (a click that
@@ -192,16 +215,58 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       record(id, message, false, closed.technical);
       return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
     }
-    // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Not waited for.
-    const again = await launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow });
-    const ok = Boolean(again.ok) || again.status === 'starting';
-    if (ok && held.length) carryOnReopen({ fromId: id, machine, place, held, targetStudioId: /** @type {*} */ (again).target_studio_id ?? null });
-    const message = ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id) : say(STUDIO_USER_ACTION_TEXTS.reopenFailed, id, { error: String(again.message ?? again.status ?? 'it could not be opened') });
-    record(id, message, ok);
-    return ok ? { ok: true, message, target_studio_id: /** @type {*} */ (again).target_studio_id ?? null } : { ok: false, error: message };
+    // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Its connection is not
+    // waited for, and the click is answered after STUDIO_USER_RESTART_ANSWER_MS at most: Devices shows the reopen.
+    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: reopenKey(machine, place), since: now(), error: null, failedAt: null });
+    const opening = launcher.open({ machine, ...place, wait_seconds: 0 }, { byUser: !agentsWindow }).then((again) => {
+      const ok = Boolean(again.ok) || again.status === 'starting';
+      if (ok && held.length) carryOnReopen({ fromId: id, machine, place, held, targetStudioId: /** @type {*} */ (again).target_studio_id ?? null });
+      if (!ok) reopenFailed(id, String(again.message ?? again.status ?? 'it could not be opened'));
+      else if (again.status === 'connected') reopening.delete(id);
+      return again;
+    }, (e) => { reopenFailed(id, e instanceof Error ? e.message : String(e)); return null; });
+    const again = await Promise.race([opening, sleep(STUDIO_USER_RESTART_ANSWER_MS).then(() => undefined)]);
+    const failed = reopening.get(id)?.error ?? null;
+    if (failed) return { ok: false, error: failed };
+    const message = say(STUDIO_USER_ACTION_TEXTS.restarted, id);
+    record(id, message, true);
+    return { ok: true, message, target_studio_id: /** @type {*} */ (again)?.target_studio_id ?? null };
+  }
+
+  /** Drops what Devices no longer shows: failed reopens past STUDIO_USER_RESTART_SHOW_FAILED_MS, and pending ones past the connect limit. */
+  function sweepReopening() {
+    const t = now();
+    for (const [id, r] of reopening) {
+      if (r.failedAt !== null ? t - r.failedAt > STUDIO_USER_RESTART_SHOW_FAILED_MS : t - r.since > STUDIO_LAUNCH_CONNECT_TIMEOUT_MS + STUDIO_USER_RESTART_SHOW_FAILED_MS) reopening.delete(id);
+    }
   }
 
   return {
+    /**
+     * The user's restarts Devices shows: each closed window still reopening (error null), or one that didn't come back
+     * (error: the one line why). @returns {{id: string, machine: string, name: string, since: string, error: string|null}[]}
+     */
+    restarting() {
+      sweepReopening();
+      return [...reopening.values()].map((r) => ({ id: r.id, machine: r.machine, name: r.name, since: new Date(r.since).toISOString(), error: r.error }));
+    },
+
+    /** A window the launcher opened connected: the restart that reopened its place is done. @param {string} machine @param {*} place */
+    reopened(machine, place) {
+      const key = reopenKey(machine, place);
+      for (const [id, r] of reopening) if (r.key === key && !r.error) reopening.delete(id);
+    },
+
+    /**
+     * A launch ended without a window (never connected, refused late): the restart waiting on it says why.
+     * @param {{machine: string, place: *, outcome: string, message?: string|null}} rec the launcher's record
+     */
+    launchEnded(rec) {
+      if (rec.outcome === 'connected' || rec.outcome === 'starting' || rec.outcome === 'launching') return;
+      const key = reopenKey(rec.machine, rec.place);
+      for (const [id, r] of reopening) if (r.key === key) reopenFailed(id, rec.message || rec.outcome);
+    },
+
     /**
      * Why each button that needs asking can't be used now (null when it can):
      * Publish and Restart, for the panel (GET /api/studio-action/check). The

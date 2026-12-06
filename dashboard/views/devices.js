@@ -595,6 +595,15 @@ export function buildModel(map, now = Date.now()) {
     const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
     const hiddenRows = allRojo.filter((r) => !showRojo(r)).sort((a, b) => a.name.localeCompare(b.name));
     const windows = [...allRows.filter((r) => r.kind === 'studio'), ...refRows];
+    // The user's restarts on this machine (STUDIO_USER_RESTART_ANSWER_MS): the closed window's row says "Restarting…"
+    // until the reopened window connects and takes its place, or "Didn't reopen" with why.
+    for (const rs of map.restarting ?? []) {
+      if (rs?.machine !== m.id) continue;
+      const row = restartingRow(rs);
+      const at = windows.findIndex((r) => r.id === rs.id);
+      if (at >= 0) windows[at] = { ...windows[at], ...row, studio: windows[at].studio };
+      else windows.push(row);
+    }
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
@@ -614,11 +623,24 @@ export function buildModel(map, now = Date.now()) {
 }
 
 /**
+ * A Studio windows row for one of the user's restarts (GET /api/devices-map restarting): grey "Restarting…" while the
+ * place reopens, red "Didn't reopen" with the one-line reason when it didn't. Nothing opens on a click (the window is closed).
+ * @param {{id: string, machine: string, name: string, since?: string, error?: string|null}} rs
+ */
+export function restartingRow(rs) {
+  const status = rs.error
+    ? { word: "Didn't reopen", tip: rs.error, tone: 'crit', flag: "Didn't reopen" }
+    : { word: 'Restarting…', tip: 'Studio is opening this place again; the new window shows here when it connects', tone: 'idle' };
+  return { kind: 'studio', id: rs.id, name: rs.name || rs.id, status, holds: [], syncDown: null, sessionNote: null, studio: null, reference: false, restarting: true };
+}
+
+/**
  * What clicking a row opens: a Rojo project (on whichever machine hosts it)
  * opens its picker; a Studio window or test copy its basics (the user, 2026-12-04).
  * @param {*} r a model row @returns {{kind: 'project'|'studio', id: string}|null}
  */
 export function rowTarget(r) {
+  if (r?.restarting) return null;
   if (r?.kind === 'rojo') return { kind: 'project', id: r.id };
   if (r?.kind === 'studio' || r?.kind === 'copy') return { kind: 'studio', id: r.id };
   return null;
@@ -919,7 +941,11 @@ export function syncChoices(picker, map, labelOf) {
   const projectId = picker?.project?.id ?? picker?.holder?.project ?? null;
   const serves = (picker?.project?.placeIds ?? (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === projectId)?.placeIds ?? []).map(String);
   const choices = []; const refused = [];
+  // A window being restarted is closed: its reopened window takes its place once it connects (the user 2026-12-06: the
+  // restarted window stayed listed here).
+  const restarting = new Set((map?.restarting ?? []).map((/** @type {*} */ r) => r.id));
   for (const w of picker?.windows ?? []) {
+    if (restarting.has(w.target_studio_id)) continue;
     const s = studioOf(w.target_studio_id);
     const copy = w.kind === 'testCopy' || s?.owner === 'testCopy' || s?.kind === 'testCopy' || s?.kind === 'reference';
     // Under the Test copies heading a copy's name drops its own "test copy".
@@ -1223,7 +1249,8 @@ export async function mount(ctx) {
       error = e?.status === 401 ? 'Open the dashboard from the app to see your machines.' : 'Could not read machines.';
     }
     if (alive) draw();
-    if (sel?.kind === 'rojo' && !sel.busy) void loadPicker(sel.id);
+    // Even while a button runs (a restart from the footer): the windows change under it.
+    if (sel?.kind === 'rojo') void loadPicker(sel.id);
   }
 
   // Actions
@@ -1472,7 +1499,7 @@ export async function mount(ctx) {
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
-      onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
+      onclick: (e) => { e.stopPropagation(); if (!r.restarting) selectThing(kindKey, r.id); },
     },
     r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),

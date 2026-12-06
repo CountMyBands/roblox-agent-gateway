@@ -652,6 +652,26 @@ export const ROJO_CONNECT_FREE_GONE_HOLDER = true;
 export const ROJO_CONNECT_CARRY_ON_RESTART = true;
 
 /**
+ * How long a carried sync (ROJO_CONNECT_CARRY_ON_RESTART) waits for the reopened window's gateway plugin to start (ms).
+ *
+ * Why: Studio lists a window in MCP before it runs its user plugins, so the carry's first connect can find no gateway plugin yet. That connect failed with "plugin not running" and dropped the sync for good. The carry now tries again, ROJO_CONNECT_CARRY_RETRY_MS apart, until the plugin answers or this much time has passed.
+ * v2: none
+ * Learned from: 2026-12-06 20:36Z: three windows restarted back to back on win; the third loaded its plugin 25 s after launch, after the carry had already run, and Hollow Game's sync ended at None
+ * Applies to: POST /api/studio-action (restart), Map
+ */
+export const ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS = 60_000;
+
+/**
+ * The gap between a carried sync's tries while the reopened window's plugin is still starting (ms).
+ *
+ * Why: The connect script only checks whether the plugin is there, so a try is cheap. A few seconds apart picks up the plugin soon after it starts.
+ * v2: none
+ * Learned from: 2026-12-06 20:36Z (ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS)
+ * Applies to: POST /api/studio-action (restart)
+ */
+export const ROJO_CONNECT_CARRY_RETRY_MS = 3000;
+
+/**
  * What agents are told when ROJO_CONNECT_RELEASE_AFTER_GONE_MS acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule rojo.connect.releaseAfterGoneMs.
  */
