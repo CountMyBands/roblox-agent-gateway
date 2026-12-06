@@ -45,3 +45,21 @@ test('QA 2026-12-06: a key card says its state in words, never the raw status co
   assert.equal(K.keyStatusWord('ok'), 'Scopes OK');
   assert.equal(K.keyStatusWord('something-new'), 'Needs a look');
 });
+
+test('Scopes table (the user 2026-12-06): which key has which scopes, a row per asset type in words, a cell per key, what a slot lacks marked', () => {
+  const keys = [
+    { id: 'a', label: 'mainaccount', permissions: { granted: [{ name: 'asset', operations: ['read', 'write'], limited: false }, { name: 'game-pass', operations: ['write'], limited: false }, { name: 'universe-places', operations: ['write'], limited: false }], missing: [] } },
+    { id: 'b', label: 'altaccount', permissions: { granted: [{ name: 'asset', operations: ['read', 'write'], limited: false }, { name: 'game-pass', operations: ['write'], limited: true }], missing: [{ name: 'legacy-universe.badge', operation: 'manage-and-spend-robux', for: ['badge'] }, { name: 'game-pass', operation: 'read', for: ['gamepass'] }] } },
+    { id: 'c', label: 'new key', permissions: null },
+  ];
+  const m = K.scopeMatrix(keys);
+  assert.deepEqual(m.keys.map((k) => [k.label, k.checked]), [['mainaccount', true], ['altaccount', true], ['new key', false]]);
+  assert.deepEqual(m.rows.map((r) => r.label), ['Assets', 'Places', 'Game passes', 'Badges']);
+  const pass = m.rows.find((r) => r.name === 'game-pass');
+  assert.deepEqual(pass.cells[0], { ops: ['write'], limited: false, missing: [] });
+  assert.deepEqual(pass.cells[1], { ops: ['write'], limited: true, missing: ['read'] });
+  assert.deepEqual(pass.cells[2], { ops: [], limited: false, missing: [] });
+  assert.deepEqual(m.rows.find((r) => r.label === 'Badges').cells[1].missing, ['manage-and-spend-robux']);
+  assert.equal(K.scopeWord('universe-datastores.objects'), 'Objects');
+  assert.equal(K.scopeMatrix([]).rows.length, 0, 'no keys: no table');
+});

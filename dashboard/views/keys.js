@@ -72,6 +72,55 @@ export function scopeParts(slot, allSlots) {
   return [...prefix, ...base, ...grant];
 }
 
+/** Roblox scope names in the user's words, in the order the table lists them (the raw name stays in the tooltip). */
+const SCOPE_WORDS = /** @type {[string, string][]} */ ([
+  ['asset', 'Assets'], ['legacy-asset', 'Legacy assets'], ['asset-permissions', 'Asset permissions'],
+  ['universe-places', 'Places'], ['universe-place', 'Places'], ['universe', 'Games'], ['legacy-universe', 'Games (legacy)'],
+  ['game-pass', 'Game passes'], ['developer-product', 'Developer products'],
+  ['legacy-universe.badge', 'Badges'], ['universe.badge', 'Badges'],
+]);
+
+/** One scope's name in words. @param {string} name */
+export function scopeWord(name) {
+  const hit = SCOPE_WORDS.find(([n]) => n === name);
+  if (hit) return hit[1];
+  const last = String(name).split(/[.:]/).filter(Boolean).pop() ?? String(name);
+  const words = last.replace(/[-_]+/g, ' ').trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : String(name);
+}
+
+/**
+ * Which key has which scopes (the user 2026-12-06), from each key's last check (permissions.granted / .missing):
+ * one row per scope (asset type), one cell per key with its operations; a slot's scope a key lacks is marked.
+ * @param {*[]} keys GET /api/keys keys
+ * @returns {{keys: {id: string, label: string, checked: boolean}[], rows: {name: string, label: string, cells: {ops: string[], limited: boolean, missing: string[]}[]}[]}}
+ */
+export function scopeMatrix(keys) {
+  const list = (keys ?? []).filter(Boolean);
+  const names = new Set();
+  for (const k of list) {
+    for (const g of k.permissions?.granted ?? []) if (g?.name) names.add(String(g.name));
+    for (const m of k.permissions?.missing ?? []) if (m?.name) names.add(String(m.name));
+  }
+  const order = (/** @type {string} */ n) => { const i = SCOPE_WORDS.findIndex(([x]) => x === n); return i < 0 ? SCOPE_WORDS.length : i; };
+  const rows = [...names].sort((a, b) => order(a) - order(b) || scopeWord(a).localeCompare(scopeWord(b))).map((name) => ({
+    name,
+    label: scopeWord(name),
+    cells: list.map((k) => {
+      const g = (k.permissions?.granted ?? []).find((x) => x?.name === name);
+      const ops = (g?.operations ?? []).map(String);
+      const missing = [...new Set((k.permissions?.missing ?? []).filter((x) => x?.name === name && x.operation && !ops.includes(String(x.operation))).map((x) => String(x.operation)))];
+      return { ops, limited: Boolean(g?.limited), missing };
+    }),
+  }));
+  return { keys: list.map((k) => ({ id: String(k.id), label: String(k.label || k.id), checked: Boolean(k.permissions) })), rows };
+}
+
+/** An operation in words ("manage-and-spend-robux" → "manage and spend Robux"). @param {string} op */
+function opWord(op) {
+  return String(op).replace(/-/g, ' ').replace(/\brobux\b/i, 'Robux');
+}
+
 /** The same as one plain string (tests, tooltips). */
 export function scopeText(slot, allSlots) {
   return scopeParts(slot, allSlots).map((x) => x.t).join(' · ');
@@ -108,7 +157,6 @@ export async function mount(ctx) {
   const hub = isHub();
   let data = null;
   let error = null;
-  let openKey = ctx.query?.get('key') || null;
   let focusSlot = ctx.query?.get('focus') || null;
   let openMenuSlot = null;
   let draggingKeyId = null;
@@ -257,19 +305,41 @@ export async function mount(ctx) {
             h('span', null, 'No Open Cloud keys yet.'),
             hub ? h('button', { class: 'btn small primary', onclick: () => openDialog('add') }, '+ Add key') : null)),
 
-      // 2. WHICH KEY SIGNS WHAT (slot table)
+      // 2. SCOPES: which key has which (the user 2026-12-06), from each key's last check.
+      scopesSection(keys),
+
+      // 3. WHICH KEY SIGNS WHAT (slot table)
       h('section', { 'aria-label': 'Which key signs what' },
         h('div', { class: 'ky-h' },
           h('h2', null, 'Which key signs what')),
         h('div', { class: 'card', style: { '--ky-drop-w': dropWidth } },
           h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById, useSlots))))),
 
-      // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
+      // 4. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
       cookieSection());
   }
 
+  /** One small table: a row per scope, a column per key; grey when granted, amber only for what a slot needs and lacks. @param {*[]} keys */
+  function scopesSection(keys) {
+    const m = scopeMatrix(keys);
+    if (!m.rows.length) return null;
+    return h('section', { 'aria-label': 'Scopes' },
+      h('div', { class: 'ky-h' }, h('h2', null, 'Scopes')),
+      h('div', { class: 'card ky-scope-card' },
+        h('table', { class: 'ky-scope-tbl' },
+          h('thead', null, h('tr', null,
+            h('th', { scope: 'col' }, ''),
+            m.keys.map((k) => h('th', { scope: 'col', title: k.checked ? null : 'Not checked yet' }, k.label)))),
+          h('tbody', null, m.rows.map((r) => h('tr', null,
+            h('th', { scope: 'row', title: r.name }, r.label),
+            r.cells.map((c, i) => h('td', { title: m.keys[i].checked ? null : 'Not checked yet' },
+              c.ops.length ? h('span', { class: 'ops' }, c.ops.map(opWord).join(' · ')) : null,
+              c.ops.length && c.limited ? h('span', { class: 'lim', title: 'Only some games' }, ' · some games') : null,
+              c.missing.length ? h('span', { class: 'miss' }, `${c.ops.length ? ' · ' : ''}needs ${c.missing.map(opWord).join(', ')}`) : null,
+              !c.ops.length && !c.missing.length ? h('span', { class: 'none' }, '—') : null))))))));
+  }
+
   function keyCard(k, allKeys, slots) {
-    const isOpen = openKey === k.id;
     const isHeld = isKeyHeld(k);
     const manual = isHeld && isManualHold(k);
     const isCrit = !isHeld && ['expired', 'off', 'bad', 'failed', 'missing'].includes(k.status);
@@ -325,7 +395,8 @@ export async function mount(ctx) {
     },
     h('div', { class: 'ky-key-h' },
       h('span', { class: 'grip', 'aria-hidden': 'true' }, icon('grip')),
-      h('button', { class: 'ky-key-name', type: 'button', 'aria-expanded': String(isOpen), onclick: () => { openKey = isOpen ? null : k.id; draw(); } },
+      // The name opens nothing: its scopes are in the Scopes table below the cards.
+      h('span', { class: 'ky-key-name' },
         h('span', { class: 'nm' }, k.label),
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
       isHeld
@@ -370,9 +441,7 @@ export async function mount(ctx) {
           h('button', { class: 'btn small', disabled: busyId === k.id, onclick: async () => { busyId = k.id; draw(); try { data = await post(`/keys/${encodeURIComponent(k.id)}/check`, {}); showToast(`Refreshed ${k.label}`); } catch (e) { showToast(humanError(e)); } busyId = null; notifyShell(); draw(); } }, busyId === k.id ? 'Refreshing…' : 'Refresh'),
           h('button', { class: 'btn small ghost', onclick: () => openDialog('edit', k) }, 'Edit'),
           h('button', { class: 'btn small ghost', onclick: () => { holdingKeyId = k.id; holdReason = ''; removingKeyId = null; draw(); } }, 'Hold'),
-          h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; holdingKeyId = null; draw(); } }, 'Remove')) : null,
-    isOpen && (k.permissions?.granted ?? []).length ? h('div', { class: 'ky-scopes' },
-      k.permissions.granted.map((s) => h('span', { class: 'ky-scope' }, '✓ ', `${s.name} ${(s.operations ?? []).join('/')}`))) : null);
+          h('button', { class: 'btn small ghost', onclick: () => { removingKeyId = k.id; holdingKeyId = null; draw(); } }, 'Remove')) : null);
     return card;
   }
 
