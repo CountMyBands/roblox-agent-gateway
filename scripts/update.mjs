@@ -236,9 +236,10 @@ if (missing.length) {
   process.exit(1);
 }
 // The new build must start and answer /api/status beside the live one before anything is held or stopped
-// (scripts/smoke-start.mjs: its own Electron as Node, the gateway from its app.asar, observe mode, spare ports).
+// (scripts/smoke-start.mjs: its own Electron as Node, the gateway from its app.asar, observe mode, spare ports,
+// a temp data folder with a copy of the live rules.json, so a settings migration that throws is caught too).
 say("starting the new build beside the live one to check it answers...");
-const smoke = spawnSync(path.join(NEXT, EXE_NAME), [path.join(ROOT, "scripts", "smoke-start.mjs"), path.join(NEXT, "resources", "app.asar")], {
+const smoke = spawnSync(path.join(NEXT, EXE_NAME), [path.join(ROOT, "scripts", "smoke-start.mjs"), path.join(NEXT, "resources", "app.asar"), path.join(DATA_DIR, "rules.json")], {
   cwd: ROOT, encoding: "utf8", windowsHide: true, timeout: SMOKE_TIMEOUT_MS, env: { ...cleanEnv(), ELECTRON_RUN_AS_NODE: "1" },
 });
 const smokeLine = `${smoke.stdout ?? ""}`.split(/\r?\n/).find((line) => line.startsWith("SMOKE ")) ?? "";

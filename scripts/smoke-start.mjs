@@ -2,12 +2,13 @@
 // npm run update never swaps in a build that cannot start (2026-12-06: a pack missing
 // most of its modules stopped on an error box at start and the gateway was down 3 minutes).
 //
-//   "<new build>\Roblox Agent Gateway.exe" scripts/smoke-start.mjs "<new build>\resources\app.asar"
+//   "<new build>\Roblox Agent Gateway.exe" scripts/smoke-start.mjs "<new build>\resources\app.asar" [<live rules.json>]
 //   (with ELECTRON_RUN_AS_NODE=1: the new build's own Electron runs this as Node)
 //
 // The gateway comes from inside the app.asar, with the modules packed there, in observe
-// mode (it never launches, edits or uploads), with no machines, a fresh data folder and
-// ports the OS picks (never the live 4747/4748/4750/4760/34871). Prints one line:
+// mode (it never launches, edits or uploads), with no machines, a fresh data folder holding
+// a copy of the live rules.json when one is given (a settings migration that throws on the
+// live values is caught here), and ports the OS picks (never the live 4747/4748/4750/4760/34871). Prints one line:
 // "SMOKE OK <version>" and exits 0, or "SMOKE FAILED <why>" and exits 1.
 import fs from 'node:fs';
 import net from 'node:net';
@@ -16,6 +17,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const asar = process.argv[2];
+const liveRules = process.argv[3];
 const fail = (why) => { console.log(`SMOKE FAILED ${String(why).split('\n')[0]}`); process.exit(1); };
 if (!asar || !fs.existsSync(asar)) fail(`no app.asar at ${asar}`);
 
@@ -27,6 +29,7 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-smoke-'));
+if (liveRules && fs.existsSync(liveRules)) fs.copyFileSync(liveRules, path.join(dataDir, 'rules.json'));
 let gateway = null;
 try {
   const from = (file) => pathToFileURL(path.join(asar, file)).href;
