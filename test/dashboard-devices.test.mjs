@@ -758,3 +758,18 @@ test('device health (the user: "status for not having the right plugin / mcp dis
     ['copiesNotConnecting', "Studio's MCP server is off", 'activity'],
   ]);
 });
+
+test('QA 2026-12-06: the user\'s own window asks before Restart and Close (also while an agent works there, never calling it a test copy); a copy restarts and closes at once', () => {
+  const map = sampleMap();
+  const mine = D.windowActions(map, 'win:dig', { hub: true, now: NOW, publish: { off: null } });
+  const act = (/** @type {*} */ wa, /** @type {string} */ key) => wa.actions.find((/** @type {*} */ a) => a.key === key);
+  assert.deepEqual(D.actionAsk(act(mine, 'restart'), { agentWorking: false, copy: false }), { kind: 'restart' }, 'Restart throws unsaved edits away: it asks');
+  assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: false, copy: false }), { kind: 'stop', win: null, agentWorking: false });
+  assert.deepEqual(D.actionAsk(act(mine, 'stop'), { agentWorking: true, copy: false }), { kind: 'stop', win: null, agentWorking: true }, 'an agent at work in the user\'s window: the window confirm (Save first), not "Close this test copy"');
+  assert.deepEqual(D.actionAsk(act(mine, 'publish'), { agentWorking: false, copy: false }), { kind: 'publish' });
+  assert.equal(D.actionAsk(act(mine, 'save'), { agentWorking: false, copy: false }), null);
+  const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
+  assert.equal(D.actionAsk(act(copy, 'restart'), { agentWorking: false, copy: true }), null);
+  assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: false, copy: true }), null);
+  assert.deepEqual(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true }), { kind: 'close-active' });
+});

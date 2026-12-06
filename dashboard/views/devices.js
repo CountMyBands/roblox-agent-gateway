@@ -659,6 +659,24 @@ export function windowActions(map, id, { hub, now, publish }) {
 }
 
 /**
+ * What clicking a window panel button asks first, or null to run it at once.
+ * Publish always asks (it updates the live game). the user's own windows ask before
+ * Restart and Close (unsaved edits are thrown away), also while an agent works
+ * there; a test copy closes at once unless an agent is working in it.
+ * @param {{key: string, confirm: boolean}} act @param {{agentWorking: boolean, copy: boolean}} o
+ * @returns {null|{kind: 'publish'|'restart'|'close-active'|'stop', win?: null, agentWorking?: boolean}}
+ */
+export function actionAsk(act, { agentWorking, copy }) {
+  if (act.key === 'publish') return { kind: 'publish' };
+  if (act.key === 'restart') return act.confirm ? { kind: 'restart' } : null;
+  if (act.key === 'stop') {
+    if (copy) return agentWorking ? { kind: 'close-active' } : act.confirm ? { kind: 'stop', win: null } : null;
+    return act.confirm || agentWorking ? { kind: 'stop', win: null, agentWorking } : null;
+  }
+  return null;
+}
+
+/**
  * The Close confirm's question, naming the exact window from the route's 409
  * (body.window: name, machineLabel, pid), e.g. "Close 'Jungle Base' on the user's
  * MacBook (pid 6553)?". Before the route has answered: the panel's name.
@@ -1516,18 +1534,20 @@ export async function mount(ctx) {
     const agentWorking = status.tone === 'use' || Boolean(s?.inUse);
 
     const onActionClick = (act) => {
-      if (act.key === 'stop') {
-        if (agentWorking) { sel.ask = { kind: 'close-active' }; lastSig = ''; draw(); return; }
-        if (act.confirm) { sel.ask = { kind: 'stop', win: null }; lastSig = ''; draw(); return; }
-        void runStudioAction(sel.id, 'stop', { displayName });
-      } else if (act.key === 'publish') {
-        sel.ask = { kind: 'publish' }; lastSig = ''; draw();
-      } else {
-        void runStudioAction(sel.id, act.key, { displayName });
-      }
+      const ask = actionAsk(act, { agentWorking, copy: Boolean(wa?.copy) });
+      if (ask) { sel.ask = ask; sel.said = null; lastSig = ''; draw(); return; }
+      void runStudioAction(sel.id, act.key, { displayName });
     };
 
     const askBox = () => {
+      if (sel.ask?.kind === 'restart') {
+        return h('div', { class: 'inline-ask bad' },
+          h('p', null, h('b', null, `Restart '${displayName}'?`), ' Unsaved changes in Studio will be lost.'),
+          h('div', { class: 'inline-ask-b' },
+            h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'restart', { saveFirst: true, displayName }) }, 'Save first'),
+            h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'restart', { displayName }) }, 'Restart'),
+            h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel')));
+      }
       if (sel.ask?.kind === 'close-active') {
         return h('div', { class: 'inline-ask' },
           h('p', null, h('b', null, `${agentInfo?.agent || 'An agent'} is working here.`), ' Close this test copy anyway?'),
@@ -1537,7 +1557,8 @@ export async function mount(ctx) {
       }
       if (sel.ask?.kind === 'stop') {
         return h('div', { class: 'inline-ask bad' },
-          h('p', null, h('b', null, closeAskText(displayName, sel.ask.win)), ' Unsaved changes in Studio will be lost.'),
+          h('p', null, sel.ask.agentWorking ? `${agentInfo?.agent || 'An agent'} is working here. ` : null,
+            h('b', null, closeAskText(displayName, sel.ask.win)), ' Unsaved changes in Studio will be lost.'),
           h('div', { class: 'inline-ask-b' },
             !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, displayName }) }, 'Save first') : null,
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close window'),
@@ -1605,7 +1626,8 @@ export async function mount(ctx) {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             title: machineSignedOut ? `${machineLabel} is signed out` : null,
-            onclick: () => void runStudioAction(studioId, 'restart', { displayName }),
+            // the user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
+            onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
         droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
           h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),

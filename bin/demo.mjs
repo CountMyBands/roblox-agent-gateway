@@ -358,14 +358,15 @@ try {
   };
   await api('POST', '/keys', { label: 'mainaccount', value: 'KEY-DEMO', uses: [] });
   await api('POST', '/keys', { label: 'altaccount', value: 'KEY-DEMO-BADGES', uses: ['audio', 'badge', 'gamepass'] });
+  // A key lands in no slot by itself (ACCOUNTS_KEYS_PICK_ORDER): fill them as the user would, so uploads, place downloads and
+  // Publish have a signer. altaccount takes Badges, the slot its missing scope flags; Video stays empty ("No key").
+  const keyIds = Object.fromEntries(((await api('GET', '/keys'))?.keys ?? []).map((/** @type {*} */ k) => [k.label, k.id]));
+  for (const use of ['image', 'audio', 'model', 'gamepass', 'product', 'place', 'publish']) await api('POST', `/keys/uses/${use}`, { keyId: keyIds.mainaccount });
+  await api('POST', '/keys/uses/badge', { keyId: keyIds.altaccount });
 
-  // Two test copies on the MacBook, named by purpose.
+  // Two test copies on the MacBook, named by purpose (the Wave 3 one opens once prairie-fort is a project, below).
   hosts.get('agent').plan.windowId = 'alley';
   await call('open_test_copy', { project: 'hollow-game', purpose: 'Alley combat loop', intent: 'Playtest the alley fight after the knockback fix' });
-  hosts.get('agent').plan.windowId = 'wave3';
-  shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
-  await call('open_test_copy', { project: 'hollow-game', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
-  shift = 0;
 
   // Rojo: hollow-game syncs into the hub's Hollow Game (the user's move, through the picker); diamond-dig serves, idle.
   await waitFor(() => gw.features.rojo.api.list().every((p) => p.state === 'running'), 10000, 'Rojo projects to run').catch(() => {});
@@ -414,6 +415,13 @@ try {
   gw.store.set({ by: 'demo', rule: 'machines.os', scope: 'machine', target: 'agent', value: 'mac' });
   gw.store.set({ by: 'demo', rule: 'rojo.mayHost', scope: 'machine', target: 'agent', value: 'yes' });
   const macProject = (await api('POST', '/rojo/projects', { machine: 'agent', projectPath: MAC_PROJECT, start: true }))?.project;
+  // A copy is made only from its project's places (TEST_COPIES_ONLY_PROJECT_PLACES): Wave 3 copies prairie-fort's.
+  hosts.get('agent').plan.windowId = 'wave3';
+  shift = -(TEST_COPIES_IDLE_CLOSE_MINUTES - 6) * MINUTE;
+  await call('open_test_copy', { project: macProject?.id ?? 'prairie-fort', place_id: PLACES.orchard.placeId, purpose: 'Wave 3 check', intent: 'Check wave 3 spawns in Prairie Fort' });
+  shift = 0;
+  // Later launches (Restart, a copy opened from the dashboard) get windows of their own, not Wave 3's id.
+  delete hosts.get('agent').plan.windowId;
   await waitFor(async () => { await gw.features.rojo.servers?.refresh?.(); return gw.features.rojo.api.list().find((p) => p.id === macProject?.id)?.state === 'running'; }, 10000, "the MacBook's Rojo project to run").catch(() => {});
   if (macProject) await api('POST', `/rojo/projects/${encodeURIComponent(macProject.id)}/sync`, { action: 'move', target_studio_id: 'agent:wave3' });
 
