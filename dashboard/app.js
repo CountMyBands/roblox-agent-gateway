@@ -101,11 +101,12 @@ function drawReturn() {
 
 const SEEN_HOLDS_KEY = 'rag.seenHeldKeys';
 const holdToken = (k) => `${k.id}:${k.held?.at ?? 'held'}`;
+const isModeratedHold = (k) => Boolean(k && (k.status === 'moderated' || k.held) && k.held?.source !== 'manual' && k.status !== 'held');
 function readSeenHolds() {
   try { return new Set(JSON.parse(localStorage.getItem(SEEN_HOLDS_KEY) || '[]')); } catch { return new Set(); }
 }
 function markHoldsSeen(keys) {
-  const held = (keys ?? []).filter((k) => k.status === 'moderated' || Boolean(k.held));
+  const held = (keys ?? []).filter(isModeratedHold);
   if (!held.length) return false;
   const seen = readSeenHolds();
   let changed = false;
@@ -156,7 +157,7 @@ function needsYouItems() {
     items.push({ sev: 'warn', label: `${uploadsWaiting} ${uploadsWaiting === 1 ? 'upload' : 'uploads'} waiting`, sub: 'Uploads', hash: '#/uploads', icon: 'uploads' });
   }
   const seenHolds = readSeenHolds();
-  const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seenHolds.has(holdToken(k)));
+  const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seenHolds.has(holdToken(k)));
   for (const k of unseenHeld) {
     items.push({
       sev: 'crit',
@@ -403,7 +404,7 @@ async function mountTab(r) {
   if (currentTab === 'keys') {
     markHoldsSeen(shellData.keys?.keys);
     const seen = readSeenHolds();
-    const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
+    const unseenHeld = (shellData.keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));
     const badSlots = (shellData.keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic && !s.fallback && (s.status === 'missing' || s.status === 'failed'));
     const badCookie = Boolean(shellData.keys?.cookie?.set && shellData.keys.cookie.valid === false);
     keysAlerts = unseenHeld.length + badSlots.length + (badCookie ? 1 : 0);
@@ -539,7 +540,7 @@ async function refreshShell() {
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();
-      const unseenHeld = (keys?.keys ?? []).filter((k) => (k.status === 'moderated' || Boolean(k.held)) && !seen.has(holdToken(k)));
+      const unseenHeld = (keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));
       const slots = (keys?.slots ?? []).filter((s) => s.use !== 'openCloud' && !s.generic);
       const badSlots = slots.filter((s) => !s.fallback && (s.status === 'missing' || s.status === 'failed'));
       const badCookie = Boolean(keys?.cookie?.set && keys.cookie.valid === false);

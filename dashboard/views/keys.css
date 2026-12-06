@@ -19,7 +19,7 @@
   padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; cursor: grab;
 }
 .ky-key-card.dragging-src { opacity: .45; border-style: dashed; }
-.ky-key-card.crit { border-color: var(--critical); }
+.ky-key-card.crit, .ky-key-card.held { border: 1.5px solid var(--critical); }
 .ky-key-h { display: flex; align-items: center; gap: 7px; }
 .ky-key-h .grip { color: var(--faint); display: inline-flex; flex: none; }
 .ky-key-h .grip svg { width: 14px; height: 14px; }
@@ -32,11 +32,18 @@
 .ky-key-st.warn { color: var(--warn); font-weight: 500; }
 .ky-key-st.crit { color: var(--critical); font-weight: 500; }
 .ky-key-sub { font-size: 12px; color: var(--muted); }
-.ky-held-tag { margin-left: auto; color: var(--muted); }
-.ky-held-box { display: flex; flex-direction: column; gap: 8px; padding: 9px 11px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--page); }
-.ky-held-txt { font-size: 12px; line-height: 1.45; color: var(--ink-2); }
-.ky-held-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.ky-held-cap { font-size: 11.5px; color: var(--muted); }
+.ky-held-box {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--critical) 55%, var(--line-2));
+  background: color-mix(in srgb, var(--critical) 8%, var(--page));
+}
+.ky-held-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ky-held-txt { flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ky-held-btn { flex: none; }
+.ky-held-tech { margin-top: 2px; }
+.ky-held-detail { margin: 5px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.ky-hold-ask { display: flex; flex-direction: column; gap: 8px; }
+.ky-hold-in { width: 100%; font-size: 12.5px; }
 .ky-key-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--hair); }
 .ky-scopes { display: flex; flex-wrap: wrap; gap: 5px; padding-top: 4px; }
 .ky-scope {
@@ -90,15 +97,16 @@
 
 /* Slot click popover menu */
 .ky-menu {
-  position: absolute; right: 16px; top: calc(100% - 2px); z-index: 60; width: 290px;
+  position: absolute; right: 16px; top: calc(100% - 2px); z-index: 60; width: 340px; max-width: calc(100vw - 40px);
   background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius);
   box-shadow: 0 16px 40px rgba(0, 0, 0, .55); padding: 6px; display: flex; flex-direction: column; gap: 2px;
 }
 .ky-menu-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-2); font-size: 12.5px; text-align: left; cursor: pointer; }
+.ky-menu-lbl { flex: none; white-space: nowrap; }
 .ky-menu-chk { width: 12px; flex: none; font-size: 11.5px; color: var(--ink); text-align: center; }
 .ky-menu-item:hover { background: var(--raised); color: var(--ink); }
 .ky-menu-item.on { background: var(--surface-3); color: var(--ink); font-weight: 600; }
-.ky-menu-item .r { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.ky-menu-item .r { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .ky-menu-item .r.warn { color: var(--warn); }
 .ky-menu-item .r.crit { color: var(--critical); font-weight: 500; }
 .ky-menu-sep { height: 1px; background: var(--hair); margin: 4px 0; }

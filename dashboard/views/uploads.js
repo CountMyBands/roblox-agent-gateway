@@ -505,7 +505,7 @@ export async function mount(ctx) {
           or.reason ? h('span', { class: 'up-scr-sep', 'aria-hidden': 'true' }, '·') : null,
           or.reason ? h('span', { class: 'up-scr-sum', title: or.reason }, or.reason) : null,
           or.reason ? h('button', { type: 'button', class: 'up-scr-more', hidden: !S.verdictOpen || null, onclick: () => { S.verdictOpen = !S.verdictOpen; drawBody(); } }, S.verdictOpen ? 'Less' : 'More') : null)) : null,
-      // An alt's key: approving also grants the game Use of it, which can't be undone (KEYS_AUTO_GRANT, UPLOADS_ALT_KEY_TEXT.granted).
+      // An alt's key: approving also grants the game Use of it, which can't be undone (UPLOADS_ALT_KEY_TEXT.granted).
       request.grant?.auto && request.grant.text ? h('div', { class: 'up-strip up-strip-note' },
         h('div', { class: 'up-in up-strip-in' }, h('span', { class: 'up-note-msg' }, request.grant.text))) : null,
       request.blocked ? h('div', { class: 'up-strip up-strip-err' },
