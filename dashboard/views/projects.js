@@ -426,11 +426,8 @@ export async function mount(ctx) {
       ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
       : isWarn
         ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
-        : isSyncing
-          ? h('span', { class: 'pj-row-st' }, 'Syncing')
-          : p.state === 'stopped'
-            ? h('span', { class: 'pj-row-st' }, 'Stopped')
-            : null;
+        // Every row says its state on the title bar, grey (the user: Anvil Game and a Lobby showed nothing while others said "Stopped").
+        : h('span', { class: 'pj-row-st' }, isSyncing ? 'Syncing' : p.state === 'starting' ? 'Starting' : p.state === 'running' ? 'Running' : 'Stopped');
 
     return h('li', {
       class: `pj-item${nested ? ' nested' : ''}${p.state === 'stopped' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,

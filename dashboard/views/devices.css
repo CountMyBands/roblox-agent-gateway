@@ -237,5 +237,6 @@
 .dv-choice .ct { flex: 1; min-width: 0; }
 .dv-choice .ctitle { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .dv-choice .csub { margin-top: 1px; font-size: 11.5px; color: var(--muted); }
+.dv-choice .cpick { margin-top: 1px; font-size: 11px; color: var(--faint); font-style: italic; }
 
 .tcard-elsewhere { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 6px; border-top: 1px solid var(--hair); }

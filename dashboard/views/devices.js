@@ -1418,7 +1418,9 @@ export async function mount(ctx) {
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
-                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.pickOnly ? ' · only when you pick it' : ''}${ch.working ? ' · agent working' : ''}`)),
+                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.working ? ' · agent working' : ''}`),
+                  // Another machine's window (Second PC): agents never sync there on their own; quiet, not a warning.
+                  ch.pickOnly && !ch.holds ? h('div', { class: 'cpick' }, 'Only when you pick it') : null),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'disconnect' }) }, 'Disconnect')
                   : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),

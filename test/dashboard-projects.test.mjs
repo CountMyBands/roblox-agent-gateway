@@ -134,7 +134,7 @@ test('#/projects/<id> opens that project in place; Stop, Start and Restart work 
 
   assert.notEqual(await click('Start'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start to start it again');
-  await b.waitFor(`!${ROW(projectId)}.querySelector('.pj-row .pj-row-st') && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle clears Stopped on the title bar');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Running' && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle turns Stopped into Running on the title bar (every row says its state, the user 2026-12-06)');
 
   assert.notEqual(await click('Restart'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');
@@ -153,12 +153,13 @@ test('#/projects/<id> opens that project in place; Stop, Start and Restart work 
   assert.deepEqual(b.errors, []);
 });
 
-test('rows start collapsed on #/projects with no inline buttons or status; clicking opens the drawer', { skip: NO_CHROME }, async () => {
+test('rows start collapsed on #/projects with no inline buttons, each with its grey state word; clicking opens the drawer', { skip: NO_CHROME }, async () => {
   await b.goto(`${srv.base}/?n=2#/projects&admin=test`);
   await b.waitFor(`!!${ROW(projectId)}?.querySelector('.pj-row')`, 15000, 'the collapsed row');
   assert.equal(await b.eval(`${ROW(projectId)}.classList.contains('open')`), false, 'starts collapsed');
   assert.equal(await b.eval(`!!${ROW(projectId)}.querySelector('.pj-drawer')`), false, 'no drawer while collapsed');
-  assert.equal(await b.eval(`${ROW(projectId)}.querySelector('.pj-row').textContent.trim()`), 'Game', 'collapsed row shows only the project name');
+  assert.equal(await b.eval(`${ROW(projectId)}.querySelector('.pj-name').textContent.trim()`), 'Game', 'collapsed row shows the project name');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row-st')?.textContent.trim() === 'Running'`, 10000, 'and its state, even when it only runs (the user, 2026-12-06)');
   await b.eval(`${ROW(projectId)}.querySelector('.pj-row').click()`);
   await b.waitFor(`${ROW(projectId)}.classList.contains('open') && !!${ROW(projectId)}.querySelector('.pj-drawer')`, 5000, 'row opens on click');
   await b.eval(`[...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].find((x) => x.textContent.trim() === 'Stop').click()`);

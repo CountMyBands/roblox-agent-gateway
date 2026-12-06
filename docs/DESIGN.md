@@ -62,7 +62,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 
 ### Unified `384px` Right Side Panels
 Devices (map selection), Uploads Waiting (selected image), and Uploads History (selected item) all use the same `384px` right side panel rhythm (`--panel` surface, `--line-2` left border, crisp `×` / `Esc` dismiss):
-- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker showing only the currently synced window, compatible windows (same game's place or unpublished copies), and `None` (never different games, and no `"N others can't sync"` line), plus collapsed `Technical ▸` fold.
+- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker showing only the currently synced window, compatible windows (same game's place or unpublished copies; another machine's window that syncs only when the user picks it, such as Second PC, carries a quiet italic `Only when you pick it` caption), and `None` (never different games, and no `"N others can't sync"` line), plus collapsed `Technical ▸` fold.
 - **Devices — Test copy or Studio window clicked:** Exact vertical order:
   1. Concise top header & state (window/copy name, game, machine, short status, plus `Playtest: Server, Player 1, …` when active).
   2. Primary action buttons (`Save`, `Publish`, `Restart`, `Close`, with inline confirm when needed).
@@ -85,7 +85,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 ### Projects
 - Per-machine cards sorted strictly alphabetically (no `"N machines not hosting"` or `"N windows can't sync"` lines).
 - **Grouped by game, alphabetical:** multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together under one calm game heading as `Game` / `Lobby` rows; single-place games stay plain flat rows with no group container or heading.
-- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey `Syncing` label before the chevron only when actively syncing (red `Failed`/`Sync down` only when broken; nothing when idle/stopped), and a right chevron.
+- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey state word before the chevron on every row (`Syncing`, `Running`, `Starting` or `Stopped`; red `Failed`/`Sync down` and amber `Retrying` only when broken), and a right chevron.
 - **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
 ### Uploads
