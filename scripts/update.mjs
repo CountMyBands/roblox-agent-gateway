@@ -72,6 +72,37 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A shell spawned by an agent host carries ELECTRON_RUN_AS_NODE=1, which turns
 // the app's exe into a bare Node that dies on --hidden.
+/**
+ * The production modules (package.json's dependencies and theirs, as npm hoisted them into the checkout's
+ * node_modules) that the packed app.asar lacks. A module nested under another one is not checked.
+ * @param {string} asarFile @returns {Promise<string[]>}
+ */
+async function missingPackedModules(asarFile) {
+  let listed;
+  try {
+    const asar = await import("@electron/asar");
+    listed = new Set((asar.listPackage ?? asar.default.listPackage)(asarFile, { isPack: false }).map((p) => p.replace(/\\/g, "/")));
+  } catch (error) {
+    say(`could not read the packed app to check its modules (${error.message}); going on`);
+    return [];
+  }
+  const top = path.join(ROOT, "node_modules");
+  const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(top, name, "package.json"), "utf8")); } catch { return null; } };
+  const seen = new Set();
+  const queue = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).dependencies ?? {});
+  const missing = [];
+  while (queue.length) {
+    const name = /** @type {string} */ (queue.shift());
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const pkg = read(name);
+    if (!pkg) continue; // not hoisted here (nested, or an optional one not installed)
+    if (!listed.has(`/node_modules/${name}/package.json`)) missing.push(name);
+    queue.push(...Object.keys(pkg.dependencies ?? {}));
+  }
+  return missing;
+}
+
 function cleanEnv() {
   const env = { ...process.env };
   for (const key of ["ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ATTACH_CONSOLE", "NODE_OPTIONS"]) delete env[key];
@@ -192,6 +223,14 @@ const pack = spawnSync(`npm run pack${buildInfo}`, { cwd: packRoot, stdio: "inhe
 if (packRoot !== ROOT) { fs.rmSync(path.join(packRoot, "node_modules")); fs.rmSync(packRoot, { recursive: true, force: true }); }
 if (pack.status !== 0 || !fs.existsSync(path.join(NEXT, EXE_NAME))) {
   console.error(`[update] npm run pack failed (exit ${pack.status}). The running app was not touched.`);
+  process.exit(1);
+}
+// A pack can succeed with modules left out (2026-12-06: from the clean copy, electron-builder could not resolve
+// node_modules and packed 22 of 98; the new app stopped on an error box and the gateway was down 3 minutes).
+// Checked before the hold, so a bad pack never turns playtests away or stops the app.
+const missing = await missingPackedModules(path.join(NEXT, "resources", "app.asar"));
+if (missing.length) {
+  console.error(`[update] the packed app is missing ${missing.length} module(s) it needs: ${missing.slice(0, 12).join(", ")}${missing.length > 12 ? ", …" : ""}. The running app was not touched.${packRoot !== ROOT ? " It was packed from a clean copy because the checkout has uncommitted edits: commit them (or move them aside) and run the update again." : ""}`);
   process.exit(1);
 }
 for (const folder of removeOldBuilds(LIVE)) say(`an earlier build is still held open, left at ${folder}`);
