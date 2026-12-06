@@ -272,3 +272,16 @@ test("Rojo links: This PC has no switch, because a sync on the project's own mac
   assert.deepEqual(S.LINK_KINDS.filter((k) => k.fixed).map((k) => k.id), ['thisPC']);
   assert.match(S.LINK_KINDS[0].line, /Always on/);
 });
+
+test('insert_instance folders must be full paths: the box says so, and the API refuses a relative one (QA 2026-12-06: "relative/path" was saved)', async () => {
+  for (const ok of ['C:\\Users\\you\\Models', 'C:/Models', '/Users/tester/Models', '~/Models', '~', '\\\\server\\share']) assert.equal(S.isFullFolder(ok), true, ok);
+  for (const bad of ['relative/path', '.', '..\\up', 'Models', 'C:Models', '~x']) assert.equal(S.isFullFolder(bad), false, bad);
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    const bad = await g.api('POST', '/settings', { rule: 'transfer.insert.allowedFolders', scope: 'global', value: ['relative/path'] });
+    assert.equal(bad.status, 400, bad.text);
+    assert.match(bad.text, /full folder paths/);
+    const good = await g.api('POST', '/settings', { rule: 'transfer.insert.allowedFolders', scope: 'global', value: ['~/Models', 'C:\\Models'] });
+    assert.equal(good.status, 200, good.text);
+  } finally { await g.close(); }
+});

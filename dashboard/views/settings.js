@@ -141,6 +141,14 @@ export const LINK_KINDS = [
   { id: 'lan', title: 'LAN', line: 'To machines in your gateway, encrypted over your local network.' },
 ];
 
+/**
+ * A folder for insert_instance must be a full path (a drive, / or ~), as the rule's 'folder' items
+ * require (isFullPath in src/rules/define.js): a relative one would follow the gateway's working folder.
+ * @param {string} text
+ */
+export const isFullFolder = (text) => /^(~(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.test(String(text ?? '').trim());
+export const FOLDER_NOT_FULL = 'Give the full path, like C:\\Users\\you\\Models or ~/Models.';
+
 /** What an empty text setting means, shown greyed in its box (a model box names its engine's default: modelHint). */
 const EMPTY_MEANS = { 'screening.model': 'Default model', 'screening.fallbackModel': 'Default model', 'playtests.scripted.reportDir': 'Gateway data folder' };
 
@@ -617,7 +625,10 @@ export async function mount(ctx) {
           class: 'field mono set-add', type: 'text', placeholder: isFolders ? '~/Documents/MyModels' : '', 'aria-label': isFolders ? 'Folder path' : 'New item', 'data-fk': `${fk}:new`,
           onkeydown: (e) => {
             if (e.key === 'Escape') { e.stopPropagation(); st.adding = false; draw(); }
-            if (e.key === 'Enter' && e.target.value.trim()) { st.adding = false; set([...items, e.target.value.trim()]); }
+            if (e.key === 'Enter' && e.target.value.trim()) {
+              if (isFolders && !isFullFolder(e.target.value)) { st.errors.set(fk, FOLDER_NOT_FULL); draw(); return; }
+              st.errors.delete(fk); st.adding = false; set([...items, e.target.value.trim()]);
+            }
           },
         }),
         h('button', { type: 'button', class: 'set-x', 'aria-label': 'Cancel', onclick: () => { st.adding = false; draw(); } }, sicon('x'))) : null,

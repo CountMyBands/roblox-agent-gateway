@@ -18,7 +18,7 @@
  * @property {number} [max]
  * @property {boolean} [nullable]   null means "no limit" / "off"
  * @property {string[]} [options]   for 'choice'
- * @property {'string'|'number'} [item] for 'list'
+ * @property {'string'|'number'|'folder'} [item] for 'list' ('folder': a full path, from a drive, / or ~)
  *
  * @typedef {object} RuleDef
  * @property {string} id            dotted key, e.g. 'studio.launch.gapMs'
@@ -98,11 +98,19 @@ export function checkValue(type, v) {
     case 'text':
       return typeof v === 'string' ? null : 'must be text';
     case 'list':
+      if (type.item === 'folder') return Array.isArray(v) && v.every(isFullPath) ? null : "must be full folder paths, from a drive, / or ~ (a relative one would follow the gateway's working folder)";
       return Array.isArray(v) && v.every((x) => typeof x === (type.item ?? 'string')) ? null : `must be a list of ${type.item ?? 'string'}s`;
     default:
       return 'unknown rule type';
   }
 }
+
+/**
+ * A full path on any hub OS: a drive (C:\\ or C:/), a leading / or \\, or ~ for home. Relative paths
+ * are refused because they would resolve against the gateway's working folder (QA 2026-12-06).
+ * @param {*} x @returns {boolean}
+ */
+export const isFullPath = (x) => typeof x === 'string' && /^(~(?:[\\/]|$)|[\\/]|[A-Za-z]:[\\/])/.test(x.trim());
 
 /**
  * Declares a rule. Throws if the definition is incomplete: a rule without a
