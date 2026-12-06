@@ -232,6 +232,7 @@ export function createFeature(ctx) {
     isGatewayWindow: deps.isGatewayWindow ?? ((id) => sync.gatewayWindow(id)),
     isBusy: deps.isBusy, lastCallAt: deps.lastCallAt,
     isListed: (id) => sync.isListed(id),
+    syncsOf: (id) => sync.projectsOf(id),
     windows: () => sync.snapshot(),
     installMissing: deps.installMissing !== false,
   });

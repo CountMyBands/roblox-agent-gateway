@@ -24,14 +24,15 @@
 //             launch feature's restart: no call in flight or in the last
 //             ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, not in Play, no
 //             unsaved changes), one Decision each; any other window (the
-//             user's own, or one with unsaved changes) is never restarted and
+//             user's own, one with unsaved changes, or one holding a Rojo
+//             sync: ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS) is never restarted and
 //             shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT, in its plugin's footer
 //             and on Devices.
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   ROJO_GATEWAY_PLUGIN_AUTO_UPDATE, ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS,
-  ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
+  ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS, ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS, ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
   ROJO_GATEWAY_PLUGIN_UPDATES_FILE, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_MANAGED,
 } from '../../constants/rojo.js';
 
@@ -56,9 +57,10 @@ const SCHEMA_VERSION = 1; // not-a-rule: this file's own format
  *   isBusy?: (fullId: string) => boolean,
  *   lastCallAt?: (fullId: string) => number|null,
  *   isListed?: (fullId: string) => boolean,
+ *   syncsOf?: (fullId: string) => string[],
  *   windows?: () => {target_studio_id: string, machine: string, listedSince?: string}[],
  *   installMissing?: boolean,
- * }} o  windows: every listed Studio (sync.snapshot); installMissing: install on connected machines with no copy (default true)
+ * }} o  windows: every listed Studio (sync.snapshot); syncsOf: the projects a window holds (sync.projectsOf); installMissing: install on connected machines with no copy (default true)
  */
 export function createPluginUpdates(o) {
   const { activity, router, dataDir, now, currentBuild, install } = o;
@@ -66,6 +68,7 @@ export function createPluginUpdates(o) {
   const isBusy = o.isBusy ?? (() => false);
   const lastCallAt = o.lastCallAt ?? (() => null);
   const isListed = o.isListed ?? (() => true);
+  const syncsOf = o.syncsOf ?? (() => []);
   const listedWindows = o.windows ?? (() => []);
   const installMissing = o.installMissing !== false;
   const file = path.join(dataDir, ROJO_GATEWAY_PLUGIN_UPDATES_FILE);
@@ -221,6 +224,9 @@ export function createPluginUpdates(o) {
         if (now() - w.checkedAt < ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * SECOND) continue;
         w.checkedAt = now();
         if (!isGatewayWindow(fullId)) { hold(fullId, w, 'the user opened it'); continue; }
+        // A restart reopens the place as a new window and its sync would end there (ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS).
+        const syncing = ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS ? syncsOf(fullId) : [];
+        if (syncing.length) { hold(fullId, w, `it holds the Rojo sync of ${syncing.join(', ')}`); continue; }
         const last = lastCallAt(fullId);
         if (isBusy(fullId) || (last != null && now() - last < ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS * SECOND)) continue;
         /** @type {RestartResult} */

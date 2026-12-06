@@ -1027,6 +1027,17 @@ export const ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS = 30;
 export const ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS = true;
 
 /**
+ * A window that holds a Rojo sync is never restarted for a plugin update: it is left open and shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT.
+ *
+ * Why: The restart reopens the place as a new window with a new target_studio_id, and the sync's lease stays with the old one until it is freed as gone (ROJO_CONNECT_RELEASE_AFTER_GONE_MS), so the sync simply ends. Carrying the lease and reconnecting would have to guess the same project, folder and code in a window nobody checked; skipping is the safer choice. Once the sync is released (the user moves or stops it), the window is restarted like any other idle one.
+ * v2: none
+ * Learned from: 2026-12-06 07:49Z: the 3.0.184 plugin update restarted "its too soon for that" (Hollow Game) and "q4 sprint" (Chrono Game) on win; both syncs were lost until reconnected by hand
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: Projects, Devices, rojo_connect
+ */
+export const ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS = true;
+
+/**
  * How long a window the gateway opened must have had no agent call before it is restarted for a plugin update (s).
  *
  * Why: "No call in flight" alone would restart a window between two calls of the same agent's work; a minute without a call means nobody is using it right now.

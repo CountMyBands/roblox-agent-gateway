@@ -224,6 +224,34 @@ test('a window used in the last ROJO_GATEWAY_PLUGIN_RESTART_QUIET_SECONDS is not
   assert.match(decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS')[0].summary, /unsaved changes/);
 });
 
+test('a gateway window that holds a Rojo sync is not restarted for a plugin update (ROJO_GATEWAY_PLUGIN_RESTART_SKIPS_SYNCS); once released it is', async () => {
+  const restarts = [];
+  const w = await createRojoWorld({
+    gatewayWindows: ['win:opened'],
+    deps: { restartWindow: async (id) => { restarts.push(id); return { ok: true, restarted: true, status: 'starting' }; }, lastCallAt: () => null },
+  });
+  w.studios.add('win:opened', { name: 'Hollow Game', placeId: 555 });
+  const { project } = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) });
+  assert.equal((await w.call('rojo_connect', { target_studio_id: 'win:opened', project: project.id })).isError, false);
+  report(w, { machine: 'win', studioId: 'win:opened', pluginVersion: 1 });
+  await w.feature.updates.settle();
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_RELOAD_WAIT_SECONDS * 1000);
+  await w.feature.updates.tick();
+  assert.deepEqual(restarts, [], 'the sync would end in the reopened window');
+  const [left] = decisionsOf(w, 'ROJO_GATEWAY_PLUGIN_RESTART_GATEWAY_WINDOWS');
+  assert.equal(left.action, 'skip');
+  assert.match(left.summary, new RegExp(`it holds the Rojo sync of ${project.id}`));
+  assert.equal(w.feature.api.pluginRestart('win:opened'), true, 'it shows the restart line');
+  assert.deepEqual(w.feature.rojoProjectsOf('win:opened'), [project.id], 'the sync is untouched');
+
+  // The sync is stopped: the idle window is restarted like any other.
+  await w.call('rojo_connect', { target_studio_id: 'win:opened', action: 'disconnect' });
+  assert.deepEqual(w.feature.rojoProjectsOf('win:opened'), []);
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_RESTART_CHECK_SECONDS * 1000);
+  await w.feature.updates.tick();
+  assert.deepEqual(restarts, ['win:opened']);
+});
+
 // ------------------------------------------------------------ launch/restart.js
 
 async function launchWorld() {
