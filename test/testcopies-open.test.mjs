@@ -724,3 +724,35 @@ test('TEST_COPIES_FLAG_UNPLAYED: a copy used but closed without Play or run_play
   await s.tc.copies.closeCopy(unused, 'close_studio');
   assert.equal(flags().length, 1, 'Play, run_playtest, or no use at all: nothing to say');
 });
+
+test('a copy Studio reopened by itself in a window of its own is that test copy: close_studio closes it, found by its log when its command line names no file (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, agent:8b08fc0a 2026-12-06)', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const r = await s.open({ project: 'harbor', purpose: 'two-client run' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const host = s.hosts.get('agent');
+  const name = r.file.split('/').pop();
+  // The relaunch hangs: the copy's window and process go, and Studio reopens the file read-only in a window of its own,
+  // from a process whose command line names no file.
+  const original = r.opened.target_studio_id;
+  host.processes.delete(s.launch.launcher.openedAs(original).pid);
+  s.studios.remove(original);
+  const pid = host.addProcess({}, 5);
+  host.logPlaces.push({ pid, log: 'studio.log', placeId: null, file: r.file });
+  s.studios.add('agent', { id: 'reopened', name: `${name} [Read Only]` });
+  const opened = s.launch.launcher.openedAs('agent:reopened');
+  assert.equal(opened.reopened, true);
+  assert.equal(opened.testCopy, true);
+  assert.equal(opened.launched, true);
+  assert.equal(opened.pid, null, 'not the launch\'s own process');
+  const closed = await s.close('agent:reopened');
+  assert.equal(closed.closed, true, JSON.stringify(closed));
+  assert.equal(closed.pid, pid);
+  assert.equal(host.processes.has(pid), false);
+
+  // A window on a copy-like file no gateway launch opened stays the user's.
+  s.studios.add('agent', { id: 'other', name: 'hollow-game-20250101-000000.v3.rbxl' });
+  assert.equal(s.launch.launcher.openedAs('agent:other'), null);
+  const refused = await s.close('agent:other');
+  assert.equal(refused.reason, 'not_opened_by_gateway');
+});

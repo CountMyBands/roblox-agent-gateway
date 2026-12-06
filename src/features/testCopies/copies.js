@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { purposeFrom } from '../../core/testCopy.js';
 import { fill } from '../../core/text.js';
-import { baseName, isPlaceFile, isTestCopyFile, sameFile } from '../../machines/placeHost.js';
+import { baseName, isPlaceFile, isTestCopyFile, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
@@ -764,7 +764,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // Its game for the Studio list's name ("<game> (test copy)"): a local copy's own PlaceId is 0, so it comes from
     // the record, else from the project whose name the file starts with.
     return {
-      machine: opened.machine, file: f, pid: opened.pid, purpose: record?.purpose ?? null,
+      machine: opened.machine, file: f, pid: opened.pid, ...(opened.reopened ? { reopened: true } : {}), purpose: record?.purpose ?? null,
       project: record?.project ?? projectOfFile(f), placeId: record?.placeId ?? null,
       // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file, named after it.
       kind: record?.kind === 'reference' ? 'reference' : 'test', reference: record?.reference ?? null,
@@ -835,7 +835,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     // Only a process that has this copy open: a recorded pid can have been reused.
     const byPid = procs.find((p) => p.pid === copy.pid && (!TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE || sameFile(p.file, copy.file)));
-    const proc = byPid || procs.find((p) => sameFile(p.file, copy.file));
+    let proc = byPid || procs.find((p) => sameFile(p.file, copy.file));
+    // A copy Studio reopened by itself (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) may name no file on its command line: its Studio log does.
+    if (!proc && copy.reopened) proc = (await withLogPlaces(reach.host, procs)).procs.find((p) => sameFile(p.file, copy.file));
     if (!proc) {
       launcher.markClosed(id, 'test copy found already closed');
       lastUsed.delete(id);

@@ -31,7 +31,7 @@ import {
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
-  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
+  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -635,8 +635,34 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       // A launch that failed on the Start Page knows that window too (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): close_studio may close it.
       if (r.targetStudioId === targetStudioId || (r.startPage && r.startPageWindow === targetStudioId)) {
         // A window the user opened from the dashboard is his own Studio, as one he opened himself (byUser).
-        return { startPage: Boolean(r.startPage), machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+        return { startPage: Boolean(r.startPage), reopened: false, machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
       }
+    }
+    // Studio reopened a gateway test copy by itself in a window of its own: that copy, with no pid or baseline of its own.
+    const r = reopenedCopy(targetStudioId);
+    if (r) return { startPage: false, reopened: true, machine: r.machine, place: r.place, pid: null, testCopy: true, launched: true, byUser: false, launchedAt: r.launchedAt || null, connectedAt: null, outcome: r.outcome, undoBaseline: null };
+    return null;
+  }
+
+  /**
+   * A window Studio opened by itself on a test-copy file a gateway launch opened on that machine
+   * (STUDIO_LAUNCH_ADOPT_REOPENED_COPIES): that copy's launch, newest first, else null. Its window names the file.
+   * @param {string} targetStudioId
+   */
+  function reopenedCopy(targetStudioId) {
+    if (!STUDIO_LAUNCH_ADOPT_REOPENED_COPIES) return null;
+    const colon = targetStudioId.indexOf(':');
+    if (colon <= 0) return null;
+    const machine = targetStudioId.slice(0, colon);
+    const known = studios.identityOf?.(targetStudioId);
+    const shown = [known?.file, ...(known?.names ?? [])].filter(Boolean).map((n) => String(n).toLowerCase());
+    if (!shown.length) return null;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      const file = r.place?.file;
+      if (r.machine !== machine || !r.launched || r.byUser || !r.testCopy || !file || !isTestCopyFile(file)) continue;
+      const name = baseName(file).toLowerCase();
+      if (shown.some((n) => n === name || n.includes(name))) return r;
     }
     return null;
   }

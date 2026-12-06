@@ -156,6 +156,20 @@ export const STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS = 10_000;
 export const STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS = 60_000;
 
 /**
+ * A Studio window the gateway did not launch itself but that shows a test-copy file the gateway launched on that
+ * machine (its window names that file: Studio reopened the copy by itself, after a hung relaunch or a crash recovery)
+ * is that test copy: launcher.openedAs answers the copy's launch for it (with no pid of its own), so close_studio,
+ * the Studio list and the test-copy sweeps treat it as the gateway's. Only files matching TEST_COPIES_RECOGNISE_PATTERN
+ * that a gateway launch opened count; any other window stays the user's.
+ *
+ * Why: a two-client relaunch of a Jungle Base copy hung at about 07:35Z on 2026-12-06 and Studio reopened
+ *   jungle-base-20261206-073457.v3.rbxl read-only in a new window; close_studio refused it as not the gateway's.
+ * Learned from: 2026-12-06 (agent:8b08fc0a on 'agent')
+ * Applies to: close_studio, list_roblox_studios, open_test_copy
+ */
+export const STUDIO_LAUNCH_ADOPT_REOPENED_COPIES = true;
+
+/**
  * How long a window must have been listed before its "Place is not open" counts as the Start Page (ms).
  *
  * Why: A copy still loading its place answers "Place is not open" for a few seconds, and several copies start side by side; only a window that keeps answering it this long after it appeared is on the Start Page.
