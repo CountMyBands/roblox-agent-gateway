@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
@@ -516,6 +517,8 @@ test('placeState: what a fresh copy would be made from now (save first, download
   const r = await s.open({ project: 'harbor' });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.match(r.snapshot.sha256, /^[0-9a-f]{64}$/);
+  // Hashed as a stream (never the whole place read at once on the gateway's thread): the bytes' own sha256.
+  assert.equal(r.snapshot.sha256, createHash('sha256').update('<roblox place v1>').digest('hex'));
   const same = await s.tc.copies.placeState('harbor');
   assert.deepEqual(same, { ok: true, sha256: r.snapshot.sha256 }, 'unchanged place: the same bytes');
   assert.equal(s.studios.saved.length, 2, 'the hub Studio is saved first, as for a copy');
@@ -781,4 +784,10 @@ test('a copy Studio reopened by itself in a window of its own is that test copy:
   assert.equal(s.launch.launcher.openedAs('agent:other'), null);
   const refused = await s.close('agent:other');
   assert.equal(refused.reason, 'not_opened_by_gateway');
+});
+
+test('place files are never read, written, copied or hashed whole on the gateway thread (a 28 MB place took 15-60 ms each, a burst of copies froze the app, 2026-12-06)', () => {
+  const source = fs.readFileSync(new URL('../src/features/testCopies/copies.js', import.meta.url), 'utf8');
+  for (const call of ['copyFileSync(', 'writeFileSync(`${file}', 'readFileSync(copy.file', 'readFileSync(file)', 'rmSync(']) assert.ok(!source.includes(call), call);
+  assert.match(source, /fs\.createReadStream\(file\)/, 'the hash is streamed');
 });

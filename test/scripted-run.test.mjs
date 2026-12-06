@@ -353,6 +353,8 @@ test('run_playtest: result_of finds a run after a gateway restart (PLAYTESTS_SCR
   const before = setup({ projects, dataDir });
   const { value } = await before.run({ project: 'Game' }, { intent: 'x', session: 'sess-A' });
   assert.equal(value.ok, true);
+  // Written in the background (never holding the gateway up); stop() waits for it.
+  await before.feature.stop();
   const file = path.join(dataDir, 'playtest-runs.json');
   assert.ok(fs.existsSync(file), 'the runs are saved in the data folder');
 

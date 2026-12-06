@@ -267,11 +267,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     if (!pending) {
       pending = (async () => {
         const { bytes, via } = await download(placeId);
-        fs.mkdirSync(snapshotDir, { recursive: true });
-        fs.writeFileSync(`${file}.tmp`, bytes);
-        fs.renameSync(`${file}.tmp`, file);
+        // A place is tens of MB: written without holding the gateway's other work up (a burst of copies froze the app, 2026-12-06).
+        await fs.promises.mkdir(snapshotDir, { recursive: true });
+        await fs.promises.writeFile(`${file}.tmp`, bytes);
+        await fs.promises.rename(`${file}.tmp`, file);
         const t = new Date(now());
-        fs.utimesSync(file, t, t);
+        await fs.promises.utimes(file, t, t);
         activity.event({ type: 'test-copy', message: `downloaded place ${placeId} (${bytes.length} bytes, ${via})` });
         return { file, reused: false, via };
       })().finally(() => downloads.delete(placeId));
@@ -298,7 +299,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     files = files.filter((n) => !inUse(n));
     const mtime = (/** @type {string} */ n) => { try { return fs.statSync(path.join(copyDir, n)).mtimeMs; } catch { return 0; } };
     const stale = files.map((name) => ({ name, mtime: mtime(name) })).sort((a, b) => b.mtime - a.mtime).slice(TEST_COPIES_KEEP_ON_HUB);
-    for (const { name } of stale) fs.rmSync(path.join(copyDir, name), { force: true });
+    // Deleting a 28 MB copy can wait on antivirus: in the background, never holding the gateway up.
+    for (const { name } of stale) fs.promises.rm(path.join(copyDir, name), { force: true }).catch(() => {});
   }
 
   // The snapshot, copied to its own file on the hub: that is the test copy.
@@ -319,10 +321,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     // An .rbxlx source keeps its own extension so Studio reads it as XML.
     if (/\.rbxlx$/i.test(source.file)) name = name.replace(/\.rbxl$/i, '.rbxlx');
     const out = path.join(copyDir, name);
-    fs.copyFileSync(source.file, out);
+    await fs.promises.copyFile(source.file, out);
     // The copy keeps its source's time (CopyFileW); an old place_file must not count as the oldest copy.
     const made = new Date(t);
-    fs.utimesSync(out, made, made);
+    await fs.promises.utimes(out, made, made);
     prune(out);
     return { file: out, name, source };
   }
@@ -356,15 +358,23 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   // ------------------------------------------------------------ what a fresh copy would hold
 
-  /** @type {Map<string, {mtimeMs: number, size: number, sha256: string}>} */
+  /** @type {Map<string, {mtimeMs: number, size: number, sha256: Promise<string>}>} */
   const hashes = new Map();
-  /** The sha256 hash of a place file, kept while its time and size stay the same. @param {string} file */
-  function hashOf(file) {
-    const st = fs.statSync(file);
+  /**
+   * The sha256 hash of a place file, kept while its time and size stay the same. Streamed: reading and hashing a whole
+   * place in one go held the gateway's thread up for every copy, longer while antivirus scanned it (an app freeze in a burst of copies).
+   * @param {string} file @returns {Promise<string>}
+   */
+  async function hashOf(file) {
+    const st = await fs.promises.stat(file);
     const known = hashes.get(file);
     if (known && known.mtimeMs === st.mtimeMs && known.size === st.size) return known.sha256;
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    const sha256 = new Promise((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      fs.createReadStream(file).on('error', reject).on('data', (chunk) => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
+    });
     hashes.set(file, { mtimeMs: st.mtimeMs, size: st.size, sha256 });
+    sha256.catch(() => { if (hashes.get(file)?.sha256 === sha256) hashes.delete(file); });
     return sha256;
   }
 
@@ -388,7 +398,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       const reuseSeconds = TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved') ? 0 : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
       const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
       const snap = await snapshot(/** @type {number} */ (placeId), reuseSeconds);
-      return { ok: true, sha256: hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
+      return { ok: true, sha256: await hashOf(snap.file), ...(notSaved ? { unsure: `${notSaved.target_studio_id ?? 'a hub Studio'} could not be saved first (${notSaved.status}${notSaved.error ? `: ${notSaved.error}` : ''})` } : {}) };
     } catch (e) {
       return { ok: false, error: errText(e) };
     }
@@ -683,12 +693,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
     let file = copy.file;
     if (machine !== hub) {
-      try { file = (await reach.host.writePlace(copy.name, fs.readFileSync(copy.file))).path; } catch (e) {
+      try { file = (await reach.host.writePlace(copy.name, await fs.promises.readFile(copy.file))).path; } catch (e) {
         return { ok: false, stage: 'deliver', error: `Built ${copy.name} but could not copy it to '${machine}': ${errText(e)}`, hub_file: copy.file };
       }
     }
     if (slot) slot.file = file;
-    const bytes = fs.statSync(copy.file).size;
+    const bytes = (await fs.promises.stat(copy.file)).size;
     activity.event({ type: 'test-copy', machine, message: `${reference ? `Reference copy for ${project.name}` : project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
     const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference };
@@ -712,7 +722,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       purpose,
       ...(reference ? { kind: 'reference', reference } : {}),
       project: { id: project.id, name: project.name },
-      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: hashOf(copy.file) },
+      snapshot: { ...(placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) }), sha256: await hashOf(copy.file) },
       ...(git ? { repo: git } : {}),
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),

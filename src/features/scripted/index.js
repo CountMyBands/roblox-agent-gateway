@@ -1085,17 +1085,33 @@ export function createFeature(ctx) {
   // The recent runs and their answers are kept in the data folder (PLAYTESTS_SCRIPTED_RUNS_FILE), so result_of finds them after a restart.
   const runsFile = ctx.dataDir ? path.join(ctx.dataDir, PLAYTESTS_SCRIPTED_RUNS_FILE) : null;
   const bootAt = new Date(now()).toISOString();
+  // Written without holding the gateway up: the file is over a megabyte with its kept answers, and writing it in one
+  // go took about 60 ms at every run's start and end (a burst of runs froze the app, 2026-12-06). One write at a time;
+  // a save asked for while one is written writes the latest state once it is done.
+  /** @type {Promise<void>|null} */
+  let saving = null;
+  let saveAgain = false;
   const saveRuns = () => {
-    if (!runsFile) return;
-    try {
-      const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
-      fs.mkdirSync(path.dirname(runsFile), { recursive: true });
-      fs.writeFileSync(`${runsFile}.tmp`, `${JSON.stringify({ runs: recent, answers: kept })}\n`, 'utf8');
-      fs.renameSync(`${runsFile}.tmp`, runsFile);
-    } catch (e) {
-      activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${e instanceof Error ? e.message : String(e)}` });
-    }
+    if (!runsFile) return Promise.resolve();
+    if (saving) { saveAgain = true; return saving; }
+    saving = (async () => {
+      do {
+        saveAgain = false;
+        try {
+          const kept = Object.fromEntries(recent.filter((r) => answers.has(r.id)).map((r) => [r.id, answers.get(r.id)]));
+          const text = `${JSON.stringify({ runs: recent, answers: kept })}\n`;
+          await fs.promises.mkdir(path.dirname(runsFile), { recursive: true });
+          await fs.promises.writeFile(`${runsFile}.tmp`, text, 'utf8');
+          await fs.promises.rename(`${runsFile}.tmp`, runsFile);
+        } catch (e) {
+          activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_RUNS_FILE}: ${e instanceof Error ? e.message : String(e)}` });
+        }
+      } while (saveAgain);
+    })().finally(() => { saving = null; });
+    return saving;
   };
+  /** The write in flight, if any (stop() waits for it: the last state reaches the file). */
+  const flushRuns = () => saving ?? Promise.resolve();
   if (runsFile) {
     try {
       const saved = JSON.parse(fs.readFileSync(runsFile, 'utf8'));
@@ -1373,10 +1389,13 @@ export function createFeature(ctx) {
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
     setHooks(more) { Object.assign(deps, more); },
+    /** Resolves once the recent runs on disk are up to date (PLAYTESTS_SCRIPTED_RUNS_FILE). */
+    flushRuns,
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */
     async stop() {
       stopping = true;
       for (const entry of warm.splice(0)) if (entry.timer) clearTimeout(entry.timer);
+      await flushRuns();
       if (!openCopies.size || !deps.closeStudio) return;
       const closing = Promise.all([...openCopies].map((target) => closeCopy(target, 'run_playtest (gateway stopping)').catch(() => {})));
       /** @type {NodeJS.Timeout|undefined} */
