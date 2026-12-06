@@ -28,4 +28,17 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 	return headers
 end
 
+-- A URL with the machine secret added as GatewayConfig.SECRET_QUERY (the
+-- gateway's ROJO_PLUGIN_SECRET_QUERY). Only for the live-sync WebSocket, which
+-- sends it as well as the header in case Studio's WebSocket client drops
+-- custom headers; the gateway's relay strips it before Rojo sees the request.
+-- The secret is hex, so it needs no escaping.
+function GatewayAuth.url(url: string): string
+	if GatewayConfig.SECRET == "" or GatewayConfig.SECRET_QUERY == nil then
+		return url
+	end
+	local joiner = if string.find(url, "?", 1, true) then "&" else "?"
+	return url .. joiner .. GatewayConfig.SECRET_QUERY .. "=" .. GatewayConfig.SECRET
+end
+
 return GatewayAuth

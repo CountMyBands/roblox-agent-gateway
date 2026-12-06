@@ -173,7 +173,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   for (const route of ['projects', 'report', 'connect', 'disconnect']) assert.match(gateway, new RegExp(`Gateway\\.post\\("${route}"`));
   assert.match(gateway, /Headers = GatewayAuth\.headers\(/);
   assert.match(child(rojo, 'Packages', 'Http').props.Source, /requestParams\.Headers = GatewayAuth\.headers\(requestParams\.Headers\)/, 'every HTTP request, the Rojo server\'s too');
-  assert.match(child(plugin, 'ApiContext').props.Source, /CreateWebStreamClient[\s\S]*Headers = GatewayAuth\.headers\(\)/, 'and the WebSocket');
+  assert.match(child(plugin, 'ApiContext').props.Source, /GatewayAuth\.url\(url\)[\s\S]*local headers = GatewayAuth\.headers\(\)[\s\S]*CreateWebStreamClient[\s\S]*Headers = if next\(headers\) then headers else nil/, 'and the WebSocket, in its header and its URL');
   assert.match(child(plugin, 'GatewayAuth').props.Source, /headers\[GatewayConfig\.SECRET_HEADER\] = GatewayConfig\.SECRET/);
   const automation = child(plugin, 'App', 'AutomationApi').props.Source;
   assert.match(automation, /local FOLDER_NAME = GatewayConfig\.FOLDER/);

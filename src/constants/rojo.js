@@ -856,6 +856,17 @@ export const ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION = 3;
 export const ROJO_PLUGIN_SECRET_HEADER = 'x-rag-plugin-secret';
 
 /**
+ * Rojo's live-sync WebSocket also carries the machine secret in its URL, under this query name.
+ *
+ * Why: The relay in front of `rojo serve` (Tailscale, LAN and SSH tunnels, ROJO_TUNNEL_SECRET_CHECK) must not break a live sync if Studio's WebSocket client (HttpService:CreateWebStreamClient) drops custom headers. The plugin sends the secret both ways on the WebSocket (header and `?<name>=<secret>`); the relay takes the header first, else this query value, and removes both before Rojo sees the request. The secret is hex, so it needs no escaping.
+ * v2: none
+ * Learned from: 2026-12-06 orchestrator: close the "WebSocket header untested" gap before the secret check deploys
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: rojo_connect, Projects
+ */
+export const ROJO_PLUGIN_SECRET_QUERY = 'rag_plugin_secret';
+
+/**
  * Random bytes in a machine's plugin secret.
  *
  * Why: 32 bytes (64 hex characters), as the admin and device tokens; unguessable over any network.

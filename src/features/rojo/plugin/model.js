@@ -23,6 +23,7 @@ import { luauString } from '../luau.js';
 import {
   ROJO_GATEWAY_PLUGIN_AUTO_ACCEPT_PLACE_PROJECT, ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_REPORT_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER,
+  ROJO_PLUGIN_SECRET_QUERY,
 } from '../../../constants/rojo.js';
 
 /** This folder: the vendored plugin source and its project file. */
@@ -89,6 +90,7 @@ export function configSource({ port, machine, secret, build = '' }) {
     MACHINE: luauString(machine),
     SECRET: luauString(secret),
     SECRET_HEADER: luauString(ROJO_PLUGIN_SECRET_HEADER),
+    SECRET_QUERY: luauString(ROJO_PLUGIN_SECRET_QUERY),
     VERSION: String(ROJO_GATEWAY_PLUGIN_VERSION),
     BUILD: luauString(build),
     FOLDER: luauString(ROJO_GATEWAY_PLUGIN_FOLDER),

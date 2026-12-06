@@ -243,8 +243,8 @@ function Linear:step(state, dt)
 
 	local dPos = dt * velocity
 
-	local complete = dPos >= math.abs(goal - position)
-	position = position + dPos * (goal > position and 1 or -1)
+	local complete = dPos &gt;= math.abs(goal - position)
+	position = position + dPos * (goal &gt; position and 1 or -1)
 	if complete then
 		position = self._targetValue
 		velocity = 0
@@ -456,7 +456,7 @@ function Spring:step(state, dt)
 		--    z ≈ a + ((a*a)*(c*c)*(c*c)/20 - c*c)*(a*a*a)/6
 
 		local z
-		if c > EPS then
+		if c &gt; EPS then
 			z = j/c
 		else
 			local a = dt*f
@@ -471,7 +471,7 @@ function Spring:step(state, dt)
 		-- Now reapply the process from z.
 
 		local y
-		if f*c > EPS then
+		if f*c &gt; EPS then
 			y = j/(f*c)
 		else
 			local b = f*c
@@ -107059,13 +107059,17 @@ function ApiContext:connectWebSocket(packetHandlers)
 	local url = ("%s/api/socket/%s"):format(self.__baseUrl, self.__messageCursor)
 	-- Convert HTTP/HTTPS URL to WS/WSS
 	url = url:gsub("^http://", "ws://"):gsub("^https://", "wss://")
+	-- The gateway's machine secret in the URL too (GatewayAuth.url), in case Studio drops the header below.
+	url = GatewayAuth.url(url)
+	-- The gateway's machine secret, as on every HTTP request (GatewayAuth). Studio refuses
+	-- an empty Headers table ("Headers should be a table"), so none is passed without a secret.
+	local headers = GatewayAuth.headers()
 
 	return Promise.new(function(resolve, reject)
 		local success, wsClient =
 			pcall(HttpService.CreateWebStreamClient, HttpService, Enum.WebStreamClientType.WebSocket, {
 				Url = url,
-				-- The gateway's machine secret, as on every HTTP request (GatewayAuth).
-				Headers = GatewayAuth.headers(),
+				Headers = if next(headers) then headers else nil,
 			})
 		if not success then
 			reject("Failed to create WebSocket client: " .. tostring(wsClient))
@@ -117838,6 +117842,19 @@ function GatewayAuth.headers(extra: { [string]: string }?): { [string]: string }
 	return headers
 end
 
+-- A URL with the machine secret added as GatewayConfig.SECRET_QUERY (the
+-- gateway's ROJO_PLUGIN_SECRET_QUERY). Only for the live-sync WebSocket, which
+-- sends it as well as the header in case Studio's WebSocket client drops
+-- custom headers; the gateway's relay strips it before Rojo sees the request.
+-- The secret is hex, so it needs no escaping.
+function GatewayAuth.url(url: string): string
+	if GatewayConfig.SECRET == "" or GatewayConfig.SECRET_QUERY == nil then
+		return url
+	end
+	local joiner = if string.find(url, "?", 1, true) then "&" else "?"
+	return url .. joiner .. GatewayConfig.SECRET_QUERY .. "=" .. GatewayConfig.SECRET
+end
+
 return GatewayAuth
 ]]></string>
         </Properties>
@@ -117860,6 +117877,7 @@ return {
 	MACHINE = "",
 	SECRET = "",
 	SECRET_HEADER = "x-rag-plugin-secret",
+	SECRET_QUERY = "rag_plugin_secret",
 	VERSION = 3,
 	BUILD = "",
 	FOLDER = "RobloxAgentGateway",

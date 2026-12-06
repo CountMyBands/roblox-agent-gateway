@@ -13,6 +13,7 @@ return {
 	MACHINE = "",
 	SECRET = "",
 	SECRET_HEADER = "x-rag-plugin-secret",
+	SECRET_QUERY = "rag_plugin_secret",
 	VERSION = 3,
 	BUILD = "",
 	FOLDER = "RobloxAgentGateway",

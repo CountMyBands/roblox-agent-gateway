@@ -5,7 +5,9 @@
 // project's port, and passes HTTP and WebSocket traffic straight through to
 // the loopback Rojo. It lets in only a request whose plugin secret
 // (ROJO_PLUGIN_SECRET_HEADER, pluginSecrets.js) names a machine in the
-// gateway, and only the machine whose window holds that project's lease. A
+// gateway, and only the machine whose window holds that project's lease (the
+// header, else the URL's ROJO_PLUGIN_SECRET_QUERY, which the plugin's
+// WebSocket also sends; both are stripped before Rojo). A
 // missing or unknown secret gets 401, another machine's 403; Rojo never sees
 // those requests. One relay per project while a Tailscale or LAN lease holds
 // it (links.js starts and stops them); nothing polls.
@@ -24,7 +26,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { ROJO_PLUGIN_SECRET_HEADER, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
+import { ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_QUERY, ROJO_SERVE_ADDRESS } from '../../constants/rojo.js';
 import { serverOptions } from '../../tls/hubCert.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
@@ -47,15 +49,44 @@ const STATUS_TEXT = { [UNAUTHORIZED]: 'Unauthorized', [FORBIDDEN]: 'Forbidden' }
  * @typedef {{start: () => Promise<{error?: string}>, close: () => Promise<void>, state: () => 'starting'|'listening'|'failed'|'closed', error: () => string|null, address: () => {address: string, port: number}|null, secure?: () => boolean}} Relay
  */
 
-/** The header's value, whatever its case or repetition. @param {http.IncomingHttpHeaders} headers */
-const secretOf = (headers) => {
-  const v = headers[ROJO_PLUGIN_SECRET_HEADER];
-  return Array.isArray(v) ? v[0] : v;
-};
+/**
+ * A request's secret and the path Rojo gets: the header first (whatever its
+ * case or repetition), else the URL's ROJO_PLUGIN_SECRET_QUERY (the plugin's
+ * WebSocket sends both, in case Studio drops the header). The query value is
+ * always taken out of the path, so Rojo never sees it.
+ * @param {http.IncomingMessage} req @returns {{secret: string|undefined, path: string}}
+ */
+export function secretOf(req) {
+  const v = req.headers[ROJO_PLUGIN_SECRET_HEADER];
+  const header = Array.isArray(v) ? v[0] : v;
+  const raw = String(req.url ?? '/');
+  const q = raw.indexOf('?');
+  if (q < 0) return { secret: header, path: raw };
+  /** @type {string|undefined} */
+  let fromQuery;
+  const kept = raw.slice(q + 1).split('&').filter((pair) => {
+    const eq = pair.indexOf('=');
+    const name = eq < 0 ? pair : pair.slice(0, eq);
+    if (name !== ROJO_PLUGIN_SECRET_QUERY) return true;
+    if (fromQuery === undefined) {
+      try { fromQuery = eq < 0 ? '' : decodeURIComponent(pair.slice(eq + 1)); } catch { fromQuery = ''; }
+    }
+    return false;
+  });
+  const path = kept.length ? `${raw.slice(0, q)}?${kept.join('&')}` : raw.slice(0, q);
+  return { secret: header ?? fromQuery, path };
+}
 
-/** Headers for Rojo: the secret stays with the relay. @param {http.IncomingHttpHeaders} headers */
-function forwarded(headers) {
-  const out = { ...headers };
+/**
+ * Headers for Rojo: the secret stays with the relay, and Host names Rojo's
+ * own address. Rojo answers Not Found to any Host but its own loopback name
+ * and port (its DNS-rebinding guard), and a request through
+ * the relay carries the relay's Host (a tailnet address, or the SSH tunnel's
+ * remote port), so it is rewritten here.
+ * @param {http.IncomingHttpHeaders} headers @param {string} host
+ */
+function forwarded(headers, host) {
+  const out = { ...headers, host };
   delete out[ROJO_PLUGIN_SECRET_HEADER];
   return out;
 }
@@ -68,6 +99,8 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
   let lastError = null;
   /** @type {Set<net.Socket>} */
   const sockets = new Set();
+  /** The Host Rojo accepts (see forwarded). */
+  const rojoHost = `${targetHost}:${targetPort}`;
 
   /** @param {string|undefined} secret @returns {Promise<Verdict>} */
   const judge = async (secret) => {
@@ -76,15 +109,16 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
 
   /** @type {http.RequestListener} */
   const onRequest = (req, res) => {
-    void judge(secretOf(req.headers)).then((v) => {
+    const { secret, path } = secretOf(req);
+    void judge(secret).then((v) => {
       if (!v.ok) {
-        onRefuse({ status: v.status, why: v.why, method: String(req.method), path: String(req.url), websocket: false });
+        onRefuse({ status: v.status, why: v.why, method: String(req.method), path, websocket: false });
         res.writeHead(v.status, { 'content-type': 'application/json', connection: 'close' });
         res.end(JSON.stringify({ error: v.why }));
         req.resume();
         return;
       }
-      const upstream = http.request({ host: targetHost, port: targetPort, method: req.method, path: req.url, headers: forwarded(req.headers) }, (answer) => {
+      const upstream = http.request({ host: targetHost, port: targetPort, method: req.method, path, headers: forwarded(req.headers, rojoHost) }, (answer) => {
         res.writeHead(answer.statusCode ?? BAD_GATEWAY, answer.headers);
         answer.pipe(res);
       });
@@ -100,9 +134,10 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
   /** @param {http.IncomingMessage} req @param {import('node:stream').Duplex} socket @param {Buffer} head */
   const onUpgrade = (req, socket, head) => {
     socket.on('error', () => {});
-    void judge(secretOf(req.headers)).then((v) => {
+    const { secret, path } = secretOf(req);
+    void judge(secret).then((v) => {
       if (!v.ok) {
-        onRefuse({ status: v.status, why: v.why, method: String(req.method), path: String(req.url), websocket: true });
+        onRefuse({ status: v.status, why: v.why, method: String(req.method), path, websocket: true });
         socket.end(`HTTP/1.1 ${v.status} ${STATUS_TEXT[v.status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
         return;
       }
@@ -112,9 +147,10 @@ export function createRelay({ address, port, targetPort, targetHost = ROJO_SERVE
       upstream.on('error', () => socket.destroy());
       socket.on('close', () => upstream.destroy());
       upstream.on('connect', () => {
-        const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+        const lines = [`${req.method} ${path} HTTP/${req.httpVersion}`, `Host: ${rojoHost}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
-          if (req.rawHeaders[i].toLowerCase() !== ROJO_PLUGIN_SECRET_HEADER) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
+          const name = req.rawHeaders[i].toLowerCase();
+          if (name !== ROJO_PLUGIN_SECRET_HEADER && name !== 'host') lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
         }
         upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
         if (head?.length) upstream.write(head);
