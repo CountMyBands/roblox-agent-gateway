@@ -90,30 +90,21 @@ export function scopeWord(name) {
 }
 
 /**
- * Which key has which scopes (the user 2026-12-06), from each key's last check (permissions.granted / .missing):
- * one row per scope (asset type), one cell per key with its operations; a slot's scope a key lacks is marked.
- * @param {*[]} keys GET /api/keys keys
- * @returns {{keys: {id: string, label: string, checked: boolean}[], rows: {name: string, label: string, cells: {ops: string[], limited: boolean, missing: string[]}[]}[]}}
+ * A key's scopes in words, listed in its card (the user 2026-12-06: "just list the scopes underneath, in that space in the
+ * key"): only what it has, from its last check, e.g. "Assets" + "read · write". Empty until it was checked.
+ * @param {*} k a GET /api/keys key
+ * @returns {{name: string, label: string, ops: string}[]}
  */
-export function scopeMatrix(keys) {
-  const list = (keys ?? []).filter(Boolean);
-  const names = new Set();
-  for (const k of list) {
-    for (const g of k.permissions?.granted ?? []) if (g?.name) names.add(String(g.name));
-    for (const m of k.permissions?.missing ?? []) if (m?.name) names.add(String(m.name));
-  }
+export function keyScopes(k) {
   const order = (/** @type {string} */ n) => { const i = SCOPE_WORDS.findIndex(([x]) => x === n); return i < 0 ? SCOPE_WORDS.length : i; };
-  const rows = [...names].sort((a, b) => order(a) - order(b) || scopeWord(a).localeCompare(scopeWord(b))).map((name) => ({
-    name,
-    label: scopeWord(name),
-    cells: list.map((k) => {
-      const g = (k.permissions?.granted ?? []).find((x) => x?.name === name);
-      const ops = (g?.operations ?? []).map(String);
-      const missing = [...new Set((k.permissions?.missing ?? []).filter((x) => x?.name === name && x.operation && !ops.includes(String(x.operation))).map((x) => String(x.operation)))];
-      return { ops, limited: Boolean(g?.limited), missing };
-    }),
-  }));
-  return { keys: list.map((k) => ({ id: String(k.id), label: String(k.label || k.id), checked: Boolean(k.permissions) })), rows };
+  return (k?.permissions?.granted ?? [])
+    .filter((g) => g?.name && (g.operations ?? []).length)
+    .sort((a, b) => order(String(a.name)) - order(String(b.name)) || scopeWord(String(a.name)).localeCompare(scopeWord(String(b.name))))
+    .map((g) => ({
+      name: String(g.name),
+      label: scopeWord(String(g.name)),
+      ops: [...g.operations.map((o) => opWord(String(o))), ...(g.limited ? ['some games'] : [])].join(' · '),
+    }));
 }
 
 /** An operation in words ("manage-and-spend-robux" → "manage and spend Robux"). @param {string} op */
@@ -305,38 +296,15 @@ export async function mount(ctx) {
             h('span', null, 'No Open Cloud keys yet.'),
             hub ? h('button', { class: 'btn small primary', onclick: () => openDialog('add') }, '+ Add key') : null)),
 
-      // 2. SCOPES: which key has which (the user 2026-12-06), from each key's last check.
-      scopesSection(keys),
-
-      // 3. WHICH KEY SIGNS WHAT (slot table)
+      // 2. WHICH KEY SIGNS WHAT (slot table). Each key's scopes are listed in its card.
       h('section', { 'aria-label': 'Which key signs what' },
         h('div', { class: 'ky-h' },
           h('h2', null, 'Which key signs what')),
         h('div', { class: 'card', style: { '--ky-drop-w': dropWidth } },
           h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById, useSlots))))),
 
-      // 4. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
+      // 3. ROBLOX COOKIE (user-managed; for badge icons & cookie place downloads)
       cookieSection());
-  }
-
-  /** One small table: a row per scope, a column per key; grey when granted, amber only for what a slot needs and lacks. @param {*[]} keys */
-  function scopesSection(keys) {
-    const m = scopeMatrix(keys);
-    if (!m.rows.length) return null;
-    return h('section', { 'aria-label': 'Scopes' },
-      h('div', { class: 'ky-h' }, h('h2', null, 'Scopes')),
-      h('div', { class: 'card ky-scope-card' },
-        h('table', { class: 'ky-scope-tbl' },
-          h('thead', null, h('tr', null,
-            h('th', { scope: 'col' }, ''),
-            m.keys.map((k) => h('th', { scope: 'col', title: k.checked ? null : 'Not checked yet' }, k.label)))),
-          h('tbody', null, m.rows.map((r) => h('tr', null,
-            h('th', { scope: 'row', title: r.name }, r.label),
-            r.cells.map((c, i) => h('td', { title: m.keys[i].checked ? null : 'Not checked yet' },
-              c.ops.length ? h('span', { class: 'ops' }, c.ops.map(opWord).join(' · ')) : null,
-              c.ops.length && c.limited ? h('span', { class: 'lim', title: 'Only some games' }, ' · some games') : null,
-              c.missing.length ? h('span', { class: 'miss' }, `${c.ops.length ? ' · ' : ''}needs ${c.missing.map(opWord).join(', ')}`) : null,
-              !c.ops.length && !c.missing.length ? h('span', { class: 'none' }, '—') : null))))))));
   }
 
   function keyCard(k, allKeys, slots) {
@@ -395,7 +363,7 @@ export async function mount(ctx) {
     },
     h('div', { class: 'ky-key-h' },
       h('span', { class: 'grip', 'aria-hidden': 'true' }, icon('grip')),
-      // The name opens nothing: its scopes are in the Scopes table below the cards.
+      // The name opens nothing: its scopes are listed under it.
       h('span', { class: 'ky-key-name' },
         h('span', { class: 'nm' }, k.label),
         owner && owner.toLowerCase() !== `@${String(k.label || '').toLowerCase()}` ? h('span', { class: 'own' }, owner) : null),
@@ -408,6 +376,8 @@ export async function mount(ctx) {
     isHeld
       ? h('div', { class: 'ky-key-sub ky-held-line' }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
       : summaryText ? h('div', { class: 'ky-key-sub', title: k.check?.at ? `Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : null }, summaryText) : null,
+    // Its scopes, one quiet line each, only what it has.
+    keyScopes(k).length ? h('ul', { class: 'ky-scopes' }, keyScopes(k).map((s) => h('li', { title: s.name }, h('span', { class: 'k' }, s.label), h('span', { class: 'v' }, s.ops)))) : null,
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),

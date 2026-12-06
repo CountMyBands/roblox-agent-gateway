@@ -4,7 +4,10 @@
    chevron. Clicking opens one row in place. Follow docs/DESIGN.md. */
 
 .pj-page { position: absolute; inset: 0; overflow: auto; padding: 20px 24px 36px; }
-.pj-in { max-width: 920px; display: flex; flex-direction: column; gap: 14px; }
+.pj-in { display: flex; flex-direction: column; gap: 14px; }
+/* The page's full width (the user 2026-12-06: "why does this not fill the screen"): machine cards side by side when there
+   is room, one card stretched across when there is one machine. */
+.pj-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 14px; align-items: start; }
 
 .pj-strip { display: flex; align-items: center; gap: 16px; padding: 10px 14px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--muted); }
 .pj-strip .stat { display: inline-flex; align-items: center; gap: 6px; }

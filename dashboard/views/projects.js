@@ -298,7 +298,7 @@ export async function mount(ctx) {
 
     render(root, h('div', { class: 'pj-in' },
       strip,
-      model.machines.map((m) => {
+      h('div', { class: 'pj-grid' }, model.machines.map((m) => {
         let rows = [...m.projects];
         if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped');
         const entries = groupProjects(rows);
@@ -316,7 +316,7 @@ export async function mount(ctx) {
                 h('ul', { class: 'pj-glist' }, entry.items.map((it) => projectRow(it.project, { label: it.label, nested: true }))))
               : projectRow(entry.project, { label: entry.label, nested: false }))))
             : h('p', { class: 'muted', style: { margin: '4px 0 0', fontSize: '13px' } }, filter === 'active' ? 'No active projects here.' : 'No projects hosted here yet.'));
-      })));
+      }))));
   }
 
   function toggleOpen(id) {

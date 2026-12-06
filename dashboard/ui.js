@@ -84,7 +84,9 @@ export function icon(name, cls) {
 
 /** Rojo's real R mark (from Rojo's own brand image), as an <img>. */
 export function rojoMark(size = 14) {
-  return h('img', { src: './rojo-r.png', width: size, height: size, alt: '', class: 'rojo-r' });
+  // The R in quiet grey everywhere, drawn like Settings' Rojo icon (the user 2026-12-06: "the Rojo R should be that same
+  // color, just like it is in settings").
+  return h('span', { class: 'rojo-r', 'aria-hidden': 'true', style: { width: `${size}px`, height: `${size}px` } });
 }
 
 /** "3 min ago" style relative time. @param {string|number|Date} t */

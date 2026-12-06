@@ -3,7 +3,8 @@
    missing scope, red only on failed. Follow docs/DESIGN.md. */
 
 .ky-page { position: absolute; inset: 0; overflow: auto; padding: 20px 24px 40px; }
-.ky-in { max-width: 920px; display: flex; flex-direction: column; gap: 20px; }
+/* The page's full width, like Devices and Projects (the user 2026-12-06). */
+.ky-in { display: flex; flex-direction: column; gap: 20px; }
 
 .ky-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .ky-h h2 { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--ink); }
@@ -41,14 +42,11 @@
 .ky-hold-in { width: 100%; font-size: 12.5px; }
 .ky-key-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--hair); }
 /* Scopes: which key has which (one row per scope, one column per key); grey, amber only for what a slot lacks. */
-.ky-scope-card { overflow-x: auto; }
-.ky-scope-tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.ky-scope-tbl th, .ky-scope-tbl td { padding: 7px 16px; text-align: left; white-space: nowrap; border-top: 1px solid var(--hair); }
-.ky-scope-tbl thead th { border-top: 0; font-size: 12px; font-weight: 600; color: var(--ink); }
-.ky-scope-tbl tbody th { font-weight: 500; color: var(--ink); width: 1%; }
-.ky-scope-tbl td { color: var(--ink-2); }
-.ky-scope-tbl .lim, .ky-scope-tbl .none { color: var(--faint); }
-.ky-scope-tbl .miss { color: var(--warn); }
+/* A key's scopes in its card: one quiet line each, the asset type then what it may do. */
+.ky-scopes { list-style: none; margin: 2px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.45; }
+.ky-scopes li { display: flex; gap: 6px; min-width: 0; }
+.ky-scopes .k { color: var(--ink-2); white-space: nowrap; }
+.ky-scopes .v { color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Slot rows */
 .ky-slots { list-style: none; margin: 0; padding: 0; }

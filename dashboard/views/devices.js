@@ -793,6 +793,46 @@ export function syncRefusal(e, nameOf) {
 }
 
 /**
+ * Rojo sync lanes in one machine card, all inside the space right of its rows (the card's padding and the 52 px gap to
+ * the next card), so a sync never moves a card: the first lane's distance right of the rows, the widest gap between
+ * lanes, and the room the lanes share (many syncs squeeze closer; the 24 px chips sit on their lanes).
+ */
+const SYNC_LANE_FIRST = 12;
+const SYNC_LANE_GAP = 12;
+const SYNC_LANE_ROOM = 40;
+
+/**
+ * Moves Syncing chips apart so no two touch (the user 2026-12-06): top to bottom, each goes down past any chip it would
+ * overlap, staying on its own arrow's straight part when it can.
+ * @param {{el: HTMLElement, x: number, y: number, lo: number, hi: number}[]} chips
+ */
+export function placeSyncChips(chips) {
+  const GAP = 4;
+  const boxes = chips.map((c) => {
+    const w = c.el.offsetWidth || 24; const hgt = c.el.offsetHeight || 24;
+    const left = c.x - w / 2;
+    return { c, left, right: left + w, h: hgt };
+  }).sort((p, q) => p.c.y - q.c.y);
+  /** @type {typeof boxes} */
+  const placed = [];
+  for (const b of boxes) {
+    let y = Math.max(b.c.lo, Math.min(b.c.hi, b.c.y));
+    for (let moved = true, n = 0; moved && n < 50; n++) {
+      moved = false;
+      for (const p of placed) {
+        if (b.left >= p.right + GAP || p.left >= b.right + GAP) continue;
+        const need = (p.h + b.h) / 2 + GAP;
+        if (Math.abs(y - p.c.y) < need) { y = p.c.y + need; moved = true; }
+      }
+    }
+    b.c.y = y;
+    b.c.el.style.top = `${y}px`;
+    placed.push(b);
+  }
+  return chips;
+}
+
+/**
  * A panel's facts, one quiet line each (the user 2026-12-06: "on all separate lines"). A fact with an icon shows the icon
  * instead of its label (the user 2026-12-06: "Add icons instead of having text here"); the label is its tooltip.
  * @param {(string|{ic: string, text: string, tip: string}|null|undefined|false)[]} facts @param {string|null} [title]
@@ -863,17 +903,31 @@ function isCompatibleSyncWindow(w) {
  */
 export function syncChoices(picker, map, labelOf) {
   const studioOf = (/** @type {string} */ id) => (map?.studios ?? []).find((/** @type {*} */ s) => s.id === id);
+  // The places the project serves: the picker's project, else the map's Rojo entry.
+  const projectId = picker?.project?.id ?? picker?.holder?.project ?? null;
+  const serves = (picker?.project?.placeIds ?? (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === projectId)?.placeIds ?? []).map(String);
   const choices = []; const refused = [];
   for (const w of picker?.windows ?? []) {
     const s = studioOf(w.target_studio_id);
-    const title = `${labelOf(w.machine)} · ${studioName(w, s, map)}`;
+    const copy = w.kind === 'testCopy' || s?.owner === 'testCopy' || s?.kind === 'testCopy' || s?.kind === 'reference';
+    // Under the Test copies heading a copy's name drops its own "test copy".
+    const name = studioName(w, s, map);
+    const title = `${labelOf(w.machine)} · ${copy ? name.replace(/\s*\(?test copy\)?$/i, '') || name : name}`;
+    const reference = s?.kind === 'reference';
+    // The game a copy or window is of (a copy's own place id is 0; the map knows its place): another game's is never offered.
+    const game = s?.project ?? (s?.place?.id != null ? String(s.place.id) : null) ?? (w.placeId != null ? String(w.placeId) : null);
+    const working = s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
+    // the user 2026-12-06: no copies of another game's place (the back end calls a copy with no place id compatible), no
+    // reference copies (another place file), and nothing an agent is working in.
+    if (!w.holds && !w.placeMatches && game && serves.length && !serves.includes(game)) { refused.push({ id: w.target_studio_id, title, why: 'Different game' }); continue; }
+    if (!w.holds && reference && !w.placeMatches) { refused.push({ id: w.target_studio_id, title, why: 'A copy of another place file' }); continue; }
+    if (!w.holds && working) { refused.push({ id: w.target_studio_id, title, why: 'An agent is working in it' }); continue; }
     // Who opened a window is the back end's business (it keeps agents off the user's own windows); the picker never says it.
-    const kind = w.kind === 'testCopy' ? 'Test copy' : '';
-    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind: copy ? 'Test copy' : '', group: copy ? 'copy' : 'window', working });
   }
-  choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
+  choices.sort((a, b) => Number(a.group === 'copy') - Number(b.group === 'copy') || Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
 }
 
@@ -886,7 +940,8 @@ export function syncChoices(picker, map, labelOf) {
 export function choiceSub(ch) {
   if (ch.holds) return '';
   // No "you pick" (the user 2026-12-06: "why does it still say you pick under Second PC?"): a pick-only window is just a row.
-  return [ch.kind, ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : ''].filter(Boolean).join(' · ');
+  // No "Test copy" either: the picker groups copies under their own heading (the user 2026-12-06).
+  return [ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : ''].filter(Boolean).join(' · ');
 }
 
 // ------------------------------------------------------------ the view (Map only; C's map + A's 384px panel)
@@ -1442,16 +1497,36 @@ export async function mount(ctx) {
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
       // No link label: how a machine is reached (SSH, Tailscale, This PC) is under its panel's Technical.
     });
+    // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
+    // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.
+    const items = [];
     for (const s of model.syncs) {
       const from = scene.querySelector(`[data-row="rojo:${CSS.escape(s.from)}"]`);
       const to = scene.querySelector(`[data-row="studio:${CSS.escape(s.to)}"]`);
       if (!from || !to) continue;
       const a = off(from); const b = off(to);
+      items.push({ s, a, b, same: Math.abs(a.x - b.x) < 8, lane: 0, gap: 0, span: Math.abs((b.y + b.h / 2) - (a.y + a.h / 2)) });
+    }
+    const cardLanes = new Map();
+    for (const it of items.filter((x) => x.same)) {
+      const key = Math.round(it.a.x + it.a.w);
+      if (!cardLanes.has(key)) cardLanes.set(key, []);
+      cardLanes.get(key).push(it);
+    }
+    for (const list of cardLanes.values()) {
+      const gap = list.length > 1 ? Math.min(SYNC_LANE_GAP, SYNC_LANE_ROOM / (list.length - 1)) : 0;
+      list.sort((p, q) => p.span - q.span).forEach((it, i) => { it.lane = i; it.gap = gap; });
+    }
+    /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number}[]} */
+    const chips = [];
+    for (const { s, a, b, same, lane, gap } of items) {
       const hi = (sel?.kind === 'rojo' && sel.id === s.from) || ((sel?.kind === 'studio' || sel?.kind === 'copy') && sel.id === s.to);
-      let d; let mx; let my;
-      if (Math.abs(a.x - b.x) < 8) {
+      let d; let mx; let my; let lo; let hiY;
+      if (same) {
         const x = a.x + a.w; const y1 = a.y + a.h / 2; const y2 = b.y + b.h / 2;
-        d = `M ${x + 3} ${y1} C ${x + 42} ${y1}, ${x + 42} ${y2}, ${x + 7} ${y2}`; mx = x + 31; my = (y1 + y2) / 2;
+        const X = x + SYNC_LANE_FIRST + lane * gap; const sg = y2 > y1 ? 1 : -1; const r = Math.min(8, Math.abs(y2 - y1) / 2);
+        d = `M ${x + 3} ${y1} H ${X - r} Q ${X} ${y1} ${X} ${y1 + sg * r} V ${y2 - sg * r} Q ${X} ${y2} ${X - r} ${y2} H ${x + 7}`;
+        mx = X; my = (y1 + y2) / 2; lo = Math.min(y1, y2) + r; hiY = Math.max(y1, y2) - r;
         wires.append(svg('circle', { cx: x, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
         wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: `M ${x} ${y2} l 7.2 -4.2 v 8.4 z` }));
       } else {
@@ -1460,16 +1535,21 @@ export async function mount(ctx) {
         const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
         const k = (x2 - x1) / 2;
         d = `M ${x1 + (right ? 3 : -3)} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2 + (right ? -7 : 7)} ${y2}`; mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
+        lo = Math.min(y1, y2); hiY = Math.max(y1, y2);
         wires.append(svg('circle', { cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
         wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` }));
       }
       wires.append(svg('path', { class: `rojo${hi ? ' hi' : ''}`, d }));
-      pills.append(h('button', {
-        class: `dv-lk rojo${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
-        'data-tip': 'Rojo sync · click to manage',
+      // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
+      const el = h('button', {
+        class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
+        'data-tip': 'Syncing · click to manage', 'aria-label': 'Syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
-      }, rojoMark(12), h('span', { class: 'lbl' }, 'Syncing')));
+      }, rojoMark(12));
+      pills.append(el);
+      chips.push({ el, x: mx, y: my, lo, hi: hiY });
     }
+    placeSyncChips(chips);
   }
 
   function drawOverlayPanel(model) {
@@ -1603,7 +1683,7 @@ export async function mount(ctx) {
             h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
             factLines([entry?.port ? { ic: 'connect', text: String(entry.port), tip: 'Port' } : null]),
             h('div', { class: 'psub' },
-              h('span', { class: 'dv-rojo-mono', 'aria-hidden': 'true' }),
+              rojoMark(11),
               host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
             h('div', { class: 'dv-phead-acts' },
               !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
@@ -1632,7 +1712,9 @@ export async function mount(ctx) {
               h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel'))) : null,
           !picker ? h('p', { class: 'muted', style: { fontSize: '12.5px', margin: 0 } }, 'Loading windows…')
             : h('div', { class: 'dv-choices' },
-              choices.map((ch) => h('div', { class: `dv-choice${ch.holds ? ' on' : ''}` },
+              // Studio windows, then Test copies, each under the Devices cards' heading (the user 2026-12-06: "Separate studio
+              // windows and test copies here"); None last.
+              choices.flatMap((ch, i) => [ch.group !== choices[i - 1]?.group ? h('div', { class: 'dv-choice-head' }, ch.group === 'copy' ? 'Test copies' : 'Studio windows') : null, h('div', { class: `dv-choice${ch.holds ? ' on' : ''}` },
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
@@ -1640,8 +1722,8 @@ export async function mount(ctx) {
                   choiceSub(ch) ? h('div', { class: 'csub' }, choiceSub(ch)) : null),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
-                  : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
-              h('div', { class: `dv-choice${!holderId ? ' on' : ''}` },
+                  : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))]),
+              h('div', { class: `dv-choice dv-choice-none${!holderId ? ' on' : ''}` },
                 h('span', { class: `radio${!holderId ? ' on' : ''}` }),
                 h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None')),
                 holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'none' }, null) }, 'Choose') : null)),
@@ -1771,7 +1853,7 @@ export async function mount(ctx) {
     if (syncedRojo) {
       if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
       // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill).
-      stateBits.push(h('span', { class: 'dv-rojo-mono', 'aria-hidden': 'true' }), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
+      stateBits.push(rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
     }
 
     render(panelEl,

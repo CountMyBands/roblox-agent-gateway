@@ -37,7 +37,7 @@
 .set-close:hover { background: var(--raised); color: var(--ink); }
 .set-close svg { width: 16px; height: 16px; }
 
-.set-body { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px 40px; }
+.set-body { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: 22px 24px 40px; }
 .set-col { max-width: 740px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
 
 /* Sections and rows */

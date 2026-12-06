@@ -60,3 +60,15 @@ test('turning off a machine an agent works on asks first; Cancel changes nothing
   assert.match(posts[0], /"rule":"machines.enabled".*"target":"agent".*"value":false/);
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
+
+test('the first Settings open draws once, complete: no half-empty "Loading…" frame first (the user 2026-12-06: "it flickered")', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=4#/devices&admin=test`);
+  await b.waitFor(`!!document.querySelector('.dv-col')`, 15000, 'the Devices map');
+  // Watch every frame the overlay goes through on the first open.
+  await b.eval(`(() => { window.__seen = []; const o = new MutationObserver(() => { const t = document.querySelector('.set-win')?.textContent ?? ''; if (t) window.__seen.push(t.includes('Loading…') ? 'loading' : document.querySelectorAll('.set-nav-i').length); }); o.observe(document.body, { subtree: true, childList: true, characterData: true }); location.hash = '#/settings/general&admin=test'; })()`);
+  await b.waitFor(`!!document.querySelector('.set-win .set-row')`, 15000, 'Settings drawn');
+  const seen = await b.eval(`window.__seen`);
+  assert.ok(!seen.includes('loading'), `no Loading frame on a fast hub: ${JSON.stringify(seen.slice(0, 5))}`);
+  assert.equal(new Set(seen).size, 1, 'the nav never grows after the first frame');
+  assert.deepEqual(b.errors, [], 'no uncaught errors');
+});

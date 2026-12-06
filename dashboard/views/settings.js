@@ -397,11 +397,16 @@ export function sicon(name, cls) {
 
 /** Last answers, so moving between pages redraws at once. */
 const cache = { settings: null, status: null, map: null, tools: null, history: null };
+/** How long a first open waits for its data before it shows Loading… (a local hub answers well inside it). */
+const SETTINGS_FIRST_PAINT_WAIT_MS = 700;
 
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (h: string) => void}} ctx */
 export async function mount(ctx) {
   const root = ctx.overlay();
-  const st = { route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false };
+  // First open (the user 2026-12-06: "how come for the first time going to the settings page it flickered"): the window
+  // waits for its data instead of drawing a half-empty frame (no machines, "Loading…") that fills in a moment later.
+  const firstOpen = !cache.settings;
+  const st = { waiting: firstOpen, focusSearch: firstOpen, route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false };
   const hub = isHub();
   let alive = true;
 
@@ -1023,6 +1028,9 @@ export async function mount(ctx) {
   }
 
   function draw() {
+    // Nothing until the first answer (or SETTINGS_FIRST_PAINT_WAIT_MS on a slow hub, then Loading…).
+    if (st.waiting && !cache.settings && !st.loadError) { render(root); return; }
+    st.waiting = false;
     // Keep focus, caret and scroll across a redraw.
     const active = /** @type {HTMLElement|null} */ (document.activeElement);
     const fk = active?.getAttribute?.('data-fk');
@@ -1052,6 +1060,7 @@ export async function mount(ctx) {
       const hlEl = root.querySelector(`[data-rule="${CSS.escape(st.highlight)}"]`);
       if (hlEl) { st.didScrollHl = true; hlEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     }
+    if (st.focusSearch) { st.focusSearch = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-search input'))?.focus(); return; }
     const dlg = root.querySelector('.hub-dlg');
     if (dlg && !hadDialog) { /** @type {HTMLElement} */ (dlg.querySelector('[data-autofocus]'))?.focus(); return; }
     if (st.focusAdd) { st.focusAdd = false; /** @type {HTMLElement|null} */ (root.querySelector('.set-add'))?.focus(); return; }
@@ -1077,7 +1086,7 @@ export async function mount(ctx) {
   document.addEventListener('keydown', onKey);
 
   draw();
-  if (!cache.settings) root.querySelector('.set-search input')?.focus();
+  if (firstOpen) setTimeout(() => { if (alive && st.waiting) { st.waiting = false; draw(); } }, SETTINGS_FIRST_PAINT_WAIT_MS);
   load();
   return () => { alive = false; document.removeEventListener('keydown', onKey); };
 }

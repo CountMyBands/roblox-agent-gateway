@@ -552,6 +552,31 @@ test('the Synced window picker: only holder and compatible windows (same game or
   }, map, labelOf);
   assert.deepEqual(solo.choices.map((c) => c.title), ['Windows PC · Hollow Game']);
   assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
+
+  // the user 2026-12-06: windows then copies (their own headings); no copy of another game's place even when the back end
+  // calls it compatible (a copy's place id is 0), no reference copy, nothing an agent works in.
+  const grouped = D.syncChoices({
+    project: { id: 'hollow-game', placeIds: [4417301] },
+    holder: { target_studio_id: 'win:harbor' },
+    windows: [
+      { target_studio_id: 'agent:hc', machine: 'agent', name: 'Hollow copy', kind: 'testCopy', allowed: true, compatible: true },
+      { target_studio_id: 'agent:jb', machine: 'agent', name: 'Jungle Base copy', kind: 'testCopy', allowed: true, compatible: true },
+      { target_studio_id: 'win:upd', machine: 'win', name: 'UPD Dune City Demo.rbxlx', kind: 'testCopy', allowed: true, compatible: true },
+      { target_studio_id: 'agent:busy', machine: 'agent', name: 'Busy Hollow copy', kind: 'testCopy', allowed: true, compatible: true },
+      { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, holds: true, placeMatches: true },
+      { target_studio_id: 'igloo:late', machine: 'igloo', name: 'Hollow Game', kind: 'user', allowed: true, placeMatches: true },
+    ],
+  }, { machines: map.machines, studios: [
+    { id: 'agent:hc', machine: 'agent', name: 'Hollow copy', owner: 'testCopy', kind: 'testCopy', project: '4417301', status: 'idle' },
+    { id: 'agent:jb', machine: 'agent', name: 'Jungle Base copy', owner: 'testCopy', kind: 'testCopy', project: '7100001', status: 'idle' },
+    { id: 'win:upd', machine: 'win', name: 'UPD Dune City Demo.rbxlx', owner: 'testCopy', kind: 'reference', project: null, status: 'idle' },
+    { id: 'agent:busy', machine: 'agent', name: 'Busy Hollow copy', owner: 'testCopy', kind: 'testCopy', project: '4417301', status: 'busy', inUse: true },
+  ] }, labelOf);
+  assert.deepEqual(grouped.choices.map((c) => [c.group, c.title]), [
+    ['window', 'Windows PC · Hollow Game'], ['window', "Second PC · Hollow Game"], ['copy', "MacBook · Hollow copy"],
+  ]);
+  assert.deepEqual(grouped.refused.map((r) => r.why), ['Different game', 'A copy of another place file', 'An agent is working in it']);
+  assert.equal(D.choiceSub(grouped.choices[2]), '', 'the heading says it is a test copy');
 });
 
 test('two copies of the same game (open or still opening with empty target) each get a distinct row id so clicking one selects only that copy', () => {
