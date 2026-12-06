@@ -61,7 +61,7 @@ export function statusOf(body, ok = OK) {
   return body.status ?? (body.notFound ? NOT_FOUND : body.refused ? FORBIDDEN : BAD);
 }
 
-const PANEL_ROUTES = new Set(['GET /projects', 'HEAD /projects', 'GET /status', 'HEAD /status', 'POST /plugin/projects', 'POST /plugin/report', 'POST /plugin/connect', 'POST /plugin/disconnect']);
+const PANEL_ROUTES = new Set(['GET /projects', 'HEAD /projects', 'GET /status', 'HEAD /status', 'POST /plugin/projects', 'POST /plugin/report', 'POST /plugin/connect', 'POST /plugin/disconnect', 'POST /plugin/restart']);
 const START_ROUTE = /^\/projects\/([^/]+)\/start$/;
 
 /**
@@ -71,6 +71,12 @@ const START_ROUTE = /^\/projects\/([^/]+)\/start$/;
  * @param {import('express').Request} req @param {string} machine
  * @param {{holderMachine?: (id: string) => string|null}} api
  */
+/** The one row an older panel shows for a refused plugin (it has no banner): what is wrong, and the fix. */
+const REFUSED_PLUGIN_ROW = Object.freeze({
+  id: 'rag-plugin-refused', name: "RAG can't use this plugin", hostLabel: 'Install it from the dashboard, then restart Studio',
+  machine: '', state: 'running', action: 'none', why: "Install the gateway's plugin from its Projects page, then restart Studio", placeIds: [], placeMatches: false, holder: null,
+});
+
 function panelRoute(req, machine, api) {
   if (PANEL_ROUTES.has(`${req.method} ${req.path}`)) return true;
   const start = req.method === 'POST' ? START_ROUTE.exec(req.path) : null;
@@ -96,7 +102,7 @@ const clean = (body) => {
  * @property {(id: string) => *} logs
  * @property {(id: string) => *} clearLogs
  * @property {(o?: {machine?: *}) => Promise<*>} installPlugin  this PC's plugins folder, or another machine's (o.machine)
- * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *, projects: (body: *) => *}} [plugin]  the gateway's own plugin (pluginApi.js)
+ * @property {{report: (body: *) => *, connect: (body: *) => Promise<*>, disconnect: (body: *) => *, projects: (body: *) => *, restart: (body: *) => Promise<*>}} [plugin]  the gateway's own plugin (pluginApi.js)
  * @property {{machineOf: (secret: unknown) => Promise<string|null>}} [pluginSecrets]  the machines' plugin secrets (pluginSecrets.js)
  * @property {() => string|null} [hub]                 the hub's machine id: other machines' plugins get the panel's routes only
  * @property {(id: string) => string|null} [holderMachine]  the machine whose window holds a project's lease
@@ -156,6 +162,9 @@ export function pluginRouter({ api, activity }) {
     res.status(UNAUTHORIZED).json({
       error: "This plugin is not one the gateway installed on this machine. Install the gateway's plugin from its Projects page, then restart Studio.",
       reason: 'oldPlugin', text: ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ...(window ? { studioId: window } : {}),
+      // A panel from before the banner shows this answer only as "Can't reach the gateway": one row it does show says
+      // what to do (the user 2026-12-06: "I didn't even know ... that I needed to install the plugin").
+      ...(req.body?.banner === true ? {} : { projects: [REFUSED_PLUGIN_ROW] }),
     });
   });
   // Another machine's plugin reaches this port only through its SSH tunnel: it gets the panel's routes, nothing that
@@ -200,7 +209,7 @@ export function pluginRouter({ api, activity }) {
     }
   });
   // The gateway's own plugin: what it syncs, and its Connect and Disconnect.
-  for (const action of /** @type {const} */ (['projects', 'report', 'connect', 'disconnect'])) {
+  for (const action of /** @type {const} */ (['projects', 'report', 'connect', 'disconnect', 'restart'])) {
     router.post(`/plugin/${action}`, express.json(), async (req, res) => {
       if (!api.plugin) { res.status(NOT_FOUND).json({ error: 'Not found' }); return; }
       try {

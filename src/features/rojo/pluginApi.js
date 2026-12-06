@@ -35,7 +35,8 @@
 import { RuleRefusal } from '../../rules/decision.js';
 import { cleanPlaceName, isGenericPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import {
-  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_VERSION,
+  ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY, ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
+  ROJO_GATEWAY_PLUGIN_VERSION,
 } from '../../constants/rojo.js';
 
 const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
@@ -53,9 +54,11 @@ const SESSION_CHARS = 64; // not-a-rule: a GUID's length with room to spare
  *   projects: import('./projects.js').Projects, leases: import('../../core/rojoLease.js').RojoLeases,
  *   sync: ReturnType<typeof import('./sync.js').createSync>, links?: ReturnType<typeof import('./links.js').createLinks>|null,
  *   updates?: import('./pluginUpdates.js').PluginUpdates|null,
- * }} o  updates: keeping the plugin current (without it, an older version is only told so)
+ *   restartWindow?: ((fullId: string) => Promise<{ok: boolean, message?: string, error?: string}>)|null,
+ * }} o  updates: keeping the plugin current (without it, an older version is only told so); restartWindow: the
+ *   dashboard's Save and Restart for a window (the banner's Restart)
  */
-export function createPluginApi({ activity, router, projects, leases, sync, links = null, updates = null }) {
+export function createPluginApi({ activity, router, projects, leases, sync, links = null, updates = null, restartWindow = null }) {
   /** session → the window it was matched to @type {Map<string, string>} */
   const sessions = new Map();
   /** Decisions already recorded for a session's unknown-window sync (so a report every few seconds records it once). @type {Set<string>} */
@@ -178,6 +181,21 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   }
 
   /**
+   * Whether two of the user's own windows show the same place under the same name (one is that place reopened; the
+   * other's lease is stale). A window the gateway opened (an agent's copy of the place) is never "the same": it gets
+   * Move here, confirmed. @param {string} a @param {string} b
+   */
+  function sameWindow(a, b) {
+    if (sync.gatewayWindow(a) || sync.gatewayWindow(b)) return false;
+    const rows = sync.snapshot();
+    const ra = rows.find((r) => r.target_studio_id === a);
+    const rb = rows.find((r) => r.target_studio_id === b);
+    if (!ra || !rb || ra.machine !== rb.machine) return false;
+    const place = sync.windowPlaceId(ra);
+    return place > 0 && place === sync.windowPlaceId(rb) && Boolean(rowCleanName(ra)) && rowCleanName(ra) === rowCleanName(rb);
+  }
+
+  /**
    * Why a project can't sync into a local file (the window's PlaceId is 0), or null: Rojo refuses a project whose
    * servePlaceIds don't name the place, and a local file has none. Only a plugin that sent its placeId is judged.
    * @param {{name: string, placeIds?: number[]|null}} p @param {*} placeId
@@ -192,11 +210,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    * machine hosting it (machine, hostLabel), who syncs it, and what this
    * window may do:
    *   here  this window syncs it (by: 'agent', 'plugin' or 'user')
-   *   sync  nobody does: Sync
-   *   move  another window does, and this one may take it with Move here
-   *         (from a window the gateway opened; or, from the user's own
-   *         window, the user's own other window, with a confirm)
-   *   none  it can't sync here; why says so
+   *   sync  nobody does: Sync; with takeover, a stale lease holds it (its
+   *         window is gone, holderGone, or is this same place under the same
+   *         name): Sync here takes it over
+   *   move  another live window does: Move here, confirmed in the row
+   *   none  it can't sync here; why says so (the panel shows it)
    * In a published place only the projects that name it are listed, and the
    * one this window syncs (ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS).
    * @param {{fullId: string, machine: string}|null} target @param {*} placeId @param {string} [noWindow]
@@ -220,10 +238,14 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       const no = found ? sync.accessRefusal(found, target) : { summary: 'Unknown project' };
       if (no) return { ...base, action: 'none', why: no.summary };
       if (!holder) return { ...base, action: 'sync' };
+      // The window holding it is gone, or is this same place again under the same name (a reopened Studio): a stale
+      // lease, so Sync here takes it over with one click (the user 2026-12-06: "how tf do i use this it has no buttons").
+      const gone = !sync.isListed?.(holder.studioId);
+      if (gone || sameWindow(holder.studioId, target.fullId)) return { ...base, action: 'sync', takeover: true, ...(gone ? { holderGone: true } : {}) };
       const where = `Synced to ${labelOf(holder.machine)} › ${windowView(holder.studioId).name ?? stripPlaceIdSuffix(holder.label) ?? holder.studioId} now`;
       if (ROJO_CONNECT_TAKEOVER !== 'onRequest') return { ...base, action: 'none', why: where };
-      // Agents never take the user's own Studio's sync: a window the gateway opened can't move it here.
-      if (!holderGateway && sync.gatewayWindow(target.fullId)) return { ...base, action: 'none', why: `${where}; only the user moves it from their own Studio` };
+      // Held by another live window: Move here, always. The panel is a person's click (agents use rojo_connect), so a
+      // window the gateway opened offers it too; the person confirms it in the row.
       return { ...base, action: 'move' };
     });
     if (!ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS || place <= 0) return listed;
@@ -241,8 +263,33 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       holds: held ? { id: held, name: p?.name ?? held, by: lease?.by ?? null } : null,
       // Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync): the panel says so.
       ...(target && sync.pickOnly?.(target.machine) ? { pickOnly: true } : {}),
-      projects: listFor(target, body?.placeId, who.why ? `The gateway can't tell which window this is (${who.why})` : undefined),
+      projects: oldPluginText(body, listFor(target, body?.placeId, who.why ? `The gateway can't tell which window this is (${who.why})` : undefined)),
     };
+  }
+
+  /**
+   * An out-of-date plugin from before the panel's banner (it does not send banner: true) shows the restart text only
+   * as a quiet line at the bottom: the gateway also puts it in each project's host line, which every older panel
+   * shows on its card and rows (the user: "I didn't even know what was happening").
+   * @param {*} body @param {*[]} list
+   */
+  function oldPluginText(body, list) {
+    if (body?.banner === true) return list;
+    const old = updates ? updates.outdated({ version: body?.pluginVersion, build: body?.pluginBuild }) : Number(body?.pluginVersion) < ROJO_GATEWAY_PLUGIN_VERSION;
+    return old ? list.map((p) => ({ ...p, hostLabel: ROJO_GATEWAY_PLUGIN_RESTART_TEXT })) : list;
+  }
+
+  /**
+   * The banner's Restart in an out-of-date window: the person's own click, so it runs the dashboard's own Save and
+   * Restart for that window (launch/userActions.js: saved first; a failed save stops it). @param {*} body
+   */
+  async function restart(body) {
+    const who = resolve(body);
+    if (!who.fullId) return { ok: false, error: `The gateway can't tell which window this is${who.why ? ` (${who.why})` : ''}` };
+    if (!restartWindow) return { ok: false, error: 'This gateway cannot restart Studio windows' };
+    activity.event({ type: 'rojo', machine: who.machine, studio: who.fullId, message: `${studioLabel(who.fullId)}: Restart asked from its plugin's banner` });
+    const out = await restartWindow(who.fullId);
+    return out.ok ? { ok: true, message: out.message ?? 'Restarting' } : { ok: false, error: out.error ?? 'It could not be restarted' };
   }
 
   /** The panel's list. @param {*} body */
@@ -336,11 +383,12 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     const local = localFileRefusal(projects.publicProject(project), body?.placeId);
     if (local) return { ok: false, error: local, refused: true, reason: 'rojo.ROJO_CONNECT_SAME_GAME_ONLY' };
     const takeover = body?.takeover === true;
-    // The user moving a project from their own Studio to another of their own windows: only with
-    // the panel's explicit confirm, and never from a window the gateway opened (an agent's).
+    // A person moving a project to this window with the panel (Move here, confirmed; Sync here over a stale lease):
+    // the panel is only ever clicked by a person (agents use rojo_connect), so it may take it from their own Studio.
     const holder = leases.holderOf(project.id);
-    const byUser = takeover && body?.confirm === true && !sync.gatewayWindow(target.fullId)
-      && Boolean(holder) && holder?.studioId !== target.fullId && !sync.gatewayWindow(/** @type {*} */ (holder).studioId);
+    // Recorded by: 'user' only when it leaves the user's own Studio (taking from an agent's window needs no override).
+    const byUser = takeover && body?.confirm === true && Boolean(holder) && holder?.studioId !== target.fullId
+      && !sync.gatewayWindow(/** @type {*} */ (holder).studioId);
     /** @type {ReturnType<typeof sync.claim>} */
     let claimed;
     try {
@@ -384,5 +432,5 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return { ok: true, released };
   }
 
-  return { projects: list, report, connect, disconnect, resolve };
+  return { projects: list, report, connect, disconnect, restart, resolve };
 }

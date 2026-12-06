@@ -6,22 +6,31 @@
 	  header        RAG's mark, "RAG + Rojo", Rojo's version; on the right
 	                "2 minutes ago" and the sync tick (opens Details) while
 	                this window syncs, else "Connecting…" or "Not syncing"
+	  banner        (only when something is wrong with this window's plugin) a
+	                red-stroke box above the card: one line and the one button
+	                that fixes it ("Plugin out of date. Restart Studio to
+	                update" + Restart; "RAG can't use this plugin..." + Try
+	                again); App:gatewayBanner picks it
 	  ProjectCard   the project: its name in bold, "Windows PC · port 34928"
 	  buttons       under the card, right-aligned, as in Rojo:
 	                  syncing      Details  Settings  Disconnect
 	                  connecting   Settings  Cancel
 	                  failed       Dismiss  Try again   (one plain line in the card)
-	                  ready        Settings  Sync       (the place's own project)
+	                  ready        Settings  Sync       (the place's own project;
+	                                                    "Sync here" takes it over from
+	                                                    a closed window or this place's
+	                                                    own earlier window)
 	                  nothing      Settings
 	                  offline      "Can't reach the gateway", Settings  Try again
 	  ProjectRow    every other project under "Other projects" (or
 	                "Projects" with no card), the place's own first; Move
 	                here is confirmed in its row and the rest fades
 
+	Never a dead end: every project has a button, or says on its row why not.
 	No footer, pill, refresh button or spinner: the card names the project
 	and the machine, and the panel polls (App's report loop).
 
-	props (from App): status, projects, online, window, restart, holds, pickOnly, note,
+	props (from App): status, projects, online, refused, banner, window, holds, pickOnly, note,
 	confirmMove, syncingId, sessionId, errorMessage, patchData, transparency,
 	and the callbacks onSync, onAskMove, onCancelMove, onMove, onDisconnect,
 	onDetails, onRetry, onTryAgain, onDismissError, onNavigateSettings.
@@ -124,7 +133,10 @@ local function render(props, width, onSize)
 	local confirming = props.confirmMove
 	local note = props.note
 	local status = props.status or "NotConnected"
-	local offline = props.online == false
+	-- Refused (the gateway answered, but not this plugin): its banner says so, never "Can't reach the gateway".
+	local refused = props.refused == true
+	local offline = props.online == false and not refused
+	local cantAct = props.online == false
 	local faded = confirming ~= nil
 
 	-- Which project the card shows, and in what state.
@@ -199,6 +211,63 @@ local function render(props, width, onSize)
 			list[key] = element
 		end
 
+		-- The banner: what is wrong with this window's plugin, in one line, and the one button that fixes it.
+		local banner = props.banner
+		if banner then
+			put("Banner", e("Frame", {
+				Size = UDim2.new(1, 0, 0, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				BackgroundColor3 = theme.BorderedContainer.BackgroundColor:Lerp(style.Critical, 0.1),
+				BackgroundTransparency = props.transparency,
+				LayoutOrder = order + 1,
+			}, {
+				Corner = e("UICorner", { CornerRadius = UDim.new(0, style.Corner + 2) }),
+				Stroke = e("UIStroke", {
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					Color = style.Critical,
+					Transparency = props.transparency,
+				}),
+				Padding = e("UIPadding", {
+					PaddingTop = UDim.new(0, style.RowPadding),
+					PaddingBottom = UDim.new(0, style.RowPadding),
+					PaddingLeft = UDim.new(0, style.RowPadding),
+					PaddingRight = UDim.new(0, style.RowPadding),
+				}),
+				Layout = e("UIListLayout", {
+					FillDirection = Enum.FillDirection.Vertical,
+					HorizontalAlignment = Enum.HorizontalAlignment.Right,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, 8),
+				}),
+				Text = e("TextLabel", {
+					Text = banner.text,
+					FontFace = theme.Font.Main,
+					TextSize = theme.TextSize.Body,
+					TextColor3 = theme.TextColor,
+					TextTransparency = props.transparency,
+					TextWrapped = true,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					AutomaticSize = Enum.AutomaticSize.Y,
+					Size = UDim2.new(1, 0, 0, style.LineHeight),
+					LayoutOrder = 1,
+					BackgroundTransparency = 1,
+				}, {
+					Tip = if banner.tip then e(Tooltip.Trigger, { text = banner.tip }) else nil,
+				}),
+				Fix = if banner.button
+					then e(Button, {
+						text = banner.button,
+						kind = "solid",
+						large = not narrow,
+						height = style.ActionHeight,
+						onClick = banner.onClick,
+						layoutOrder = 2,
+						transparency = props.transparency,
+					})
+					else nil,
+			}))
+		end
+
 		-- The card.
 		local errorLine, errorTip = nil, nil
 		if mode == "failed" then
@@ -256,17 +325,22 @@ local function render(props, width, onSize)
 			button("Cancel", "Cancel", props.onDisconnect)
 		elseif mode == "failed" then
 			button("Dismiss", "Dismiss", props.onDismissError)
-			if card and not offline and not placeRefused(props.errorMessage) then
+			if card and not cantAct and not placeRefused(props.errorMessage) then
 				button("TryAgain", "Try again", function()
 					props.onTryAgain(card)
 				end, { kind = "solid" })
 			end
 		elseif mode == "ready" then
 			button("Settings", "Settings", props.onNavigateSettings, settings)
-			if not offline then
-				button("Sync", "Sync", function()
+			if not cantAct then
+				button("Sync", if card.takeover then "Sync here" else "Sync", function()
 					props.onSync(card)
-				end, { kind = "solid", tip = "Sync this place's project here" })
+				end, {
+					kind = "solid",
+					tip = if card.takeover
+						then "Sync it here: the window that had it is closed, or is this place again"
+						else "Sync this place's project here",
+				})
 			end
 		else
 			button("Settings", "Settings", props.onNavigateSettings, settings)
@@ -303,7 +377,7 @@ local function render(props, width, onSize)
 				project = project,
 				confirming = confirming == project.id,
 				faded = confirming ~= nil and confirming ~= project.id,
-				enabled = not offline,
+				enabled = not cantAct,
 				note = noteFor(project),
 				layoutOrder = order + 1,
 				transparency = props.transparency,
@@ -318,13 +392,9 @@ local function render(props, width, onSize)
 		end
 
 		-- Quiet lines that are not about one project.
-		if note and note.project == nil then
+		-- (A plugin to restart, or a window the gateway can't name, is the banner on top.)
+		if note and note.project == nil and not refused then
 			put("Note", caption(note.text, order + 1))
-		end
-		if props.restart then
-			put("Restart", caption(props.restart, order + 1))
-		elseif props.online and props.window == nil then
-			put("Window", caption("The gateway can't tell which window this is", order + 1))
 		end
 
 		list.Layout = e("UIListLayout", {

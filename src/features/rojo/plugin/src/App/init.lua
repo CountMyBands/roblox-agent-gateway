@@ -54,6 +54,9 @@ local AppStatus = strict("AppStatus", {
 
 local e = Roact.createElement
 
+-- The plugin port's answer to a plugin it did not install (no valid machine secret).
+local REFUSED = 401
+
 local App = Roact.Component:extend("App")
 
 function App:init()
@@ -219,6 +222,11 @@ function App:fetchManagedProjects()
 	return Promise.new(function(resolve, reject)
 		task.spawn(function()
 			local answer, status = Gateway.projects()
+			if status == REFUSED then
+				self:gatewayRefused(if answer then answer.error else nil)
+				reject(if answer and answer.error then answer.error else `HTTP {status}`)
+				return
+			end
 			if answer == nil or answer.ok == false or type(answer.projects) ~= "table" then
 				Log.trace("Gateway project list unavailable: {:?}", status)
 				self:gatewayOffline(if answer then answer.error else nil)
@@ -242,6 +250,7 @@ function App:applyGatewayAnswer(answer)
 		-- The project page describes the list itself once it has one.
 		managerStatus = Roact.None,
 		managerOnline = true,
+		gatewayRefused = Roact.None,
 		gatewayWindow = answer.window or Roact.None,
 		gatewayHolds = answer.holds or Roact.None,
 		-- Studios on this machine sync only what the user picks on the dashboard.
@@ -249,7 +258,17 @@ function App:applyGatewayAnswer(answer)
 	})
 end
 
--- The gateway did not answer (or refused this plugin: message says why).
+-- The gateway answered but refused this plugin (not one it installed here, or
+-- from before a reinstall): the banner says so, never "Can't reach the gateway".
+function App:gatewayRefused(message: string?)
+	self:setState({
+		managerStatus = "Gateway refused this plugin",
+		managerOnline = false,
+		gatewayRefused = message or "The gateway refused this plugin",
+	})
+end
+
+-- The gateway did not answer.
 function App:gatewayOffline(message: string?)
 	self:setState({
 		managerStatus = "Gateway not reachable",
@@ -280,15 +299,23 @@ function App:reportToGateway()
 		return
 	end
 	local external = self:getExternalStatus()
-	local answer = Gateway.report(external.projectId, external.status)
+	local answer, status = Gateway.report(external.projectId, external.status)
+	if status == REFUSED then
+		self:gatewayRefused(if answer then answer.error else nil)
+		return
+	end
 	if answer == nil or answer.ok == false then
 		self:gatewayOffline(if answer then answer.error else nil)
 		return
 	end
 	self:applyGatewayAnswer(answer)
-	-- The gateway installed a newer plugin on this machine: the footer says so
-	-- until Studio loads it (a restart, or Studio reloading the changed file).
-	self:setState({ gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None })
+	-- The gateway installed a newer plugin on this machine: the banner says so
+	-- until Studio loads it (a restart, or Studio reloading the changed file);
+	-- while it is still installing it, the banner says that.
+	self:setState({
+		gatewayRestart = if answer.restart == true then (answer.message or "Restart Studio to finish the update") else Roact.None,
+		gatewayUpdating = answer.update == true and answer.restart ~= true,
+	})
 	if answer.action == "disconnect" and self.serveSession ~= nil then
 		local why = answer.why or "This project syncs in another window now"
 		self:setState({ gatewayNote = { text = why } })
@@ -354,10 +381,63 @@ function App:syncPlaceProject()
 		end
 	end
 	if #matches == 1 then
-		self:syncProject(matches[1])
+		self:syncProject(matches[1], matches[1].takeover == true)
 	else
 		self:setState({ guiEnabled = true })
 	end
+end
+
+-- The banner's Restart: the gateway saves this window, then closes and
+-- reopens it on the new plugin. Only a failure comes back (the window closes).
+function App:restartFromBanner()
+	if self.state.gatewayRestarting then
+		return
+	end
+	self:setState({ gatewayRestarting = true, gatewayRestartError = Roact.None })
+	task.spawn(function()
+		local answer = Gateway.restart()
+		if answer == nil or answer.ok ~= true then
+			self:setState({
+				gatewayRestarting = false,
+				gatewayRestartError = if answer and answer.error then answer.error else "Could not restart Studio: the gateway did not answer",
+			})
+		end
+	end)
+end
+
+-- What the panel's banner says, with the one button that fixes it, or nil:
+-- this window's plugin is refused, out of date, or a window the gateway
+-- can't name (the user 2026-12-06: "the feedback on this is terrible").
+function App:gatewayBanner()
+	local state = self.state
+	local refresh = function()
+		self:refreshManagedProjects()
+	end
+	if state.gatewayRefused then
+		return {
+			text = "RAG can't use this plugin. Install it from the dashboard's Projects page, then restart Studio",
+			tip = state.gatewayRefused,
+			button = "Try again",
+			onClick = refresh,
+		}
+	elseif state.gatewayRestart then
+		if state.gatewayRestarting then
+			return { text = "Saving and restarting Studio…" }
+		end
+		return {
+			text = state.gatewayRestartError or "Plugin out of date. Restart Studio to update",
+			button = "Restart",
+			tip = "Saves this place, then closes and reopens it with the new plugin",
+			onClick = function()
+				self:restartFromBanner()
+			end,
+		}
+	elseif state.gatewayUpdating then
+		return { text = "Plugin out of date. The gateway is installing the new one" }
+	elseif state.managerOnline == true and state.gatewayWindow == nil then
+		return { text = "The gateway can't tell which window this is", button = "Try again", onClick = refresh }
+	end
+	return nil
 end
 
 -- Disconnect from the panel: Rojo stops, and the gateway frees the lease.
@@ -394,7 +474,9 @@ function App:tryAutoConnectPlaceProject()
 				Log.trace("Place auto-connect found project '{}' but it is not serving", project.name)
 				return false
 			end
-			if project.action ~= "sync" then
+			if project.action ~= "sync" or (project.takeover == true and project.holderGone ~= true) then
+				-- A lease whose window is closed is taken over on place open (this place reopened,
+				-- after a restart, say); one held by a live window of the same name, only by Sync here.
 				Log.trace("Place auto-connect found project '{}' but this window can't sync it now", project.name)
 				return false
 			end
@@ -407,7 +489,7 @@ function App:tryAutoConnectPlaceProject()
 				text = `Auto-connecting to '{project.name or project.id}', the project for this place...`,
 			})
 			-- The project names this place, so its files are what belongs here.
-			self:syncProject(project)
+			self:syncProject(project, project.takeover == true)
 			return true
 		end)
 		:catch(function()
@@ -1229,7 +1311,8 @@ function App:render()
 						projects = self.state.managedProjects,
 						online = self.state.managerOnline,
 						window = self.state.gatewayWindow,
-						restart = self.state.gatewayRestart,
+						banner = self:gatewayBanner(),
+						refused = self.state.gatewayRefused ~= nil,
 						holds = self.state.gatewayHolds,
 						pickOnly = self.state.gatewayPickOnly,
 						note = self.state.gatewayNote,
@@ -1238,7 +1321,8 @@ function App:render()
 						patchData = self.state.patchData,
 
 						onSync = function(project)
-							self:syncProject(project)
+							-- Sync here over a stale lease (its window is gone, or is this place again) takes it over.
+							self:syncProject(project, project.takeover == true)
 						end,
 						onAskMove = function(project)
 							self:setState({ confirmMove = project.id })
@@ -1269,7 +1353,7 @@ function App:render()
 								appStatus = AppStatus.NotConnected,
 								toolbarIcon = Icons.normal(),
 							})
-							self:syncProject(project)
+							self:syncProject(project, project.takeover == true)
 						end,
 						onNavigateSettings = function()
 							self.backPage = status

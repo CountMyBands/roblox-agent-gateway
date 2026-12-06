@@ -271,6 +271,11 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
       // A plugin update restarts idle windows the gateway opened (the launch feature's restart), never the user's own.
       restartWindow: (/** @type {string} */ id, /** @type {*} */ o) => L.restart(id, o),
+      // The plugin banner's Restart: the person's own click in that window, so the dashboard's Save, then its Restart.
+      restartUserWindow: async (/** @type {string} */ id) => {
+        const saved = await L.userActions.run(id, 'save');
+        return saved.ok ? L.userActions.run(id, 'restart') : saved;
+      },
       // Projects' Open in Studio: open_place's launcher, as the user (his own Studio, never the gateway's).
       openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true }),
       isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),

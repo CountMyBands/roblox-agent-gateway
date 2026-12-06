@@ -70,6 +70,8 @@ import {
  * @property {(fullId: string) => boolean} [isGatewayWindow]       the gateway opened this window (test copy or open_place launch)
  * @property {(fullId: string, o: {stillIdle: () => boolean, why: string}) => Promise<import('./pluginUpdates.js').RestartResult>} [restartWindow]
  *   the launch feature's restart (an idle window the gateway opened, closed and reopened) for a plugin update; unset: none restarted
+ * @property {(fullId: string) => Promise<{ok: boolean, message?: string, error?: string}>} [restartUserWindow]
+ *   the dashboard's Save then Restart for one window (launch/userActions.js), for the plugin banner's Restart button
  * @property {(fullId: string) => boolean} [isBusy]                 an agent call is in flight there, or a playtest turn (studios inUse)
  * @property {(fullId: string) => number|null} [lastCallAt]         when the last call to that window started (studios lastCallAt)
  * @property {boolean} [installMissing]        install the plugin on every connected machine with no copy of this build (default true; createRojoWorld turns it off unless a test asks)
@@ -236,7 +238,7 @@ export function createFeature(ctx) {
     windows: () => sync.snapshot(),
     installMissing: deps.installMissing !== false,
   });
-  const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates });
+  const plugin = createPluginApi({ activity, router, projects, leases, sync, links, updates, restartWindow: deps.restartUserWindow ?? null });
   const pluginSecrets = createPluginSecrets({ secrets: deps.secrets ?? null, activity, machines: () => [...(router.backends?.keys?.() ?? [])] });
 
   // ------------------------------------------------------------ the project functions (plugin API, dashboard)

@@ -47,6 +47,8 @@ function Gateway.identity()
 		pluginVersion = GatewayConfig.VERSION,
 		-- The build this copy was made from: the gateway reinstalls an older one.
 		pluginBuild = GatewayConfig.BUILD,
+		-- This panel shows the gateway's warnings in its banner (older ones get them in text they already show).
+		banner = true,
 	}
 end
 
@@ -103,6 +105,11 @@ end
 
 function Gateway.disconnect()
 	return Gateway.post("disconnect")
+end
+
+-- The banner's Restart: the gateway saves this window, then closes and reopens it.
+function Gateway.restart()
+	return Gateway.post("restart")
 end
 
 -- Starts a project's server (rojo_connect's start = true).

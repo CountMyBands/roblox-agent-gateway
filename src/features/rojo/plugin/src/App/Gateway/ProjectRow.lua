@@ -4,15 +4,18 @@
 	window syncs is not a row: it is the ProjectCard on top.
 
 	  free              "Sync"
-	  another window    "Move here" (when this window may take it), and
-	                    under a thin line the window that has it:
-	                    "In <machine> › <window>" (grey: a sync
+	  a closed window   "Sync here" (takes it over), and under a thin line
+	                    "Was in <machine> › <window> (closed)"; also for
+	                    this place's own earlier window
+	  another window    "Move here", and under a thin line the window that
+	                    has it: "In <machine> › <window>" (grey: a sync
 	                    elsewhere is not news)
 	  confirming        the row grows in place: "Move <project> here?", the
 	                    holder's window, "Stops it there and syncs here.",
 	                    Cancel and the one amber Move here. Grey
 	                    border, no dot: amber is only that button.
-	  can't             no button; the reason is the row's tooltip
+	  can't             no button; the gateway's reason is a visible line
+	                    under the name (never a silent row)
 
 	A row at rest is only name + host: a free project needs no label.
 
@@ -168,7 +171,8 @@ return function(props)
 			local room = 0
 			if project.action == "sync" or project.action == "move" then
 				local move = project.action == "move"
-				local text = if move then "Move here" else "Sync"
+				-- Sync here: a stale lease (its window is gone, or is this place again) is taken over in one click.
+				local text = if move then "Move here" elseif project.takeover then "Sync here" else "Sync"
 				-- The button's own width (as Button sizes it) and a gap: the text gets the rest.
 				room = getTextBoundsAsync(text, theme.Font.Main, theme.TextSize.Small, math.huge).X + 28 + 10
 				action = e(Button, {
@@ -232,13 +236,27 @@ return function(props)
 				Tip = if project.why then e(Tooltip.Trigger, { text = project.why }) else nil,
 			}))
 
-			-- Held by another window: name it, quietly, under a thin line.
+			-- Held by another window: name it, quietly, under a thin line ("closed" when it is gone).
 			if holder then
 				add("HeldLine", divider(theme, transparency, order + 1))
 				add("Held", label(theme, {
-					text = "In " .. windowName(holder),
+					text = if project.holderGone
+						then `Was in {windowName(holder)} (closed)`
+						else "In " .. windowName(holder),
+					wrap = true,
 					transparency = transparency,
 					layoutOrder = order + 1,
+					sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
+				}))
+			end
+			-- No button: why not, in one plain line (never a row that can't be used and doesn't say why).
+			if project.action == "none" and project.why then
+				add("Why", label(theme, {
+					text = project.why,
+					wrap = true,
+					transparency = transparency,
+					layoutOrder = order + 1,
+					sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
 				}))
 			end
 		end

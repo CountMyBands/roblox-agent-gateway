@@ -27,7 +27,7 @@ import { mockMachine, startGateway } from './helpers.mjs';
 import {
   ROJO_GATEWAY_PLUGIN_AUTOMATION_VERSION, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_FOLDER,
   ROJO_GATEWAY_PLUGIN_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_LEGACY_FOLDER, ROJO_PLUGIN_MANAGED,
-  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES,
+  ROJO_PLUGIN_SECRET_HEADER, ROJO_PLUGIN_SECRET_PREFIX, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_GATEWAY_PLUGIN_RESTART_TEXT,
 } from '../src/constants/rojo.js';
 
 // ------------------------------------------------------------ the model file
@@ -163,7 +163,7 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(page, /timeUtil\.elapsedToText\(/, '"2 minutes ago", as Rojo says it');
   assert.match(page, /Assets\.Images\.Icons\.SyncSuccess/);
   for (const text of ['"Connecting…"', '"Not syncing"', '"Other projects"', '"Projects"', `"Can't reach the gateway"`]) assert.ok(page.includes(text), text);
-  for (const [key, label] of [['Details', 'Details'], ['Settings', 'Settings'], ['Disconnect', 'Disconnect'], ['Cancel', 'Cancel'], ['Dismiss', 'Dismiss'], ['TryAgain', 'Try again'], ['Sync', 'Sync']]) {
+  for (const [key, label] of [['Details', 'Details'], ['Settings', 'Settings'], ['Disconnect', 'Disconnect'], ['Cancel', 'Cancel'], ['Dismiss', 'Dismiss'], ['TryAgain', 'Try again']]) {
     assert.ok(page.includes(`button("${key}", "${label}"`), `the ${label} button`);
   }
   assert.match(page, /button\("Disconnect", "Disconnect", props\.onDisconnect, \{ kind = "danger"/, 'Disconnect is tinted, not filled');
@@ -201,8 +201,23 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.doesNotMatch(row, /BUTTON_ROOM/);
   // Rojo's servePlaceIds refusal: one plain line and no Try again (it can never work); Connect refuses it up front.
   assert.match(page, /if placeRefused\(text\) then\s+return `\{if project then project\.name or project\.id else "This project"\} only syncs into its own place`/);
-  assert.match(page, /if card and not offline and not placeRefused\(props\.errorMessage\) then/);
+  assert.match(page, /if card and not cantAct and not placeRefused\(props\.errorMessage\) then/);
   assert.match(automationSource, /if game\.PlaceId == 0 and type\(project\.placeIds\) == "table" and #project\.placeIds > 0 then\s+error\(`\{project\.name or label\} only syncs into its own place`, 0\)/);
+  // Never a dead end (the user 2026-12-06): a stale lease is Sync here; a row that can't act says why on the row.
+  assert.match(page, /button\("Sync", if card\.takeover then "Sync here" else "Sync"/);
+  assert.ok(row.includes('if move then "Move here" elseif project.takeover then "Sync here" else "Sync"'), 'Sync here on a row');
+  assert.ok(row.includes('(closed)'), "a closed holder's row says so");
+  assert.match(row, /project\.action == "none" and project\.why/, 'the reason is a visible line, not only a tooltip');
+  assert.match(appSource, /self:syncProject\(project, project\.takeover == true\)/, 'Sync here sends the takeover');
+  // The banner: red stroke, one line, one button that fixes it (the user: "I didn't even know ... I needed to install the plugin").
+  assert.match(page, /put\("Banner", e\("Frame"/);
+  assert.match(page, /Stroke = e\("UIStroke", \{\s+ApplyStrokeMode = Enum\.ApplyStrokeMode\.Border,\s+Color = style\.Critical,/);
+  for (const text of ['"Plugin out of date. Restart Studio to update"', `"RAG can't use this plugin. Install it from the dashboard's Projects page, then restart Studio"`, 'button = "Restart"']) assert.ok(appSource.includes(text), text);
+  assert.match(appSource, /banner = self:gatewayBanner\(\),\s+refused = self\.state\.gatewayRefused ~= nil,/);
+  assert.match(appSource, /if status == REFUSED then\s+self:gatewayRefused\(/);
+  assert.match(child(plugin, 'Gateway').props.Source, /banner = true,/, 'the gateway knows this panel has the banner');
+  assert.match(child(plugin, 'Gateway').props.Source, /function Gateway\.restart\(\)\s+return Gateway\.post\("restart"\)/);
+  assert.match(page, /local offline = props\.online == false and not refused/, "a refused plugin is never 'Can't reach the gateway'");
   // Just after Disconnect the gateway's list may still say "here": Rojo's NotConnected wins, no "Connecting…" flash.
   assert.match(page, /local stopped = status == "NotConnected"\s+if card == nil and mode ~= "failed" and not stopped then/);
   // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes, the sync tick.
@@ -553,11 +568,11 @@ test('Sync from the panel takes the lease and answers the address; a second wind
   await new Promise((r) => setImmediate(r));
   assert.ok(w.studios.scripts.some((s) => s.fullId === 'win:copy' && s.action === 'disconnect'), 'the previous window is told to stop');
 
-  // Now the user's own Studio holds it: the test copy (an agent's window) gets no Move here, and asking is refused even "confirmed".
+  // Now the user's own Studio holds it: the test copy's panel still offers Move here (never a dead end: the panel is a
+  // person's click), but without the person's confirm it is refused and the user's Studio keeps it.
   const copy = await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy' }));
-  assert.equal(byId(copy.body.projects, w.harbor.id).action, 'none');
-  assert.match(byId(copy.body.projects, w.harbor.id).why, /only the user moves it/);
-  const taken = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', project: w.harbor.id, takeover: true, confirm: true }));
+  assert.equal(byId(copy.body.projects, w.harbor.id).action, 'move');
+  const taken = await w.post('connect', w.plugin('s-copy', { studioId: 'win:copy', project: w.harbor.id, takeover: true }));
   assert.equal(taken.status, 403);
   assert.equal(taken.body.reason, 'rojo.ROJO_CONNECT_KEEP_USER_STUDIO');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
@@ -581,6 +596,48 @@ test('Sync from the panel takes the lease and answers the address; a second wind
   const off = await w.post('disconnect', w.plugin('s-harbor2', { studioId: 'win:harbor2', placeId: 555 }));
   assert.deepEqual(off.body, { ok: true, released: [w.harbor.id] });
   assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+});
+
+test('never a dead end (the user 2026-12-06: "how tf do i use this it has no buttons"): a stale lease is Sync here; an old plugin, a refused one and Restart all say why', async (t) => {
+  /** @type {string[]} */
+  const restarted = [];
+  const w = await world(t, { deps: { restartUserWindow: async (/** @type {string} */ id) => { restarted.push(id); return { ok: true, message: 'Restarting Hollow Game' }; } } });
+  assert.equal((await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', project: w.harbor.id }))).body.ok, true);
+
+  // The same place reopened under the same name (the user's own Studio, a new window id): Sync here takes it over.
+  w.studios.add('win:harbor-again', { name: 'Hollow Game', placeId: 555 });
+  const again = byId((await w.post('projects', w.plugin('s-again', { studioId: 'win:harbor-again' }))).body.projects, w.harbor.id);
+  assert.deepEqual({ action: again.action, takeover: again.takeover, gone: again.holderGone }, { action: 'sync', takeover: true, gone: undefined });
+  const took = await w.post('connect', w.plugin('s-again', { studioId: 'win:harbor-again', project: w.harbor.id, takeover: true, confirm: true }));
+  assert.equal(took.body.ok, true, JSON.stringify(took.body));
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor-again');
+  // A test copy of the same place is an agent's window, never "the same": Move here, confirmed in the row.
+  assert.equal(byId((await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy' }))).body.projects, w.harbor.id).action, 'move');
+
+  // The window holding it is closed: Sync here, and the row says it was there (holderGone).
+  w.studios.windows.delete('win:harbor-again');
+  const gone = byId((await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }))).body.projects, w.harbor.id);
+  assert.deepEqual({ action: gone.action, takeover: gone.takeover, gone: gone.holderGone }, { action: 'sync', takeover: true, gone: true });
+
+  // An out-of-date plugin from before the banner: the restart text is in every project's host line (which it shows).
+  const old = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION - 1 }));
+  assert.ok(old.body.projects.length > 0 && old.body.projects.every((p) => p.hostLabel === ROJO_GATEWAY_PLUGIN_RESTART_TEXT), JSON.stringify(old.body.projects));
+  const banner = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION - 1, banner: true }));
+  assert.equal(byId(banner.body.projects, w.harbor.id).hostLabel, 'win label', 'a panel with the banner says it there');
+
+  // A refused plugin (no secret): an old panel gets one row saying what to do; a new one shows its banner.
+  const refusedOld = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }), null);
+  assert.equal(refusedOld.status, 401);
+  assert.deepEqual(refusedOld.body.projects.map((p) => ({ id: p.id, action: p.action, why: p.why })), [{ id: 'rag-plugin-refused', action: 'none', why: "Install the gateway's plugin from its Projects page, then restart Studio" }]);
+  const refusedNew = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', banner: true }), null);
+  assert.equal(refusedNew.status, 401);
+  assert.equal(refusedNew.body.projects, undefined);
+
+  // The banner's Restart: the dashboard's Save and Restart for this window.
+  const restart = await w.post('restart', w.plugin('s-harbor', { studioId: 'win:harbor' }));
+  assert.deepEqual(restart.body, { ok: true, message: 'Restarting Hollow Game' });
+  assert.deepEqual(restarted, ['win:harbor']);
+  assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Restart asked from its plugin's banner/.test(e.message)));
 });
 
 test('a sync the gateway did not grant takes the lease by the agents\' rules or is told to disconnect; a granted one is kept while it connects', async (t) => {
