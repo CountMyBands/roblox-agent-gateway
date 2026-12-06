@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS } from '../src/constants/app.js';
+import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
 
@@ -48,6 +48,16 @@ test('a hold nobody releases ends on its own (an update that died while waiting)
   assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base in agent:abc'], 'a playtest started by hand is waited for too');
   now += APP_UPDATE_PENDING_TTL_MS + 1;
   assert.equal(router.updateHold(), null);
+});
+
+test('a hold tells run_playtest at once (hooks.updateHeld), so runs queued for a copy end; the update gives up after APP_UPDATE_WAIT_MAX_MS (10 min)', () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:00:00Z') });
+  let told = 0;
+  router.use({ hooks: { updateHeld: () => { told += 1; } } });
+  router.holdForUpdate('npm run update');
+  assert.equal(told, 1);
+  assert.equal(APP_UPDATE_WAIT_MAX_MS, 10 * 60 * 1000);
 });
 
 test('a turned-away call names what the update waits for and since when (the tool, its intent, its start), at most a few', async () => {

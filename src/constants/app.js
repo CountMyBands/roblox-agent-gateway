@@ -199,8 +199,8 @@ export const APP_UPDATE_HOLDS_LIST_MAX = 3;
 /** How much of a waited-for call's intent the refusal quotes (characters). */
 export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 
-/** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. */
-export const APP_UPDATE_WAIT_MAX_MS = 2_700_000;
+/** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. 10 min: new runs are turned away meanwhile, so a long wait blocks every game's playtests (2026-12-06; was 45 min). */
+export const APP_UPDATE_WAIT_MAX_MS = 600_000;
 
 /** How often npm run update asks whether playtests are still running (ms). */
 export const APP_UPDATE_WAIT_POLL_MS = 5000;

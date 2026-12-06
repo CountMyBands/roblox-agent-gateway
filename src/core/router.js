@@ -92,6 +92,7 @@ import {
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
+ * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest ends runs still queued for a copy
  */
 
 // Studio's own names for these tools and fields (protocol, not policy).
@@ -196,6 +197,7 @@ export class Router {
   holdForUpdate(by) {
     this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now() };
     this.activity.event({ type: 'update', message: `An update is waiting for playtests to end; new ones are turned away until it goes (${this.pendingUpdate.by})` });
+    this.hooks.updateHeld?.();
     return this.updateHold();
   }
 

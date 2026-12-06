@@ -363,6 +363,32 @@ test('run_playtest: result_of while the run is still going says so and names the
   assert.equal((await s.run({ project: 'Game', result_of: done.value.run }, {})).value.state, 'passed');
 });
 
+test('run_playtest: when an update starts waiting, a run still queued for its first copy ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE); runs in a copy go on', async () => {
+  const { projects } = oneProject(tmp());
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let pending = false;
+  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  s.feature.setHooks({ updatePending: () => pending });
+  const said = [[], [], [], []];
+  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
+  while (s.feature.summary().running < 3) await new Promise((r) => setTimeout(r, 5));
+  const queued = s.run({ project: 'Game', copies: 1 }, { intent: 'queued', progress: (t) => said[3].push(t) });
+  while (!said[3].some((l) => /waiting for a copy slot/.test(l))) await new Promise((r) => setTimeout(r, 5));
+
+  pending = true;
+  s.feature.updateHeld();
+  const ended = await queued;
+  assert.equal(ended.result.isError, true);
+  assert.equal(ended.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 3, 'the queued run never opened a copy');
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'), 'a Decision says why');
+
+  release();
+  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true, 'runs already in a copy finish');
+  assert.equal(s.feature.summary().running, 0);
+});
+
 test('run_playtest: no harness, no tests and an unknown project answer as v2', async () => {
   const none = oneProject(tmp(), { harness: false });
   const a = setup({ projects: none.projects });

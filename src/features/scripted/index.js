@@ -30,7 +30,7 @@ import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
-  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
 } from '../../constants/playtests.js';
@@ -63,6 +63,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string} [homeDir]
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {() => string} [randomId]
+ * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy end (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE)
  *
  * @typedef {object} RunGame  one game of a run, as the dashboard lists it
  * @property {string} project
@@ -158,20 +159,33 @@ export function createFeature(ctx) {
   /** @type {Set<string>} copies open right now, for stop() */
   const openCopies = new Set();
 
-  /** @param {string} label */
-  async function takeSlot(label) {
+  /** @param {string} label @param {() => boolean} [queued] the run has no copy yet (it may end for an update) */
+  async function takeSlot(label, queued = () => false) {
     if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
         summary: `${label} waits for a copy slot: ${running} scripted copies are open, the most at once`, detail: { running, label },
       });
     }
-    while (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) await new Promise((resolve) => slotWaiters.push(() => resolve(undefined)));
+    while (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
+      if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) {
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE', action: 'refuse',
+          summary: `${label} ended before it started: an update is waiting and the run had no copy yet`, detail: { label },
+        });
+        throw new Error(PLAYTESTS_SCRIPTED_UPDATE_TEXT);
+      }
+      await new Promise((resolve) => slotWaiters.push(() => resolve(undefined)));
+    }
     running++;
   }
   function giveSlot() {
     running--;
     slotWaiters.shift()?.();
+  }
+  /** An update started waiting: every run in the slot queue looks again, and one with no copy yet ends (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). */
+  function updateHeld() {
+    for (const wake of slotWaiters.splice(0)) wake();
   }
 
   /**
@@ -231,7 +245,7 @@ export function createFeature(ctx) {
 
   /**
    * Open, inject, units (when asked), suites (when any), clip, close.
-   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void}} callCtx
+   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void, started?: () => boolean}} callCtx
    * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
    */
   async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, device, orientation, clip, onOpened }) {
@@ -243,7 +257,7 @@ export function createFeature(ctx) {
     const lap = (/** @type {string} */ key) => { timing[key] = round((now() - mark) / SECOND); mark = now(); };
     const say = (/** @type {string} */ text) => callCtx.progress?.(text);
     if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) say(`waiting for a copy slot (${running} scripted copies open, the most at once)`);
-    await takeSlot(label);
+    await takeSlot(label, () => !callCtx.started?.());
     /** @type {string|null} */
     let target = null;
     try {
@@ -363,7 +377,7 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------ one game
 
   /**
-   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void}} callCtx
+   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void, started?: () => boolean}} callCtx
    * @param {(target: string) => void} onOpened
    */
   async function runProject(project, args, callCtx, onOpened) {
@@ -593,7 +607,7 @@ export function createFeature(ctx) {
     const send = callCtx.progress;
     const progress = (/** @type {string} */ text) => send?.(`${record.id}: ${text}${tail}`);
     progress('starting');
-    callCtx = { ...callCtx, progress };
+    callCtx = { ...callCtx, progress, started: () => record.copies.length > 0 };
     activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
     const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
     /** @type {Record<string, *>[]} */
@@ -681,6 +695,8 @@ export function createFeature(ctx) {
     injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
     summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length }),
+    /** The router's hook when an update starts waiting (npm run update): queued runs with no copy end. */
+    updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */
     setHooks(more) { Object.assign(deps, more); },
     /** Closes the copies runs still have open, never holding the quit longer than PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS. */

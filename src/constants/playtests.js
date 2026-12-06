@@ -1128,6 +1128,20 @@ export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 20;
 export const PLAYTESTS_SCRIPTED_RUNS_FILE = 'playtest-runs.json';
 
 /**
+ * A run_playtest still waiting for its first copy slot (PLAYTESTS_SCRIPTED_MAX_COPIES) when an update starts waiting
+ * (npm run update) ends at once with PLAYTESTS_SCRIPTED_UPDATE_TEXT; a run already in a copy goes on to the end.
+ *
+ * Why: the update waits for every run_playtest call in flight, so a queue of runs behind the copy limit kept new runs
+ *   turned away for many minutes (2026-12-06). A run that has not started loses nothing by ending.
+ * v2: none: new in v3
+ * Applies to: run_playtest, npm run update
+ */
+export const PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE = true;
+
+/** What a run ended by PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE answers. */
+export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing ran. Re-run in a few minutes.';
+
+/**
  * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
  *
  * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.

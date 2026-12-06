@@ -382,10 +382,12 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       closeStudio: (args) => L.closer.close(args),
       projects,
       forward: (name, args, o) => router.forward(name, args, o),
+      updatePending: () => router.updateHold() !== null,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...fd.scripted,
     },
   });
+  router.use({ hooks: { updateHeld: () => scripted.updateHeld() } });
 
   // 12. gateway_status and gateway_restart, last: they read every other feature.
   const status = createStatus({
