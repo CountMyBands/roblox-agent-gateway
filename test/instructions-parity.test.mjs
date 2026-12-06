@@ -15,11 +15,12 @@ const router = ({ hub, testers, machines }) => ({
   enabled: () => machines.map(([id, label]) => ({ id, label, state: 'connected' })),
 });
 
-// v2 server.js:2708-2718 with hub 'pc', playtestMachine 'lap'.
+// v2 server.js:2708-2718 with hub 'pc', playtestMachine 'lap', plus one sentence v3 added on purpose: test copies are
+// only for playtests (the user, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY).
 const V2_RULES = `Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
 - Make in-Studio edits (building, moving instances, editing the place) on the hub, 'pc', where the user's place and Rojo live; never edit the game in another machine's Studio.
-- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Playtests go to 'lap' only, never 'pc' or any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
+- Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are only for playtests; to view, read, capture or export a place, use open_place and close it afterwards. Playtests go to 'lap' only, never 'pc' or any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.
 - Drive a playtest only from inside Studio: click and type in the game with user_mouse_input and user_keyboard_input (instance_path aims at a GUI button), change the emulated device and orientation with set_emulated_device, and do the rest with execute_luau. Never move a machine's real mouse or keyboard, click Studio's own UI, or bring a window to the front: those machines have people working on them.
