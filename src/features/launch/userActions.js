@@ -76,15 +76,21 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     return Array.isArray(listed) && !listed.some((s) => s.target_studio_id === id);
   }
 
-  /** The place or file a window shows, to open it again. @param {string} id @returns {{place_id: number}|{file: string}|null} */
-  function placeOf(id) {
+  /**
+   * The place or file a window shows, to open it again: how the gateway opened it, its listed name, else the place
+   * the window reported (studios.placeIdOf: the place Devices shows). A Studio on a Windows PC over SSH is listed by
+   * its place's name alone ("its too soon for that", no "(placeId: N)"), so only the last one knows it there.
+   * @param {string} id @returns {Promise<{place_id: number}|{file: string}|null>}
+   */
+  async function placeOf(id) {
     const opened = launcher.openedAs(id);
     if (opened?.place?.file) return { file: opened.place.file };
     if (opened?.place?.place_id) return { place_id: opened.place.place_id };
     const known = studios.identityOf(id);
     if (known.placeId) return { place_id: known.placeId };
     if (known.file) return { file: known.file };
-    return null;
+    const reported = await studios.placeIdOf(id).catch(() => null);
+    return reported ? { place_id: reported } : null;
   }
 
   /** @param {string} id @returns {Promise<ActionResult>} */
@@ -166,7 +172,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       record(id, message, r.ok, technical);
       return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message, ...(technical ? { technical } : {}) };
     }
-    const place = placeOf(id);
+    const place = await placeOf(id);
     if (!place) {
       const message = say(STUDIO_USER_ACTION_TEXTS.restartUnknownPlace, id);
       record(id, message, false);
@@ -190,17 +196,20 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   return {
     /**
      * Why each button that needs asking can't be used now (null when it can):
-     * Publish, for the panel (GET /api/studio-action/check). The rest the
-     * dashboard knows from the map.
-     * @param {string} id @returns {Promise<{publish: {off: string|null}}>}
+     * Publish and Restart, for the panel (GET /api/studio-action/check). The
+     * rest the dashboard knows from the map.
+     * @param {string} id @returns {Promise<{publish: {off: string|null}, restart: {off: string|null}}>}
      */
     async check(id) {
-      const target = publishable(String(id ?? '').trim());
-      if ('why' in target) return { publish: { off: target.why } };
-      if (!publisher) return { publish: { off: STUDIO_USER_ACTION_TEXTS.publishNotSetUp } };
+      const wid = String(id ?? '').trim();
+      // Restart reopens the same place or file: off when the gateway can't know which (a test copy reopens its own file).
+      const restart = { off: testCopies()?.testCopyOf(wid) || (await placeOf(wid)) ? null : STUDIO_USER_ACTION_TEXTS.restartOff };
+      const target = publishable(wid);
+      if ('why' in target) return { publish: { off: target.why }, restart };
+      if (!publisher) return { publish: { off: STUDIO_USER_ACTION_TEXTS.publishNotSetUp }, restart };
       let universeId = target.universeId;
       if (!universeId) { try { universeId = await findUniverse(target.placeId); } catch { universeId = null; } }
-      return { publish: { off: await publisher.whyNot(universeId) } };
+      return { publish: { off: await publisher.whyNot(universeId) }, restart };
     },
 
     /**

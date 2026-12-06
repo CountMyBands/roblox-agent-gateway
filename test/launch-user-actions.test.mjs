@@ -116,13 +116,38 @@ test('STUDIO_CLOSE_MATCH_BY_LOG: a log read that fails is named in the reason; t
   assert.equal(host.stops.length, 0);
 });
 
+test("Restart on Second PC: a window listed by name alone reopens the place it reported (the place Devices shows), and Jungle Base the same way", async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  // 3.0.184, 2026-12-06: "Could not restart its too soon for that: the gateway does not know which place or file it has open".
+  s.studios.add('win', { id: 'late', name: 'its too soon for that', placeId: 100000000000001, listedWithoutPlaceId: true });
+  s.studios.add('win', { id: 'branch', name: 'Jungle Base', placeId: 100000000000002, listedWithoutPlaceId: true });
+  const late = host.addProcess({ pid: 18420 }, 138629);
+  const branch = host.addProcess({ pid: 40212 }, 95840);
+  host.logPlaces = [
+    { pid: late, log: 'a_20261204T115110Z_Studio_3165C_last.log', placeId: 100000000000001, file: null },
+    { pid: branch, log: 'b_20261204T234419Z_Studio_E613E_last.log', placeId: 100000000000002, file: null },
+  ];
+  assert.deepEqual((await s.launch.userActions.check('win:late')).restart, { off: null }, 'Restart is offered');
+  const r = await s.run('win:late', 'restart');
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(host.stops.map((x) => x.pid), [late]);
+  assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000001, universeId: 100000000000001 }, 'the same place, on the same machine');
+  const b = await s.run('win:branch', 'restart');
+  assert.equal(b.ok, true, b.error);
+  assert.deepEqual(host.stops.map((x) => x.pid), [late, branch]);
+  assert.deepEqual(host.launches.at(-1).spec, { placeId: 100000000000002, universeId: 100000000000002 });
+});
+
 test('Restart on a window whose place is unknown says so and changes nothing', async () => {
   const s = await setup();
   s.studios.add('win', { id: 'blank', name: 'Untitled' });
   const r = await s.run('win:blank', 'restart');
   assert.equal(r.ok, false);
-  assert.match(r.error, /does not know which place or file it has open/);
+  assert.equal(r.error, 'Could not restart Untitled: the gateway does not know which place or file it has open. Close it in Studio and open it again there.');
   assert.equal(s.hosts.get('win').launches.length, 0);
+  // The panel hides Restart there and says what to do instead.
+  assert.deepEqual((await s.launch.userActions.check('win:blank')).restart, { off: "The gateway doesn't know which place this window has open: close it in Studio and open it again there" });
 });
 
 test('a button on a window that has just closed says so plainly (QA 2026-12-06: "does not know which place")', async () => {

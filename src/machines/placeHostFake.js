@@ -121,7 +121,8 @@ export class FakeStudios {
   identityOf(fullId) {
     const w = this.get(fullId);
     const file = w && /\.rbxlx?$/i.test(w.name) ? baseName(w.name) : null;
-    return { placeId: w?.placeId ?? null, file, names: w && !file ? [w.name.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '')] : [] };
+    // listedWithoutPlaceId: listed by its place's name alone, as Studio on a Windows PC over SSH is; only placeIdOf (the place it reported) knows it.
+    return { placeId: w?.listedWithoutPlaceId ? null : w?.placeId ?? null, file, names: w && !file ? [w.name.replace(/\s*\(placeId:\s*\d+\)\s*$/i, '')] : [] };
   }
 
   /** @param {string} fullId */
@@ -321,8 +322,12 @@ export class FakePlaceHost {
     this.processes.delete(pid);
     // Its window drops out of the Studio list with it.
     if (this.studios && proc) {
-      for (const w of this.studios.windows.get(this.machine) ?? []) {
-        if ((proc.file && sameFile(w.name, baseName(proc.file))) || (proc.placeId && w.placeId === proc.placeId)) this.studios.remove(`${this.machine}:${w.id}`);
+      // A process that shows nothing (a Windows PC over SSH) is known by its own log (logPlaces).
+      const logged = (this.logPlaces ?? []).find((l) => l.pid === pid);
+      const placeId = proc.placeId || logged?.placeId;
+      const file = proc.file || logged?.file;
+      for (const w of [...(this.studios.windows.get(this.machine) ?? [])]) {
+        if ((file && sameFile(w.name, baseName(file))) || (placeId && w.placeId === placeId)) this.studios.remove(`${this.machine}:${w.id}`);
       }
     }
     if (file && isTestCopyFile(file)) {

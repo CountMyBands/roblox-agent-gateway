@@ -933,7 +933,10 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   stopFailed: 'Could not stop {name}: {error}',
   restarted: 'Restarting {name}',
   restartPlaying: 'Could not restart {name}: a playtest is running there; stop it first',
-  restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open',
+  // Truly unknown: not how it was opened, its listed name, nor the place it reported. One plain line on what to do instead.
+  restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open. Close it in Studio and open it again there.',
+  // The Restart button's one-line reason when it can't be used (GET /api/studio-action/check).
+  restartOff: "The gateway doesn't know which place this window has open: close it in Studio and open it again there",
   restartFailed: 'Could not restart {name}: {error}',
   reopenFailed: 'Stopped {name} but could not open it again: {error}',
   // close_studio's no_process, in the user's words: the action's own verb comes first (Could not restart/stop {name}: ...).
