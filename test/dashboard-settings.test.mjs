@@ -191,6 +191,15 @@ test('Connect copies the real MCP URL for every agent; Add a machine has Code an
   assert.deepEqual(A.TABS.map((t) => t.label), ['Code', 'SSH']);
 });
 
+test("Connect's VS Code tab shows only VS Code, not claude-code or codex (QA 2026-12-06: it said 'Claude Code connected')", () => {
+  const vscode = C.CLIENTS.find((c) => c.id === 'vscode');
+  const at = '2026-12-06T03:00:00.000Z';
+  assert.equal(C.tabSession({ clients: [{ name: 'claude-code', connectedAt: at }] }, vscode), null);
+  assert.equal(C.tabSession({ clients: [{ name: 'codex-mcp-client', connectedAt: at }] }, vscode), null);
+  assert.equal(C.tabSession({ clients: [{ name: 'Visual Studio Code', connectedAt: at }] }, vscode)?.name, 'VS Code');
+  assert.equal(C.tabSession({ clients: [{ name: 'claude-code', connectedAt: at }] }, C.CLIENTS[0])?.name, 'Claude Code');
+});
+
 test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub changes only with unlock', async () => {
   const g = await startGateway([mockMachine('win'), mockMachine('agent')]);
   try {

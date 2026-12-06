@@ -8,12 +8,14 @@ const POLL_MS = 3000;
 
 
 const NAME = 'agent-gateway';
+/** VS Code's MCP client names itself "Visual Studio Code" (or "Code"); a bare /code/ would also take claude-code and codex. */
+const VSCODE = /vscode|visual studio code|^code\b/i;
 
 export const CLIENTS = [
   { id: 'claude', label: 'Claude Code', match: /claude/i, line: (url) => `claude mcp add --transport http --scope user ${NAME} ${url}`, hint: 'Run once in a terminal' },
   { id: 'codex', label: 'Codex', match: /codex/i, line: (url) => `codex mcp add ${NAME} --url ${url}`, hint: 'Run once in a terminal' },
   { id: 'cursor', label: 'Cursor', match: /cursor/i, line: (url) => JSON.stringify({ mcpServers: { [NAME]: { url } } }), hint: 'Add to ~/.cursor/mcp.json' },
-  { id: 'vscode', label: 'VS Code', match: /vscode|code/i, line: (url) => `code --add-mcp '${JSON.stringify({ name: NAME, type: 'http', url })}'`, hint: 'Run once in a terminal' },
+  { id: 'vscode', label: 'VS Code', match: VSCODE, line: (url) => `code --add-mcp '${JSON.stringify({ name: NAME, type: 'http', url })}'`, hint: 'Run once in a terminal' },
   { id: 'gemini', label: 'Gemini CLI', match: /gemini/i, line: (url) => `gemini mcp add --transport http ${NAME} ${url}`, hint: 'Run once in a terminal' },
   { id: 'other', label: 'Other', match: null, line: (url) => url, hint: 'Any MCP client that speaks Streamable HTTP' },
 ];
@@ -33,7 +35,7 @@ function prettyClientName(raw) {
   if (/claude/i.test(s)) return 'Claude Code';
   if (/codex/i.test(s)) return 'Codex';
   if (/cursor/i.test(s)) return 'Cursor';
-  if (/vscode/i.test(s)) return 'VS Code';
+  if (VSCODE.test(s)) return 'VS Code';
   if (/gemini/i.test(s)) return 'Gemini CLI';
   return s;
 }
