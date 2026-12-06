@@ -207,24 +207,42 @@ function needsYouItems() {
   return items;
 }
 
+// The pill is one button patched in place: the shell redraws every few seconds, and a rebuilt button loses a click whose
+// press and release straddle the redraw (QA 2026-12-06). Its words change only when what needs the user changes.
+/** @type {HTMLButtonElement|null} */ let triageBtn = null;
+/** @type {*} */ let triageTop = null;
+let triageSig = '';
 function drawTriage() {
   const slot = $('triage-slot');
   if (!slot) return;
   const items = needsYouItems();
-  if (!items.length) { render(slot); return; }
+  if (!items.length) { triageTop = null; triageSig = ''; triageBtn = null; render(slot); return; }
   const top = items[0];
   const more = items.length - 1;
-  render(slot, h('button', {
-    class: `triage-pill ${top.sev === 'crit' ? 'bad' : 'warn'}`, type: 'button',
-    title: top.sub ? `${top.label} · ${top.sub}` : top.label,
-    onclick: () => {
-      const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
-      jumpTo(top.hash, { fromLabel: curLabel, fromHash: location.hash });
-    },
-  },
-  h('span', { class: `dot ${top.sev === 'crit' ? 'bad' : 'warn'}` }),
-  h('span', { class: 't-txt' }, top.label),
-  more ? h('span', { class: 't-more' }, `+${more}`) : null));
+  const sev = top.sev === 'crit' ? 'bad' : 'warn';
+  triageTop = top;
+  if (!triageBtn || !triageBtn.isConnected || triageBtn.parentElement !== slot) {
+    triageBtn = /** @type {HTMLButtonElement} */ (h('button', {
+      type: 'button',
+      onclick: () => {
+        if (!triageTop) return;
+        const curLabel = TABS.find((t) => t.id === currentTab)?.label ?? 'Devices';
+        jumpTo(triageTop.hash, { fromLabel: curLabel, fromHash: location.hash });
+      },
+    }));
+    triageSig = '';
+    render(slot, triageBtn);
+  }
+  const sig = `${sev}|${top.label}|${top.sub ?? ''}|${more}`;
+  if (sig === triageSig) return;
+  triageSig = sig;
+  triageBtn.className = `triage-pill ${sev}`;
+  triageBtn.title = top.sub ? `${top.label} · ${top.sub}` : top.label;
+  triageBtn.replaceChildren(...[
+    h('span', { class: `dot ${sev}` }),
+    h('span', { class: 't-txt' }, top.label),
+    more ? h('span', { class: 't-more' }, `+${more}`) : null,
+  ].filter((x) => x !== null));
 }
 
 function buildJumpRows(q) {
