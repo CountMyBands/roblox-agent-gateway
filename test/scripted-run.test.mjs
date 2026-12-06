@@ -17,7 +17,7 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  suiteClients, summarize, unitLuau, suiteManual, suiteWire, wireReadLuau, wireSampleLuau, wireStateLuau,
+  suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
@@ -1268,6 +1268,41 @@ test('the wire meter never holds a test up: a test that ends before its clients 
   ({ value } = await s.run({ project: 'Game', unit: false, suites: ['Duel'] }));
   assert.equal(value.wire, undefined);
   assert.equal(s.multi.get('agent:copy1').Wire, undefined);
+});
+
+test('harness: modules in folders under Suites and Units go in as Rojo syncs them (a kit in Suites/Kit/), and only the top-level ones are suites', () => {
+  const repo = makeRepo(tmp());
+  const suites = path.join(repo.server, 'Suites');
+  fs.mkdirSync(path.join(suites, 'Kit', 'Deep'), { recursive: true });
+  fs.writeFileSync(path.join(suites, 'Kit', 'Handshake.lua'), 'return "handshake"');
+  fs.writeFileSync(path.join(suites, 'Kit', 'Deep', 'Wire.luau'), 'return "wire"');
+  fs.writeFileSync(path.join(suites, 'Kit', 'notes.md'), 'not a module');
+  fs.mkdirSync(path.join(suites, 'Gear'));
+  fs.writeFileSync(path.join(suites, 'Gear', 'init.lua'), 'return function(t) end');
+  fs.writeFileSync(path.join(suites, 'Gear', 'Part.lua'), 'return "part"');
+  fs.mkdirSync(path.join(repo.server, 'Units', 'Helpers'));
+  fs.writeFileSync(path.join(repo.server, 'Units', 'Helpers', 'Math.lua'), 'return "math"');
+  // Deeper than PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH: left out.
+  const deep = path.join(suites, 'Kit', 'A', 'B', 'C', 'D');
+  fs.mkdirSync(deep, { recursive: true });
+  fs.writeFileSync(path.join(deep, 'TooDeep.lua'), 'return 1');
+  const tests = discoverTests(path.dirname(repo.projectPath));
+  assert.deepEqual(tests.serverSuites.map((s) => s.name), ['Gear', 'Round'], 'a folder with an init module is a suite; a plain folder is not');
+  assert.deepEqual(suiteNames(tests), ['Gear', 'Hud', 'Round']);
+  assert.deepEqual(tests.units.map((u) => u.name), ['Alpha', 'Beta']);
+  assert.deepEqual(tests.inner.map((m) => `${m.side} ${m.folder}/${[...m.path, m.name].join('/')} ${m.source === null ? 'Folder' : 'Module'}`), [
+    'Server Units/Helpers Folder', 'Server Units/Helpers/Math Module',
+    'Server Suites/Gear/Part Module',
+    'Server Suites/Kit Folder', 'Server Suites/Kit/A Folder', 'Server Suites/Kit/A/B Folder', 'Server Suites/Kit/A/B/C Folder',
+    'Server Suites/Kit/Deep Folder', 'Server Suites/Kit/Deep/Wire Module', 'Server Suites/Kit/Handshake Module',
+  ]);
+  const code = injectLuau(tests);
+  assert.match(code, /\{"Server","Suites","Kit",nil,\{\}\}/);
+  assert.match(code, /\{"Server","Suites","Handshake",\[=*\[\nreturn "handshake"\]=*\],\{"Kit"\}\}/);
+  assert.match(code, /\{"Server","Suites","Wire",\[=*\[\nreturn "wire"\]=*\],\{"Kit","Deep"\}\}/);
+  assert.ok(code.indexOf('"Kit",nil') < code.indexOf('"Handshake"'), 'a folder before what it holds');
+  assert.doesNotMatch(code, /TooDeep/);
+  assert.match(code, /for _, name in entry\[5\] or \{\} do/);
 });
 
 test('harness: multi-client Luau is filled with nothing left open; a suite asks for clients in either half', () => {

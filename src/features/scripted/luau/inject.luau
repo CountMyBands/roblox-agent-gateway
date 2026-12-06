@@ -20,12 +20,24 @@ for _, entry in entries do
 		if not folder then folder = Instance.new("Folder"); folder.Name = entry[2]; folder.Parent = parent end
 		parent = folder
 	end
+	-- Below the top of Units or Suites: inside the folder or module that holds it (written before it).
+	for _, name in entry[5] or {} do
+		local inside = parent:FindFirstChild(name)
+		if not inside then inside = Instance.new("Folder"); inside.Name = name; inside.Parent = parent end
+		parent = inside
+	end
 	local old = parent:FindFirstChild(entry[3])
 	if old then old:Destroy() end
-	local module = Instance.new("ModuleScript")
-	module.Name = entry[3]
-	module.Source = entry[4]
-	module.Parent = parent
-	count += 1
+	if entry[4] == nil then
+		local folder = Instance.new("Folder")
+		folder.Name = entry[3]
+		folder.Parent = parent
+	else
+		local module = Instance.new("ModuleScript")
+		module.Name = entry[3]
+		module.Source = entry[4]
+		module.Parent = parent
+		count += 1
+	end
 end
 return "OK " .. count .. " " .. roots.Server:GetFullName() .. " " .. roots.Client:GetFullName()

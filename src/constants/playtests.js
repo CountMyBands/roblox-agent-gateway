@@ -1267,6 +1267,17 @@ export const PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT = 'src';
  */
 export const PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH = 7;
 
+/**
+ * How many folders deep under PlayTest/Units and PlayTest/Suites the test modules are written into a copy, as Rojo
+ * syncs them: a folder is a Folder, a folder with an init.lua(u) is that module with the rest inside it. Only the
+ * top-level modules are units or suites; the ones below are theirs to require (a shared test kit in Suites/Kit/).
+ *
+ * Why: Jungle Base's Suites/Kit/Handshake.lua was missing in the copy ("Kit is not a valid member of Suites", run
+ *   8b4544c3, 2026-12-06); deep enough for any kit, and a bound against a folder link that loops.
+ * Applies to: run_playtest, open_test_copy harness: true
+ */
+export const PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH = 4;
+
 // ------------------------------------------- run_playtest: the run itself (src/features/scripted/)
 
 /**

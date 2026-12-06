@@ -22,7 +22,7 @@ import {
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
-  PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS, PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH,
 } from '../../constants/playtests.js';
 
 /**
@@ -36,7 +36,10 @@ import {
  *
  * @typedef {(cwd: string, args: string[]) => Promise<string|null>} Git  read-only git; null on failure
  * @typedef {{name: string, source: string}} Module
- * @typedef {{serverDir: string|null, clientDir: string|null, harness: Record<string, string|null>, units: Module[], serverSuites: Module[], clientSuites: Module[]}} Tests
+ * @typedef {{side: 'Server'|'Client', folder: string, path: string[], name: string, source: string|null}} Inner
+ *   what lies below the top of PlayTest/Units and PlayTest/Suites (and a top-level folder): written in as Rojo syncs it
+ *   (source null: a Folder), never a unit or suite of its own (PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH)
+ * @typedef {{serverDir: string|null, clientDir: string|null, harness: Record<string, string|null>, units: Module[], serverSuites: Module[], clientSuites: Module[], inner?: Inner[]}} Tests
  */
 
 const CLIENTS_LINE = new RegExp(PLAYTESTS_SCRIPTED_CLIENTS_LINE, 'm');
@@ -96,15 +99,41 @@ export const PROTOCOL_FOLDER = PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER.slice(PROTOCOL
 /** Test-folder changes the report does not count as uncommitted game code. */
 const UNCOMMITTED_IGNORE = new RegExp(PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE.replace(/\//g, '[\\\\/]'));
 
-/** @param {Files} files @param {string} dir @returns {Module[]} */
-function moduleFiles(files, dir) {
-  return files.list(dir)
-    .map((file) => ({ file, match: LUA_FILE.exec(file) }))
-    .filter(({ match }) => match && !/\.(server|client)$/.test(match[1]))
-    .map(({ file, match }) => ({ name: /** @type {RegExpExecArray} */ (match)[1], source: files.readFile(path.join(dir, file)) }))
-    .filter((/** @type {{name: string, source: string|null}} */ m) => m.source != null)
-    .map((m) => ({ name: m.name, source: /** @type {string} */ (m.source) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+/** A folder's init module as Rojo reads it (init.lua or init.luau), or null. @param {Files} files @param {string} dir */
+const initOf = (files, dir) => files.readFile(path.join(dir, 'init.lua')) ?? files.readFile(path.join(dir, 'init.luau'));
+
+/**
+ * A test folder's modules as Rojo syncs them: its top-level modules (files, and folders with an init module) are the
+ * units or suites; everything below them, and top-level plain folders, goes to inner (PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH).
+ * @param {Files} files @param {string} dir @param {{side: 'Server'|'Client', folder: string, inner: Inner[]}} o
+ * @returns {Module[]}
+ */
+function moduleFiles(files, dir, { side, folder, inner }) {
+  /** @type {Module[]} */
+  const top = [];
+  /** @param {string} at @param {string[]} where */
+  const walk = (at, where) => {
+    for (const entry of [...files.list(at)].sort((a, b) => a.localeCompare(b))) {
+      const full = path.join(at, entry);
+      const match = LUA_FILE.exec(entry);
+      if (match) {
+        const name = match[1];
+        if (/\.(server|client)$/.test(name) || name === 'init') continue;
+        const source = files.readFile(full);
+        if (source == null) continue;
+        if (where.length) inner.push({ side, folder, path: where, name, source });
+        else top.push({ name, source });
+        continue;
+      }
+      if (where.length >= PLAYTESTS_SCRIPTED_LAYOUT_MODULE_DEPTH || files.readFile(full) != null || !files.list(full).length) continue;
+      const init = initOf(files, full);
+      if (init != null && !where.length) top.push({ name: entry, source: init });
+      else inner.push({ side, folder, path: where, name: entry, source: init });
+      walk(full, [...where, entry]);
+    }
+  };
+  walk(dir, []);
+  return top.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -155,11 +184,14 @@ export function discoverTests(repoDir, files = nodeFiles) {
       try { harness[RUNNER_MODULE] = files.readFile(path.join(path.dirname(files.realpath(path.join(clientDir, clientFile))), runnerFile)); } catch { /* no linked Runner */ }
     }
   }
+  /** @type {Inner[]} */
+  const inner = [];
   return {
     serverDir, clientDir, harness,
-    units: serverDir ? moduleFiles(files, path.join(serverDir, UNITS_FOLDER)) : [],
-    serverSuites: serverDir ? moduleFiles(files, path.join(serverDir, SUITES_FOLDER)) : [],
-    clientSuites: clientDir ? moduleFiles(files, path.join(clientDir, SUITES_FOLDER)) : [],
+    units: serverDir ? moduleFiles(files, path.join(serverDir, UNITS_FOLDER), { side: 'Server', folder: UNITS_FOLDER, inner }) : [],
+    serverSuites: serverDir ? moduleFiles(files, path.join(serverDir, SUITES_FOLDER), { side: 'Server', folder: SUITES_FOLDER, inner }) : [],
+    clientSuites: clientDir ? moduleFiles(files, path.join(clientDir, SUITES_FOLDER), { side: 'Client', folder: SUITES_FOLDER, inner }) : [],
+    inner,
   };
 }
 
@@ -218,7 +250,8 @@ export function luauLongString(text) {
 export function injectLuau(tests) {
   /** @type {string[]} */
   const entries = [];
-  const add = (/** @type {string} */ side, /** @type {string} */ folder, /** @type {string} */ name, /** @type {string} */ source) => entries.push(`{${str(side)},${str(folder)},${str(name)},${luauLongString(source)}}`);
+  // {side, folder, name, source (nil: a Folder), {path...}}: a module below the top goes inside what is above it.
+  const add = (/** @type {string} */ side, /** @type {string} */ folder, /** @type {string} */ name, /** @type {string|null} */ source, /** @type {string[]} */ where = []) => entries.push(`{${str(side)},${str(folder)},${str(name)},${source == null ? 'nil' : luauLongString(source)},{${where.map(str).join(',')}}}`);
   const { harness } = tests;
   if (harness[SERVER_MODULE]) add('Server', '', SERVER_MODULE, /** @type {string} */ (harness[SERVER_MODULE]));
   if (harness[CLIENT_MODULE]) add('Client', '', CLIENT_MODULE, /** @type {string} */ (harness[CLIENT_MODULE]));
@@ -226,6 +259,8 @@ export function injectLuau(tests) {
   for (const unit of tests.units) add('Server', UNITS_FOLDER, unit.name, unit.source);
   for (const suite of tests.serverSuites) add('Server', SUITES_FOLDER, suite.name, suite.source);
   for (const suite of tests.clientSuites) add('Client', SUITES_FOLDER, suite.name, suite.source);
+  // Below the top, each after what holds it (shallowest first; walk order keeps a folder before its contents).
+  for (const m of [...(tests.inner ?? [])].sort((a, b) => a.path.length - b.path.length)) add(m.side, m.folder, m.name, m.source, m.path);
   return fillLuau(SCRIPTS.inject, { ...LAYOUT, ENTRIES: `{${entries.join(',\n')}}`, TEST_FOLDERS: `{${PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS.map(str).join(', ')}}` });
 }
 
