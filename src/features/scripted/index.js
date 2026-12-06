@@ -640,7 +640,7 @@ export function createFeature(ctx) {
    * its report (metering its clients' wire alongside when asked), then make sure its Studios are gone and the gateway's
    * scripts are out of the copy.
    * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean}} o
-   * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[]}>}
+   * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[], notes: string[]}>}
    */
   async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
@@ -686,10 +686,13 @@ export function createFeature(ctx) {
     if (report && Array.isArray(report.Cases)) {
       delete report.Errors;
       delete report.Metered;
-      return { report, errors, wire: wireLines };
+      // A harness without client pairing (Framework v1) ran with the gateway's own context: the answer says so.
+      const notes = typeof report.Note === 'string' ? [`${session.join(', ')}: ${report.Note}`] : [];
+      delete report.Note;
+      return { report, errors, wire: wireLines, notes };
     }
     const message = raw === 'WAITING' ? `no report from the multi-client test within ${round(waitMs / SECOND)}s` : String(report?.Error ?? raw).slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines };
+    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines, notes: [] };
   }
 
   // ------------------------------------------------------------ one copy's share
@@ -819,6 +822,7 @@ export function createFeature(ctx) {
           logged.push(...played.errors);
           wireLines.push(...played.wire);
           if (wireLines.length) out.wire = wireLines;
+          if (played.notes.length) out.notes = [...(out.notes ?? []), ...played.notes];
           continue;
         }
         say(`waiting for a Play turn on ${target}${of}`);
@@ -1012,6 +1016,7 @@ export function createFeature(ctx) {
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
       ...(runs.some((r) => r.wire) ? { wire: runs.flatMap((r) => r.wire || []) } : {}),
+      ...(runs.some((r) => r.notes) ? { notes: runs.flatMap((r) => r.notes || []) } : {}),
       ...manualOut,
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
@@ -1301,7 +1306,7 @@ export function createFeature(ctx) {
             ok: tested.every((r) => r.ok),
             seconds: round((now() - startedAt) / SECOND),
             failing: tested.filter((r) => !r.ok),
-            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}) })),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}), ...(r.notes ? { notes: r.notes } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
           };
           if (base) value.report = writeReport(results, base);

@@ -365,6 +365,7 @@ export function reportMarkdown(results, { when = new Date() } = {}) {
     }
     if (game.manual_skipped?.length) lines.push('', manualSkippedText(game.manual_skipped));
     if (game.wire?.length) { lines.push('', 'Wire meter:'); for (const w of game.wire) lines.push(`- ${w}`); }
+    if (game.notes?.length) { lines.push('', 'Notes:'); for (const n of game.notes) lines.push(`- ${n}`); }
     if (game.errors?.length) { lines.push('', 'Console errors during Play:'); for (const e of game.errors) lines.push(`- ${e}`); }
     if (game.clip) lines.push('', `Clip: ${game.clip}`);
     for (const c of game.copies || []) if (c.clip_warning || c.clip_error) lines.push(`- Clip problem: ${c.clip_warning || c.clip_error}`);

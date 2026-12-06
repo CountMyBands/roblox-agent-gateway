@@ -1242,6 +1242,20 @@ test('a "-- wire = true" multi-client suite is metered: a sampler in each client
   ]);
 });
 
+test('a multi-client test of a harness without client pairing (Framework v1) says so in the answer and the report', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({
+    projects,
+    studio: (kind) => (kind === 'multiPoll'
+      ? JSON.stringify({ Ok: true, Seconds: 1, Clients: 2, Cases: [{ Suite: 'Duel', Case: 'hits', Status: 'pass', Seconds: 1, Side: 'Server', Clients: 2 }], Note: 'no client pairing', Errors: [] })
+      : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', unit: false, suites: ['Duel'], report: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(value.notes, ['Duel: no client pairing']);
+  assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /Notes:\n- Duel: no client pairing/);
+});
+
 test('the wire meter never holds a test up: a test that ends before its clients are found reports so, and an unmetered suite has no meter', async () => {
   let { projects } = wiredDuel(tmp());
   let s = setup({ projects, sessions: () => [] });
@@ -1274,6 +1288,10 @@ test('harness: multi-client Luau is filled with nothing left open; a suite asks 
   assert.match(start, /pcall\(require, roots\.Server\["Service"\]\)/);
   assert.match(start, /type\(Service\.RunSuites\) == "function"/);
   assert.match(start, /pcall\(Service\.RunSuites, Service, names, table\.clone\(ready\), clientAPI\)/);
+  // Only a pairing harness (Runner:Meet, Framework v2) gets the list; v1's RunSuites takes one Player.
+  assert.match(start, /type\(PairingRunner\.Meet\) == "function"/);
+  assert.match(start, /if pairing and gotService/);
+  assert.match(start, /Note = note/);
   assert.match(start, /"\^Client%s\*\(%d\+\)\$"/, 'its "Client1" sides read as "Client 1"');
   assert.match(start, /StudioTestService:EndTest\(json\)/);
   assert.match(start, /"Id":"mc_1","Names":\["Duel"\],"Clients":2,"BootSeconds":120,"SuiteSeconds":600/);

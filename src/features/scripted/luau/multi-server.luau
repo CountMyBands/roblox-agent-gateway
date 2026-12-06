@@ -71,12 +71,20 @@ local function run()
 	local timedOut = function(suite, side) return { Suite = suite, Case = "(run)", Side = side, Status = "timeout", Message = `still running after {request.SuiteSeconds}s` } end
 
 	-- The suites, all halves at once; their cases.
+	local note = nil
 	local function runSuites()
 		-- A harness whose server module runs suites for a list of players, client 1 first
 		-- (Service:RunSuites(names, players, clientAPI)), pairs the halves itself (its t.syncHalf); it runs them, and its
 		-- sides "Client1", "Client2" read as the gateway's "Client 1", "Client 2".
+		-- Only a pairing harness (its Runner has Meet: Framework v2, Jungle Base) takes a list: v1's RunSuites takes one
+		-- Player and its client half fails on a list, so a v1 harness runs below without pairing, and the report says so.
 		local gotService, Service = pcall(require, roots.Server[__SERVER_MODULE__])
-		if gotService and (type(Service) == "table") and (type(Service.RunSuites) == "function") then
+		local gotRunner, PairingRunner = pcall(require, roots.Client[__RUNNER_MODULE__])
+		local pairing = gotRunner and (type(PairingRunner) == "table") and (type(PairingRunner.Meet) == "function")
+		if gotService and (type(Service) == "table") and (type(Service.RunSuites) == "function") and not pairing then
+			note = "this game's PlayTest harness has no client pairing (its Runner has no Meet; Framework v1): its RunSuites takes one player, so the suites ran with the gateway's own context and t.syncHalf is not there"
+		end
+		if pairing and gotService and (type(Service) == "table") and (type(Service.RunSuites) == "function") then
 			local job = { Done = false }
 			task.spawn(function()
 				local ok, report = pcall(Service.RunSuites, Service, names, table.clone(ready), clientAPI)
@@ -194,7 +202,7 @@ local function run()
 		if result.Status == "pass" then passed += 1 else failed += 1 end
 	end
 	return {
-		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results, Metered = if request.Wire then metered else nil,
+		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results, Metered = if request.Wire then metered else nil, Note = note,
 		Seconds = math.floor((os.clock() - start) * 1000) / 1000, BootSeconds = math.floor(bootSeconds * 10) / 10,
 	}
 end
