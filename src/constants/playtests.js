@@ -118,6 +118,26 @@ export const PLAYTESTS_AGENT_PLAY_REFUSE_QUEUE = true;
 export const PLAYTESTS_TOOLS_CHANGE_REFUSES_QUEUED = true;
 
 /**
+ * Agents start Play (wait_for_playtest, start_stop_play) only in a window the gateway opened: never in one on its
+ * Start Page, and never in the user's own Studio; wait_for_playtest's automatic pick skips both.
+ *
+ * Why: On 2026-12-05 at 23:53Z the Mac's new account had Studio's MCP server off, so the Jungle Base copies never
+ * connected; the only Mac Studios listed were the user's own two, open since Dec 3. The Guns playtest run then sat on
+ * them for 738 s instead of reporting its copy as failed. A window whose owner can't be told is allowed.
+ * Learned from: orchestrator, 2026-12-06 (Devices health: "no agent-facing pick ever offers a Start Page window or a
+ * user's own window as an agent's copy")
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: wait_for_playtest, start_stop_play
+ * Agents are told: PLAYTESTS_ONLY_GATEWAY_WINDOWS_TEXT.
+ */
+export const PLAYTESTS_ONLY_GATEWAY_WINDOWS = true;
+
+/**
+ * What agents are told when PLAYTESTS_ONLY_GATEWAY_WINDOWS refuses; {placeholders} are filled in at runtime.
+ */
+export const PLAYTESTS_ONLY_GATEWAY_WINDOWS_TEXT = "'{target}' is {what}, not a test copy you opened, so agents may not start Play in it. Playtest in your own copy: open_test_copy, then its target_studio_id. If open_test_copy failed, report the test as untested with its error; do not use another window.";
+
+/**
  * Never pick a Studio that is not answering.
  *
  * Why: A Studio that stopped answering would hold the agent in a turn it cannot use.

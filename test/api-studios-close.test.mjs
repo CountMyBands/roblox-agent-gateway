@@ -1,7 +1,7 @@
 // POST /api/studios/close: Devices' Close button (the user, 2026-12-05), through close_studio's own checks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mockMachine, startGateway } from './helpers.mjs';
+import { mockMachine, startGateway, textOf } from './helpers.mjs';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 
 const NOW = Date.parse('2026-12-05T07:00:00Z');
@@ -33,6 +33,15 @@ test("a window the gateway didn't open asks for the dashboard's confirm first, a
   assert.equal(confirmed.body.closed, true);
   assert.equal(confirmed.body.pid, pid);
   assert.equal(host.stops.length, 1);
+  // HEALTH_CLOSED_WINDOW_HIDE_MS: it leaves the map at once, though the machine's MCP still lists it for a moment.
+  const map = await m.api('GET', '/devices-map');
+  assert.equal(map.body.studios.some((s) => s.id === 'win:harbor'), false, JSON.stringify(map.body.studios.map((s) => s.id)));
+  // Devices health: each machine carries its red alerts (none here) and its Studio account when it can be read.
+  const win = map.body.machines.find((x) => x.id === 'win');
+  assert.deepEqual(win.alerts, []);
+  assert.ok('studioAccount' in win && 'testCopiesOpen' in win);
+  const listed = JSON.parse(textOf(await m.call('list_roblox_studios', {})));
+  assert.equal(listed.studios.some((s) => s.target_studio_id === 'win:harbor'), false, 'agents are not handed it either');
 });
 
 test('a bad target is a 400, and a paired device may not close windows', async (t) => {

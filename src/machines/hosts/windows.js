@@ -26,11 +26,11 @@ import {
   STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
   STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
-import { SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
+import { SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
   MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, encodePowerShell, extractResult,
-  placeFromCommandLine, protocolLaunch, psDecode, sshVia, writtenPlace,
+  placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, sshVia, writeLocalSettings, writtenPlace,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
 
@@ -47,6 +47,8 @@ const [LOG_FOLDER_WINDOWS] = SIGN_IN_LOG_FOLDERS;
 const PLACES_BELOW = below(TEST_COPIES_MACHINE_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const LOGS_BELOW = below(LOG_FOLDER_WINDOWS, LOCAL_APP_DATA);
+const [SETTINGS_FOLDER_WINDOWS] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
+const SETTINGS_BELOW = below(SETTINGS_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const POLLS = Math.round(STUDIO_HOST_WINDOWS_STOP_WAIT_MS / STUDIO_HOST_STOP_POLL_MS);
 /** Text for a PowerShell single-quoted literal. @param {string} text */
 const psLiteral = (text) => text.replace(/'/g, "''");
@@ -280,6 +282,18 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
     },
 
     async scanSignIn() { return powershell(psSignInScan()); },
+
+    // Read and written on this PC only; a remote Windows PC's account is not watched.
+    async readStudioAccount() {
+      if (remote) return null;
+      const under = (/** @type {string} */ below) => path.join(localAppData(), ...below.split('\\'));
+      return readLocalAccount({ files, logs: under(LOGS_BELOW), settings: under(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
+    },
+
+    async writeAssistantSettings(userId, text) {
+      if (remote) throw new Error(`Studio's settings on '${machine.id}' can only be changed on that PC`);
+      await writeLocalSettings({ files, folder: path.join(localAppData(), ...SETTINGS_BELOW.split('\\')), userId, text });
+    },
 
     async readCapture(relative) {
       const segments = captureSegments(relative);

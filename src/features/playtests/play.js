@@ -9,7 +9,7 @@
 // 2443-2447, 2484-2537, waitForPlayTransition() 2222-2247, datamodelHint() 2254-2275.
 import { fill, textOf, textResult } from '../../core/text.js';
 import { parseStudioState } from '../studios/index.js';
-import { playRefusal } from './agentPlay.js';
+import { playRefusal, windowRefusal } from './agentPlay.js';
 import {
   PLAYTESTS_ASYNC_START_ACCEPTED_TEXT, PLAYTESTS_ASYNC_START_PATTERN, PLAYTESTS_READY_EDIT_TEXT,
   PLAYTESTS_READY_LATEST_MAX_CHARS, PLAYTESTS_READY_MAX_MS, PLAYTESTS_READY_PATTERNS, PLAYTESTS_READY_PLAY_TEXT, PLAYTESTS_READY_POLL_MS,
@@ -161,6 +161,12 @@ export function createPlay({ rules, activity, studios, queue, clock, sleep, hook
       const refused = playRefusal({ rules, fullId, label: t.backend.label });
       if (refused) {
         const value = { ...refused.refusal, error: activity.decide(refused.decision).forAgent() };
+        return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: true };
+      }
+      // PLAYTESTS_ONLY_GATEWAY_WINDOWS: never Play in a window on its Start Page or in the user's own Studio.
+      const notOurs = windowRefusal({ fullId, owner: studios.ownerOf?.(fullId) });
+      if (notOurs) {
+        const value = { ...notOurs.refusal, error: activity.decide(notOurs.decision).forAgent() };
         return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: true };
       }
       // The queue orders agents that cooperate; Play is never refused for

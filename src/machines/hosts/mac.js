@@ -25,11 +25,14 @@ import {
   STUDIO_HOST_MAC_STUDIO_MCP, STUDIO_HOST_SH, STUDIO_HOST_SIGN_IN_LINE_CHARS, STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME,
   STUDIO_HOST_SIGN_IN_PLACE_GREP, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_PATHS_MAC_STUDIO, STUDIO_PROCESS_NAMES,
 } from '../../constants/launches.js';
-import { SIGN_IN_LOG_FOLDERS, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
+import {
+  SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_ASSISTANT_SETTINGS_FOLDERS, SIGN_IN_LOG_FOLDERS,
+  SIGN_IN_LOGS_TO_SCAN,
+} from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_MAC, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, commands, parseElapsed, placeFromCommandLine, protocolLaunch,
-  saidTrue, shQuote, sshVia, writtenPlace,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, parseAccountScan, parseElapsed, placeFromCommandLine,
+  protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, writeLocalSettings, writtenPlace,
 } from './common.js';
 import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -47,6 +50,8 @@ const [, LOG_FOLDER_MAC] = SIGN_IN_LOG_FOLDERS;
 const PLACES_BELOW = below(TEST_COPIES_MACHINE_FOLDER_MAC, HOME);
 const CAPTURE_BELOW = below(RECORDINGS_CAPTURE_FOLDER_MAC, HOME);
 const LOGS_BELOW = below(LOG_FOLDER_MAC, HOME);
+const [, SETTINGS_FOLDER_MAC] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
+const SETTINGS_BELOW = below(SETTINGS_FOLDER_MAC, HOME);
 const POLLS = Math.round(STUDIO_CLOSE_MAC_KILL_GRACE_MS / STUDIO_HOST_STOP_POLL_MS);
 const escapeRegExp = (/** @type {string} */ s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const STUDIO_BINARY = new RegExp(`${escapeRegExp(MAC_PROCESS)}(?=\\s|$)`);
@@ -95,6 +100,23 @@ export function macStop(pid, file = null) {
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
+
+/**
+ * The account Studio's newest logs name (the newest log with a match), and
+ * that account's Assistant settings file: `LOG`, `USER`, then `FILE yes` and
+ * the file, or `FILE no`. Reads only, and only the start of each log.
+ */
+export const macStudioAccount = () => `cd "$HOME"/${LOGS_BELOW} 2>/dev/null && for f in $(ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN}); do `
+  + `u=$(head -c ${SIGN_IN_ACCOUNT_LOG_HEAD_BYTES} "$f" | grep -o -E ${shQuote(SIGN_IN_ACCOUNT_PATTERN)} | tail -1 | grep -o -E '[0-9]+' | tail -1); if [ -n "$u" ]; then echo "LOG $f"; echo "USER $u"; `
+  + `p="$HOME"/${shQuote(SETTINGS_BELOW)}/"$u".json; if [ -f "$p" ]; then echo "FILE yes"; cat "$p"; echo; else echo "FILE no"; fi; break; fi; done; echo ${MARK}true`;
+
+/**
+ * An account's Assistant settings come in raw on stdin: the old file is
+ * copied beside it first, then the new one replaces it in one move.
+ * @param {string} userId
+ */
+export const macAssistantSettingsWrite = (userId) => `d="$HOME"/${shQuote(SETTINGS_BELOW)} && mkdir -p "$d" && p="$d"/${checkUserId(userId)}.json && `
+  + `{ [ ! -f "$p" ] || cp -p "$p" "$p"${shQuote(SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)}; } && cat > "$p.part" && mv -f "$p.part" "$p" && echo ${MARK}true`;
 
 /**
  * A test copy's bytes come in raw on stdin; copies older than a few days go first.
@@ -180,6 +202,17 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
 
     async scanSignIn() { return sh(macSignInScan()); },
 
+    async readStudioAccount() {
+      if (ssh) return parseAccountScan(await sh(macStudioAccount()));
+      return readLocalAccount({ files, logs: local(LOGS_BELOW), settings: local(SETTINGS_BELOW), logName: new RegExp(STUDIO_HOST_SIGN_IN_LOG_NAME) });
+    },
+
+    async writeAssistantSettings(userId, text) {
+      if (!ssh) return writeLocalSettings({ files, folder: local(SETTINGS_BELOW), userId, text });
+      const [command, args] = ssh(macAssistantSettingsWrite(userId));
+      if (!saidTrue(await cmd.text(command, args, { input: Buffer.from(text, 'utf8') }))) throw new Error(`could not write ${SETTINGS_FOLDER_MAC}/${userId}.json on '${machine.id}'`);
+    },
+
     async readCapture(relative) {
       const segments = captureSegments(relative);
       if (!ssh) return files.readFile(path.join(local(CAPTURE_BELOW), ...segments));
@@ -188,3 +221,4 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
     },
   };
 }
+

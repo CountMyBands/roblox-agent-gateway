@@ -178,6 +178,16 @@ test('open_test_copy records its purpose from the intent, and the copy appears o
   assert.ok(playtests.body.timeline.some((e) => e.type === 'call' && e.tool === 'open_test_copy' && e.intent === 'Verify the edge cleanup fix'));
   const history = await g.api('GET', '/history');
   assert.ok(history.body.calls.some((c) => c.tool === 'open_test_copy'));
+
+  // HEALTH_CLOSED_WINDOW_HIDE_MS: close_studio on the copy takes it off the Devices map and the list at once.
+  const closed = json(await g.call('close_studio', { target_studio_id: target, intent: 'Done with the edge cleanup check' }));
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  const after = await g.api('GET', '/devices-map');
+  assert.equal(after.body.studios.some((s) => s.id === target), false, JSON.stringify(after.body.studios.map((s) => s.id)));
+  assert.equal(after.body.testCopies.some((c) => c.target === target && c.state === 'open'), false, JSON.stringify(after.body.testCopies));
+  assert.equal(after.body.machines.find((m) => m.id === 'agent').testCopiesOpen, 0);
+  const listed = json(await g.call('list_roblox_studios', {}));
+  assert.equal(listed.studios.some((s) => s.target_studio_id === target), false);
 });
 
 test('uploads: approved per image through the API; a device without permission is refused (403)', async () => {

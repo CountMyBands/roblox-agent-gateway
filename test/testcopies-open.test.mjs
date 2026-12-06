@@ -12,6 +12,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
+import { TEST_COPIES_BUILT_KEEP_MINUTES } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
@@ -35,7 +36,10 @@ async function setup(o = {}) {
   w.router.mode = o.mode ?? 'full'; // these tests are about what the gateway does in full mode; observe mode: test/testcopies-observe.test.mjs
   const repo = fs.mkdtempSync(path.join(w.dataDir, 'repo-'));
   fs.writeFileSync(path.join(repo, 'default.project.jsonc'), '{\n  // the game\n  "name": "Hollow Game",\n  "servePlaceIds": [555,],\n}\n');
-  const projects = { find: (p) => (p === 'harbor' ? { project: { id: 'harbor', name: 'Hollow Game', projectPath: path.join(repo, 'default.project.jsonc') } } : { error: `No Rojo project '${p}'.` }) };
+  const projects = {
+    find: (p) => (p === 'harbor' ? { project: { id: 'harbor', name: 'Hollow Game', projectPath: path.join(repo, 'default.project.jsonc') } } : { error: `No Rojo project '${p}'.` }),
+    list: () => [{ id: 'harbor', name: 'Hollow Game' }, { id: 'jb', name: 'Jungle Base' }],
+  };
   const roblox = fakeRoblox(o.roblox);
   const signIn = createSignIn({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost } });
   const launch = createLaunch({ ...w, now: w.clock.now, deps: { placeHost: w.placeHost, studios: w.studios, signIn: signIn.watch, sleep: w.clock.sleep, findUniverse: async (id) => id } });
@@ -118,6 +122,25 @@ test('copies made in the same second get distinct files; a fresh download is reu
   const c = await s.open({ project: 'harbor', open: false });
   assert.equal(c.snapshot.downloaded, true, 'a new save makes the earlier download stale');
   assert.match(c.next, /Open it with open_place/);
+});
+
+test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false is never listed or counted as a test copy, and is forgotten after a while unless opened', async () => {
+  const s = await setup();
+  const built = await s.open({ project: 'harbor', purpose: 'JB download check', open: false });
+  assert.equal(built.ok, true);
+  assert.deepEqual(s.tc.copies.list(), [], 'not on the map');
+  assert.equal(s.tc.copies.list({ built: true }).length, 1, 'still known, so open_place on its file keeps its purpose');
+  assert.equal(s.tc.copies.openCount(built.machine), 0, 'the machine card counts no copy');
+  // Opened later with open_place on its file: it is a test copy like the rest.
+  const opened = await s.launch.launcher.open({ machine: built.machine, file: built.file }, { testCopy: true });
+  assert.equal(opened.status, 'connected', JSON.stringify(opened));
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['JB download check', 'open']]);
+  assert.equal(s.tc.copies.openCount(built.machine), 1);
+  // Another one never opened is forgotten after TEST_COPIES_BUILT_KEEP_MINUTES.
+  const left = await s.open({ project: 'harbor', purpose: 'left built', open: false });
+  s.clock.advance(TEST_COPIES_BUILT_KEEP_MINUTES * 60 * 1000 + 1000);
+  assert.equal(s.tc.copies.list({ built: true }).some((c) => c.file === left.file), false);
+  assert.deepEqual(s.tc.copies.list().map((c) => c.purpose), ['JB download check']);
 });
 
 test('the hub Studio is always saved first (TEST_COPIES_SAVE_HUB_STUDIOS_FIRST), and a failed save warns', async () => {
@@ -278,8 +301,25 @@ test('a place file on the hub is copied without downloading; the place comes fro
   assert.match((await s.open({ project: 'harbor', place_file: src.replace('.rbxlx', '.txt') })).error, /must be a \.rbxl or \.rbxlx file/);
   assert.match((await s.open({ project: 'nope' })).error, /No Rojo project 'nope'/);
   assert.match((await s.open({ project: 'harbor', merge_repo: true })).error, /merge_repo is turned off/);
-  const id = await s.open({ project: 'harbor', place_id: 777, open: false });
-  assert.equal(id.snapshot.place_id, 777);
+  const id = await s.open({ project: 'harbor', place_id: 555, open: false });
+  assert.equal(id.snapshot.place_id, 555);
+  // TEST_COPIES_ONLY_PROJECT_PLACES: another game's place is never copied under this project's name, and nothing downloads.
+  const before = s.roblox.calls.length;
+  const other = await s.open({ project: 'harbor', place_id: 777, open: false });
+  assert.equal(other.ok, false);
+  assert.match(other.error, /^Place 777 is not Hollow Game's: its project serves only place 555\..*\(fixed in code: testCopies\.TEST_COPIES_ONLY_PROJECT_PLACES\)$/);
+  assert.equal(s.roblox.calls.length, before);
+  // TEST_COPIES_PLACE_FILE_MATCHES_PROJECT: a file named for another place or project is refused; one that says nothing, or names this one, is not.
+  const fileNamed = (name) => { const f = path.join(s.dataDir, name); fs.writeFileSync(f, '<roblox xml place>'); return f; };
+  const byId = await s.open({ project: 'harbor', place_file: fileNamed('777.rbxl'), open: false });
+  assert.match(byId.error, /^777\.rbxl looks like place 777, not Hollow Game\..*\(fixed in code: testCopies\.TEST_COPIES_PLACE_FILE_MATCHES_PROJECT\)$/);
+  assert.match((await s.open({ project: 'harbor', place_file: fileNamed('Download placeId 777.rbxl'), open: false })).error, /looks like place 777/);
+  const byName = await s.open({ project: 'harbor', place_file: fileNamed('Jungle_Base backup.rbxlx'), open: false });
+  assert.match(byName.error, /^Jungle_Base backup\.rbxlx looks like Jungle Base, not Hollow Game\. Copy Hollow Game from its own place/);
+  for (const ok of ['555.rbxl', 'HollowGame Jungle Base test.rbxl', 'Saved 20261205.rbxl']) {
+    assert.equal((await s.open({ project: 'harbor', place_file: fileNamed(ok), open: false })).ok, true, ok);
+  }
+  assert.equal(s.roblox.calls.length, before, 'a place file never downloads');
   assert.deepEqual(parseProjectJson('{"a": "// not a comment", /* c */ "b": [1,],}'), { a: '// not a comment', b: [1] });
 });
 
@@ -506,9 +546,21 @@ test('TEST_COPIES_BUILT_KEEP_MINUTES: a copy built with open: false (never opene
   const s = await setup();
   const r = await s.open({ project: 'harbor', open: false, purpose: 'download check' });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(s.tc.copies.list().map((c) => [c.purpose, c.state]), [['download check', 'built']]);
+  assert.deepEqual(s.tc.copies.list({ built: true }).map((c) => [c.purpose, c.state]), [['download check', 'built']]);
+  assert.deepEqual(s.tc.copies.list(), [], 'never on the list or Devices as a test copy');
   s.clock.advance(9 * 60 * 1000);
-  assert.equal(s.tc.copies.list().length, 1, 'still there within the window (an agent may open it)');
+  assert.equal(s.tc.copies.list({ built: true }).length, 1, 'still known within the window (an agent may open it)');
   s.clock.advance(2 * 60 * 1000);
-  assert.deepEqual(s.tc.copies.list(), [], 'gone from the list and Devices');
+  assert.deepEqual(s.tc.copies.list({ built: true }), [], 'forgotten');
+});
+
+test('TEST_COPIES_OPEN_FAILED_PLAIN: a copy that failed to open says so plainly and never points at another window', async () => {
+  const s = await setup();
+  const message = "Hollow Game on 'agent' never connected to Studio MCP (not listed in MCP 180 s).";
+  s.launch.launcher.open = async (spec) => ({ ok: false, status: 'failed', machine: spec.machine, closed: true, message });
+  const r = await s.open({ project: 'harbor' });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, message);
+  assert.equal(r.opened.status, 'failed');
+  assert.match(r.next, /^The test copy failed to open on agent, so there is no copy to playtest in\. Do not use another window \(not the user's own Studios, not one on its Start Page\)/);
 });

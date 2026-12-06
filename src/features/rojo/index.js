@@ -42,7 +42,7 @@ import {
   ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
-  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
+  ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
   ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS,
 } from '../../constants/rojo.js';
 
@@ -414,6 +414,8 @@ export function createFeature(ctx) {
     };
   }
 
+  /** Windows whose plugin the plugin API refused lately (an old plugin): fullId → when (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS). @type {Map<string, number>} */
+  const oldPlugins = new Map();
   const api = {
     list: () => projects.list(),
     /** Every project, each with its places (placesOf): the dashboard's list (the plugin API keeps list(), with no other machines' windows). */
@@ -515,6 +517,9 @@ export function createFeature(ctx) {
     /** The picker's choice. @param {string} id @param {{action?: *, target_studio_id?: *}} body */
     async pick(id, body = {}) {
       if (!byId(id)) return unknown();
+      // ROJO_PLUGIN_OLD_WINDOW_SEEN_MS: a window on an old plugin never syncs until it restarts.
+      const old = typeof body.target_studio_id === 'string' && body.action !== 'disconnect' ? api.pluginProblem(body.target_studio_id) : null;
+      if (old) return { ok: false, error: old.text, reason: old.reason, refused: true };
       const out = await sync.pick(id, { action: body.action, target_studio_id: body.target_studio_id, timeoutSeconds: ROJO_CONNECT_TIMEOUT_SECONDS });
       return out.ok ? out : { ...out, ...(out.reason ? { refused: true } : {}) };
     },
@@ -522,6 +527,31 @@ export function createFeature(ctx) {
     map: () => sync.map(),
     /** This window still runs an older plugin than the one on its machine: Devices shows ROJO_GATEWAY_PLUGIN_RESTART_TEXT. @param {string} fullId */
     pluginRestart: (fullId) => updates.restartNeeded(fullId),
+    /**
+     * The plugin API refused a request for no valid machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): the window it
+     * names (its studioId, else the one listed window on its placeId) runs an old plugin. Answers that window, or null.
+     * @param {{studioId?: *, placeId?: *}} body @returns {string|null}
+     */
+    pluginRefused(body) {
+      const rows = sync.snapshot().filter((r) => r.owner !== 'playSession' && r.owner !== 'startPage' && r.noPlaceOpen !== true);
+      const stamped = typeof body?.studioId === 'string' ? body.studioId : '';
+      let id = stamped && rows.some((r) => r.target_studio_id === stamped) ? stamped : null;
+      const placeId = Number(body?.placeId) || 0;
+      if (!id && placeId > 0) {
+        const same = rows.filter((r) => sync.windowPlaceId(r) === placeId);
+        if (same.length === 1) id = same[0].target_studio_id;
+      }
+      if (id) oldPlugins.set(id, now());
+      return id;
+    },
+    /** A request from this window passed the secret check: its plugin is current. @param {*} studioId */
+    pluginAccepted: (studioId) => { if (typeof studioId === 'string') oldPlugins.delete(studioId); },
+    /** Devices' per-window problem while its plugin was refused lately: {reason: 'oldPlugin', text}, else null. @param {string} fullId */
+    pluginProblem(fullId) {
+      const at = oldPlugins.get(fullId);
+      if (!at || now() - at > ROJO_PLUGIN_OLD_WINDOW_SEEN_MS) return null;
+      return { reason: 'oldPlugin', text: ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT };
+    },
   };
 
   const manager = managerPort === null ? null : createManager({ api, activity, port: managerPort });

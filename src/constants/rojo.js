@@ -267,6 +267,26 @@ export const ROJO_CONNECT_ONE_PER_STUDIO = true;
 export const ROJO_CONNECT_TAKEOVER_NOTICE = "Took Rojo project '{project}' over from Studio {previous} on '{previousMachine}'; that window no longer syncs it.";
 
 /**
+ * A Rojo project syncs only into a window of its own game: one whose published place is in the project's servePlaceIds.
+ *
+ * Why: Rojo replaces the folders it manages, so a sync into another game's window would overwrite that game's code.
+ * On 2026-12-05 the Devices panel offered "Move here" for a window it labelled "different game". Every way in is
+ * refused (the dashboard's move, rojo_connect, the plugin's own Connect), with no agent override. A window with no
+ * published place (PlaceId 0: a test copy or a local file) and a project with no servePlaceIds are allowed. The
+ * Devices map marks each window compatible: true/false so the panel can hide the others.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Never sync a project into a different game")
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Map, Projects, the Studio plugin
+ * Agents are told: ROJO_CONNECT_SAME_GAME_ONLY_TEXT.
+ */
+export const ROJO_CONNECT_SAME_GAME_ONLY = true;
+
+/**
+ * The plain reason ROJO_CONNECT_SAME_GAME_ONLY gives, on the dashboard and to agents; {window}, {project} and {place} are filled in at runtime.
+ */
+export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {project} only syncs into {place}';
+
+/**
  * Don't sync into the user's own Studio unasked.
  *
  * Why: Syncing replaces folders in that Studio, so agents leave the user's (autoPick off) Studios alone unless asked.
@@ -861,6 +881,23 @@ export const ROJO_PLUGIN_SECRETS_PER_MACHINE = 2;
  * Applies to: rojo_connect, Projects
  */
 export const ROJO_PLUGIN_API_REQUIRES_SECRET = true;
+
+/**
+ * A window whose plugin the plugin API refused for no valid machine secret shows "old plugin" this long after the last refusal (ms).
+ *
+ * Why: A plugin from before the gateway's install (or from before it was reinstalled) is refused on every poll, and only restarting that
+ * window loads the gateway's current plugin. The refusal answers reason: 'oldPlugin' with a plain sentence, and Devices marks the window
+ * (pluginProblem) so the dashboard can offer Restart; the mark goes once that window's requests pass or stop.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Plugin-mismatch reason")
+ * Applies to: the Studio plugin, Devices, Projects
+ * Agents are told: ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT.
+ */
+export const ROJO_PLUGIN_OLD_WINDOW_SEEN_MS = 120_000;
+
+/**
+ * The sentence the plugin and Devices show when ROJO_PLUGIN_OLD_WINDOW_SEEN_MS acts.
+ */
+export const ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT = 'This window runs an old plugin. Restart it to sync.';
 
 /**
  * Another machine's plugin gets only the panel's routes on the plugin API.

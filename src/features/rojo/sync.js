@@ -24,7 +24,7 @@ import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
 import {
-  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
+  ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
   ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
@@ -146,6 +146,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @param {Project} project @param {Target} target @param {{picked?: boolean}} [o] @returns {DecisionInit|null}
    */
   function accessRefusal(project, target, { picked = false } = {}) {
+    const game = gameRefusal(project, target);
+    if (game) return game;
     const host = projects.hostOf(project);
     const machines = router.enabled().map((b) => b.id);
     const hub = router.hub();
@@ -154,6 +156,56 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const choice = linkFor(project, target.machine);
     if (choice.refusal) return { ...choice.refusal, studio: target.fullId };
     return null;
+  }
+
+  /**
+   * The places a project serves, for people: the name a listed window gives each one, else "place <id>".
+   * @param {number[]} serves @param {StudioRow[]} rows
+   */
+  function servedPlaces(serves, rows) {
+    const names = serves.map((id) => {
+      const row = rows.find((r) => windowPlaceId(r) === id);
+      return (row && (stripPlaceIdSuffix(row.place?.name) || windowName(row))) || `place ${id}`;
+    });
+    return [...new Set(names)].join(' or ');
+  }
+
+  /**
+   * ROJO_CONNECT_SAME_GAME_ONLY: why this window is another game than the project's, as a DecisionInit, or null. A
+   * window with no published place (PlaceId 0) and a project with no servePlaceIds pass.
+   * @param {Project} project @param {Target} target @param {StudioRow[]} [rows] the Studio list (default: now)
+   * @returns {DecisionInit|null}
+   */
+  function gameRefusal(project, target, rows = snapshot()) {
+    if (!ROJO_CONNECT_SAME_GAME_ONLY) return null;
+    const row = rows.find((r) => r.target_studio_id === target.fullId) ?? null;
+    const placeId = windowPlaceId(row);
+    if (!placeId) return null;
+    const serves = projects.publicProject(project).placeIds ?? [];
+    if (!serves.length || serves.includes(placeId)) return null;
+    const window = windowName(row) ?? target.fullId;
+    const text = fill(ROJO_CONNECT_SAME_GAME_ONLY_TEXT, { window, project: project.name, place: servedPlaces(serves, rows) });
+    return {
+      constant: 'rojo.ROJO_CONNECT_SAME_GAME_ONLY', action: 'refuse', machine: target.machine, studio: target.fullId,
+      summary: `Refused Rojo sync of '${project.name}' into ${target.fullId}: ${text}`, agentText: text,
+      detail: { project: project.id, windowPlaceId: placeId, servePlaceIds: serves.join(', ') },
+    };
+  }
+
+  /**
+   * Whether a project may sync into each listed window as far as its game goes (ROJO_CONNECT_SAME_GAME_ONLY), for the
+   * Devices map: one row per window that could hold a sync (not a play session or a Start Page). No Studio is asked.
+   * @param {string} projectId @returns {{target_studio_id: string, compatible: boolean, why?: string}[]}
+   */
+  function compatibility(projectId) {
+    const found = projects.find(projectId);
+    const project = 'project' in found ? found.project : null;
+    if (!project || project.id !== projectId) return [];
+    const rows = snapshot();
+    return rows.filter((s) => s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true).map((s) => {
+      const no = gameRefusal(project, { fullId: s.target_studio_id, machine: s.machine }, rows);
+      return { target_studio_id: s.target_studio_id, compatible: !no, ...(no ? { why: /** @type {string} */ (no.agentText) } : {}) };
+    });
   }
 
   /**
@@ -476,7 +528,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     sweep();
     const holder = leases.holderOf(project.id);
     const placeIds = projects.publicProject(project).placeIds ?? [];
-    const windows = snapshot()
+    const rows = snapshot();
+    const windows = rows
       .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
       .map((s) => {
         const target = { fullId: s.target_studio_id, machine: s.machine };
@@ -488,6 +541,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
           kind: s.testCopy ? 'testCopy' : gatewayWindow(s.target_studio_id) ? 'opened' : 'user',
           holds: holder?.studioId === s.target_studio_id,
           placeMatches: placeId !== null && placeIds.includes(placeId),
+          // ROJO_CONNECT_SAME_GAME_ONLY: false for another game's window (never offered a move).
+          compatible: !gameRefusal(project, target, rows),
           allowed: !no,
           ...(pickOnly(s.machine) ? { pickOnly: true } : {}),
           ...(no ? { why: no.summary, reason: no.rule ?? no.constant } : {}),
@@ -517,7 +572,12 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
         const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', picked: true, timeoutSeconds });
         return out.error ? { ok: false, error: out.error, previous: out.previous } : { ok: true, action, report: out.report, previous: out.previous, holder: holderView(leases.holderOf(project.id)) };
       } catch (e) {
-        if (e instanceof RuleRefusal) return { ok: false, error: e.message, reason: e.decision.rule ?? e.decision.constant };
+        if (e instanceof RuleRefusal) {
+          const reason = e.decision.rule ?? e.decision.constant;
+          // ROJO_CONNECT_SAME_GAME_ONLY: the plain sentence, for the person who pressed Move.
+          if (reason === 'rojo.ROJO_CONNECT_SAME_GAME_ONLY') return { ok: false, error: e.decision.agentText, reason, differentGame: true };
+          return { ok: false, error: e.message, reason };
+        }
         throw e;
       }
     }
@@ -556,6 +616,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       return {
         project: p.id, name: p.name, label: p.label, host: p.machine, port: p.port, state: p.state, link: l?.link ?? 'thisPC',
         holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port), syncDown: downOf(p.id),
+        // ROJO_CONNECT_SAME_GAME_ONLY: every window it could sync into, compatible false for another game's.
+        candidates: compatibility(p.id),
       };
     });
     // Leases on projects no longer configured (removed while synced).
@@ -566,7 +628,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep,
     windowName, windowPlaceId,
     dropped, back, forgetDown, downOf, codeWarning,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */

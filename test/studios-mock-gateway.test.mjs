@@ -18,7 +18,8 @@ test('real backends: a stuck Studio is quarantined and answered for, and a playt
     ],
   });
   const { rules, activity, router } = g.gw;
-  const studios = createStudios({ rules, activity, router, machines: g.gw.backends });
+  // mac:alpha stands for a window the gateway opened: agents start Play only there (PLAYTESTS_ONLY_GATEWAY_WINDOWS).
+  const studios = createStudios({ rules, activity, router, machines: g.gw.backends, deps: { hooks: { openedAs: (id) => (id === 'mac:alpha' ? { launched: true } : null) } } });
   const playtests = createPlaytests({ rules, activity, router, deps: { studios: studios.studios, sleep: async () => {} } });
   t.after(async () => { playtests.stop(); studios.stop(); await g.close(); });
   const tool = (name) => [...studios.tools, ...playtests.tools].find((x) => x.name === name);

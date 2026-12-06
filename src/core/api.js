@@ -177,8 +177,26 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     return null;
   };
 
+  /**
+   * A machine's red alerts: [{id, sev, text, cause, since}]. studioMcpOff: Studio's MCP server is off for the signed-in
+   * account and was not turned on (SIGN_IN_STUDIO_MCP_OFF); copiesNotConnecting: test copies failed one after another
+   * (TEST_COPIES_NOT_CONNECTING_AFTER).
+   * @param {string} machine
+   */
+  function machineAlerts(machine) {
+    /** @type {{id: string, sev: 'crit', text: string, cause: string|null, since: string|null}[]} */
+    const out = [];
+    const mcp = signIn.studioMcp?.states.get(machine);
+    if (mcp?.problem) out.push({ id: 'studioMcpOff', sev: 'crit', text: mcp.problem, cause: mcp.why, since: mcp.since ? new Date(mcp.since).toISOString() : null });
+    const copies = features.launch?.copyStreaks?.alertOf(machine);
+    if (copies) out.push(copies);
+    return out;
+  }
+
   async function devicesMap() {
     studios.studios.refreshInBackground?.();
+    // HEALTH_MAP_LIST_REFRESH_MS: windows that closed on their own leave the map within a few seconds.
+    studios.studios.refreshListsInBackground?.();
     const hub = router.hub();
     const listed = studios.studios.snapshot();
     // Each copy's idle-close time (TEST_COPIES_IDLE_CLOSE_MINUTES after its last call), for "Closes in N min".
@@ -235,6 +253,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         lastAgentCallAt: agentCalls.get(s.target_studio_id) ?? null,
         // Still on an older Studio plugin than the one on its machine: Devices shows "Restart Studio to finish the update".
         ...(rojo?.api.pluginRestart?.(s.target_studio_id) ? { pluginRestart: true } : {}),
+        // Its plugin was refused lately for no valid machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): {reason: 'oldPlugin', text}.
+        ...(rojo?.api.pluginProblem?.(s.target_studio_id) ? { pluginProblem: rojo.api.pluginProblem(s.target_studio_id) } : {}),
       };
     });
     const enrichedCopies = copies.map((c) => {
@@ -281,6 +301,12 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
+        // Copies open or being made there, as the limit counts them (never a copy built with open: false).
+        testCopiesOpen: testCopies.copies.openCount?.(b.id) ?? null,
+        // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
+        studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
+        // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
+        alerts: machineAlerts(b.id),
         projects: [...groups.values()],
       };
     });

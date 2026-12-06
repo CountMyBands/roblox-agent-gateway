@@ -25,15 +25,16 @@ import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
 } from '../../constants/health.js';
 import { PLAYTESTS_TRANSITION_TOOLS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../../constants/playtests.js';
 import { TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT } from '../../constants/tools.js';
+import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../../constants/launches.js';
 import {
-  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
+  AGENT_TEXT_INSTRUCTIONS_NO_MACHINES, AGENT_TEXT_NOTES_AUTO_PICK_OFF, AGENT_TEXT_NOTES_START_PAGE, AGENT_TEXT_NOTES_TEST_COPY, AGENT_TEXT_NOTES_USER_STUDIO, AGENT_TEXT_NOTES_UNRESPONSIVE_STATE,
   AGENT_TEXT_NOTES_UNRESPONSIVE_STUDIO,
 } from '../../constants/agentText.js';
 
@@ -123,8 +124,23 @@ export function createFeature(ctx) {
   const pinging = new Set();
   /** @type {Map<string, Promise<boolean>>} in-flight single-machine Studio list refreshes */
   const refreshingMachine = new Map();
+  /** Once the feature stops (the gateway closing), no background refresh starts: a call would reconnect its machine. */
+  let stopped = false;
   /** @type {Set<(fullId: string) => void>} */
   const goneListeners = new Set();
+  /** @type {Map<string, number>} windows the gateway closed → when (HEALTH_CLOSED_WINDOW_HIDE_MS) */
+  const closedAt = new Map();
+  /** @type {Map<string, number>} machine → when its Studio list was last noted (HEALTH_MAP_LIST_REFRESH_MS) */
+  const listedAt = new Map();
+
+  /** A window the gateway closed a moment ago: its machine's list is not believed about it yet. @param {string} fullId */
+  const recentlyClosed = (fullId) => {
+    const at = closedAt.get(fullId);
+    if (at === undefined) return false;
+    if (clock.now() - at < HEALTH_CLOSED_WINDOW_HIDE_MS) return true;
+    closedAt.delete(fullId);
+    return false;
+  };
 
   /** @param {string} fullId */
   const machineOf = (fullId) => { const i = fullId.indexOf(':'); return i > 0 ? fullId.slice(0, i) : null; };
@@ -403,8 +419,10 @@ export function createFeature(ctx) {
   function noteListed(machine, studios) {
     const previous = listed.get(machine) || new Map();
     const current = new Map();
+    listedAt.set(machine, clock.now());
     for (const s of studios) {
       const fullId = `${machine}:${s.id}`;
+      if (recentlyClosed(fullId)) continue;
       current.set(fullId, { firstSeenAt: previous.get(fullId)?.firstSeenAt ?? clock.now(), name: s.name ?? null });
     }
     listed.set(machine, current);
@@ -477,6 +495,7 @@ export function createFeature(ctx) {
 
   /** Kicks off non-blocking place probes and process refreshes for newly listed/unidentified Studios (used by /api/devices-map). */
   function refreshInBackground() {
+    if (stopped) return; // a stopped gateway starts nothing new: a call would bring its machine's MCP back up
     for (const [machine, seen] of listed) {
       let needProcs = false;
       let forceProcs = false;
@@ -513,6 +532,8 @@ export function createFeature(ctx) {
     /** @type {StudioRow[]} */
     const studios = [];
     for (const row of rows) {
+      // HEALTH_CLOSED_WINDOW_HIDE_MS: a window the gateway just closed is not handed out again.
+      if (recentlyClosed(row.target_studio_id)) continue;
       const machine = /** @type {string} */ (machineOf(row.target_studio_id));
       const id = row.target_studio_id.slice(machine.length + 1);
       // The router names an untitled window by its id.
@@ -640,7 +661,8 @@ export function createFeature(ctx) {
         // A test copy is its agent's own, whatever its machine's autoPick.
         ...(testCopy ? { testCopy: true, testCopyNote: AGENT_TEXT_NOTES_TEST_COPY } : autoPick(machine) ? {} : { autoPick: false, autoPickNote: AGENT_TEXT_NOTES_AUTO_PICK_OFF }),
         ...(compactSession ? { playSession: compactSession } : {}),
-        ...(owner === 'startPage' ? { startPage: true } : {}),
+        ...(owner === 'startPage' ? { startPage: true, startPageNote: AGENT_TEXT_NOTES_START_PAGE } : {}),
+        ...(owner === 'user' && !testCopy ? { userStudio: true, userStudioNote: AGENT_TEXT_NOTES_USER_STUDIO } : {}),
         ...(playSessions?.length ? { playSessions } : {}),
         ...(rojo?.length ? { rojo } : {}),
         place: place ? { placeId: place.placeId, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId, ...(placeStale ? { stale: true } : {}) } : null,
@@ -653,7 +675,7 @@ export function createFeature(ctx) {
     /** @type {Record<string, string>} */
     const notes = {};
     for (const studio of /** @type {Record<string, *>[]} */ (studios)) {
-      for (const [field, key] of [['agentPlayNote', 'agentPlay: false'], ['autoPickNote', 'autoPick: false'], ['testCopyNote', 'testCopy: true']]) {
+      for (const [field, key] of [['agentPlayNote', 'agentPlay: false'], ['autoPickNote', 'autoPick: false'], ['testCopyNote', 'testCopy: true'], ['startPageNote', 'startPage: true'], ['userStudioNote', 'userStudio: true']]) {
         if (studio[field] == null) continue;
         notes[key] ??= studio[field];
         delete studio[field];
@@ -662,7 +684,7 @@ export function createFeature(ctx) {
     const problems = payload.problems.length ? { problems: payload.problems } : {};
     if (args.compact === true) {
       const rows = /** @type {Record<string, *>[]} */ (studios).map((s) => [s.target_studio_id, s.name, s.place?.placeId ?? null,
-        [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy', s.playSession && 'playSession', s.startPage && 'startPage'].filter(Boolean).join(',')]);
+        [s.state !== 'ok' && s.state, s.agentPlay === false && 'noPlay', s.autoPick === false && 'noAutoPick', s.testCopy && 'testCopy', s.playSession && 'playSession', s.startPage && 'startPage', s.userStudio && 'userStudio'].filter(Boolean).join(',')]);
       const machines = payload.machines.map((m) => `${m.name}:${m.state}${m.hub ? ',hub' : ''}${m.autoPick === false ? ',noAutoPick' : ''}`);
       return textResult(JSON.stringify({ machines, columns: ['target_studio_id', 'name', 'placeId', 'flags'], studios: rows, ...problems }));
     }
@@ -779,12 +801,12 @@ export function createFeature(ctx) {
     const existing = refreshingMachine.get(machine);
     if (existing) return existing;
     const backend = backendOf(machine);
-    if (!backend || !backend.enabled || backend.state !== 'connected') return false;
+    if (stopped || !backend || !backend.enabled || backend.state !== 'connected') return false;
     const p = (async () => {
       try {
         const result = await backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS);
         const rows = result.isError ? null : parseListed(result);
-        if (!rows) return false;
+        if (!rows || stopped) return false;
         noteListed(machine, rows);
         refreshInBackground();
         return true;
@@ -792,6 +814,64 @@ export function createFeature(ctx) {
     })().finally(() => { refreshingMachine.delete(machine); });
     refreshingMachine.set(machine, p);
     return p;
+  }
+
+  /**
+   * The gateway closed this window (close_studio, the dashboard's Close, a test copy's close): it leaves the list now,
+   * with everything that follows a window leaving (its Rojo grace, its test copy's slot), and its machine's list is not
+   * believed about it for HEALTH_CLOSED_WINDOW_HIDE_MS.
+   * @param {string} fullId
+   */
+  function closed(fullId) {
+    const machine = machineOf(fullId);
+    if (!machine) return;
+    closedAt.set(fullId, clock.now());
+    if (listed.get(machine)?.has(fullId)) forget(fullId);
+  }
+
+  /**
+   * HEALTH_MAP_LIST_REFRESH_MS: while the Devices map is read, each connected machine's Studio list is asked again in
+   * the background when it is older than that, so windows that closed on their own drop within a few seconds.
+   */
+  function refreshListsInBackground() {
+    if (stopped) return;
+    for (const b of router.enabled()) {
+      if (b.state !== 'connected') continue;
+      if (clock.now() - (listedAt.get(b.id) ?? 0) < HEALTH_MAP_LIST_REFRESH_MS) continue;
+      listedAt.set(b.id, clock.now()); // asked now: the next map read doesn't ask again while this one runs
+      void refreshMachine(b.id).catch(() => {});
+    }
+  }
+
+  /**
+   * A window on the machine first listed at or after `since`, listed for
+   * STUDIO_LAUNCH_START_PAGE_SETTLE_MS, that answers "Place is not open" when
+   * asked now: a launch that came up on Studio's Start Page
+   * (STUDIO_LAUNCH_START_PAGE_FAIL_MS). Windows a test copy or a place file
+   * names are loading a place, so they are never it. Its id, else null.
+   * @param {string} machine @param {number} since @returns {Promise<string|null>}
+   */
+  async function startPageWindow(machine, since) {
+    for (const [fullId, s] of listed.get(machine) ?? []) {
+      if (s.firstSeenAt < since || clock.now() - s.firstSeenAt < STUDIO_LAUNCH_START_PAGE_SETTLE_MS) continue;
+      if (recentlyClosed(fullId) || health.blocked(fullId) || hooks.testCopyOf?.(fullId) || /\.rbxlx?$/i.test(String(s.name ?? ''))) continue;
+      const entry = await places.probe(fullId).catch(() => null);
+      if (entry?.noPlaceOpen) return fullId;
+    }
+    return null;
+  }
+
+  /**
+   * Who a listed window belongs to, from what is already known (no Studio is asked): testCopy, agent (open_place),
+   * playSession, startPage, user, or unknown. @param {string} fullId @returns {import('./identity.js').StudioOwner}
+   */
+  function ownerOf(fullId) {
+    if (hooks.testCopyOf?.(fullId)) return 'testCopy';
+    const machine = machineOf(fullId);
+    const seen = machine ? listed.get(machine) : null;
+    if (!machine || !seen?.has(fullId)) return 'unknown';
+    const rows = [...seen].map(([id, s]) => ({ target_studio_id: id, listedName: s.name, firstSeenAt: s.firstSeenAt }));
+    return resolveMachine(machine, rows, processCache.get(machine)?.list ?? null).get(fullId)?.owner ?? 'unknown';
   }
 
   /** The dashboard's view: every listed Studio from what is already known (no Studio is asked). */
@@ -824,8 +904,8 @@ export function createFeature(ctx) {
   }
 
   const studios = {
-    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, processOf, refreshInBackground, refreshMachine,
-    guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
+    parse, withStudioId, machineOf, isListed, status, busy, inUse, studioState, studioClosed, list, snapshot, noteListed, forget, closed, startPageWindow, processOf, refreshInBackground, refreshListsInBackground, refreshMachine,
+    ownerOf, guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
     /** @param {string} fullId @returns {number|null} */
@@ -878,7 +958,7 @@ export function createFeature(ctx) {
     tools: [listToolDef],
     studios,
     start() {},
-    stop() { health.shutdown(); },
+    stop() { stopped = true; health.shutdown(); },
   };
 }
 

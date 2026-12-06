@@ -23,18 +23,19 @@ import path from 'node:path';
 import { purposeFrom } from '../../core/testCopy.js';
 import { fill } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, sameFile } from '../../machines/placeHost.js';
-import { projectPlaceId } from './project.js';
+import { placeFileMismatch, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
   TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
-  TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
+  TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
+  TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -51,7 +52,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @typedef {import('../launch/studios.js').StudioAccess} StudioAccess
  * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
  *
- * @typedef {{id: string, name: string, projectPath?: string}} Project
+ * @typedef {{id: string, name: string, projectPath?: string, placeIds?: number[]|null}} Project
  *
  * @typedef {object} DownloadCredentials
  * @property {string} [apiKey]   the Place downloads key ('' when held)
@@ -120,8 +121,11 @@ async function defaultGitState(folder) {
  * @param {() => number} [o.now]
  * @param {import('../launch/observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is made, closed or deleted unless the gateway is in full mode
  * @param {TestCopiesDeps} o.deps
+ * @param {(targetStudioId: string) => void} [o.onClosed]  a copy's window it closed (or found closed) leaves the Studio list now (HEALTH_CLOSED_WINDOW_HIDE_MS)
  */
-export function createTestCopies({ rules, activity, router, dataDir, launcher, hostFor, studios, guard, signIn = null, now = Date.now, deps }) {
+export function createTestCopies({ rules, activity, router, dataDir, launcher, hostFor, studios, guard, signIn = null, now = Date.now, deps, onClosed = () => {} }) {
+  /** @param {string} id */
+  const gone = (id) => { try { onClosed(id); } catch { /* the list catches up on its own */ } };
   const root = path.join(dataDir, 'places');
   const snapshotDir = path.join(root, 'snapshots');
   const copyDir = path.join(root, 'copies');
@@ -530,10 +534,29 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       placeFile = path.resolve(String(args.place_file).trim());
       if (TEST_COPIES_PLACE_FILE_HUB_ONLY && !isPlaceFile(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: 'Refused a test copy: place_file is not a place file', agentText: 'place_file must be a .rbxl or .rbxlx file on the hub PC.' });
       if (!fs.existsSync(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: `Refused a test copy: no file at '${placeFile}' on the hub`, agentText: `There is no file at '${placeFile}' on the hub PC.` });
+      // TEST_COPIES_PLACE_FILE_MATCHES_PROJECT: a file named for another place or project is not this project's.
+      const wrong = TEST_COPIES_PLACE_FILE_MATCHES_PROJECT ? placeFileMismatch(project, placeFile, servedPlaceIds(project), deps.projects.list?.() ?? []) : null;
+      if (wrong) {
+        const other = wrong.placeId ? `place ${wrong.placeId}` : /** @type {string} */ (wrong.other);
+        return refuse({
+          constant: 'testCopies.TEST_COPIES_PLACE_FILE_MATCHES_PROJECT', summary: `Refused a test copy of ${project.name} from ${baseName(placeFile)}: it looks like ${other}`,
+          agentText: fill(TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT, { file: baseName(placeFile), other, project: project.name }),
+          detail: { project: project.id, placeFile },
+        });
+      }
     } else {
       placeId = args.place_id != null ? Number(args.place_id) : projectPlaceId(project);
       if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) {
         return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_ID_FROM_PROJECT', summary: `Refused a test copy of ${project.name}: no place to copy`, agentText: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: project.name }) });
+      }
+      // TEST_COPIES_ONLY_PROJECT_PLACES: never another game's place under this project's name.
+      const served = servedPlaceIds(project);
+      if (TEST_COPIES_ONLY_PROJECT_PLACES && served.length && !served.includes(/** @type {number} */ (placeId))) {
+        return refuse({
+          constant: 'testCopies.TEST_COPIES_ONLY_PROJECT_PLACES', summary: `Refused a test copy of ${project.name} from place ${placeId}: ${project.name} serves only ${served.join(', ')}`,
+          agentText: fill(TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, { placeId, project: project.name, served: served.map((id) => `place ${id}`).join(' or ') }),
+          detail: { project: project.id, placeId, servePlaceIds: served.join(', ') },
+        });
       }
     }
     let reuseSeconds = Number.isFinite(Number(args.reuse_snapshot_seconds)) && args.reuse_snapshot_seconds !== null ? Math.max(0, Number(args.reuse_snapshot_seconds)) : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
@@ -618,8 +641,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         }
       }
     }
+    // TEST_COPIES_OPEN_FAILED_PLAIN: a copy that failed to open says so, and never sends the agent to another window.
+    const failed = TEST_COPIES_OPEN_FAILED_PLAIN && value.opened && !value.opened.ok;
+    if (failed) value.error = String(value.opened.message ?? value.opened.error ?? `open_place answered ${value.opened.status}`);
     value.next = value.opened?.target_studio_id
       ? fill(TEST_COPIES_NEXT_STEP_TEXT, { target: value.opened.target_studio_id })
+      : failed
+        ? fill(TEST_COPIES_OPEN_FAILED_TEXT, { machine })
       : args.open === false
         ? `Open it with open_place { machine: '${machine}', file } when you want it.`
         : 'The window is not connected yet; follow opened.status (call open_place with the same machine and file to keep waiting).';
@@ -700,6 +728,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       launcher.markClosed(id, 'test copy found already closed');
       lastUsed.delete(id);
       forget(copy.machine, copy.file);
+      gone(id);
       wake();
       return { ok: true, target_studio_id: id, closed: false, message: "That test copy's window is already closed." };
     }
@@ -710,6 +739,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     spared.delete(id);
     launcher.markClosed(id, `test copy closed${why ? `: ${why}` : ''}`);
     forget(copy.machine, copy.file);
+    gone(id);
     wake();
     const summary = `closed ${baseName(copy.file)}${copy.purpose ? ` ("${copy.purpose}")` : ''} (pid ${proc.pid})${why ? `: ${why}` : ''}`;
     if (reason) activity.decide({ ...reason, action: 'close', machine: copy.machine, studio: id, summary });
@@ -858,10 +888,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * has closed or never connected drop out, and so do opened copies whose
    * launch record is gone (pruned, or the launch never started) once they
    * are no longer being made: they would otherwise show 'starting' and hold
-   * a slot for good.
+   * a slot for good. A copy built with open: false and never opened is not a
+   * test copy on any list (TEST_COPIES_BUILT_KEEP_MINUTES) unless built: true;
+   * once opened (open_place on its file) it follows its launch like the rest.
+   * @param {{built?: boolean}} [o]
    * @returns {ListedCopy[]}
    */
-  function list() {
+  function list({ built = false } = {}) {
     const t = now();
     /** @type {ListedCopy[]} */
     const out = [];
@@ -869,16 +902,18 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     for (const [key, r] of registry) {
       const launch = launcher.stateOf(r.machine, r.file);
       const ended = launch ? ['closed', 'failed', 'open_without_mcp'].includes(launch.outcome) : r.opened && !making(r);
-      // A copy built with open: false leaves after TEST_COPIES_BUILT_KEEP_MINUTES (never while it is being opened).
-      const stale = !r.opened && !making(r) && t - Date.parse(r.openedAt) > Math.min(TEST_COPIES_BUILT_KEEP_MINUTES * MINUTE, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY);
+      // A copy built with open: false leaves after TEST_COPIES_BUILT_KEEP_MINUTES (never while it is being opened, nor once open_place opened its file).
+      const stale = !r.opened && !launch && !making(r) && t - Date.parse(r.openedAt) > Math.min(TEST_COPIES_BUILT_KEEP_MINUTES * MINUTE, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS * DAY);
       if (ended || stale) { registry.delete(key); changed = true; continue; }
       const target = launch?.outcome === 'connected' ? launch.targetStudioId ?? r.target : r.target;
+      const state = !r.opened && !launch ? 'built' : target && launch?.outcome === 'connected' ? 'open' : 'starting';
+      if (state === 'built' && !built) continue;
       const used = target ? lastUsed.get(target) : undefined;
       out.push({
         target: target ?? '', machine: r.machine, file: r.file, pid: launch?.pid ?? r.pid ?? undefined,
         placeId: r.placeId ?? undefined, project: r.project ?? undefined, purpose: r.purpose,
         openedAt: r.openedAt, lastUsedAt: used ? new Date(used).toISOString() : r.openedAt,
-        state: !r.opened ? 'built' : target && launch?.outcome === 'connected' ? 'open' : 'starting',
+        state,
       });
     }
     if (changed) saveRegistry();
@@ -889,7 +924,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
   // downloadPlace: a place's latest saved version, for the window panel's Publish (launch/publish.js).
-  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget, downloadPlace: download };
+  /** Copies open or being made on a machine, as testCopies.maxPerMachine counts them (the Devices card's "N of M"). @param {string} machine */
+  const openCount = (machine) => openOn(machine);
+
+  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download };
 }
 
 /** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

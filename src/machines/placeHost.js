@@ -50,6 +50,10 @@ import { createMacHost } from './hosts/mac.js';
  *   writes a place file into the machine's test-copy folder and answers its path there
  * @property {() => Promise<string>} scanSignIn
  *   Studio's newest logs' sign-in lines, as `LOG <name>` / `PLACE <path>` / matching lines (features/signIn/scan.js)
+ * @property {() => Promise<import('./hosts/common.js').StudioAccount|null>} [readStudioAccount]
+ *   the Roblox account the newest Studio log names and its AssistantSettings file (null: not readable on this machine)
+ * @property {(userId: string, text: string) => Promise<void>} [writeAssistantSettings]
+ *   replaces that account's AssistantSettings file, the old one kept beside it (SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)
  * @property {(relative: string|string[]) => Promise<Buffer>} [readCapture]
  *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
  *

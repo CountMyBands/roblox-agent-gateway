@@ -14,7 +14,7 @@ import {
 } from '../../constants/agentText.js';
 import {
   PLAYTESTS_AGENT_PLAY_SETTING_EVERYWHERE_TEXT, PLAYTESTS_AGENT_PLAY_SETTING_MACHINE_TEXT, PLAYTESTS_AGENT_PLAY_WHERE_EVERYWHERE_TEXT,
-  PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT,
+  PLAYTESTS_AGENT_PLAY_WHERE_MACHINE_TEXT, PLAYTESTS_ONLY_GATEWAY_WINDOWS, PLAYTESTS_ONLY_GATEWAY_WINDOWS_TEXT,
 } from '../../constants/playtests.js';
 
 /**
@@ -70,6 +70,27 @@ export function playRefusal({ rules, fullId, label }) {
       rule: RULE, action: 'refuse', machine, studio: fullId,
       summary: `Refused Play on ${fullId}: agents may not start Play ${everywhere ? 'on any machine' : `on '${machine}'`}`,
       agentText: text, detail: { target: fullId, machine, everywhere },
+    },
+  };
+}
+
+/**
+ * PLAYTESTS_ONLY_GATEWAY_WINDOWS: null when agents may start Play in this window; otherwise the refusal and its
+ * Decision. Refuses a window on its Start Page and the user's own Studio; one whose owner can't be told passes.
+ * @param {{fullId: string, owner: string|null|undefined}} o
+ * @returns {{refusal: {ok: false, status: 'refused', reason: 'not_a_test_copy', target_studio_id: string, owner: string, error: string}, decision: DecisionInit}|null}
+ */
+export function windowRefusal({ fullId, owner }) {
+  if (!PLAYTESTS_ONLY_GATEWAY_WINDOWS || (owner !== 'startPage' && owner !== 'user')) return null;
+  const machine = fullId.slice(0, fullId.indexOf(':'));
+  const what = owner === 'startPage' ? 'a Studio on its Start Page (no place open)' : "the user's own Studio";
+  const text = fill(PLAYTESTS_ONLY_GATEWAY_WINDOWS_TEXT, { target: fullId, what });
+  return {
+    refusal: { ok: false, status: 'refused', reason: 'not_a_test_copy', target_studio_id: fullId, owner, error: text },
+    decision: {
+      constant: 'playtests.PLAYTESTS_ONLY_GATEWAY_WINDOWS', action: 'refuse', machine, studio: fullId,
+      summary: `Refused Play on ${fullId}: it is ${what}, not a window the gateway opened`,
+      agentText: text, detail: { target: fullId, owner },
     },
   };
 }

@@ -97,15 +97,19 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
   const c = w.feature.api.windows(w.id);
   assert.equal(c.project.id, w.id);
   assert.deepEqual({ id: c.holder.target_studio_id, userStudio: c.holder.userStudio, by: c.holder.by }, { id: 'win:copy', userStudio: false, by: 'agent' });
-  assert.deepEqual(c.windows.map((x) => [x.target_studio_id, x.kind, x.holds, x.placeMatches, x.allowed]), [
-    ['win:copy', 'testCopy', true, true, true],
-    ['agent:mac', 'user', false, true, true],
-    ['win:alex', 'user', false, true, true],
-    ['win:opened', 'opened', false, true, true],
-    ['win:other', 'user', false, false, true],
+  assert.deepEqual(c.windows.map((x) => [x.target_studio_id, x.kind, x.holds, x.placeMatches, x.compatible, x.allowed]), [
+    ['win:copy', 'testCopy', true, true, true, true],
+    ['agent:mac', 'user', false, true, true, true],
+    ['win:alex', 'user', false, true, true, true],
+    ['win:opened', 'opened', false, true, true, true],
+    ['win:other', 'user', false, false, false, false],
   ]);
   // A Studio off the hub is offered to the user's own pick only (rojo.maySync auto: test/rojo-picked-sync.test.mjs).
   assert.equal(c.windows.find((x) => x.target_studio_id === 'agent:mac').pickOnly, true);
+  // ROJO_CONNECT_SAME_GAME_ONLY: another game's window says why, in plain words.
+  const other = c.windows.find((x) => x.target_studio_id === 'win:other');
+  assert.equal(other.reason, 'rojo.ROJO_CONNECT_SAME_GAME_ONLY');
+  assert.match(other.why, /Sim is a different game; Hollow Game only syncs into Hollow Game$/);
 
   const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' });
   assert.equal(moved.ok, true);
@@ -113,6 +117,13 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
   assert.equal(moved.holder.by, 'user');
   assert.equal(moved.holder.userStudio, true);
   assert.deepEqual(moved.previous, { target_studio_id: 'win:copy', disconnected: true });
+
+  // A move into another game's window is refused with a plain reason, and nothing runs there.
+  const otherGame = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:other' });
+  assert.deepEqual({ ok: otherGame.ok, refused: otherGame.refused, differentGame: otherGame.differentGame, reason: otherGame.reason, error: otherGame.error },
+    { ok: false, refused: true, differentGame: true, reason: 'rojo.ROJO_CONNECT_SAME_GAME_ONLY', error: 'Sim is a different game; Hollow Game only syncs into Hollow Game' });
+  assert.equal(w.studios.scripts.some((s) => s.fullId === 'win:other'), false);
+  assert.equal(w.feature.leases.holderOf(w.id).studioId, 'win:alex');
 
   w.rules.useValues({ machines: { agent: { 'rojo.maySync': 'no' } } });
   const refusedMove = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'agent:mac' });
@@ -142,6 +153,28 @@ test('the Devices map has each project with its host, port, state and holder (or
   assert.equal(byName['Hollow Game'].syncing.name, 'Hollow Game copy');
   assert.deepEqual({ state: byName.Sim.state, holder: byName.Sim.holder }, { state: 'running', holder: null });
   assert.equal(leases.holderOf(w.id).studioId, 'win:copy', 'the shared leases (studios feature, api.js) see the same holder');
+});
+
+test('ROJO_CONNECT_SAME_GAME_ONLY: rojo_connect never syncs into another game, even with takeover; an unpublished window may; the map marks each window compatible', async () => {
+  const w = await harbor();
+  w.studios.add('win:local', { name: 'Untitled copy', placeId: null });
+  for (const takeover of [false, true]) {
+    const r = await w.call('rojo_connect', { target_studio_id: 'win:other', project: 'Hollow Game', takeover });
+    assert.equal(r.isError, true);
+    assert.match(r.text, /^Sim is a different game; Hollow Game only syncs into Hollow Game \(fixed in code: rojo\.ROJO_CONNECT_SAME_GAME_ONLY\)$/);
+  }
+  assert.equal(w.studios.scripts.length, 0, 'nothing ran in Studio');
+  assert.equal(w.feature.leases.holderOf(w.id), null);
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_CONNECT_SAME_GAME_ONLY' && d.action === 'refuse' && d.studio === 'win:other'));
+  // A window with no published place (PlaceId 0, a local copy) is allowed.
+  const local = await w.call('rojo_connect', { target_studio_id: 'win:local', project: 'Hollow Game' });
+  assert.equal(local.isError, false, local.text);
+  // The map: every window per project, compatible false only for another game's.
+  const map = Object.fromEntries(w.feature.api.map().map((e) => [e.name, e]));
+  const compat = (name) => Object.fromEntries(map[name].candidates.map((c) => [c.target_studio_id, c.compatible]));
+  assert.deepEqual(compat('Hollow Game'), { 'win:alex': true, 'win:opened': true, 'win:copy': true, 'win:other': false, 'agent:mac': true, 'win:local': true });
+  assert.deepEqual(compat('Sim'), { 'win:alex': false, 'win:opened': false, 'win:copy': false, 'win:other': true, 'agent:mac': false, 'win:local': true });
+  assert.equal(map['Hollow Game'].candidates.find((c) => c.target_studio_id === 'win:other').why, 'Sim is a different game; Hollow Game only syncs into Hollow Game');
 });
 
 test('Studios on machines that may not sync are refused by rule; across machines only over an allowed link', async () => {

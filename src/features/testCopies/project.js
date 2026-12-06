@@ -36,3 +36,52 @@ export function projectPlaceId(project) {
     return null;
   }
 }
+
+/**
+ * Every place the project serves (servePlaceIds): the Rojo feature's list when it gave one, else its project file's.
+ * Empty when it names none or can't be read. @param {{projectPath?: string, placeIds?: number[]|null}} project @returns {number[]}
+ */
+export function servedPlaceIds(project) {
+  const valid = (/** @type {*[]} */ ids) => ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+  if (Array.isArray(project.placeIds)) return valid(project.placeIds);
+  if (!project.projectPath) return [];
+  try {
+    const ids = parseProjectJson(fs.readFileSync(project.projectPath, 'utf8')).servePlaceIds;
+    return Array.isArray(ids) ? valid(ids) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Letters and digits only, lowercased, for comparing names. @param {*} text */
+const squash = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]/g, ''); // not-a-rule: a regex digit class
+
+/**
+ * What a place file's name says it is, when that isn't this project: another place id ("{placeId}.rbxl",
+ * "placeId 123", "place_123") or another project's name. Null when the name fits or says nothing.
+ * @param {{id?: string, name: string}} project @param {string} file @param {number[]} served
+ * @param {{id?: string, name: string}[]} others every known project
+ * @returns {{placeId: number, other?: undefined}|{other: string, placeId?: undefined}|null}
+ */
+export function placeFileMismatch(project, file, served, others) {
+  const base = String(file).split(/[\\/]/).pop()?.replace(/\.rbxlx?$/i, '') ?? '';
+  const named = /^\s*([0-9]+)\s*$/.exec(base) ?? /place[\s_-]*(?:id)?[\s_:=-]*([0-9]+)/i.exec(base); // not-a-rule: a regex digit class
+  if (named && served.length) {
+    const placeId = Number(named[1]);
+    if (Number.isSafeInteger(placeId) && placeId > 0 && !served.includes(placeId)) return { placeId };
+    if (served.includes(placeId)) return null;
+  }
+  const flat = squash(base);
+  const own = squash(project.name);
+  const minLength = 4; // not-a-rule: shorter names match by accident
+  let best = '';
+  for (const p of others) {
+    const name = squash(p.name);
+    if (name.length >= minLength && name.length > best.length && flat.includes(name)) best = name;
+  }
+  if (!best || best === own) return null;
+  // Naming this project too is allowed, unless only as part of the other's name ("Hollow Game 2" for Hollow Game).
+  if (own && flat.includes(own) && !best.includes(own)) return null;
+  const other = others.find((p) => squash(p.name) === best);
+  return other ? { other: other.name } : null;
+}

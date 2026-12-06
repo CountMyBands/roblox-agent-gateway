@@ -337,6 +337,29 @@ export const HEALTH_PLACES_PROBE_DATAMODELS = Object.freeze(['Edit', 'Server', '
 export const HEALTH_PROCESS_LIST_RETRY_MS = 5000;
 
 /**
+ * A window the gateway closed leaves the Studio list at once, and its machine's list is not believed about it for this long (ms).
+ *
+ * Why: the user closed a window on 2026-12-05 and the Devices map kept showing it, selected: the list only changed at the
+ * next machine listing, and a machine's MCP proxy can list a closed Studio for a few seconds more. So close_studio and
+ * the dashboard's Close drop it from the list themselves; a window still listed after this long is really open again.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Closed windows leave /devices-map right away")
+ * Applies to: close_studio, Devices, list_roblox_studios
+ */
+export const HEALTH_CLOSED_WINDOW_HIDE_MS = 30_000;
+
+/**
+ * While the Devices map is being read, each connected machine's Studio list is refreshed in the background at most this often (ms).
+ *
+ * Why: Windows that close on their own (a crash, the user's own close) used to stay on the map until something else listed
+ * that machine, up to a minute later. The map asks every few seconds while it is open, so a refresh this often drops
+ * them within a few seconds. Only while someone reads the map, one list call per machine (no Studio is asked), so the
+ * gateway stays light when nobody looks.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Windows that vanish on their own drop within a few seconds")
+ * Applies to: Devices
+ */
+export const HEALTH_MAP_LIST_REFRESH_MS = 4000;
+
+/**
  * How long a newly connected unnamed Studio is described as "Opening Studio" on Devices (seconds).
  *
  * Why: A Studio still booting its place has no title yet; naming it plainly until its first place read finishes avoids raw target ids and "Unidentified" noise.

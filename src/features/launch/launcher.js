@@ -31,6 +31,7 @@ import {
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
+  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -66,6 +67,8 @@ import {
  * @property {boolean} [testCopy]
  * @property {boolean} [byUser]       the user opened it from the dashboard: his own Studio, not the gateway's (openedAs says launched: false)
  * @property {boolean} [signedOut]
+ * @property {boolean} [startPage]        Studio came up on its Start Page (STUDIO_LAUNCH_START_PAGE_FAIL_MS)
+ * @property {string} [startPageWindow]   that Start Page window's target_studio_id
  * @property {boolean} [closedByGateway]
  * @property {string} [undoBaseline]
  *
@@ -112,9 +115,11 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {(ms: number, signal?: AbortSignal) => Promise<void>} [o.sleep]
  * @param {(placeId: number) => Promise<number|null>} [o.findUniverse]
  * @param {(targetStudioId: string) => void} [o.onConnected]  a window the gateway launched (not a test copy) connected for the first time
+ * @param {(machine: string, since: number) => Promise<string|null>} [o.startPageOf]  a window on that machine, first listed after `since`, sitting on Studio's Start Page (its id), else null
+ * @param {(record: LaunchRecord) => void} [o.onSettled]  every launch that settled (the copies-not-connecting alert, the MCP-setting check)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, exampleMachine = () => 'machine' }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine' }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -228,7 +233,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (outcome === 'failed' || outcome === 'open_without_mcp') {
       activity.decide({
         ...where,
-        ...(record.signedOut ? { constant: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS' } : outcome === 'open_without_mcp' ? { constant: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS' } : { constant: 'launches.STUDIO_LAUNCH_FAILED_IS_FINAL' }),
+        ...(record.signedOut ? { constant: 'signIn.SIGN_IN_AFTER_LAUNCH_CHECK_MS' } : record.startPage ? { constant: 'launches.STUDIO_LAUNCH_START_PAGE_FAIL_MS' } : outcome === 'open_without_mcp' ? { constant: 'launches.STUDIO_LAUNCH_CONNECT_TIMEOUT_MS' } : { constant: 'launches.STUDIO_LAUNCH_FAILED_IS_FINAL' }),
         action: 'skip', summary: `${record.key}: ${outcome}${message ? ` - ${message}` : ''}`,
         agentText: message ?? outcome, detail: { key: record.key, outcome, pid: record.pid },
       });
@@ -238,6 +243,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (outcome === 'connected' && record.launched && !record.testCopy && record.targetStudioId && record.undoBaseline === undefined) {
       try { onConnected(record.targetStudioId); } catch { /* the baseline is best effort */ }
     }
+    try { onSettled(record); } catch { /* a listener's problem is its own */ }
     return record;
   }
 
@@ -272,6 +278,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     if (record.outcome === 'connected') return connected(spec, { target_studio_id: record.targetStudioId, name: record.name });
     if (record.outcome === 'open_without_mcp') return withoutMcp(spec, record.pid);
     if (record.outcome === 'failed' && record.signedOut) return answer('failed', spec, { pid: record.pid, signed_out: true, message: record.message });
+    if (record.outcome === 'failed' && record.startPage) return answer('failed', spec, { pid: record.pid, start_page: true, message: record.message });
     if (record.outcome === 'failed' && record.closedByGateway) return answer('failed', spec, { pid: record.pid, closed: true, message: `${describePlace(spec)} on '${spec.machine}' never connected to Studio MCP (${record.message}) You may open one new copy; if that fails the same way, stop and tell the user.` });
     if (record.outcome === 'failed') return answer('failed', spec, { pid: record.pid, message: fill(STUDIO_LAUNCH_FAILED_TEXT, { problem: record.message ?? '' }) });
     return answer('starting', spec, {
@@ -341,6 +348,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const startedAt = record.startedAt || record.launchedAt;
     const promise = (async () => {
       let signInCheckAt = startedAt + SIGN_IN_AFTER_LAUNCH_CHECK_MS;
+      let startPageCheckAt = startedAt + STUDIO_LAUNCH_START_PAGE_FAIL_MS;
       while (!stopped()) {
         const listed = await findOpen(spec).catch(() => null);
         if (listed) return settle(record, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
@@ -360,6 +368,16 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
             record.signedOut = true;
             await closeAbandoned(record, host);
             return settle(record, 'failed', signedOutText(spec, label, record), { signedOut: true });
+          }
+        }
+        // Up on the Start Page with no place: it will never list the place either.
+        if (record.launched && now() >= startPageCheckAt) {
+          startPageCheckAt = now() + STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS;
+          const window = await startPageOf(spec.machine, record.launchedAt || startedAt).catch(() => null);
+          if (window && !(await findOpen(spec).catch(() => null))) {
+            record.startPage = true;
+            const closed = await closeAbandoned(record, host);
+            return settle(record, 'failed', fill(STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT, { machine: spec.machine, place: describePlace(spec), closed: closed ? ` The gateway closed that window (pid ${record.pid}).` : '' }), { startPage: true, startPageWindow: window });
           }
         }
         await sleep(STUDIO_LAUNCH_POLL_MS, stopping.signal);

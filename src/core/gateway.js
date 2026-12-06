@@ -216,7 +216,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const playtests = createPlaytests({ ...ctx, deps: { studios: S, forward: (n, a) => router.forward(n, a), ...fd.playtests } });
 
   // 4. Sign-in watch, then 5. open_place / close_studio.
-  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...fd.signIn } });
+  const signIn = createSignIn({ ...ctx, deps: { placeHost, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...fd.signIn } });
   launch = createLaunch({
     ...ctx,
     deps: {
@@ -243,6 +243,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
+      // STUDIO_LAUNCH_START_PAGE_FAIL_MS: a launch whose Studio came up on its Start Page fails within a minute.
+      startPageOf: (machine, since) => S.startPageWindow(machine, since),
+      // A test copy that did not connect: read the machine's Studio account and MCP switch now (it turns it on on a playtest machine).
+      onLaunchSettled: (record) => {
+        if (record.testCopy && (record.outcome === 'failed' || record.outcome === 'open_without_mcp') && !record.signedOut) void signIn.studioMcp.check(record.machine, { maxAgeMs: 0 });
+      },
+      mcpProblem: (machine) => signIn.studioMcp.problem(machine),
       ...fd.launch,
     },
   });
@@ -419,7 +426,10 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   });
   // A window gone from its machine's list frees its Rojo projects after the grace period (each a Decision),
   // and a test copy's slot at once (it crashed or was closed by hand).
-  const unsubscribe = S.onGone((fullId) => { rojo.onStudioGone(fullId); testCopies.copies.windowGone(fullId); });
+  const unsubscribeGone = S.onGone((fullId) => { rojo.onStudioGone(fullId); testCopies.copies.windowGone(fullId); });
+  // A window the gateway closed leaves the list at once, and with it the map (HEALTH_CLOSED_WINDOW_HIDE_MS).
+  const unsubscribeClosed = L.onWindowClosed((fullId) => S.closed(fullId));
+  const unsubscribe = () => { unsubscribeGone(); unsubscribeClosed(); };
 
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status];
   router.use({

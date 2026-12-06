@@ -11,8 +11,9 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/studios/index.js';
-import { HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
+import { HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
 import { PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
+import { STUDIO_LAUNCH_START_PAGE_SETTLE_MS } from '../src/constants/launches.js';
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }], isError });
 const timeout = () => new McpError(ErrorCode.RequestTimeout, 'Request timed out');
@@ -35,6 +36,7 @@ function fakeBackend(id, studios, { remote = false } = {}) {
       if (!s) return text(`Studio ${args.studio_id} not found`, true);
       if (s.stuck) throw timeout();
       if (tool === 'get_studio_state') return text(`- Current Studio Mode: ${s.mode ?? 'Edit'}\n- Available DataModels: ${s.mode === 'Play' ? 'Client, Server' : 'Edit'}`);
+      if (tool === 'execute_luau' && s.noPlaceOpen) return text('Place is not open', true);
       if (tool === 'execute_luau' && String(args.code).includes('gateway:place-info')) return s.place ? text(JSON.stringify(s.place)) : text('PLACE_ERROR: no place');
       return text({ ran: tool, studio: s.id });
     },
@@ -94,12 +96,16 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const out = await s.list();
   assert.deepEqual(out.machines.map((m) => [m.name, m.autoPick, m.hub ?? false]), [['pc', false, true], ['mac', true, false]]);
   const a = out.studios.find((x) => x.target_studio_id === 'pc:a');
-  assert.deepEqual(a, { target_studio_id: 'pc:a', name: 'Hollow Game', state: 'ok', agentPlay: false, autoPick: false, place: { placeId: 111, universeId: 1110, creatorType: 'User', creatorId: 7 } });
+  assert.deepEqual(a, { target_studio_id: 'pc:a', name: 'Hollow Game', state: 'ok', agentPlay: false, autoPick: false, userStudio: true, place: { placeId: 111, universeId: 1110, creatorType: 'User', creatorId: 7 } });
   const c = out.studios.find((x) => x.target_studio_id === 'mac:c');
   assert.equal(c.testCopy, true);
   assert.equal(c.agentPlay, true);
   assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:d').testCopy, undefined);
-  assert.deepEqual(Object.keys(out.notes).sort(), ['agentPlay: false', 'autoPick: false', 'testCopy: true']);
+  // PLAYTESTS_ONLY_GATEWAY_WINDOWS: the user's own Studios are marked, never the test copy.
+  assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:d').userStudio, true);
+  assert.equal(c.userStudio, undefined);
+  assert.deepEqual(Object.keys(out.notes).sort(), ['agentPlay: false', 'autoPick: false', 'testCopy: true', 'userStudio: true']);
+  assert.match(out.notes['userStudio: true'], /^The user's own Studio: never a test copy, and agents may not start Play in it/);
   assert.match(out.notes['agentPlay: false'], /Play is turned off for agents here \(the tool start_stop_play, turned off for machine 'pc'\)/);
   assert.equal(out.problems, undefined);
   // The place reads went to each Studio's Edit datamodel.
@@ -108,7 +114,7 @@ test('list_roblox_studios gives v2\'s fields: place, agentPlay, autoPick, testCo
   const compact = await s.list({ compact: true });
   assert.deepEqual(compact.machines, ['pc:connected,hub,noAutoPick', 'mac:connected']);
   assert.deepEqual(compact.columns, ['target_studio_id', 'name', 'placeId', 'flags']);
-  assert.deepEqual(compact.studios, [['pc:a', 'Hollow Game', 111, 'noPlay,noAutoPick'], ['pc:b', 'Obby', 222, 'noPlay,noAutoPick'], ['mac:c', 'Hollow Game (test copy): test', 111, 'testCopy'], ['mac:d', 'Mine', 111, '']]);
+  assert.deepEqual(compact.studios, [['pc:a', 'Hollow Game', 111, 'noPlay,noAutoPick,userStudio'], ['pc:b', 'Obby', 222, 'noPlay,noAutoPick,userStudio'], ['mac:c', 'Hollow Game (test copy): test', 111, 'testCopy'], ['mac:d', 'Mine', 111, 'userStudio']]);
 });
 
 test('places: an unpublished place is a problem, untitled windows are named by place or process, and observe mode reads nothing', async () => {
@@ -274,4 +280,58 @@ test('a machine that fails to list keeps its Studios; parse refuses unknown mach
   assert.match(s.studios.parse('nope:a').problem, /Machine 'nope' from target_studio_id 'nope:a' is not enabled in the gateway\./);
   assert.match(s.studios.parse('a').problem, /Invalid target_studio_id 'a'\. Call list_roblox_studios and use the full machine-prefixed id, for example 'pc:<id>'\./);
   assert.match(s.feature.tools[0].description, /Open Studios on every machine \(pc\)/);
+});
+
+test('HEALTH_CLOSED_WINDOW_HIDE_MS and HEALTH_MAP_LIST_REFRESH_MS: a window the gateway closed leaves at once; one that closed on its own leaves at the next map refresh', async () => {
+  const pc = fakeBackend('pc', [{ id: 'a', name: 'Hollow Game' }, { id: 'b', name: 'Obby' }, { id: 'c', name: 'Sim' }]);
+  const s = setup([pc]);
+  const gone = [];
+  s.studios.onGone((id) => gone.push(id));
+  await s.list();
+  const ids = () => s.studios.snapshot().map((r) => r.target_studio_id).sort();
+  assert.deepEqual(ids(), ['pc:a', 'pc:b', 'pc:c']);
+  // Closed by the gateway: gone now, with its listeners told, though the machine still lists it for a moment.
+  s.studios.closed('pc:a');
+  assert.deepEqual(ids(), ['pc:b', 'pc:c']);
+  assert.deepEqual(gone, ['pc:a']);
+  await s.list();
+  assert.deepEqual(ids(), ['pc:b', 'pc:c'], 'the stale listing is not believed');
+  assert.equal((await s.list()).studios.some((x) => x.target_studio_id === 'pc:a'), false);
+  // Past the hide time a window still listed is really open again.
+  await s.clock.advance(HEALTH_CLOSED_WINDOW_HIDE_MS + 1);
+  await s.list();
+  assert.deepEqual(ids(), ['pc:a', 'pc:b', 'pc:c']);
+  // b closes on its own: the map's read asks the machine again (at most every HEALTH_MAP_LIST_REFRESH_MS).
+  pc.studios = pc.studios.filter((x) => x.id !== 'b');
+  await s.clock.advance(HEALTH_MAP_LIST_REFRESH_MS);
+  const before = pc.calls.filter((c) => c.tool === 'list_roblox_studios').length;
+  s.studios.refreshListsInBackground();
+  s.studios.refreshListsInBackground();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(pc.calls.filter((c) => c.tool === 'list_roblox_studios').length, before + 1, 'once per refresh period');
+  assert.deepEqual(ids(), ['pc:a', 'pc:c']);
+  assert.ok(gone.includes('pc:b'));
+});
+
+test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed since a launch that keeps answering "Place is not open"', async () => {
+  const pc = fakeBackend('pc', [{ id: 'old', noPlaceOpen: true }, { id: 'harbor', name: 'Hollow Game', place: place(111, 'Hollow Game') }]);
+  const s = setup([pc]);
+  await s.list();
+  await s.clock.advance(1000);
+  const launchedAt = s.clock.now();
+  pc.studios.push({ id: 'copy', name: 'harbor-20261205-120000.v3.rbxl' }, { id: 'sp' });
+  await s.list();
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt), null, 'too new to tell from a copy still loading');
+  await s.clock.advance(STUDIO_LAUNCH_START_PAGE_SETTLE_MS);
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt), null, 'it answers with a place');
+  pc.studios.find((x) => x.id === 'sp').noPlaceOpen = true;
+  assert.equal(await s.studios.startPageWindow('pc', launchedAt), 'pc:sp', 'a window on the Start Page since the launch');
+  assert.equal(await s.studios.startPageWindow('pc', s.clock.now()), null, 'never one listed before the launch (the user’s own Start Page)');
+  // PLAYTESTS_ONLY_GATEWAY_WINDOWS: agents are told plainly a Start Page window is no copy, and Play there is refused.
+  const out = await s.list();
+  assert.equal(out.studios.find((x) => x.target_studio_id === 'pc:old').startPage, true);
+  assert.match(out.notes['startPage: true'], /^Studio on its Start Page: no place is open, so it is no test copy/);
+  assert.equal(s.studios.ownerOf('pc:old'), 'startPage');
+  assert.equal(s.studios.ownerOf('pc:harbor'), 'user');
+  assert.equal(s.studios.ownerOf('pc:nope'), 'unknown');
 });

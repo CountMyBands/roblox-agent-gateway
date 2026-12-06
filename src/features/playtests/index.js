@@ -11,7 +11,7 @@ import { realClock } from '../studios/health.js';
 import { createPlaytestQueue } from './queue.js';
 import { createPlay } from './play.js';
 import { CONSOLE_FILTER_PROPERTIES, createConsole } from './console.js';
-import { playRefusal, playSetting } from './agentPlay.js';
+import { playRefusal, playSetting, windowRefusal } from './agentPlay.js';
 import { createEmulatedDevice } from './device.js';
 import { PLAYTESTS_AUTO_PICK_NOT_HERE_TEXT, PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE, PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE, PLAYTESTS_TRANSITION_TOOLS } from '../../constants/playtests.js';
 import { TOOLS_CONSOLE_FILTERS, TOOLS_START_STOP_PLAY_DESCRIPTION_SUFFIX } from '../../constants/tools.js';
@@ -66,6 +66,7 @@ export function createFeature(ctx) {
         : PLAYTESTS_AUTO_PICK_SKIP_UNRESPONSIVE && s.state !== 'ok' ? 'connected but not answering'
         : !s.agentPlay ? `Play is turned off for agents here (${playSetting(rules, s.machine)})`
         : PLAYTESTS_AUTO_PICK_SKIP_UNKNOWN_PLACE && !place ? `its place is not known (${s.placeProblem || 'unpublished, or not read yet'})`
+        : windowRefusal({ fullId: s.target_studio_id, owner: s.owner }) ? (s.owner === 'startPage' ? 'on its Start Page (no place open)' : "the user's own Studio")
         : null;
       return { target_studio_id: s.target_studio_id, name: s.name, place, ...(excluded ? { excluded } : {}) };
     });
@@ -77,6 +78,7 @@ export function createFeature(ctx) {
       parse: (raw) => studios.parse(raw),
       studioState: (fullId) => studios.studioState(fullId),
       playRefusal: (fullId) => playRefusal({ rules, fullId, label: labelOf(fullId) }),
+      windowRefusal: (fullId) => windowRefusal({ fullId, owner: studios.ownerOf?.(fullId) }),
       playtestCandidates,
       studioClosed: (fullId) => studios.studioClosed(fullId),
     },

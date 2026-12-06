@@ -5,7 +5,10 @@
 // (ids are integers, file paths travel as base64 for PowerShell and as
 // single-quoted literals for sh).
 // v2: lib/place-hosts.js:61-122, 181-269, 286-315.
+import fs from 'node:fs';
+import path from 'node:path';
 import { fill } from '../../core/text.js';
+import { SIGN_IN_ACCOUNT_LOG_HEAD_BYTES, SIGN_IN_ACCOUNT_PATTERN, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_LOGS_TO_SCAN } from '../../constants/signIn.js';
 import {
   STUDIO_HOST_BASE64_LINE_BYTES, STUDIO_HOST_ERROR_LINES, STUDIO_HOST_NO_RESULT_OUTPUT_CHARS, STUDIO_HOST_NO_SSH_ARGS_MESSAGE,
   STUDIO_HOST_PLACE_FILE_NAME, STUDIO_HOST_RESULT_MARK, STUDIO_HOST_STDERR_NOISE_PATTERN, STUDIO_LAUNCH_PROTOCOL_TEMPLATE,
@@ -49,6 +52,39 @@ export function extractResult(stdout) {
 
 /** Whether the output says `<MARK>true`. @param {*} stdout */
 export const saidTrue = (stdout) => String(stdout ?? '').includes(`${MARK}true`);
+
+/**
+ * @typedef {{userId: string|null, log: string|null, settings: string|null}} StudioAccount
+ *   the account the machine's newest Studio log names, and that account's
+ *   AssistantSettings file (null: no such file)
+ */
+
+/** A Roblox user id, as digits only (it becomes a file name). @param {*} userId */
+export function checkUserId(userId) {
+  const id = String(userId ?? '');
+  if (!/^[0-9]{1,20}$/.test(id)) throw new Error(`not a Roblox user id: ${id.slice(0, 40)}`); // not-a-rule: digits only, a 64-bit id fits
+  return id;
+}
+
+/** The user id at the end of an account-pattern match. @param {string|null|undefined} match */
+export const userIdIn = (match) => /([0-9]+)(?:\.ini)?$/.exec(String(match ?? ''))?.[1] ?? null; // not-a-rule: a regex digit class
+
+/**
+ * A host's account scan: `LOG <name>`, `USER <id>`, `FILE yes` then the
+ * file's text, or `FILE no`, then the result mark.
+ * @param {string} stdout @returns {StudioAccount}
+ */
+export function parseAccountScan(stdout) {
+  const text = String(stdout ?? '');
+  const end = text.lastIndexOf(`${MARK}true`);
+  if (end < 0) throw new Error(`the account check did not finish: ${text.slice(0, 200)}`); // not-a-rule: characters quoted
+  const body = text.slice(0, end);
+  const log = /^LOG (.+)$/m.exec(body)?.[1]?.trim() ?? null;
+  const userId = /^USER ([0-9]+)\s*$/m.exec(body)?.[1] ?? null; // not-a-rule: a regex digit class
+  const fileAt = body.search(/^FILE yes\r?\n/m);
+  const settings = fileAt >= 0 ? body.slice(body.indexOf('\n', fileAt) + 1) : null;
+  return { userId, log, settings };
+}
 
 // ------------------------------------------------------------ Studio command lines
 
@@ -220,4 +256,52 @@ export function sshVia(machine) {
 export function below(folder, root) {
   if (!folder.startsWith(root)) throw new Error(`${folder} is not below ${root}`);
   return folder.slice(root.length);
+}
+
+// ------------------------------------------------------------ local account files (Mac or Windows)
+
+/**
+ * The account check on this computer: the newest Studio logs (only their
+ * start), then that account's Assistant settings file.
+ * @param {{files: typeof fs.promises, logs: string, settings: string, logName: RegExp}} o
+ * @returns {Promise<import('./common.js').StudioAccount>}
+ */
+export async function readLocalAccount({ files, logs, settings, logName }) {
+  const pattern = new RegExp(SIGN_IN_ACCOUNT_PATTERN, 'g');
+  /** @type {{name: string, at: number}[]} */
+  const found = [];
+  for (const name of await files.readdir(logs).catch(() => /** @type {string[]} */ ([]))) {
+    if (!logName.test(name)) continue;
+    const stat = await files.stat(path.join(logs, name)).catch(() => null);
+    if (stat) found.push({ name, at: stat.mtimeMs });
+  }
+  found.sort((a, b) => b.at - a.at);
+  for (const { name } of found.slice(0, SIGN_IN_LOGS_TO_SCAN)) {
+    const handle = await files.open(path.join(logs, name), 'r').catch(() => null);
+    if (!handle) continue;
+    let text = '';
+    try {
+      const buffer = Buffer.alloc(SIGN_IN_ACCOUNT_LOG_HEAD_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      text = buffer.subarray(0, bytesRead).toString('utf8');
+    } finally { await handle.close(); }
+    const userId = userIdIn(text.match(pattern)?.at(-1));
+    if (!userId) continue;
+    const file = await files.readFile(path.join(settings, `${userId}.json`), 'utf8').catch(() => null);
+    return { userId, log: name, settings: file };
+  }
+  return { userId: null, log: null, settings: null };
+}
+
+/**
+ * Writes an account's Assistant settings on this computer: the old file
+ * copied beside it, the new one written next to it and moved into place.
+ * @param {{files: typeof fs.promises, folder: string, userId: string, text: string}} o
+ */
+export async function writeLocalSettings({ files, folder, userId, text }) {
+  const file = path.join(folder, `${checkUserId(userId)}.json`);
+  await files.mkdir(folder, { recursive: true });
+  await files.copyFile(file, `${file}${SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX}`).catch((e) => { if (e?.code !== 'ENOENT') throw e; });
+  await files.writeFile(`${file}.part`, text, 'utf8');
+  await files.rename(`${file}.part`, file);
 }

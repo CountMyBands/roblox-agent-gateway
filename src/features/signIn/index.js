@@ -7,6 +7,7 @@
 // v2: lib/studio-signin.js; server.js:803-815, 2938-2942.
 import path from 'node:path';
 import { SignInWatch, watchedMachines } from './watch.js';
+import { StudioMcpWatch } from './studioMcp.js';
 import { placeHostResolver } from '../../machines/placeHost.js';
 
 /**
@@ -16,6 +17,7 @@ import { placeHostResolver } from '../../machines/placeHost.js';
  * @property {(machine: string, backend: *) => import('../../machines/placeHost.js').PlaceHost|null} [placeHost]
  * @property {(change: import('./watch.js').Change) => void} [onSignInChange]
  * @property {{machine: string, state: string, since?: *, at?: *}[]} [signInSeed]  the v2 import's sign-in records
+ * @property {typeof fetch|null} [fetch]  the account-name lookup (studioMcp.js); null names accounts by id
  */
 
 /**
@@ -26,11 +28,18 @@ export function createFeature(ctx) {
   const hostFor = deps.hostFor ?? placeHostResolver({ router, rules, make: deps.placeHost });
   // Always watched (SIGN_IN_ENABLED).
   const watch = new SignInWatch({ hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'sign-in.json'), now: ctx.now, onChange: deps.onSignInChange, seed: deps.signInSeed });
+  // Studio's MCP server switch for the signed-in account (studioMcp.js): turned on on playtest machines, an alert elsewhere.
+  const studioMcp = new StudioMcpWatch({
+    hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'studio-mcp.json'), now: ctx.now,
+    playtestMachine: (machine) => (router.playtestMachines?.() ?? []).includes(machine),
+    fetch: deps.fetch !== undefined ? deps.fetch : fetch,
+  });
   return {
     name: 'signIn',
     tools: [],
     watch,
-    start() { watch.start(); },
-    stop() { watch.stop(); },
+    studioMcp,
+    start() { watch.start(); studioMcp.start(); },
+    stop() { watch.stop(); studioMcp.stop(); },
   };
 }

@@ -137,6 +137,26 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT = true;
 export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} has no single servePlaceIds entry to take it from; pass place_id (the published place) or place_file (a .rbxl on the hub PC).';
 
 /**
+ * A test copy is built only from one of its project's own places (servePlaceIds), never another game's.
+ *
+ * Why: A copy is named and tested as its project, so one built from another place would test the wrong game under the
+ * right name. On 2026-12-05 the user saw a copy he took for Jungle Base's showing "its too soon for that"; it was a Hollow
+ * Game copy, rightly built from Hollow Game's own place (100000000000001, whose title that is), but nothing stopped an
+ * agent's place_id from naming another game. A project with no servePlaceIds can't be judged and is allowed. A
+ * place_file is judged by its name (TEST_COPIES_PLACE_FILE_MATCHES_PROJECT), since a place file holds no place id.
+ * Learned from: orchestrator, 2026-12-05 (Devices health: "Copies are always built from the project's own place")
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_ONLY_PROJECT_PLACES_TEXT.
+ */
+export const TEST_COPIES_ONLY_PROJECT_PLACES = true;
+
+/**
+ * What agents are told when TEST_COPIES_ONLY_PROJECT_PLACES refuses; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_ONLY_PROJECT_PLACES_TEXT = "Place {placeId} is not {project}'s: its project serves only {served}. Leave place_id out to copy {project}'s own place, or name the project whose place it is.";
+
+/**
  * place_file must be a place file on the hub.
  *
  * Why: A copy from disk is read from the hub only, and only from a .rbxl or .rbxlx file.
@@ -232,12 +252,14 @@ export const TEST_COPIES_MACHINE_FOLDER_WINDOWS = '%LOCALAPPDATA%\\RAG\\places';
 export const TEST_COPIES_MACHINE_FOLDER_MAC = '~/.rag/places';
 
 /**
- * Minutes a copy built with open: false (delivered, never opened) stays on the copy list; then it leaves the list and Devices. Its file
- * stays on the machine until TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, and an open_place of it after that is an ordinary window.
+ * Minutes the gateway keeps the record of a copy built with open: false (delivered, never opened); then it is forgotten. It is never
+ * listed as a test copy nor counted on the machine card ("N of M"): it holds no Studio and no slot (copies.list({built: true}) still finds
+ * it, so open_place on its file within this time keeps its purpose). Its file stays on the machine until TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS,
+ * and an open_place of it after that is an ordinary window.
  *
  * Why: the rebuild worker's own download check (open_test_copy {open: false}, 2026-12-05 23:35Z) sat greyed out under the Mac's Test copies
  * for hours, and Devices counted it ("5 of 4"); a built record only left after TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS.
- * Learned from: 2026-12-05, the user ("what is wrong with JB download check, it's just not doing anything")
+ * Learned from: 2026-12-05, the user ("what is wrong with JB download check, it's just not doing anything"); orchestrator, Devices health ("Built-but-never-opened copies never appear as test copies")
  * Applies to: open_test_copy, Devices
  */
 export const TEST_COPIES_BUILT_KEEP_MINUTES = 10;
@@ -251,6 +273,23 @@ export const TEST_COPIES_BUILT_KEEP_MINUTES = 10;
  * Was the fixed rule testCopies.machineFolder.purgeDays.
  */
 export const TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS = 3;
+
+/**
+ * Raise "test copies aren't connecting" after this many copies in a row on a machine failed to connect.
+ *
+ * Why: One failed copy is noise; two in a row (never listed in MCP, on the Start Page, on the login dialog) mean
+ * something on that machine stops every copy, and only a person can fix most causes. The alert names the likely cause
+ * and clears on the next copy that connects.
+ * Learned from: 2026-12-05 (Mac copies failed for 30 minutes after Studio signed into an account with its MCP server off; nothing told the user)
+ * Applies to: open_test_copy, run_playtest, Devices, the topbar alert
+ * Agents are told: TEST_COPIES_NOT_CONNECTING_AFTER_TEXT.
+ */
+export const TEST_COPIES_NOT_CONNECTING_AFTER = 2;
+
+/**
+ * The alert's sentence when TEST_COPIES_NOT_CONNECTING_AFTER acts; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_NOT_CONNECTING_AFTER_TEXT = "{machine}: test copies aren't connecting";
 
 // ---------------------------------------------------------------- what a copy is
 
@@ -637,3 +676,41 @@ export const TEST_COPIES_PICK_SIGN_IN_WAIT_MS = 2_000;
  * What agents are told when TEST_COPIES_ROOM_WAIT_MS runs out; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, its limit, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';
+
+/**
+ * A place_file whose name says it is another game is refused: a file named after a place id the project doesn't serve
+ * (the gateway's own downloads are named <placeId>.rbxl, and "placeId 123" or "place_123" count too), or one named
+ * after another Rojo project and not this one (the longest project name found in the file name wins).
+ *
+ * Why: place_file skipped TEST_COPIES_ONLY_PROJECT_PLACES, so an agent could build a "Jungle Base" copy from another
+ * game's downloaded place. A .rbxl holds no place id, so its name is the only evidence; a name that says nothing about
+ * its place or project is allowed.
+ * Learned from: orchestrator, 2026-12-05 (Devices health item 4: "refuse a place_file whose name or place doesn't match")
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT.
+ */
+export const TEST_COPIES_PLACE_FILE_MATCHES_PROJECT = true;
+
+/**
+ * What agents are told when TEST_COPIES_PLACE_FILE_MATCHES_PROJECT refuses; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT = "{file} looks like {other}, not {project}. Copy {project} from its own place (leave place_file out), or name the project the file belongs to.";
+
+/**
+ * When open_test_copy's copy failed to open (never connected, Start Page, signed out, closed), its answer says so in
+ * plain words: ok false, error with the reason, and a next step that rules out using any other window.
+ *
+ * Why: On 2026-12-05 the Jungle Base copies never connected (Studio's MCP server was off for the Mac's new account)
+ * and the Guns playtest run then sat on the user's own Start Page windows for 738 s. A failed copy's answer said "not
+ * connected yet; keep waiting", which read like a copy still on its way.
+ * Learned from: orchestrator, 2026-12-06 (Devices health: "when open_test_copy fails, the result says so plainly")
+ * Applies to: open_test_copy, run_playtest
+ * Agents are told: TEST_COPIES_OPEN_FAILED_TEXT.
+ */
+export const TEST_COPIES_OPEN_FAILED_PLAIN = true;
+
+/**
+ * What agents are told when TEST_COPIES_OPEN_FAILED_PLAIN applies; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_OPEN_FAILED_TEXT = 'The test copy failed to open on {machine}, so there is no copy to playtest in. Do not use another window (not the user\'s own Studios, not one on its Start Page): follow the error, or report the test as untested with it.';

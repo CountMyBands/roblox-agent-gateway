@@ -67,8 +67,11 @@ export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} *
  * @param {() => number} [o.now]
  * @param {() => string} [o.exampleMachine]  the machine name refusals give as an example (the hub)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is closed unless the gateway is in full mode
+ * @param {(targetStudioId: string) => void} [o.onClosed]  a window it closed (or found closed) leaves the Studio list now (HEALTH_CLOSED_WINDOW_HIDE_MS)
  */
-export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now, exampleMachine = () => 'machine' }) {
+export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now, exampleMachine = () => 'machine', onClosed = () => {} }) {
+  /** @param {string} id */
+  const gone = (id) => { try { onClosed(id); } catch { /* the list catches up on its own */ } };
   /** @param {Record<string, *>} value */
   const reply = (value) => value;
 
@@ -176,6 +179,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     if ('gone' in found) {
       launcher.markClosed(id, 'found already closed by close_studio');
+      gone(id);
       return reply({ ok: true, target_studio_id: id, closed: false, opened_by_gateway: ours, message: 'That Studio window is already closed.' });
     }
     const { proc } = found;
@@ -185,6 +189,7 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
     const unsaved = risky ? 'discarded' : assessed.unsaved;
     launcher.markClosed(id, `closed by close_studio (unsaved work: ${unsaved})`);
+    gone(id);
     activity.event({ type: 'close-studio', machine, studio: id, message: `closed pid ${[proc, ...also].map((p) => p.pid).join(', ')}${proc.placeId ? ` (place ${proc.placeId})` : proc.file ? ` (${String(proc.file).split(/[\\/]/).pop()})` : ''}; ${ours ? 'opened by the gateway' : "the user's own (user_studio)"}; unsaved work: ${unsaved}${assessed.why ? ` - ${assessed.why}` : ''}` });
     return reply({
       ok: true,

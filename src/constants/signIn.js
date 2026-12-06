@@ -219,6 +219,113 @@ export const SIGN_IN_LOGS_TO_SCAN = 8;
  */
 export const SIGN_IN_LOG_FOLDERS = Object.freeze(['%LOCALAPPDATA%\\Roblox\\logs', '~/Library/Logs/Roblox']);
 
+// ------------------------------------------- Studio's MCP server setting (2026-12-05)
+// Studio keeps "Studio as MCP server" per Roblox account, in
+// AssistantSettings/<userId>.json ("mcp-server": {"enabled": true}). A Studio
+// signed into an account with it off never connects a window to MCP: on
+// 2026-12-05 the Mac signed into a new account at 23:23Z and every test copy
+// failed "not listed in MCP" for half an hour with nothing telling the user.
+
+/**
+ * Where Studio logs which Roblox account it runs as (an extended regular expression, also read by JavaScript).
+ *
+ * Why: A Mac Studio reads its saved session under keys ending in the user id (RobloxStudioAuth/accessToken<id>); a Windows Studio logs "WebView2 created with user profile ID: <id>" and its AssetImporterConfigs/<id>.ini. The newest log with a match names the account signed in now.
+ * Learned from: 2026-12-05 (Mac 0.749 and Windows 0.749 logs)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SIGN_IN_ACCOUNT_PATTERN = 'RobloxStudioAuth/accessToken[0-9]+|user profile ID: [0-9]+|AssetImporterConfigs/[0-9]+\\.ini';
+
+/**
+ * How much of each Studio log the account check reads (bytes from the start).
+ *
+ * Why: Studio logs the account in its first seconds, and logs grow to many megabytes; reading only the start keeps the check light on every machine.
+ * Learned from: 2026-12-05 (the user id is logged within the first 2,000 lines)
+ */
+export const SIGN_IN_ACCOUNT_LOG_HEAD_BYTES = 4_000_000;
+
+/**
+ * Studio's per-account Assistant settings folders, on Windows and on a Mac.
+ *
+ * Why: Each signed-in account has <userId>.json here; "mcp-server": {"enabled": true} is Studio's "Studio as MCP server" switch, and a missing key means off.
+ * Learned from: 2026-12-05
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SIGN_IN_ASSISTANT_SETTINGS_FOLDERS = Object.freeze(['%LOCALAPPDATA%\\Roblox\\AssistantSettings', '~/Library/Roblox/AssistantSettings']);
+
+/**
+ * The backup kept beside a settings file the gateway changes (a suffix).
+ *
+ * Why: The gateway edits a file Studio owns, so the previous version stays beside it to put back by hand.
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ */
+export const SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX = '.gateway-backup';
+
+/**
+ * Turn Studio's MCP server on for the signed-in account on a playtest machine.
+ *
+ * Why: Playtest machines exist to run the agents' test copies; with the setting off every copy fails after minutes, and the fix is one key in a settings file. The file is backed up first and replaced in one move; "mcp-prompt-sharing" is set off when missing, as Studio's own switch does. Machines that are not playtest machines are only watched: their Studio is someone's own.
+ * Learned from: 2026-12-05 (the Mac's new account had it off for 30 minutes)
+ * Applies to: open_test_copy, run_playtest, Devices
+ * Agents are told: SIGN_IN_STUDIO_MCP_TURN_ON_TEXT.
+ */
+export const SIGN_IN_STUDIO_MCP_TURN_ON = true;
+
+/**
+ * What the activity feed says when SIGN_IN_STUDIO_MCP_TURN_ON acts; {placeholders} are filled in at runtime.
+ */
+export const SIGN_IN_STUDIO_MCP_TURN_ON_TEXT = "Turned on Studio's MCP server for {account} on {machine}";
+
+/**
+ * The red Devices alert when Studio's MCP server is off and the gateway could not turn it on.
+ *
+ * Why: Every window there would open without connecting; only a person can fix it.
+ * Applies to: Devices, the topbar alert
+ * Agents are told: SIGN_IN_STUDIO_MCP_OFF_TEXT.
+ */
+export const SIGN_IN_STUDIO_MCP_OFF = true;
+
+/**
+ * The alert's sentence when SIGN_IN_STUDIO_MCP_OFF acts; {placeholders} are filled in at runtime.
+ */
+export const SIGN_IN_STUDIO_MCP_OFF_TEXT = "{machine}: Studio's MCP server is off for {account}. In Studio there, open Assistant settings and turn on Studio as MCP server, or sign in with an account that has it on.";
+
+/**
+ * Turning it on at most this many times an hour per machine and account.
+ *
+ * Why: If something keeps turning the setting back off (Studio rewriting its file), the gateway stops fighting it and raises the alert instead.
+ */
+export const SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR = 3;
+
+/**
+ * Log when a machine's Studio signs into a different Roblox account.
+ *
+ * Why: The setting and the playtest saves are per account, so a new account explains copies that stop connecting.
+ * Learned from: 2026-12-05
+ * Applies to: the activity feed
+ * Agents are told: SIGN_IN_ACCOUNT_CHANGED_TEXT.
+ */
+export const SIGN_IN_ACCOUNT_CHANGED = true;
+
+/**
+ * The activity line when SIGN_IN_ACCOUNT_CHANGED acts; {placeholders} are filled in at runtime.
+ */
+export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed in as {account}';
+
+/**
+ * How often each connected machine's account and MCP setting are read (ms).
+ *
+ * Why: One small file read and a few log heads per machine; often enough that a new account is fixed before the next test copy, which also checks right away when a copy fails.
+ */
+export const SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS = 120_000;
+
+/**
+ * Where an account's name is looked up ({userId} is filled in).
+ *
+ * Why: Activity lines and alerts name the account the way people know it, not by number.
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const SIGN_IN_ACCOUNT_NAME_URL = 'https://users.roblox.com/v1/users/{userId}';
+
 // ------------------------------------------- settings cut on 2026-12-04
 // the user: "If everyone would have it on, or everyone would have it off, it
 // isn't a setting." Each of these was an editable rule until then.

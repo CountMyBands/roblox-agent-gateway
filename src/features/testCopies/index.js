@@ -14,7 +14,7 @@ import { TEST_COPIES_FIRST_SWEEP_MS, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_CO
 
 /**
  * @typedef {import('./copies.js').TestCopiesDeps & {
- *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard},
+ *   launch: {launcher: import('../launch/launcher.js').Launcher, hostFor: *, studios: import('../launch/studios.js').StudioAccess, attach: (o: {testCopies: *}) => void, guard?: import('../launch/observe.js').ModeGuard, windowClosed?: (targetStudioId: string) => void},
  *   signIn?: import('../signIn/watch.js').SignInWatch|null,
  * }} Deps
  */
@@ -29,7 +29,7 @@ export function createFeature(ctx) {
   const guard = launch.guard ?? createModeGuard({ router, activity });
   const copies = createTestCopies({
     rules, activity, router, dataDir, launcher: launch.launcher, hostFor: launch.hostFor, studios: launch.studios, guard,
-    signIn: deps.signIn ?? null, now: ctx.now, deps,
+    signIn: deps.signIn ?? null, now: ctx.now, deps, onClosed: (id) => launch.windowClosed?.(id),
   });
   launch.attach({ testCopies: copies });
 

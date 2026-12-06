@@ -117,6 +117,37 @@ export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS = 180_000;
  */
 export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT = "{place} is open in Roblox Studio on '{machine}', but it is not connected to Studio MCP. Only the user can fix this: ask them to look at that Studio window and turn MCP on. Do not call open_place for this place again and do not open Studio any other way.";
 
+/**
+ * Fail a launch whose Studio sits on the Start Page (ms after it started).
+ *
+ * Why: A Studio that came up on its Start Page with no place loaded never lists the place, so waiting out STUDIO_LAUNCH_CONNECT_TIMEOUT_MS only delays the answer; a window first listed after the launch that still answers "Place is not open" this long after the start is that launch.
+ * Learned from: 2026-12-05 (Mac test copies sat on the Start Page while orchestrators waited minutes for each)
+ * Applies to: open_place, open_test_copy
+ * Agents are told: STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT.
+ */
+export const STUDIO_LAUNCH_START_PAGE_FAIL_MS = 30_000;
+
+/**
+ * What agents are told when STUDIO_LAUNCH_START_PAGE_FAIL_MS acts; {placeholders} are filled in at runtime.
+ */
+export const STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT = "Studio on '{machine}' came up on its Start Page instead of opening {place}, so it will never connect.{closed} You may open one new copy; if that fails the same way, stop and tell the user Studio on '{machine}' is opening on its Start Page.";
+
+/**
+ * How often a starting launch looks for its Studio on the Start Page (ms).
+ *
+ * Why: Each look reads the place of the windows that appeared since the launch, so it runs every few polls rather than every poll.
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS = 10_000;
+
+/**
+ * How long a window must have been listed before its "Place is not open" counts as the Start Page (ms).
+ *
+ * Why: A copy still loading its place answers "Place is not open" for a few seconds, and several copies start side by side; only a window that keeps answering it this long after it appeared is on the Start Page.
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_START_PAGE_SETTLE_MS = 15_000;
+
 // ------------------------------------------------------------ what may be launched
 
 /**

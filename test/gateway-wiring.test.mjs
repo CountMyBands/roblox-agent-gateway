@@ -175,7 +175,12 @@ test('/api/rojo: the picker moves the sync between the user\'s windows; devices 
   assert.ok(Array.isArray(logs.body.lines));
 });
 
-test('run_playtest: units in Edit with their own 120 s limit, suites in Play, and the run is listed in /api/playtests testRuns', async () => {
+test('run_playtest: units in Edit with their own 120 s limit, suites in Play, and the run is listed in /api/playtests testRuns', async (t) => {
+  // The faked copy counts as a window the gateway opened (PLAYTESTS_ONLY_GATEWAY_WINDOWS), as a real open_test_copy's does.
+  const launcher = g.gw.features.launch.launcher;
+  const openedAs = launcher.openedAs;
+  launcher.openedAs = (id) => (id === 'agent:copy' ? /** @type {*} */ ({ launched: true, targetStudioId: id }) : openedAs(id));
+  t.after(() => { launcher.openedAs = openedAs; });
   const r = await g.call('run_playtest', { project: 'Game', intent: 'Release check for Game' });
   const value = json(r);
   assert.equal(r.isError, false, textOf(r));

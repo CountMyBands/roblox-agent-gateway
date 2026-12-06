@@ -12,6 +12,7 @@
 // guarded (observe.js), so nothing launches, ends a Studio or writes a place
 // file while the gateway only watches; open_place and close_studio refuse first.
 // v2: lib/place-launcher.js, lib/studio-closer.js; server.js:819-826, 2455-2461, 2880-2887.
+import { createCopyStreaks } from './copyStreaks.js';
 import { createLauncher, realSleep, universeLookup } from './launcher.js';
 import { createCloser } from './closer.js';
 import { createRestarter } from './restart.js';
@@ -38,6 +39,9 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {typeof fetch} [fetch]
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
+ * @property {(machine: string, since: number) => Promise<string|null>} [startPageOf]  the studios feature: a window first listed after `since` that sits on the Start Page
+ * @property {(machine: string) => string|null} [mcpProblem]  the MCP-setting watch's sentence while Studio's MCP server is off there
+ * @property {(record: import('./launcher.js').LaunchRecord) => void} [onLaunchSettled]  every launch that settled (copies-not-connecting alert, MCP-setting check)
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
  * @property {() => Promise<string|{apiKey: string, why?: string}>} [publishKey]  the Keys tab's Publish key, '' when none (Publish)
@@ -66,18 +70,30 @@ export function createFeature(ctx) {
   const studios = deps.studios ?? createStudioAccess({ router, rules, placeOf: deps.placeOf });
   /** @type {import('./closer.js').TestCopiesForClose|null} */
   let testCopies = null;
+  /** Who hears that a window the gateway closed is gone (the studios feature drops it from the list at once). @type {Set<(fullId: string) => void>} */
+  const closedListeners = new Set();
+  /** @param {string} fullId */
+  const windowClosed = (fullId) => { for (const fn of closedListeners) { try { fn(fullId); } catch { /* a listener's problem is its own */ } } };
 
   /** @type {ReturnType<typeof createBaselines>|null} */
   let baselines = null;
   const findUniverse = deps.findUniverse ?? universeLookup(deps.fetch ?? fetch);
+  // TEST_COPIES_NOT_CONNECTING_AFTER: copies failing one after another on a machine raise one alert.
+  const copyStreaks = createCopyStreaks({
+    activity, now,
+    label: (machine) => router.enabled?.().find((/** @type {*} */ b) => b.id === machine)?.label || machine,
+    mcpProblem: (machine) => deps.mcpProblem?.(machine) ?? null,
+  });
   const launcher = createLauncher({
     rules, activity, hostFor, studios, guard, signIn: deps.signIn ?? null, dataDir, now, sleep,
     findUniverse,
     onConnected: (fullId) => { void baselines?.capture(fullId); },
+    startPageOf: (machine, since) => deps.startPageOf?.(machine, since) ?? Promise.resolve(null),
+    onSettled: (record) => { copyStreaks.settled(record); deps.onLaunchSettled?.(record); },
     exampleMachine,
   });
   baselines = createBaselines({ studios, launcher, activity });
-  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine });
+  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, onClosed: windowClosed });
   // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
@@ -161,6 +177,7 @@ export function createFeature(ctx) {
     name: 'launch',
     tools,
     launcher,
+    copyStreaks,
     closer,
     userActions,
     baselines,
@@ -168,6 +185,10 @@ export function createFeature(ctx) {
     hostFor,
     /** GATEWAY_MODE: the test-copies feature checks the same guard, so each kind of skip is recorded once. */
     guard,
+    /** A window the gateway closed (close_studio, the dashboard's Close, a test copy's close) is gone: tells every listener. */
+    windowClosed,
+    /** Hears every window the gateway closes (the studios feature drops it from the list at once). @param {(fullId: string) => void} fn */
+    onWindowClosed(fn) { closedListeners.add(fn); return () => { closedListeners.delete(fn); }; },
     /** Lets close_studio close test copies through the test-copies feature. @param {{testCopies: import('./closer.js').TestCopiesForClose}} o */
     attach(o) { testCopies = o.testCopies; },
     /** Ends an idle window the gateway opened and opens the same place or copy again (restart.js); never the user's own or an unsaved one. @param {string} fullId @param {{stillIdle?: () => boolean, why?: string}} [o] */

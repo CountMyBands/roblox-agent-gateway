@@ -211,6 +211,10 @@ export class FakePlaceHost {
     this.stops = [];
     /** @type {Record<string, Error>} method name → error it throws */
     this.failures = {};
+    /** @type {{userId: string, settings: Record<string, string|null>}|null} the signed-in account and each account's AssistantSettings text (null: none) */
+    this.account = null;
+    /** @type {{userId: string, text: string}[]} */
+    this.settingsWrites = [];
     this.nextPid = 1000;
     this.nextWindow = 1;
   }
@@ -297,6 +301,20 @@ export class FakePlaceHost {
     const p = `${this.placesDir}${this.os === 'windows' ? '\\' : '/'}${name}`;
     this.files.set(p, Buffer.from(bytes));
     return { path: p };
+  }
+
+  async readStudioAccount() {
+    this.#maybeFail('readStudioAccount');
+    if (!this.account) return null;
+    const { userId, settings } = this.account;
+    return { userId, log: 'fake_Studio_last.log', settings: settings[userId] ?? null };
+  }
+
+  /** @param {string} userId @param {string} text */
+  async writeAssistantSettings(userId, text) {
+    this.#maybeFail('writeAssistantSettings');
+    this.settingsWrites.push({ userId, text });
+    if (this.account) this.account.settings[userId] = text;
   }
 
   async scanSignIn() {

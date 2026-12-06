@@ -11,6 +11,7 @@ import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature as createStudios } from '../src/features/studios/index.js';
 import { createFeature as createPlaytests } from '../src/features/playtests/index.js';
+import { windowRefusal } from '../src/features/playtests/agentPlay.js';
 import { realClock } from '../src/features/studios/health.js';
 import { PLAYTESTS_READY_MAX_MS, PLAYTESTS_WARMUP_STARTUP_GRACE_MS } from '../src/constants/playtests.js';
 
@@ -58,6 +59,8 @@ function fakeBackend(id, studios, { remote = false } = {}) {
 }
 
 function setup(backends, { values = {}, now, hooks = {}, mode = 'full' } = {}) {
+  // Agents start Play only in windows the gateway opened (PLAYTESTS_ONLY_GATEWAY_WINDOWS): these tests' windows are.
+  hooks = { openedAs: () => ({ launched: true }), ...hooks };
   const rules = createRegistry();
   rules.useValues({ global: values.global ?? {}, machines: values.machines ?? {} });
   const activity = new Activity(rules);
@@ -319,4 +322,26 @@ test('a Studio that leaves the list ends its playtest turn', async (t) => {
   assert.equal(s.decisions('playtests.PLAYTESTS_STUDIO_GONE_ENDS_TURN')[0].action, 'close');
   const after = JSON.parse(textOf(await s.call('wait_for_playtest', { target_studio_id: 'mac:a', ticket: granted.ticket, release: true })));
   assert.match(after.note, /Nothing to release: 'mac:a' is no longer open/);
+});
+
+test("PLAYTESTS_ONLY_GATEWAY_WINDOWS: no turn, no Play and no automatic pick in the user's own Studio or a Start Page window", async (t) => {
+  const mac = fakeBackend('mac', [{ id: 'mine', name: 'Guns', place: place(1, 'Guns') }, { id: 'copy', name: 'Guns copy', place: place(1, 'Guns') }]);
+  const s = setup([mac], { values: { machines: { mac: { 'playtests.allowed': true } } }, hooks: { openedAs: (id) => (id === 'mac:copy' ? { launched: true } : null) } });
+  t.after(s.stop);
+  await s.studios.list();
+  const waited = await s.json('wait_for_playtest', { target_studio_id: 'mac:mine', wait_seconds: 0 });
+  assert.equal(waited.ok, false);
+  assert.equal(waited.reason, 'not_a_test_copy');
+  assert.match(waited.error, /^'mac:mine' is the user's own Studio, not a test copy you opened, so agents may not start Play in it\. .*do not use another window\..*\(fixed in code: playtests\.PLAYTESTS_ONLY_GATEWAY_WINDOWS\)$/);
+  const played = await s.call('start_stop_play', { target_studio_id: 'mac:mine', is_start: true });
+  assert.equal(played.isError, true);
+  assert.equal(played.structuredContent.reason, 'not_a_test_copy');
+  assert.equal(s.decisions('playtests.PLAYTESTS_ONLY_GATEWAY_WINDOWS').length, 2);
+  // The automatic pick passes it over and takes the copy.
+  const picked = await s.json('wait_for_playtest', { wait_seconds: 0, label: 'auto' });
+  assert.equal(picked.target_studio_id, 'mac:copy');
+  // A window on its Start Page is refused the same way; one whose owner can't be told is not.
+  assert.match(windowRefusal({ fullId: 'mac:sp', owner: 'startPage' }).refusal.error, /is a Studio on its Start Page \(no place open\), not a test copy you opened/);
+  assert.equal(windowRefusal({ fullId: 'mac:x', owner: 'unknown' }), null);
+  assert.equal(windowRefusal({ fullId: 'mac:x', owner: 'testCopy' }), null);
 });

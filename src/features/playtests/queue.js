@@ -48,6 +48,7 @@ import {
  * @property {(raw: *) => ({fullId: string}|{problem: string})} parse
  * @property {(fullId: string) => Promise<StudioState|null>} studioState
  * @property {(fullId: string) => ({refusal: PlayRefusal, decision: DecisionInit}|null)} playRefusal
+ * @property {(fullId: string) => ({refusal: *, decision: DecisionInit}|null)} [windowRefusal]  PLAYTESTS_ONLY_GATEWAY_WINDOWS: a Start Page or user's own window
  * @property {() => Promise<Candidate[]>} playtestCandidates
  * @property {(fullId: string) => Promise<boolean>} studioClosed
  *
@@ -507,6 +508,12 @@ export function createPlaytestQueue({ rules, activity, studio, clock = realClock
       refuseIfPlayDisabled(target.fullId);
       const dropped = known || ended.get(ticketId)?.refusal ? ticketId : null;
       return json({ ...refusedJson(refused), ...(dropped ? { ticket: dropped, note: `Ticket ${dropped} was dropped: Play was turned off for agents on this Studio, so no turn there can be used.` } : {}) }, true);
+    }
+    // PLAYTESTS_ONLY_GATEWAY_WINDOWS: never a turn in a window on its Start Page or in the user's own Studio.
+    const notOurs = known?.state === 'playing' ? null : studio.windowRefusal?.(target.fullId) ?? null;
+    if (notOurs) {
+      const value = { ...notOurs.refusal, error: decide(notOurs.decision).forAgent() };
+      return json(value, true);
     }
 
     /** @type {string[]} */

@@ -1,0 +1,252 @@
+// @ts-check
+// Studio's own "Studio as MCP server" switch, per Roblox account. Studio keeps
+// it in AssistantSettings/<userId>.json ("mcp-server": {"enabled": true}); a
+// Studio signed into an account with it off opens every window without ever
+// connecting to MCP. On 2026-12-05 the Mac signed into a new account at
+// 23:23Z with it off and every test copy failed "not listed in MCP" for half
+// an hour while nothing told the user.
+//
+// The watch reads, for each connected machine, the account its newest Studio
+// log names and that account's settings file, through the machine's place
+// host (file reads and one file write: never Studio's UI, input or screen).
+// A new account is logged (SIGN_IN_ACCOUNT_CHANGED). On a playtest machine a
+// setting that is off is turned on (SIGN_IN_STUDIO_MCP_TURN_ON: backed up,
+// replaced in one move); anywhere it stays off, Devices shows a red alert
+// (SIGN_IN_STUDIO_MCP_OFF).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fill } from '../../core/text.js';
+import {
+  SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
+  SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
+  SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
+} from '../../constants/signIn.js';
+
+/**
+ * @typedef {import('../../core/activity.js').Activity} Activity
+ * @typedef {import('../../machines/placeHost.js').Reach} Reach
+ * @typedef {import('../../machines/placeHost.js').NoReach} NoReach
+ *
+ * @typedef {object} McpState
+ * @property {string|null} userId      the account Studio there runs as (null: not found in its logs)
+ * @property {string|null} account     its name, else 'user <id>'
+ * @property {boolean|null} enabled    Studio's MCP server switch for that account (null: unknown)
+ * @property {string|null} problem     the alert's sentence while it is off and was not turned on
+ * @property {string|null} why         why it was not turned on
+ * @property {number} checkedAt
+ * @property {number|null} since       when the problem started
+ * @property {string|null} error       the last check's failure
+ */
+
+const HOUR = 3_600_000; // not-a-rule: ms per hour
+const NAME_TIMEOUT_MS = 5000; // not-a-rule: one name lookup's patience; the id stands in when it is slow
+
+/** Is Studio's MCP server on in this settings file's text? A missing file or key is off. @param {string|null} text */
+export function mcpServerOn(text) {
+  if (text == null || !text.trim()) return false;
+  const settings = JSON.parse(text);
+  return settings?.['mcp-server']?.enabled === true;
+}
+
+/**
+ * The settings file with Studio's MCP server on: the same keys and order,
+ * "mcp-server" enabled, "mcp-prompt-sharing" added off when missing, in
+ * Studio's own layout (four-space indents).
+ * @param {string|null} text @returns {string}
+ */
+export function withMcpServerOn(text) {
+  /** @type {Record<string, *>} */
+  const settings = text && text.trim() ? JSON.parse(text) : {};
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('the settings file is not a JSON object');
+  const current = settings['mcp-server'];
+  settings['mcp-server'] = { ...(current && typeof current === 'object' ? current : {}), enabled: true };
+  if (!('mcp-prompt-sharing' in settings)) settings['mcp-prompt-sharing'] = { enabled: false };
+  return `${JSON.stringify(settings, null, 4)}\n`; // not-a-rule: Studio writes its settings with 4-space indents
+}
+
+/** A Roblox user's name for a sentence, or null. @param {typeof fetch} fetchImpl @param {string} userId */
+async function lookupName(fetchImpl, userId) {
+  const res = await fetchImpl(fill(SIGN_IN_ACCOUNT_NAME_URL, { userId }), { signal: AbortSignal.timeout(NAME_TIMEOUT_MS) });
+  if (!res.ok) return null;
+  const body = await res.json();
+  const name = String(body?.name ?? '').trim();
+  const display = String(body?.displayName ?? '').trim();
+  return name ? (display && display !== name ? `${display} (@${name})` : `@${name}`) : null;
+}
+
+export class StudioMcpWatch {
+  /**
+   * @param {object} o
+   * @param {(machine: string) => Reach|NoReach} o.hostFor
+   * @param {() => string[]} o.machines            the machines checked now (connected, enabled)
+   * @param {(machine: string) => boolean} o.playtestMachine  whether the setting may be turned on there
+   * @param {Activity} o.activity
+   * @param {string|null} [o.file]                  <data>/studio-mcp.json: each machine's last account, so a change while the app was off is still logged
+   * @param {() => number} [o.now]
+   * @param {typeof fetch|null} [o.fetch]           the name lookup (null: accounts are named by id)
+   */
+  constructor({ hostFor, machines, playtestMachine, activity, file = null, now = Date.now, fetch: fetchImpl = null }) {
+    this.hostFor = hostFor;
+    this.machines = machines;
+    this.playtestMachine = playtestMachine;
+    this.activity = activity;
+    this.file = file;
+    this.now = now;
+    this.fetch = fetchImpl;
+    /** @type {Map<string, McpState>} */
+    this.states = new Map();
+    /** @type {Map<string, Promise<McpState|null>>} */
+    this.running = new Map();
+    /** @type {Map<string, number[]>} machine|userId → when it was turned on */
+    this.turnedOn = new Map();
+    /** @type {Map<string, string>} userId → name */
+    this.names = new Map();
+    /** @type {Record<string, {userId: string, account: string|null}>} */
+    this.saved = {};
+    /** @type {NodeJS.Timeout|null} */
+    this.timer = null;
+    /** @type {NodeJS.Timeout|null} */
+    this.first = null;
+    this.stopped = false;
+    if (file) { try { this.saved = JSON.parse(fs.readFileSync(file, 'utf8')).machines ?? {}; } catch { this.saved = {}; } }
+  }
+
+  #save() {
+    if (!this.file) return;
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      fs.writeFileSync(`${this.file}.tmp`, `${JSON.stringify({ machines: this.saved }, null, 2)}\n`, 'utf8');
+      fs.renameSync(`${this.file}.tmp`, this.file);
+    } catch { /* the next change saves again */ }
+  }
+
+  /** @param {string} userId @returns {Promise<string>} */
+  async #name(userId) {
+    const known = this.names.get(userId);
+    if (known) return known;
+    const name = this.fetch ? await lookupName(this.fetch, userId).catch(() => null) : null;
+    const label = name ?? `user ${userId}`;
+    if (name) this.names.set(userId, label);
+    return label;
+  }
+
+  /**
+   * Reads a machine now, or answers a read younger than maxAgeMs. Answers its
+   * state, or null when its account can't be read (a remote Windows PC, a
+   * paired device, a machine that is down).
+   * @param {string} machine @param {{maxAgeMs?: number}} [o] @returns {Promise<McpState|null>}
+   */
+  check(machine, { maxAgeMs = SIGN_IN_REUSE_MS } = {}) {
+    const known = this.states.get(machine);
+    if (known && this.now() - known.checkedAt < maxAgeMs) return Promise.resolve(known);
+    const pending = this.running.get(machine);
+    if (pending) return pending;
+    const promise = this.#check(machine).catch((e) => {
+      const current = this.states.get(machine);
+      if (current) Object.assign(current, { error: e instanceof Error ? e.message : String(e), checkedAt: this.now() });
+      return current ?? null;
+    }).finally(() => this.running.delete(machine));
+    this.running.set(machine, promise);
+    return promise;
+  }
+
+  /** @param {string} machine @returns {Promise<McpState|null>} */
+  async #check(machine) {
+    const reach = this.hostFor(machine);
+    if ('problem' in reach || typeof reach.host.readStudioAccount !== 'function') return null;
+    const { host } = reach;
+    const label = reach.label || machine;
+    const found = await host.readStudioAccount();
+    if (!found?.userId) return null;
+    const { userId } = found;
+    const account = await this.#name(userId);
+    const previous = this.states.get(machine) ?? null;
+    const before = previous?.userId ?? this.saved[machine]?.userId ?? null;
+    if (before !== userId) {
+      if (before && SIGN_IN_ACCOUNT_CHANGED) {
+        this.activity.event({ type: 'sign-in', machine, userId, previousUserId: before, message: fill(SIGN_IN_ACCOUNT_CHANGED_TEXT, { machine: label, account }) });
+      }
+      this.saved[machine] = { userId, account };
+      this.#save();
+    }
+
+    /** @type {boolean|null} */
+    let enabled = null;
+    /** @type {string|null} */
+    let why = null;
+    try { enabled = mcpServerOn(found.settings); } catch { why = `its settings file (${userId}.json) is not readable JSON`; }
+    if (enabled === false) {
+      const turned = await this.#turnOn(machine, label, host, userId, account, found.settings);
+      if (turned === true) enabled = true;
+      else why = turned;
+    }
+    const off = enabled !== true;
+    const problem = off && SIGN_IN_STUDIO_MCP_OFF ? fill(SIGN_IN_STUDIO_MCP_OFF_TEXT, { machine: label, account }) : null;
+    if (problem && !previous?.problem) {
+      this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_OFF', action: 'other', machine, summary: `${problem}${why ? ` (not turned on: ${why})` : ''}`, agentText: problem, detail: { userId, account, why } });
+    } else if (!problem && previous?.problem) {
+      this.activity.event({ type: 'sign-in', machine, message: `Studio's MCP server is on for ${account} on ${label} again` });
+    }
+    /** @type {McpState} */
+    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null };
+    this.states.set(machine, state);
+    return state;
+  }
+
+  /**
+   * Turns the switch on, on a playtest machine: true when it did, else why not.
+   * @param {string} machine @param {string} label @param {import('../../machines/placeHost.js').PlaceHost} host
+   * @param {string} userId @param {string} account @param {string|null} settings @returns {Promise<true|string>}
+   */
+  async #turnOn(machine, label, host, userId, account, settings) {
+    if (!SIGN_IN_STUDIO_MCP_TURN_ON) return 'turning it on is off';
+    if (!this.playtestMachine(machine)) return `${label} is not a playtest machine, so its Studio settings are left to its owner`;
+    if (typeof host.writeAssistantSettings !== 'function') return `the gateway cannot change Studio's settings on ${label}`;
+    const key = `${machine}|${userId}`;
+    const recent = (this.turnedOn.get(key) ?? []).filter((at) => this.now() - at < HOUR);
+    this.turnedOn.set(key, recent);
+    if (recent.length >= SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR) return `it was turned on ${recent.length} times in the last hour and something keeps turning it off`;
+    try {
+      await host.writeAssistantSettings(userId, withMcpServerOn(settings));
+    } catch (e) {
+      return `writing its settings file failed: ${e instanceof Error ? e.message : e}`;
+    }
+    recent.push(this.now());
+    const text = fill(SIGN_IN_STUDIO_MCP_TURN_ON_TEXT, { account, machine: label });
+    this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON', action: 'other', machine, summary: text, agentText: text, detail: { userId, account } });
+    return true;
+  }
+
+  /** The alert's sentence while Studio's MCP server is off there, else null. @param {string} machine */
+  problem(machine) {
+    return this.states.get(machine)?.problem ?? null;
+  }
+
+  /** Per machine, for gateway_status and Devices. @param {string} machine */
+  summaryOf(machine) {
+    const s = this.states.get(machine);
+    if (!s) return null;
+    return { userId: s.userId, account: s.account, mcpServer: s.enabled === true ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
+  }
+
+  async tick() {
+    if (this.stopped) return;
+    await Promise.all(this.machines().map((machine) => this.check(machine, { maxAgeMs: SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS })));
+  }
+
+  start() {
+    if (this.timer || this.stopped) return;
+    this.first = setTimeout(() => { void this.tick(); }, SIGN_IN_STARTUP_DELAY_MS);
+    this.first.unref?.();
+    this.timer = setInterval(() => { void this.tick(); }, SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.first) clearTimeout(this.first);
+    if (this.timer) clearInterval(this.timer);
+    this.first = null;
+    this.timer = null;
+  }
+}

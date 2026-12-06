@@ -27,7 +27,7 @@ import http from 'node:http';
 import express from 'express';
 import {
   ROJO_MANAGER_RETRY_MS, ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY, ROJO_PLUGIN_API_REQUIRES_SECRET, ROJO_PLUGIN_CORS_ORIGINS, ROJO_PLUGIN_MANAGED,
-  ROJO_PLUGIN_SECRET_HEADER,
+  ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PLUGIN_SECRET_HEADER,
 } from '../../constants/rojo.js';
 
 // HTTP status codes (protocol, not policy).
@@ -132,7 +132,9 @@ export function pluginRouter({ api, activity }) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  // The machine secret (ROJO_PLUGIN_API_REQUIRES_SECRET): which machine asks.
+  // The machine secret (ROJO_PLUGIN_API_REQUIRES_SECRET): which machine asks. The body is read first so a refusal
+  // can name the window that sent it (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS).
+  router.use(express.json());
   router.use(async (req, res, next) => {
     const secrets = api.pluginSecrets;
     if (req.method === 'OPTIONS' || !secrets || !ROJO_PLUGIN_MANAGED || !ROJO_PLUGIN_API_REQUIRES_SECRET) return next();
@@ -140,15 +142,21 @@ export function pluginRouter({ api, activity }) {
     try { machine = await secrets.machineOf(req.headers[ROJO_PLUGIN_SECRET_HEADER]); } catch { machine = null; }
     if (machine) {
       /** @type {*} */ (req).pluginMachine = machine;
+      api.pluginAccepted?.(req.body?.studioId);
       return next();
     }
+    const window = api.pluginRefused?.({ ...(req.query ?? {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) }) ?? null;
     const kind = `${req.method} ${req.path.split('/').slice(0, 3).join('/')}`;
     const summary = `Refused ${kind} on the Rojo plugin port: no valid machine secret (a plugin the gateway did not install, or one from before it was reinstalled)`;
     if (!refusedKinds.has(kind)) {
       refusedKinds.add(kind);
       activity.decide({ constant: 'rojo.ROJO_PLUGIN_API_REQUIRES_SECRET', action: 'refuse', summary, detail: { request: kind } });
     }
-    res.status(UNAUTHORIZED).json({ error: "This plugin is not one the gateway installed on this machine. Install the gateway's plugin from its Projects page, then restart Studio." });
+    // ROJO_PLUGIN_OLD_WINDOW_SEEN_MS: a reason the plugin and the dashboard can act on (Restart), with the plain sentence.
+    res.status(UNAUTHORIZED).json({
+      error: "This plugin is not one the gateway installed on this machine. Install the gateway's plugin from its Projects page, then restart Studio.",
+      reason: 'oldPlugin', text: ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ...(window ? { studioId: window } : {}),
+    });
   });
   // Another machine's plugin reaches this port only through its SSH tunnel: it gets the panel's routes, nothing that
   // adds, stops or removes projects or installs plugins (ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY).

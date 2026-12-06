@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
-import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS } from '../src/constants/launches.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
 const COOLDOWN = 600000;
@@ -204,4 +204,34 @@ test('the description states the cooldown fixed in code', async () => {
   const s = await setup();
   assert.match(s.launch.tools[0].description, /not retried for 10 min/);
   assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
+});
+
+test('STUDIO_LAUNCH_START_PAGE_FAIL_MS: a copy whose Studio came up on the Start Page fails within a minute and is closed; two in a row raise one alert', async () => {
+  const asked = [];
+  const s = await setup({ plan: { connectAfterMs: null }, deps: { startPageOf: async (machine, since) => { asked.push(machine); return s.clock.now() - since >= STUDIO_LAUNCH_START_PAGE_FAIL_MS ? `${machine}:startpage` : null; } } });
+  const dir = s.hosts.get('agent').placesDir;
+  const copies = [`${dir}/harbor-20261205-120000.v3.rbxl`, `${dir}/harbor-20261205-120500.v3.rbxl`, `${dir}/harbor-20261205-121000.v3.rbxl`];
+  for (const c of copies) s.hosts.get('agent').files.set(c, Buffer.from('x'));
+  const t0 = s.clock.now();
+  const r = await s.open({ machine: 'agent', file: copies[0] });
+  assert.equal(r.status, 'failed', r.message);
+  assert.equal(r.start_page, true);
+  assert.match(r.message, /came up on its Start Page instead of opening 'harbor-20261205-120000\.v3\.rbxl'/);
+  assert.match(r.message, /The gateway closed that window/);
+  assert.ok(s.clock.now() - t0 < 2 * STUDIO_LAUNCH_START_PAGE_FAIL_MS, `failed after ${s.clock.now() - t0} ms`);
+  assert.equal(s.hosts.get('agent').files.has(copies[0]), false, 'the copy file is deleted');
+  assert.ok(s.decisions().some((d) => d.constant === 'launches.STUDIO_LAUNCH_START_PAGE_FAIL_MS'));
+  assert.equal(s.launch.copyStreaks.alertOf('agent'), null, 'one failed copy is not an alert');
+  // A second copy fails the same way: one alert, naming the likely cause.
+  await s.open({ machine: 'agent', file: copies[1] });
+  const alert = s.launch.copyStreaks.alertOf('agent');
+  assert.equal(alert.id, 'copiesNotConnecting');
+  assert.equal(alert.text, "agent label: test copies aren't connecting");
+  assert.match(alert.cause, /Start Page/);
+  assert.equal(s.decisions().filter((d) => d.constant === 'testCopies.TEST_COPIES_NOT_CONNECTING_AFTER').length, 1);
+  // The next copy that connects clears it.
+  s.hosts.get('agent').plan = { ...s.hosts.get('agent').plan, connectAfterMs: 0 };
+  const ok = await s.open({ machine: 'agent', file: copies[2] });
+  assert.equal(ok.status, 'connected', ok.message);
+  assert.equal(s.launch.copyStreaks.alertOf('agent'), null);
 });

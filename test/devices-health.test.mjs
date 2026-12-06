@@ -1,0 +1,198 @@
+// Devices health (2026-12-05): Studio's MCP server switch per Roblox account
+// (src/features/signIn/studioMcp.js, the hosts' account read and settings
+// write), and the plugin API's "old plugin" reason (rojo manager.js). Fakes
+// and temp folders only: no Studio, no machine, no network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createFakeWorld } from '../src/machines/placeHostFake.js';
+import { StudioMcpWatch, mcpServerOn, withMcpServerOn } from '../src/features/signIn/studioMcp.js';
+import { parseAccountScan, readLocalAccount, writeLocalSettings } from '../src/machines/hosts/common.js';
+import { macAssistantSettingsWrite, macStudioAccount } from '../src/machines/hosts/mac.js';
+import { SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
+import { createRojoWorld } from '../src/features/rojo/fakes.js';
+import { ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
+
+const OFF = '{\n    "integrations": {\n        "integrations": []\n    },\n    "AssistantSkillsCloudMigrated": true\n}';
+const ON = '{\n    "mcp-server": {\n        "enabled": true\n    }\n}';
+
+async function watchWorld({ playtest = ['agent'], fetch = null } = {}) {
+  const w = await createFakeWorld();
+  const watch = new StudioMcpWatch({
+    hostFor: (machine) => ({ host: /** @type {*} */ (w.hosts.get(machine)), label: `${machine} label` }),
+    machines: () => ['win', 'agent'], playtestMachine: (m) => playtest.includes(m), activity: w.activity,
+    file: path.join(w.dataDir, 'studio-mcp.json'), now: w.clock.now, fetch,
+  });
+  return { ...w, watch, mac: w.hosts.get('agent'), events: () => w.activity.list().filter((e) => e.kind !== 'decision') };
+}
+
+test('settings text: a missing key or file is off; turning it on keeps the other keys and adds prompt sharing off', () => {
+  assert.equal(mcpServerOn(null), false);
+  assert.equal(mcpServerOn(OFF), false);
+  assert.equal(mcpServerOn(ON), true);
+  const on = withMcpServerOn(OFF);
+  assert.equal(mcpServerOn(on), true);
+  const parsed = JSON.parse(on);
+  assert.deepEqual(Object.keys(parsed), ['integrations', 'AssistantSkillsCloudMigrated', 'mcp-server', 'mcp-prompt-sharing']);
+  assert.deepEqual(parsed['mcp-prompt-sharing'], { enabled: false });
+  assert.match(on, /^\{\n {4}"integrations"/, "Studio's four-space layout");
+  assert.deepEqual(JSON.parse(withMcpServerOn('{"mcp-prompt-sharing":{"enabled":true},"mcp-server":{"enabled":false}}'))['mcp-prompt-sharing'], { enabled: true }, 'an existing choice is kept');
+  assert.throws(() => withMcpServerOn('[1]'), /not a JSON object/);
+});
+
+test("SIGN_IN_STUDIO_MCP_TURN_ON: a playtest machine's new account with MCP off is turned on and logged; the account change is logged", async () => {
+  const s = await watchWorld({ fetch: /** @type {*} */ (async (url) => ({ ok: true, json: async () => (String(url).endsWith('/10000000002') ? { name: 'qa_tester', displayName: 'Tester' } : { name: 'alex' }) })) });
+  s.mac.account = { userId: '10000000001', settings: { 10000000001: ON } };
+  const first = await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(first.enabled, true);
+  assert.equal(s.mac.settingsWrites.length, 0, 'nothing changes while it is on');
+  // 2026-12-05 23:23Z: Studio signs into a new account whose switch is off.
+  s.mac.account.userId = '10000000002';
+  s.mac.account.settings['10000000002'] = OFF;
+  const after = await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(after.enabled, true);
+  assert.equal(after.problem, null);
+  assert.equal(s.mac.settingsWrites.length, 1);
+  assert.equal(s.mac.settingsWrites[0].userId, '10000000002');
+  assert.equal(mcpServerOn(s.mac.settingsWrites[0].text), true);
+  assert.ok(s.events().some((e) => e.message === 'Studio on agent label is now signed in as Tester (@qa_tester)'));
+  const turned = s.decisions().find((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON');
+  assert.equal(turned.summary, "Turned on Studio's MCP server for Tester (@qa_tester) on agent label");
+  assert.deepEqual(s.watch.summaryOf('agent'), { userId: '10000000002', account: 'Tester (@qa_tester)', mcpServer: 'on', checkedAt: new Date(s.clock.now()).toISOString() });
+  // A restart remembers the last account, so it does not announce it again.
+  const again = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ (s.mac), label: 'agent label' }), machines: () => ['agent'], playtestMachine: () => true, activity: s.activity, file: path.join(s.dataDir, 'studio-mcp.json'), now: s.clock.now });
+  const before = s.events().length;
+  await again.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.events().length, before);
+});
+
+test('SIGN_IN_STUDIO_MCP_OFF: off on a machine that is not a playtest machine, or when the write fails, is a red alert and is never written there', async () => {
+  const s = await watchWorld({ playtest: [] });
+  s.mac.account = { userId: '42', settings: { 42: OFF } };
+  const st = await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(st.enabled, false);
+  assert.equal(s.mac.settingsWrites.length, 0, 'someone else\u2019s Studio settings are left alone');
+  assert.equal(s.watch.problem('agent'), "agent label: Studio's MCP server is off for user 42. In Studio there, open Assistant settings and turn on Studio as MCP server, or sign in with an account that has it on.");
+  assert.match(st.why, /not a playtest machine/);
+  assert.equal(s.decisions().filter((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_OFF').length, 1);
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.decisions().filter((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_OFF').length, 1, 'one alert, not one per check');
+  // Turned on by hand: the alert clears.
+  s.mac.account.settings[42] = ON;
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.problem('agent'), null);
+
+  const w = await watchWorld();
+  w.mac.account = { userId: '7', settings: { 7: OFF } };
+  w.mac.failures.writeAssistantSettings = new Error('Permission denied');
+  const failed = await w.watch.check('agent', { maxAgeMs: 0 });
+  assert.ok(failed.problem);
+  assert.match(failed.why, /Permission denied/);
+});
+
+test('SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR: when something keeps turning it off, the gateway stops writing and raises the alert', async () => {
+  const s = await watchWorld();
+  s.mac.account = { userId: '7', settings: { 7: OFF } };
+  for (let i = 0; i < SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR; i++) {
+    s.mac.account.settings[7] = OFF;
+    assert.equal((await s.watch.check('agent', { maxAgeMs: 0 })).enabled, true);
+  }
+  s.mac.account.settings[7] = OFF;
+  const st = await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.mac.settingsWrites.length, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR);
+  assert.ok(st.problem);
+  assert.match(st.why, /keeps turning it off/);
+});
+
+test('a machine whose account cannot be read (a remote Windows PC, a paired device) is skipped', async () => {
+  const s = await watchWorld();
+  assert.equal(await s.watch.check('win', { maxAgeMs: 0 }), null, 'the fake has no account: unknown');
+  assert.equal(s.watch.summaryOf('win'), null);
+  const bare = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ ({}), label: 'x' }), machines: () => ['x'], playtestMachine: () => true, activity: s.activity });
+  assert.equal(await bare.check('x'), null);
+});
+
+test("the hosts' account read and settings write: parsed scan, local files with a backup, and the Mac scripts read only and write through stdin", async () => {
+  assert.deepEqual(parseAccountScan(`LOG a_Studio_x_last.log\nUSER 123\nFILE yes\n${ON}\n\nGATEWAY_JSON:true\n`), { userId: '123', log: 'a_Studio_x_last.log', settings: `${ON}\n\n` });
+  assert.deepEqual(parseAccountScan('USER 5\nFILE no\nGATEWAY_JSON:true\n'), { userId: '5', log: null, settings: null });
+  assert.deepEqual(parseAccountScan('GATEWAY_JSON:true\n'), { userId: null, log: null, settings: null });
+  assert.throws(() => parseAccountScan('ssh: connect timed out'), /did not finish/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-account-'));
+  const logs = path.join(dir, 'logs');
+  const settings = path.join(dir, 'AssistantSettings');
+  fs.mkdirSync(logs);
+  fs.mkdirSync(settings);
+  fs.writeFileSync(path.join(logs, '0.749_20261205T100000Z_Studio_AAAAA_last.log'), '2026 [FLog::Output] Filepath found: C:\\x\\AssetImporterConfigs/111.ini\n');
+  fs.writeFileSync(path.join(logs, '0.749_20261205T110000Z_Studio_BBBBB_last.log'), 'Reading from key https://www.roblox.com/RobloxStudioAuth/accessToken222.\nWebView2 created with user profile ID: 333\n');
+  fs.writeFileSync(path.join(logs, '0.749_20261205T120000Z_Studio_CCCCC_last.log'), 'nothing yet\n');
+  fs.writeFileSync(path.join(logs, 'player_last.log'), 'user profile ID: 999\n');
+  const old = new Date('2026-12-05T10:00:00Z');
+  fs.utimesSync(path.join(logs, '0.749_20261205T100000Z_Studio_AAAAA_last.log'), old, old);
+  fs.writeFileSync(path.join(settings, '333.json'), OFF);
+  const found = await readLocalAccount({ files: fs.promises, logs, settings, logName: /_Studio_[A-Za-z0-9]+_last\.log$/ });
+  assert.equal(found.userId, '333', 'the newest log that names an account, its last match');
+  assert.equal(found.settings, OFF);
+  await writeLocalSettings({ files: fs.promises, folder: settings, userId: '333', text: withMcpServerOn(OFF) });
+  assert.equal(mcpServerOn(fs.readFileSync(path.join(settings, '333.json'), 'utf8')), true);
+  assert.equal(fs.readFileSync(path.join(settings, `333.json${SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX}`), 'utf8'), OFF, 'the old file is kept beside it');
+  assert.equal(fs.existsSync(path.join(settings, '333.json.part')), false);
+  await assert.rejects(writeLocalSettings({ files: fs.promises, folder: settings, userId: '../x', text: '{}' }), /not a Roblox user id/);
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  const read = macStudioAccount();
+  assert.doesNotMatch(read, /(^|[;&|]\s*)(rm|mv|cp|>)\s/, 'the account read changes nothing');
+  assert.match(read, /head -c \d+/, 'only the start of each log');
+  const write = macAssistantSettingsWrite('10000000002');
+  assert.match(write, /cp -p "\$p" "\$p"'\.gateway-backup'/);
+  assert.match(write, /cat > "\$p\.part" && mv -f "\$p\.part" "\$p"/);
+  assert.throws(() => macAssistantSettingsWrite("1; rm -rf ~"), /not a Roblox user id/);
+});
+
+/** @param {number} port @param {string} route @param {*} body @param {Record<string, string>} headers */
+function post(port, route, body, headers) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: route, headers: { 'content-type': 'application/json', ...headers } }, (res) => {
+      let text = '';
+      res.on('data', (c) => { text += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(text || 'null') }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+test("ROJO_PLUGIN_OLD_WINDOW_SEEN_MS: an old plugin's refusal says reason oldPlugin and marks its window for Restart until its requests pass", async (t) => {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('win:harbor', { name: 'Hollow Game', placeId: 555 }).add('win:obby', { name: 'Obby', placeId: 777 });
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+
+  const refused = await post(port, '/api/plugin/report', { studioId: 'win:harbor', placeId: 555 }, {});
+  assert.equal(refused.status, 401);
+  assert.equal(refused.body.reason, 'oldPlugin');
+  assert.equal(refused.body.text, 'This window runs an old plugin. Restart it to sync.');
+  assert.equal(refused.body.studioId, 'win:harbor');
+  assert.match(refused.body.error, /not one the gateway installed/);
+  assert.deepEqual(w.feature.api.pluginProblem('win:harbor'), { reason: 'oldPlugin', text: 'This window runs an old plugin. Restart it to sync.' });
+  assert.equal(w.feature.api.pluginProblem('win:obby'), null);
+  // No studioId: the one window on its placeId.
+  await post(port, '/api/plugin/report', { placeId: 777 }, {});
+  assert.ok(w.feature.api.pluginProblem('win:obby'));
+  // The picker will not move a sync into it.
+  const { project } = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [555] }) });
+  const pick = await w.feature.api.pick(project.id, { action: 'move', target_studio_id: 'win:harbor' });
+  assert.equal(pick.ok, false);
+  assert.equal(pick.reason, 'oldPlugin');
+  // Its requests pass once it restarts on the gateway's plugin.
+  await post(port, '/api/plugin/report', { studioId: 'win:harbor', placeId: 555 }, { [ROJO_PLUGIN_SECRET_HEADER]: secret });
+  assert.equal(w.feature.api.pluginProblem('win:harbor'), null);
+  w.clock.advance(ROJO_PLUGIN_OLD_WINDOW_SEEN_MS + 1);
+  assert.equal(w.feature.api.pluginProblem('win:obby'), null, 'a window that stopped asking is not marked for good');
+});

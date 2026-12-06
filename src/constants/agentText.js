@@ -485,6 +485,26 @@ export const AGENT_TEXT_NOTES_AGENT_PLAY_OFF = 'Play is turned off for agents he
 export const AGENT_TEXT_NOTES_AUTO_PICK_OFF = 'Kept out of automatic picks (its machine has "autoPick": false): wait_for_playtest never picks it. Do not playtest here unless the user asked you to.';
 
 /**
+ * List note: this is the user's own Studio (one the gateway did not open).
+ *
+ * Why: On 2026-12-05 a playtest run whose copy never connected used the user's own Mac Studios instead; the list now says
+ * plainly which windows are the user's.
+ * Learned from: orchestrator, 2026-12-06 (Devices health)
+ * Applies to: list_roblox_studios
+ */
+export const AGENT_TEXT_NOTES_USER_STUDIO ="The user's own Studio: never a test copy, and agents may not start Play in it (PLAYTESTS_ONLY_GATEWAY_WINDOWS). Leave it alone unless the user asked you to use it.";
+
+/**
+ * List note: this window is on Studio's Start Page (no place open).
+ *
+ * Why: A Start Page window is no one's copy; on 2026-12-05 a playtest run that never got its copy waited on such
+ * windows for 738 s. Says plainly that it is no place to test in.
+ * Learned from: orchestrator, 2026-12-06 (Devices health)
+ * Applies to: list_roblox_studios
+ */
+export const AGENT_TEXT_NOTES_START_PAGE = 'Studio on its Start Page: no place is open, so it is no test copy and agents may not start Play in it. If your open_test_copy failed, report that; do not use this window.';
+
+/**
  * List note: this is a test copy.
  *
  * Why: Gives agents permission to playtest in their own copy without asking, and reminds them to close it afterwards.
@@ -493,7 +513,7 @@ export const AGENT_TEXT_NOTES_AUTO_PICK_OFF = 'Kept out of automatic picks (its 
  * Applies to: list_roblox_studios
  * Was the fixed rule agentText.notes.testCopy.
  */
-export const AGENT_TEXT_NOTES_TEST_COPY = 'A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done.';
+export const AGENT_TEXT_NOTES_TEST_COPY ='A test copy (open_test_copy): a private copy of the game for the agent that opened it. Playtest here without asking; close it with close_studio when done.';
 
 /**
  * Reminder to close a test copy.
