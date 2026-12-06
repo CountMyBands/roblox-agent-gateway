@@ -522,3 +522,62 @@ test('the Synced window picker: only holder and compatible windows (same game or
   assert.deepEqual(solo.choices.map((c) => c.title), ['Windows PC · Hollow Game']);
   assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
 });
+
+test('two copies of the same game (open or still opening with empty target) each get a distinct row id so clicking one selects only that copy', () => {
+  const map = {
+    hub: 'win',
+    machines: [
+      {
+        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        projects: [
+          {
+            key: '1001', name: 'Jungle Base', rojo: [], studios: [],
+            testCopies: [
+              { target: '', purpose: 'JB download check', state: 'built' },
+              { target: '', purpose: 'Retry GunEffects for the blood Build', state: 'starting' },
+              { target: 'agent:jb-open-1', purpose: 'Combat pass 1', state: 'open' },
+              { target: 'agent:jb-open-2', purpose: 'Combat pass 2', state: 'open' },
+            ],
+          },
+          {
+            key: '2002', name: 'its too soon for that', rojo: [], studios: [],
+            testCopies: [
+              { target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting' },
+            ],
+          },
+        ],
+      },
+    ],
+    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    studios: [
+      { id: 'agent:jb-open-1', machine: 'agent', kind: 'testCopy', project: '1001', name: 'jb-1.rbxl', status: 'idle', inUse: false },
+      { id: 'agent:jb-open-2', machine: 'agent', kind: 'testCopy', project: '1001', name: 'jb-2.rbxl', status: 'idle', inUse: false },
+    ],
+    testCopies: [
+      { target: '', machine: 'agent', file: '/tmp/jb-check.rbxl', placeId: '1001', project: 'jungle-base', purpose: 'JB download check', state: 'built', openedAt: '2026-12-05T18:00:00Z' },
+      { target: '', machine: 'agent', file: '/tmp/jb-gun.rbxl', placeId: '1001', project: 'jungle-base', purpose: 'Retry GunEffects for the blood Build', state: 'starting', openedAt: '2026-12-05T18:05:00Z' },
+      { target: 'agent:jb-open-1', machine: 'agent', file: '/tmp/jb-1.rbxl', placeId: '1001', project: 'jungle-base', purpose: 'Combat pass 1', state: 'open', openedAt: '2026-12-05T18:06:00Z' },
+      { target: 'agent:jb-open-2', machine: 'agent', file: '/tmp/jb-2.rbxl', placeId: '1001', project: 'jungle-base', purpose: 'Combat pass 2', state: 'open', openedAt: '2026-12-05T18:07:00Z' },
+      { target: '', machine: 'agent', file: '/tmp/late-gunstore.rbxl', placeId: '2002', project: 'its-too-late', purpose: 'Retry GunStore on iPhone 13', state: 'starting', openedAt: '2026-12-05T18:08:00Z' },
+    ],
+    rojo: [],
+  };
+  const model = D.buildModel(map, Date.parse('2026-12-05T18:10:00Z'));
+  const copyRows = model.columns[0].groups.find((g) => g.key === '__copies')?.rows ?? [];
+  assert.equal(copyRows.length, 5);
+  // Every row has a non-empty, unique id; open copies keep their real Studio target
+  const ids = copyRows.map((r) => r.id);
+  assert.ok(ids.every((id) => typeof id === 'string' && id.length > 0), `expected non-empty ids, got ${JSON.stringify(ids)}`);
+  assert.equal(new Set(ids).size, 5, `expected 5 distinct ids, got ${JSON.stringify(ids)}`);
+  assert.equal(copyRows.find((r) => r.name === 'Combat pass 1')?.id, 'agent:jb-open-1');
+  assert.equal(copyRows.find((r) => r.name === 'Combat pass 2')?.id, 'agent:jb-open-2');
+  // Each unlinked copy resolves back to its own distinct record in studioFacts / windowActions
+  const checkRow = copyRows.find((r) => r.name === 'JB download check');
+  const gunRow = copyRows.find((r) => r.name === 'Retry GunEffects for the blood Build');
+  assert.equal(D.studioFacts(map, checkRow.id, { now: Date.parse('2026-12-05T18:10:00Z') })?.title, 'JB download check');
+  assert.equal(D.studioFacts(map, gunRow.id, { now: Date.parse('2026-12-05T18:10:00Z') })?.title, 'Retry GunEffects for the blood Build');
+  const checkActions = D.windowActions(map, checkRow.id, { hub: true, now: Date.parse('2026-12-05T18:10:00Z') });
+  assert.equal(checkActions?.name, 'JB download check');
+  assert.equal(checkActions?.actions[0].off, 'Not opened yet');
+});

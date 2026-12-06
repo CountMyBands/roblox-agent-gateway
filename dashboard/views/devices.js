@@ -182,6 +182,29 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
 }
 
 /**
+ * Stable unique row ID for a test copy: its Studio window target when open,
+ * else its machine + file (the gateway's copy registry key), falling back to
+ * openedAt / purpose / index so unlinked copies never collide on "".
+ * @param {*} c @param {string} [machine] @param {number} [idx]
+ */
+export function copyId(c, machine = '', idx = 0) {
+  if (c?.target) return String(c.target);
+  const m = c?.machine || machine || '';
+  if (c?.file) return `copy:${m}:${c.file}`;
+  if (c?.openedAt) return `copy:${m}:${c.openedAt}:${c.purpose ?? ''}`;
+  return `copy:${m}:${c?.purpose ?? ''}:${idx}`;
+}
+
+/** Find a test copy in map.testCopies by either its Studio target or its synthetic copyId. */
+function findCopy(map, id) {
+  if (!id) return null;
+  const list = map?.testCopies ?? [];
+  return list.find((/** @type {*} */ c) => c.target && c.target === id)
+    ?? list.find((/** @type {*} */ c, i) => copyId(c, c.machine, i) === id)
+    ?? null;
+}
+
+/**
  * Turns /api/devices-map into what the map and the list draw: one column per
  * machine (hub first), each with project groups of rows in drawing order, and
  * the Rojo syncs (folder row → its one holding window).
@@ -245,6 +268,20 @@ export function buildModel(map, now = Date.now()) {
     };
     let studioCount = 0;
     let copyCount = 0;
+    const allMapCopies = map.testCopies ?? [];
+    const claimedCopies = new Set();
+    const usedCopyIds = new Set();
+    const claimFullCopy = (/** @type {*} */ entry) => {
+      const pick = (/** @type {(x: *) => boolean} */ pred) => {
+        const idx = allMapCopies.findIndex((x, i) => !claimedCopies.has(i) && pred(x));
+        if (idx >= 0) { claimedCopies.add(idx); return allMapCopies[idx]; }
+        return null;
+      };
+      if (entry.target) return pick((x) => x.target === entry.target);
+      return pick((x) => x.machine === m.id && !x.target && x.purpose === entry.purpose && x.state === entry.state)
+        ?? pick((x) => x.machine === m.id && !x.target && x.purpose === entry.purpose)
+        ?? pick((x) => x.machine === m.id && !x.target);
+    };
     const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
     for (const g of groups) {
       const placed = new Set();
@@ -278,19 +315,23 @@ export function buildModel(map, now = Date.now()) {
         }
       }
       const copies = (g.source.testCopies ?? []).map((/** @type {*} */ entry) => {
-        // closesAt comes with the full copy record in map.testCopies.
-        const c = { ...(map.testCopies ?? []).find((x) => x.target === entry.target && entry.target), ...entry };
-        const s = studios.get(c.target);
-        const sessions = sessionsFor(c.target, c, s);
+        // closesAt, file, machine, openedAt come with the full copy record in map.testCopies.
+        const c = { ...(claimFullCopy(entry) ?? {}), ...entry };
+        const target = c.target || null;
+        const s = target ? studios.get(target) : undefined;
+        const sessions = target ? sessionsFor(target, c, s) : (c.playSessions ?? []);
         const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
-        const sd = syncDownByStudio.get(c.target) ?? null;
+        const sd = target ? (syncDownByStudio.get(target) ?? null) : null;
         const baseStatus = windowStatus(studioForStatus, { copy: c, now });
         const status = sd && baseStatus.tone !== 'crit'
           ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Rojo sync to ${sd.projectName} dropped; reconnecting` : `Rojo sync to ${sd.projectName} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
           : baseStatus;
+        let id = copyId(c, m.id, copyCount);
+        if (usedCopyIds.has(id)) id = `${id}#${copyCount}`;
+        usedCopyIds.add(id);
         copyCount += 1;
-        placed.add(c.target);
-        return { kind: 'copy', id: c.target, name: c.purpose || readableStudioName(s, c.target) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
+        if (target) placed.add(target);
+        return { kind: 'copy', id, target, copy: c, name: c.purpose || readableStudioName(s, target || id) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -372,10 +413,10 @@ export function uptimeText(seconds) {
  * @returns {null|{copy: boolean, title: string, facts: {k: string, v: string, sub?: string|null, mono?: boolean, wrap?: boolean, tip?: string|null, crit?: boolean}[]}}
  */
 export function studioFacts(map, id, { now, proc = null, from = null }) {
-  const s = (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null;
-  const c = (map.testCopies ?? []).find((/** @type {*} */ x) => x.target === id) ?? null;
+  const s = id ? (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null : null;
+  const c = findCopy(map, id);
   if (!s && !c) return null;
-  const machineId = String(id).slice(0, Math.max(0, String(id).indexOf(':')));
+  const machineId = c?.machine || s?.machine || String(id).slice(0, Math.max(0, String(id).indexOf(':')));
   const status = windowStatus(s, { copy: c, now });
   const pid = proc?.pid ?? s?.pid ?? c?.pid ?? null;
   const age = Number.isFinite(proc?.age) ? proc.age + Math.max(0, (now - (proc.at ?? now)) / 1000) : null;
@@ -414,10 +455,10 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
  * @returns {null|{copy: boolean, name: string, actions: {key: 'save'|'publish'|'restart'|'stop', label: string, off: string|null, confirm: boolean}[]}}
  */
 export function windowActions(map, id, { hub, now, publish }) {
-  const s = (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null;
-  const c = (map.testCopies ?? []).find((/** @type {*} */ x) => x.target === id) ?? null;
+  const s = id ? (map.studios ?? []).find((/** @type {*} */ x) => x.id === id) ?? null : null;
+  const c = findCopy(map, id);
   if (!s && !c) return null;
-  const machineId = String(id).slice(0, Math.max(0, String(id).indexOf(':')));
+  const machineId = c?.machine || s?.machine || String(id).slice(0, Math.max(0, String(id).indexOf(':')));
   const machine = (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId);
   const status = windowStatus(s, { copy: c, now });
   const playing = Boolean(s?.heldBy);
@@ -425,9 +466,10 @@ export function windowActions(map, id, { hub, now, publish }) {
   const all = !hub ? 'Only the hub PC can do this'
     : map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
       : machine && machine.state !== 'connected' ? `${machine.label || machineId} is not connected`
-        : c && (c.state === 'starting' || c.state === 'built') ? 'Still opening'
-          : playing ? 'A playtest is running: stop it first'
-            : null;
+        : c && c.state === 'built' ? 'Not opened yet'
+          : c && (c.state === 'starting' || !c.target) ? 'Still opening'
+            : playing ? 'A playtest is running: stop it first'
+              : null;
   const stuck = status.tone === 'crit' ? 'Studio is not answering' : null;
   const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
   const name = c ? (c.purpose || readableStudioName(s, id)) : readableStudioName(s, id);
@@ -707,8 +749,8 @@ export async function mount(ctx) {
     });
     if (kind === 'rojo') void loadPicker(id);
     if (kind === 'studio' || kind === 'copy') {
-      void loadProcess(id);
-      if (isHub() && kind === 'studio') void loadPublish(id);
+      if (id && !String(id).startsWith('copy:')) void loadProcess(id);
+      if (isHub() && kind === 'studio' && id) void loadPublish(id);
     }
   }
 
@@ -765,7 +807,14 @@ export async function mount(ctx) {
       data = m; error = null;
       if (act?.entries) activityEntries = act.entries;
       if (sel && (sel.kind === 'copy' || sel.kind === 'studio')) {
-        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || (data.testCopies ?? []).some((c) => c.target === sel.id);
+        if (sel.kind === 'copy' && String(sel.id).startsWith('copy:')) {
+          const promoted = (data.testCopies ?? []).find((c, i) => c.target && copyId({ ...c, target: '' }, c.machine, i) === sel.id);
+          if (promoted?.target) {
+            sel.id = promoted.target;
+            void loadProcess(sel.id);
+          }
+        }
+        const exists = (data.studios ?? []).some((s) => s.id === sel.id) || Boolean(findCopy(data, sel.id));
         if (!exists) { dismissSel(); return; }
       }
     } catch (e) {
@@ -870,7 +919,7 @@ export async function mount(ctx) {
 
   function mapColumn(c) {
     const st = c.state;
-    const isSel = sel?.kind === 'machine' && sel.id === c.id;
+    const isSel = Boolean(sel && sel.id && c.id && sel.kind === 'machine' && sel.id === c.id);
     return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
       h('div', { class: 'dv-mhead-wrap' },
         h('button', {
@@ -904,7 +953,7 @@ export async function mount(ctx) {
 
   function mapRow(r) {
     const tone = r.status?.tone ?? 'plain';
-    const isSel = sel && ((r.kind === 'rojo' && sel.kind === 'rojo' && sel.id === r.id) || (r.kind === 'studio' && sel.kind === 'studio' && sel.id === r.id) || (r.kind === 'copy' && sel.kind === 'copy' && sel.id === r.id));
+    const isSel = Boolean(sel && sel.id && r.id && sel.kind === r.kind && sel.id === r.id);
     const badge = statusBadge(r.status);
 
     if (r.kind === 'rojo') {
@@ -924,9 +973,10 @@ export async function mount(ctx) {
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
     const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
     const rightIcon = badge ?? updateTag(r.studio);
+    const rowTarget = r.kind === 'copy' ? r.target : r.id;
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
-      'data-row': `studio:${r.id}`,
+      'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
       onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
     },
     r.kind === 'copy' ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
@@ -934,9 +984,9 @@ export async function mount(ctx) {
     rightIcon ? h('span', { class: 'r' }, rightIcon) : null);
 
     return h('div', { class: 'dv-row-wrap' }, btn,
-      tone === 'use' || r.kind === 'copy' ? h('button', {
+      rowTarget && (tone === 'use' || r.kind === 'copy') ? h('button', {
         class: 'dv-qbtn', type: 'button', title: 'View in Activity', 'aria-label': `View ${r.name} in Activity`,
-        onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/activity?studio=${encodeURIComponent(r.id)}&label=${encodeURIComponent(r.name)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/${kindKey === 'studio' ? 'window' : 'copy'}/${encodeURIComponent(r.id)}` }); },
+        onclick: (e) => { e.stopPropagation(); ctx.jumpTo(`#/activity?studio=${encodeURIComponent(rowTarget)}&label=${encodeURIComponent(r.name)}`, { fromLabel: `${r.name} · Devices`, fromHash: `#/devices/${kindKey === 'studio' ? 'window' : 'copy'}/${encodeURIComponent(r.id)}` }); },
       }, icon('activity')) : null);
   }
 
@@ -1130,25 +1180,26 @@ export async function mount(ctx) {
     //   3. Divider line
     //   4. A's "Claude Code" agent card (who is working, last action, View in Activity)
     //   5. Technical details folded)
-    const s = (data?.studios ?? []).find((x) => x.id === sel.id) ?? null;
-    const c = (data?.testCopies ?? []).find((x) => x.target === sel.id) ?? null;
+    const modelRow = model.columns.flatMap((col) => col.groups.flatMap((g) => g.rows)).find((r) => r.kind === sel.kind && r.id === sel.id) ?? null;
+    const studioId = modelRow?.kind === 'copy' ? (modelRow.target ?? null) : (sel.kind === 'studio' || !String(sel.id).startsWith('copy:') ? sel.id : null);
+    const s = studioId ? (data?.studios ?? []).find((x) => x.id === studioId) ?? null : null;
+    const c = modelRow?.copy ?? findCopy(data, sel.id);
     if (!s && !c) { dismissSel(); return; }
-    const mId = String(sel.id).slice(0, Math.max(0, String(sel.id).indexOf(':')));
+    const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);
     const machineLabel = machine?.label || mId;
     const machineSignedOut = machine?.signIn === 'signed_out';
     const status = windowStatus(s, { copy: c, now: Date.now() });
-    const displayName = c ? (c.purpose || readableStudioName(s, sel.id)) : readableStudioName(s, sel.id);
-    const gameName = s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : '');
+    const displayName = c ? (c.purpose || readableStudioName(s, studioId || sel.id)) : readableStudioName(s, studioId || sel.id);
+    const gameName = s?.place?.name || modelRow?.from || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : '');
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
-    const modelRow = model.columns.flatMap((col) => col.groups.flatMap((g) => g.rows)).find((r) => (r.kind === 'copy' || r.kind === 'studio') && r.id === sel.id) ?? null;
     const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
     const pid = sel.proc?.pid ?? s?.pid ?? c?.pid ?? null;
     const opened = Date.parse(c?.openedAt ?? s?.openedAt ?? '');
     const up = uptimeText(Number.isFinite(opened) ? (Date.now() - opened) / 1000 : null);
-    const droppedRojo = (data?.rojo ?? []).find((r) => r.syncDown?.studioId === sel.id) ?? null;
-    const syncedRojo = (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === sel.id) ?? null;
-    const agentInfo = latestAgentFor(activityEntries, { studioId: sel.id });
+    const droppedRojo = studioId ? (data?.rojo ?? []).find((r) => r.syncDown?.studioId === studioId) ?? null : null;
+    const syncedRojo = studioId ? (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === studioId) ?? null : null;
+    const agentInfo = studioId ? latestAgentFor(activityEntries, { studioId }) : null;
     const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish });
     const busy = Boolean(sel.busy);
 
@@ -1252,10 +1303,10 @@ export async function mount(ctx) {
           agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
           h('div', { class: 'dv-agent-foot' },
             status.tone === 'use' ? h('span', null, 'Active in this window') : h('span'),
-            h('button', {
+            studioId ? h('button', {
               class: 'tcard-link',
-              onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(sel.id)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
-            }, 'View in Activity ›'))),
+              onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
+            }, 'View in Activity ›') : null)),
         // Technical details folded cleanly at the bottom
         h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
           h('summary', null, 'Technical ▸'),
