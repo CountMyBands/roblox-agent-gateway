@@ -202,6 +202,16 @@ export const TOOL_GROUPS = [
 
 // ------------------------------------------------------------------ pure helpers (tested)
 
+/**
+ * Studio's generate tools while the block switch is on (GET /api/tools generate, 24ac6cc): locked off in every grid
+ * whatever tools.disabled says, as one line instead of their switches. Empty when the switch is off.
+ * @param {*} tools GET /api/tools @returns {Set<string>}
+ */
+export function generateBlocked(tools) {
+  const g = tools?.generate;
+  return g?.blocked === true && Array.isArray(g.tools) ? new Set(g.tools.map(String)) : new Set();
+}
+
 /** "A", "A and B", "A, B and C". @param {string[]} names */
 export function joinNames(names) {
   if (names.length <= 1) return names.join('');
@@ -658,7 +668,12 @@ export async function mount(ctx) {
     const all = scope === 'machine'
       ? cache.tools?.machines?.[m.id] ?? []
       : [...new Set([...(cache.tools?.gateway ?? []), ...Object.values(cache.tools?.machines ?? {}).flat()])].sort();
-    const names = scope === 'machine' ? [...all].sort() : all;
+    const blockedGen = generateBlocked(cache.tools);
+    const allNames = scope === 'machine' ? [...all].sort() : all;
+    // Studio's generate tools while blocked: one line, not a switch each (they can't be turned on here).
+    const names = allNames.filter((n) => !blockedGen.has(n));
+    const blockedHere = allNames.filter((n) => blockedGen.has(n));
+    const genRule = rules().get(cache.tools?.generate?.rule ?? 'tools.studioGenerateBlocked');
     const plain = cache.tools?.names;
     const own = eff.value ?? [];
     const { off, locked } = toolsOffFor(scope, own, cache.tools?.off, m?.id, rule.global?.value ?? []);
@@ -677,6 +692,18 @@ export async function mount(ctx) {
       const next = on ? own.filter((x) => !free.includes(x)) : [...new Set([...own, ...free])];
       return write('tools.disabled', { scope, target, value: next });
     };
+    // The block switch heads the grid on All machines; a machine's grid only says it when it is on (it is global).
+    const genHead = scope === 'global' && genRule?.global
+      ? h('div', { class: 'tool-gen-rule', id: 'gen-block' }, ruleRow(genRule, 'global'))
+      : null;
+    const genLine = blockedHere.length && (!st.toolFilter || matches(st.toolFilter, 'generate') || blockedHere.some((n) => toolMatches(n, st.toolFilter, plain)))
+      ? h('div', { class: 'tool-group tool-blocked' },
+        h('div', { class: 'tool-head' }, 'Generate', h('span', { class: 'n' }, String(blockedHere.length))),
+        h('div', { class: 'tool-blocked-line', title: blockedHere.map((n) => toolName(n, plain)).join(', ') },
+          icon('lock'), h('span', null, 'Blocked: Studio\'s generate tools'),
+          // On All machines the switch sits right above; a machine's page links to it.
+          scope === 'global' ? null : h('a', { class: 'tcard-link', href: '#/settings/all' }, 'Change')))
+      : null;
     const body = !cache.tools
       ? h('div', { class: 'set-empty' }, 'The tool list is not available.')
       : !names.length
@@ -698,14 +725,14 @@ export async function mount(ctx) {
         h('h3', null, 'Tools', scope === 'global' ? h('span', { class: 'set-mark', 'data-tip': 'A machine can set its own' }, icon('monitor')) : null),
         h('div', { class: 'set-sec-r' },
           owns && (scope === 'machine' || eff.changed) ? resetBtn(() => write('tools.disabled', { scope, target, reset: true }), `${fk}:reset`) : null,
-          names.length ? h('span', { class: 'muted' }, `${onCount} of ${names.length} on`) : null,
+          allNames.length ? h('span', { class: 'muted' }, `${onCount} of ${allNames.length} on`) : null,
           h('label', { class: 'set-filter' }, icon('search'), h('input', {
             type: 'search', placeholder: 'Filter tools', value: st.toolFilter, 'aria-label': 'Filter tools', 'data-fk': 'toolFilter',
             oninput: (e) => { st.toolFilter = e.target.value; draw(); },
             onkeydown: (e) => { if (e.key === 'Escape' && st.toolFilter) { e.stopPropagation(); st.toolFilter = ''; draw(); } },
           })))),
       errLine(fk),
-      h('div', { class: 'card set-card tools-card' }, body));
+      h('div', { class: 'card set-card tools-card' }, genHead, genLine, body));
   }
 
   /**
@@ -816,7 +843,8 @@ export async function mount(ctx) {
   function globalPage(pageId) {
     const R = rules(); const p = PAGES[pageId]; const placed = placeRules(cache.settings.rules);
     const out = p.sections.map((s) => {
-      if (s.rows[0] === '@tools') return toolsSection('global');
+      // The Tools section (its block switch and its grid) is one card: toolsSection draws both.
+      if (s.rows.includes('@tools')) return toolsSection('global');
       return section(s.title, s.note, s.rows.map((id) => (id === '@hub' ? hubRow() : id === '@approval' ? approvalTable() : R.get(id) ? ruleRow(R.get(id), 'global') : null)));
     });
     if (pageId === 'general' && placed.otherGlobal.length) out.push(section('Other', null, placed.otherGlobal.map((id) => ruleRow(R.get(id), 'global'))));
@@ -838,7 +866,7 @@ export async function mount(ctx) {
           h('span', { class: 'muted' }, 'Sign in to Roblox Studio there.'))));
     }
     for (const s of MACHINE_SECTIONS) {
-      if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }
+      if (s.rows.includes('@tools')) { out.push(toolsSection('machine', m)); continue; }
       const rows = s.rows.filter((id) => !(m.hub && NOT_ON_HUB.has(id))).map((id) => (id === '@reach' ? reachRow(m) : R.get(id) ? ruleRow(R.get(id), 'machine', m) : null));
       out.push(section(s.title, s.note, rows, s.title === 'Connection' ? { right: h('div', { class: 'set-sec-r' }, state) } : {}));
     }

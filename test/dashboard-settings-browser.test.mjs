@@ -60,3 +60,15 @@ test('turning off a machine an agent works on asks first; Cancel changes nothing
   assert.match(posts[0], /"rule":"machines.enabled".*"target":"agent".*"value":false/);
   assert.deepEqual(b.errors, [], 'no uncaught errors');
 });
+
+test('Studio\'s generate tools: All machines\' Tools card has the block switch above the grid; a machine page shows them as one locked line linking to it', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=2#/settings/all&admin=test`);
+  await b.waitFor(`!!document.querySelector('#overlay .tools-card #gen-block [role=switch]')`, 15000, 'the block switch in the Tools card');
+  assert.ok(await b.eval(`document.querySelectorAll('#overlay .tools-card .tool-group:not(.tool-blocked)').length > 0`), 'the grid is still there under it');
+  await b.goto(`${srv.base}/?n=3#/settings/machine/agent&admin=test`);
+  await b.waitFor(`!!document.querySelector('#overlay .tool-blocked-line')`, 15000, 'the locked line');
+  assert.match(await b.eval(`document.querySelector('#overlay .tool-blocked-line').textContent`), /^Blocked: Studio's generate toolsChange$/);
+  assert.equal(await b.eval(`document.querySelector('#overlay .tool-blocked-line a').getAttribute('href')`), '#/settings/all');
+  assert.equal(await b.eval(`[...document.querySelectorAll('#overlay .tool-row, #overlay [role=switch]')].some((x) => /generate_mesh/.test(x.closest('.tool-group')?.textContent ?? '') && !x.closest('.tool-blocked'))`), false, 'no generate switch');
+  assert.deepEqual(b.errors, [], 'no uncaught errors');
+});

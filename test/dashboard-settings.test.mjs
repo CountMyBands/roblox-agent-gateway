@@ -304,3 +304,20 @@ test('insert_instance folders must be full paths: the box says so, and the API r
     assert.equal(good.status, 200, good.text);
   } finally { await g.close(); }
 });
+
+test('Studio\'s generate tools: while the block switch is on, every grid shows them as one locked line, whatever tools.disabled says', async () => {
+  const on = await startGateway([mockMachine('win')], { mode: 'full', values: [{ rule: 'tools.disabled', scope: 'global', value: [] }] });
+  try {
+    const tools = (await on.api('GET', '/tools')).body;
+    assert.equal(tools.generate.rule, 'tools.studioGenerateBlocked');
+    const blocked = S.generateBlocked(tools);
+    assert.ok(blocked.has('generate_mesh') && blocked.has('segment_mesh'), 'on by default');
+    assert.ok(!blocked.has('execute_luau'));
+  } finally { await on.close(); }
+  const off = await startGateway([mockMachine('win')], { mode: 'full', values: [{ rule: 'tools.studioGenerateBlocked', scope: 'global', value: false }] });
+  try {
+    assert.equal(S.generateBlocked((await off.api('GET', '/tools')).body).size, 0, 'switch off: normal switches');
+  } finally { await off.close(); }
+  assert.equal(S.generateBlocked(null).size, 0, 'an older hub without the field');
+  assert.equal(S.generateBlocked({ generate: { blocked: true } }).size, 0);
+});
