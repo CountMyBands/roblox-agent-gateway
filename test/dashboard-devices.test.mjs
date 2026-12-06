@@ -745,6 +745,8 @@ test('device health (the user: "status for not having the right plugin / mcp dis
   const mcp = { ...base, health: { reason: 'mcpOff', text: "Studio's MCP server is off for @altaccount.", fix: null, since, also: ['copiesNotConnecting'] },
     alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "Studio's MCP server is off for @altaccount.", cause: 'keeps turning off', since }, { id: 'copiesNotConnecting', sev: 'crit', text: "copies aren't connecting", cause: "Studio's MCP server is off", since }] };
   assert.equal(D.machineState(mcp, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'MCP off +1');
+  // A down machine says so once (its Unreachable block), never again as "MCP disconnected" (QA 2026-12-06).
+  assert.deepEqual(D.machineIssues({ id: 'imac', enabled: true, state: 'disconnected', health: { reason: 'mcpDisconnected', text: "Studio-iMac isn't connected to the gateway." } }), []);
   const issues = D.machineIssues(mcp);
   assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'health first; the alert health covers is not repeated');
   assert.equal(issues[0].line, "Studio's MCP server is off for @altaccount.");

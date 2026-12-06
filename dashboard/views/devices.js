@@ -259,7 +259,10 @@ const ALERT_REASON = /** @type {Record<string, string>} */ ({ studioMcpOff: 'mcp
  */
 export function machineIssues(m) {
   const out = [];
-  const health = m?.health?.reason ? m.health : null;
+  // A machine that is down already has its one "Unreachable" / "Pair again" block; health's "isn't connected" would say
+  // it twice (QA 2026-12-06, the iMac).
+  const down = m && m.enabled !== false && m.state && m.state !== 'connected';
+  const health = m?.health?.reason && !(down && m.health.reason === 'mcpDisconnected') ? m.health : null;
   if (health) {
     const alert = (m.alerts ?? []).find((/** @type {*} */ a) => ALERT_REASON[a?.id] === health.reason);
     out.push({ key: health.reason, title: HEALTH_TITLES[health.reason] ?? 'Needs attention', line: health.text || '', since: health.since ?? null,
