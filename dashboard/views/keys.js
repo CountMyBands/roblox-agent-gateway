@@ -285,9 +285,8 @@ export async function mount(ctx) {
     // One short line under the name (the user: "make this shorter, like a red stroke, like the rest of the error stuff").
     const heldWord = manual ? 'On hold (you)' : 'Account moderated';
     const heldLine = manual ? (manualReason || 'Nothing signs with it') : 'Clear it once the ban is over';
-    // Roblox's own words for a moderation hold go under Technical; a hold you made has nothing more to say.
-    const rawHeldText = !manual && typeof k.held?.text === 'string' ? k.held.text.trim() : '';
-    const heldLongText = rawHeldText || null;
+    // Roblox's long moderation sentence is never shown: the red line says it (the user 2026-12-06: "remove the technical
+    // drop down and thing inside of it on the held accounts").
     const clearHold = async () => {
       busyId = `clear:${k.id}`; draw();
       try { data = await post(`/keys/${encodeURIComponent(k.id)}/clear-hold`, {}); showToast(`Cleared hold on ${k.label}`); }
@@ -336,11 +335,8 @@ export async function mount(ctx) {
           // A fine key says nothing (grey when fine); the rest in words.
           k.status === 'ok' ? '' : keyStatusWord(k.status))),
     isHeld
-      ? h('div', { class: 'ky-key-sub ky-held-line', title: heldLongText || heldLine }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
+      ? h('div', { class: 'ky-key-sub ky-held-line' }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
       : summaryText ? h('div', { class: 'ky-key-sub', title: k.check?.at ? `Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : null }, summaryText) : null,
-    isHeld && heldLongText ? h('details', { class: 'tech-fold ky-held-tech' },
-      h('summary', null, 'Technical ▸'),
-      h('p', { class: 'ky-held-detail' }, heldLongText)) : null,
     removingKeyId === k.id
       ? h('div', { class: 'inline-ask bad' },
         h('p', null, h('b', null, `Remove ${k.label}?`), pinned.length ? ` ${pinned.length} pinned ${pinned.length === 1 ? 'slot' : 'slots'} will have no key.` : ' No slots pinned.'),
