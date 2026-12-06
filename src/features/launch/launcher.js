@@ -142,16 +142,48 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   // few seconds more, and that listing must never pass for the place being open.
   const isClosed = (/** @type {string} */ id) => records.some((r) => r.outcome === 'closed' && r.targetStudioId === id);
 
+  // launches.json is written off the gateway's thread (the app's window froze with sync writes of big files on it, the user
+  // 2026-12-06): one writer, the newest records each time, any saves made meanwhile folded into the next write. A
+  // shutdown or drain writes what is left at once, so the next process finds every launch still starting.
+  let wanted = 0; // saves asked for
+  let written = 0; // the newest save on disk
+  /** @type {Promise<void>|null} */
+  let writing = null;
+  const snapshot = () => `${JSON.stringify({ records })}\n`;
+  /** @param {*} e */
+  const saveFailed = (e) => activity.event({ type: 'open-place', message: `could not save launches.json: ${e instanceof Error ? e.message : e}` });
+
   function save() {
     const cutoff = now() - STUDIO_LAUNCH_RECORD_TTL_MS;
     records = records.filter((r) => r.launchedAt > cutoff || !TERMINAL.has(r.outcome)).slice(-STUDIO_LAUNCH_RECORD_LIMIT);
+    wanted++;
+    writing ??= writeLoop();
+  }
+
+  async function writeLoop() {
+    try {
+      await fs.promises.mkdir(dataDir, { recursive: true });
+      while (written < wanted) {
+        const gen = wanted;
+        const tmp = `${file}.${gen}.tmp`;
+        await fs.promises.writeFile(tmp, snapshot(), 'utf8');
+        // A shutdown wrote newer records meanwhile (saveNow): this one is stale.
+        if (written >= gen) { fs.rmSync(tmp, { force: true }); continue; }
+        fs.renameSync(tmp, file);
+        written = gen;
+      }
+    } catch (e) { saveFailed(e); written = wanted; } finally { writing = null; }
+  }
+
+  /** Writes what is left now (shutdown, drain): the next process reads it at start. */
+  function saveNow() {
+    if (written >= wanted) return;
     try {
       fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(`${file}.tmp`, `${JSON.stringify({ records }, null, 2)}\n`, 'utf8');
+      fs.writeFileSync(`${file}.tmp`, snapshot(), 'utf8');
       fs.renameSync(`${file}.tmp`, file);
-    } catch (e) {
-      activity.event({ type: 'open-place', message: `could not save launches.json: ${e instanceof Error ? e.message : e}` });
-    }
+    } catch (e) { saveFailed(e); }
+    written = wanted;
   }
 
   // ------------------------------------------------------------ inputs
@@ -761,8 +793,10 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   return {
     open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
-    drain() { draining.abort(); },
-    shutdown() { stopping.abort(); },
+    drain() { draining.abort(); saveNow(); },
+    shutdown() { stopping.abort(); saveNow(); },
+    /** Resolves once launches.json holds every save so far (tests). */
+    async flush() { while (writing) await writing; },
   };
 }
 
