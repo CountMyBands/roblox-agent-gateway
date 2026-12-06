@@ -3,7 +3,8 @@
 // the place it serves (servePlaceIds), when it names exactly one.
 // v2: lib/test-copies.js:56-75 (parseProjectJson), 228-235 (projectPlaceId).
 import fs from 'node:fs';
-import { TEST_COPIES_PLACE_ID_FROM_PROJECT } from '../../constants/testCopies.js';
+import path from 'node:path';
+import { TEST_COPIES_PLACE_ID_FROM_PROJECT, TEST_COPIES_REFERENCE_PLAIN_WORDS } from '../../constants/testCopies.js';
 
 /** .project.json(c) allows comments and trailing commas; strings keep theirs. @param {string} text */
 export function parseProjectJson(text) {
@@ -84,4 +85,32 @@ export function placeFileMismatch(project, file, served, others) {
   if (own && flat.includes(own) && !best.includes(own)) return null;
   const other = others.find((p) => squash(p.name) === best);
   return other ? { other: other.name } : null;
+}
+
+/** A place file's name without its folder or extension ("Pt 2 Build the Pyramid"). @param {string} file */
+export const placeFileName = (file) => String(file).split(/[\\/]/).pop()?.replace(/\.rbxlx?$/i, '').trim() ?? '';
+
+/**
+ * Whether a place file is one of the project's own places (TEST_COPIES_REFERENCE_COPIES). It is when it lies in the
+ * project's folder, when its name says the project (or a word of it: "Hollow.rbxl" for Hollow Game) or a place it serves,
+ * and when its name says nothing (only TEST_COPIES_REFERENCE_PLAIN_WORDS and numbers: "Saved 20261205.rbxl", the
+ * place an agent saved when a download failed). A name that says something else ("Pt 2 Build the Pyramid") is a reference place.
+ * @param {{name: string, projectPath?: string}} project @param {string} file @param {number[]} served
+ */
+export function isOwnPlaceFile(project, file, served) {
+  if (project.projectPath) {
+    const rel = path.relative(path.dirname(project.projectPath), file);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return true;
+  }
+  const base = placeFileName(file);
+  const minLength = 4; // not-a-rule: shorter names match by accident
+  const own = squash(project.name);
+  const flat = squash(base);
+  if (own.length >= minLength && flat.includes(own)) return true;
+  const ids = base.match(/[0-9]+/g) ?? []; // not-a-rule: a regex digit class
+  if (ids.some((id) => served.includes(Number(id)))) return true;
+  const plain = (/** @type {string} */ w) => w.length < 3 || TEST_COPIES_REFERENCE_PLAIN_WORDS.includes(w); // not-a-rule: one- or two-letter words say nothing
+  const ownWords = String(project.name).toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= minLength && !plain(w));
+  const words = base.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  return words.some((w) => ownWords.includes(w)) || words.every(plain);
 }

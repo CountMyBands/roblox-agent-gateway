@@ -323,6 +323,38 @@ test('a place file on the hub is copied without downloading; the place comes fro
   assert.deepEqual(parseProjectJson('{"a": "// not a comment", /* c */ "b": [1,],}'), { a: '// not a comment', b: [1] });
 });
 
+test("TEST_COPIES_REFERENCE_COPIES: a place_file that isn't the project's own is a reference copy, named after its file, outside the test-copy count", async () => {
+  const s = await setup();
+  const fileNamed = (name) => { const f = path.join(s.dataDir, name); fs.writeFileSync(f, '<roblox place bytes>'); return f; };
+  const ref = await s.open({ project: 'harbor', place_file: fileNamed('Pt 2 Build the Pyramid.rbxl') }, { intent: 'Pyramid reference captures' });
+  assert.equal(ref.ok, true, JSON.stringify(ref));
+  assert.equal(ref.kind, 'reference');
+  assert.equal(ref.reference, 'Pt 2 Build the Pyramid');
+  assert.match(ref.file, /\/pt-2-build-the-pyramid-\d{8}-\d{6}\.v3\.rbxl$/, 'the copy file is named after the reference');
+  assert.ok(isTestCopyFile(ref.file), 'still a gateway copy file');
+  const target = ref.opened.target_studio_id;
+  assert.deepEqual(s.tc.copies.testCopyOf(target), { machine: 'agent', file: ref.file, pid: s.tc.copies.testCopyOf(target).pid, purpose: 'Pyramid reference captures', project: 'Hollow Game', placeId: null, kind: 'reference', reference: 'Pt 2 Build the Pyramid' });
+  assert.deepEqual(s.tc.copies.list().map((c) => [c.kind, c.reference]), [['reference', 'Pt 2 Build the Pyramid']]);
+  // The project's own places stay test copies: its folder, its name or a word of it, a place it serves, a name that says nothing.
+  const repo = path.join(s.dataDir, fs.readdirSync(s.dataDir).find((n) => n.startsWith('repo-')));
+  fs.writeFileSync(path.join(repo, 'anything.rbxl'), '<roblox place bytes>');
+  for (const own of [path.join(repo, 'anything.rbxl'), fileNamed('Hollow Game backup.rbxl'), fileNamed('Hollow.rbxl'), fileNamed('555.rbxl'), fileNamed('Saved 20261205.rbxl'), fileNamed('place.rbxlx')]) {
+    const r = await s.open({ project: 'harbor', place_file: own, open: false });
+    assert.equal(r.ok, true, own);
+    assert.equal(r.kind, undefined, `${path.basename(own)} is the project's own place`);
+  }
+  assert.equal((await s.open({ project: 'harbor', place_file: fileNamed('Obby Reference Map.rbxl'), open: false })).kind, 'reference');
+  // The Devices card's "N of M" counts test copies only; the machine's cap counts both.
+  const test1 = await s.open({ project: 'harbor' });
+  assert.equal(test1.kind, undefined);
+  assert.equal(s.tc.copies.openCount('agent', { kind: 'test' }), 1);
+  assert.equal(s.tc.copies.openCount('agent', { kind: 'reference' }), 1);
+  assert.equal(s.tc.copies.openCount('agent'), 2, 'testCopies.maxPerMachine counts the reference copy too');
+  // It survives a restart as a reference copy.
+  const again = createTestCopies({ ...s, now: s.clock.now, deps: { launch: s.launch, projects: { find: () => ({ error: 'x' }) } } });
+  assert.deepEqual(again.copies.list().map((c) => c.kind), ['reference', 'test']);
+});
+
 test('machine choice: only machines that allow playtests; the hub is refused while one does', async () => {
   const s = await setup();
   const hub = await s.open({ project: 'harbor', machine: 'win' });

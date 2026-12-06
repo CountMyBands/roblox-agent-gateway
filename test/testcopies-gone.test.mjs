@@ -108,3 +108,31 @@ test('G17: gateway_status lists every call in flight, a gateway tool (open_test_
   await g.call('close_studio', { target_studio_id: done.opened.target_studio_id, intent: 'Done' });
   await waitFor(async () => !json(await g.call('gateway_status', {})).activeCalls.some((c) => c.tool === 'open_test_copy'), 5000, 'the call to end');
 });
+
+test('TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file is a Studio window on the map, named after its file, outside the test-copy count; agents may Play in it', async () => {
+  const S = g.gw.features.studios.studios;
+  const pyramid = path.join(path.dirname(placeFile), 'Pt 2 Build the Pyramid.rbxl');
+  fs.writeFileSync(pyramid, '<roblox place: enough bytes to be a place>');
+  const ref = json(await g.call('open_test_copy', { project: 'harbor', place_file: pyramid, intent: 'Pyramid reference captures' }));
+  assert.equal(ref.ok, true, JSON.stringify(ref));
+  assert.equal(ref.kind, 'reference');
+  const target = ref.opened.target_studio_id;
+  S.noteListed('agent', [{ id: target.slice('agent:'.length), name: path.basename(ref.file) }]);
+
+  const map = (await g.api('GET', '/devices-map')).body;
+  const row = map.studios.find((s) => s.id === target);
+  assert.deepEqual([row.kind, row.owner, row.name, row.project, row.purpose], ['reference', 'testCopy', 'Pt 2 Build the Pyramid', null, 'Pyramid reference captures']);
+  assert.deepEqual(map.testCopies, [], 'not a test copy on the map');
+  assert.deepEqual(map.referenceCopies.map((c) => [c.target, c.kind, c.reference]), [[target, 'reference', 'Pt 2 Build the Pyramid']]);
+  const agent = map.machines.find((m) => m.id === 'agent');
+  assert.deepEqual([agent.testCopiesOpen, agent.referenceCopiesOpen], [0, 1]);
+  const groups = agent.projects.filter((p) => p.studios.includes(target));
+  assert.deepEqual(groups.map((p) => [p.key, p.testCopies.length]), [[null, 0]], 'under Studio windows, in no project');
+
+  // What agents see it as (list_roblox_studios names windows as the snapshot does), and it is still the agent's own copy to Play in.
+  const entry = S.snapshot().find((s) => s.target_studio_id === target);
+  assert.equal(entry.name, 'Pt 2 Build the Pyramid (reference copy): Pyramid reference captures');
+  assert.equal(entry.owner, 'testCopy', 'its agent may Play in it without asking');
+  assert.equal(entry.testCopy, true);
+  await g.call('close_studio', { target_studio_id: target, intent: 'Done' });
+});

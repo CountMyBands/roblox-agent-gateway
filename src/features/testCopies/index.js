@@ -52,7 +52,7 @@ export function createFeature(ctx) {
     name: 'testCopies',
     tools: [{
       name: 'open_test_copy',
-      description: "Only for playtests (Play, run_playtest): to view, read, capture or export a place, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, close the copy and open a new one. It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies, and on a full machine this waits up to a minute for one to close.",
+      description: "For playtests (Play, run_playtest), and for a reference place file you need in Play (place_file; it opens as a reference copy): to view, read, capture or export a place without Play, use open_place. Opens your own Studio copy of the game to playtest in: the place's latest saved version, opened on machine via open_place. The gateway first saves the hub Studios that have the place open, so the copy holds the code Rojo has synced into the place. Keep your code in the main repo checkout that Rojo serves, and let the sync reach Studio before you open a copy. Playtest it as usual with opened.target_studio_id. To test changed code, close the copy and open a new one. It is a local file (PlaceId 0): edits reach neither the place nor the repo, and DataStores, teleports and asset uploads fail. Close it with close_studio as soon as you are done; machines may cap open copies, and on a full machine this waits up to a minute for one to close.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -60,7 +60,7 @@ export function createFeature(ctx) {
           purpose: { type: 'string', description: 'What this copy is for, in a few words (e.g. "Edge cleanup verify"); names the copy for the user. Default: your intent.' },
           machine: { type: 'string', description: 'Machine to playtest on. Default: one the user allows playtests on (see the server instructions). Leave it out.' },
           place_id: { type: 'integer', minimum: 1, description: "Published place to snapshot. Default: the project's servePlaceIds, if it names one." },
-          place_file: { type: 'string', description: 'Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC.' },
+          place_file: { type: 'string', description: "Instead of downloading: absolute .rbxl/.rbxlx path on the hub PC. A file that isn't one of the project's own places opens as a reference copy, named after the file." },
           merge_repo: { type: 'boolean', description: 'Turned off: the gateway no longer runs Lune, and true is refused.' },
           reuse_snapshot_seconds: { type: 'number', description: `Reuse a download of the same place this recent. Default ${TEST_COPIES_REUSE_SNAPSHOT_SECONDS}; 0 always downloads.` },
           open: { type: 'boolean', description: 'Open it in Studio. Default true.' },

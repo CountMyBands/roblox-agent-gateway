@@ -23,7 +23,7 @@ import path from 'node:path';
 import { purposeFrom } from '../../core/testCopy.js';
 import { fill } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, sameFile } from '../../machines/placeHost.js';
-import { placeFileMismatch, projectPlaceId, servedPlaceIds } from './project.js';
+import { isOwnPlaceFile, placeFileMismatch, placeFileName, projectPlaceId, servedPlaceIds } from './project.js';
 import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
@@ -36,7 +36,7 @@ import {
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
-  TEST_COPIES_UNPLAYED_TEXT,
+  TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -79,7 +79,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
- * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean}} CopyRecord
+ * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null}} CopyRecord
  *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
@@ -298,14 +298,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   // The snapshot, copied to its own file on the hub: that is the test copy.
-  /** @param {Project} project @param {{placeId: number|null, placeFile: string|null, reuseSeconds: number}} o */
-  async function build(project, { placeId, placeFile, reuseSeconds }) {
+  /** @param {Project} project @param {{placeId: number|null, placeFile: string|null, reuseSeconds: number, reference?: string|null}} o reference: a reference copy's name, which names its file */
+  async function build(project, { placeId, placeFile, reuseSeconds, reference = null }) {
     const source = placeFile ? { file: placeFile, reused: true, via: 'file' } : await snapshot(/** @type {number} */ (placeId), reuseSeconds);
     // Copies opened in the same second must not share a file. A number before
     // the stamp keeps them recognisable (TEST_COPIES_RECOGNISE_PATTERN).
     const t = now();
     for (const [n, at] of naming) if (t - at > TEST_COPIES_NAME_RESERVE_MS) naming.delete(n);
-    const base = slug(project.name);
+    const base = slug(reference || project.name);
     const when = stamp(t);
     // TEST_COPIES_FILE_ENDING: a name v2 never gives its copies, so neither gateway takes the other's.
     let name = `${base}-${when}${TEST_COPIES_FILE_ENDING}`;
@@ -577,6 +577,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     let placeFile = null;
     /** @type {number|null} */
     let placeId = null;
+    /** @type {string|null} the reference place's name when this is a reference copy (TEST_COPIES_REFERENCE_COPIES) */
+    let reference = null;
     if (args.place_file != null && String(args.place_file).trim()) {
       placeFile = path.resolve(String(args.place_file).trim());
       if (TEST_COPIES_PLACE_FILE_HUB_ONLY && !isPlaceFile(placeFile)) return refuse({ constant: 'testCopies.TEST_COPIES_PLACE_FILE_HUB_ONLY', summary: 'Refused a test copy: place_file is not a place file', agentText: 'place_file must be a .rbxl or .rbxlx file on the hub PC.' });
@@ -591,6 +593,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
           detail: { project: project.id, placeFile },
         });
       }
+      // TEST_COPIES_REFERENCE_COPIES: a place that isn't one of the project's own is a reference copy, named after its file.
+      if (TEST_COPIES_REFERENCE_COPIES && !isOwnPlaceFile(project, placeFile, servedPlaceIds(project))) reference = placeFileName(placeFile) || baseName(placeFile);
     } else {
       placeId = args.place_id != null ? Number(args.place_id) : projectPlaceId(project);
       if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) {
@@ -625,7 +629,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     /** @type {Awaited<ReturnType<typeof build>>} */
     let copy;
-    try { copy = await build(project, { placeId, placeFile, reuseSeconds }); } catch (e) {
+    try { copy = await build(project, { placeId, placeFile, reuseSeconds, reference }); } catch (e) {
       return { ok: false, stage: 'build', error: errText(e), project: project.name };
     }
     const git = project.projectPath ? await gitState(path.dirname(project.projectPath)) : null;
@@ -638,9 +642,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     if (slot) slot.file = file;
     const bytes = fs.statSync(copy.file).size;
-    activity.event({ type: 'test-copy', machine, message: `${project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
+    activity.event({ type: 'test-copy', machine, message: `${reference ? `Reference copy for ${project.name}` : project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
-    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false };
+    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference };
     registry.set(keyOf(machine, file), record);
     saveRegistry();
 
@@ -659,6 +663,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       file,
       bytes,
       purpose,
+      ...(reference ? { kind: 'reference', reference } : {}),
       project: { id: project.id, name: project.name },
       snapshot: placeFile ? { file: placeFile } : { place_id: placeId, downloaded: !copy.source.reused, ...(copy.source.via ? { via: copy.source.via } : {}) },
       ...(git ? { repo: git } : {}),
@@ -718,6 +723,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return {
       machine: opened.machine, file: f, pid: opened.pid, purpose: record?.purpose ?? null,
       project: record?.project ?? projectOfFile(f), placeId: record?.placeId ?? null,
+      // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file, named after it.
+      kind: record?.kind === 'reference' ? 'reference' : 'test', reference: record?.reference ?? null,
     };
   }
 
@@ -1000,6 +1007,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       out.push({
         target: target ?? '', machine: r.machine, file: r.file, pid: launch?.pid ?? r.pid ?? undefined,
         placeId: r.placeId ?? undefined, project: r.project ?? undefined, purpose: r.purpose,
+        kind: r.kind === 'reference' ? 'reference' : 'test', ...(r.kind === 'reference' ? { reference: r.reference ?? null } : {}),
         openedAt: r.openedAt, lastUsedAt: used ? new Date(used).toISOString() : r.openedAt,
         state,
       });
@@ -1012,8 +1020,16 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const byTarget = (targetStudioId) => list().find((c) => c.target === targetStudioId) ?? null;
 
   // downloadPlace: a place's latest saved version, for the window panel's Publish (launch/publish.js).
-  /** Copies open or being made on a machine, as testCopies.maxPerMachine counts them (the Devices card's "N of M"). @param {string} machine */
-  const openCount = (machine) => openOn(machine);
+  /**
+   * Copies open or being made on a machine, as testCopies.maxPerMachine counts them. With kind, only that kind: the
+   * Devices card's "N of M" counts 'test' (TEST_COPIES_REFERENCE_COPIES); a copy still being made counts as a test copy.
+   * @param {string} machine @param {{kind?: 'test'|'reference'}} [o]
+   */
+  const openCount = (machine, { kind } = {}) => {
+    if (!kind) return openOn(machine);
+    const listed = list().filter((c) => c.machine === machine && c.state !== 'built' && c.kind === kind).length;
+    return listed + (kind === 'test' ? startingOn(machine).filter((s) => !s.file).length : 0);
+  };
 
   return {
     open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,

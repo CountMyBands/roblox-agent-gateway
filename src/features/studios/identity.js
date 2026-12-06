@@ -11,7 +11,7 @@
 // v2: lib/studio-identity.js (whole file).
 import { HEALTH_IDENTITY_MAX_CANDIDATES, HEALTH_STARTING_WINDOW_SECONDS } from '../../constants/health.js';
 import { isTestCopyFile, sameFile } from '../../machines/placeHost.js';
-import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS } from '../../constants/testCopies.js';
+import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS, TEST_COPIES_REFERENCE_AGENT_NAME } from '../../constants/testCopies.js';
 
 /**
  * @typedef {{pid: number, title?: string|null, file?: string|null, placeId?: number|null, age?: number|null, commandLine?: string|null}} StudioProcess
@@ -21,7 +21,7 @@ import { TEST_COPIES_AGENT_NAME, TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS } from
  * @typedef {ProcessSummary | {candidates: ProcessSummary[]}} Identity
  * @typedef {'testCopy'|'playSession'|'agent'|'user'|'startPage'|'unknown'} StudioOwner
  * @typedef {{role: 'server'|'client'|'unknown', parentStudioId: string|null, parentTestCopy: string|null, parentName: string|null, playerNumber: number|null, pid: number|null, sessionGuid: string|null}} PlaySessionInfo
- * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, pid?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null}|null, openedAs?: {launched?: boolean, pid?: number|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, unresponsive?: boolean}} ResolvableStudio
+ * @typedef {{target_studio_id: string, listedName?: string|null, placeId?: number|null, placeName?: string|null, reportedName?: string|null, unpublished?: boolean, noPlaceOpen?: boolean, runContext?: 'edit'|'server'|'client'|null, hadEdit?: boolean, localPlayer?: string|null, testCopy?: {target?: string, file?: string|null, pid?: number|null, purpose?: string|null, placeId?: string|number|null, project?: string|null, kind?: 'test'|'reference', reference?: string|null}|null, openedAs?: {launched?: boolean, pid?: number|null, file?: string|null, placeId?: number|null}|null, listedForSeconds?: number|null, unresponsive?: boolean}} ResolvableStudio
  * @typedef {{process: StudioProcess|null, pid: number|null, identity: Identity|null, owner: StudioOwner, playSession: PlaySessionInfo|null, displayName: string, agentName: string|null, fileName: string|null}} ResolvedStudio
  */
 
@@ -525,7 +525,13 @@ export function resolveStudios(studios, processes) {
     let displayName;
     /** @type {string|null} */
     let agentName = null;
-    if (owner === 'testCopy') {
+    if (owner === 'testCopy' && s.testCopy?.kind === 'reference' && s.testCopy.reference) {
+      // TEST_COPIES_REFERENCE_COPIES: a reference copy is named after its place file, never its project.
+      displayName = String(s.testCopy.reference);
+      const purpose = String(s.testCopy.purpose ?? '').trim();
+      agentName = TEST_COPIES_REFERENCE_AGENT_NAME.replace('{name}', displayName)
+        + (purpose && purpose.length <= TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS ? `: ${purpose}` : '');
+    } else if (owner === 'testCopy') {
       displayName = s.testCopy?.purpose || cleanPlace || (procFile ? baseName(procFile) : 'Playtest copy');
       // TEST_COPIES_AGENT_NAME: "<game> (test copy)[: <short purpose>]", never the .rbxl file name.
       const project = s.testCopy?.project && !/^\d+$/.test(String(s.testCopy.project)) ? String(s.testCopy.project) : null;

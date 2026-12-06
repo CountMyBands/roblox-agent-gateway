@@ -243,12 +243,14 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       const copy = testCopies.copies.testCopyOf(s.target_studio_id);
       const listedCopy = copy ? copies.find((c) => c.target === s.target_studio_id) : null;
       const owner = copy ? 'testCopy' : (s.owner ?? 'user');
+      // TEST_COPIES_REFERENCE_COPIES: a copy of a reference place file is a Studio window named after its file, with no project.
+      const reference = copy?.kind === 'reference' ? copy.reference || 'Reference copy' : null;
       const playSessions = sessionsByParent.get(s.target_studio_id) ?? [];
       return {
-        id: s.target_studio_id, machine: s.machine, name: s.displayName || stripPlaceIdSuffix(s.name) || s.name,
+        id: s.target_studio_id, machine: s.machine, name: reference ?? (s.displayName || stripPlaceIdSuffix(s.name) || s.name),
         place: s.place ? { id: s.place.placeId, universeId: s.place.universeId, name: s.place.name } : null,
-        project: projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
-        kind: owner, owner, ...(copy ? { purpose: copy.purpose ?? null } : {}),
+        project: reference ? null : projectKey(s) ?? (listedCopy?.placeId || listedCopy?.project || null),
+        kind: reference ? 'reference' : owner, owner, ...(copy ? { purpose: copy.purpose ?? null } : {}),
         ...(s.pid ? { pid: s.pid } : {}),
         ...(s.noPlaceOpen ? { noPlaceOpen: true } : {}),
         ...(s.playSession ? { playSession: s.playSession } : {}),
@@ -263,10 +265,13 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         health: health?.windowOf(s.target_studio_id) ?? null,
       };
     });
-    const enrichedCopies = copies.map((c) => {
+    const allCopies = copies.map((c) => {
       const playSessions = c.target ? sessionsByParent.get(c.target) : null;
       return playSessions?.length ? { ...c, playSessions } : c;
     });
+    // Reference copies (TEST_COPIES_REFERENCE_COPIES) are Studio windows on the map, never test copies.
+    const enrichedCopies = allCopies.filter((c) => c.kind !== 'reference');
+    const referenceCopies = allCopies.filter((c) => c.kind === 'reference');
     // Why a machine paired by code is down, when it is its pairing (Devices: "Pair again"):
     // pairingRejected = the hub refused its app's token; pairingMissing = the hub keeps no token for it.
     /** @type {Map<string, {reason: 'pairingRejected'|'pairingMissing', reasonSince: string|null}>} */
@@ -307,8 +312,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
-        // Copies open or being made there, as the limit counts them (never a copy built with open: false).
-        testCopiesOpen: testCopies.copies.openCount?.(b.id) ?? null,
+        // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
+        testCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'test' }) ?? null,
+        // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.
+        referenceCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'reference' }) ?? null,
         // The Roblox account Studio there runs as and its MCP server switch (SIGN_IN_STUDIO_MCP_TURN_ON), when it can be read.
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
@@ -326,6 +333,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       gateway: { host: '127.0.0.1', ...info(), mode: router.mode },
       hub, machines, links, studios: rows,
       testCopies: enrichedCopies,
+      referenceCopies,
       // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
       rojo: rojo ? rojo.api.map().map((e) => ({ ...e, placeIds: rojo.api.list().find((p) => p.id === e.project)?.placeIds ?? null })) : leases.list(),
     };

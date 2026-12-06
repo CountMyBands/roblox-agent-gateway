@@ -28,6 +28,8 @@ testCopies.copies.testCopyOf('agent:1a2b'); // {machine, file, pid, purpose} for
 | `placeId` | the game it copies (as a string), when known; the Devices map's project key |
 | `project` | the Rojo project it was made for |
 | `purpose` | its name for people, e.g. "Edge cleanup verify"; `null` when the agent gave neither a purpose nor an intent |
+| `kind` | `test`, or `reference` for a copy of a `place_file` that isn't one of the project's own places (`TEST_COPIES_REFERENCE_COPIES`: not in the project's folder, and its name says neither the project nor a place it serves). The Devices map shows a reference copy as a Studio window, outside the test-copy count; `testCopies.maxPerMachine` still counts it, and agents may Play in it |
+| `reference` | a reference copy's name, from its place file ("Pt 2 Build the Pyramid"); its copy file is named after it too |
 | `openedAt` | ISO time it was made |
 | `lastUsedAt` | ISO time of the last tool call on it (the idle clock) |
 | `state` | `built` (made with `open: false`), `starting` (launched, not listed yet), `open` (listed and connected) |

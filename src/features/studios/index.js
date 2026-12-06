@@ -478,7 +478,7 @@ export function createFeature(ctx) {
         runContext: entry?.runContext ?? null,
         hadEdit: Boolean(entry?.hadEdit),
         localPlayer: entry?.localPlayer ?? null,
-        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null } : null,
+        testCopy: copy ? { target: fullId, file: copy.file ?? null, pid: copy.pid ?? null, purpose: copy.purpose ?? null, placeId: copy.placeId ?? null, project: copy.project ?? null, kind: copy.kind ?? 'test', reference: copy.reference ?? null } : null,
         openedAs: opened ? { launched: Boolean(opened.launched), pid: opened.pid ?? null, file: /** @type {*} */ (opened).place?.file ?? null, placeId: /** @type {*} */ (opened).place?.place_id ?? null } : null,
         listedForSeconds: firstSeenAt ? (clock.now() - firstSeenAt) / 1000 : null,
         unresponsive: health.state(fullId).state !== 'ok',

@@ -167,6 +167,36 @@ export const TEST_COPIES_FLAG_UNPLAYED = true;
 export const TEST_COPIES_UNPLAYED_TEXT = 'Test copy {name} was used without a playtest (no Play, no run_playtest). Test copies are for playtests; to view, read, capture or export a place, agents use open_place.';
 
 /**
+ * A copy open_test_copy makes from a place_file that is not one of its project's own places (not in the project's
+ * folder, and its name says neither the project nor a place it serves, and says something: see
+ * TEST_COPIES_REFERENCE_PLAIN_WORDS) is a reference copy: it is named after the file
+ * ("Pt 2 Build the Pyramid (reference copy)"), shows under Studio windows on Devices with no project, and is left out
+ * of the Devices card's test-copy count. It still counts against testCopies.maxPerMachine (the machine's real Studio
+ * load), and agents may Play in it like any copy.
+ *
+ * Why: On 2026-12-06 an agent opened "Pt 2 Build the Pyramid.rbxl" with open_test_copy under Chrono Game to take
+ * captures in Play; Devices showed it as a Chrono Game test copy. the user: "that's just a place on my computer that you
+ * can just open. It's not technically a test copy, it's just a reference copy, so it could go into Studio Windows."
+ * Learned from: the user, 2026-12-06 (via the orchestrator)
+ * Applies to: open_test_copy, list_roblox_studios, the Devices map
+ */
+export const TEST_COPIES_REFERENCE_COPIES = true;
+
+/**
+ * Words that say nothing about which place a file is ("Saved 20261205.rbxl", "place backup.rbxl"). A place_file named
+ * only with these, numbers and one- or two-letter words is taken as the project's own place, never a reference copy (TEST_COPIES_REFERENCE_COPIES).
+ *
+ * Why: When a download fails, agents are told to pass place_file (TEST_COPIES_DOWNLOAD_VIA_TEXT), and they save the
+ * project's own place under a plain name; that copy is a real test copy and must stay in the test-copy count.
+ * Learned from: 2026-12-06, building TEST_COPIES_REFERENCE_COPIES
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_REFERENCE_PLAIN_WORDS = Object.freeze(['place', 'places', 'saved', 'save', 'copy', 'backup', 'test', 'tests', 'testing', 'playtest', 'download', 'downloaded', 'snapshot', 'latest', 'current', 'temp', 'tmp', 'game', 'old', 'new', 'final', 'local', 'main', 'build', 'rbxl', 'rbxlx', 'the', 'and', 'for', 'my', 'of']);
+
+/** What list_roblox_studios calls a reference copy (TEST_COPIES_REFERENCE_COPIES): its place file's name, then "(reference copy)". */
+export const TEST_COPIES_REFERENCE_AGENT_NAME = '{name} (reference copy)';
+
+/**
  * What agents are told when TEST_COPIES_ONLY_PROJECT_PLACES refuses; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_ONLY_PROJECT_PLACES_TEXT = "Place {placeId} is not {project}'s: its project serves only {served}. Leave place_id out to copy {project}'s own place, or name the project whose place it is.";
