@@ -221,7 +221,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
    */
   function listFor(target, placeId, noWindow = "The gateway can't tell which window this is") {
     const place = Number(placeId) || 0;
-    const listed = projects.list().map((/** @type {*} */ p) => {
+    const all = projects.list();
+    const missing = new Set(all.filter((/** @type {*} */ p) => p.missing).map((/** @type {*} */ p) => p.id));
+    const listed = all.map((/** @type {*} */ p) => {
       const holder = leases.holderOf(p.id);
       const holderGateway = holder ? sync.gatewayWindow(holder.studioId) : false;
       const base = {
@@ -248,8 +250,10 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       // window the gateway opened offers it too; the person confirms it in the row.
       return { ...base, action: 'move' };
     });
-    if (!ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS || place <= 0) return listed;
-    return listed.filter((p) => p.placeMatches || p.action === 'here');
+    // A project whose folder is gone is not offered (it can't sync); the one this window still holds stays listed.
+    const present = listed.filter((p) => p.action === 'here' || !missing.has(p.id));
+    if (!ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS || place <= 0) return present;
+    return present.filter((p) => p.placeMatches || p.action === 'here');
   }
 
   /** What every answer to a window carries: its name, what it syncs, and the list. @param {Who} who @param {*} body */
@@ -304,6 +308,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   /** Project display name from its id (from its .project.json "name"). @param {string} id */
   const projectLabel = (id) => projects.find(id).project?.name ?? id;
 
+  /** The lease on a project is this window's, taken by its own plugin (not an agent's or the dashboard's connect, which log their own line). @param {string} projectId @param {string} fullId */
+  const byPlugin = (projectId, fullId) => { const h = leases.holderOf(projectId); return h?.studioId === fullId && h.by === 'plugin'; };
+
   /** @param {*} body */
   function report(body) {
     const who = resolve(body);
@@ -339,7 +346,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
           sync.claim({ target, project, by: 'plugin' });
           if (live) sync.confirmSync?.(target.fullId, project.id);
           sync.back(project.id);
-          activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` });
+          // "started syncing" only once Rojo says Connected (QA 2026-12-06: it came just before "never connected").
+          activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: live ? `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` : `${studioLabel(target.fullId)} is connecting to ${project.name} in Studio` });
         } catch (e) {
           if (!(e instanceof RuleRefusal)) throw e;
           action = 'disconnect';
@@ -350,14 +358,17 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       // Nobody disconnected it (the panel's Disconnect tells the gateway first): the sync dropped. ROJO_SYNC_REATTACH
       // keeps the lease and reconnects it; after the last try, or with it off, the lease goes as before.
       const project = projects.find(held).project;
-      const { release } = project && project.id === held ? sync.dropped(target, project) : { release: true };
+      const { release, neverConnected = false } = project && project.id === held ? sync.dropped(target, project) : { release: true };
       if (release && leases.release(held, target.fullId)) {
         sync.changed();
-        activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} stopped syncing ${project?.name ?? projectLabel(held)} in Studio` });
+        if (!neverConnected) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} stopped syncing ${project?.name ?? projectLabel(held)} in Studio` });
       }
     } else if (connected && connected === held) {
       sync.connectDone(target.fullId);
-      if (live) sync.confirmSync?.(target.fullId, held);
+      // The plugin's own connect that was still connecting when it claimed the lease is now Connected.
+      if (live && sync.confirmSync?.(target.fullId, held) && byPlugin(held, target.fullId)) {
+        activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${projectLabel(held)} in Studio` });
+      }
       sync.back(held);
     }
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };

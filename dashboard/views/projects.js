@@ -11,7 +11,7 @@ const POLL_MS = 3000;
 const ONLY_HUB = 'Only the hub PC can manage Rojo servers';
 
 /** syncing, running, starting, failed, stopped: kept for pure model tests. */
-export const RANK = { syncing: 0, running: 1, starting: 2, error: 3, stopped: 4 };
+export const RANK = { syncing: 0, running: 1, starting: 2, error: 3, stopped: 4, missing: 5 };
 
 /** "~/Games/hollow-game": the home folder shortened. @param {string} p */
 export function shortPath(p) {
@@ -34,7 +34,9 @@ export function projectsModel({ list, map, hub }) {
     const entry = (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === p.id);
     const holderId = entry?.syncing?.target_studio_id ?? entry?.holder?.studioId ?? entry?.holder?.target_studio_id ?? null;
     const live = p.state === 'running';
-    const state = p.state === 'error' ? 'error' : p.state === 'starting' ? 'starting' : live && holderId ? 'syncing' : live ? 'running' : 'stopped';
+    // missing: its project file on the hub is gone (QA 2026-12-06: ui-lab-sync kept Sync); a server still running keeps its state.
+    const state = p.missing && !live && p.state !== 'starting' ? 'missing'
+      : p.state === 'error' ? 'error' : p.state === 'starting' ? 'starting' : live && holderId ? 'syncing' : live ? 'running' : 'stopped';
     let holder = null;
     if (holderId && state === 'syncing') {
       const at = holderId.slice(0, holderId.indexOf(':'));
@@ -84,8 +86,18 @@ export function machineSummary(c) {
   return parts.join(' · ');
 }
 
-/** @param {{state: string}} p @returns {{main: ('start'|'retry'|'restart'|'stop')[], stopAsks: boolean}} */
+/**
+ * The drawer's server buttons, and whether Sync › and the places show: a project whose folder is gone offers none of
+ * them, only Remove.
+ * @param {{state: string}} p @returns {{main: ('start'|'retry'|'restart'|'stop')[], stopAsks: boolean, sync: boolean}}
+ */
 export function lifecycle(p) {
+  return { ...serverButtons(p), sync: p.state !== 'missing' };
+}
+
+/** @param {{state: string}} p @returns {{main: ('start'|'retry'|'restart'|'stop')[], stopAsks: boolean}} */
+function serverButtons(p) {
+  if (p.state === 'missing') return { main: [], stopAsks: false };
   if (p.state === 'stopped') return { main: ['start'], stopAsks: false };
   if (p.state === 'error') return { main: ['retry'], stopAsks: false };
   if (p.state === 'starting') return { main: ['stop'], stopAsks: false };
@@ -300,7 +312,7 @@ export async function mount(ctx) {
       strip,
       h('div', { class: 'pj-grid' }, model.machines.map((m) => {
         let rows = [...m.projects];
-        if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped');
+        if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped' && p.state !== 'missing');
         const entries = groupProjects(rows);
         return h('section', { class: 'card pj-machine', 'aria-label': m.label },
           h('div', { class: 'pj-mhead' },
@@ -351,6 +363,7 @@ export async function mount(ctx) {
           h('button', { class: 'btn small', onclick: () => { ask = null; lastSig = ''; draw(); } }, 'Cancel')))) : null;
 
     const drawerDetail = () => {
+      if (p.state === 'missing') return null; // the row's own grey "Folder missing" says it; the drawer holds only Remove
       if (p.state === 'error' && p.detail) {
         return h('span', { class: 'pj-state crit' }, p.detail);
       }
@@ -369,7 +382,7 @@ export async function mount(ctx) {
     };
 
     const detailNode = isOpen ? drawerDetail() : null;
-    const placesNode = isOpen && p.places.length
+    const placesNode = isOpen && lc.sync && p.places.length
       ? h('ul', { class: 'pj-places' }, p.places.map((pl) => {
         const win = pl.windows?.[0] ?? null;
         const isOpenPlace = Boolean(pl.openOnHub || (pl.open && win?.target_studio_id));
@@ -414,7 +427,7 @@ export async function mount(ctx) {
             else void runServer(p, a);
           },
         }, busy === a ? `${WORD[a]}…` : WORD[a])),
-        h('button', {
+        !lc.sync ? null : h('button', {
           class: 'btn small', title: 'Manage sync on Devices',
           onclick: () => ctx.jumpTo(`#/devices/rojo/${encodeURIComponent(p.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
         }, 'Sync ›'),
@@ -431,10 +444,10 @@ export async function mount(ctx) {
       : isWarn
         ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
         // Every row says its state on the title bar, grey (the user: Anvil Game and a Lobby showed nothing while others said "Stopped").
-        : h('span', { class: 'pj-row-st' }, isSyncing ? 'Syncing' : p.state === 'starting' ? 'Starting' : p.state === 'running' ? 'Running' : 'Stopped');
+        : h('span', { class: 'pj-row-st' }, isSyncing ? 'Syncing' : p.state === 'starting' ? 'Starting' : p.state === 'running' ? 'Running' : p.state === 'missing' ? 'Folder missing' : 'Stopped');
 
     return h('li', {
-      class: `pj-item${nested ? ' nested' : ''}${p.state === 'stopped' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,
+      class: `pj-item${nested ? ' nested' : ''}${p.state === 'stopped' || p.state === 'missing' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,
       'data-project': p.id,
     },
     h('button', {

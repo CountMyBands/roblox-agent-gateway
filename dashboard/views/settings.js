@@ -395,6 +395,16 @@ export function sicon(name, cls) {
 
 // ------------------------------------------------------------------ the window
 
+/**
+ * What the nav's Machines group lists: the machines and "Add a machine" only once the machine list has loaded (QA
+ * 2026-12-06: a first open on a busy hub drew its Loading… frame with "Add a machine" alone under All machines for
+ * about 120 ms before the machines filled in).
+ * @param {{loaded: boolean, hub: boolean}} o @returns {{machines: boolean, add: boolean}}
+ */
+export function machineNavShows({ loaded, hub }) {
+  return { machines: loaded, add: loaded && hub }; // only the hub pairs machines
+}
+
 /** Last answers, so moving between pages redraws at once. */
 const cache = { settings: null, status: null, map: null, tools: null, history: null };
 /** How long a first open waits for its data before it shows Loading… (a local hub answers well inside it). */
@@ -984,15 +994,16 @@ export async function mount(ctx) {
 
   function nav() {
     const ms = machines(); const r = st.route; const q = st.query.trim();
+    const shows = machineNavShows({ loaded: Boolean(cache.settings), hub: isHub() });
     const item = (href, ic, label, on, extra) => h('a', { href, class: `set-nav-i${on ? ' on' : ''}`, 'aria-current': on ? 'page' : null }, ic, h('span', { class: 'lbl' }, label), extra);
     const page = (id) => item(`#/settings/${id}`, sicon(PAGES[id].icon), PAGES[id].title, !q && r.page === id);
     return h('nav', { class: 'set-nav', 'aria-label': 'Settings pages' },
       page('general'),
       h('div', { class: 'set-nav-h' }, 'Rules'), page('agents'), page('uploads'), page('rojo'),
       h('div', { class: 'set-nav-h' }, 'Machines'), page('all'),
-      ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
+      !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
         m.signedOut ? h('span', { class: 'dot bad', title: 'Signed out of Roblox Studio' }) : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
-      isHub() ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null, // only the hub pairs machines
+      shows.add ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null,
       h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
       item('#/settings/changes', icon('activity'), 'Recent changes', !q && r.page === 'changes', null));

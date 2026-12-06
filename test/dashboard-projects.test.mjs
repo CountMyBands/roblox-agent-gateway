@@ -64,12 +64,20 @@ test('the model: hub first; syncing, running, starting, failed, then stopped; th
   assert.deepEqual(P.projectsModel({ list: [], map: MAP, hub: true }).machines.map((x) => [x.id, x.projects.length]), [['win', 0], ['agent', 0]]);
 });
 
+test('a project whose folder is gone is one grey "Folder missing" row at the bottom, with no Start or Sync (QA 2026-12-06: ui-lab-sync kept Sync)', () => {
+  const list = [proj('ui-lab-sync', 'win', 'stopped', { missing: true }), proj('dig', 'win', 'stopped'), proj('gone-but-running', 'win', 'running', { missing: true })];
+  const win = P.projectsModel({ list, map: MAP, hub: true }).machines[0];
+  assert.deepEqual(win.projects.map((p) => [p.id, p.state]), [['gone-but-running', 'running'], ['dig', 'stopped'], ['ui-lab-sync', 'missing']], 'a server still running keeps its Stop');
+  assert.deepEqual(P.lifecycle(win.projects[2]), { main: [], stopAsks: false, sync: false });
+});
+
 test('each state\'s buttons: Start when stopped, Retry when failed, Stop while starting, Restart + Stop when live; Stop asks first only while it syncs', () => {
-  assert.deepEqual(P.lifecycle({ state: 'stopped' }), { main: ['start'], stopAsks: false });
-  assert.deepEqual(P.lifecycle({ state: 'error' }), { main: ['retry'], stopAsks: false });
-  assert.deepEqual(P.lifecycle({ state: 'starting' }), { main: ['stop'], stopAsks: false });
-  assert.deepEqual(P.lifecycle({ state: 'running' }), { main: ['restart', 'stop'], stopAsks: false });
-  assert.deepEqual(P.lifecycle({ state: 'syncing' }), { main: ['restart', 'stop'], stopAsks: true });
+  assert.deepEqual(P.lifecycle({ state: 'stopped' }), { main: ['start'], stopAsks: false, sync: true });
+  assert.deepEqual(P.lifecycle({ state: 'error' }), { main: ['retry'], stopAsks: false, sync: true });
+  assert.deepEqual(P.lifecycle({ state: 'starting' }), { main: ['stop'], stopAsks: false, sync: true });
+  assert.deepEqual(P.lifecycle({ state: 'running' }), { main: ['restart', 'stop'], stopAsks: false, sync: true });
+  assert.deepEqual(P.lifecycle({ state: 'syncing' }), { main: ['restart', 'stop'], stopAsks: true, sync: true });
+  assert.deepEqual(P.lifecycle({ state: 'missing' }), { main: [], stopAsks: false, sync: false }, 'a project whose folder is gone: only Remove');
   assert.deepEqual(P.logLine('[2026-12-05T03:10:04.511Z] [gateway] Started Rojo'), { time: '03:10:04', text: '[gateway] Started Rojo', bad: false });
   assert.equal(P.logLine('[2026-12-05T03:10:04.511Z] error: port in use').bad, true);
   assert.equal(P.shortPath('/Users/tester/Games/x'), '~/Games/x');

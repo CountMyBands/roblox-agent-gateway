@@ -491,6 +491,9 @@ export function createProjects({ rules, activity, router, dataDir, processes, ro
       placeIds: (isRemote(p) ? p.placeIds : projectPlaceIds(p.projectPath)) ?? p.server?.expectedPlaceIds ?? null,
       ...(isRemote(p) ? { hostLog: procsFor(p).logOf?.(p) || null } : {}),
       ...(p.server ? { server: p.server } : {}),
+      // Its project file on this PC is gone (the folder was deleted or moved): nothing offers Sync or Start for it,
+      // only Remove (QA 2026-12-06: ui-lab-sync kept a Sync button). A remote host checks its own file when it starts.
+      ...(!isRemote(p) && !fs.existsSync(p.projectPath) ? { missing: true } : {}),
     };
   }
 

@@ -81,6 +81,33 @@ test('three machines with no plugin get exactly one install each; a second start
   assert.equal(decisionsOf(again, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE').length, 0);
 });
 
+test("a new build after a restart updates each machine once, naming the build on record there, never 'it had none'", async () => {
+  const w = await threeMachines();
+  await w.feature.updates.tick();
+  await w.feature.updates.settle();
+  // The gateway restarts on a new plugin build (a deploy that changed the plugin): the record names the last one.
+  const file = path.join(w.dataDir, ROJO_GATEWAY_PLUGIN_UPDATES_FILE);
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const m of Object.values(record.machines)) m.build = 'ce031b3aa3aaf0d5';
+  fs.writeFileSync(file, JSON.stringify(record));
+  const again = await threeMachines({ dataDir: w.dataDir });
+  await again.feature.updates.tick();
+  await again.feature.updates.settle();
+  assert.equal(again.fake.calls.length, 2, 'the Mac and the Windows PC get the new build once');
+  const updated = decisionsOf(again, 'ROJO_GATEWAY_PLUGIN_AUTO_UPDATE');
+  assert.deepEqual(updated.map((d) => d.machine).sort(), ['agent', 'igloo', 'win']);
+  for (const d of updated) {
+    assert.doesNotMatch(d.summary, /had none/);
+    assert.equal(d.summary, `Updated the Studio plugin on '${d.machine}' to this gateway's new build (its last install was version ${ROJO_GATEWAY_PLUGIN_VERSION}, build ce031b3aa3aaf0d5; now ${ROJO_GATEWAY_PLUGIN_VERSION}, build ${BUILD})`);
+    assert.equal(d.detail.fromBuild, 'ce031b3aa3aaf0d5');
+  }
+  // And a restart on the same build installs nothing (the record survives).
+  const third = await threeMachines({ dataDir: w.dataDir });
+  await third.feature.updates.tick();
+  await third.feature.updates.settle();
+  assert.equal(third.fake.calls.length, 0);
+});
+
 test('a failed install is recorded and not tried again for that build (no loop)', async () => {
   const fake = createFakeRunner((call) => (call.args.includes('me@agent') ? { code: 255, stderr: 'ssh: connect to host agent: Connection refused' } : `${MARK}true\n`));
   const w = await threeMachines({ fake, deps: { run: fake.run, installMissing: true } });

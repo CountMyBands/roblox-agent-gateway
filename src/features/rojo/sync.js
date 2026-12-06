@@ -91,8 +91,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const unconfirmed = new Set();
   /** @param {string} projectId @param {string} fullId */
   const syncKey = (projectId, fullId) => `${projectId}|${fullId}`;
-  /** The window's plugin says it is connected to the project (Rojo's Connected, not just connecting). @param {string} fullId @param {string} projectId */
-  const confirmSync = (fullId, projectId) => { unconfirmed.delete(syncKey(projectId, fullId)); };
+  /**
+   * The window's plugin says it is connected to the project (Rojo's Connected, not just connecting).
+   * @param {string} fullId @param {string} projectId @returns {boolean} true the first time for that lease (it was still connecting)
+   */
+  const confirmSync = (fullId, projectId) => unconfirmed.delete(syncKey(projectId, fullId));
 
   /** Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync). @param {string} machine */
   const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
@@ -266,14 +269,15 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * A window's plugin says it no longer syncs the project its lease names, though nobody disconnected it: the sync
    * dropped. The lease is kept and the gateway reconnects it, a try at a time; after the last one the lease goes
-   * (release: true), and the project stays marked down until it syncs again.
-   * @param {Target} target @param {Project} project @returns {{release: boolean}}
+   * (release: true), and the project stays marked down until it syncs again. neverConnected: the connect failed (its
+   * own Activity line says so; it never synced, so nothing "stopped syncing").
+   * @param {Target} target @param {Project} project @returns {{release: boolean, neverConnected?: boolean}}
    */
   function dropped(target, project) {
     // Never connected here (a connect that failed, or a prompt declined): the lease goes, nothing reconnects it.
     if (unconfirmed.delete(syncKey(project.id, target.fullId))) {
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} never connected to ${project.name}; its lease goes (not reconnected)` });
-      return { release: true };
+      return { release: true, neverConnected: true };
     }
     let d = downs.get(project.id);
     if (!d || d.studioId !== target.fullId) {

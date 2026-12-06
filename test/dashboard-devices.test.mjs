@@ -189,6 +189,10 @@ test('the model: a Rojo project hosted on the Mac sits in the Mac\'s column with
   map.rojo.at(-1).state = 'stopped'; map.rojo.at(-1).holder = null; map.rojo.at(-1).syncing = null;
   const stopped = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').hidden.find((r) => r.kind === 'rojo');
   assert.equal(stopped.status.word, 'Stopped');
+  // Its folder gone (QA 2026-12-06: ui-lab-sync): off the map, nothing to sync.
+  map.rojo.at(-1).missing = true;
+  const rowsOf = (mm) => mm.columns.find((c) => c.id === 'agent').groups.flatMap((g) => g.rows).concat(mm.columns.find((c) => c.id === 'agent').hidden);
+  assert.ok(!rowsOf(D.buildModel(map, NOW)).some((r) => r.kind === 'rojo' && r.id === 'harbor-mac-1a2b'));
 });
 
 test('the side panel: "Host a Rojo project here" only on the hub\'s dashboard; a button where the machine may host, else a quiet disabled row saying where to allow it', () => {
@@ -430,6 +434,12 @@ test("a window panel's buttons (the user): Save, Publish, Restart, Close; the us
   const unknown = "The gateway doesn't know which place this window has open: close it in Studio and open it again there";
   assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: unknown } })).restart[0], unknown);
   assert.equal(by(D.windowActions(map, 'win:harbor', { hub: true, now: NOW, publish: { off: null }, restart: { off: null } })).restart[0], null);
+  // QA 2026-12-06: Restart shows once. The header drops it when the issue banner offers it as the fix, or when it can't run.
+  const keys = (a) => a.map((x) => x.key);
+  assert.deepEqual(keys(D.headerActions(harbor.actions, {})), ['save', 'publish', 'restart', 'stop']);
+  assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: 'restart' })), ['save', 'publish', 'stop'], 'an old plugin: Restart only in the banner');
+  assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: null, restartOff: unknown })), ['save', 'publish', 'stop']);
+  assert.deepEqual(keys(D.headerActions(harbor.actions, { issueFix: 'turnOnMcp' })), ['save', 'publish', 'restart', 'stop'], 'another fix keeps the row whole');
   const copy = D.windowActions(map, 'agent:wave3', { hub: true, now: NOW });
   assert.equal(copy?.copy, true);
   assert.equal(copy?.name, 'Wave 3 check');

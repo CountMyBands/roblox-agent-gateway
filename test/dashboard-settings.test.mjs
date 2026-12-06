@@ -172,6 +172,12 @@ test('each tool reads as plain English with its id under it: one documented map 
   assert.equal(S.toolMatches('execute_luau', '  ', TOOLS_PLAIN_NAMES), true, 'an empty filter matches all');
 });
 
+test('the nav lists no machines and no "Add a machine" until the machine list loads (QA 2026-12-06: it flashed alone for ~120 ms)', () => {
+  assert.deepEqual(S.machineNavShows({ loaded: false, hub: true }), { machines: false, add: false });
+  assert.deepEqual(S.machineNavShows({ loaded: true, hub: true }), { machines: true, add: true });
+  assert.deepEqual(S.machineNavShows({ loaded: true, hub: false }), { machines: true, add: false }, 'only the hub pairs machines');
+});
+
 test('search and routes', () => {
   assert.ok(S.matches('gap launch', 'Gap between Studio launches'));
   assert.ok(!S.matches('gap rojo', 'Gap between Studio launches'));

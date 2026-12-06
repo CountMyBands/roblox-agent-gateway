@@ -427,7 +427,8 @@ export function buildModel(map, now = Date.now()) {
       if (!g) { g = { key, name, source: { studios: [], testCopies: [] }, rows: [], active: false }; groups.push(g); }
       return g;
     };
-    const hosted = rojo.filter((r) => r.host === m.id);
+    // A project whose folder is gone is left off the map (nothing to sync), unless a window still holds it.
+    const hosted = rojo.filter((r) => r.host === m.id && !(r.missing && !holderOf(r)));
     /** @type {Map<*, *>} rojo entry → its group */
     const rojoGroup = new Map();
     for (const r of hosted) {
@@ -715,6 +716,16 @@ export function windowActions(map, id, { hub, now, publish, restart = null }) {
       { key: 'stop', label: 'Close', off: all, confirm: !c },
     ],
   };
+}
+
+/**
+ * The buttons in a window panel's header row. Restart is left out when the gateway can't tell which place to
+ * reopen (restartOff: its one line shows instead) and when the issue banner below offers Restart as its fix
+ * (QA 2026-12-06: an old plugin showed Restart twice), so it appears once.
+ * @template {{key: string}} A @param {A[]} actions windowActions' actions @param {{restartOff?: string|null, issueFix?: string|null}} o @returns {A[]}
+ */
+export function headerActions(actions, { restartOff = null, issueFix = null } = {}) {
+  return actions.filter((act) => !(act.key === 'restart' && (restartOff || issueFix === 'restart')));
 }
 
 /**
@@ -1868,7 +1879,7 @@ export async function mount(ctx) {
           factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
           stateBits.length ? h('div', { class: `dv-phead-state${!stateText ? '' : status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
-          !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).filter((act) => !(act.key === 'restart' && restartOff)).map((act) => h('button', {
+          !sel.ask ? h('div', { class: 'dv-phead-acts' }, headerActions(wa?.actions ?? [], { restartOff, issueFix: winIssue?.fix }).map((act) => h('button', {
             class: 'btn small',
             disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
             title: act.key === 'publish' && machineSignedOut ? `${machineLabel} is signed out` : act.off || null,

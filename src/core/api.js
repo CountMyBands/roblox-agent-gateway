@@ -335,7 +335,14 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       testCopies: enrichedCopies,
       referenceCopies,
       // placeIds: the project's servePlaceIds, so the map can group a project with its place's windows.
-      rojo: rojo ? rojo.api.map().map((e) => ({ ...e, placeIds: rojo.api.list().find((p) => p.id === e.project)?.placeIds ?? null })) : leases.list(),
+      // missing: its project file on this PC is gone (the map leaves an idle one out).
+      rojo: rojo ? (() => {
+        const list = rojo.api.list();
+        return rojo.api.map().map((e) => {
+          const p = list.find((x) => x.id === e.project);
+          return { ...e, placeIds: p?.placeIds ?? null, ...(p?.missing ? { missing: true } : {}) };
+        });
+      })() : leases.list(),
     };
   }
   api.get('/devices-map', need('any'), route(() => devicesMap()));

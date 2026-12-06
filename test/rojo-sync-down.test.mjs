@@ -138,11 +138,16 @@ test('a connect that never reached Connected is not a drop: the lease goes and n
   assert.equal(w.connects(), before, 'no reconnect try');
   assert.equal(w.feature.leases.holderOf(w.jb.id), null, 'the lease goes');
   assert.ok(w.activity.list().some((e) => /never connected to Jungle Base; its lease goes \(not reconnected\)/.test(e.message ?? '')));
+  // QA 2026-12-06: a connect that never got there is "connecting", never "started syncing".
+  const rojoLines = () => w.activity.list().map((e) => e.message ?? '').filter((m) => /Jungle Base in Studio$/.test(m));
+  assert.deepEqual(rojoLines(), ['Jungle Base is connecting to Jungle Base in Studio']);
 
   // Once it is Connected, a drop is a drop again.
   await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connecting' }, secret);
   w.win.connected = w.jb.id;
   await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connected' }, secret);
+  await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connected' }, secret);
+  assert.deepEqual(rojoLines().slice(1), ['Jungle Base is connecting to Jungle Base in Studio', 'Jungle Base started syncing Jungle Base in Studio'], "'started syncing' once, when Rojo says Connected");
   w.win.connected = null;
   await postPlugin(port, 'report', { ...body, connected: null, status: 'NotConnected' }, secret);
   await settle();

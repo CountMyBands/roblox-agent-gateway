@@ -142,7 +142,11 @@ export function createPluginUpdates(o) {
     save();
   }
 
-  /** The automatic install on one machine, once per build. @param {string} machine @param {{version: number, build: string}|null} from  null: it had no copy from this gateway */
+  /**
+   * The automatic install on one machine, once per build.
+   * @param {string} machine @param {{version: number, build: string, recorded?: boolean}|null} from  what a window reported, or (recorded) the
+   *   last install this gateway made there, kept across restarts; null: no install record and no report (it had none from this gateway)
+   */
   function autoInstall(machine, from) {
     if (installing.has(machine)) return;
     const r = machines.get(machine);
@@ -159,6 +163,7 @@ export function createPluginUpdates(o) {
         constant: 'rojo.ROJO_GATEWAY_PLUGIN_AUTO_UPDATE', action: failed ? 'skip' : 'other', machine,
         summary: failed
           ? `Could not update the Studio plugin on '${machine}': ${failed}. Install it from the Projects page.`
+          : from?.recorded ? `Updated the Studio plugin on '${machine}' to this gateway's new build (its last install was version ${from.version}${from.build ? `, build ${from.build}` : ''}; now ${ROJO_GATEWAY_PLUGIN_VERSION}${target ? `, build ${target}` : ''})`
           : from ? `Updated the Studio plugin on '${machine}' (it ran version ${from.version}${from.build ? `, build ${from.build}` : ''}; now ${ROJO_GATEWAY_PLUGIN_VERSION}${target ? `, build ${target}` : ''})`
             : `Installed the gateway's Studio plugin on '${machine}' (version ${ROJO_GATEWAY_PLUGIN_VERSION}${target ? `, build ${target}` : ''}); it had none from this gateway`,
         detail: { machine, fromVersion: from?.version ?? 'none', fromBuild: from?.build || 'none', toVersion: ROJO_GATEWAY_PLUGIN_VERSION, toBuild: target ?? 'none', ...(failed ? { error: failed } : {}) },
@@ -277,7 +282,8 @@ export function createPluginUpdates(o) {
       if (!b?.id || b.enabled === false || b.state !== 'connected' || installing.has(b.id)) continue;
       const r = machines.get(b.id);
       if (r && r.build === target && r.version === ROJO_GATEWAY_PLUGIN_VERSION) continue; // installed, or tried, already
-      autoInstall(b.id, null);
+      // A machine with an earlier install on record gets the new build as an update, never as "it had none".
+      autoInstall(b.id, r?.ok ? { version: r.version, build: r.build ?? '', recorded: true } : null);
     }
   }
 

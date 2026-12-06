@@ -437,6 +437,19 @@ test("ROJO_GATEWAY_PLUGIN_ONLY_PLACE_PROJECTS: in a published place the panel li
   assert.deepEqual(ids(await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy', placeId: 0 }))), [w.harbor.id, w.protect.id].sort());
 });
 
+test("a project whose folder is gone is not offered in the panel, and the projects list says missing (QA 2026-12-06: ui-lab-sync kept Sync)", async (t) => {
+  const w = await world(t);
+  const lab = w.feature.api.add({ projectPath: w.project('lab', { name: 'ui-lab-sync' }) }).project;
+  const ids = (r) => r.body.projects.map((p) => p.id).sort();
+  assert.deepEqual(ids(await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy', placeId: 0 }))), [w.harbor.id, lab.id, w.protect.id].sort());
+  fs.rmSync(path.dirname(lab.projectPath), { recursive: true, force: true });
+  assert.deepEqual(ids(await w.post('projects', w.plugin('s-copy', { studioId: 'win:copy', placeId: 0 }))), [w.harbor.id, w.protect.id].sort(), 'left out of the panel');
+  const listed = w.feature.api.list();
+  assert.equal(listed.find((p) => p.id === lab.id)?.missing, true);
+  assert.equal(listed.find((p) => p.id === w.harbor.id)?.missing, undefined, 'a project whose file is there');
+  assert.equal(listed.find((p) => p.id === w.protect.id)?.missing, undefined, "another machine's project is judged by its host");
+});
+
 test('every plugin request needs a machine secret and is pinned to that machine', async (t) => {
   const w = await world(t);
   const none = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor' }), null);

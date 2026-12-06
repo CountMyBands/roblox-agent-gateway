@@ -9,6 +9,9 @@ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 
 test('Add machine shows only on the hub: Devices top bar and Settings nav', () => {
   assert.match(read('../dashboard/views/devices.js'), /isHub\(\) \? h\('button', \{ class: 'btn', onclick: \(\) => ctx\.navigate\('#\/add-machine'\) \}, '\+ Add machine'\) : null/);
-  assert.match(read('../dashboard/views/settings.js'), /isHub\(\) \? item\('#\/add-machine', icon\('plus'\), 'Add a machine', false, null\) : null/);
+  // Settings' nav: only on the hub, and only once the machine list has loaded (machineNavShows, QA 2026-12-06).
+  const settings = read('../dashboard/views/settings.js');
+  assert.match(settings, /machineNavShows\(\{ loaded: Boolean\(cache\.settings\), hub: isHub\(\) \}\)/);
+  assert.match(settings, /shows\.add \? item\('#\/add-machine', icon\('plus'\), 'Add a machine', false, null\) : null/);
   assert.match(read('../dashboard/api.js'), /export const isHub = \(\) => session\(\)\?\.kind === 'admin'/);
 });
