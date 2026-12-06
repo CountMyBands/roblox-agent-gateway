@@ -47,6 +47,7 @@ export function projectsModel({ list, map, hub }) {
       folder: shortPath(p.folderPath), folderPath: p.folderPath ?? '', file: lastPart(p.projectPath), projectPath: p.projectPath ?? '',
       pid: p.pid ?? null, version: p.server?.serverVersion ?? null, holder, host: p.host || 'localhost',
       universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,
+      places: Array.isArray(p.places) ? p.places : [],
       syncDown: entry?.syncDown ?? null,
     };
   });
@@ -181,6 +182,7 @@ export async function mount(ctx) {
   /** @type {string|null} Only the deep-linked project starts open; normal #/projects starts all collapsed. */
   let openId = ctx.rest?.[0] ? decodeURIComponent(ctx.rest[0]) : null;
   /** @type {Map<string, string>} */ const busyById = new Map();
+  /** @type {Set<string>} */ const openingPlaces = new Set();
   /** @type {null|{id: string, kind: 'stop'|'remove'}} */ let ask = null;
   /** @type {Map<string, string>} */ const rowErrors = new Map();
   let lastSig = '';
@@ -240,13 +242,38 @@ export async function mount(ctx) {
     }
   }
 
+  async function openPlace(p, pl) {
+    const key = `${p.id}:${pl.placeId}`;
+    if (openingPlaces.has(key)) return;
+    openingPlaces.add(key);
+    rowErrors.delete(p.id);
+    lastSig = ''; draw();
+    try {
+      const res = await post(`/rojo/projects/${encodeURIComponent(p.id)}/open`, { placeId: pl.placeId });
+      const plName = res?.name || pl.name || `Place ${pl.placeId}`;
+      if (res?.outcome === 'already_open' && res.target_studio_id) {
+        showToast(`${plName} is already open`);
+        ctx.jumpTo(`#/devices/window/${encodeURIComponent(res.target_studio_id)}`, { fromLabel: `${p.name} · Projects`, fromHash: `#/projects/${encodeURIComponent(p.id)}` });
+      } else {
+        showToast(res?.message || `Opening ${plName} in Studio…`);
+      }
+      notifyShell();
+    } catch (e) {
+      rowErrors.set(p.id, humanError(e, 'Could not open in Studio.'));
+    } finally {
+      openingPlaces.delete(key);
+      lastSig = '';
+      await refresh();
+    }
+  }
+
   function draw() {
     if (!list) { render(root, h('div', { class: 'empty' }, error ?? 'Loading…')); return; }
     const model = projectsModel({ list, map, hub });
     const sig = JSON.stringify([
       filter, openId, model.stats,
-      model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.syncDown?.retrying])]),
-      [...busyById], ask, [...rowErrors],
+      model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.syncDown?.retrying, p.places.map((pl) => [pl.placeId, pl.name, pl.open, pl.openOnHub, pl.starting, pl.windows?.[0]?.target_studio_id])])]),
+      [...busyById], [...openingPlaces], ask, [...rowErrors],
     ]);
     if (sig === lastSig) return;
     lastSig = sig;
@@ -336,9 +363,39 @@ export async function mount(ctx) {
 
     const detailNode = isOpen ? drawerDetail() : null;
     const portNode = p.port ? h('span', { class: 'pj-port mono muted', title: p.folderPath || p.projectPath || null }, `:${p.port}`) : null;
+    const placesNode = isOpen && p.places.length
+      ? h('ul', { class: 'pj-places' }, p.places.map((pl) => {
+        const win = pl.windows?.[0] ?? null;
+        const isOpenPlace = Boolean(pl.openOnHub || (pl.open && win?.target_studio_id));
+        const isStarting = Boolean(pl.starting) || openingPlaces.has(`${p.id}:${pl.placeId}`);
+        const plName = pl.name || `Place ${pl.placeId}`;
+        return h('li', { class: 'pj-place-row', 'data-place': String(pl.placeId) },
+          icon('studio'),
+          h('span', { class: 'pj-pl-nm' }, plName),
+          h('span', { class: 'pj-pl-r' },
+            isOpenPlace && win?.target_studio_id
+              ? [
+                h('span', { class: 'pj-pl-st' }, !pl.openOnHub && win.machineLabel ? `Open · ${win.machineLabel}` : 'Open'),
+                h('button', {
+                  class: 'btn small', type: 'button',
+                  title: `Jump to ${win.name || plName}${win.machineLabel ? ` on ${win.machineLabel}` : ''}`,
+                  onclick: () => ctx.jumpTo(`#/devices/window/${encodeURIComponent(win.target_studio_id)}`, { fromLabel: `${p.name} · Projects`, fromHash: `#/projects/${encodeURIComponent(p.id)}` }),
+                }, 'Window ›'),
+              ]
+              : isStarting
+                ? h('button', { class: 'btn small', type: 'button', disabled: true }, 'Opening…')
+                : h('button', {
+                  class: 'btn small', type: 'button',
+                  disabled: !hub,
+                  'data-tip': !hub ? ONLY_HUB : null,
+                  onclick: () => void openPlace(p, pl),
+                }, 'Open in Studio')));
+      }))
+      : null;
 
     const drawer = isOpen ? h('div', { class: 'pj-drawer' },
       detailNode ? h('div', { class: 'pj-d-status' }, detailNode, portNode) : null,
+      placesNode,
       h('div', { class: 'pj-d-acts' },
         lc.main.map((a) => h('button', {
           class: `btn small${a === 'start' || a === 'retry' ? ' primary' : ''}`,
