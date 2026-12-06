@@ -84,7 +84,8 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 
 ### Projects
 - Per-machine cards sorted strictly alphabetically (no `"N machines not hosting"` or `"N windows can't sync"` lines).
-- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing only the project name (dimmed when stopped), a red dot/bar only if broken, and a right chevron — no buttons, no Running/Stopped text, no Sync link, and no `:port`.
+- **Grouped by game, alphabetical:** multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together under one calm game heading as `Game` / `Lobby` rows; single-place games stay plain flat rows with no group container or heading.
+- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey `Syncing` label before the chevron only when actively syncing (red `Failed`/`Sync down` only when broken; nothing when idle/stopped), and a right chevron.
 - **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
 ### Uploads

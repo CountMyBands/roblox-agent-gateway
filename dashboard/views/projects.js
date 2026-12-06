@@ -1,8 +1,8 @@
 // @ts-check
-// Projects (the user's pick): flat, strictly alphabetical rows per machine — NO
-// dropdown/expand, Start/Stop/Restart directly on every row, clickable sync
-// target pill jumping to Devices (+ Return), zero "N machines not hosting" or
-// "N windows can't sync" lines. Follow docs/DESIGN.md.
+// Projects: calm collapsed-by-default rows per machine, grouped by game when a
+// game has multiple places (single-place games stay plain rows with no group
+// container). Collapsed rows show a small grey "Syncing" only when actively
+// syncing (red only when broken). Follow docs/DESIGN.md.
 import { h, render, icon, rojoMark, poll, humanError, showToast, notifyShell } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 import { hostAction, linkText, studioName } from './devices.js';
@@ -46,6 +46,7 @@ export function projectsModel({ list, map, hub }) {
       id: p.id, name: p.name || p.id, machine: p.machine || map?.hub || 'win', port: p.port ?? null, state, detail: p.detail ?? null,
       folder: shortPath(p.folderPath), folderPath: p.folderPath ?? '', file: lastPart(p.projectPath), projectPath: p.projectPath ?? '',
       pid: p.pid ?? null, version: p.server?.serverVersion ?? null, holder, host: p.host || 'localhost',
+      universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,
       syncDown: entry?.syncDown ?? null,
     };
   });
@@ -91,6 +92,73 @@ export function lifecycle(p) {
 }
 const WORD = { start: 'Start', retry: 'Retry', restart: 'Restart', stop: 'Stop' };
 const routeOf = (/** @type {string} */ a) => (a === 'retry' ? 'start' : a);
+
+const normGameKey = (/** @type {string} */ s) => String(s ?? '').toLowerCase().replace(/[\u2018\u2019']/g, "'").replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+const normFolder = (/** @type {string} */ s) => String(s ?? '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+const titleize = (/** @type {string} */ s) => String(s ?? '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim();
+
+/** Parse "[Game] Dart Fishin'" → { game: "Dart Fishin'", place: "Game" }, else null. @param {string} name */
+function parseBracketName(name) {
+  const m = /^\[([^\]]+)\]\s+(.+)$/.exec(String(name ?? '').trim());
+  if (!m) return null;
+  const place = m[1].trim();
+  const game = m[2].trim();
+  return place && game ? { game, place } : null;
+}
+
+/**
+ * Groups a machine's projects by game, sorted alphabetically by game name.
+ * Multi-place games (2+ projects sharing a [Place] Game prefix, the same repo
+ * folder, or the same universeId) render under one game heading; single-place
+ * games render as plain rows with no group container around them.
+ * @param {*[]} rows
+ */
+export function groupProjects(rows) {
+  /** @type {Map<string, { game: string, items: { project: *, place: string|null }[] }>} */
+  const buckets = new Map();
+  const folderCounts = new Map();
+  for (const p of rows) {
+    const f = normFolder(p.folderPath);
+    if (f) folderCounts.set(f, (folderCounts.get(f) ?? 0) + 1);
+  }
+  const add = (/** @type {string} */ key, /** @type {string} */ game, /** @type {*} */ project, /** @type {string|null} */ place) => {
+    let b = buckets.get(key);
+    if (!b) { b = { game, items: [] }; buckets.set(key, b); }
+    b.items.push({ project, place });
+  };
+  for (const p of rows) {
+    const parsed = parseBracketName(p.name);
+    if (parsed) {
+      add(`game:${normGameKey(parsed.game)}`, parsed.game, p, parsed.place);
+      continue;
+    }
+    const f = normFolder(p.folderPath);
+    if (f && (folderCounts.get(f) ?? 0) >= 2) {
+      const folderName = lastPart(p.folderPath).replace(/[-_]+/g, ' ').trim() || p.name;
+      const stem = String(p.file ?? '').replace(/\.project\.json$/i, '');
+      const place = stem && stem.toLowerCase() !== 'default' ? titleize(stem) : p.name;
+      add(`game:${normGameKey(folderName)}`, folderName, p, place);
+      continue;
+    }
+    if (p.universeId) {
+      add(`univ:${p.universeId}`, p.gameName || p.name, p, p.name);
+      continue;
+    }
+    add(`single:${p.id}`, p.name, p, null);
+  }
+  const out = [];
+  for (const b of buckets.values()) {
+    if (b.items.length >= 2) {
+      b.items.sort((a, b2) => (a.place || a.project.name).localeCompare(b2.place || b2.project.name, undefined, { sensitivity: 'base' }));
+      out.push({ kind: 'group', sortKey: b.game, game: b.game, items: b.items.map((x) => ({ project: x.project, label: x.place || x.project.name })) });
+    } else {
+      const only = b.items[0];
+      out.push({ kind: 'single', sortKey: b.game, project: only.project, label: only.project.name });
+    }
+  }
+  out.sort((a, b) => a.sortKey.localeCompare(b.sortKey, undefined, { sensitivity: 'base' }));
+  return out;
+}
 
 /** A log line "[2026-…T03:10:04.511Z] text". @param {string} line */
 export function logLine(line) {
@@ -197,9 +265,9 @@ export async function mount(ctx) {
     render(root, h('div', { class: 'pj-in' },
       strip,
       model.machines.map((m) => {
-        // Strictly alphabetical so Start/Stop NEVER teleports rows!
-        let rows = [...m.projects].sort((a, b) => a.name.localeCompare(b.name));
+        let rows = [...m.projects];
         if (filter === 'active') rows = rows.filter((p) => p.state !== 'stopped');
+        const entries = groupProjects(rows);
         return h('section', { class: 'card pj-machine', 'aria-label': m.label },
           h('div', { class: 'pj-mhead' },
             icon(m.laptop ? 'laptop' : 'monitor'),
@@ -208,8 +276,12 @@ export async function mount(ctx) {
             m.link ? h('span', { class: 'muted', style: { fontSize: '12px' } }, m.link) : null,
             h('div', { class: 'm-acts' },
               m.host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(m.host.href) }, rojoMark(12), 'Host project') : null)),
-          rows.length
-            ? h('ul', { class: 'pj-list' }, rows.map((p) => projectRow(p)))
+          entries.length
+            ? h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
+              ? h('li', { class: 'pj-group', 'data-game': entry.game },
+                h('div', { class: 'pj-ghead' }, icon('folder'), h('span', null, entry.game)),
+                h('ul', { class: 'pj-glist' }, entry.items.map((it) => projectRow(it.project, { label: it.label, nested: true }))))
+              : projectRow(entry.project, { label: entry.label, nested: false }))))
             : h('p', { class: 'muted', style: { margin: '4px 0 0', fontSize: '13px' } }, filter === 'active' ? 'No active projects here.' : 'No projects hosted here yet.'));
       })));
   }
@@ -222,7 +294,7 @@ export async function mount(ctx) {
     draw();
   }
 
-  function projectRow(p) {
+  function projectRow(p, { label = p.name, nested = false } = {}) {
     const busy = busyById.get(p.id) ?? null;
     const lc = lifecycle(p);
     const sd = p.syncDown;
@@ -230,6 +302,7 @@ export async function mount(ctx) {
     const rowErr = rowErrors.get(p.id) ?? null;
     const isCrit = p.state === 'error' || Boolean(sd && !sd.retrying);
     const isWarn = !isCrit && Boolean(sd?.retrying);
+    const isSyncing = !isCrit && !isWarn && p.state === 'syncing';
 
     const isAsking = ask && ask.id === p.id;
     const askBar = isAsking ? (ask.kind === 'stop'
@@ -291,8 +364,14 @@ export async function mount(ctx) {
       askBar,
       rowErr ? h('div', { class: 'pj-err' }, rowErr) : null) : null;
 
+    const collapsedBadge = !isOpen
+      ? (isCrit ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
+        : isWarn ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
+          : isSyncing ? h('span', { class: 'pj-row-st' }, 'Syncing') : null)
+      : null;
+
     return h('li', {
-      class: `pj-item${p.state === 'stopped' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,
+      class: `pj-item${nested ? ' nested' : ''}${p.state === 'stopped' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,
       'data-project': p.id,
     },
     h('button', {
@@ -300,9 +379,9 @@ export async function mount(ctx) {
       title: p.folderPath || p.projectPath || null,
       onclick: () => toggleOpen(p.id),
     },
-    icon('folder'),
-    h('span', { class: 'pj-name' }, p.name),
-    isCrit ? h('span', { class: 'dot bad', title: p.state === 'error' ? 'Failed' : 'Sync down' }) : isWarn ? h('span', { class: 'dot warn', title: 'Sync retrying' }) : null,
+    nested ? null : icon('folder'),
+    h('span', { class: 'pj-name' }, label),
+    collapsedBadge,
     h('span', { class: 'pj-chev', 'aria-hidden': 'true' }, icon('down'))),
     drawer);
   }

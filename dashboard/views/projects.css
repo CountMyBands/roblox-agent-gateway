@@ -1,7 +1,7 @@
-/* Projects: calm collapsed-by-default alphabetical rows per machine.
-   Collapsed row shows only project name (dimmed when stopped), red marker only
-   when broken, and a right chevron. Clicking opens one row in place with sync
-   status, port, and actions. Follow docs/DESIGN.md. */
+/* Projects: calm collapsed-by-default rows per machine, grouped by game when a
+   game has multiple places (single-place games stay plain rows). Collapsed rows
+   show a small grey "Syncing" when syncing, red only when broken, and a right
+   chevron. Clicking opens one row in place. Follow docs/DESIGN.md. */
 
 .pj-page { position: absolute; inset: 0; overflow: auto; padding: 20px 24px 36px; }
 .pj-in { max-width: 920px; display: flex; flex-direction: column; gap: 14px; }
@@ -19,6 +19,23 @@
 .pj-mhead .m-acts { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
 .pj-list { list-style: none; margin: 0; padding: 0; }
+.pj-group {
+  margin: 6px 0; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--page) 58%, var(--panel)); overflow: hidden;
+}
+.pj-group + .pj-item { border-top: 0; }
+.pj-ghead {
+  display: flex; align-items: center; gap: 10px; padding: 8px 7px 5px;
+  font-size: 12px; font-weight: 600; color: var(--muted);
+}
+.pj-ghead svg { width: 15px; height: 15px; color: var(--faint); flex: none; }
+.pj-glist { list-style: none; margin: 0; padding: 0 4px 4px; }
+.pj-item.nested { border-top: 1px solid var(--hair); }
+.pj-item.nested:first-child { border-top: 0; }
+.pj-item.nested .pj-row { padding: 6px 3px 6px 28px; min-height: 36px; }
+.pj-item.nested .pj-drawer { padding: 4px 10px 12px 28px; }
+.pj-item.nested.open { margin: 2px 0; padding: 0; }
+
 .pj-item { border-top: 1px solid var(--hair); }
 .pj-item:first-child { border-top: 0; }
 .pj-item.open { background: var(--page); border-radius: var(--radius-sm); border-top-color: transparent; margin: 4px -4px; padding: 0 4px; box-shadow: inset 0 0 0 1px var(--line-2); }
@@ -37,6 +54,9 @@
 .pj-row > svg { width: 15px; height: 15px; color: var(--muted); flex: none; }
 .pj-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-item.stopped .pj-name { color: var(--muted); font-weight: 500; }
+.pj-row-st { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.pj-row-st.crit { color: var(--critical); }
+.pj-row-st.warn { color: var(--warn); }
 .pj-chev { display: inline-flex; color: var(--faint); transition: transform .14s ease, color .14s ease; flex: none; }
 .pj-chev svg { width: 14px; height: 14px; }
 .pj-row:hover .pj-chev { color: var(--ink-2); }

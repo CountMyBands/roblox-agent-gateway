@@ -75,6 +75,28 @@ test('each state\'s buttons: Start when stopped, Retry when failed, Stop while s
   assert.equal(P.shortPath('/Users/tester/Games/x'), '~/Games/x');
 });
 
+test('groupProjects: multi-place games group under one game heading alphabetically; single-place games stay plain rows', () => {
+  const rows = [
+    proj('dart-game', 'win', 'stopped', { name: "[Game] Dart Fishin'", folderPath: "C:\\Users\\user\\GitHub\\Dart Fishin'", file: 'game.project.json' }),
+    proj('orchard-lobby', 'win', 'running', { name: '[Lobby] Prairie Fort', folderPath: 'C:\\Users\\user\\GitHub\\Prairie-Fort', file: 'lobby.project.json' }),
+    proj('animal', 'win', 'running', { name: 'Anvil Game' }),
+    proj('dart-lobby', 'win', 'stopped', { name: "[Lobby] Dart Fishin'", folderPath: "C:\\Users\\user\\GitHub\\Dart Fishin'", file: 'lobby.project.json' }),
+    proj('orchard-game', 'win', 'running', { name: '[Game] Prairie Fort', folderPath: 'C:\\Users\\user\\GitHub\\Prairie-Fort', file: 'game.project.json' }),
+    proj('hockey', 'win', 'running', { name: 'Hobby Game' }),
+  ];
+  const grouped = P.groupProjects(rows);
+  assert.deepEqual(grouped.map((g) => (g.kind === 'group' ? [g.game, g.items.map((x) => x.label)] : g.label)), [
+    'Anvil Game',
+    ["Dart Fishin'", ['Game', 'Lobby']],
+    'Hobby Game',
+    ['Prairie Fort', ['Game', 'Lobby']],
+  ]);
+  assert.equal(grouped[0].kind, 'single');
+  assert.equal(grouped[1].kind, 'group');
+  assert.equal(grouped[2].kind, 'single');
+  assert.equal(grouped[3].kind, 'group');
+});
+
 // ------------------------------------------------------------ in a browser, on a real gateway
 
 /** @type {*} */ let g; /** @type {*} */ let srv; /** @type {*} */ let b;
