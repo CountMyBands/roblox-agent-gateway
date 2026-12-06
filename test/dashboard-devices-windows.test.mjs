@@ -131,21 +131,22 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   // Side panel on the 2-client test copy: Playtest summary at top, real PID on the line under the title (no Technical fold, the user 2026-12-06), never "Not found".
   await page.eval(`document.querySelector('[data-row="studio:agent:dd34d7c7-b487-4575-aae5-f73825d58f65"]').click()`);
   await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Server, Player 1, Player 2')`, 10000, 'copy panel Playtest summary');
-  await page.waitFor(`document.querySelector('.dv-panel .dv-facts')?.textContent.includes('PID 34875')`, 10000, 'copy panel PID');
+  await page.waitFor(`document.querySelector('.dv-panel .dv-facts')?.textContent.includes('34875')`, 10000, 'copy panel PID');
   assert.equal(await page.eval(`document.querySelector('.dv-panel .tech-fold') === null`), true, 'no Technical fold when nothing failed');
   const copyPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
   assert.match(copyPanel, /Playtest\s+Server, Player 1, Player 2/);
-  assert.match(copyPanel, /PID 34875/);
+  assert.match(copyPanel, /\b34875\b/);
+  assert.doesNotMatch(copyPanel, /PID/, 'an icon, not the word (the user 2026-12-06)');
   assert.doesNotMatch(copyPanel, /Not found/);
 
   // Side panel on the Start Page: "No place open", exact PID 6553 under the title, never "Not found".
   await page.eval(`document.querySelector('[data-row="studio:agent:84261289-fca0-4b02-a8f3-be5cc0b5eca7"]').click()`);
   await page.waitFor(`document.querySelector('.dv-panel')?.innerText.includes('Studio Start Page')`, 10000, 'start page panel');
-  await page.waitFor(`document.querySelector('.dv-panel .dv-facts')?.textContent.includes('PID 6553')`, 10000, 'start page PID');
+  await page.waitFor(`document.querySelector('.dv-panel .dv-facts')?.textContent.includes('6553')`, 10000, 'start page PID');
   const startPanel = await page.eval(`document.querySelector('.dv-panel').innerText`);
   assert.match(startPanel, /Studio Start Page/);
   assert.match(startPanel, /No place open/);
-  assert.match(startPanel, /PID 6553/);
+  assert.match(startPanel, /\b6553\b/);
   assert.doesNotMatch(startPanel, /Not found/);
 
   // A jump to plain #/devices (the sidebar) while a panel is open closes it: the URL and the panel agree (QA 2026-12-06).

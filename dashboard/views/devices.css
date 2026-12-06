@@ -198,6 +198,13 @@
 .dv-alert b { color: var(--ink); }
 /* A panel's few facts on the line under its title (the user 2026-12-06: no Technical fold for PID / up / place). */
 .dv-phead .dv-facts { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums; }
+/* the user 2026-12-06: icons instead of "Up", "PID", "Place"; the facts, "on <machine>" and the Rojo line in one grey. */
+.dv-phead .dv-fact { display: flex; align-items: center; gap: 6px; width: fit-content; }
+.dv-phead .dv-fact svg { width: 12px; height: 12px; flex: none; }
+.dv-phead .psub, .dv-phead-state { color: var(--faint); }
+.dv-phead .psub .tcard-link, .dv-phead-state .tcard-link { color: inherit; }
+.dv-phead .psub .tcard-link:hover, .dv-phead-state .tcard-link:hover { color: var(--ink); }
+.dv-rojo-mono { display: inline-block; flex: none; width: 11px; height: 11px; color: var(--faint); background-color: currentColor; -webkit-mask: url(../rojo-r.png) center / contain no-repeat; mask: url(../rojo-r.png) center / contain no-repeat; }
 .dv-phead .dv-facts + .psub { margin-top: 3px; }
 /* A box's count on its header's right (Test copies "2 of 3"): grey, amber only when full. */
 .dv-ghead { display: flex; justify-content: space-between; gap: 8px; }

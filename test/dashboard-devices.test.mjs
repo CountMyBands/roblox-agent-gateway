@@ -722,6 +722,10 @@ test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP of
   assert.equal(oldPlug.word, 'Old plugin');
   assert.equal(oldPlug.flag, 'Old plugin');
   assert.equal(oldPlug.tone, 'crit');
+  // pluginRestart (an update waits for a restart) is the same one tag, not "Restart to update" (the user 2026-12-06)
+  const waits = D.windowStatus({ id: 'win:harbor', status: 'idle', pluginRestart: true }, { now: NOW });
+  assert.deepEqual([waits.word, waits.flag, waits.tone], ['Old plugin', 'Old plugin', 'crit']);
+  assert.equal('updateTag' in D, false);
   // pickOnly propagates in syncChoices
   const map = sampleMap();
   const labelOf = (id) => map.machines.find((m) => m.id === id)?.label ?? id;

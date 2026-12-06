@@ -30,16 +30,6 @@ export function linkText(reach) {
   return via ? `SSH · ${via}` : 'SSH';
 }
 
-/**
- * A window still running an older Studio plugin than the one now on its
- * machine (the gateway restarts its own idle windows; never the user's or an
- * unsaved one): a small grey tag, the full sentence in its tooltip.
- * @param {*} studio a /devices-map studios row (or null)
- */
-export function updateTag(studio) {
-  return studio?.pluginRestart ? h('span', { class: 'tag upd', tabindex: 0, 'data-tip': 'Restart Studio to finish the update' }, 'Restart to update') : null;
-}
-
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
 export function minutesLeft(closesAt, now) {
   const t = Date.parse(String(closesAt ?? ''));
@@ -194,11 +184,14 @@ export function windowStatus(studio, { copy = null, now }) {
     const word = HEALTH_WORDS[studio.health.reason] ?? 'Needs attention';
     return { word, flag: word, tip: studio.health.text || word, tone: 'crit' };
   }
-  if (studio?.pluginProblem) {
+  // An old plugin, refused (pluginProblem) or waiting for a restart to finish an update (pluginRestart: a window the
+  // gateway doesn't restart itself, e.g. one holding a Rojo sync): one tag, "Old plugin" (the user 2026-12-06: "use the old
+  // plugin one only"); the panel's Restart is the fix.
+  if (studio?.pluginProblem || studio?.pluginRestart) {
     return {
       word: 'Old plugin',
       flag: 'Old plugin',
-      tip: studio.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.',
+      tip: studio.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.',
       tone: 'crit',
     };
   }
@@ -799,10 +792,16 @@ export function syncRefusal(e, nameOf) {
   return { ...err, text, technical: err.technical ?? (raw && raw !== text ? raw : null) };
 }
 
-/** A panel's facts, one quiet line each (the user 2026-12-06: "on all separate lines"). @param {(string|null|undefined|false)[]} facts @param {string|null} [title] */
+/**
+ * A panel's facts, one quiet line each (the user 2026-12-06: "on all separate lines"). A fact with an icon shows the icon
+ * instead of its label (the user 2026-12-06: "Add icons instead of having text here"); the label is its tooltip.
+ * @param {(string|{ic: string, text: string, tip: string}|null|undefined|false)[]} facts @param {string|null} [title]
+ */
 function factLines(facts, title = null) {
   const list = facts.filter(Boolean);
-  return list.length ? h('div', { class: 'dv-facts', title: title || null }, list.map((t) => h('div', null, t))) : null;
+  return list.length ? h('div', { class: 'dv-facts', title: title || null }, list.map((t) => typeof t === 'string'
+    ? h('div', null, t)
+    : h('div', { class: 'dv-fact', 'data-tip': t.tip, 'aria-label': `${t.tip} ${t.text}` }, icon(/** @type {*} */ (t.ic)), h('span', null, t.text)))) : null;
 }
 
 export function closeErrorText(e) {
@@ -1401,7 +1400,7 @@ export async function mount(ctx) {
     const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
     const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
-    const rightIcon = badge ?? updateTag(r.studio);
+    const rightIcon = badge;
     const rowTarget = r.kind === 'copy' ? r.target : r.id;
     const btn = h('button', {
       class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
@@ -1602,9 +1601,9 @@ export async function mount(ctx) {
           h('div', { class: 'pic' }, icon('folder')),
           h('div', { class: 'pt' },
             h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
-            factLines([entry?.port ? `Port ${entry.port}` : null]),
+            factLines([entry?.port ? { ic: 'connect', text: String(entry.port), tip: 'Port' } : null]),
             h('div', { class: 'psub' },
-              rojoMark(12),
+              h('span', { class: 'dv-rojo-mono', 'aria-hidden': 'true' }),
               host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
             h('div', { class: 'dv-phead-acts' },
               !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
@@ -1695,8 +1694,8 @@ export async function mount(ctx) {
     // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
     const winIssue = s?.health?.reason
       ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
-      : s?.pluginProblem
-        ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
+      : s?.pluginProblem || s?.pluginRestart
+        ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
         : null;
     const busy = Boolean(sel.busy);
     // An agent working there, even while a red health word takes the status line.
@@ -1743,7 +1742,11 @@ export async function mount(ctx) {
       return null;
     };
 
-    const winFacts = [up ? `Up ${up}` : null, pid ? `PID ${pid}` : null, s?.place?.id ? `Place ${s.place.id}` : null];
+    const winFacts = [
+      up ? { ic: 'clock', text: up, tip: 'Up' } : null,
+      pid ? { ic: 'chip', text: String(pid), tip: 'Process ID' } : null,
+      s?.place?.id ? { ic: 'pin', text: String(s.place.id), tip: 'Place ID' } : null,
+    ];
     const subBits = [
       sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
       gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
@@ -1752,7 +1755,9 @@ export async function mount(ctx) {
     ];
 
     // "Agent working" is the agent card's green dot below; the header doesn't repeat it.
-    const stateText = startPage ? 'No place open' : status.tone === 'use' ? '' : visibleWord(status.word);
+    // A window with an issue banner below doesn't say it here too (the user 2026-12-06: "you don't need old plugin
+    // underneath the title because you already have that banner").
+    const stateText = winIssue ? '' : startPage ? 'No place open' : status.tone === 'use' ? '' : visibleWord(status.word);
     const stateIc = startPage ? null : statusIconName(status);
     const stateBits = [];
     if (stateText) {
@@ -1765,7 +1770,8 @@ export async function mount(ctx) {
     }
     if (syncedRojo) {
       if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
-      stateBits.push(rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
+      // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill).
+      stateBits.push(h('span', { class: 'dv-rojo-mono', 'aria-hidden': 'true' }), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
     }
 
     render(panelEl,
@@ -1776,7 +1782,7 @@ export async function mount(ctx) {
           // the user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
           factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
-          stateBits.length ? h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
+          stateBits.length ? h('div', { class: `dv-phead-state${!stateText ? '' : status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
           !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
             class: 'btn small',
             disabled: busy || Boolean(act.off) || (act.key === 'publish' && machineSignedOut),
