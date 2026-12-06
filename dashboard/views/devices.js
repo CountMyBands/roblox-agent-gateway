@@ -921,34 +921,37 @@ export async function mount(ctx) {
     const st = c.state;
     const isSel = Boolean(sel && sel.id && c.id && sel.kind === 'machine' && sel.id === c.id);
     return h('div', { class: `dv-col${st.error ? ' crit' : ''}${st.offline ? ' off' : ''}${isSel ? ' sel' : ''}`, 'data-machine': c.id },
-      h('div', { class: 'dv-mhead-wrap' },
+      h('div', { class: `dv-mhead-wrap${st.pairAgain ? ' pair-again' : ''}` },
         h('button', {
           class: 'dv-mhead', 'aria-label': `${c.label}: details`,
           onclick: () => selectThing('machine', c.id),
         },
-        h('div', { class: 'r1' }, icon(c.laptop ? 'laptop' : 'monitor'), h('span', { class: 'nm' }, c.label), c.hub ? h('span', { class: 'tag rt' }, 'Hub') : null),
-        st.error
-          ? h('div', { class: 'r2 crit' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': st.error.tip }, st.error.word))
-          : h('div', { class: 'r2' }, st.sub)),
-        h('button', {
-          class: 'dv-qbtn', type: 'button', title: `${c.label} settings`, 'aria-label': `${c.label} settings`,
-          onclick: (e) => { e.stopPropagation(); ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`); },
-        }, icon('settings'))),
-      h('div', { class: 'dv-mbody' },
+        h('div', { class: 'r1' },
+          icon(c.laptop ? 'laptop' : 'monitor'),
+          h('span', { class: 'nm' }, c.label),
+          st.pairAgain ? h('span', { class: 'dot bad', 'data-tip': st.error?.tip || pairingCopy(c.machine).short, 'aria-label': 'Needs pairing' }) : null,
+          c.hub ? h('span', { class: 'tag rt' }, 'Hub') : null),
         st.pairAgain
-          ? h('div', { class: 'dv-pair-again' },
-            h('span', { class: 'dv-pair-note' }, pairingCopy(c.machine).short),
-            isHub()
-              ? h('button', {
-                class: 'btn small', type: 'button',
-                onclick: (e) => { e.stopPropagation(); ctx.navigate('#/add-machine/code'); },
-              }, 'Pair again')
-              : h('span', { class: 'dv-pair-note' }, 'Pair from the hub PC'))
-          : null,
+          ? null
+          : st.error
+            ? h('div', { class: 'r2 crit' }, h('span', { class: 'dot bad' }), h('span', { 'data-tip': st.error.tip }, st.error.word))
+            : h('div', { class: 'r2' }, st.sub)),
+        st.pairAgain
+          ? (isHub()
+            ? h('button', {
+              class: 'btn small dv-pair-btn', type: 'button',
+              onclick: (e) => { e.stopPropagation(); ctx.navigate('#/add-machine/code'); },
+            }, 'Pair again')
+            : h('span', { class: 'dv-pair-note dv-pair-btn', 'data-tip': pairingCopy(c.machine).short }, 'Pair on hub'))
+          : h('button', {
+            class: 'dv-qbtn', type: 'button', title: `${c.label} settings`, 'aria-label': `${c.label} settings`,
+            onclick: (e) => { e.stopPropagation(); ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`); },
+          }, icon('settings'))),
+      h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
           h('div', { class: 'dv-ghead' }, g.name),
           g.rows.map((r) => mapRow(r))))
-          : !st.pairAgain ? h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open') : null));
+          : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
   }
 
   function mapRow(r) {
@@ -1062,10 +1065,13 @@ export async function mount(ctx) {
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
           h('div', { class: 'pt' },
-            h('div', { class: 'ptitle' }, c.label),
+            h('div', { class: 'ptitle-row' },
+              h('div', { class: 'ptitle' },
+                c.label,
+                c.state.pairAgain ? h('span', { class: 'dot bad dv-pdot', 'data-tip': c.state.error?.tip || pairingCopy(m).short, 'aria-label': 'Needs pairing' }) : null),
+              c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
             h('div', { class: 'psub' }, c.hub ? 'Hub · This PC' : linkText(m.reach)),
             h('div', { class: 'dv-phead-acts' },
-              c.state.pairAgain && hub ? h('button', { class: 'btn primary small', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null,
               m.signIn === 'signed_out' ? h('button', { class: 'btn primary small', onclick: () => { showToast(`Re-checking ${c.label}…`); void refresh(); } }, 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
               h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),

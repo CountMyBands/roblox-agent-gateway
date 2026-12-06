@@ -40,14 +40,18 @@
 .dv-col.off:not(.crit) .dv-mbody { opacity: .72; }
 
 .dv-mhead-wrap { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.dv-mhead-wrap.pair-again { align-items: center; padding-right: 10px; gap: 6px; }
+.dv-pair-btn { flex: none; white-space: nowrap; }
 .dv-mhead {
   all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px;
   height: 56px; padding: 8px 12px; cursor: pointer; border-radius: var(--radius) var(--radius) 0 0;
 }
+.dv-mhead-wrap.pair-again .dv-mhead { padding-right: 4px; }
 .dv-mhead-wrap:hover { background: color-mix(in srgb, var(--surface-3) 45%, transparent); }
 .dv-col.sel .dv-mhead-wrap { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
 .dv-mhead:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.dv-mhead .r1 { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; color: var(--ink); white-space: nowrap; }
+.dv-mhead .r1 { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; color: var(--ink); white-space: nowrap; min-width: 0; }
+.dv-mhead .r1 .nm { overflow: hidden; text-overflow: ellipsis; }
 .dv-mhead .r1 svg { width: 14px; height: 14px; color: var(--ink-2); flex: none; }
 .dv-mhead .r1 .rt { margin-left: auto; }
 .dv-mhead .r2 { display: flex; align-items: center; gap: 6px; padding-left: 21px; font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -66,7 +70,6 @@
 
 .dv-mbody { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .dv-none { padding: 6px 4px; font-size: 12px; color: var(--muted); }
-.dv-pair-again { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 2px; }
 .dv-pair-note { font-size: 12px; color: var(--muted); }
 .dv-group { background: var(--page); border: 1px solid var(--line); border-radius: 7px; padding: 8px; }
 .dv-ghead { height: 18px; line-height: 18px; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
@@ -166,7 +169,10 @@
 .dv-phead .pic { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--raised); border: 1px solid var(--line-2); }
 .dv-phead .pic svg { width: 15px; height: 15px; color: var(--ink-2); }
 .dv-phead .pt { min-width: 0; flex: 1; }
-.dv-phead .ptitle { font-size: 15.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-phead .ptitle-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dv-phead .ptitle { display: inline-flex; align-items: center; gap: 7px; font-size: 15.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.dv-phead .dv-pdot { flex: none; }
+.dv-phead .dv-phead-pair { flex: none; margin-left: auto; }
 .dv-phead .ptitle .mono { font-size: 12px; font-weight: 500; margin-left: 4px; }
 .dv-phead .psub { margin-top: 2px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .dv-phead-state { margin-top: 6px; font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
