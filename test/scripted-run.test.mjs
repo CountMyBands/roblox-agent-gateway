@@ -1268,6 +1268,11 @@ test('harness: multi-client Luau is filled with nothing left open; a suite asks 
   assert.match(start, /local function findFolders\(\)/, 'the server script finds the harness as inject does');
   assert.match(start, /:FindFirstChild\("ClientAPI"\)/);
   assert.match(start, /SetAttribute\("PlayTestClient", i\)/);
+  // A harness whose server module runs suites for a list of players pairs the halves itself: it gets the clients, 1 first.
+  assert.match(start, /pcall\(require, roots\.Server\["Service"\]\)/);
+  assert.match(start, /type\(Service\.RunSuites\) == "function"/);
+  assert.match(start, /pcall\(Service\.RunSuites, Service, names, table\.clone\(ready\), clientAPI\)/);
+  assert.match(start, /"\^Client%s\*\(%d\+\)\$"/, 'its "Client1" sides read as "Client 1"');
   assert.match(start, /StudioTestService:EndTest\(json\)/);
   assert.match(start, /"Id":"mc_1","Names":\["Duel"\],"Clients":2,"BootSeconds":120,"SuiteSeconds":600/);
   assert.match(multiPollLuau('mc_1'), /_G\["GatewayMultiClient"\]/);

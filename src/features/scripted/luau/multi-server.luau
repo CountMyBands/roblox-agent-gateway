@@ -65,76 +65,109 @@ local function run()
 	if (not roots.Server) or (not roots.Client) or (not clientAPI) then
 		return { Ok = false, Cases = { fail("(run)", "the PlayTest harness (its folders or " .. __CLIENT_API__ .. ") is missing in the test server") } }
 	end
-	local Runner = require(roots.Client[__RUNNER_MODULE__])
 	local names = request.Names
 	local start = os.clock()
 	local deadline = start + request.SuiteSeconds
+	local timedOut = function(suite, side) return { Suite = suite, Case = "(run)", Side = side, Status = "timeout", Message = `still running after {request.SuiteSeconds}s` } end
 
-	-- Every client's halves at once.
-	local jobs = {}
-	for i, player in ready do
-		local job = { Side = `Client {i}`, Done = false }
-		table.insert(jobs, job)
+	-- The suites, all halves at once; their cases.
+	local function runSuites()
+		-- A harness whose server module runs suites for a list of players, client 1 first
+		-- (Service:RunSuites(names, players, clientAPI)), pairs the halves itself (its t.syncHalf); it runs them, and its
+		-- sides "Client1", "Client2" read as the gateway's "Client 1", "Client 2".
+		local gotService, Service = pcall(require, roots.Server[__SERVER_MODULE__])
+		if gotService and (type(Service) == "table") and (type(Service.RunSuites) == "function") then
+			local job = { Done = false }
+			task.spawn(function()
+				local ok, report = pcall(Service.RunSuites, Service, names, table.clone(ready), clientAPI)
+				job.Report = if ok and type(report) == "table" then report else { Error = tostring(report) }
+				job.Done = true
+			end)
+			waitUntil(deadline, function() return job.Done end)
+			local results = {}
+			if not job.Done then
+				table.insert(results, timedOut("(server)", "Server"))
+			elseif job.Report.Error then
+				table.insert(results, fail("(server)", tostring(job.Report.Error)))
+			end
+			for _, result in (job.Report and job.Report.Cases) or {} do
+				local n = string.match(tostring(result.Side or ""), "^Client%s*(%d+)$")
+				if n then result.Side = `Client {n}` end
+				table.insert(results, result)
+			end
+			return results
+		end
+
+		local Runner = require(roots.Client[__RUNNER_MODULE__])
+
+		-- Every client's halves at once.
+		local jobs = {}
+		for i, player in ready do
+			local job = { Side = `Client {i}`, Done = false }
+			table.insert(jobs, job)
+			task.spawn(function()
+				local ok, report = pcall(clientAPI.InvokeClient, clientAPI, player, { Kind = "Suite", Names = names })
+				job.Report = if ok and type(report) == "table" then report else { Error = tostring(report) }
+				job.Done = true
+			end)
+		end
+
+		-- The server's halves, with every client named.
+		local function clientOf(i, message) return clientAPI:InvokeClient(ready[i], message) end
+		local server = { Done = false }
+		local suites = roots.Server:FindFirstChild(__SUITES_FOLDER__)
 		task.spawn(function()
-			local ok, report = pcall(clientAPI.InvokeClient, clientAPI, player, { Kind = "Suite", Names = names })
-			job.Report = if ok and type(report) == "table" then report else { Error = tostring(report) }
-			job.Done = true
+			local ok, results = pcall(Runner.RunSuites, Runner, suites, names, { Side = "Server", Context = {
+				clients = #ready,
+				player = function() return ready[1] end,
+				players = function() return table.clone(ready) end,
+				client = function(message) return clientOf(1, message) end,
+				clientOf = clientOf,
+				observer = function() return ready[2] end,
+				observerClient = function(message) return clientOf(2, message) end,
+			} })
+			server.Results = if ok then results else { fail("(server)", tostring(results)) }
+			server.Done = true
 		end)
-	end
 
-	-- The server's halves, with every client named.
-	local function clientOf(i, message) return clientAPI:InvokeClient(ready[i], message) end
-	local server = { Done = false }
-	local suites = roots.Server:FindFirstChild(__SUITES_FOLDER__)
-	task.spawn(function()
-		local ok, results = pcall(Runner.RunSuites, Runner, suites, names, { Side = "Server", Context = {
-			clients = #ready,
-			player = function() return ready[1] end,
-			players = function() return table.clone(ready) end,
-			client = function(message) return clientOf(1, message) end,
-			clientOf = clientOf,
-			observer = function() return ready[2] end,
-			observerClient = function(message) return clientOf(2, message) end,
-		} })
-		server.Results = if ok then results else { fail("(server)", tostring(results)) }
-		server.Done = true
-	end)
+		waitUntil(deadline, function()
+			if not server.Done then return false end
+			for _, job in jobs do
+				if not job.Done then return false end
+			end
+			return true
+		end)
 
-	waitUntil(deadline, function()
-		if not server.Done then return false end
+		local results = {}
+		local found = {}
+		for _, module in if suites then suites:GetChildren() else {} do
+			if module:IsA("ModuleScript") then found[module.Name] = true end
+		end
+		if server.Done then
+			for _, result in server.Results do table.insert(results, result) end
+		else
+			table.insert(results, timedOut("(server)", "Server"))
+		end
 		for _, job in jobs do
-			if not job.Done then return false end
+			if not job.Done then
+				table.insert(results, timedOut("(client)", job.Side))
+				continue
+			end
+			if job.Report.Error then table.insert(results, { Suite = "(client)", Case = "(run)", Side = job.Side, Status = "fail", Message = tostring(job.Report.Error) }) end
+			for _, result in job.Report.Cases or {} do
+				result.Side = job.Side
+				table.insert(results, result)
+			end
+			for _, name in job.Report.Found or {} do found[name] = true end
 		end
-		return true
-	end)
-
-	local results = {}
-	local found = {}
-	for _, module in if suites then suites:GetChildren() else {} do
-		if module:IsA("ModuleScript") then found[module.Name] = true end
-	end
-	if server.Done then
-		for _, result in server.Results do table.insert(results, result) end
-	else
-		table.insert(results, { Suite = "(server)", Case = "(run)", Side = "Server", Status = "timeout", Message = `still running after {request.SuiteSeconds}s` })
-	end
-	for _, job in jobs do
-		if not job.Done then
-			table.insert(results, { Suite = "(client)", Case = "(run)", Side = job.Side, Status = "timeout", Message = `still running after {request.SuiteSeconds}s` })
-			continue
+		for _, name in names or {} do
+			if not found[name] then
+				table.insert(results, { Suite = name, Case = "(missing)", Side = "Server", Status = "fail", Message = `No suite named "{name}" in PlayTest/Suites on the server or the client` })
+			end
 		end
-		if job.Report.Error then table.insert(results, { Suite = "(client)", Case = "(run)", Side = job.Side, Status = "fail", Message = tostring(job.Report.Error) }) end
-		for _, result in job.Report.Cases or {} do
-			result.Side = job.Side
-			table.insert(results, result)
-		end
-		for _, name in job.Report.Found or {} do found[name] = true end
+		return results
 	end
-	for _, name in names or {} do
-		if not found[name] then
-			table.insert(results, { Suite = name, Case = "(missing)", Side = "Server", Status = "fail", Message = `No suite named "{name}" in PlayTest/Suites on the server or the client` })
-		end
-	end
+	local results = runSuites()
 	for _, result in results do result.Clients = #ready end
 
 	-- The samplers close their last row; the test stays up until the gateway has read them.
