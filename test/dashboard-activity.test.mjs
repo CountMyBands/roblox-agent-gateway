@@ -121,6 +121,22 @@ test('app-error events show as App with the error style and count under failed',
   assert.equal(A.feedCounts(entries).failed, 1);
 });
 
+test('a stale tab refused for its token is logged quietly under System, never Needs you (QA 2026-12-06: 24 of them filled Needs you)', async () => {
+  const g = await startGateway([mockMachine('win')]);
+  try {
+    assert.equal((await g.api('GET', '/keys', undefined, { as: null })).status, 401);
+    const { body } = await g.api('GET', '/activity');
+    const refused = body.entries.filter((e) => e.kind === 'decision' && /no valid admin or device token/.test(e.summary));
+    assert.ok(refused.length >= 1, 'the refusal is still logged');
+    for (const e of refused) {
+      assert.equal(A.isNeedsYou(e), false, 'not Needs you');
+      assert.equal(A.isSystemNoise(e), true, 'under System');
+    }
+    // Another refusal still needs the user.
+    assert.equal(A.isNeedsYou({ kind: 'decision', rule: 'rojo.maySync', summary: "Refused Rojo sync of 'p' on 'agent': Studios there may not sync" }), true);
+  } finally { await g.close(); }
+});
+
 test("Activity's links back carry the filter you were on: no jump sets a fixed '#/activity' return (QA 2026-12-06: the Playtests strip lost ?filter=all)", async () => {
   const fs = await import('node:fs');
   const src = fs.readFileSync(new URL('../dashboard/views/activity.js', import.meta.url), 'utf8');

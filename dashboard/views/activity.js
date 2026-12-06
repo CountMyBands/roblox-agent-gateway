@@ -233,9 +233,11 @@ export const reachTag = (reach) => (reach?.kind === 'ssh' ? 'SSH' : reach?.kind 
 // ------------------------------------------------------------------ the view
 
 const SYSTEM_TYPES = new Set(['device', 'pairing', 'connect', 'disconnect', 'app-error']);
-const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
-  || (e.kind === 'decision' && /pair code|reconnect/i.test(String(e.constant ?? e.summary ?? '')));
-const isNeedsYou = (e) => (isCall(e) && Boolean(e.isError))
+// A dashboard tab without a valid token (an old tab after a restart) is refused on every poll
+// (NETWORK_GUARD_DASHBOARD_TOKEN): that goes under System, quietly, never Needs you (QA 2026-12-06).
+export const isSystemNoise = (e) => (e.kind === 'event' && (SYSTEM_TYPES.has(e.type) || /dashboard token|pairing code|app connected|app disconnected|is down/i.test(String(e.message ?? ''))))
+  || (e.kind === 'decision' && /pair code|reconnect|NETWORK_GUARD_DASHBOARD_TOKEN/i.test(String(e.constant ?? e.summary ?? '')));
+export const isNeedsYou = (e) => (isCall(e) && Boolean(e.isError))
   || isAppError(e)
   || (e.kind === 'decision' && !isSystemNoise(e) && (/signed out|unreachable|refused|blocked|failed|sync down|gave up|waiting|declined|invalid/i.test(String(e.summary ?? '')) || e.outcome === 'refused'));
 
