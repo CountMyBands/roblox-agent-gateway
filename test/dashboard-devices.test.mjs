@@ -478,7 +478,7 @@ test('Studio names are for people: never a raw id, "Unidentified Studio" when th
   assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0', name: 'Unidentified Studio (one of: pid 6553, 98316)' }, null), 'Unidentified Studio (one of: pid 6553, 98316)');
 });
 
-test('the Synced window picker: only windows it can sync to, the holder first and the place\'s own next; the rest folded with their reasons', () => {
+test('the Synced window picker: only holder and compatible windows (same game or unpublished copy); different games are hidden', () => {
   const map = sampleMap();
   const labelOf = (id) => map.machines.find((m) => m.id === id)?.label ?? id;
   const picker = {
@@ -492,8 +492,33 @@ test('the Synced window picker: only windows it can sync to, the holder first an
     ],
   };
   const { choices, refused } = D.syncChoices(picker, map, labelOf);
-  assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["MacBook · Hollow Game", false], ['Windows PC · Diamond Dig', false]]);
-  assert.deepEqual(refused.map((r) => r.title), ["MacBook · Alley combat loop", "Second PC · Unidentified Studio"]);
-  assert.equal(refused[1].why, 'Rojo serves the hub\'s files to the hub and the playtest Mac only');
+  assert.deepEqual(choices.map((c) => [c.title, c.holds]), [['Windows PC · Hollow Game', true], ["MacBook · Hollow Game", false]]);
+  assert.deepEqual(refused.map((r) => [r.title, r.why]), [
+    ['Windows PC · Diamond Dig', 'Different game'],
+    ["MacBook · Alley combat loop", 'Test copies do not sync'],
+    ["Second PC · Unidentified Studio", 'Rojo serves the hub\'s files to the hub and the playtest Mac only'],
+  ]);
+  // Explicit server compatibility field: unpublished copies with compatible: true stay; incompatible stays hidden; holder always kept
+  const withCompat = D.syncChoices({
+    holder: { target_studio_id: 'win:harbor' },
+    windows: [
+      { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, holds: true, placeMatches: true },
+      { target_studio_id: 'win:local', machine: 'win', name: 'local-copy.rbxl', kind: 'user', allowed: true, placeMatches: false, compatible: true, unpublished: true },
+      { target_studio_id: 'win:other', machine: 'win', name: 'its too soon for that', kind: 'user', allowed: true, placeMatches: false, compatible: false },
+    ],
+  }, map, labelOf);
+  assert.deepEqual(withCompat.choices.map((c) => [c.title, c.holds, c.unpublished]), [
+    ['Windows PC · Hollow Game', true, false],
+    ['Windows PC · local-copy.rbxl', false, true],
+  ]);
+  // When no other compatible window exists, choices drops down to just the synced window (UI adds None)
+  const solo = D.syncChoices({
+    holder: { target_studio_id: 'win:harbor' },
+    windows: [
+      { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', kind: 'user', allowed: true, holds: true, placeMatches: true },
+      { target_studio_id: 'win:other', machine: 'win', name: 'its too soon for that', kind: 'user', allowed: true, placeMatches: false },
+    ],
+  }, map, labelOf);
+  assert.deepEqual(solo.choices.map((c) => c.title), ['Windows PC · Hollow Game']);
   assert.deepEqual(D.syncChoices(null, map, labelOf), { choices: [], refused: [] });
 });

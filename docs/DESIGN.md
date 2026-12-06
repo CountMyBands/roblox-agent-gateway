@@ -30,7 +30,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 
 5. **Safe reversibility and honest confirms.**
    - *Why:* Fast daily work needs zero friction for safe steps and clear pauses before irreversible ones.
-   - *Do:* Show an inline amber/red confirm before stopping a syncing Rojo server, yanking sync from an active agent or different game, turning ON the irreversible auto-grant switch on Keys (turning OFF needs no confirm), removing a key or project, or closing any non-gateway or unsaved Studio window (`409 needsConfirm`). Provide 10 s Undo toasts (`showToast(..., { ms: 10000 })`) for bulk key swaps and Settings saves.
+   - *Do:* Show an inline amber/red confirm before stopping a syncing Rojo server, yanking sync from an active agent, removing a key or project, or closing any non-gateway or unsaved Studio window (`409 needsConfirm`). Provide 10 s Undo toasts (`showToast(..., { ms: 10000 })`) for bulk key swaps and Settings saves.
    - *Don't:* Put destructive actions on hover; silently leave a zombie panel after closing; or double-confirm the same action.
 
 6. **No blinking, pulsing, or decorative motion.**
@@ -62,7 +62,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 
 ### Unified `384px` Right Side Panels
 Devices (map selection), Uploads Waiting (selected image), and Uploads History (selected item) all use the same `384px` right side panel rhythm (`--panel` surface, `--line-2` left border, crisp `×` / `Esc` dismiss):
-- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker (no `"N others can't sync"` line), and collapsed `Technical ▸` fold.
+- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker showing only the currently synced window, compatible windows (same game's place or unpublished copies), and `None` (never different games, and no `"N others can't sync"` line), plus collapsed `Technical ▸` fold.
 - **Devices — Test copy or Studio window clicked:** Exact vertical order:
   1. Concise top header & state (window/copy name, game, machine, short status, plus `Playtest: Server, Player 1, …` when active).
   2. Primary action buttons (`Save`, `Publish`, `Restart`, `Close`, with inline confirm when needed).

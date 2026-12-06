@@ -496,13 +496,23 @@ export function studioName(w, s) {
   return readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
 }
 
+/** Whether a non-holding window is compatible with this project (same game's place or unpublished copy). */
+function isCompatibleSyncWindow(w) {
+  if (typeof w.compatible === 'boolean') return w.compatible;
+  if (w.differentGame === true || w.sameGame === false) return false;
+  if (w.placeMatches) return true;
+  if (w.unpublished === true) return true;
+  return false;
+}
+
 /**
  * The "Synced window" picker's rows (Devices' project panel and Projects):
- * the window it syncs into, then the ones it may move to (the place's own
- * first), each named for a person; the windows it can't sync to folded apart
- * ("N others can't sync", the user 2026-12-05).
+ * only the window it currently syncs into and compatible windows (same game's
+ * place or unpublished copies), never windows of a different game; each named
+ * for a person. Incompatible/disallowed windows go to `refused` and are not
+ * listed in the panel.
  * @param {*} picker GET /api/rojo/projects/:id/windows @param {*} map /api/devices-map @param {(machine: string) => string} labelOf
- * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, kind: string, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
+ * @returns {{choices: {id: string, title: string, holds: boolean, placeMatches: boolean, unpublished: boolean, kind: string, working: boolean}[], refused: {id: string, title: string, why: string}[]}}
  */
 export function syncChoices(picker, map, labelOf) {
   const studioOf = (/** @type {string} */ id) => (map?.studios ?? []).find((/** @type {*} */ s) => s.id === id);
@@ -511,8 +521,9 @@ export function syncChoices(picker, map, labelOf) {
     const s = studioOf(w.target_studio_id);
     const title = `${labelOf(w.machine)} · ${studioName(w, s)}`;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
+    if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
     const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Studio window';
-    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
   }
   choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
@@ -1051,7 +1062,7 @@ export async function mount(ctx) {
       const busy = Boolean(sel.busy);
 
       const tryMove = (ch) => {
-        if (ch.working || !ch.placeMatches) {
+        if (ch.working) {
           sel.ask = { kind: 'move', target: ch };
           lastSig = ''; draw();
           return;
@@ -1088,8 +1099,7 @@ export async function mount(ctx) {
           sel.ask?.kind === 'move' ? h('div', { class: 'inline-ask' },
             h('p', null,
               h('b', null, `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?`), ' ',
-              sel.ask.target.working ? 'An agent is working in this window. ' : '',
-              !sel.ask.target.placeMatches ? 'This window is a different game.' : ''),
+              sel.ask.target.working ? 'An agent is working in this window.' : ''),
             h('div', { class: 'inline-ask-b' },
               h('button', { class: 'btn small warn', onclick: () => void runRojoSync(sel.id, { action: 'move', target_studio_id: sel.ask.target.id }) }, 'Move sync'),
               h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel'))) : null,
@@ -1099,10 +1109,10 @@ export async function mount(ctx) {
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
-                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.working ? ' · agent working' : ''}${!ch.placeMatches ? ' · different game' : ''}`)),
+                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.working ? ' · agent working' : ''}`)),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'disconnect' }) }, 'Disconnect')
-                  : h('button', { class: `btn small${ch.placeMatches ? ' primary' : ''}`, disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
+                  : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
               h('div', { class: `dv-choice${!holderId ? ' on' : ''}` },
                 h('span', { class: `radio${!holderId ? ' on' : ''}` }),
                 h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None'), h('div', { class: 'csub' }, 'Keep serving, sync no window')),
