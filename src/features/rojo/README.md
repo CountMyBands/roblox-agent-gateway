@@ -105,6 +105,7 @@ Done (2026-12-04): all eight steps below are in `src/core/gateway.js`, `src/core
   - `holds`
   - `placeMatches` (the project's `servePlaceIds`)
   - `allowed`, with `why` and `reason` when the rules refuse it
+  - `pickOnly: true` on a machine whose Studios sync only what the user picks here (`rojo.maySync` `dashboard`, or `auto` off the host)
 - Order: the holder first, then the place's windows, then others, then refused ones.
 
 **Picker choices** (`sync` body `action`):
@@ -165,7 +166,7 @@ What "Host a Rojo project here" offers on one machine (routes in `core/API.md`):
 
 - **Who may host and sync:**
   - `rojo.mayHost` is checked on start, restart, add with start, and the polling relaunch.
-  - `rojo.maySync` is checked on connect, disconnect, status and picker moves.
+  - `rojo.maySync` is checked on connect, disconnect, status and picker moves. Its values (`core/rojoAccess.js syncAccess`): `yes` (any sync), `dashboard` (only a window the user picks in the dashboard's picker, a `move`; agents' `rojo_connect` and the plugin panel's own Sync are refused there, and the gateway never reconnects a dropped sync there by itself), `no`. `auto` is `yes` where the machine may host and `dashboard` everywhere else (the user, 2026-12-06: Hollow Game into a Studio on Second PC). The picker marks such windows `pickOnly: true`; a lease there by the user (`by: 'user'`, which only the picker can grant there) survives `revalidateLeases()`. The project reaches that window over its link as any other (an SSH tunnel to its loopback, with the plugin API's port alongside while the lease holds).
   - `rojo.links.allowed` is checked across machines.
   - All three come through `core/rojoAccess.js`.
   - A settings change re-checks every lease at once (`revalidateLeases()`, from `core/rulesApplied.js`): one these rules now refuse, or whose link `rojo.links.allowed` no longer allows, is released with a Decision naming the rule, and its tunnel or relay goes with it. A link that merely can't reach right now keeps its lease.

@@ -695,7 +695,8 @@ export function createFeature(ctx) {
       const project = projects.find(id).project;
       if (!project || project.id !== id) continue;
       const target = { fullId: holder.studioId, machine: holder.machine };
-      const no = sync.accessRefusal(project, target);
+      // A lease by the user on a machine that syncs only what the user picks came from the dashboard's picker (nothing else may take one there).
+      const no = sync.accessRefusal(project, target, { picked: holder.by === 'user' });
       const link = holder.link ?? 'thisPC';
       /** @type {import('../../rules/decision.js').DecisionInit|null} */
       const why = no?.rule ? no : link !== 'thisPC' && !allowed.includes(link)

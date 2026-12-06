@@ -99,12 +99,13 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
   assert.deepEqual({ id: c.holder.target_studio_id, userStudio: c.holder.userStudio, by: c.holder.by }, { id: 'win:copy', userStudio: false, by: 'agent' });
   assert.deepEqual(c.windows.map((x) => [x.target_studio_id, x.kind, x.holds, x.placeMatches, x.allowed]), [
     ['win:copy', 'testCopy', true, true, true],
+    ['agent:mac', 'user', false, true, true],
     ['win:alex', 'user', false, true, true],
     ['win:opened', 'opened', false, true, true],
     ['win:other', 'user', false, false, true],
-    ['agent:mac', 'user', false, true, false],
   ]);
-  assert.equal(c.windows.at(-1).reason, 'rojo.maySync');
+  // A Studio off the hub is offered to the user's own pick only (rojo.maySync auto: test/rojo-picked-sync.test.mjs).
+  assert.equal(c.windows.find((x) => x.target_studio_id === 'agent:mac').pickOnly, true);
 
   const moved = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'win:alex' });
   assert.equal(moved.ok, true);
@@ -113,6 +114,7 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
   assert.equal(moved.holder.userStudio, true);
   assert.deepEqual(moved.previous, { target_studio_id: 'win:copy', disconnected: true });
 
+  w.rules.useValues({ machines: { agent: { 'rojo.maySync': 'no' } } });
   const refusedMove = await w.feature.api.pick(w.id, { action: 'move', target_studio_id: 'agent:mac' });
   assert.equal(refusedMove.ok, false);
   assert.equal(refusedMove.refused, true);

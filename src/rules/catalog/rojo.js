@@ -22,10 +22,10 @@ export default [
   }),
   defineRule({
     id: 'rojo.maySync', title: 'Studios on this machine may sync Rojo projects', group,
-    type: t.choice(['auto', 'yes', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
-    why: "Syncing replaces a Studio's project folders; auto means yes where the machine may host projects itself, which today is the hub.",
+    type: t.choice(['auto', 'yes', 'dashboard', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
+    why: "Syncing replaces a Studio's project folders. dashboard: only a window you pick yourself on the dashboard (the project picker's Move here); agents' rojo_connect and the Studio plugin's own Sync are refused there. auto means yes where the machine may host projects itself (today the hub), and dashboard everywhere else.",
     agentText: "Studios on '{machine}' may not sync Rojo projects. Pick a Studio on {syncMachines} from list_roblox_studios.",
-    learnedFrom: { date: '2026-12-04', ref: 'the user: any Studio on any machine may sync' },
+    learnedFrom: { date: '2026-12-06', ref: "the user: any Studio on any machine may sync (2026-12-04); a window on Second PC he picks himself, never an agent's (2026-12-06)" },
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
 

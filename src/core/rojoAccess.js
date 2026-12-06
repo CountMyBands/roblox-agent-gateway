@@ -2,8 +2,11 @@
 // Which machines host Rojo projects and which may sync them. Pure: the rules,
 // the machine names and the hub come in; nothing here assumes which machine
 // is the hub. 'auto' is today's behaviour (v2 server.js:1031, rojoMachines =
-// [hub]): the hub hosts, and a machine syncs where it may host. chooseLink
-// picks how a project reaches a Studio on another machine (rojo.links.allowed).
+// [hub]): the hub hosts, and a machine syncs where it may host. Anywhere else
+// 'auto' syncs only a window the user picks himself on the dashboard (the
+// project picker's Move here), never an agent's or a plugin's own sync
+// (the user, 2026-12-06: Hollow Game into a Studio on Second PC). chooseLink picks
+// how a project reaches a Studio on another machine (rojo.links.allowed).
 import { quoted } from './text.js';
 
 /** @typedef {import('../rules/registry.js').Registry} Registry */
@@ -15,10 +18,28 @@ export function mayHost(rules, machine, hub) {
   return v === 'auto' ? machine === hub : v === 'yes';
 }
 
-/** @param {Registry} rules @param {string} machine @param {string|null} hub */
-export function maySync(rules, machine, hub) {
+/**
+ * How Studios on a machine may sync (rojo.maySync): 'any' (agents, the plugin
+ * panel and the dashboard), 'picked' (only a window the user picks on the
+ * dashboard: 'dashboard', and 'auto' where the machine may not host), or 'none'.
+ * @param {Registry} rules @param {string} machine @param {string|null} hub @returns {'any'|'picked'|'none'}
+ */
+export function syncAccess(rules, machine, hub) {
   const v = rules.get('rojo.maySync', { machine });
-  return v === 'auto' ? mayHost(rules, machine, hub) : v === 'yes';
+  if (v === 'yes') return 'any';
+  if (v === 'no') return 'none';
+  if (v === 'dashboard') return 'picked';
+  return mayHost(rules, machine, hub) ? 'any' : 'picked';
+}
+
+/** Studios on this machine may sync on their own: agents' rojo_connect, the plugin panel. @param {Registry} rules @param {string} machine @param {string|null} hub */
+export function maySync(rules, machine, hub) {
+  return syncAccess(rules, machine, hub) === 'any';
+}
+
+/** A window the user picks on the dashboard may sync here (also where only he may). @param {Registry} rules @param {string} machine @param {string|null} hub */
+export function mayPickSync(rules, machine, hub) {
+  return syncAccess(rules, machine, hub) !== 'none';
 }
 
 /** Machine names joined for agent texts: 'win' or 'agent'. @param {string[]} ids */
@@ -26,15 +47,21 @@ const names = (ids) => ids.map(quoted).join(' or ') || 'none';
 
 /**
  * Why a Studio on `machine` may not sync a project hosted on `host`, or null.
- * Checks rojo.maySync, then that the host still may host (rojo.mayHost), then,
- * across machines, that a link beyond this PC is allowed (rojo.links.allowed).
- * @param {{rules: Registry, machines: string[], hub: string|null, machine: string, host: string, project: string}} o
+ * Checks rojo.maySync (picked: the user picked this window on the dashboard, which
+ * a machine whose Studios sync only that way allows), then that the host still
+ * may host (rojo.mayHost), then, across machines, that a link beyond this PC is
+ * allowed (rojo.links.allowed).
+ * @param {{rules: Registry, machines: string[], hub: string|null, machine: string, host: string, project: string, picked?: boolean}} o
  * @returns {DecisionInit|null}
  */
-export function syncRefusal({ rules, machines, hub, machine, host, project }) {
-  if (!maySync(rules, machine, hub)) {
+export function syncRefusal({ rules, machines, hub, machine, host, project, picked = false }) {
+  const access = syncAccess(rules, machine, hub);
+  if (access === 'none' || (access === 'picked' && !picked)) {
     return {
-      rule: 'rojo.maySync', action: 'refuse', machine, summary: `Refused Rojo sync of '${project}' on '${machine}': Studios there may not sync`,
+      rule: 'rojo.maySync', action: 'refuse', machine,
+      summary: access === 'picked'
+        ? `Refused Rojo sync of '${project}' on '${machine}': Studios there sync only a window the user picks on the dashboard`
+        : `Refused Rojo sync of '${project}' on '${machine}': Studios there may not sync`,
       detail: { machine, project, syncMachines: names(machines.filter((m) => maySync(rules, m, hub))) },
     };
   }

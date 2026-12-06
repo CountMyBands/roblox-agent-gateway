@@ -19,7 +19,7 @@
 // brings the tunnels and serve addresses in line).
 // v2: lib/rojo-tools.js toolConnect() (no leases in v2).
 import { RuleRefusal } from '../../rules/decision.js';
-import { maySync, syncRefusal } from '../../core/rojoAccess.js';
+import { maySync, syncAccess, syncRefusal } from '../../core/rojoAccess.js';
 import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
@@ -83,6 +83,9 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /** Windows a reconnect runs in now. @type {Set<string>} */
   const reattaching = new Set();
 
+  /** Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync). @param {string} machine */
+  const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
+
   /** A window opened by the gateway (agents may take a project from it). @param {string} fullId */
   function gatewayWindow(fullId) {
     if (deps.isGatewayWindow) {
@@ -137,13 +140,16 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   /**
    * Why this window may not sync this project, as a DecisionInit, or null.
-   * @param {Project} project @param {Target} target @returns {DecisionInit|null}
+   * picked: the user picked this window on the dashboard (the picker's move), which
+   * a machine whose Studios sync only that way (rojo.maySync 'dashboard', or
+   * 'auto' off the host) allows; agents and the plugin never pass it.
+   * @param {Project} project @param {Target} target @param {{picked?: boolean}} [o] @returns {DecisionInit|null}
    */
-  function accessRefusal(project, target) {
+  function accessRefusal(project, target, { picked = false } = {}) {
     const host = projects.hostOf(project);
     const machines = router.enabled().map((b) => b.id);
     const hub = router.hub();
-    const no = syncRefusal({ rules, machines, hub, machine: target.machine, host: host ?? 'none', project: project.name });
+    const no = syncRefusal({ rules, machines, hub, machine: target.machine, host: host ?? 'none', project: project.name, picked });
     if (no) return { ...no, studio: target.fullId };
     const choice = linkFor(project, target.machine);
     if (choice.refusal) return { ...choice.refusal, studio: target.fullId };
@@ -198,7 +204,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} stopped syncing ${project.name} on its own${ROJO_SYNC_REATTACH ? '; reconnecting it' : ''}` });
     }
     alertIfLong(d);
-    if (!ROJO_SYNC_REATTACH || d.gaveUp) return { release: true };
+    // A machine whose Studios sync only what the user picks: the gateway never reconnects a window there by itself.
+    if (!ROJO_SYNC_REATTACH || d.gaveUp || pickOnly(target.machine)) return { release: true };
     if (d.tries >= ROJO_SYNC_REATTACH_TRIES) {
       if (reattaching.has(target.fullId) || now() < d.nextAt) return { release: false };
       d.gaveUp = true;
@@ -334,10 +341,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * (refusing a second window, or a takeover from the user's own Studio),
    * stops the previous holder's sync on a takeover, then runs connect.
    * Throws a RuleRefusal for a refusal; Studio errors come back as {error}.
-   * @param {{target: Target, project: Project, takeover?: boolean, by?: string, timeoutSeconds: number, forward?: Forward}} o
+   * @param {{target: Target, project: Project, takeover?: boolean, by?: string, picked?: boolean, timeoutSeconds: number, forward?: Forward}} o
+   *   picked: the user picked the window on the dashboard (accessRefusal)
    */
-  async function connect({ target, project, takeover = false, by = 'agent', timeoutSeconds, forward }) {
-    const { lease, outcome, choice, link } = claim({ target, project, takeover, by });
+  async function connect({ target, project, takeover = false, by = 'agent', picked = false, timeoutSeconds, forward }) {
+    const { lease, outcome, choice, link } = claim({ target, project, takeover, by, picked });
     // From the lease on, the window's own "not connected" reports must not free it while the links get ready.
     expectSync(target.fullId);
     /** @type {{target_studio_id: string, disconnected: boolean, error?: string}|null} */
@@ -389,10 +397,10 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * link, the user's own Studio, one window at a time, takeover only when
    * asked), without touching Studio. Throws a RuleRefusal for a refusal
    * (recorded in Activity); a grant is recorded and saved.
-   * @param {{target: Target, project: Project, takeover?: boolean, by?: string}} o
+   * @param {{target: Target, project: Project, takeover?: boolean, by?: string, picked?: boolean}} o  picked: the user picked the window on the dashboard
    */
-  function claim({ target, project, takeover = false, by = 'agent' }) {
-    const refusal = accessRefusal(project, target);
+  function claim({ target, project, takeover = false, by = 'agent', picked = false }) {
+    const refusal = accessRefusal(project, target, { picked });
     if (refusal) refuse(refusal);
     sweep();
     // A sync the gateway gave up reconnecting starts a new round of tries when someone connects it again (it stays
@@ -472,7 +480,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       .filter((s) => holder?.studioId === s.target_studio_id || (s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true))
       .map((s) => {
         const target = { fullId: s.target_studio_id, machine: s.machine };
-        const no = accessRefusal(project, target);
+        // The picker is the user's: a window on a machine that syncs only what he picks is offered (pickOnly says so).
+        const no = accessRefusal(project, target, { picked: true });
         const placeId = windowPlaceId(s) || null;
         return {
           target_studio_id: s.target_studio_id, machine: s.machine, name: windowName(s), placeId,
@@ -480,6 +489,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
           holds: holder?.studioId === s.target_studio_id,
           placeMatches: placeId !== null && placeIds.includes(placeId),
           allowed: !no,
+          ...(pickOnly(s.machine) ? { pickOnly: true } : {}),
           ...(no ? { why: no.summary, reason: no.rule ?? no.constant } : {}),
         };
       });
@@ -504,7 +514,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
       const colon = id.indexOf(':');
       if (colon <= 0 || colon === id.length - 1) return { ok: false, error: 'move needs target_studio_id: the window to sync into.' };
       try {
-        const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', timeoutSeconds });
+        const out = await connect({ target: { fullId: id, machine: id.slice(0, colon) }, project, takeover: true, by: 'user', picked: true, timeoutSeconds });
         return out.error ? { ok: false, error: out.error, previous: out.previous } : { ok: true, action, report: out.report, previous: out.previous, holder: holderView(leases.holderOf(project.id)) };
       } catch (e) {
         if (e instanceof RuleRefusal) return { ok: false, error: e.message, reason: e.decision.rule ?? e.decision.constant };

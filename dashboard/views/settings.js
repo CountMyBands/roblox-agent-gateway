@@ -122,7 +122,7 @@ const LINE = {
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
   'rojo.mayHost': (m) => (m?.hub ? 'Auto: yes, the hub hosts.' : 'Auto: no, only the hub hosts.'),
-  'rojo.maySync': (m) => (m?.hub ? 'Auto: yes, where projects are hosted.' : 'Auto: no, only where projects are hosted.'),
+  'rojo.maySync': (m) => (m?.hub ? 'Auto: yes, where projects are hosted.' : 'Auto: only a window you pick in Move here. Never agents.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
   // Title-only rows on a machine page.
   'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'testCopies.maxPerMachine': null,
@@ -165,7 +165,7 @@ const customOpen = new Set();
 export const RECENT_CHANGES = 12;
 
 /** Choice labels as shown. */
-const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
+const CHOICE_LABEL = { auto: 'Auto', windows: 'Windows', mac: 'Mac', yes: 'Yes', dashboard: 'When I pick', no: 'No', none: 'None', claude: 'Claude Code', codex: 'Codex', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 
 /** Tool groups by purpose, in order; the first that matches a name wins. Unmatched tools go to "Other". */
 export const TOOL_GROUPS = [

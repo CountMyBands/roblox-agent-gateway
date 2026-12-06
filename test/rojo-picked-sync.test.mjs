@@ -1,0 +1,124 @@
+// A Rojo project synced into a Studio on another person's PC (a second user's),
+// only when the user picks that window himself on the dashboard (rojo.maySync
+// 'dashboard', which 'auto' means on a machine that does not host). The hub's
+// Rojo reaches it over the machine's own SSH link (ssh -N -R to its loopback),
+// as for the Mac; no second checkout. Agents' rojo_connect and the Studio
+// plugin's own Sync are refused there, and the gateway never reconnects a
+// window there by itself. ssh, Rojo, the plugin and Studio are fakes
+// (src/features/rojo/fakes.js): nothing real is started or reached.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRojoWorld } from '../src/features/rojo/fakes.js';
+import { createRegistry } from '../src/rules/catalog/index.js';
+import { mayPickSync, maySync, syncAccess, syncRefusal } from '../src/core/rojoAccess.js';
+import { ROJO_MANAGER_PORT, ROJO_SYNC_DOWN_ALERT_MS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../src/constants/rojo.js';
+
+const HARBOR = 555;
+const forwardOf = (/** @type {number} */ port, remote = port) => `127.0.0.1:${remote}:127.0.0.1:${port}`;
+
+/** Hollow Game on the hub; the user's window on win, a second user's window on his PC (over SSH), and a Mac window. */
+async function world(o = {}) {
+  const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }], ...o });
+  w.studios.add('win:alex', { name: 'Hollow Game', placeId: HARBOR })
+    .add('igloo:pc', { name: 'Hollow Game', placeId: HARBOR })
+    .add('agent:mac', { name: 'Hollow Game', placeId: HARBOR });
+  const harbor = w.feature.api.add({ projectPath: w.project('harbor', { name: 'Hollow Game', servePlaceIds: [HARBOR] }) }).project;
+  return { ...w, harbor };
+}
+
+test('rojo.maySync: auto syncs anything on the host and only the user\'s picks elsewhere; dashboard, yes and no as set', () => {
+  const r = createRegistry();
+  r.useValues({ machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.maySync': 'auto' }, other: { 'rojo.maySync': 'no' }, pc: { 'rojo.maySync': 'dashboard' }, win2: { 'rojo.mayHost': 'yes', 'rojo.maySync': 'dashboard' } } });
+  assert.deepEqual(['win', 'agent', 'igloo', 'other', 'pc', 'win2'].map((m) => syncAccess(r, m, 'win')), ['any', 'any', 'picked', 'none', 'picked', 'picked']);
+  assert.deepEqual(['win', 'igloo', 'other'].map((m) => [maySync(r, m, 'win'), mayPickSync(r, m, 'win')]), [[true, true], [false, true], [false, false]]);
+  const base = { rules: r, machines: ['win', 'igloo'], hub: 'win', machine: 'igloo', host: 'win', project: 'Hollow Game' };
+  const agent = syncRefusal(base);
+  assert.equal(agent.rule, 'rojo.maySync');
+  assert.match(agent.summary, /sync only a window the user picks on the dashboard/);
+  assert.equal(syncRefusal({ ...base, picked: true }), null, 'the user\'s pick is allowed');
+  assert.equal(syncRefusal({ ...base, machine: 'other', picked: true }).rule, 'rojo.maySync', 'no is no, even for the user');
+});
+
+test('the user picks a window on a second user\'s PC: the picker offers it (pickOnly), the move syncs it over an SSH tunnel to a second user\'s loopback', async () => {
+  const w = await world();
+  const picker = w.feature.api.windows(w.harbor.id);
+  const igloo = picker.windows.find((x) => x.target_studio_id === 'igloo:pc');
+  assert.deepEqual([igloo.allowed, igloo.pickOnly, igloo.placeMatches], [true, true, true]);
+  assert.equal(picker.windows.find((x) => x.target_studio_id === 'win:alex').pickOnly, undefined, 'the hub syncs anything');
+  assert.deepEqual(w.ssh.runs, [], 'nothing is forwarded to a second user\'s PC before a sync there');
+
+  const moved = await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' });
+  assert.equal(moved.ok, true, moved.error);
+  assert.equal(moved.holder.target_studio_id, 'igloo:pc');
+  const lease = w.feature.leases.holderOf(w.harbor.id);
+  assert.deepEqual([lease.machine, lease.by, lease.link], ['igloo', 'user', 'sshTunnel']);
+  // The project's port and the plugin's project list reach a second user's loopback, over his machine's own ssh arguments minus its remote command.
+  assert.deepEqual(w.ssh.live().sort(), [forwardOf(w.harbor.port), forwardOf(w.feature.manager?.port() ?? 0, ROJO_MANAGER_PORT)].filter((f) => !f.includes(':0')).sort());
+  const run = w.ssh.runs.find((x) => w.ssh.forward(x) === forwardOf(w.harbor.port));
+  assert.deepEqual(run.args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', forwardOf(w.harbor.port), '-T', 'me@igloo']);
+  // The window's Rojo was pointed at its own localhost and the project's port.
+  const connect = w.studios.scripts.filter((s) => s.fullId === 'igloo:pc' && s.action === 'connect');
+  assert.deepEqual(connect.map((s) => [s.host, s.port]), [['localhost', w.harbor.port]]);
+
+  // A settings change keeps the user's pick.
+  assert.deepEqual(w.feature.revalidateLeases(), []);
+  // Turning the machine to no frees it, naming the rule.
+  w.rules.useValues({ machines: { igloo: { 'rojo.maySync': 'no' } } });
+  assert.deepEqual(w.feature.revalidateLeases(), [w.harbor.id]);
+  assert.deepEqual(w.ssh.live().filter((f) => f === forwardOf(w.harbor.port)), [], 'its tunnel goes with it');
+});
+
+test('agents and a second user\'s own plugin never sync into a second user\'s Studios; agents never take the user\'s pick from there', async () => {
+  const w = await world({ managerPort: 0 });
+  const agent = await w.call('rojo_connect', { target_studio_id: 'igloo:pc', project: 'Hollow Game' });
+  assert.equal(agent.isError, true);
+  assert.match(agent.text, /rule: Studios on this machine may sync Rojo projects/);
+  assert.equal(w.studios.scripts.length, 0, 'nothing ran in a second user\'s Studio');
+  const status = await w.call('rojo_connect', { target_studio_id: 'igloo:pc', action: 'status' });
+  assert.equal(status.isError, true, 'agents do not even ask it');
+
+  // The plugin panel in a second user's Studio: no Sync button, and its own Sync is refused.
+  const plugin = w.feature.api.plugin;
+  const listed = plugin.projects({ machine: 'igloo', studioId: 'igloo:pc', placeId: HARBOR });
+  assert.equal(listed.projects.find((p) => p.id === w.harbor.id).action, 'none');
+  const own = await plugin.connect({ machine: 'igloo', studioId: 'igloo:pc', project: w.harbor.id });
+  assert.deepEqual([own.ok, own.reason], [false, 'rojo.maySync']);
+  // A sync started there by hand is told to disconnect.
+  const hand = plugin.report({ machine: 'igloo', studioId: 'igloo:pc', connected: w.harbor.id });
+  assert.equal(hand.action, 'disconnect');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null);
+
+  // the user's pick holds; an agent's takeover into his own window on the hub is refused (a second user's window is not the gateway's).
+  assert.equal((await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' })).ok, true);
+  const taken = await w.call('rojo_connect', { target_studio_id: 'win:alex', project: 'Hollow Game', takeover: true });
+  assert.equal(taken.isError, true);
+  assert.match(taken.text, /ROJO_CONNECT_KEEP_USER_STUDIO/);
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'igloo:pc');
+  // Its plugin reporting the sync keeps it.
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS * 1000);
+  assert.equal(plugin.report({ machine: 'igloo', studioId: 'igloo:pc', connected: w.harbor.id }).action, 'keep');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'igloo:pc');
+});
+
+test('a sync on a second user\'s PC that drops is not reconnected by the gateway: the lease goes and nothing runs in his Studio', async () => {
+  const w = await world({ managerPort: 0 });
+  assert.equal((await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' })).ok, true);
+  const before = w.studios.scripts.length;
+  w.clock.advance(ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS * 1000 + 1);
+  const out = w.feature.api.plugin.report({ machine: 'igloo', studioId: 'igloo:pc', connected: null });
+  assert.equal(out.action, 'keep');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'released at once, no reconnect tries');
+  w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(w.studios.scripts.length, before, 'the gateway ran nothing in a second user\'s Studio');
+  assert.ok(!w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH'));
+});
+
+test('rojo.maySync no on a second user\'s PC: the picker refuses his windows too', async () => {
+  const w = await world({ values: { machines: { igloo: { 'rojo.maySync': 'no' } } } });
+  const igloo = w.feature.api.windows(w.harbor.id).windows.find((x) => x.target_studio_id === 'igloo:pc');
+  assert.deepEqual([igloo.allowed, igloo.pickOnly, igloo.reason], [false, undefined, 'rojo.maySync']);
+  const refused = await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' });
+  assert.deepEqual([refused.ok, refused.reason], [false, 'rojo.maySync']);
+  assert.deepEqual(w.ssh.runs, []);
+});
