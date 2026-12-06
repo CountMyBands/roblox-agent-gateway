@@ -10,6 +10,7 @@ import path from 'node:path';
 import { RuleRefusal } from '../src/rules/decision.js';
 import { PlaintextFileStore } from '../src/secrets/index.js';
 import { makeUploads, addAccount, writePng, TARGET, MODEL } from './uploads-fakes.mjs';
+import { AccountStore } from '../src/features/uploads/accounts.js';
 
 const pending = async (u) => {
   await addAccount(u);
@@ -61,15 +62,36 @@ test('a blank secret keeps what is stored; a key can be relabelled or removed; r
   assert.equal((await u.feature.api.accounts.list()).accounts.length, 0);
 });
 
-test('a key marked for a kind of upload signs it; a key in no slot signs nothing (no Generic slot: KEYS_GENERIC_SLOT off)', async () => {
+test('a key signs only the slots it is in; a key in no slot signs nothing and never lands in a slot by itself (no Generic slot, the user 2026-12-06)', async () => {
   const u = await makeUploads();
-  const { account } = await u.feature.api.accounts.save({ label: 'A', key: { value: 'GENERAL' } }, u.hub);
-  await u.feature.api.accounts.save({ id: account.id, key: { value: 'PRODUCTS-ONLY', uses: ['product'] } }, u.hub);
+  const { account } = await u.feature.api.accounts.save({ label: 'A', key: { value: 'LOOSE' } }, u.hub);
+  assert.deepEqual(account.keys[0].uses, [], 'a first key in no slot stays in none');
+  await u.feature.api.accounts.save({ id: account.id, key: { value: 'PRODUCTS-ONLY', uses: ['product', 'openCloud'] } }, u.hub);
   const store = u.feature.service.accounts;
+  assert.deepEqual(store.active().keys[1].uses, ['product'], 'the retired Generic use is dropped');
   assert.equal(await store.keyFor(store.active(), 'product'), 'PRODUCTS-ONLY');
-  assert.equal(await store.keyFor(store.active(), 'image'), '', 'the key in no slot does not fill the gap');
+  assert.equal(await store.keyFor(store.active(), 'image'), '', 'nothing falls through');
+  assert.equal(await store.whyNoKey(store.active(), 'image'), "no key in the Keys tab's Images slot");
   await u.call('upload_products', { target_studio_id: TARGET, products: [{ name: 'P', price: 1 }], model: MODEL });
   assert.equal(u.roblox.calls.find((c) => /developer-products$/.test(c.path) && c.method === 'POST').headers['x-api-key'], 'PRODUCTS-ONLY');
+});
+
+test('accounts.json migration, once: the Generic mark comes off, the Place downloads key also fills Publish; a file already migrated is left alone', async () => {
+  const u = await makeUploads();
+  const dir = path.join(u.dataDir, 'uploads');
+  const write = (o) => fs.writeFileSync(path.join(dir, 'accounts.json'), JSON.stringify(o));
+  write({ activeId: 'a', accounts: [{ id: 'a', label: 'A', keys: [{ id: 'k1', label: 'bands', uses: ['audio', 'place', 'openCloud'] }, { id: 'k2', label: 'gen', uses: ['openCloud'] }] }] });
+  let store = new AccountStore(dir, { secrets: u.secrets });
+  assert.deepEqual(store.accounts[0].keys.map((k) => k.uses), [['audio', 'place', 'publish'], []]);
+  assert.equal(store.migrated.length, 3);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'accounts.json'), 'utf8'));
+  assert.equal(saved.slotsVersion, 2);
+  assert.deepEqual(saved.accounts[0].keys[0].uses, ['audio', 'place', 'publish']);
+  // the user empties Publish afterwards: a restart doesn't put it back.
+  write({ ...saved, accounts: [{ ...saved.accounts[0], keys: [{ ...saved.accounts[0].keys[0], uses: ['audio', 'place'] }, saved.accounts[0].keys[1]] }] });
+  store = new AccountStore(dir, { secrets: u.secrets });
+  assert.deepEqual(store.accounts[0].keys[0].uses, ['audio', 'place']);
+  assert.deepEqual(store.migrated, []);
 });
 
 test('testing a cookie never returns it; a dead cookie is marked invalid', async () => {

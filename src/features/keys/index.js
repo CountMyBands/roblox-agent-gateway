@@ -20,8 +20,9 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GENERIC_LABEL, KEYS_GENERIC_USE, KEYS_GATEWAY_SECRETS, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_GENERIC_SLOT, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
+import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
 
 const CHECKS_FILE = 'keys.json'; // not-a-rule: file name
@@ -33,10 +34,19 @@ const NOT_FOUND = 404; // not-a-rule: HTTP status
 /** Roblox answers a key it doesn't know with a bad-request or unauthorized status. */
 const BAD_KEY = [BAD_REQUEST, UNAUTHORIZED];
 const ERROR_CHARS = 200; // not-a-rule: how much of Roblox's error text a status line keeps
-/** Every slot: the upload uses, then the generic Open Cloud one while there is one (KEYS_GENERIC_SLOT). */
-const SLOT_USES = KEYS_GENERIC_SLOT ? [...ACCOUNTS_KEYS_USES, KEYS_GENERIC_USE] : [...ACCOUNTS_KEYS_USES];
+/** Every slot, in the Keys tab's order (no Generic Open Cloud slot any more). */
+const SLOT_USES = ACCOUNTS_KEYS_USES;
 /** @param {string} use */
-const useLabel = (use) => (use === KEYS_GENERIC_USE ? KEYS_GENERIC_LABEL : /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[use] || use);
+const useLabel = (use) => /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[use] || use;
+/** A slot's required scopes, as {name, operation} (KEYS_SCOPES_FOR_USE). @param {string} use */
+const needsOf = (use) => (/** @type {Record<string, string[][]>} */ (KEYS_SCOPES_FOR_USE)[use] ?? []).map(([name, operation]) => ({ name, operation }));
+/** The grant's scope where an alt's upload in this slot is granted to the game (KEYS_GRANT_USES). @param {string} use */
+const grantNeedsOf = (use) => (KEYS_GRANT_USES.includes(use) ? [{ name: UPLOADS_ALT_KEY_GRANT_SCOPE[0], operation: UPLOADS_ALT_KEY_GRANT_SCOPE[1] }] : []);
+/** Which of these scopes a check lacks. @param {Check|null|undefined} check @param {{name: string, operation: string}[]} need */
+const lacking = (check, need) => (check?.ok ? need.filter((n) => !check.scopes.some((s) => s.name === n.name && s.operations.includes(n.operation))) : []);
+/** Why Studio's sign-in can't take a slot, or null when it can (KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_USES). @param {string} use */
+const studioWhyNot = (use) => (KEYS_STUDIO_SIGN_IN_USES.includes(use) || KEYS_STUDIO_SIGN_IN_OPTIONAL.includes(use) ? null
+  : /** @type {Record<string, string>} */ (KEYS_STUDIO_SIGN_IN_TEXT)[use] ?? fill(KEYS_STUDIO_SIGN_IN_TEXT.noStudio, { label: useLabel(use) }));
 
 /**
  * @typedef {{at: string, ok: true, name: string|null, userId: string|null, scopes: {name: string, operations: string[], limited: boolean}[], enabled: boolean, expired: boolean, expiresAt: string|null}
@@ -114,17 +124,27 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   let checks = {};
   /** @type {Record<string, {at: string, reason: string}>} keys held because Roblox said their account is moderated (KEYS_HOLD_MODERATED) */
   let holds = {};
+  /** The slots set to Studio's sign-in by choice (KEYS_STUDIO_SIGN_IN_OPTIONAL); the Studio-only ones are always it. @type {Set<string>} */
+  let studioSlots = new Set();
+  /** An older keys.json still had the auto-grant switch (options): written again without it. */
+  let dropOptions = false;
   try {
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     checks = saved.checks ?? {};
     holds = saved.holds && typeof saved.holds === 'object' ? saved.holds : {};
+    studioSlots = new Set((Array.isArray(saved.studio) ? saved.studio : []).filter((/** @type {*} */ u) => KEYS_STUDIO_SIGN_IN_OPTIONAL.includes(u)));
+    dropOptions = saved.options !== undefined;
   } catch { checks = {}; }
   const saveChecks = () => {
     fs.mkdirSync(dataDir, { recursive: true });
     const temp = `${file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ checks, holds, studio: [...studioSlots] }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, file);
   };
+  // the user (2026-12-06): no auto-grant switch; grants always happen on approval (the stored switch goes).
+  if (dropOptions) saveChecks();
+  /** Whether a use signs with Studio's sign-in now: fixed (KEYS_STUDIO_SIGN_IN_USES) or chosen (KEYS_STUDIO_SIGN_IN_OPTIONAL). @param {string} use */
+  const viaStudio = (use) => KEYS_STUDIO_SIGN_IN_USES.includes(use) || studioSlots.has(use);
   /** A key's owner from its last check: {userId, name} (name only when it is the account's own user), or null. @param {*} account @param {*} key */
   const ownerOf = (account, key) => {
     const check = checks[key.id];
@@ -133,23 +153,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return { userId: check.userId, name: own ? (account.identity?.displayName || account.identity?.name || null) : null };
   };
   const store = () => uploads.service.accounts;
-  /**
-   * Whether the Generic Open Cloud key may sign a use whose slot is empty: its
-   * last check has the scopes the use needs (KEYS_SCOPES_FOR_USE). A key never
-   * checked is checked first. @param {*} key @param {string} use
-   */
-  const genericCovers = async (/** @type {*} */ key, /** @type {string} */ use) => {
-    if (!checks[key.id]) { try { await check(key.id); } catch { /* answered below */ } }
-    const c = checks[key.id];
-    if (!c) return { ok: false, why: 'is not checked with Roblox yet' };
-    if (!c.ok) return { ok: false, why: c.bad ? 'is not accepted by Roblox' : 'could not be checked with Roblox' };
-    if (c.expired) return { ok: false, why: 'has expired' };
-    if (!c.enabled) return { ok: false, why: 'is turned off on Roblox' };
-    const need = /** @type {Record<string, string[][]>} */ (KEYS_SCOPES_FOR_USE)[use] ?? [];
-    const lacks = need.filter(([n, op]) => !c.scopes.some((s) => s.name === n && s.operations.includes(op))).map(([n, op]) => `${n}:${op}`);
-    return lacks.length ? { ok: false, why: `lacks ${lacks.join(', ')}` } : { ok: true };
-  };
-  uploads.service.accounts.genericCovers = genericCovers;
+  // The account store's one-time slot migration (no Generic slot; Place downloads and Publish apart), said in Activity.
+  for (const line of store().migrated ?? []) activity.event({ type: 'keys', message: `Keys: ${line}` });
   /** @param {string} id */
   const find = (id) => {
     for (const account of store().accounts) {
@@ -190,113 +195,125 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   }
 
   /**
-   * One slot per use (the user: "drag and drop a key in for each
-   * situation"); one key may fill many slots. Each: the key pinned to it, else
-   * the Generic Open Cloud key when it has the use's scopes (fallbackFrom
-   * 'generic', ACCOUNTS_KEYS_PICK_ORDER), and whether that key has the scopes
-   * the use needs (KEYS_SCOPES_FOR_USE). status: 'ok', 'missing' (a dropped
-   * key lacks a scope: still allowed), 'unchecked', 'failed' (its check
-   * failed), 'none' (nothing signs it: why says so, and its uploads are
-   * refused). The Generic slot itself has no fallback key: empty, agents'
-   * Open Cloud calls keep Studio's own sign-in ('studio').
+   * What putting a key in a slot would mean, for the slot picker's warning before the pick (and the slot's flag after):
+   * held (KEYS_HOLD_MODERATED), the slot's scopes it lacks (KEYS_SCOPES_FOR_USE), unchecked, or a check Roblox refused.
+   * warning: one short line, null when the key fits. grantMissing is said apart: the upload still goes without it.
+   * @param {*} key @param {string} use
+   */
+  function fitOf(key, use) {
+    const check = checks[key.id] ?? null;
+    const missing = lacking(check, needsOf(use));
+    const grantMissing = lacking(check, grantNeedsOf(use));
+    const held = Boolean(holds[key.id]);
+    const broken = check && (!check.ok ? (check.bad ? 'Roblox does not accept this key' : 'its last check failed') : check.expired ? 'it has expired' : !check.enabled ? 'it is turned off on Roblox' : null);
+    const warning = held ? 'held: Roblox moderated its account'
+      : broken || (missing.length ? `lacks ${missing.map((m) => `${m.name}:${m.operation}`).join(', ')}` : null);
+    return { keyId: key.id, label: key.label || (check?.ok && check.name) || 'Unnamed key', ok: !held && Boolean(check?.ok) && !broken && !missing.length, held, unchecked: !check, missing, grantMissing, warning };
+  }
+
+  /**
+   * One slot per use (the user: "drag and drop a key in for each situation"); one key may fill many slots, and an empty slot signs
+   * nothing (ACCOUNTS_KEYS_PICK_ORDER). Each slot:
+   *   use, label, keyId, keyLabel     the key in it (null when empty or on Studio's sign-in)
+   *   studio                          it signs with Studio's sign-in now; studioOnly: it can be nothing else (Animations)
+   *   studioAllowed, studioWhy        whether the picker offers 'studio'; why not when it doesn't
+   *   needs, grantNeeds               the scopes its key needs (KEYS_SCOPES_FOR_USE); the grant's, apart (KEYS_GRANT_USES)
+   *   missing, grantMissing           which of those its key lacks (from the key's last check)
+   *   status                          ok / missing / unchecked / failed / moderated (held) / none (empty: refused) / studio
+   *   why                             why nothing signs it (none), or why it is Studio's sign-in only
+   *   warning                         one short line when the key in it is held, lacks a scope or failed its check (flag the slot)
+   *   candidates                      every key as the picker would offer it: fitOf (warn before the pick)
+   *   downloadFallback                Place downloads only: the key test copies borrow when this slot can't download (or null)
    */
   async function slots() {
     const A = store();
-    const active = A.active();
     const out = [];
+    const allKeys = A.accounts.flatMap((/** @type {*} */ a) => a.keys ?? []);
     for (const use of SLOT_USES) {
-      // Studio-only uses (KEYS_STUDIO_SIGN_IN_USES): Studio's sign-in, fixed; never a key.
-      if (KEYS_STUDIO_SIGN_IN_USES.includes(use)) {
+      const studioOnly = KEYS_STUDIO_SIGN_IN_USES.includes(use);
+      const studioWhy = studioWhyNot(use);
+      const base = { use, label: useLabel(use), studioOnly, studioAllowed: !studioWhy, studioWhy, needs: needsOf(use), grantNeeds: grantNeedsOf(use) };
+      // Studio's sign-in: fixed (Animations), or chosen (Images); never a key then.
+      if (viaStudio(use)) {
         out.push({
-          use, label: useLabel(use), generic: false, keyId: null, keyLabel: KEYS_STUDIO_SIGN_IN_LABEL, fallback: false, fallbackFrom: null,
-          why: fill(KEYS_STUDIO_SIGN_IN_TEXT.onlyStudio, { label: useLabel(use) }), needs: [], missing: [], status: 'studio', studio: true, studioOnly: true,
+          ...base, keyId: null, keyLabel: KEYS_STUDIO_SIGN_IN_LABEL, studio: true, missing: [], grantMissing: [], status: 'studio',
+          why: studioOnly ? fill(KEYS_STUDIO_SIGN_IN_TEXT.onlyStudio, { label: useLabel(use) }) : null, warning: null,
+          candidates: studioOnly ? [] : allKeys.map((k) => fitOf(k, use)),
         });
         continue;
       }
-      /** @type {*} */ let pinned = null;
-      for (const a of A.accounts) { pinned = (a.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(use)) ?? null; if (pinned) break; }
-      const generic = use === KEYS_GENERIC_USE;
-      const key = pinned ?? (active && !generic ? await A.pick(active, use) : null);
+      const key = allKeys.find((/** @type {*} */ k) => (k.uses ?? []).includes(use)) ?? null;
       const check = key ? checks[key.id] ?? null : null;
-      const need = /** @type {Record<string, string[][]>} */ (KEYS_SCOPES_FOR_USE)[use] ?? [];
-      const missing = check?.ok ? need.filter(([n, op]) => !check.scopes.some((s) => s.name === n && s.operations.includes(op))).map(([n, op]) => ({ name: n, operation: op })) : [];
+      const fit = key ? fitOf(key, use) : null;
+      const status = !key ? 'none' : holds[key.id] ? 'moderated' : !check ? 'unchecked' : !check.ok || check.expired || !check.enabled ? 'failed' : fit?.missing.length ? 'missing' : 'ok';
+      const fallback = use === 'place' && status !== 'ok' ? (await downloadKeys(key?.id ?? null, { values: false }))[0] ?? null : null;
       out.push({
-        use, label: useLabel(use), generic,
-        keyId: key?.id ?? null, keyLabel: key ? (key.label || (check?.ok && check.name) || 'Unnamed key') : null, fallback: Boolean(key && !pinned),
-        fallbackFrom: key && !pinned ? 'generic' : null,
-        why: !key && !generic && active ? await A.whyNoKey(active, use) : null,
-        needs: need.map(([n, op]) => ({ name: n, operation: op })), missing,
-        status: !key ? (generic ? 'studio' : 'none') : holds[key.id] ? 'moderated' : !check ? 'unchecked' : !check.ok ? 'failed' : missing.length ? 'missing' : 'ok',
-        // studio: Studio's sign-in acts for this slot now (the empty Generic slot: agents' Open Cloud calls); studioOnly: it can be nothing else.
-        studio: !key && generic, studioOnly: false,
+        ...base, keyId: key?.id ?? null, keyLabel: fit?.label ?? null, studio: false,
+        missing: fit?.missing ?? [], grantMissing: fit?.grantMissing ?? [], status,
+        why: key ? null : await A.whyNoKey(A.active(), use) || `no key in the Keys tab's ${useLabel(use)} slot`,
+        warning: fit?.warning ?? null,
+        candidates: allKeys.map((k) => fitOf(k, use)),
+        ...(use === 'place' ? { downloadFallback: fallback ? { keyId: fallback.keyId, label: fallback.label } : null } : {}),
       });
     }
     return out;
   }
 
   /**
-   * Puts a key in a use's slot, or empties it (keyId null): the use leaves
-   * whichever key held it, so each slot has one key, and the key keeps its
-   * other slots (one key may fill many). An empty slot falls back to the
-   * Generic Open Cloud key when it has the use's scopes (ACCOUNTS_KEYS_PICK_ORDER).
+   * Puts a key in a use's slot, or empties it (keyId null), or sets it to Studio's sign-in (keyId 'studio', KEYS_STUDIO_SIGN_IN) where
+   * that works: the use leaves whichever key held it, so each slot has one signer, and the key keeps its other slots. An empty slot
+   * signs nothing (ACCOUNTS_KEYS_PICK_ORDER).
    * @param {string} use @param {string|null} keyId @param {*} caller
    */
   async function assign(use, keyId, caller) {
     if (!SLOT_USES.includes(use)) throw Object.assign(new Error(`No such use: ${use}.`), { status: BAD_REQUEST });
-    // Studio's sign-in (KEYS_STUDIO_SIGN_IN): fixed on the Studio-only uses; the empty Generic slot is it already; nowhere else.
     const studioOnly = KEYS_STUDIO_SIGN_IN_USES.includes(use);
     if (keyId === KEYS_STUDIO_SIGN_IN) {
       if (studioOnly) return list();
-      if (use === KEYS_GENERIC_USE) keyId = null;
-      else throw Object.assign(new Error(fill(KEYS_STUDIO_SIGN_IN_TEXT.noStudio, { label: useLabel(use) })), { status: BAD_REQUEST });
+      const why = studioWhyNot(use);
+      if (why) throw Object.assign(new Error(why), { status: BAD_REQUEST });
     }
     if (studioOnly && keyId) throw Object.assign(new Error(fill(KEYS_STUDIO_SIGN_IN_TEXT.onlyStudio, { label: useLabel(use) })), { status: BAD_REQUEST });
-    if (keyId) find(keyId);
+    const toStudio = keyId === KEYS_STUDIO_SIGN_IN;
+    const pin = toStudio ? null : keyId;
+    if (pin) find(pin);
     for (const account of store().accounts) {
       for (const key of account.keys ?? []) {
         const has = (key.uses ?? []).includes(use);
-        const want = key.id === keyId;
+        const want = key.id === pin;
         if (has === want) continue;
         const uses = want ? [...(key.uses ?? []), use] : (key.uses ?? []).filter((/** @type {string} */ u) => u !== use);
         await uploads.api.accounts.save({ id: account.id, key: { id: key.id, uses } }, { caller });
       }
     }
-    const label = keyId ? find(keyId).key.label || keyId : null;
-    activity.event({ type: 'keys', message: keyId ? `${use}: signed by key ${label}` : `${use}: no key pinned` });
+    if (toStudio !== studioSlots.has(use)) {
+      if (toStudio) studioSlots.add(use); else studioSlots.delete(use);
+      saveChecks();
+    }
+    const label = pin ? find(pin).key.label || pin : null;
+    activity.event({ type: 'keys', message: toStudio ? `${useLabel(use)}: signed by ${KEYS_STUDIO_SIGN_IN_LABEL}` : pin ? `${useLabel(use)}: signed by key ${label}` : `${useLabel(use)}: no key (refused until one is picked)` });
     return list();
   }
 
   /**
-   * Which key signs a use right now, never its value (the user: "Keys are set on
-   * the hub and can be changed out at any given time": one set of slots, read
-   * when the call runs, so a key swapped in applies to uploads still waiting):
-   * the slot's key, else the Generic Open Cloud key (for an upload use, only
-   * when it has that use's scopes). source: 'slot' | 'generic'; null when
-   * nothing does (an upload is refused; non-upload calls keep Studio's
-   * sign-in).
+   * Which key signs a use right now, never its value (the user: "Keys are set on the hub and can be changed out at any given time": one
+   * set of slots, read when the call runs, so a key swapped in applies to uploads still waiting): the slot's key and nothing else
+   * (source 'slot'), held when its account is moderated. null when the slot is empty or on Studio's sign-in (viaStudio says which).
    * @param {string} use
-   * @returns {Promise<{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string}|null>}
+   * @returns {Promise<{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string, held?: string}|null>}
    */
   async function resolve(use) {
-    const A = store();
-    const out = (/** @type {*} */ account, /** @type {*} */ key, /** @type {string} */ source) => ({
-      keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source,
-      // KEYS_HOLD_MODERATED: still this key (never a fallback), refused with why.
-      ...(holds[key.id] ? { held: heldText(key) } : {}),
-    });
-    const pinnedTo = (/** @type {string} */ u) => {
-      for (const account of A.accounts) { const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(u)); if (key) return { account, key }; }
-      return null;
-    };
-    const p = pinnedTo(use);
-    if (p) return out(p.account, p.key, 'slot');
-    if (ACCOUNTS_KEYS_USES.includes(use)) {
-      const active = A.active();
-      const key = active ? await A.pick(active, use) : null;
-      return key ? out(active, key, 'generic') : null;
+    if (viaStudio(use)) return null;
+    for (const account of store().accounts) {
+      const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(use));
+      if (!key) continue;
+      return {
+        keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source: 'slot',
+        // KEYS_HOLD_MODERATED: still this key (never another), refused with why.
+        ...(holds[key.id] ? { held: heldText(key) } : {}),
+      };
     }
-    const g = KEYS_GENERIC_SLOT ? pinnedTo(KEYS_GENERIC_USE) : null;
-    return g ? out(g.account, g.key, 'generic') : null;
+    return null;
   }
 
   /** The gateway's own secrets: what and when, never a value (paired devices by machine). */
@@ -368,28 +385,6 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   }
 
   /**
-   * The key pinned to the generic Open Cloud slot, for the gateway's own
-   * open_cloud_invoke-style calls: {keyId, label, apiKey, scopes, at} (scopes
-   * and at from its last check, null when never checked or the check failed),
-   * or null when the slot is empty (the call keeps Studio's sign-in).
-   * Server-side only: the value never reaches a view. Marks the key used.
-   */
-  async function genericKey() {
-    if (!KEYS_GENERIC_SLOT) return null;
-    for (const account of store().accounts) {
-      const key = (account.keys ?? []).find((/** @type {*} */ k) => (k.uses ?? []).includes(KEYS_GENERIC_USE));
-      if (!key) continue;
-      if (holds[key.id]) return { keyId: key.id, label: key.label || key.id, apiKey: '', scopes: null, at: null, held: heldText(key) };
-      const apiKey = await secrets.get(secretName.key(account.id, key.id));
-      if (!apiKey) return null;
-      await store().markUsed(account, KEYS_GENERIC_USE).catch(() => {});
-      const c = checks[key.id];
-      return { keyId: key.id, label: key.label || key.id, apiKey, scopes: c?.ok ? c.scopes : null, at: c?.at ?? null };
-    }
-    return null;
-  }
-
-  /**
    * A key's last check, never its value: {ok: true, at, scopes, enabled, expired}, {ok: false, at, error}, or null when never checked.
    * For the gateway's own callers (open_cloud_invoke checks a key's scopes before a call; keys.check(id) asks Roblox again).
    * @param {string} keyId
@@ -401,20 +396,16 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   }
 
   /**
-   * Why nothing signs a use (resolve answered null), for a person, e.g. "no
-   * key in the badge slot, and the Generic Open Cloud key "Alt" lacks
-   * legacy-universe.badge:write". '' when a key does. For a non-upload use,
-   * null from resolve means Studio's sign-in instead.
+   * Why nothing signs a use (resolve answered null and it isn't Studio's sign-in), for a person: "no key in the Keys tab's
+   * Badges slot". '' when something does.
    * @param {string} use
    */
   async function whyNoKey(use) {
-    if (await resolve(use)) return '';
-    if (!ACCOUNTS_KEYS_USES.includes(use)) return "the Generic Open Cloud slot is empty: Studio's sign-in is used";
-    const active = store().active();
-    return active ? store().whyNoKey(active, use) : 'no key has been added';
+    if (viaStudio(use) || await resolve(use)) return '';
+    return (await store().whyNoKey(store().active(), use)) || `no key in the Keys tab's ${useLabel(use)} slot`;
   }
 
-  // The uploads service signs with what the Keys tab resolves (who owns each key, the auto-grant switch).
+  // The uploads service signs with what the Keys tab resolves (who owns each key, Studio's sign-in where chosen).
   /** The refusal for a held key (KEYS_MODERATED_TEXT). @param {*} key */
   function heldText(key) { return fill(KEYS_MODERATED_TEXT, { label: key.label || key.id }); }
 
@@ -449,11 +440,11 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
 
   /**
    * Place downloads only (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS): the keys besides the Place downloads one whose last check grants
-   * TEST_COPIES_DOWNLOAD_SCOPE, never a held one, for a download when the Place downloads key is held. A download only reads the place;
-   * no slot changes and nothing is uploaded or published with them. [{keyId, label, apiKey}].
-   * @param {string|null} skipKeyId
+   * TEST_COPIES_DOWNLOAD_SCOPE, never a held one, for a download the Place downloads slot couldn't make (any reason). A download only
+   * reads the place; no slot changes and nothing is uploaded or published with them. [{keyId, label, apiKey}] ({values: false}: no apiKey).
+   * @param {string|null} skipKeyId @param {{values?: boolean}} [o]
    */
-  async function downloadKeys(skipKeyId) {
+  async function downloadKeys(skipKeyId, { values = true } = {}) {
     if (!TEST_COPIES_DOWNLOAD_FALLBACK_KEYS) return [];
     const [scope, op] = TEST_COPIES_DOWNLOAD_SCOPE;
     const out = [];
@@ -462,6 +453,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
         const c = checks[key.id];
         if (key.id === skipKeyId || holds[key.id] || !c?.ok || !c.enabled || c.expired) continue;
         if (!(c.scopes ?? []).some((/** @type {*} */ s) => s.name === scope && (s.operations ?? []).includes(op))) continue;
+        if (!values) { if (await secrets.has(secretName.key(account.id, key.id))) out.push({ keyId: key.id, label: key.label || c.name || key.id, apiKey: '' }); continue; }
         const apiKey = await secrets.get(secretName.key(account.id, key.id));
         if (apiKey) out.push({ keyId: key.id, label: key.label || c.name || key.id, apiKey });
       }
@@ -469,23 +461,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     return out;
   }
 
-  // KEYS_GENERIC_SLOT off: a key stored in the Generic slot leaves it (it signs nothing until it is dropped on a slot).
-  if (!KEYS_GENERIC_SLOT) {
-    const moved = [];
-    for (const account of store().accounts) {
-      for (const key of account.keys ?? []) {
-        if (!(key.uses ?? []).includes(KEYS_GENERIC_USE)) continue;
-        key.uses = key.uses.filter((/** @type {string} */ u) => u !== KEYS_GENERIC_USE);
-        moved.push(key.label || key.id);
-      }
-    }
-    if (moved.length) {
-      store().save();
-      activity.event({ type: 'keys', message: `The Generic Open Cloud slot is gone: ${moved.join(', ')} left it (Open Cloud calls sign with Studio's sign-in; an empty upload slot refuses)` });
-    }
-  }
-
-  uploads.service.useKeys?.({ resolve, checkOf, check: (/** @type {string} */ id) => check(id), noteError });
+  uploads.service.useKeys?.({ resolve, viaStudio, checkOf, check: (/** @type {string} */ id) => check(id), noteError });
 
   return {
     list,
@@ -493,8 +469,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     checkOf,
     whyNoKey,
     assign,
-    genericKey,
     resolve,
+    viaStudio,
     noteError,
     clearHold,
     downloadKeys,

@@ -363,6 +363,14 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     res.set(f.headers);
     res.sendFile(f.path, { dotfiles: 'allow' });
   });
+  // An approved image Studio's upload_image fetches when Images are on Studio's sign-in: no token (Studio sends none), but the
+  // address is unguessable, answers once and only for minutes (UPLOADS_STUDIO_IMAGE_URL_TTL_MS), on this PC's loopback only.
+  api.get('/uploads/once/:token', (req, res) => {
+    const f = uploads.api.takeOnce?.(req.params.token);
+    if (!f) { res.status(NOT_FOUND).json({ error: 'No such file.' }); return; }
+    res.set({ 'content-type': f.type, 'cache-control': 'no-store' });
+    res.send(f.bytes);
+  });
   api.post('/uploads/requests/:id/approve', need('any'), full('send uploads to Roblox'), route((req, res) => uploads.api.approve(req.params.id, {
     caller: callerOf(res), edits: req.body?.edits ?? {}, declineImages: req.body?.declineImages ?? [], reason: req.body?.reason ?? '', confirmOverride: req.body?.confirmOverride === true,
   })));
@@ -527,7 +535,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     api.post('/keys/cookie', hub('set the Roblox cookie'), full('set the Roblox cookie'), route((req, res) => keys.cookie.set(req.body?.value, callerOf(res))));
     api.delete('/keys/cookie', hub('remove the Roblox cookie'), route((req, res) => keys.cookie.remove(callerOf(res))));
     api.post('/keys/cookie/check', hub('check the Roblox cookie'), full('check the Roblox cookie'), route((req, res) => keys.cookie.check(callerOf(res))));
-    // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it.
+    // A use's slot: {keyId} pins that key to it (off every other key), {keyId: null} unpins it, {keyId: 'studio'} is Studio's sign-in where it works.
     api.post('/keys/uses/:use', hub('assign keys'), route((req, res) => keys.assign(req.params.use, req.body?.keyId ?? null, callerOf(res))));
     api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
     api.delete('/keys/:id', hub('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));

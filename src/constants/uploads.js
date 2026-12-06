@@ -1219,7 +1219,7 @@ export const UPLOADS_ON_DECLINE_AGENT_ACTION_TEXT = 'Fix it yourself: edit each 
 // ------------------------------------------------------------ open_cloud_invoke (src/features/uploads/openCloud.js)
 
 /**
- * open_cloud_invoke never makes what the approval-queued upload tools make: these Open Cloud calls are refused, in both modes (a Generic Open Cloud key or Studio's sign-in), naming the gateway tool to use instead.
+ * open_cloud_invoke never makes what the approval-queued upload tools make: these Open Cloud calls are refused (the rest go through Studio's sign-in, the only way open_cloud_invoke signs), naming the gateway tool to use instead.
  *
  * Why: the user's standing rule is that every upload waits for his approval. Studio's own open_cloud_invoke can send files and create or change assets, developer products, game passes, badges and place versions directly, with no card, so the gateway refuses those shapes. One entry per endpoint family: method list, path pattern (without the query) and the tool to name; adding a family is one entry.
  * v2: none (v2 forwarded open_cloud_invoke untouched)
@@ -1251,40 +1251,40 @@ export const UPLOADS_OPEN_CLOUD_TOOL_FOR_ASSET_TYPE = Object.freeze({
 export const UPLOADS_OPEN_CLOUD_GATED_TEXT = "open_cloud_invoke can't {what}: on this gateway that goes through an approval card. {use}";
 
 /**
- * The only address a Generic Open Cloud key is sent to; endpoint is a path under it.
+ * open_cloud_invoke always goes to Studio and signs with Studio's sign-in; the gateway never signs it with a key. Each call that
+ * changes something (or fails) is one Activity line: method, endpoint, outcome and who signed, never its body.
  *
- * Why: The key must never reach another host: no full URLs, no '//' or '\' paths, and redirects are not followed.
+ * Why: the user (2026-12-06): the Generic Open Cloud slot is gone ("open_cloud_invoke always signs with Studio's sign-in").
+ * v2: none (v2 forwarded open_cloud_invoke untouched)
+ * Applies to: open_cloud_invoke
+ */
+export const UPLOADS_OPEN_CLOUD_SIGNED_BY = "Studio's sign-in";
+
+/**
+ * How long an approved image waits at its one-time address for Studio's upload_image to fetch it (ms), when the Images slot is set to
+ * Studio's sign-in (KEYS_STUDIO_SIGN_IN_OPTIONAL). Each file is served once, at an unguessable address on the hub's loopback port, then
+ * forgotten; one never fetched is forgotten when this runs out.
+ *
+ * Why: Studio MCP's upload_image takes image URLs, not files. Two minutes covers Studio fetching a batch; nothing stays reachable after.
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Applies to: open_cloud_invoke
+ * Learned from: 2026-12-06, the user: Images may use Studio's sign-in, "still screened and approval-gated"
+ * Applies to: upload_images
  */
-export const UPLOADS_OPEN_CLOUD_ORIGIN = 'https://apis.roblox.com';
+export const UPLOADS_STUDIO_IMAGE_URL_TTL_MS = 120_000;
 
-/**
- * Longest wait for one Open Cloud call signed by the Generic key (ms).
- *
- * Why: Open Cloud answers in seconds; a minute covers a slow line, and a call that never answers must not hold the agent.
- * Applies to: open_cloud_invoke
- */
-export const UPLOADS_OPEN_CLOUD_TIMEOUT_MS = 60_000;
+/** Bytes of randomness in a one-time image address (UPLOADS_STUDIO_IMAGE_URL_TTL_MS): unguessable. */
+export const UPLOADS_STUDIO_IMAGE_TOKEN_BYTES = 32;
 
-/** The longest Open Cloud answer body handed back to the agent (characters); longer ones are cut with a note. */
-export const UPLOADS_OPEN_CLOUD_MAX_BODY_CHARS = 200_000;
+/** Longest wait for Studio's upload_image on one approved batch (ms): Studio fetches and uploads each image in turn. */
+export const UPLOADS_STUDIO_IMAGE_TIMEOUT_MS = 300_000;
 
-/**
- * A key check older than this is redone before a call names scopes (ms).
- *
- * Why: A scope check against an old introspection could refuse a call the key can now make, or send one it no longer can; an hour keeps checks rare.
- * Applies to: open_cloud_invoke
- */
-export const UPLOADS_OPEN_CLOUD_RECHECK_AFTER_MS = 3_600_000;
-
-/**
- * A Generic-key call naming a scope the key lacks is refused before it is sent, never sent through Studio's sign-in instead.
- *
- * Why: Falling back would change, unseen, which account an agent's call runs as. The refusal names the missing scope and the key so the user can fix the key.
- * Applies to: open_cloud_invoke
- */
-export const UPLOADS_OPEN_CLOUD_REFUSE_MISSING_SCOPES = true;
+/** Why an Images request can't use Studio's sign-in; {placeholders} are filled in at runtime. */
+export const UPLOADS_STUDIO_IMAGE_TEXT = Object.freeze({
+  notHub: "Images are set to Studio's sign-in in Keys, and only a Studio on the hub PC ({hub}) can fetch the approved images from the gateway; this request's Studio is on '{machine}'. Upload from a hub Studio, or put a key in the Images slot.",
+  noPort: "the gateway's own address isn't known yet, so Studio can't fetch the images; try again in a moment",
+  noAnswer: "Studio's upload_image gave no asset id for this image",
+  signer: "Studio's sign-in",
+});
 
 /**
  * A key whose owner is not the user who owns the place (an alt's key) creates image, audio, video, model, mesh and animation assets as its owner.
@@ -1326,7 +1326,6 @@ export const UPLOADS_ALT_KEY_WARN_EXPERIENCE = true;
  */
 export const UPLOADS_ALT_KEY_TEXT = Object.freeze({
   ungranted: "{owner} will own it, so {experience} can't use it until {owner} grants it on Creator Hub ({why}).",
-  grantOff: 'automatic grants are off in Keys',
   granted: "Grants {experience} use (can't be undone)",
   grantScope: 'its key lacks asset-permissions:write',
   experience: "The key's owner, {owner}, is not {creator}, who owns {experience}: Roblox refuses this unless {owner} has rights in that experience.",

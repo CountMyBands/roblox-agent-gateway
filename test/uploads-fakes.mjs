@@ -11,7 +11,6 @@ import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/uploads/index.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { encode } from '../src/features/uploads/png.js';
-import { ACCOUNTS_KEYS_USES } from '../src/constants/accounts.js';
 
 export const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-uploads-'));
 
@@ -210,9 +209,12 @@ export async function makeUploads({ values = {}, deps = {}, provider = fakeProvi
   return { feature, rules, activity, router, studio, roblox, provider, secrets, dataDir, call, hub, decisions: () => activity.list().filter((e) => e.kind === 'decision') };
 }
 
-/** An account whose one Open Cloud key fills every upload slot (no Generic slot: KEYS_GENERIC_SLOT), and optionally a cookie. */
-export async function addAccount(u, { key = 'KEY-GENERAL', cookie, userId = '111', label = 'Main' } = {}) {
-  return u.feature.api.accounts.save({ label, userId, ...(cookie ? { cookie } : {}), key: { value: key, uses: [...ACCOUNTS_KEYS_USES] } }, u.hub);
+/** Every slot a key can fill (all but Studio-only Animations). */
+export const ALL_KEY_SLOTS = ['image', 'audio', 'video', 'model', 'gamepass', 'product', 'badge', 'place', 'publish'];
+
+/** An account with one Open Cloud key in every key slot (a key in no slot signs nothing), and optionally a cookie. */
+export async function addAccount(u, { key = 'KEY-GENERAL', cookie, userId = '111', label = 'Main', uses = ALL_KEY_SLOTS } = {}) {
+  return u.feature.api.accounts.save({ label, userId, ...(cookie ? { cookie } : {}), key: { value: key, uses } }, u.hub);
 }
 
 export const TARGET = 'win:studio-1';

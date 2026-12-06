@@ -40,22 +40,25 @@ export const TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE = true;
 export const TEST_COPIES_DOWNLOAD_VIA = 'keyThenCookie';
 
 /**
- * What agents are told when no TEST_COPIES_DOWNLOAD_VIA route could download the place; {placeholders} are filled in at runtime ({tried}: each route's error, or that the account has neither).
+ * What agents are told when no TEST_COPIES_DOWNLOAD_VIA route (nor a TEST_COPIES_DOWNLOAD_FALLBACK_KEYS key) could download the place; {placeholders} are filled in at runtime ({tried}: each route's error, or TEST_COPIES_DOWNLOAD_NOTHING_TEXT).
  * Was the agentText of the fixed rule testCopies.download.via.
  * v2: lib/test-copies.js:162
  */
-export const TEST_COPIES_DOWNLOAD_VIA_TEXT = "Could not download place {placeId}{tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), marked for 'Place downloads' on the active upload account, or a .ROBLOSECURITY cookie on it. Or pass place_file: a .rbxl saved on the hub PC.";
+export const TEST_COPIES_DOWNLOAD_VIA_TEXT = "Could not download place {placeId}{tried}. Downloading a place needs an Open Cloud key with the Legacy Assets 'manage' permission (legacy-asset:manage), in the Keys tab's Place downloads slot (or any key with that permission), or a .ROBLOSECURITY cookie. Or pass place_file: a .rbxl saved on the hub PC.";
+
+/** {tried} in TEST_COPIES_DOWNLOAD_VIA_TEXT when there was nothing to try at all. */
+export const TEST_COPIES_DOWNLOAD_NOTHING_TEXT = ' (no key in the Place downloads slot, no cookie, and no other key with legacy-asset:manage)';
 
 /**
- * Whenever the Place downloads key cannot download a place (no key in the slot, the key held under KEYS_HOLD_MODERATED, or Roblox refused
- * it), the download (a test copy's snapshot, the window panel's latest version) is tried with each other key whose last check grants
- * TEST_COPIES_DOWNLOAD_SCOPE, in the Keys tab's order. Download only: no slot moves, and the Place downloads slot, publishing and every
- * upload stay on their own keys.
+ * Whenever the Place downloads slot can't download a place, for any reason (empty, its key held or moderated, Roblox refused it or it
+ * failed), the download (a test copy's snapshot, Publish's read of the latest version) is tried with each other key whose last check
+ * grants TEST_COPIES_DOWNLOAD_SCOPE and is not held, after the slot's key and the cookie. Download only: no slot moves, and Publish and
+ * every upload stay on their own slots, never a fallback.
  *
  * Why: mainaccount (Place downloads) was banned for 3 days on 2026-12-05 23:11Z and every Jungle Base test copy failed with
- * "User is moderated"; altaccount' key reads the same group places. Widened the same night: a JB copy failed with "neither an Open Cloud
- * key nor a cookie" while the Place downloads slot was empty for a moment, so any failure of the slot now falls back.
- * Learned from: 2026-12-05, the mainaccount ban (orchestrator, urgent: get place downloads working during the ban, without uploading anything)
+ * "User is moderated"; altaccount' key reads the same group places. Then (2026-12-06) an empty slot failed every test copy with "the
+ * active account has neither an Open Cloud key nor a cookie" though a key that could read the place sat in another slot (the user: "any reason").
+ * Learned from: 2026-12-05, the mainaccount ban (orchestrator, urgent); 2026-12-06, the empty-slot outage
  * Applies to: open_test_copy, run_playtest, the window panel's Publish download
  */
 export const TEST_COPIES_DOWNLOAD_FALLBACK_KEYS = true;

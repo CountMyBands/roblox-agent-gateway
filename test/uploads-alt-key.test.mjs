@@ -2,17 +2,16 @@
 //   - the key the Keys tab resolves for the use signs, read when the card is read and again at approval;
 //   - its owner (from the key's check with Open Cloud) is who an asset upload is created as when that is not the
 //     user who owns the place (UPLOADS_ALT_KEY_CREATES_AS_OWNER); kinds the game can't use from another owner get a
-//     "Use" grant at approval only when the Keys tab's switch is on and the key may (UPLOADS_ALT_KEY_GRANT_TYPES),
+//     "Use" grant at approval whenever the key may (UPLOADS_ALT_KEY_GRANT_TYPES; no switch since 2026-12-06),
 //     else the card's warning says the owner must grant it;
 //   - passes and products only warn (UPLOADS_ALT_KEY_WARN_EXPERIENCE, Q3 = A);
 //   - History records uploadedAs and grant.
 // Fakes only: no key, Studio or Roblox call is real.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { createKeys } from '../src/features/keys/index.js';
-import { KEYS_AUTO_GRANT, KEYS_INTROSPECT_URL } from '../src/constants/accounts.js';
+import { KEYS_INTROSPECT_URL, KEYS_STUDIO_SIGN_IN } from '../src/constants/accounts.js';
 import { MODEL, TARGET, makeUploads, writePng, writeWav } from './uploads-fakes.mjs';
 
 const MAIN = 'MAIN-KEY-VALUE';
@@ -31,14 +30,14 @@ function introspection({ altScopes = ASSETS } = {}) {
   };
 }
 
-/** Uploads + Keys on fakes: the user's key in the Generic slot, the alt's key in the audio, image and product slots. @param {{altScopes?: *[], values?: *}} [o] */
+/** Uploads + Keys on fakes: the user's key in the video slot, the alt's key in the audio, image and product slots. @param {{altScopes?: *[], values?: *, deps?: *}} [o] */
 async function setup(o = {}) {
-  const u = await makeUploads({ place: PLACE, values: o.values ?? { global: { 'uploads.autoUpload.audio': false, 'uploads.autoUpload.images': false, 'uploads.autoUpload.passEdits': false } } });
+  const u = await makeUploads({ place: PLACE, values: o.values ?? { global: { 'uploads.autoUpload.audio': false, 'uploads.autoUpload.images': false, 'uploads.autoUpload.passEdits': false } }, deps: o.deps ?? {} });
   // Roblox's user names, and its answer to a grant.
   u.roblox.routes.users = (/** @type {*} */ c) => (c.host === 'users.roblox.com' ? new Response(JSON.stringify({ id: 0, name: c.path.endsWith('/333') ? 'altguy' : 'alex', displayName: c.path.endsWith('/333') ? 'Alt Guy' : 'the user' }), { headers: { 'content-type': 'application/json' } }) : null);
   u.roblox.routes.grant = (/** @type {*} */ c) => (c.path === '/asset-permissions-api/v1/assets/permissions' ? new Response(JSON.stringify({ successAssetIds: [] }), { headers: { 'content-type': 'application/json' } }) : null);
   const keys = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: introspection(o) });
-  await keys.add({ label: 'the user main', value: MAIN, uses: ['openCloud'] }, u.hub.caller);
+  await keys.add({ label: 'the user main', value: MAIN, uses: ['video'] }, u.hub.caller);
   await keys.add({ label: 'Alt key', value: ALT, uses: ['audio', 'image', 'product'] }, u.hub.caller);
   const card = async (/** @type {number} */ id) => (await u.feature.api.listWithSigners()).pending.find((/** @type {*} */ r) => r.id === id);
   const assetCalls = () => u.roblox.calls.filter((c) => c.path === '/assets/v1/assets' && c.method === 'POST').map((c) => JSON.parse(c.field('request')));
@@ -65,15 +64,18 @@ test('an alt key in a slot signs; its asset is created as the alt; open-use kind
   assert.equal(done.grant ?? null, null);
 });
 
-test('audio by an alt with automatic grants on: a key without asset-permissions:write warns; one with it grants the game Use at approval', async () => {
+test('audio by an alt: a key without asset-permissions:write warns; one with it always grants the game Use at approval (no switch)', async () => {
   const without = await setup();
   await without.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(without.u.dataDir, 'boom.wav') }], model: MODEL });
-  assert.match((await without.card(1)).warning, /\(its key lacks asset-permissions:write\)\.$/);
+  const w = await without.card(1);
+  assert.deepEqual(w.grant, { needed: true, universeId: '2', experienceName: 'Fake Game', assetType: 'Audios', auto: false });
+  assert.equal(w.warning, "Alt Guy will own it, so Fake Game can't use it until Alt Guy grants it on Creator Hub (its key lacks asset-permissions:write).");
+  assert.ok(without.u.feature.api.get(1).banners.some((b) => b.text === w.warning), 'and as a banner on the card');
+  await without.u.feature.api.approve(1, without.u.hub);
+  assert.equal(without.grants().length, 0);
 
   const s = await setup({ altScopes: [...ASSETS, GRANTS] });
-  assert.equal(KEYS_AUTO_GRANT, true, "the user's answer 4 = A, and no switch");
-  assert.equal((await s.keys.list()).options, undefined, 'the Keys view has no switch');
-  assert.equal(s.keys.setOptions, undefined);
+  assert.equal((await s.keys.list()).options, undefined, 'no switch');
   await s.u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(s.u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await s.card(1);
   assert.equal(c.grant.auto, true);
@@ -87,18 +89,6 @@ test('audio by an alt with automatic grants on: a key without asset-permissions:
   const done = s.u.feature.api.list().history[0];
   assert.deepEqual(done.grant, { universeId: '2', ok: true });
   assert.equal(done.result.items[0].grant.ok, true);
-});
-
-test('KEYS_AUTO_GRANT: there is no switch; an old keys.json with options loses them on the next save, and grants stay on', async () => {
-  const s = await setup();
-  const file = path.join(s.u.dataDir, 'uploads', 'keys.json');
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, JSON.stringify({ ...saved, options: { autoGrant: false, autoGrantChosen: true } }));
-  const again = createKeys({ uploads: s.u.feature, secrets: s.u.secrets, dataDir: path.join(s.u.dataDir, 'uploads'), activity: s.u.activity, fetch: introspection() });
-  const alt = (await again.list()).keys.find((k) => k.label === 'Alt key');
-  await again.check(alt.id);
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).options, undefined, 'options dropped from keys.json');
-  assert.equal(again.autoGrant, undefined);
 });
 
 test('a product signed by an alt warns on its card and still goes ahead (Q3 = A); a key swapped into the slot while it waits signs instead', async () => {
@@ -119,16 +109,16 @@ test('a product signed by an alt warns on its card and still goes ahead (Q3 = A)
   assert.equal(u.feature.api.list().history[0].uploadedAs.keyLabel, 'the user main');
 });
 
-test('an empty slot is refused at approval with why, and the card says so: no other key fills it (KEYS_GENERIC_SLOT off)', async () => {
+test('a use with no key is refused at approval with why, and the card says so; nothing falls through to another key', async () => {
   const { u, keys, card } = await setup();
   await keys.assign('audio', null, u.hub.caller);
   await u.call('upload_audios', { target_studio_id: TARGET, audios: [{ file: writeWav(u.dataDir, 'boom.wav') }], model: MODEL });
   const c = await card(1);
   assert.equal(c.signer, null);
-  assert.match(c.warning, /no key in the audio slot: drop a key on it in Keys/);
+  assert.equal(c.warning, "no key in the Keys tab's Audio slot");
   const r = await u.feature.api.approve(1, u.hub);
   assert.equal(r.state, 'failed');
-  assert.match(r.error, /no key in the audio slot/);
+  assert.match(r.error, /no key in the Keys tab's Audio slot/);
 });
 
 test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of the request is not sent, its slots refuse (never another key or Studio), open_cloud_invoke too, until a person clears the hold (never a check)', async () => {
@@ -153,7 +143,7 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.deepEqual(['image', 'audio', 'product'].map((use) => view.slots.find((s) => s.use === use).status), ['moderated', 'moderated', 'moderated']);
   assert.ok(u.decisions().some((d) => d.constant === 'accounts.KEYS_HOLD_MODERATED' && d.action === 'hold'));
 
-  // The next upload for those slots refuses, naming why; the Generic key (the user main) never signs it instead.
+  // The next upload for those slots refuses, naming why; no other key (the user main) signs it instead.
   u.roblox.routes.moderated = () => null;
   const before = sent();
   await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'd.png') }], model: MODEL });
@@ -171,14 +161,12 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
 });
 
-test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"; with no Generic slot (KEYS_GENERIC_SLOT off) open_cloud_invoke has no key, so Studio\'s sign-in', async () => {
+test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"', async () => {
   const { keys } = await setup();
   const main = (await keys.list()).keys.find((k) => k.label === 'the user main');
   assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
-  const other = (await keys.list()).keys.find((k) => k.label === 'Alt key');
-  assert.equal(keys.noteError(other.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
-  assert.equal((await keys.list()).keys.find((k) => k.label === 'Alt key').held, null);
-  assert.equal(await keys.genericKey(), null);
+  assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
+  assert.match((await keys.resolve('video')).held, /'the user main' is moderated/);
 });
 
 test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {
@@ -191,3 +179,41 @@ test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose chec
   keys.noteError(alt.id, 'HTTP 403: User is moderated');
   assert.deepEqual(await keys.downloadKeys(main.id), [], 'a held key is never a fallback');
 });
+
+test("Images on Studio's sign-in: still screened and approval-gated; at approval each approved file is served once at an unguessable loopback address and uploaded with Studio's upload_image, from a hub Studio only", async () => {
+  const { u, keys, assetCalls } = await setup({ deps: { hubUrl: () => 'http://127.0.0.1:4999' } });
+  await keys.assign('image', KEYS_STUDIO_SIGN_IN, u.hub.caller);
+  const fetched = [];
+  u.router.forward = async (name, args, o) => {
+    assert.equal(name, 'upload_image');
+    assert.equal(o.internal, true, 'an internal call: agents still never reach upload_image');
+    const [url] = args.imagePaths;
+    assert.match(url, /^http:\/\/127\.0\.0\.1:4999\/api\/uploads\/once\/[0-9a-f]{64}\.png$/);
+    const token = url.split('/').pop();
+    const first = u.feature.api.takeOnce(token);
+    fetched.push(first?.bytes.length ?? 0, u.feature.api.takeOnce(token));
+    return { content: [{ type: 'text', text: JSON.stringify({ [url]: 'rbxassetid://777' }) }] };
+  };
+  u.router.hubName = () => 'win';
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  const c = await card(u, 1);
+  assert.deepEqual([c.signer.label, c.signer.source, c.warning, c.grant], ["Studio's sign-in", 'studio', null, null]);
+  assert.equal(fetched.length, 0, 'nothing is served before approval');
+  const done = await u.feature.api.approve(1, u.hub);
+  assert.equal(done.state, 'completed', JSON.stringify(done.error));
+  assert.equal(done.result.items[0].id, '777');
+  assert.ok(fetched[0] > 0, 'served once');
+  assert.equal(fetched[1], null, 'and never again');
+  assert.equal(assetCalls().length, 0, 'no key upload');
+  assert.deepEqual(u.feature.api.list().history[0].uploadedAs, { userId: null, name: null, keyLabel: "Studio's sign-in", studio: true });
+
+  // A Studio on another machine can't reach the hub's loopback: refused with why, on the card and at approval.
+  u.router.hubName = () => 'agent';
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'b.png') }], model: MODEL });
+  assert.match((await card(u, 2)).warning, /only a Studio on the hub PC \(agent\)/);
+  const refused = await u.feature.api.approve(2, u.hub);
+  assert.equal(refused.state, 'failed');
+});
+
+/** @param {*} u @param {number} id */
+async function card(u, id) { return (await u.feature.api.listWithSigners()).pending.find((/** @type {*} */ r) => r.id === id); }

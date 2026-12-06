@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import {
-  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, KEYS_GENERIC_SLOT, KEYS_GENERIC_USE, KEYS_UNSLOTTED_KEY_FILLS_GENERIC,
+  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, ACCOUNTS_KEY_USE_LABELS, KEYS_GENERIC_USE,
 } from '../../constants/accounts.js';
 
 /**
@@ -28,6 +28,8 @@ import {
  */
 
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
+/** accounts.json's slots layout: 2 = no Generic slot, Place downloads and Publish apart (migrate()). */
+const SLOTS_VERSION = 2; // not-a-rule: file format version
 
 /** The secret names an account's values live under. */
 export const secretName = {
@@ -56,34 +58,38 @@ export class AccountStore {
     this.accounts = [];
     /** @type {string|null} */
     this.activeId = null;
-    /**
-     * Whether the Generic Open Cloud key may sign a use whose slot is empty
-     * (the Keys feature sets it: its last check has the use's scopes). Unset,
-     * it may. @type {((key: KeyRecord, use: string) => Promise<{ok: boolean, why?: string}>)|null}
-     */
-    this.genericCovers = null;
+    /** What migrate() changed on this load, for the Keys feature's Activity line ([] when nothing). @type {string[]} */
+    this.migrated = [];
     this.load();
-    if (this.fillGeneric()) this.save();
   }
 
   /**
-   * A key in no slot goes into the Generic Open Cloud slot when nothing is
-   * there (KEYS_UNSLOTTED_KEY_FILLS_GENERIC): v2's general key, a first key.
-   * The active account's keys first. True when a key moved.
+   * Brings a saved slot layout up to SLOTS_VERSION, once (a file already at it is left alone, so a slot the user empties stays empty):
+   * the retired Generic Open Cloud mark (KEYS_GENERIC_USE) comes off every key and nothing takes its place, and the key in Place
+   * downloads also goes in the new Publish slot (both were one Place downloads slot before). True when the file must be saved.
+   * @param {*} saved the file as read ({} when there was none)
    */
-  fillGeneric() {
-    if (!KEYS_UNSLOTTED_KEY_FILLS_GENERIC) return false;
-    const all = [this.active(), ...this.accounts].filter(Boolean).flatMap((/** @type {*} */ a) => a.keys ?? []);
-    if (all.some((key) => key.uses?.includes(KEYS_GENERIC_USE))) return false;
-    const loose = all.find((key) => !key.uses?.length);
-    if (!loose) return false;
-    loose.uses = [KEYS_GENERIC_USE];
+  migrate(saved) {
+    if (saved.slotsVersion >= SLOTS_VERSION) return false;
+    const keys = this.accounts.flatMap((a) => a.keys ?? []);
+    for (const key of keys) {
+      if (!key.uses?.includes(KEYS_GENERIC_USE)) continue;
+      key.uses = key.uses.filter((u) => u !== KEYS_GENERIC_USE);
+      this.migrated.push(`key ${key.label || key.id} left the retired Generic Open Cloud slot`);
+    }
+    const place = keys.find((key) => key.uses?.includes('place'));
+    if (place && !keys.some((key) => key.uses?.includes('publish'))) {
+      place.uses = [...place.uses, 'publish'];
+      this.migrated.push(`key ${place.label || place.id} now fills both ${ACCOUNTS_KEY_USE_LABELS.place} and ${ACCOUNTS_KEY_USE_LABELS.publish}`);
+    }
     return true;
   }
 
   load() {
+    /** @type {*} */
+    let saved = null;
     try {
-      const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       this.accounts = Array.isArray(saved.accounts) ? saved.accounts : [];
       this.activeId = saved.activeId || null;
     } catch {
@@ -91,11 +97,12 @@ export class AccountStore {
       this.activeId = null;
     }
     if (!this.get(this.activeId)) this.activeId = this.accounts[0]?.id || null;
+    if (saved && this.migrate(saved)) this.save();
   }
 
   save() {
     const temp = `${this.file}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ activeId: this.activeId, accounts: this.accounts }, null, 2)}\n`, { mode: OWNER_ONLY });
+    fs.writeFileSync(temp, `${JSON.stringify({ activeId: this.activeId, slotsVersion: SLOTS_VERSION, accounts: this.accounts }, null, 2)}\n`, { mode: OWNER_ONLY });
     fs.renameSync(temp, this.file);
   }
 
@@ -151,16 +158,13 @@ export class AccountStore {
         if (id) await this.secrets.delete(secretName.key(account.id, id));
       } else {
         let key = account.keys.find((entry) => entry.id === id);
-        const added = !key;
         if (!key) {
           key = { id: crypto.randomUUID(), label: '', uses: [] };
           account.keys.push(key);
         }
         if (label !== undefined) key.label = String(label).trim();
-        // The Keys tab's Generic Open Cloud slot is a use too (KEYS_GENERIC_USE): the fallback for an empty slot (ACCOUNTS_KEYS_PICK_ORDER).
-        if (Array.isArray(uses)) key.uses = uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use) || (KEYS_GENERIC_SLOT && use === KEYS_GENERIC_USE));
-        // A new key in no slot fills an empty Generic slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC).
-        if (added && !key.uses.length && KEYS_UNSLOTTED_KEY_FILLS_GENERIC && ![...this.accounts, account].some((a) => a.keys?.some((k) => k.uses?.includes(KEYS_GENERIC_USE)))) key.uses = [KEYS_GENERIC_USE];
+        // Only real slots (ACCOUNTS_KEYS_USES): the retired Generic one (KEYS_GENERIC_USE) is dropped; a new key in no slot stays in none.
+        if (Array.isArray(uses)) key.uses = [...new Set(uses.filter((use) => ACCOUNTS_KEYS_USES.includes(use)))];
         if (value && clean(value)) await this.secrets.set(secretName.key(account.id, key.id), clean(value));
       }
     }
@@ -184,8 +188,7 @@ export class AccountStore {
 
   /**
    * The key to sign a kind of request with, in ACCOUNTS_KEYS_PICK_ORDER: the
-   * one in that use's slot, else the Generic Open Cloud one when it has the
-   * use's scopes. '' when none (whyNoKey says why).
+   * one in that use's slot, and nothing else. '' when none (whyNoKey says why).
    * @param {Account|null} account @param {string|null} use
    */
   async keyFor(account, use) {
@@ -232,11 +235,6 @@ export class AccountStore {
     /** @type {Record<string, () => Promise<KeyRecord|undefined>>} */
     const pickers = {
       scoped: async () => (use ? withValue.find((key) => key.uses?.includes(use)) : undefined),
-      generic: async () => {
-        const key = withValue.find((k) => k.uses?.includes(KEYS_GENERIC_USE));
-        if (!key || !use || use === KEYS_GENERIC_USE) return key;
-        return !this.genericCovers || (await this.genericCovers(key, use)).ok ? key : undefined;
-      },
     };
     for (const step of ACCOUNTS_KEYS_PICK_ORDER) {
       const key = await pickers[step]?.();
@@ -246,18 +244,13 @@ export class AccountStore {
   }
 
   /**
-   * Why nothing signs a use, for a person: no key in its slot, and the
-   * Generic Open Cloud slot empty or its key without the scopes. '' when a key
-   * does. @param {Account|null} account @param {string|null} use
+   * Why nothing signs a use, for a person: no key in its slot (nothing falls
+   * through to another). '' when a key does. @param {Account|null} account @param {string|null} use
    */
   async whyNoKey(account, use) {
     if (await this.pick(account, use)) return '';
-    const slot = use ? `no key in the ${use} slot` : 'no key for this';
-    if (!KEYS_GENERIC_SLOT) return `${slot}: drop a key on it in Keys`;
-    const generic = (account?.keys ?? []).find((k) => k.uses?.includes(KEYS_GENERIC_USE));
-    if (!generic || !(await this.secrets.has(secretName.key(account?.id ?? '', generic.id)))) return `${slot}, and the Generic Open Cloud slot is empty`;
-    const covers = this.genericCovers && use ? await this.genericCovers(generic, use) : { ok: true };
-    return `${slot}, and the Generic Open Cloud key "${generic.label || 'Unnamed key'}" ${covers.why || 'cannot sign it'}`;
+    const label = use ? /** @type {Record<string, string>} */ (ACCOUNTS_KEY_USE_LABELS)[use] || use : '';
+    return label ? `no key in the Keys tab's ${label} slot` : 'no key for this';
   }
 
   /** @param {Account|null} account */

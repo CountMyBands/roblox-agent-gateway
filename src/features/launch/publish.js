@@ -8,7 +8,8 @@
 //   2. that version is downloaded (the test copies' download: the active
 //      upload account's place key, else its cookie);
 //   3. it is posted to Open Cloud Place Publishing as a Published version,
-//      signed with the active account's place key (universe-places:write).
+//      signed with the Keys tab's Publish key (universe-places:write) and
+//      nothing else: never a download fallback, never a held key.
 //
 // Before the button is offered, the key is asked what it may do (Open Cloud's
 // key introspection); a key without universe-places:write disables Publish
@@ -60,11 +61,17 @@ async function errorOf(response) {
 /**
  * @param {object} o
  * @param {typeof fetch} [o.fetch]
- * @param {() => Promise<string>} o.key the active upload account's place key ('' when none)
+ * @param {() => Promise<string|{apiKey: string, why?: string}>} o.key the Publish slot's key ('' when none; {apiKey: '', why} when it can't sign, e.g. held)
  * @param {(placeId: number) => Promise<{bytes: Buffer}>} o.download Roblox's latest saved version of a place
  * @param {() => number} [o.now]
  */
 export function createPublisher({ fetch: doFetch = globalThis.fetch, key, download, now = Date.now }) {
+  /** The Publish key now, and why there is none. */
+  const keyNow = async () => {
+    const k = await key();
+    return typeof k === 'string' ? { apiKey: k, why: k ? null : STUDIO_USER_ACTION_TEXTS.publishNoKey } : { apiKey: k?.apiKey ?? '', why: k?.apiKey ? null : k?.why || STUDIO_USER_ACTION_TEXTS.publishNoKey };
+  };
+
   /** Each key's introspection answer (its scopes, never the key), by the key's hash. @type {Map<string, {at: number, body: *}>} */
   const asked = new Map();
 
@@ -95,8 +102,8 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
      * @param {number|null} [universeId] @returns {Promise<string|null>}
      */
     async whyNot(universeId = null) {
-      const apiKey = await key();
-      if (!apiKey) return STUDIO_USER_ACTION_TEXTS.publishNoKey;
+      const { apiKey, why } = await keyNow();
+      if (!apiKey) return why;
       const may = await mayPublish(apiKey, universeId);
       return may === 'no' ? STUDIO_USER_ACTION_TEXTS.publishNeedsScope
         : may === 'notThisGame' ? STUDIO_USER_ACTION_TEXTS.publishNotThisGame
@@ -111,8 +118,8 @@ export function createPublisher({ fetch: doFetch = globalThis.fetch, key, downlo
      * @returns {Promise<{ok: true, version: number|null, bytes: number}|{ok: false, error: string, busy?: boolean}>}
      */
     async publish({ placeId, universeId }) {
-      const apiKey = await key();
-      if (!apiKey) return { ok: false, error: STUDIO_USER_ACTION_TEXTS.publishNoKey };
+      const { apiKey, why } = await keyNow();
+      if (!apiKey) return { ok: false, error: why ?? STUDIO_USER_ACTION_TEXTS.publishNoKey };
       /** @type {Buffer} */
       let bytes;
       try {

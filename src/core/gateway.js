@@ -224,14 +224,23 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // The window buttons' answers name the window as Devices does: its place's name.
       windowName: (fullId) => S.place(fullId)?.place?.name ?? null,
-      // Publish: the window's place and universe, and the active upload account's place key.
+      // Publish: the window's place and universe, and the Keys tab's Publish key: that slot's key only, never a
+      // fallback; a held one signs nothing (KEYS_HOLD_MODERATED). Its read of the latest version is a place download.
       placeInfo: (fullId) => S.place(fullId)?.place ?? null,
       publishKey: async () => {
         const accounts = uploads?.service.accounts;
-        const account = accounts?.active() ?? null;
-        if (!accounts || !account) return '';
-        await accounts.markUsed(account, 'place').catch(() => {});
-        return accounts.keyFor(account, 'place');
+        if (!accounts) return '';
+        if (keysFeature) {
+          const signer = await keysFeature.resolve('publish').catch(() => null);
+          if (!signer) return '';
+          if (signer.held) return { apiKey: '', why: signer.held };
+          accounts.markKeyUsed(signer.keyId);
+          return accounts.keyValue(signer.keyId);
+        }
+        const account = accounts.active();
+        if (!account) return '';
+        await accounts.markUsed(account, 'publish').catch(() => {});
+        return accounts.keyFor(account, 'publish');
       },
       playtestHolder: (fullId) => playtests.playtests.holderOf(fullId),
       ...fd.launch,
@@ -274,16 +283,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     ...ctx,
     deps: {
       ...shared, launch: L, signIn: signIn.watch, projects,
-      // The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held one (KEYS_HOLD_MODERATED) is
-      // named, not used, and the download-only keys come from Keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS).
+      // The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT); a held key (KEYS_HOLD_MODERATED)
+      // is named, not used. Whenever those can't download (empty, held, refused), the download-only keys from Keys get a turn
+      // (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), so an empty slot no longer stops every test copy.
       credentials: async () => {
         const accounts = uploads?.service.accounts;
-        const account = accounts?.active() ?? null;
-        if (!accounts || !account) return {};
+        if (!accounts) return {};
+        const account = accounts.active();
         const signer = keysFeature ? await keysFeature.resolve('place').catch(() => null) : null;
-        if (!signer?.held) await accounts.markUsed(account, 'place').catch(() => {});
+        if (signer && !signer.held) accounts.markKeyUsed(signer.keyId);
+        else if (!keysFeature && account) await accounts.markUsed(account, 'place').catch(() => {});
         return {
-          apiKey: signer ? (signer.held ? '' : await accounts.keyValue(signer.keyId)) : await accounts.keyFor(account, 'place'),
+          apiKey: signer ? (signer.held ? '' : await accounts.keyValue(signer.keyId)) : keysFeature ? '' : await accounts.keyFor(account, 'place'),
           cookie: await accounts.cookieFor(account),
           keyId: signer?.keyId ?? '', label: signer?.label ?? '', held: signer?.held ?? '',
           fallbacks: async () => (keysFeature ? keysFeature.downloadKeys(signer?.keyId ?? null) : []),
@@ -306,13 +317,19 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   copiesFeature = testCopies;
 
   // 8. Uploads, screening and accounts.
-  uploads = createUploads({ ...ctx, deps: { ...shared, secrets, safeStorage: deps.safeStorage, requirePlace: (/** @type {string} */ fullId) => S.requirePlace(fullId), ...fd.uploads } });
+  uploads = createUploads({
+    ...ctx,
+    deps: {
+      ...shared, secrets, safeStorage: deps.safeStorage, requirePlace: (/** @type {string} */ fullId) => S.requirePlace(fullId),
+      // Images on Studio's sign-in: where a hub Studio fetches an approved image once (the hub's own loopback port).
+      hubUrl: () => (listening ? `http://127.0.0.1:${listening}` : null),
+      ...fd.uploads,
+    },
+  });
   const U = uploads;
   // The Keys tab: every secret in one place (the keys and cookie stay on the uploads account).
   const keys = createKeys({ uploads: U, secrets, dataDir: path.join(dataDir, 'uploads'), activity, ...shared, ...(deps.now ? { now: deps.now } : {}), ...fd.keys });
   keysFeature = keys;
-  // open_cloud_invoke signs with the Generic Open Cloud slot's key when there is one (else Studio's sign-in).
-  U.openCloud.useKeys({ genericKey: () => keys.genericKey(), recheck: async (/** @type {string} */ id) => { await keys.check(id); return keys.checkOf(id); } });
 
   // 9. copy_instance / paste_instance / insert_instance and their relay.
   const transfer = createTransfer({

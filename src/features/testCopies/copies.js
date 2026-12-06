@@ -34,7 +34,7 @@ import {
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -176,7 +176,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
-   * The active upload account's place key and cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED); keyId and label name the
+   * The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED); keyId and label name the
    * key, held says it is held (KEYS_HOLD_MODERATED), fallbacks are the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), and
    * noteError(keyId, error) holds a key Roblox refused as moderated (true when it was that).
    * @returns {Promise<{apiKey: string, cookie: string, keyId: string, label: string, held: string, fallbacks: () => Promise<{keyId: string, label: string, apiKey: string}[]>, noteError: (keyId: string, error: string) => boolean}>}
@@ -192,6 +192,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   // The place's latest saved version. A Team Create place saves itself every
   // few minutes, so this is close to what its editors see.
+  // Tried in turn: the Place downloads slot's key (unless held), the cookie (TEST_COPIES_DOWNLOAD_VIA's order), then, whenever
+  // those could not download for any reason (none there, held, moderated, refused, failed), each download-only key
+  // (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS). A key Roblox says is moderated is held on the spot (KEYS_HOLD_MODERATED).
   /** @param {number} placeId */
   async function download(placeId) {
     const c = await credentials();
@@ -204,17 +207,17 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const jar = cookie ? { via: 'cookie', url: fill(TEST_COPIES_DOWNLOAD_URL_COOKIE, { placeId }), headers: { Cookie: `.ROBLOSECURITY=${cookie}`, 'User-Agent': ACCOUNTS_COOKIE_USER_AGENT } } : null;
     for (const route of TEST_COPIES_DOWNLOAD_VIA === 'keyThenCookie' ? [key, jar] : [jar, key]) if (route) routes.push(route);
     const failures = [];
+    // The slot's own key is held, or Roblox just said its account is moderated.
     let moderated = Boolean(c.held);
-    // TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: whenever the Place downloads key cannot download (no key in the slot, held, or Roblox refused it),
-    // the download-only keys get a turn after the rest.
-    let fellBack = false;
-    const fallBack = async () => {
-      if (fellBack) return;
-      fellBack = true;
-      for (const k of await c.fallbacks()) routes.push(openCloud(k.apiKey, `Open Cloud key ${k.label} (download only)`, k.keyId));
-    };
-    if (!key) await fallBack();
-    for (const route of routes) {
+    let borrowed = false;
+    for (let i = 0; i < routes.length || !borrowed; i++) {
+      if (i >= routes.length) {
+        // The slot's routes are spent: the download-only keys get a turn (once).
+        borrowed = true;
+        for (const k of await c.fallbacks()) if (k.keyId !== c.keyId) routes.push(openCloud(k.apiKey, `Open Cloud key ${k.label} (download only)`, k.keyId));
+        if (i >= routes.length) break;
+      }
+      const route = routes[i];
       try {
         const location = deliveryLocation(JSON.parse((await fetchBytes(route.url, { ...route.headers, Accept: 'application/json' })).toString('utf8')));
         if (!location) throw new Error('Roblox gave no download location');
@@ -223,12 +226,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         return { bytes, via: route.via };
       } catch (e) {
         failures.push(`${route.via}: ${errText(e)}`);
-        // KEYS_HOLD_MODERATED: a key Roblox refuses as moderated is held.
-        const held = Boolean(route.keyId && c.noteError(route.keyId, errText(e)));
-        if (route === key) { moderated = moderated || held; await fallBack(); }
+        if (route.keyId && c.noteError(route.keyId, errText(e)) && route.keyId === c.keyId) moderated = true;
       }
     }
-    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : ' (the active account has neither an Open Cloud key nor a cookie, and no other key can read places)';
+    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : TEST_COPIES_DOWNLOAD_NOTHING_TEXT;
     if (moderated) throw Object.assign(new Error(fill(TEST_COPIES_DOWNLOAD_MODERATED_TEXT, { placeId, label: c.label || c.keyId, tried })), { moderated: true });
     throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }

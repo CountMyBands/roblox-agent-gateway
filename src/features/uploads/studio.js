@@ -8,12 +8,13 @@
 import { LUAU_CREATE_ANIMATION, LUAU_INSERT_ASSET, LUAU_PLACE_INFO, fillLuau, luauString, luauStringList } from './luau.js';
 import { textOf } from '../../core/text.js';
 import { HEALTH_PLACES_MAX_AGE_FOR_UPLOADS_MS } from '../../constants/health.js';
-import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED } from '../../constants/uploads.js';
+import { UPLOADS_INSERT_RETRY_ATTEMPTS, UPLOADS_INSERT_RETRY_DELAY_MS, UPLOADS_LUAU_ERROR_PREFIXES, UPLOADS_PLACE_REQUIRE_PUBLISHED, UPLOADS_STUDIO_IMAGE_TEXT, UPLOADS_STUDIO_IMAGE_TIMEOUT_MS } from '../../constants/uploads.js';
 
 /**
  * @typedef {{fullId: string, machine: string, studioId: string}} Target
  * @typedef {{placeId: number, universeId: number, creatorId: number, creatorType: 'User'|'Group', name: string}} PlaceInfo
- * @typedef {{call: (name: string, args: Record<string, *>) => Promise<*>, target?: (raw: *, tool: string) => Target}} RouterLike
+ * @typedef {{call: (name: string, args: Record<string, *>) => Promise<*>, target?: (raw: *, tool: string) => Target,
+ *   forward?: (name: string, args: Record<string, *>, o?: {internal?: boolean, timeoutMs?: number}) => Promise<*>}} RouterLike
  */
 
 const UPLOADS_LUAU_OUTPUT_PREVIEW = 500; // not-a-rule: how much unexpected script output an error message quotes (a format width), as v2
@@ -40,6 +41,26 @@ export function parseTarget(raw, example = 'machine') {
   // v2's words (server.js:2104), the example being this install's hub (P28).
   if (colon <= 0 || !fullId.slice(colon + 1)) return { problem: `Invalid target_studio_id '${fullId || '(missing)'}'. Call list_roblox_studios and use the full machine-prefixed id, for example '${example}:<id>'.` };
   return { fullId, machine: fullId.slice(0, colon), studioId: fullId.slice(colon + 1) };
+}
+
+/**
+ * The asset id in upload_image's answer for a URL: its map {url: 'rbxassetid://N'} (as JSON text, alone or in a sentence), else
+ * the only rbxassetid in it. @param {string} text @param {string} url @returns {string}
+ */
+export function assetIdFrom(text, url) {
+  const ids = (/** @type {*} */ v) => { const m = String(v ?? '').match(/(\d+)/); return m ? m[1] : null; };
+  const start = text.indexOf('{');
+  if (start >= 0) {
+    try {
+      const map = JSON.parse(text.slice(start, text.lastIndexOf('}') + 1));
+      const flat = map && typeof map === 'object' ? (map[url] ?? Object.values(map).find((v) => typeof v === 'string' && /rbxassetid:\/\//.test(v))) : null;
+      const id = ids(flat);
+      if (id) return id;
+    } catch { /* not JSON: read the text */ }
+  }
+  const all = [...text.matchAll(/rbxassetid:\/\/(\d+)/g)].map((m) => m[1]);
+  if (all.length === 1) return all[0];
+  throw new Error(`${UPLOADS_STUDIO_IMAGE_TEXT.noAnswer}${text ? ` (Studio said: ${text.slice(0, UPLOADS_LUAU_OUTPUT_PREVIEW)})` : ''}`);
 }
 
 /**
@@ -129,6 +150,19 @@ export function createStudioAccess({ router, now = Date.now, sleep = (ms) => new
      */
     createAnimations(target, { paths, description, groupId }) {
       return runLuauReport(target, LUAU_CREATE_ANIMATION, { PATHS: luauStringList(paths), DESCRIPTION: luauString(description), GROUP_ID: groupId ?? 'nil' }, UPLOADS_LUAU_ERROR_PREFIXES.animation);
+    },
+
+    /**
+     * Studio MCP's own upload_image for one approved image URL, as the Studio's signed-in user (the Images slot on Studio's sign-in).
+     * Sent as the gateway's internal call: agents can never call upload_image themselves (TOOLS_SHADOWED). The asset id, or throws.
+     * @param {Target} target @param {string} url
+     */
+    async uploadImage(target, url) {
+      if (typeof router.forward !== 'function') throw new Error("this gateway can't send Studio's upload_image");
+      const result = await router.forward('upload_image', { target_studio_id: target.fullId, imagePaths: [url] }, { internal: true, timeoutMs: UPLOADS_STUDIO_IMAGE_TIMEOUT_MS });
+      const text = textOf(result);
+      if (result?.isError) throw new Error(text || 'Studio refused the upload');
+      return assetIdFrom(text, url);
     },
   };
 }

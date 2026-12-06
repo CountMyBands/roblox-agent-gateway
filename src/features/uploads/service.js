@@ -51,12 +51,12 @@ import {
   UPLOADS_OWNER_REVIEW, UPLOADS_OWNER_REVIEW_BANNER_TEXT, UPLOADS_OWNER_REVIEW_CONFIRM_TEXT,
   UPLOADS_TEXT_HELD, UPLOADS_TEXT_HELD_CHOICES, UPLOADS_TEXT_HELD_WAIT, UPLOADS_TEXT_EARLY_KEPT, UPLOADS_TEXT_STATUS_TOOL, UPLOADS_TEXT_CANCEL_TOOL,
   UPLOADS_ALT_KEY_CREATES_AS_OWNER, UPLOADS_ALT_KEY_GRANT_SCOPE, UPLOADS_ALT_KEY_GRANT_TYPES, UPLOADS_ALT_KEY_NAME_CACHE_MS, UPLOADS_ALT_KEY_TEXT,
-  UPLOADS_ALT_KEY_WARN_EXPERIENCE,
+  UPLOADS_ALT_KEY_WARN_EXPERIENCE, UPLOADS_STUDIO_IMAGE_URL_TTL_MS, UPLOADS_STUDIO_IMAGE_TOKEN_BYTES, UPLOADS_STUDIO_IMAGE_TEXT,
 } from '../../constants/uploads.js';
 import { SCREENING_PROMPT } from '../../constants/screening.js';
 import {
   ACCOUNTS_CHANGE_ONLY_FROM_HUB, ACCOUNTS_COOKIE_ALLOWED, ACCOUNTS_COOKIE_VERIFY_ON_SAVE, SECRETS_STORE, ACCOUNTS_KEY_USE_LABELS, ACCOUNTS_KEYS_USES,
-  ACCOUNTS_USE_FOR_TYPE, KEYS_AUTO_GRANT, KEYS_SCOPES_FOR_USE,
+  ACCOUNTS_USE_FOR_TYPE, KEYS_SCOPES_FOR_USE,
 } from '../../constants/accounts.js';
 
 /** The uses whose requests create assets (Open Cloud's Assets API, scope asset:write), as against things made inside an experience. */
@@ -77,6 +77,7 @@ const ASSET_USES = new Set(Object.entries(KEYS_SCOPES_FOR_USE).filter(([, scopes
  *   resolve: (use: string) => Promise<Signer|null>,
  *   checkOf: (keyId: string) => {ok: boolean, scopes?: {name: string, operations: string[]}[]}|null,
  *   check?: (keyId: string) => Promise<*>,
+ *   viaStudio?: (use: string) => boolean,
  *   noteError?: (keyId: string, error: string) => boolean,
  * }} KeysHook  the Keys tab (features/keys), bound by the integrator: service.useKeys(hook)
  */
@@ -300,12 +301,12 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       if (!UPLOADS_ALT_KEY_CREATES_AS_OWNER) return { creator: own, grant: null, warning: null };
       const creator = { type: 'user', id: ownerId };
       if (!kind || !UPLOADS_ALT_KEY_GRANT_TYPES.includes(kind)) return { creator, grant: null, warning: null };
-      const on = KEYS_AUTO_GRANT;
-      const auto = on && keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
+      // the user (2026-12-06): no switch; approving an alt's upload grants it whenever its key may (asset-permissions:write).
+      const auto = keyHas(/** @type {Signer} */ (signer).keyId, UPLOADS_ALT_KEY_GRANT_SCOPE);
       return {
         creator,
         grant: { needed: true, universeId: String(place.universeId), experienceName: experience, assetType: kind, auto, ...(auto ? { text: fill(UPLOADS_ALT_KEY_TEXT.granted, { experience }) } : {}) },
-        warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: on ? UPLOADS_ALT_KEY_TEXT.grantScope : UPLOADS_ALT_KEY_TEXT.grantOff }),
+        warning: auto ? null : fill(UPLOADS_ALT_KEY_TEXT.ungranted, { owner, experience, why: UPLOADS_ALT_KEY_TEXT.grantScope }),
       };
     }
     if (!UPLOADS_ALT_KEY_WARN_EXPERIENCE) return { creator: own, grant: null, warning: null };
@@ -313,20 +314,37 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return { creator: own, grant: null, warning: fill(UPLOADS_ALT_KEY_TEXT.experience, { owner, creator: creatorName, experience }) };
   }
 
+  /** The hub machine's name, when the router knows it. @returns {string|null} */
+  const hubName = () => (typeof router?.hubName === 'function' ? router.hubName() : null);
+
   /**
-   * Who SIGNS the upload is the key the Keys tab resolves for its use (signerFor); who OWNS it is the place's creator,
+   * Who SIGNS the upload is the key the Keys tab resolves for its use (signerFor), or Studio's sign-in where its slot is set to it
+   * (KEYS_STUDIO_SIGN_IN_OPTIONAL: Images through Studio's upload_image, only from a hub Studio); who OWNS it is the place's creator,
    * or the key's owner for an alt's asset upload (ownership).
-   * @param {PlaceInfo|null} place @param {string|null} kind @param {string} [experienceName]
+   * @param {PlaceInfo|null} place @param {string|null} kind @param {string} [experienceName] @param {string|null} [machine] the request's Studio's machine
    */
-  async function credentialsNow(place, kind, experienceName) {
+  async function credentialsNow(place, kind, experienceName, machine = null) {
     const account = accounts.active();
     const described = await accounts.describe(account);
     const use = useOf(kind);
+    const viaStudio = Boolean(use && kind === 'Images' && keysHook?.viaStudio?.(use));
+    if (viaStudio) {
+      const hub = hubName();
+      const studioWhy = machine && hub && machine !== hub ? fill(UPLOADS_STUDIO_IMAGE_TEXT.notHub, { hub, machine }) : '';
+      /** @type {Signer} */
+      const signer = /** @type {*} */ ({ keyId: null, label: UPLOADS_STUDIO_IMAGE_TEXT.signer, owner: null, source: 'studio', studio: true });
+      return {
+        accountId: account?.id || null, label: UPLOADS_STUDIO_IMAGE_TEXT.signer, userId: null, apiKey: '', keyWhy: studioWhy, studio: true, studioWhy,
+        cookie: '', cookieAllowed: ACCOUNTS_COOKIE_ALLOWED, signer, creator: place ? placeOwner(place) : null, grant: null, altWarning: null,
+      };
+    }
     const signer = await signerFor(use);
     const cookieAllowed = ACCOUNTS_COOKIE_ALLOWED;
     const plan = place ? await ownership(place, kind, signer, experienceName) : null;
     return {
       accountId: account?.id || null,
+      studio: false,
+      studioWhy: '',
       label: signer?.owner?.name || described?.label || 'no account selected',
       userId: signer?.owner?.userId ?? (described?.userId ? String(described.userId) : null),
       // KEYS_HOLD_MODERATED: a held key signs nothing, and nothing else signs in its place.
@@ -344,7 +362,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   /** What is missing, phrased for a person. Never thrown at request time. @param {*} credentials @param {{cookie?: boolean}} [needs] */
   function credentialProblems(credentials, { cookie = false } = {}) {
     const problems = [];
-    if (!credentials.apiKey) problems.push(credentials.keyWhy || 'no Open Cloud API key for this kind of asset');
+    if (credentials.studio) { if (credentials.studioWhy) problems.push(credentials.studioWhy); } else if (!credentials.apiKey) problems.push(credentials.keyWhy || 'no Open Cloud API key for this kind of asset');
     if (cookie && !credentials.cookie) {
       problems.push(credentials.cookieAllowed ? 'no .ROBLOSECURITY cookie on the active account (badge icons need one)' : 'a .ROBLOSECURITY cookie is not allowed in Settings (badge icons need one)');
     }
@@ -356,13 +374,13 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
    * as (uploadedAs, History). @param {PlaceInfo} place @param {string} kind @param {{cookie?: boolean}} [needs] @param {*} [record]
    */
   async function requireCredentials(place, kind, needs = {}, record = null) {
-    const credentials = await credentialsNow(place, kind, record?.project?.game?.name);
+    const credentials = await credentialsNow(place, kind, record?.project?.game?.name, record?.project?.machine ?? null);
     const problems = credentialProblems(credentials, needs);
     if (UPLOADS_CREDENTIALS_CHECK_AT_APPROVAL && problems.length) throw new Error(fill(UPLOADS_TEXT_CREDENTIAL_FIX, { problems: problems.join('; ') }));
-    if (record && credentials.signer) record.uploadedAs = { userId: credentials.userId, name: credentials.signer.owner?.name ?? null, keyLabel: credentials.signer.label };
+    if (record && credentials.signer) record.uploadedAs = { userId: credentials.userId, name: credentials.signer.owner?.name ?? null, keyLabel: credentials.signer.label, ...(credentials.studio ? { studio: true } : {}) };
     // The Keys tab's "last used": the key that signs this kind of upload, now that it is about to leave.
     try {
-      if (credentials.signer) accounts.markKeyUsed(credentials.signer.keyId);
+      if (credentials.studio) { /* Studio's sign-in: no key to mark */ } else if (credentials.signer) accounts.markKeyUsed(credentials.signer.keyId);
       else await accounts.markUsed(accounts.active(), useOf(kind));
     } catch { /* a note, never a reason to stop */ }
     return credentials;
@@ -401,9 +419,9 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (!p?.universeId) return { signer: null, creator: null, grant: null, warning: null };
     /** @type {PlaceInfo} */
     const place = /** @type {*} */ ({ placeId: p.placeId, universeId: p.universeId, name: p.name, creatorType: p.creatorType, creatorId: p.creatorId });
-    const c = await credentialsNow(place, request.type, p.game?.name);
+    const c = await credentialsNow(place, request.type, p.game?.name, p.machine ?? null);
     const creator = c.creator ? { ...c.creator, name: await nameOf(c.creator) } : null;
-    return { signer: c.signer, creator, grant: c.grant, warning: (!c.apiKey && c.keyWhy) || c.altWarning || null };
+    return { signer: c.signer, creator, grant: c.grant, warning: (c.studio ? c.studioWhy || null : !c.apiKey && c.keyWhy) || c.altWarning || null };
   }
 
   /** @param {*} credentials @param {{cookie?: boolean}} [needs] */
@@ -428,7 +446,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     let place;
     try { place = await studio.requirePlace(target); } catch (error) { throw new ToolError(errorText(error)); }
     const [game, icon, creatorLabel] = await Promise.all([roblox.gameInfo(place.universeId), roblox.gameIcon(place.universeId), roblox.creatorLabel(placeOwner(place))]);
-    const credentials = await credentialsNow(place, kind, game?.name);
+    const credentials = await credentialsNow(place, kind, game?.name, target.machine);
     const project = {
       target: target.fullId, machine: target.machine, placeId: place.placeId, universeId: place.universeId, name: place.name,
       creatorType: place.creatorType, creatorId: place.creatorId,
@@ -580,6 +598,40 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     return { items: results, uploaded: results.length - failed.length, failed: failed.length, account };
   }
 
+  // ---------------------------------------- Images through Studio's sign-in
+
+  /**
+   * Approved images waiting for Studio's upload_image to fetch them, by unguessable token: each served once (takeOnce), and
+   * forgotten after UPLOADS_STUDIO_IMAGE_URL_TTL_MS whether fetched or not. Never a request's file before its approval.
+   * @type {Map<string, {bytes: Buffer, type: string, expires: number}>}
+   */
+  const onceFiles = new Map();
+  const sweepOnce = () => { for (const [t, f] of onceFiles) if (f.expires <= now()) onceFiles.delete(t); };
+  /** @param {string} file */
+  const imageType = (file) => ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.bmp': 'image/bmp', '.tga': 'image/x-tga' })[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+
+  /**
+   * Uploads one approved image with Studio's upload_image (as the Studio's signed-in user): the file is served once at
+   * {hub}/api/uploads/once/<token> on the hub's loopback port, so only a hub Studio can fetch it. The asset id, or throws.
+   * @param {Target} target @param {string} file @param {Buffer|undefined} content
+   */
+  async function uploadImageViaStudio(target, file, content) {
+    const base = deps.hubUrl?.() ?? null;
+    if (!base) throw new Error(UPLOADS_STUDIO_IMAGE_TEXT.noPort);
+    const hub = hubName();
+    if (hub && target.machine !== hub) throw new Error(fill(UPLOADS_STUDIO_IMAGE_TEXT.notHub, { hub, machine: target.machine }));
+    sweepOnce();
+    const token = crypto.randomBytes(UPLOADS_STUDIO_IMAGE_TOKEN_BYTES).toString('hex');
+    const bytes = Buffer.isBuffer(content) ? content : fs.readFileSync(file);
+    onceFiles.set(token, { bytes, type: imageType(file), expires: now() + UPLOADS_STUDIO_IMAGE_URL_TTL_MS });
+    const url = `${base}/api/uploads/once/${token}${path.extname(file).toLowerCase()}`;
+    try {
+      return await studio.uploadImage(target, url);
+    } finally {
+      onceFiles.delete(token);
+    }
+  }
+
   // ------------------------------------------------------- media uploads
 
   /**
@@ -602,11 +654,14 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         if (skipped) { results.push({ index, asset: job.asset, name: job.name, ok: false, error: skipped }); continue; }
         progress(`Uploading ${index + 1} of ${jobs.length} as ${nowCreds.label}: ${job.name}`);
         try {
-          const assetId = await roblox.createAsset({
-            apiKey: nowCreds.apiKey, assetType, displayName: job.name, description: job.description, creator: /** @type {*} */ (nowCreds.creator),
-            filePath: approved.files[index], fileContent: media[index],
-            onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
-          });
+          // Images on Studio's sign-in (KEYS_STUDIO_SIGN_IN_OPTIONAL): the approved file, once, through Studio's upload_image.
+          const assetId = nowCreds.studio
+            ? await uploadImageViaStudio(target, approved.files[index], media[index])
+            : await roblox.createAsset({
+              apiKey: nowCreds.apiKey, assetType, displayName: job.name, description: job.description, creator: /** @type {*} */ (nowCreds.creator),
+              filePath: approved.files[index], fileContent: media[index],
+              onTick: (attempt) => progress(`${job.name}: waiting for Roblox to finish processing (${Math.round((attempt * UPLOADS_ROBLOX_POLL_MS) / 1000)}s)...`),
+            });
           ledger.record(job.probe.hash, { assetId, assetType, name: job.name, universeId: place.universeId, creatorType: place.creatorType, creatorId: place.creatorId });
           /** @type {Record<string, *>} */
           const entry = { index, asset: job.asset, name: job.name, ok: true, id: assetId, reference: `rbxassetid://${assetId}` };
@@ -1758,6 +1813,19 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       return { path: file, headers: UPLOADS_FILE_PREVIEW_HEADERS };
     },
 
+    /**
+     * An approved image Studio's upload_image is fetching (uploadImageViaStudio): its bytes and type, once; null for an unknown,
+     * used or expired token (UPLOADS_STUDIO_IMAGE_URL_TTL_MS). The token may carry the file's extension.
+     * @param {string} raw
+     */
+    takeOnce(raw) {
+      const token = String(raw ?? '').replace(/\.[a-z]+$/i, '');
+      const f = onceFiles.get(token);
+      if (!f) return null;
+      onceFiles.delete(token);
+      return f.expires > now() ? { bytes: f.bytes, type: f.type } : null;
+    },
+
     accounts: {
       /** Every account without its secrets: "set 2 days ago", never the value. */
       list: () => accountsView(),
@@ -1987,7 +2055,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   return {
     tools,
     api,
-    /** Binds the Keys tab: which key signs each use, its checks, the auto-grant switch (KeysHook). @param {KeysHook} hook */
+    /** Binds the Keys tab: which key signs each use, its checks, Studio's sign-in where chosen (KeysHook). @param {KeysHook} hook */
     useKeys(hook) { keysHook = hook; },
     handleTool,
     describeOutcome,

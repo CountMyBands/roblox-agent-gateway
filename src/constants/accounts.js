@@ -30,18 +30,18 @@ export const ACCOUNTS_FIRST_BECOMES_ACTIVE = true;
 /**
  * What a key can be marked for.
  *
- * Why: Open Cloud keys carry their own permissions, so each key is marked with the kinds of request it may sign ("place" = test-copy downloads).
+ * Why: Open Cloud keys carry their own permissions, so each key is marked with the kinds of request it may sign ("place" = place downloads for test copies and Publish's read, "publish" = the window panel's Publish; split 2026-12-06, the user: a download-only fallback must never publish).
  * v2: lib/assets/accounts.js:21-32
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule accounts.keys.uses.
  */
-export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place']);
+export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'publish']);
 
 /**
- * Which key signs a request.
+ * Which key signs a request: only the key in that use's slot. An empty slot signs nothing and the request is refused, saying why; nothing
+ * falls through to another slot or key. (Place downloads alone may borrow a download-only key: TEST_COPIES_DOWNLOAD_FALLBACK_KEYS.)
  *
- * Why: One slot per job (the user): the key in that use's slot, else none (the upload is refused, saying why). No other key signs; the Generic
- * Open Cloud slot that once covered the gaps is gone (KEYS_GENERIC_SLOT, the user 2026-12-05), and a key in no slot signs nothing.
+ * Why: the user (2026-12-06): the Generic Open Cloud slot is gone, and a key never lands anywhere by itself. It was ['scoped', 'generic'].
  * v2: lib/assets/accounts.js:149-155 (scoped, general, legacyApiKey)
  * Was the fixed rule accounts.keys.pickOrder.
  */
@@ -107,7 +107,7 @@ export const ACCOUNTS_USE_FOR_TYPE = Object.freeze({
  */
 export const ACCOUNTS_KEY_USE_LABELS = Object.freeze({
   image: 'Images', audio: 'Audio', video: 'Video', model: 'Models', animation: 'Animations',
-  gamepass: 'Gamepasses', product: 'Developer products', badge: 'Badges', place: 'Place downloads',
+  gamepass: 'Gamepasses', product: 'Developer products', badge: 'Badges', place: 'Place downloads', publish: 'Publish',
 });
 
 /**
@@ -187,11 +187,16 @@ export const KEYS_INTROSPECT_URL = 'https://apis.roblox.com/api-keys/v1/introspe
 export const KEYS_CHECK_TIMEOUT_MS = 15_000;
 
 /**
- * The Open Cloud permissions each use of a key needs (scope name and operation, as introspection names them).
+ * The Open Cloud permissions each slot's key needs (scope name and operation, as introspection names them): GET /api/keys slots[].needs,
+ * the key cards' "missing <scope>" chips, and the slot pickers' warnings all read this one list.
  *
- * Why: A key marked for an upload kind but missing its permission fails only when an upload is approved; the Keys tab shows the missing one as a grey chip first.
+ * Why: A key in a slot but missing its permission fails only when an upload is approved; the Keys tab warns before the pick and flags the slot after.
  * v2: none
- * Platform fact (Studio, Roblox or the OS): Roblox's scopes reference (create.roblox.com/docs/cloud/reference/scopes): asset uploads need asset write (and read for the operation), game passes game-pass write, developer products developer-product write, badges legacy-universe.badge write, place downloads legacy-asset manage, publishing universe-places write.
+ * Platform fact (Studio, Roblox or the OS): Roblox's scopes reference (create.roblox.com/docs/cloud/reference/scopes, read 2026-12-06):
+ * POST /assets/v1/assets is asset:write and reading the asset back asset:read; game passes game-pass:read/write; developer products
+ * developer-product:read/write; POST /legacy-badges/v1/universes/{id}/badges (and its PATCH) legacy-universe.badge:manage-and-spend-robux;
+ * GET /asset-delivery-api/v1/assetId/{id} legacy-asset:manage; POST /universes/v1/{u}/places/{p}/versions universe-places:write.
+ * Animations take no key (KEYS_STUDIO_SIGN_IN_USES).
  * Applies to: Keys
  */
 export const KEYS_SCOPES_FOR_USE = Object.freeze({
@@ -199,12 +204,23 @@ export const KEYS_SCOPES_FOR_USE = Object.freeze({
   audio: [['asset', 'read'], ['asset', 'write']],
   video: [['asset', 'read'], ['asset', 'write']],
   model: [['asset', 'read'], ['asset', 'write']],
-  animation: [['asset', 'read'], ['asset', 'write']],
-  gamepass: [['game-pass', 'write']],
-  product: [['developer-product', 'write']],
-  badge: [['legacy-universe.badge', 'write']],
-  place: [['legacy-asset', 'manage'], ['universe-places', 'write']],
+  animation: [],
+  gamepass: [['game-pass', 'read'], ['game-pass', 'write']],
+  product: [['developer-product', 'read'], ['developer-product', 'write']],
+  badge: [['legacy-universe.badge', 'manage-and-spend-robux']],
+  place: [['legacy-asset', 'manage']],
+  publish: [['universe-places', 'write']],
 });
+
+/**
+ * The slots whose key also grants the place's experience "Use" of what it uploads when the key is an alt's (UPLOADS_ALT_KEY_GRANT_TYPES):
+ * GET /api/keys slots[].grantNeeds is UPLOADS_ALT_KEY_GRANT_SCOPE on these. Lacking it, the upload still goes; the card says the owner must grant it.
+ *
+ * Why: the user (2026-12-06): show the grant's scope under the slots that need it, apart from the scopes every upload needs.
+ * Platform fact (Studio, Roblox or the OS): PATCH /asset-permissions-api/v1/assets/permissions is asset-permissions:write.
+ * Applies to: Keys
+ */
+export const KEYS_GRANT_USES = Object.freeze(['audio', 'video', 'model']);
 
 /**
  * The gateway's own secrets the Keys tab lists, read-only: the secret's name (or, ending in '.', its prefix) and what it is.
@@ -222,60 +238,32 @@ export const KEYS_GATEWAY_SECRETS = Object.freeze([
 ]);
 
 /**
- * The Keys tab's Generic Open Cloud slot: a key pinned to it signs agents' Open Cloud calls (open_cloud_invoke) and every upload whose own slot is empty; empty, those Open Cloud calls keep Studio's own sign-in.
+ * The retired Generic Open Cloud slot's stored use id: a key still marked with it (accounts.json) loses the mark on load, and nothing
+ * takes its place: empty slots refuse (ACCOUNTS_KEYS_PICK_ORDER) and open_cloud_invoke always goes through Studio's sign-in.
  *
- * Why: the user (2026-12-05): "we can just have a generic Open Cloud key option that you can drag into each of the things we'd use keys for". Order for every use: its own slot, then this one, then (non-upload Open Cloud calls only) Studio's sign-in (ACCOUNTS_KEYS_PICK_ORDER).
+ * Why: the user (2026-12-06): "Remove the Generic Open Cloud slot"; a key never lands in a slot by itself any more (the first key, or v2's
+ * general key, used to fill it).
  * v2: none
  * Applies to: Keys, open_cloud_invoke
  */
 export const KEYS_GENERIC_USE = 'openCloud';
 
 /**
- * Whether the Keys tab has the Generic Open Cloud slot (KEYS_GENERIC_USE). Off: open_cloud_invoke always signs with Studio's sign-in (its
- * upload gate, UPLOADS_OPEN_CLOUD_GATED, and the Activity line per write stay), an empty upload slot refuses with no fall-through, and a key
- * stored in the Generic slot is taken out of it at start (Activity says so) and signs nothing until it is dropped on a slot.
- *
- * Why: the user (2026-12-05) had the row removed: one key per slot, nothing signing in the gaps.
- * Learned from: 2026-12-05, the user's Keys screenshot (orchestrator)
- * Applies to: Keys, open_cloud_invoke, every upload tool
- */
-export const KEYS_GENERIC_SLOT = false;
-
-/**
- * A key in no slot goes into the Generic Open Cloud slot when that slot is empty: v2's "marked for everything" key and the first key added.
- * Off with KEYS_GENERIC_SLOT (the user 2026-12-05): a new key lands in no slot by itself.
- *
- * Why: Only a slot's key signs (ACCOUNTS_KEYS_PICK_ORDER), so a key in no slot would sign nothing; this keeps the keys carried from v2 and a first pasted key working, and shows it where the user can drag it out.
- * v2: lib/assets/accounts.js:149-155 (the general key)
- * Applies to: Keys, uploads
- */
-export const KEYS_UNSLOTTED_KEY_FILLS_GENERIC = false;
-
-/**
- * The generic slot's name in the Keys tab.
- *
- * Why: the user's words for it.
- * v2: none
- * Applies to: Keys
- */
-export const KEYS_GENERIC_LABEL = 'Generic Open Cloud';
-
-/**
- * The Keys slot picker's value for "Studio's sign-in" (POST /api/keys/slots/:use {keyId: 'studio'}; GET /api/keys slots[].studio).
+ * The Keys slot picker's value for "Studio's sign-in" (POST /api/keys/uses/:use {keyId: 'studio'}; GET /api/keys slots[].studio).
  *
  * Why: the user's rule (2026-12-05): never use the Roblox Studio MCP's own upload tools unless that asset type's slot is set to Studio's sign-in;
- * a slot with a key uses the key, a slot with nothing refuses. Only the uses in KEYS_STUDIO_SIGN_IN_USES may take it, since Studio has no
- * upload tool for the rest; an agent calling Studio's own upload_image is refused whatever the slots say (TOOLS_SHADOWED), so the approval gate stays on.
+ * a slot with a key uses the key, a slot with nothing refuses. Only the uses in KEYS_STUDIO_SIGN_IN_USES (fixed) and KEYS_STUDIO_SIGN_IN_OPTIONAL
+ * (a choice) may take it; an agent calling Studio's own upload_image is still refused whatever the slots say (TOOLS_SHADOWED), so the approval gate stays on.
  * Learned from: 2026-12-05, the user's answer 3 (orchestrator)
- * Applies to: Keys, upload_animations, upload_image
+ * Applies to: Keys, upload_animations, upload_images
  */
 export const KEYS_STUDIO_SIGN_IN = 'studio';
 
 /**
  * A key whose upload or place download Roblox refused with 403 "User is moderated" is held: nothing signs with it (no upload, no
  * open_cloud_invoke, no place download) until a person lifts the hold (Clear hold on its Keys card, POST /api/keys/:id/clear-hold). Never on
- * a timer, and never because a check of the key succeeds (KEYS_HOLD_CLEARS_ON_CHECK). Its slots stay on it, refused: never the Generic key
- * or Studio's sign-in instead. Place downloads alone may fall back (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS).
+ * a timer, and never because a check of the key succeeds (KEYS_HOLD_CLEARS_ON_CHECK). Its slots stay on it, refused: never another key
+ * or Studio's sign-in instead. Place downloads alone may borrow a download-only key (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS); Publish never does.
  *
  * Why: Roblox moderated the account behind mainaccount' key mid-upload (request 932, 2026-12-05 23:12Z: 7 of 10 went up, 3 got 403). Each further
  * upload with it can only fail, or add to that account's moderation record; only its owner can clear the notice on roblox.com.
@@ -315,20 +303,22 @@ export const KEYS_STUDIO_SIGN_IN_LABEL = "Studio's sign-in";
  */
 export const KEYS_STUDIO_SIGN_IN_USES = Object.freeze(['animation']);
 
-/** Why a key can't go in a Studio-only slot (KEYS_STUDIO_SIGN_IN_USES), or Studio's sign-in in a key slot; {label} is the use's. */
+/**
+ * The uses whose slot may be set to Studio's sign-in instead of a key (KEYS_STUDIO_SIGN_IN), as a choice beside the keys.
+ *
+ * Why: Images: Studio MCP's upload_image uploads from a URL as the Studio's signed-in user, so an approved image can go up with no key
+ * (UPLOADS_STUDIO_IMAGE_URL_TTL_MS); still screened and approval-gated. Place downloads and Publish are left out
+ * (KEYS_STUDIO_SIGN_IN_TEXT.place, .publish): Studio can do neither without a dialog, a window or a save.
+ * Platform fact (Studio, Roblox or the OS).
+ * Learned from: 2026-12-06, the user: "Studio's sign-in only where it truly works"
+ * Applies to: Keys, upload_images
+ */
+export const KEYS_STUDIO_SIGN_IN_OPTIONAL = Object.freeze(['image']);
+
+/** Why a key can't go in a Studio-only slot (KEYS_STUDIO_SIGN_IN_USES), or Studio's sign-in in a key slot; {label} is the use's. place and publish say why those two can't (GET /api/keys slots[].studioWhy). */
 export const KEYS_STUDIO_SIGN_IN_TEXT = Object.freeze({
   onlyStudio: "{label} upload only through Studio's sign-in: the gateway makes them inside the Studio, so no key signs them.",
   noStudio: "Studio has no upload tool for {label}, so its slot takes a key, or nothing (uploads are then refused).",
+  place: "Studio can't hand over a place file by itself: getting one means opening the place in a window (which takes focus) or saving it out through a dialog, so place downloads take a key (or the cookie).",
+  publish: "Studio publishes only through its Publish dialog, in the window, so Publish takes a key.",
 });
-
-/**
- * An approved upload an alt's key made (audio, video, animation or model) is granted "Use" in the place's experience, always: there is no
- * switch (the Keys tab's "Let my game use what an alt uploads" row is gone, and keys.json no longer keeps options).
- *
- * Why: the user chose it on (his answer 4 = A): an alt's audio, video, animation or model is useless in his game until it is granted. Then he had
- * the switch removed (2026-12-05). The grant can't be undone, so the approval card says so ("Grants <game> use (can't be undone)",
- * UPLOADS_ALT_KEY_TEXT.granted), and it happens only when he approves.
- * Learned from: 2026-12-05, alt-account keys (the user's answer 4 = A; his Keys screenshot: the row removed)
- * Applies to: uploads
- */
-export const KEYS_AUTO_GRANT = true;

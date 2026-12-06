@@ -231,6 +231,30 @@ test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: an empty Place downloads slot, or a ke
   assert.deepEqual(noted, ['k-x'], 'asked whether it was moderated; it was not');
 });
 
+test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, any reason (2026-12-06): an empty Place downloads slot with no cookie still downloads with a key that can read the place', async () => {
+  const roblox = moderatedRoblox();
+  const credentials = () => ({ apiKey: '', cookie: '', keyId: '', label: '', held: '', fallbacks: async () => [{ keyId: 'k-bands', label: 'altaccount', apiKey: 'BANDS' }], noteError: () => false });
+  const s = await setup({ deps: { fetch: roblox.fetch, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.snapshot.via, 'Open Cloud key altaccount (download only)');
+});
+
+test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, any reason: a slot key Roblox refuses (not moderated) falls back too; with nothing anywhere the error says what is missing', async () => {
+  const roblox = moderatedRoblox();
+  const refusing = async (url, init = {}) => (init.headers?.['x-api-key'] === 'NOPE' ? new Response(JSON.stringify({ errors: [{ message: 'Forbidden' }] }), { status: 403 }) : roblox.fetch(url, init));
+  const credentials = () => ({ apiKey: 'NOPE', keyId: 'k-1', label: 'one', fallbacks: async () => [{ keyId: 'k-1', label: 'one', apiKey: 'NOPE' }, { keyId: 'k-2', label: 'two', apiKey: 'GOOD' }], noteError: () => false });
+  const s = await setup({ deps: { fetch: refusing, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.snapshot.via, 'Open Cloud key two (download only)', 'the slot key is never retried as its own fallback');
+
+  const none = await setup({ deps: { fetch: roblox.fetch, credentials: () => ({ fallbacks: async () => [] }) } });
+  const n = await none.open({ project: 'harbor', open: false });
+  assert.equal(n.ok, false);
+  assert.match(n.error, /no key in the Place downloads slot, no cookie, and no other key with legacy-asset:manage/);
+});
+
 test('a place file on the hub is copied without downloading; the place comes from the project or place_id', async () => {
   const s = await setup();
   const src = path.join(s.dataDir, 'Saved.rbxlx');

@@ -40,7 +40,7 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_MAX_WAIT_MS, STUDIO_LAUNCH_
  * @property {(fullId: string) => {state: string, label?: string}|null} [playtestHolder]  the playtests feature
  * @property {(fullId: string) => string|null} [windowName]  the studios feature's place name for a window (the window buttons' answers)
  * @property {(fullId: string) => {placeId?: number|null, universeId?: number|null}|null} [placeInfo]  the studios feature's place for a window (Publish)
- * @property {() => Promise<string>} [publishKey]  the active upload account's place key, '' when none (Publish)
+ * @property {() => Promise<string|{apiKey: string, why?: string}>} [publishKey]  the Keys tab's Publish key, '' when none (Publish)
  * @property {import('./publish.js').Publisher|null} [publisher]  replaces the Open Cloud publisher (tests)
  *
  * @typedef {{name: string, description: string, inputSchema: *, readOnly: boolean, hidden?: boolean, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}} FeatureTool

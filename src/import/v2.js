@@ -288,7 +288,7 @@ const BACKEND_KEYS = new Set(['name', 'label', 'command', 'args', 'env', 'enable
 export const V2_IDS = {
   account: (/** @type {number} */ i) => `v2-account-${i + 1}`,
   key: (/** @type {number} */ j) => `v2-key-${j + 1}`,
-  /** v2's lone unscoped apiKey becomes a key in no slot, which fills an empty Generic Open Cloud slot (KEYS_UNSLOTTED_KEY_FILLS_GENERIC). */
+  /** v2's lone unscoped apiKey becomes a key in no slot: it signs nothing until someone puts it in one (ACCOUNTS_KEYS_PICK_ORDER). */
   legacyKey: 'v2-legacy-key',
 };
 

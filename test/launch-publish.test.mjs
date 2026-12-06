@@ -138,7 +138,7 @@ test('Publish refuses, and publishes nothing: a file, an unknown place, a playte
   assert.deepEqual(scoped.studios.saved, [], 'not even saved');
   const keyless = await setup({ key: '' });
   keyless.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
-  assert.equal((await keyless.check('win:mine')).publish.off, 'No Open Cloud key on the active upload account');
+  assert.equal((await keyless.check('win:mine')).publish.off, "No key in the Keys tab's Publish slot");
 });
 
 test("Roblox busy (409 \"Server is busy\", Jungle Base 2026-12-05): calm, nothing published, never retried by itself; Roblox's words kept for Technical", async () => {

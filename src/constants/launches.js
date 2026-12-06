@@ -836,7 +836,7 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   publishCopy: 'A test copy is never published',
   publishFile: 'Opened from a file, not from Roblox',
   publishNoPlace: 'The gateway does not know which place this is',
-  publishNoKey: 'No Open Cloud key on the active upload account',
+  publishNoKey: "No key in the Keys tab's Publish slot",
   publishNeedsScope: 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys',
   publishNotThisGame: "The key's universe-places Write does not include this game: add it at create.roblox.com › Open Cloud › API Keys",
   publishKeyOff: 'The Open Cloud key is turned off or expired: turn it on at create.roblox.com › Open Cloud › API Keys',
