@@ -21,7 +21,7 @@ import {
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
-  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED,
+  PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -899,6 +899,73 @@ test('PLAYTESTS_SCRIPTED_WARM_HANDOFF goes only to the same game on the same dev
   for (const go of gates.values()) go();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
   await s.feature.stop();
+});
+
+test('copies: n spreads suites only over slots free now; while anyone waits in line a game\'s suites share one copy, with a longer suite limit (PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: ['D'] });
+  const gates = new Map();
+  let free = false;
+  const s = setup({ projects, turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent })));
+  // One copy busy, two slots free: copies: 3 gets two.
+  await start({ suites: ['A'] }, 'busy');
+  await until(() => gates.size === 1);
+  const two = await start({ copies: 3 }, 'two');
+  await until(() => gates.size === 3);
+  assert.equal(s.feature.summary().running, 3);
+  // Every slot taken: the next asks for 3 and gets 1 (it waits for it); one more, with that one in line, gets 1 too.
+  const full = await start({ copies: 3 }, 'full');
+  const behind = await start({ copies: 3 }, 'behind');
+  assert.equal(full.state, 'queued');
+  const packs = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS');
+  assert.deepEqual(packs.map((e) => [e.detail.asked, e.detail.copies]), [[3, 2], [3, 1], [3, 1]]);
+  assert.match(packs[0].summary, /4 suites in 2 copies, not the 3 asked: 2 of 3 scripted copy slots are free$/);
+  assert.match(packs[2].summary, /4 suites in 1 copy, not the 3 asked: 1 run or copy waits in line$/);
+
+  free = true;
+  for (const go of gates.values()) go();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const answer = async (run) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {})));
+  const a2 = await answer(two);
+  assert.equal(a2.copies.length, 2);
+  assert.equal(a2.suites.passed, 4);
+  const a3 = await answer(behind);
+  assert.equal(a3.copies.length, 1);
+  assert.equal(a3.suites.passed, 4, 'every suite ran, in one copy');
+  assert.match(a3.packed, /^4 suites in 1 copy/);
+  assert.equal((await answer(full)).copies.length, 1);
+  // Line empty and slots free: as many copies as asked.
+  const t = setup({ projects });
+  const { value } = await t.run({ project: 'Game', copies: 3, unit: false });
+  assert.equal(value.copies.length, 3);
+  assert.equal(value.packed, undefined);
+});
+
+test('a packed copy waits for its suites as long as the copies it stands for would have', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: [] });
+  let t = Date.parse('2026-12-06T05:00:00Z');
+  const gates = new Map();
+  let free = false;
+  const s = setup({
+    projects, now: () => t,
+    turn: async (args) => { if (!free) await new Promise((r) => gates.set(args.target_studio_id, r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); },
+    // The packed run's copy (the 4th) never answers; each poll is a minute.
+    studio: (kind, target) => (kind === 'poll' && target === 'agent:copy4' ? (t += 60_000, 'PENDING') : undefined),
+  });
+  const start = async (args, intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent })));
+  for (let i = 0; i < PLAYTESTS_SCRIPTED_MAX_COPIES; i++) await start({ suites: ['A'] }, `busy ${i}`);
+  await until(() => gates.size === PLAYTESTS_SCRIPTED_MAX_COPIES);
+  const packed = await start({ copies: 3 }, 'packed');
+  free = true;
+  for (const go of gates.values()) go();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  const a = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: packed.run }, {})));
+  assert.deepEqual(a.copies.map((c) => c.target_studio_id), ['agent:copy4']);
+  const limit = 3 * PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS;
+  const timeout = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
+  assert.equal(timeout.detail.suiteTimeoutMs, limit, "three copies' worth");
+  assert.ok(a.copies[0].timing.suites >= limit / 1000, `waited the whole longer limit: ${a.copies[0].timing.suites} s`);
+  assert.match(JSON.stringify(a), new RegExp(`no answer within ${limit / 1000}s`));
 });
 
 // ------------------------------------------------------------ harness helpers

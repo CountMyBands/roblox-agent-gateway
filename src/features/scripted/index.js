@@ -41,7 +41,7 @@ import {
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
-  PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED,
+  PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -309,6 +309,28 @@ export function createFeature(ctx) {
     taker.resolve(entry);
     moved();
   }
+  /**
+   * How many copies a game's suites spread over now (PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS): one while anyone
+   * waits in line, else no more than the slots free now (warm copies give way, so theirs count as free).
+   * @param {number} asked @param {string} label @param {number} suiteCount
+   * @returns {{copies: number, packed: string|null}} packed: why fewer than asked
+   */
+  function copiesNow(asked, label, suiteCount) {
+    if (!PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS || asked <= 1) return { copies: asked, packed: null };
+    const waiting = slotQueue.length + openQueue.length + roomWaiting();
+    const free = PLAYTESTS_SCRIPTED_MAX_COPIES - running + warm.length;
+    const copies = waiting > 0 ? 1 : Math.max(1, Math.min(asked, free));
+    if (copies >= asked) return { copies, packed: null };
+    const why = waiting > 0
+      ? `${waiting} ${waiting === 1 ? 'run or copy waits' : 'runs or copies wait'} in line`
+      : `${Math.max(0, free)} of ${PLAYTESTS_SCRIPTED_MAX_COPIES} scripted copy slots ${free === 1 ? 'is' : 'are'} free`;
+    const packed = `${suiteCount} suites in ${copies} ${copies === 1 ? 'copy' : 'copies'}, not the ${asked} asked: ${why}`;
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS', action: 'other',
+      summary: `${label}: ${packed}`, detail: { asked, copies, waiting, free },
+    });
+    return { copies, packed };
+  }
   /** @param {string} label @returns {never} */
   function endForUpdate(label) {
     activity.decide({
@@ -497,9 +519,9 @@ export function createFeature(ctx) {
   /**
    * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, device, orientation, clip, onOpened }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, suiteTimeoutMs, device, orientation, clip, onOpened }) {
     /** @type {Record<string, number>} */
     const timing = {};
     /** @type {Record<string, *>} */
@@ -637,18 +659,18 @@ export function createFeature(ctx) {
             const sent = await luau(target, requestLuau(id, suites), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
             if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
             let raw = 'PENDING';
-            const deadline = now() + PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS;
+            const deadline = now() + suiteTimeoutMs;
             while (raw === 'PENDING' && now() < deadline) raw = (await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
             let response = null;
             try { response = JSON.parse(raw); } catch { /* not JSON */ }
             if (raw === 'PENDING') {
               activity.decide({
                 constant: 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
-                summary: `${label}: the suites gave no answer within ${round(PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / SECOND)} s`, detail: { suites },
+                summary: `${label}: the suites gave no answer within ${round(suiteTimeoutMs / SECOND)} s`, detail: { suites, suiteTimeoutMs },
               });
             }
             out.suiteReport = response?.Ok ? response.Result
-              : { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] };
+              : { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Status: 'fail', Message: response?.Error || (raw === 'PENDING' ? `no answer within ${round(suiteTimeoutMs / SECOND)}s` : raw.slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS)) }] };
             if (clip && !out.clipError) {
               // Through the router, so the recordings hook copies the clip to <data>/recordings/<id>/ on the hub as it does for video_capture.
               const stopped = await call('video_capture', { target_studio_id: target, is_start: false, datamodel_type: 'Client' });
@@ -730,11 +752,14 @@ export function createFeature(ctx) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: tests.units.map((u) => u.name), suites: available } };
     }
     const code = await codeInfo(repoDir, git);
-    const copies = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, suites.length)));
+    const asked = Math.max(1, Math.min(Number(args.copies) || PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_MAX_COPIES, Math.max(1, suites.length)));
+    // From here to taking the slots (runInCopy, up to its first wait) nothing waits, so the count holds.
+    const { copies, packed } = copiesNow(asked, label, suites.length);
     const groups = suites.length ? partition(suites, copies) : [[]];
+    const suiteTimeoutMs = PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS * Math.ceil(asked / copies);
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
     const runs = await Promise.all(groups.map((group, i) => runInCopy(project, tests, label, callCtx, {
-      unit: wantUnits && first(i), filter: args.filter, suites: group,
+      unit: wantUnits && first(i), filter: args.filter, suites: group, suiteTimeoutMs,
       device: args.device, orientation: args.orientation, clip: args.clip === true && first(i), onOpened,
     })));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
@@ -752,6 +777,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
       copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
+      ...(packed ? { packed } : {}),
       seconds: round((now() - started) / SECOND),
     };
     out.ok = !out.error && !(out.units?.failed) && !(out.suites?.failed);
@@ -1055,7 +1081,7 @@ export function createFeature(ctx) {
         suites: { description: "Suite names, or 'all' (default). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
         unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
-        copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
+        copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once; one while others wait in line. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },

@@ -320,6 +320,18 @@ export const PLAYTESTS_STOP_PLAY_STOPS_RECORDING_FIRST = true;
 export const PLAYTESTS_SCRIPTED_DEFAULT_COPIES = 1;
 
 /**
+ * A run asking for several copies (copies: n) spreads its suites only over copies that can start now: while anyone
+ * waits in line for a copy, all of a game's suites go into one copy; otherwise into no more copies than the scripted
+ * slots free (warm copies of other games count as free: they give way). A copy given the suites of several is given
+ * that many times PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS. false: always the copies asked for.
+ *
+ * Why: every extra copy costs about 100 s to open and boot (playtest-runs.json, 2026-12-06: 13 of 60 games split over
+ *   2-3 copies), time the runs behind it wait; splitting only pays when the slots would otherwise sit idle.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
+
+/**
  * Gap between scripted copy launches (ms).
  *
  * Why: Copies launched seconds apart can lose their Studio connection or race the Roblox sign-in.
