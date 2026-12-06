@@ -322,14 +322,22 @@ export const PLAYTESTS_SCRIPTED_DEFAULT_COPIES = 1;
 /**
  * A run asking for several copies (copies: n) spreads its suites only over copies that can start now: while anyone
  * waits in line for a copy, all of a game's suites go into one copy; otherwise into no more copies than the scripted
- * slots free (warm copies of other games count as free: they give way). A copy given the suites of several is given
- * that many times PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS. false: always the copies asked for.
+ * slots free (warm copies of other games count as free: they give way). A copy standing in for several runs the
+ * suites each of them would have run in a fresh Play session of its own (started, then stopped, one after another,
+ * each with its own PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS), so suites kept apart by copies stay apart; the answer says
+ * packed: true and PLAYTESTS_SCRIPTED_PACKED_TEXT. false: always the copies asked for.
  *
  * Why: every extra copy costs about 100 s to open and boot (playtest-runs.json, 2026-12-06: 13 of 60 games split over
- *   2-3 copies), time the runs behind it wait; splitting only pays when the slots would otherwise sit idle.
+ *   2-3 copies), time the runs behind it wait; splitting only pays when the slots would otherwise sit idle. Callers
+ *   split stateful suites over copies to keep them apart (Jungle Base, 2026-12-06), so packing never shares a Play session.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
+
+/**
+ * What a packed run's answer says (packed_note; PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS); {placeholders} are filled in at runtime.
+ */
+export const PLAYTESTS_SCRIPTED_PACKED_TEXT = 'Ran in {copies} instead of {asked} because {why}; the suites meant for each of the {asked} copies still ran in a fresh Play session of their own, one after another.';
 
 /**
  * Gap between scripted copy launches (ms).

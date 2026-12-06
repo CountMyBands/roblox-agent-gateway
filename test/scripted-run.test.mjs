@@ -919,8 +919,8 @@ test('copies: n spreads suites only over slots free now; while anyone waits in l
   assert.equal(full.state, 'queued');
   const packs = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS');
   assert.deepEqual(packs.map((e) => [e.detail.asked, e.detail.copies]), [[3, 2], [3, 1], [3, 1]]);
-  assert.match(packs[0].summary, /4 suites in 2 copies, not the 3 asked: 2 of 3 scripted copy slots are free$/);
-  assert.match(packs[2].summary, /4 suites in 1 copy, not the 3 asked: 1 run or copy waits in line$/);
+  assert.match(packs[0].summary, /4 suites in 2 copies, not the 3 asked, each copy's share in a Play session of its own: only 2 of 3 scripted copy slots were free$/);
+  assert.match(packs[2].summary, /4 suites in 1 copy, not the 3 asked, each copy's share in a Play session of its own: the Mac was busy \(1 waiting in line\)$/);
 
   free = true;
   for (const go of gates.values()) go();
@@ -932,7 +932,14 @@ test('copies: n spreads suites only over slots free now; while anyone waits in l
   const a3 = await answer(behind);
   assert.equal(a3.copies.length, 1);
   assert.equal(a3.suites.passed, 4, 'every suite ran, in one copy');
-  assert.match(a3.packed, /^4 suites in 1 copy/);
+  assert.equal(a3.packed, true);
+  assert.equal(a3.packed_note, 'Ran in 1 copy instead of 3 because the Mac was busy (1 waiting in line); the suites meant for each of the 3 copies still ran in a fresh Play session of their own, one after another.');
+  // Jungle Base keeps stateful suites apart with copies: each share got a Play session of its own (started, then stopped).
+  const behindTarget = a3.copies[0].target_studio_id;
+  const plays = s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.target_studio_id === behindTarget).map((c) => (c.args.is_start ? 'start' : 'stop'));
+  assert.deepEqual(plays, ['start', 'stop', 'start', 'stop', 'start', 'stop']);
+  const requested = s.calls.filter((c) => c.tool === 'request' && c.target === behindTarget).map((c) => JSON.parse(/\[(=*)\[\n([\s\S]*?)\]\1\]/.exec(c.args.code)[2]));
+  assert.deepEqual(requested, [['A', 'D'], ['B'], ['C']], 'the suites each of the 3 copies would have run, one session each');
   assert.equal((await answer(full)).copies.length, 1);
   // Line empty and slots free: as many copies as asked.
   const t = setup({ projects });
@@ -961,11 +968,11 @@ test('a packed copy waits for its suites as long as the copies it stands for wou
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
   const a = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: packed.run }, {})));
   assert.deepEqual(a.copies.map((c) => c.target_studio_id), ['agent:copy4']);
-  const limit = 3 * PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS;
-  const timeout = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
-  assert.equal(timeout.detail.suiteTimeoutMs, limit, "three copies' worth");
-  assert.ok(a.copies[0].timing.suites >= limit / 1000, `waited the whole longer limit: ${a.copies[0].timing.suites} s`);
-  assert.match(JSON.stringify(a), new RegExp(`no answer within ${limit / 1000}s`));
+  // Three Play sessions, each with the limit of the copy it stands for.
+  const timeouts = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS');
+  assert.deepEqual(timeouts.map((e) => [e.detail.suites, e.detail.suiteTimeoutMs]), [[['A'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], [['B'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS], [['C'], PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS]]);
+  assert.ok(a.copies[0].timing.suites >= 3 * PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000, `the sessions' times add up: ${a.copies[0].timing.suites} s`);
+  assert.deepEqual(a.suites.failures.map((f) => f.line), Array(3).fill(`FAIL (harness) > (run) (?s): no answer within ${PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000}s`));
 });
 
 test('the next scripted copy opens once the previous one is launched, not connected; the open gap still spaces them (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED)', async () => {
