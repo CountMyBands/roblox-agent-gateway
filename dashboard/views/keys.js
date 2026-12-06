@@ -77,6 +77,17 @@ export function scopeText(slot, allSlots) {
   return scopeParts(slot, allSlots).map((x) => x.t).join(' · ');
 }
 
+/**
+ * A key card's state in words (src/features/keys keyStatus), never the raw status code.
+ * @param {string} status @returns {string}
+ */
+export function keyStatusWord(status) {
+  return /** @type {Record<string, string>} */ ({
+    ok: 'Scopes OK', short: 'Missing scope', unchecked: 'Unchecked', missing: 'No key stored',
+    bad: 'Not a valid key', expired: 'Expired', off: 'Turned off', failed: 'Check failed',
+  })[status] ?? 'Needs a look';
+}
+
 function downloadFallbackKey(keys, excludeId) {
   return (keys ?? []).find((x) => x.id !== excludeId
     && !isKeyHeld(x)
@@ -166,6 +177,7 @@ export async function mount(ctx) {
     if (d.kind === 'edit' && !d.label.trim()) { d.error = 'Enter a name.'; drawDialog(); return; }
     if (!d.value.trim() && d.kind !== 'edit') { d.error = d.kind === 'cookie' ? 'Paste the cookie.' : 'Paste the API key.'; drawDialog(); return; }
     const replacingSecret = Boolean(d.value.trim());
+    const before = new Set((data?.keys ?? []).map((/** @type {*} */ x) => x.id));
     d.busy = true; d.error = null; drawDialog();
     try {
       if (d.kind === 'add') {
@@ -177,7 +189,10 @@ export async function mount(ctx) {
       }
       d.value = ''; dialog = null;
       notifyShell();
-      showToast(d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'add' ? 'Key added' : replacingSecret ? 'Key updated' : 'Key renamed');
+      // A key Roblox refused is kept (its card says so), but the toast says it at once rather than "Key added".
+      const added = d.kind === 'add' || replacingSecret ? (data?.keys ?? []).find((x) => (d.kind === 'add' ? !before.has(x.id) : x.id === d.id)) : null;
+      const refused = added && ['bad', 'expired', 'off', 'failed'].includes(added.status) ? keyStatusWord(added.status) : null;
+      showToast(refused ? `${d.kind === 'add' ? 'Key added' : 'Key updated'}, but Roblox says: ${refused.toLowerCase()}` : d.kind === 'cookie' ? 'Cookie saved' : d.kind === 'add' ? 'Key added' : replacingSecret ? 'Key updated' : 'Key renamed');
     } catch (e) {
       d.busy = false; d.error = humanError(e);
     }
@@ -321,7 +336,7 @@ export async function mount(ctx) {
         ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), heldWord)
         : h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
           isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
-          k.status === 'ok' ? 'Scopes OK' : isWarn ? 'Missing scope' : k.status === 'unchecked' ? 'Unchecked' : k.status)),
+          keyStatusWord(k.status))),
     isHeld
       ? h('div', { class: 'ky-key-sub ky-held-line', title: heldLongText || heldLine }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
       : h('div', { class: 'ky-key-sub' }, `${summaryText}${k.check?.at ? ` · Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : ''}`),
@@ -504,6 +519,19 @@ export async function mount(ctx) {
         h('button', { class: 'ky-menu-item', role: 'menuitem', onclick: () => { openMenuSlot = null; openDialog('add', null, slot.use); } }, chkMark(false), h('span', null, '+ Add new key…'))] : null);
   }
 
+  /** A cookie button's call: its answer replaces the page's data; a refusal is one plain toast, never an uncaught error. */
+  async function cookieCall(/** @type {() => Promise<*>} */ call, /** @type {string} */ done, /** @type {string} */ failed) {
+    try {
+      data = await call();
+      removingCookie = false;
+      showToast(done);
+      notifyShell();
+    } catch (e) {
+      showToast(humanError(e, failed));
+    }
+    draw();
+  }
+
   function cookieSection() {
     const c = data.cookie ?? { set: false };
     const bad = c.set && c.valid === false;
@@ -513,7 +541,7 @@ export async function mount(ctx) {
         removingCookie ? h('div', { class: 'inline-ask bad', style: { margin: '10px' } },
           h('p', null, h('b', null, 'Remove .ROBLOSECURITY?'), ' Badge icon uploads stop until replaced.'),
           h('div', { class: 'inline-ask-b' },
-            h('button', { class: 'btn small danger', onclick: async () => { data = await del('/keys/cookie'); removingCookie = false; notifyShell(); showToast('Cookie removed'); draw(); } }, 'Remove cookie'),
+            h('button', { class: 'btn small danger', onclick: () => void cookieCall(() => del('/keys/cookie'), 'Cookie removed', 'Could not remove the cookie.') }, 'Remove cookie'),
             h('button', { class: 'btn small', onclick: () => { removingCookie = false; draw(); } }, 'Cancel')))
           : h('div', { class: `ky-row${bad ? ' crit' : ''}` },
             h('b', { class: 'ink' }, '.ROBLOSECURITY'),
@@ -523,7 +551,7 @@ export async function mount(ctx) {
                 bad ? h('span', { class: 'dot bad' }) : null,
                 h('span', null, bad ? 'Invalid' : c.valid ? 'Valid' : 'Not checked'),
                 hub ? [
-                  h('button', { class: 'btn small', onclick: async () => { data = await post('/keys/cookie/check', {}); showToast('Checked cookie'); notifyShell(); draw(); } }, 'Check'),
+                  h('button', { class: 'btn small', onclick: () => void cookieCall(() => post('/keys/cookie/check', {}), 'Checked cookie', 'Could not check the cookie.') }, 'Check'),
                   h('button', { class: 'btn small', onclick: () => openDialog('cookie') }, 'Replace'),
                   h('button', { class: 'btn small', onclick: () => { removingCookie = true; draw(); } }, 'Remove'),
                 ] : null,

@@ -34,3 +34,14 @@ test('a slot\'s scope line marks only what its key lacks; grant scopes say what 
   const place = { use: 'place', needs: [{ name: 'legacy-asset', operation: 'manage' }], grantNeeds: [] };
   assert.equal(K.scopeText(place, [place, { use: 'publish' }]), 'legacy-asset:manage');
 });
+
+test('QA 2026-12-06: a key card says its state in words, never the raw status code ("bad", "off", "failed")', () => {
+  assert.equal(K.keyStatusWord('bad'), 'Not a valid key');
+  assert.equal(K.keyStatusWord('off'), 'Turned off');
+  assert.equal(K.keyStatusWord('failed'), 'Check failed');
+  assert.equal(K.keyStatusWord('expired'), 'Expired');
+  assert.equal(K.keyStatusWord('missing'), 'No key stored');
+  assert.equal(K.keyStatusWord('short'), 'Missing scope');
+  assert.equal(K.keyStatusWord('ok'), 'Scopes OK');
+  assert.equal(K.keyStatusWord('something-new'), 'Needs a look');
+});
