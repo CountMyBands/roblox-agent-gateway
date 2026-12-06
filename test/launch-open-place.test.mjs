@@ -83,6 +83,23 @@ test('launches on one machine are spaced by studio.launch.gapMs; other machines 
   assert.equal(hold.machine, 'win');
 });
 
+test('onLaunched comes once the launch is done, after the gap, before the wait for the connection (run_playtest frees its open chain there)', async () => {
+  const s = await setup({ plan: { connectAfterMs: 20000 } });
+  const t0 = s.clock.now();
+  /** @type {number[]} */
+  const at = [];
+  const both = await Promise.all([1, 2].map((id) => s.launch.launcher.open({ machine: 'agent', place_id: id }, { testCopy: true, onLaunched: () => at.push(s.clock.now() - t0) })));
+  for (const r of both) assert.equal(r.status, 'connected', r.message);
+  const launches = s.hosts.get('agent').launches.map((l) => l.at - t0);
+  assert.equal(at.length, 2, 'once per call');
+  assert.ok(at[1] - at[0] >= GAP, 'the second came after the gap');
+  for (let i = 0; i < 2; i++) assert.ok(at[i] >= launches[i] && at[i] < launches[i] + 20000, `launch ${i}: onLaunched at ${at[i]} ms, launched at ${launches[i]} ms, connected 20 s later`);
+  // A place already open launches nothing; onLaunched still comes, at once.
+  let again = 0;
+  await s.launch.launcher.open({ machine: 'agent', place_id: 1 }, { onLaunched: () => { again++; } });
+  assert.equal(again, 1);
+});
+
 test('the gap is per machine: 0 on one machine means no wait there', async () => {
   const s = await setup({ values: { machines: { win: { 'studio.launch.gapMs': 0 } } } });
   const t0 = s.clock.now();

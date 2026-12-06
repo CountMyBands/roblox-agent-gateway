@@ -42,6 +42,7 @@ import {
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
+  PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -365,6 +366,10 @@ export function createFeature(ctx) {
    */
   function openCopy(project, label, callCtx, group, phase, onMove) {
     const waiter = { group, moved: onMove };
+    // The next copy's turn: once this one is launched (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED), else once it has opened.
+    /** @type {() => void} */
+    let launched = () => {};
+    const isLaunched = new Promise((resolve) => { launched = () => resolve(undefined); });
     openQueue.push(waiter);
     if (openQueue.length > 1 || roomWaiting() > 0) { phase('queued'); onMove(); }
     const run = openChain.then(async () => {
@@ -395,6 +400,7 @@ export function createFeature(ctx) {
         },
         // The launch goes now: the gap counts from here, not from when the wait for room began.
         onClaimed: () => { lastOpenAt = now(); group.room = null; phase('opening'); },
+        ...(PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED ? { onLaunched: launched } : {}),
         makeRoom: (machine) => makeRoom(machine),
       };
       const reply = await need('testCopies').copies.open(
@@ -415,7 +421,7 @@ export function createFeature(ctx) {
       }
       return { target: String(target), copy: value };
     });
-    openChain = run.catch(() => {});
+    openChain = Promise.race([run.catch(() => {}), isLaunched]);
     return run;
   }
 

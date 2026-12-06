@@ -968,6 +968,43 @@ test('a packed copy waits for its suites as long as the copies it stands for wou
   assert.match(JSON.stringify(a), new RegExp(`no answer within ${limit / 1000}s`));
 });
 
+test('the next scripted copy opens once the previous one is launched, not connected; the open gap still spaces them (PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED)', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['A', 'B', 'C'], clientSuites: [] });
+  const connect = [];
+  const s = setup({
+    projects,
+    open: async (_args, _n, callCtx) => {
+      callCtx.room.onClaimed();
+      callCtx.room.onLaunched();
+      await new Promise((r) => connect.push(r)); // the copy connects about a minute later
+      return undefined;
+    },
+  });
+  const going = s.run({ project: 'Game', copies: 3, unit: false });
+  await until(() => connect.length === 3);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 3, 'all three launched while none had connected');
+  assert.equal(s.sleeps.length, 2, 'each after the open gap');
+  assert.ok(s.sleeps.every((ms) => ms > 0 && ms <= PLAYTESTS_SCRIPTED_OPEN_GAP_MS));
+  for (const go of connect) go();
+  const { value } = await going;
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.copies.length, 3);
+
+  // A copies feature that never says it launched: the chain waits for each open, as before.
+  const held = [];
+  const t = setup({ projects, open: async () => { await new Promise((r) => held.push(r)); return undefined; } });
+  const slow = t.run({ project: 'Game', copies: 3, unit: false });
+  await until(() => held.length === 1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(held.length, 1, 'the second waits for the first to open');
+  const opens = () => t.calls.filter((c) => c.tool === 'open_test_copy').length;
+  while (opens() < 3 || held.length) {
+    if (held.length) held.shift()();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.equal((await slow).value.ok, true);
+});
+
 // ------------------------------------------------------------ harness helpers
 
 test('harness: discovers the layout from disk, skips .server/.client scripts, falls back to a linked Runner', () => {

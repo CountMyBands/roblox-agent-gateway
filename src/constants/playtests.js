@@ -344,6 +344,18 @@ export const PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS = true;
 export const PLAYTESTS_SCRIPTED_OPEN_GAP_MS = 12_000;
 
 /**
+ * Scripted copies open one at a time only up to their launch: the next copy's turn comes once the previous copy's
+ * Studio is launched (after the launcher's own studio.launch.gapMs spacing), not once it has connected.
+ * PLAYTESTS_SCRIPTED_OPEN_GAP_MS still spaces them. false: each waits for the previous one's connection too.
+ *
+ * Why: a copy takes about a minute to connect after its launch, so opens one after another, connection included,
+ *   capped the Mac at about 50 new copies an hour, close to the about 39 an hour the line needed at peak
+ *   (playtest-runs.json, 2026-12-06); the sign-out race is about launches close together, which the gaps still prevent.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED = true;
+
+/**
  * Wait for a scripted copy to open (s).
  *
  * Why: Downloading, delivering and opening a copy takes a couple of minutes on a busy machine.

@@ -432,7 +432,7 @@ test('room is first come first served: run_playtest waits until room frees (no 6
   const first = s.open({ project: 'harbor', purpose: 'first' });
   const places = [];
   const runner = s.clock.sleep(5_000).then(() => s.tc.copies.open({ project: 'harbor', purpose: 'runner' }, {
-    room: { waitMs: Infinity, onWait: (at) => places.push(at.position), onClaimed: () => claimed.push(['runner', s.clock.now() - t0]) },
+    room: { waitMs: Infinity, onWait: (at) => places.push(at.position), onClaimed: () => claimed.push(['runner', s.clock.now() - t0]), onLaunched: () => claimed.push(['launched', s.clock.now() - t0]) },
   }));
   // The holder closes at 30 s: the room is the first asker's, even though the runner looks too.
   void s.clock.sleep(30_000).then(() => host.stopStudio(holder));
@@ -446,6 +446,7 @@ test('room is first come first served: run_playtest waits until room frees (no 6
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.ok(claimed[0][1] >= 300_000, `waited ${claimed[0][1]} ms, past the 60 s`);
   assert.equal(places.at(-1), 1, 'first in line once the other copy had its room');
+  assert.deepEqual(claimed.map((c) => c[0]), ['runner', 'launched'], 'onLaunched reaches the launcher (run_playtest frees its open chain there)');
   assert.equal(s.tc.copies.waitingForRoom(), 0);
 
   // An update: giveUp ends a wait with its reason, and the line moves on.

@@ -538,12 +538,13 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
-   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean}} [o] testCopy: opened by open_test_copy;
+   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean, onLaunched?: () => void}} [o] testCopy: opened by open_test_copy;
    *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is his own
-   *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason
+   *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason;
+   *   onLaunched: called once the launch itself is done (or nothing was launched), before the wait for its connection
    * @returns {Promise<Answer>}
    */
-  async function open(args = {}, { testCopy = false, byUser = false } = {}) {
+  async function open(args = {}, { testCopy = false, byUser = false, onLaunched } = {}) {
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
@@ -570,9 +571,12 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     /** @type {Outcome} */
     let outcome;
     try { outcome = await decision; } catch (e) {
+      onLaunched?.();
       if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message, ...(byUser ? { reason: e.decision.rule ?? e.decision.constant } : {}) });
       return answer('failed', spec, { message: `Could not check '${spec.machine}' for ${describePlace(spec)}: ${e instanceof Error ? e.message : e}. Nothing was launched.` });
     }
+    // The launch (spaced by studio.launch.gapMs) is done; what is left is the wait for its connection.
+    onLaunched?.();
     if ('result' in outcome) return outcome.result;
 
     const { promise, record } = outcome.watch;

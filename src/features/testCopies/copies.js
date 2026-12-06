@@ -88,6 +88,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {() => string|null|undefined} [giveUp]  a reason to stop waiting now (an update), answered as the error
  * @property {(at: {position: number, machine: string, open: number|null, limit: number|null}) => void} [onWait]  its place in line, after each look
  * @property {() => void} [onClaimed]  room was found: the copy is being made
+ * @property {() => void} [onLaunched]  the copy's Studio was launched (or nothing was): what is left is the wait for its connection
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
  */
 
@@ -601,7 +602,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('refusal' in picked) return picked.refusal;
       callCtx.room?.onClaimed?.();
       const { slot } = picked;
-      try { return await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited }); } finally {
+      try { return await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched }); } finally {
         starting.delete(slot);
         wake();
       }
@@ -611,9 +612,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
-   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number}} o
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void}} o
    */
-  async function make({ args, purpose, hub, project, machine, reach, slot, waited }) {
+  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched }) {
 
     /** @type {string|null} */
     let placeFile = null;
@@ -718,7 +719,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       // Time spent waiting for room comes off the default connect wait, so
       // the call still answers before the agent's client gives up.
       const waitSeconds = args.wait_seconds != null ? args.wait_seconds : waited > 0 ? Math.max(0, Math.round((STUDIO_LAUNCH_WAIT_MS - waited) / SECOND)) : null;
-      const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true });
+      const opened = await launcher.open({ machine, file, ...(waitSeconds != null ? { wait_seconds: waitSeconds } : {}) }, { testCopy: true, ...(onLaunched ? { onLaunched } : {}) });
       value.opened = opened;
       if (!opened.ok) value.ok = false;
       if (opened.target_studio_id) {
