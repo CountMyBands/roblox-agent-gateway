@@ -20,7 +20,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 
 3. **Zero layout shock.**
    - *Why:* Moving targets cause misclicks and break spatial memory.
-   - *Do:* Open Devices map inspection in a fixed `384px` right overlay that never changes map zoom (and auto-pans clear of covered columns); keep Projects flat with inline `Start`/`Stop`/`Restart` controls sorted strictly alphabetically per machine so state changes never teleport rows; use the same `384px` right side panel on Uploads Waiting and Uploads History.
+   - *Do:* Open Devices map inspection in a fixed `384px` right overlay that never changes map zoom (and auto-pans clear of covered columns); keep Projects flat with inline `Start`/`Stop`/`Restart` controls sorted by most recent sync per machine (Start/Stop never move a row; only a sync starting moves its project up); use the same `384px` right side panel on Uploads Waiting and Uploads History.
    - *Don't:* Shrink Devices map zoom on click, reorder rows when state changes, or push content down with auto-hiding strips.
 
 4. **Plain human names and local time everywhere.**
@@ -91,7 +91,7 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 
 ### Projects
 - Per-machine cards sorted strictly alphabetically (no `"N machines not hosting"` or `"N windows can't sync"` lines).
-- **Grouped by game, alphabetical:** multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together under one calm game heading (text only, no icon) as `Game` / `Lobby` rows, each with the folder icon like any project row (the user 2026-12-06); single-place games stay plain flat rows with no group container or heading.
+- **Grouped by game, recently synced first (the user 2026-12-06):** syncing now on top, then the newest `lastSyncedAt`, then never-synced ones alphabetically; a group sits by its most recently synced place and orders its places the same way. Multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together under one calm game heading (text only, no icon) as `Game` / `Lobby` rows, each with the folder icon like any project row (the user 2026-12-06); single-place games stay plain flat rows with no group container or heading.
 - **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey state word before the chevron on every row (`Syncing`, `Running`, `Starting` or `Stopped`; red `Failed`/`Sync down` and amber `Retrying` only when broken), and a right chevron.
 - **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
@@ -152,7 +152,7 @@ Before merging any dashboard change, verify in headless Chrome at `1440×900` ag
 
 - [ ] **Zero errors:** 0 uncaught exceptions and 0 console errors across all pages and overlays.
 - [ ] **Calm 3-second check:** Healthy items are grey; only amber (needs you / retrying) and red (broken) draw the eye; nothing blinks or pulses.
-- [ ] **Zero layout shock:** Selecting on Devices Map preserves exact zoom; stopping/starting a project preserves alphabetical order; Devices, Uploads Waiting, and Uploads History share the same `384px` side panel.
+- [ ] **Zero layout shock:** Selecting on Devices Map preserves exact zoom; stopping/starting a project keeps its place in the recently-synced order; Devices, Uploads Waiting, and Uploads History share the same `384px` side panel.
 - [ ] **Round-trip navigation:** Every cross-tab jump offers a Return chip (`Alt+←`); `Esc` closes menus, Jump bar, overlays, and panels predictably.
 - [ ] **Human names & local time:** No raw studio IDs, raw filenames, `"Default"` accounts, or UTC strings in primary text; technical details stay in `Technical ▸`.
 - [ ] **Honest confirms:** Stopping active sync, yanking an agent's sync, putting a key on hold, removing a key/project, and closing a non-gateway/unsaved Studio window (`409 needsConfirm`, naming window/machine/PID) each show an inline confirm.

@@ -51,6 +51,7 @@ export function projectsModel({ list, map, hub }) {
       universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,
       places: Array.isArray(p.places) ? p.places : [],
       syncDown: entry?.syncDown ?? null,
+      lastSyncedAt: p.lastSyncedAt ?? entry?.lastSyncedAt ?? null,
     };
   });
   const order = [...machinesById.keys()].sort((a, b) => Number(b === map?.hub) - Number(a === map?.hub));
@@ -120,7 +121,8 @@ function parseBracketName(name) {
 }
 
 /**
- * Groups a machine's projects by game, sorted alphabetically by game name.
+ * Groups a machine's projects by game, recently synced first (syncTime: syncing now, then newest lastSyncedAt, then
+ * never synced alphabetically); a group sits by its newest place and sorts its places the same way.
  * Multi-place games (2+ projects sharing a [Place] Game prefix, the same repo
  * folder, or the same universeId) render under one game heading; single-place
  * games render as plain rows with no group container around them.
@@ -162,15 +164,29 @@ export function groupProjects(rows) {
   const out = [];
   for (const b of buckets.values()) {
     if (b.items.length >= 2) {
-      b.items.sort((a, b2) => (a.place || a.project.name).localeCompare(b2.place || b2.project.name, undefined, { sensitivity: 'base' }));
-      out.push({ kind: 'group', sortKey: b.game, game: b.game, items: b.items.map((x) => ({ project: x.project, label: x.place || x.project.name })) });
+      const items = b.items.map((x) => ({ project: x.project, label: x.place || x.project.name, t: syncTime(x.project) })).sort(bySync);
+      out.push({ kind: 'group', sortKey: b.game, t: items[0].t, game: b.game, items: items.map(({ project, label }) => ({ project, label })) });
     } else {
       const only = b.items[0];
-      out.push({ kind: 'single', sortKey: b.game, project: only.project, label: only.project.name });
+      out.push({ kind: 'single', sortKey: b.game, t: syncTime(only.project), project: only.project, label: only.project.name });
     }
   }
-  out.sort((a, b) => a.sortKey.localeCompare(b.sortKey, undefined, { sensitivity: 'base' }));
+  out.sort((a, b) => bySync({ t: a.t, label: a.sortKey }, { t: b.t, label: b.sortKey }));
   return out;
+}
+
+/**
+ * Recently synced first (the user 2026-12-06: "sort them by recently synced too"): a project syncing now is newest, then
+ * its lastSyncedAt (kept by the gateway across restarts), and a project never synced is 0, so those come last.
+ * @param {{state?: string, lastSyncedAt?: string|null}} p @returns {number}
+ */
+export function syncTime(p) {
+  return p.state === 'syncing' ? Infinity : Date.parse(p.lastSyncedAt ?? '') || 0;
+}
+
+/** Newest sync first, then alphabetical (never-synced ones all tie at 0). @param {{t: number, label: string}} a @param {{t: number, label: string}} b */
+function bySync(a, b) {
+  return Number(b.t > a.t) - Number(b.t < a.t) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
 }
 
 /** A log line "[2026-…T03:10:04.511Z] text". @param {string} line */

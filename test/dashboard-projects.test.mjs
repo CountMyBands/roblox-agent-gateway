@@ -186,3 +186,28 @@ test("QA 2026-12-06: a project row's refusal is one plain line with the gateway'
   assert.match(String(out.technical), /fixed in code: rojo\.ROJO_PORT_IN_USE/);
   assert.deepEqual(P.rowError(new Error(''), 'Could not open in Studio.'), { text: 'Could not open in Studio.', technical: null });
 });
+
+test('groupProjects: recently synced first: syncing now, then newest lastSyncedAt, then never synced alphabetically; a group sits by its newest place', () => {
+  const at = (m) => `2026-12-06T${m}:00.000Z`;
+  const rows = [
+    proj('zeta', 'win', 'stopped', { name: 'Zeta', lastSyncedAt: at('09:00') }),
+    proj('alpha', 'win', 'stopped', { name: 'Alpha' }),
+    proj('beta', 'win', 'stopped', { name: 'Beta' }),
+    proj('harbor', 'win', 'syncing', { name: 'Hollow Game', lastSyncedAt: at('01:00') }),
+    proj('orchard-game', 'win', 'stopped', { name: '[Game] Prairie Fort', lastSyncedAt: at('05:00') }),
+    proj('orchard-lobby', 'win', 'stopped', { name: '[Lobby] Prairie Fort', lastSyncedAt: at('10:00') }),
+    proj('mid', 'win', 'running', { name: 'Mid', lastSyncedAt: at('07:00') }),
+  ];
+  const grouped = P.groupProjects(rows);
+  assert.deepEqual(grouped.map((g) => (g.kind === 'group' ? [g.game, g.items.map((x) => x.label)] : g.label)), [
+    'Hollow Game',
+    ['Prairie Fort', ['Lobby', 'Game']],
+    'Zeta',
+    'Mid',
+    'Alpha',
+    'Beta',
+  ]);
+  assert.equal(P.syncTime({ state: 'syncing' }), Infinity);
+  assert.equal(P.syncTime({ state: 'stopped', lastSyncedAt: null }), 0);
+  assert.equal(P.syncTime({ state: 'stopped', lastSyncedAt: 'not a date' }), 0);
+});
