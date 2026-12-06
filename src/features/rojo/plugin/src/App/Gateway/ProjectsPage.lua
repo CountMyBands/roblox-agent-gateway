@@ -21,7 +21,7 @@
 	No footer, pill, refresh button or spinner: the card names the project
 	and the machine, and the panel polls (App's report loop).
 
-	props (from App): status, projects, online, window, restart, holds, note,
+	props (from App): status, projects, online, window, restart, holds, pickOnly, note,
 	confirmMove, syncingId, sessionId, errorMessage, patchData, transparency,
 	and the callbacks onSync, onAskMove, onCancelMove, onMove, onDisconnect,
 	onDetails, onRetry, onTryAgain, onDismissError, onNavigateSettings.
@@ -188,6 +188,10 @@ return function(props)
 			put("Failed", caption(plainError(props.errorMessage, nil), order + 1, style.Critical))
 		elseif offline then
 			put("Offline", caption("Can't reach the gateway", order + 1, style.Critical))
+		elseif props.pickOnly then
+			-- This machine syncs only a window the user picks on the dashboard: say so, plainly.
+			local machine = if props.window then style.machine(props.window.machineLabel or props.window.machine) else ""
+			put("PickOnly", caption(`Syncs on {if machine ~= "" then machine else "this machine"} are picked on the RAG dashboard`, order + 1))
 		end
 
 		-- The buttons, under the card and right-aligned, as in Rojo.

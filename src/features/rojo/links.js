@@ -33,13 +33,13 @@
 // ROJO_LINKS_PREFERENCE order). The gateway's plugin reads its project list
 // only at its own localhost:ROJO_MANAGER_PORT, so that port is forwarded to
 // this PC's plugin API (ROJO_LINKS_FORWARD_MANAGER_PORT) on every SSH machine
-// whose Studios may sync (with ROJO_PLUGIN_MANAGED off, only while a sync
+// whose Studios may sync, on their own or only as picked on the dashboard (with ROJO_PLUGIN_MANAGED off, only while a sync
 // there needs it), so the plugin can always ask.
 //
 // The leases (core/rojoLease.js) say what is needed: reconcile() starts the
 // tunnels and relays and sets the addresses the current leases need, and
 // stops the rest, so a tunnel or relay goes when no lease needs it.
-import { chooseLink, maySync } from '../../core/rojoAccess.js';
+import { chooseLink, mayPickSync } from '../../core/rojoAccess.js';
 import { createTunnel } from './tunnel.js';
 import { createRelay } from './relay.js';
 import {
@@ -238,7 +238,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       if (holder.machine !== hubId && sshOf(holder.machine)) projectList(holder.machine);
     }
     if (ROJO_PLUGIN_MANAGED) {
-      for (const b of router.enabled?.() ?? []) if (b.id !== hubId && sshOf(b.id) && maySync(rules, b.id, hubId)) projectList(b.id);
+      for (const b of router.enabled?.() ?? []) if (b.id !== hubId && sshOf(b.id) && mayPickSync(rules, b.id, hubId)) projectList(b.id);
     }
     return out;
   }

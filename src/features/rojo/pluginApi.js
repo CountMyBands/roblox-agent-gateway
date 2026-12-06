@@ -227,6 +227,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     return {
       window: target ? windowView(target.fullId) : null,
       holds: held ? { id: held, name: p?.name ?? held, by: lease?.by ?? null } : null,
+      // Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync): the panel says so.
+      ...(target && sync.pickOnly?.(target.machine) ? { pickOnly: true } : {}),
       projects: listFor(target, body?.placeId, who.why ? `The gateway can't tell which window this is (${who.why})` : undefined),
     };
   }

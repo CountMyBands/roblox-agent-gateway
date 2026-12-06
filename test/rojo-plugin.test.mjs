@@ -148,6 +148,8 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(page, /button\("Disconnect", "Disconnect", props\.onDisconnect, \{ kind = "danger"/, 'Disconnect is tinted, not filled');
   assert.match(page, /HorizontalAlignment = Enum\.HorizontalAlignment\.Right/, 'buttons right-aligned, as in Rojo');
   assert.doesNotMatch(page, /SyncPill|StatusLine|Agent syncing|Served from/, 'no pill, footer or ambiguous title');
+  assert.match(page, /elseif props\.pickOnly then[\s\S]*are picked on the RAG dashboard/, "a machine that syncs only picks says so, not 'Can't reach'");
+  assert.match(child(plugin, 'App').props.Source, /gatewayPickOnly = answer\.pickOnly == true/);
   const card = panel('ProjectCard');
   for (const text of ['`port {project.port}`', 'style.machine(project.hostLabel or project.machine)', '"Agent"', 'style.Critical']) assert.ok(card.includes(text), text);
   assert.doesNotMatch(card, /Agent syncing|Served from|This window/);

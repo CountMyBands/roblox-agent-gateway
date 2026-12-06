@@ -390,6 +390,11 @@ test('the manager port rides along for the plugin\'s project list, once per mach
   await links.reconcile(leases.list());
   // The gateway's own plugin (ROJO_PLUGIN_MANAGED) keeps the list reachable on a machine whose Studios may sync.
   assert.deepEqual(ssh.live(), [forwardOf(5871, ROJO_MANAGER_PORT)]);
+  // A machine whose Studios sync only what is picked on the dashboard keeps it too: its panel lists the
+  // projects and says so, and a window picked there reports its sync (QA 2026-12-06: "Can't reach the gateway" forever).
+  w.rules.useValues({ machines: { agent: { 'rojo.maySync': 'dashboard' } } });
+  await links.reconcile(leases.list());
+  assert.deepEqual(ssh.live(), [forwardOf(5871, ROJO_MANAGER_PORT)], 'kept where syncs are picked on the dashboard');
   w.rules.useValues({ machines: { agent: { 'rojo.maySync': 'no' } } });
   await links.reconcile(leases.list());
   assert.deepEqual(ssh.live(), [], 'none once its Studios may not sync');

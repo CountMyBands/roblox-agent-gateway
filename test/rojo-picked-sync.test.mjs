@@ -96,6 +96,8 @@ test('agents and a second user\'s own plugin never sync into a second user\'s St
   const plugin = w.feature.api.plugin;
   const listed = plugin.projects({ machine: 'igloo', studioId: 'igloo:pc', placeId: HARBOR });
   assert.equal(listed.projects.find((p) => p.id === w.harbor.id).action, 'none');
+  assert.equal(listed.pickOnly, true, 'the panel says syncs there are picked on the dashboard');
+  assert.equal(plugin.projects({ machine: 'win', studioId: 'win:alex', placeId: HARBOR }).pickOnly, undefined, 'the hub syncs anything');
   const own = await plugin.connect({ machine: 'igloo', studioId: 'igloo:pc', project: w.harbor.id });
   assert.deepEqual([own.ok, own.reason], [false, 'rojo.maySync']);
   // A sync started there by hand is told to disconnect.

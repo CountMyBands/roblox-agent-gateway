@@ -329,7 +329,7 @@ export const ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT = 'stop and remove dis
 /**
  * Tunnel the plugin port too.
  *
- * Why: The gateway's plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). It is kept to every SSH machine whose Studios may sync; every request through it must carry that machine's plugin secret (ROJO_PLUGIN_API_REQUIRES_SECRET).
+ * Why: The gateway's plugin reads its project list only at its own localhost:ROJO_MANAGER_PORT, so a Studio on another machine needs that port forwarded back to this PC over its SSH link, whichever link then carries the project itself (also thisPC, for a project hosted on that machine). It is kept to every SSH machine whose Studios may sync, on their own or only as picked on the dashboard (rojo.maySync dashboard, or auto off the host: the panel there lists the projects and says so); every request through it must carry that machine's plugin secret (ROJO_PLUGIN_API_REQUIRES_SECRET).
  * v2: new in v3
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: rojo_connect

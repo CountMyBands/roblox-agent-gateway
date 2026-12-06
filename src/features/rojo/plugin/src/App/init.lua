@@ -235,6 +235,8 @@ function App:applyGatewayAnswer(answer)
 		managerOnline = true,
 		gatewayWindow = answer.window or Roact.None,
 		gatewayHolds = answer.holds or Roact.None,
+		-- Studios on this machine sync only what the user picks on the dashboard.
+		gatewayPickOnly = answer.pickOnly == true,
 	})
 end
 
@@ -1218,6 +1220,7 @@ function App:render()
 						window = self.state.gatewayWindow,
 						restart = self.state.gatewayRestart,
 						holds = self.state.gatewayHolds,
+						pickOnly = self.state.gatewayPickOnly,
 						note = self.state.gatewayNote,
 						confirmMove = self.state.confirmMove,
 						syncingId = if status == AppStatus.Connected then self.managedProjectId else nil,
