@@ -33,7 +33,7 @@ const MINUTE_MS = 60 * 1000;
  * @property {number} seenAt         ms of its last request of any kind
  * @property {string} owner          the machine it belongs to: HUB_OWNER or 'device:<machine>' (ownerOf)
  * @typedef {{n: number, name: string|null, version: string|null, connectedAt: string, lastCallAt: string|null, inFlight: InFlight[]}} ClientRow
- * @typedef {{tool: string, intent?: string, target?: string, client: string|null, startedAt: string}} ActiveCall
+ * @typedef {{tool: string, intent?: string, target?: string, collect?: boolean, client: string|null, startedAt: string}} ActiveCall
  */
 
 /** The owner of the hub's own sessions. */
@@ -120,15 +120,15 @@ export class Clients {
    * A tool call started. A known session's lastCallAt moves; the call is in
    * flight until end().
    * @param {string|undefined} id session id, if the request had one
-   * @param {string} tool @param {{intent?: string, target?: string}} [o]
+   * @param {string} tool @param {{intent?: string, target?: string, collect?: boolean}} [o] collect: it only collects a background run's answer
    * @returns {number} the call's handle for end()
    */
-  begin(id, tool, { intent, target } = {}) {
+  begin(id, tool, { intent, target, collect } = {}) {
     const at = this.#iso();
     const s = id ? this.sessions.get(id) : undefined;
     if (s) { s.lastCallAt = at; s.seenAt = this.now(); this.#heard(s, at); }
     this.callSeq += 1;
-    this.calls.set(this.callSeq, { ...(s ? { session: id } : {}), tool, ...(intent ? { intent } : {}), ...(target ? { target } : {}), startedAt: at });
+    this.calls.set(this.callSeq, { ...(s ? { session: id } : {}), tool, ...(intent ? { intent } : {}), ...(target ? { target } : {}), ...(collect ? { collect: true } : {}), startedAt: at });
     return this.callSeq;
   }
 

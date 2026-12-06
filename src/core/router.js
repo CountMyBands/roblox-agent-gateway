@@ -33,7 +33,7 @@ import {
 } from '../constants/health.js';
 import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
-  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
+  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
 } from '../constants/app.js';
 
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
@@ -101,6 +101,8 @@ const CAPTURE_TOOL = 'video_capture';
 const SCREEN_CAPTURE_TOOL = 'screen_capture'; // not-a-rule: the Studio tool's name
 const SKILL_TOOLS = /** @type {const} */ ([['list_roblox_skills', TOOLS_SKILLS_LIST_DESCRIPTION], ['get_roblox_skill', TOOLS_SKILLS_GET_DESCRIPTION]]);
 const ALWAYS_LOAD = 'anthropic/alwaysLoad';
+/** A call that only collects a background run's answer (APP_UPDATE_LETS_COLLECTS_THROUGH). @param {string} name @param {Record<string, *>} args */
+const collects = (name, args) => APP_UPDATE_LETS_COLLECTS_THROUGH && name === 'run_playtest' && typeof args?.result_of === 'string' && args.result_of.trim() !== '';
 
 export class Router {
   /**
@@ -215,7 +217,7 @@ export class Router {
     if (!p || !APP_UPDATE_WAITS_FOR_PLAYTESTS) return null;
     if (this.now() - p.since > APP_UPDATE_PENDING_TTL_MS) { this.pendingUpdate = null; return null; }
     // Each named for a person: the tool and its intent (or the playtest's label) and since when.
-    const held = this.activeCalls().filter((c) => APP_UPDATE_HOLDS_TOOLS.includes(c.tool));
+    const held = this.activeCalls().filter((c) => APP_UPDATE_HOLDS_TOOLS.includes(c.tool) && !c.collect);
     // The call being turned away is in flight too: it is not something the update waits for.
     const self = excluding ? held.findLastIndex((c) => c.tool === excluding.tool && (c.intent ?? '') === (excluding.intent ?? '')) : -1;
     if (self >= 0) held.splice(self, 1);
@@ -443,7 +445,7 @@ export class Router {
     // The intent is for History only; no machine or Studio sees it.
     const { intent, ...args } = rawArgs ?? {};
     const target = typeof args.target_studio_id === 'string' && args.target_studio_id.includes(':') ? args.target_studio_id : null;
-    const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}) });
+    const handle = this.clients.begin(session, name, { ...(typeof intent === 'string' && intent ? { intent } : {}), ...(target ? { target } : {}), ...(collects(name, args) ? { collect: true } : {}) });
     try {
       return await this.#run(name, rawArgs ?? {}, args, intent, target, session, progress);
     } finally {
@@ -527,7 +529,7 @@ export class Router {
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
-    if (APP_UPDATE_HOLDS_TOOLS.includes(name)) {
+    if (APP_UPDATE_HOLDS_TOOLS.includes(name) && !collects(name, args)) {
       const hold = this.updateHold({ excluding: { tool: name, intent: typeof callCtx.intent === 'string' ? callCtx.intent : undefined } });
       if (hold) this.#refuse({ constant: 'app.APP_UPDATE_WAITS_FOR_PLAYTESTS', machine, studio, summary: `Turned away '${name}': an update is waiting for playtests to end`, agentText: this.#holdText(name, hold), detail: { tool, by: hold.by, waitingFor: hold.waitingFor } });
     }

@@ -93,7 +93,7 @@ function setup() {
 test('run_playtest through the router: real queue and Play, units in Edit, suites on the Server in Play', async (t) => {
   const s = setup();
   t.after(s.stop);
-  const r = await s.router.call('run_playtest', { project: 'Game', intent: 'Release check for Game' });
+  const r = await s.router.call('run_playtest', { project: 'Game', async: false, intent: 'Release check for Game' });
   const value = JSON.parse(textOf(r));
   assert.equal(r.isError, false, textOf(r));
   assert.equal(value.ok, true);
@@ -136,7 +136,7 @@ test('run_playtest: stop() closes the copies runs still have open', async (t) =>
   // Hold the run inside the copy, at the inject call.
   const call = s.mac.call.bind(s.mac);
   s.mac.call = async (tool, args) => { if (String(args.code ?? '').includes('Instance.new("ModuleScript")')) await gate; return call(tool, args); };
-  const run = s.router.call('run_playtest', { project: 'Game', intent: 'x' });
+  const run = s.router.call('run_playtest', { project: 'Game', async: false, intent: 'x' });
   for (let i = 0; i < 50 && !s.opened.length; i++) await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   await s.scripted.stop();

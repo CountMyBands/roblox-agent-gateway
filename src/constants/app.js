@@ -193,6 +193,15 @@ export const APP_UPDATE_HOLDS_TOOLS = Object.freeze(['run_playtest', 'open_test_
  */
 export const APP_UPDATE_HOLDS_TOOLS_TEXT = 'The gateway is updating (since {since}) and waits for {count} to end: {runs}. So {tool} was turned away and nothing started. Retry in about 2 minutes; whoever owns those runs may stop them to let it go sooner.';
 
+/**
+ * run_playtest with result_of only collects a run's answer: a pending update neither turns it away nor waits for it.
+ *
+ * Why: runs go in the background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT) and are collected with result_of; a collect call starts
+ *   nothing, and turning it away would leave a finished run's answer out of reach until the update went (2026-12-06).
+ * Applies to: run_playtest (result_of), npm run update
+ */
+export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
+
 /** The most runs a turned-away call names (APP_UPDATE_HOLDS_TOOLS_TEXT); the rest are counted. */
 export const APP_UPDATE_HOLDS_LIST_MAX = 3;
 

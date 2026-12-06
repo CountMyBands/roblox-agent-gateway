@@ -417,7 +417,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });
   // A pending update (APP_UPDATE_WAITS_FOR_PLAYTESTS) waits for every playtest going, not only run_playtest's.
-  router.use({ hooks: { playtestsRunning: () => Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`) } }); // not-a-rule: the time part of an ISO string
+  router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({
     testCopyOf,
     // A recording running when Play stops is stopped first and its result kept.

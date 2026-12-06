@@ -33,6 +33,7 @@ import {
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
+  PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -86,6 +87,29 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string[]} copies         target_studio_ids of the copies it opened
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
+ *
+ * @typedef {object} Group  one copy's share of a running run, as result_of shows it
+ * @property {'queued'|'opening'|'running'|'done'} phase
+ * @property {string} doing     its latest progress line
+ * @property {string|null} target
+ * @property {string[]} suites
+ *
+ * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
+ * @property {string} [intent]
+ * @property {Record<string, *>} [rawArgs]
+ * @property {string} [session]
+ * @property {(text: string) => void} [progress]  the run's progress line (the caller's keep-alive while anyone waits on it)
+ * @property {() => boolean} [started]  the run has a copy (it no longer ends for an update)
+ * @property {() => void} [placed]      a copy's share is queued or opening: an async call may answer now
+ * @property {Group[]} [groups]
+ *
+ * @typedef {object} Live  a running run's state, in memory only
+ * @property {Promise<{value: Record<string, *>, isError: boolean}>} done
+ * @property {boolean} finished
+ * @property {boolean} detached          its starting call answered already (async): the update waits for it by name
+ * @property {Set<(text: string) => void>} sinks  the keep-alives of calls waiting on it
+ * @property {Group[]} groups
+ * @property {string} doing
  */
 
 const realSleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -147,6 +171,18 @@ export function createFeature(ctx) {
   const luau = async (target, code, datamodel, timeoutMs) => answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs }));
   /** @param {string} target */
   const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
+  /**
+   * Waits for promise, at most ms. deps.sleep (tests' clock) when given, else a timer that never holds the process open.
+   * @template T @param {Promise<T>} promise @param {number} ms @returns {Promise<T|undefined>}
+   */
+  const waitAtMost = async (promise, ms) => {
+    if (deps.sleep) return Promise.race([promise, deps.sleep(ms).then(() => undefined)]);
+    /** @type {NodeJS.Timeout|undefined} */
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), ms); timer.unref?.(); })]);
+    } finally { clearTimeout(timer); }
+  };
 
   // ------------------------------------------------------------ copies at once
 
@@ -247,7 +283,7 @@ export function createFeature(ctx) {
 
   /**
    * Open, inject, units (when asked), suites (when any), clip, close.
-   * @param {Project} project @param {Tests} tests @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void, started?: () => boolean}} callCtx
+   * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
    * @param {{unit: boolean, filter?: string, suites: string[], device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void}} o
    */
   async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, device, orientation, clip, onOpened }) {
@@ -257,15 +293,25 @@ export function createFeature(ctx) {
     const out = {};
     let mark = now();
     const lap = (/** @type {string} */ key) => { timing[key] = round((now() - mark) / SECOND); mark = now(); };
-    const say = (/** @type {string} */ text) => callCtx.progress?.(text);
-    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) say(`waiting for a copy slot (${running} scripted copies open, the most at once)`);
+    /** @type {Group} this copy's share of the run, as result_of shows it */
+    const group = { phase: 'queued', doing: '', target: null, suites };
+    callCtx.groups?.push(group);
+    const say = (/** @type {string} */ text) => { group.doing = text; callCtx.progress?.(text); };
+    const phase = (/** @type {Group['phase']} */ p) => { group.phase = p; callCtx.placed?.(); };
+    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
+      say(`waiting for a copy slot (${running} scripted copies open, the most at once)`);
+      phase('queued');
+    }
     await takeSlot(label, () => !callCtx.started?.());
     /** @type {string|null} */
     let target = null;
     try {
       say(`opening a test copy of ${project.name}`);
+      phase('opening');
       const opened = await openCopy(project, label, callCtx);
       target = opened.target;
+      group.target = target;
+      phase('running');
       openCopies.add(target);
       onOpened(target);
       if (opened.copy.warning) out.warning = opened.copy.warning;
@@ -370,16 +416,18 @@ export function createFeature(ctx) {
       out.timing = timing;
       return out;
     } finally {
+      say(target ? `closing ${target}` : 'done');
       // stop() may have closed it already.
       if (target && openCopies.has(target)) await closeCopy(target, label).catch(() => {});
       giveSlot();
+      group.phase = 'done';
     }
   }
 
   // ------------------------------------------------------------ one game
 
   /**
-   * @param {Project} project @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, progress?: (text: string) => void, started?: () => boolean}} callCtx
+   * @param {Project} project @param {Record<string, *>} args @param {RunCallCtx} callCtx
    * @param {(target: string) => void} onOpened
    */
   async function runProject(project, args, callCtx, onOpened) {
@@ -538,12 +586,30 @@ export function createFeature(ctx) {
   }
 
   /**
-   * result_of: an earlier run's answer, for an agent whose call was cut off before it came back.
-   * A run id, or 'last': the newest run of the project from this agent's session (else anyone's).
-   * @param {string} which @param {string} query the project asked for @param {{session?: string}} callCtx
-   * @returns {{value: Record<string, *>, isError: boolean}}
+   * A running run's state for its caller: queued, opening or running, what each copy is doing, and how to collect it.
+   * @param {TestRun} run @returns {Record<string, *>}
    */
-  function resultOf(which, query, callCtx) {
+  function stateAnswer(run) {
+    const entry = live.get(run.id);
+    const going = (entry?.groups ?? []).filter((g) => g.phase !== 'done');
+    const state = going.some((g) => g.phase === 'running') ? 'running' : going.length && going.every((g) => g.phase === 'queued') ? 'queued' : 'opening';
+    const doing = going.length ? going.map((g) => g.doing).filter(Boolean).join('; ') : entry?.doing ?? '';
+    return {
+      ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
+      ...(doing ? { doing } : {}), copies: run.copies,
+      ...(run.report ? { report: run.report } : {}),
+      next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND) }),
+    };
+  }
+
+  /**
+   * result_of: an earlier run's answer, for a background run (async) or an agent whose call was cut off before it came back.
+   * A run id, or 'last': the newest run of the project from this agent's session (else anyone's). A run still going is
+   * waited for up to PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS (its progress goes to this call's keep-alive), then its state.
+   * @param {string} which @param {string} query the project asked for @param {RunCallCtx} callCtx
+   * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
+   */
+  async function resultOf(which, query, callCtx) {
     // Runs are kept under the project's name (or 'all'); the agent may have named it by id or label.
     const found = query.toLowerCase() === 'all' ? null : deps.projects?.find(query);
     const name = (found && 'project' in found ? found.project.name : query).toLowerCase();
@@ -558,9 +624,13 @@ export function createFeature(ctx) {
       const known = recent.filter((r) => ofProject(r)).map((r) => `${r.id} (${r.state}, started ${r.startedAt})`);
       return { value: { ok: false, error: `No run_playtest ${which === 'last' ? `of ${query}` : which} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs. Re-run it.${known.length ? ` Recent runs: ${known.join('; ')}.` : ''}` }, isError: true };
     }
-    if (run.state === 'running') {
-      return { value: { ok: true, run: run.id, state: 'running', startedAt: run.startedAt, copies: run.copies, ...(run.report ? { report: run.report } : {}), note: `Still running; call run_playtest with result_of: '${run.id}' again later.` }, isError: false };
+    const entry = live.get(run.id);
+    if (run.state === 'running' && entry) {
+      const sink = callCtx.progress;
+      if (sink) { entry.sinks.add(sink); sink(`${run.id}: ${entry.doing || 'running'}`); }
+      try { await waitAtMost(entry.done, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS); } finally { if (sink) entry.sinks.delete(sink); }
     }
+    if (run.state === 'running') return { value: stateAnswer(run), isError: false };
     const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
     return { value: { ...value, run: run.id, state: run.state }, isError: !value.ok };
   }
@@ -573,8 +643,11 @@ export function createFeature(ctx) {
     ...(r.error ? { error: String(r.error) } : {}),
   });
 
+  /** @type {Map<string, Live>} runs still going, by id */
+  const live = new Map();
+
   /**
-   * @param {Record<string, *>} args @param {{intent?: string, rawArgs?: Record<string, *>, session?: string, progress?: (text: string) => void}} callCtx
+   * @param {Record<string, *>} args @param {RunCallCtx} callCtx
    * @returns {Promise<{value: Record<string, *>, isError: boolean}>}
    */
   async function toolRun(args, callCtx) {
@@ -589,6 +662,26 @@ export function createFeature(ctx) {
       if ('error' in found) return { value: { ok: false, error: found.error }, isError: true };
       projects = [found.project];
     }
+    const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
+    /** @type {() => void} */
+    let placed = () => {};
+    const isPlaced = new Promise((resolve) => { placed = () => resolve(undefined); });
+    const { record, entry } = startRun(projects, args, callCtx, placed);
+    if (!background) return entry.done;
+    // In the background: answer once a copy is queued or opening (a run that ends before, such as one with no tests, answers whole).
+    await Promise.race([entry.done, isPlaced]);
+    if (entry.finished) return entry.done;
+    entry.detached = true;
+    if (callCtx.progress) entry.sinks.delete(callCtx.progress);
+    return { value: stateAnswer(record), isError: false };
+  }
+
+  /**
+   * Starts a run; it goes on to the end whoever waits for it.
+   * @param {Project[]} projects @param {Record<string, *>} args @param {RunCallCtx} callCtx @param {() => void} placed
+   * @returns {{record: TestRun, entry: Live}}
+   */
+  function startRun(projects, args, callCtx, placed) {
     const startedAt = now();
     /** @type {TestRun} */
     const record = {
@@ -604,58 +697,71 @@ export function createFeature(ctx) {
     if (callCtx.session) sessions.set(record.id, callCtx.session);
     prune();
     saveRuns();
-    // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of).
+    // Every keep-alive names the run, so an agent whose call is cut off can ask for it (result_of). The lines go to
+    // whoever waits on the run now: the call that started it until it answers, then each result_of call while it waits.
     const tail = base ? ` (report: ${base}.md)` : '';
-    const send = callCtx.progress;
-    const progress = (/** @type {string} */ text) => send?.(`${record.id}: ${text}${tail}`);
+    /** @type {Live} */
+    const entry = { done: /** @type {*} */ (null), finished: false, detached: false, sinks: new Set(), groups: [], doing: '' };
+    if (callCtx.progress) entry.sinks.add(callCtx.progress);
+    live.set(record.id, entry);
+    const progress = (/** @type {string} */ text) => {
+      entry.doing = text;
+      for (const sink of [...entry.sinks]) { try { sink(`${record.id}: ${text}${tail}`); } catch { /* a caller gone */ } }
+    };
     progress('starting');
-    callCtx = { ...callCtx, progress, started: () => record.copies.length > 0 };
+    const runCtx = { ...callCtx, progress, started: () => record.copies.length > 0, placed, groups: entry.groups };
     activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
     const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
-    /** @type {Record<string, *>[]} */
-    let results = [];
-    /** @type {Record<string, *>} */
-    let value;
-    try {
-      if (projects.length === 1) {
-        const result = await runProject(projects[0], args, callCtx, onOpened);
-        results = [result];
-        if (base) result.report = writeReport([result], base);
-        value = result;
-      } else {
-        results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || PLAYTESTS_SCRIPTED_MAX_COPIES }, callCtx, onOpened)
-          .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: e instanceof Error ? e.message : String(e) }))));
-        const tested = results.filter((r) => !r.untested);
-        value = {
-          ok: tested.every((r) => r.ok),
-          seconds: round((now() - startedAt) / SECOND),
-          failing: tested.filter((r) => !r.ok),
-          passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds })),
-          no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
-        };
-        if (base) value.report = writeReport(results, base);
+    const go = async () => {
+      /** @type {Record<string, *>[]} */
+      let results = [];
+      /** @type {Record<string, *>} */
+      let value;
+      try {
+        if (projects.length === 1) {
+          const result = await runProject(projects[0], args, runCtx, onOpened);
+          results = [result];
+          if (base) result.report = writeReport([result], base);
+          value = result;
+        } else {
+          results = await Promise.all(projects.map((project) => runProject(project, { ...args, copies: args.copies || PLAYTESTS_SCRIPTED_MAX_COPIES }, runCtx, onOpened)
+            .catch((e) => ({ project: { id: project.id, name: project.name }, ok: false, error: e instanceof Error ? e.message : String(e) }))));
+          const tested = results.filter((r) => !r.untested);
+          value = {
+            ok: tested.every((r) => r.ok),
+            seconds: round((now() - startedAt) / SECOND),
+            failing: tested.filter((r) => !r.ok),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds })),
+            no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
+          };
+          if (base) value.report = writeReport(results, base);
+        }
+      } catch (e) {
+        value = { ok: false, error: e instanceof Error ? e.message : String(e) };
+        results = [{ project: { name: record.project }, ...value }];
+        // report: true writes one even for a run that broke, so the agent finds an answer there.
+        if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
       }
-    } catch (e) {
-      value = { ok: false, error: e instanceof Error ? e.message : String(e) };
-      results = [{ project: { name: record.project }, ...value }];
-      // report: true writes one even for a run that broke, so the agent finds an answer there.
-      if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
-    }
-    value.run = record.id;
-    answers.set(record.id, value);
-    record.games = results.map(gameOf);
-    record.finishedAt = new Date(now()).toISOString();
-    record.seconds = round((now() - startedAt) / SECOND);
-    record.report = value.report ?? null;
-    record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
-    saveRuns();
-    activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
-    return { value, isError: !value.ok };
+      value.run = record.id;
+      answers.set(record.id, value);
+      record.games = results.map(gameOf);
+      record.finishedAt = new Date(now()).toISOString();
+      record.seconds = round((now() - startedAt) / SECOND);
+      record.report = value.report ?? null;
+      record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
+      entry.finished = true;
+      live.delete(record.id);
+      saveRuns();
+      activity.event({ type: 'run-playtest', message: `${record.label} ${record.state} in ${record.seconds} s` });
+      return { value, isError: !value.ok };
+    };
+    entry.done = go();
+    return { record, entry };
   }
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy in one call: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then stop, close the copy and answer pass/fail JSON. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id; collect the pass/fail JSON later with result_of (each call waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s). ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -669,7 +775,8 @@ export function createFeature(ctx) {
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
         verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
-        result_of: { type: 'string', description: "Instead of running: an earlier run's answer, by its run id (in every progress message and answer), or 'last' for your newest run of project. For a call that was cut off." },
+        result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s, else answers its state.` },
+        async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
       },
       required: ['project'],
       additionalProperties: false,
@@ -697,6 +804,12 @@ export function createFeature(ctx) {
     injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
     summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length }),
+    /**
+     * Background runs still going whose call has answered, for a pending update (the router's playtestsRunning): the update
+     * waits for them by name, as it waits for a run_playtest call in flight. A queued one ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+     * @returns {string[]}
+     */
+    detached: () => recent.filter((r) => r.state === 'running' && live.get(r.id)?.detached).map((r) => `${r.label} (${r.id}, started ${r.startedAt.slice(11, 16)}Z)`), // not-a-rule: the time part of an ISO string
     /** The router's hook when an update starts waiting (npm run update): queued runs with no copy end. */
     updateHeld,
     /** Fills deps after creation (hooks are read at call time). @param {Partial<Deps>} more */

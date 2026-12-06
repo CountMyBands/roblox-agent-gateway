@@ -117,7 +117,8 @@ function setup({ projects, open, studio, now, turn, dataDir } = {}) {
     },
   });
   const run = async (args, callCtx = { intent: 'Check the round flow' }) => {
-    const r = await feature.tools[0].handler(args, callCtx);
+    // Existing cases wait for the whole run in the call (async: false); the background cases pass async themselves.
+    const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
     return { result: r, value: JSON.parse(textOf(r)) };
   };
   return { feature, activity, calls, closed, sleeps, reportDir, run, sent };
@@ -355,7 +356,8 @@ test('run_playtest: result_of while the run is still going says so and names the
   while (!said.some((l) => /Play turn/.test(l))) await new Promise((r) => setTimeout(r, 5));
   const mid = await s.run({ project: 'Game', result_of: 'last' }, { session: 'sess-B' });
   assert.equal(mid.value.state, 'running');
-  assert.match(mid.value.note, /Still running/);
+  assert.match(mid.value.next, /^Running in the background\. Collect it with run_playtest \{project: 'Game', result_of: 'run_id\d+'\}/);
+  assert.match(mid.value.doing, /waiting for a Play turn on agent:copy1/);
   assert.equal(mid.result.isError, false);
   release();
   const done = await going;
@@ -534,6 +536,70 @@ test('run_playtest: not wired is an error, never a crash; the tool is not read-o
   assert.equal(f.tools[0].inputSchema.properties.copies.maximum, PLAYTESTS_SCRIPTED_MAX_COPIES);
   assert.match(f.tools[0].description, /PlayTest\/Units in Edit mode, then PlayTest\/Suites in Play/);
   await f.stop();
+});
+
+// ------------------------------------------------------------ background runs (async)
+
+test('run_playtest runs in the background by default: the call answers once a copy is opening, the run goes on, result_of collects it', async () => {
+  const { projects } = oneProject(tmp());
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  // result_of's wait is the test's clock: it ends when the test says so.
+  let tick;
+  const s = setup({ projects, turn: async () => { await gate; return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  s.feature.setHooks({ sleep: () => new Promise((r) => { tick = r; }) });
+  const said = [];
+  const started = await s.feature.tools[0].handler({ project: 'Game' }, { intent: 'Check the round flow', session: 'sess-C', progress: (t) => said.push(t) });
+  const first = JSON.parse(textOf(started));
+  assert.equal(started.isError, false);
+  assert.match(first.run, /^run_id\d+$/);
+  assert.equal(first.state, 'opening', 'answered as soon as the copy started opening');
+  assert.match(first.next, /^Running in the background\. Collect it with run_playtest \{project: 'Game', result_of: 'run_id\d+'\}: that answers when the run ends, or after 45 s/);
+  assert.deepEqual(s.feature.detached(), [`run_playtest Game (${first.run}, started ${s.feature.runs.list()[0].startedAt.slice(11, 16)}Z)`], 'a pending update waits for it by name');
+
+  // The run went on without its caller: it reached the Play turn. Its progress no longer goes to the call that answered.
+  while (!s.calls.some((c) => c.tool === 'wait_for_playtest')) await new Promise((r) => setTimeout(r, 5));
+  const before = said.length;
+  const mid = s.feature.tools[0].handler({ project: 'Game', result_of: first.run }, { progress: (t) => said.push(`collect: ${t}`) });
+  while (!tick) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(said.slice(before).every((l) => l.startsWith('collect: ')), 'a waiting collect call gets the run\'s progress, the finished call none');
+  tick();
+  const waited = JSON.parse(textOf(await mid));
+  assert.equal(waited.state, 'running', 'after its wait, result_of answers the state');
+  assert.match(waited.doing, /waiting for a Play turn on agent:copy1/);
+
+  // Collecting while it ends: the answer comes back as soon as the run is done.
+  tick = null;
+  const last = s.feature.tools[0].handler({ project: 'Game', result_of: 'last' }, { session: 'sess-C' });
+  while (!tick) await new Promise((r) => setTimeout(r, 5));
+  release();
+  const done = await last;
+  const value = JSON.parse(textOf(done));
+  assert.equal(done.isError, false);
+  assert.equal(value.run, first.run);
+  assert.equal(value.state, 'passed');
+  assert.equal(value.suites.passed, 2);
+  assert.deepEqual(s.closed, ['agent:copy1'], 'the copy was closed by the run itself');
+  assert.deepEqual(s.feature.detached(), []);
+});
+
+test('run_playtest async: a run that ends before any copy answers whole; async: false waits for the run; the schema offers async', async () => {
+  const none = oneProject(tmp(), { units: [], serverSuites: [], clientSuites: [] });
+  const a = setup({ projects: none.projects });
+  const r = await a.feature.tools[0].handler({ project: 'Game' }, {});
+  const v = JSON.parse(textOf(r));
+  assert.equal(v.ok, true);
+  assert.match(v.untested, /no PlayTest\/Units or PlayTest\/Suites modules/);
+  assert.equal(v.state, undefined, 'the answer itself, not a state');
+
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const whole = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', async: false }, {})));
+  assert.equal(whole.ok, true);
+  assert.equal(whole.suites.passed, 2);
+  const schema = s.feature.tools[0].inputSchema.properties;
+  assert.equal(schema.async.type, 'boolean');
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id; collect the pass\/fail JSON later with result_of \(each call waits up to 45 s\)/);
 });
 
 // ------------------------------------------------------------ harness helpers

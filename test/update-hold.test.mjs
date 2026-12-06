@@ -79,6 +79,28 @@ test('a turned-away call names what the update waits for and since when (the too
   assert.match(textOf(out), /^The gateway is updating \(since 12:59Z\) and waits for 5 runs to end: run_playtest: Ragdoll suites: the knockdown and get-up on stairs \(started 12:54Z\); open_test_copy: x+… \(started 12:56Z\); run_playtest Jungle Base in agent:abc \(since 12:50Z\); and 2 more\. So run_playtest was turned away/);
 });
 
+test('collecting a background run (run_playtest result_of) is never turned away by an update, nor waited for (APP_UPDATE_LETS_COLLECTS_THROUGH)', async () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:59:00Z') });
+  router.holdForUpdate('npm run update');
+  const collect = await router.call('run_playtest', { project: 'Game', result_of: 'run_1', intent: 'Collect my run' });
+  assert.doesNotMatch(textOf(collect), /The gateway is updating/);
+  const start = await router.call('run_playtest', { project: 'Game', intent: 'Start one' });
+  assert.match(textOf(start), /^The gateway is updating/, 'starting a run is still turned away');
+
+  // A collect call in flight is not something the update waits for; a background run is (playtestsRunning).
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  router.use({ tools: [{ name: 'run_playtest', handler: async () => { await gate; return { content: [{ type: 'text', text: '{}' }] }; } }] });
+  router.releaseUpdateHold();
+  const inFlight = router.call('run_playtest', { project: 'Game', result_of: 'run_1', intent: 'Collect my run' });
+  router.holdForUpdate('npm run update');
+  router.use({ hooks: { playtestsRunning: () => ['run_playtest Game (run_2, started 12:50Z)'] } });
+  assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Game (run_2, started 12:50Z)']);
+  release();
+  await inFlight;
+});
+
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {
   assert.equal(updateHoldFlag(['exe', '--hold-for-update']), 'hold');
   assert.equal(updateHoldFlag(['exe', '--release-update-hold']), 'release');

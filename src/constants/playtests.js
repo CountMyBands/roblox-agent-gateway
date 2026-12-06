@@ -1109,13 +1109,44 @@ export const PLAYTESTS_SCRIPTED_GIT_TIMEOUT_MS = 15_000;
 export const PLAYTESTS_SCRIPTED_GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 
 /**
- * Finished scripted runs the dashboard lists.
+ * Scripted runs kept, with their answers, for result_of and the dashboard.
  *
  * Why: /api/playtests shows the latest runs (testRuns), newest first; older ones are in the reports folder when a report was asked for.
+ *   Runs go in the background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT), so an answer must still be kept when its caller comes back for it:
+ *   about 1,400 runs a day, up to 12 threads at once in the afternoon, so 20 could push a run out within minutes (2026-12-06).
  * v2: none: new in v3 (v2 kept no run history)
  * Applies to: run_playtest, dashboard
  */
-export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 20;
+export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 200;
+
+/**
+ * run_playtest runs in the background unless the caller passes async: false: the call answers at once with the run's
+ * id and state, and result_of collects the answer later.
+ *
+ * Why: a blocking call held its caller's turn for the whole run: median 4.1 min, up to 26 min, 75% of it waiting for a
+ *   copy, opening it and closing it. One thread's turn ran past 1.5 h with the user's messages and steers stuck behind it
+ *   (Daily Usage, 2026-12-06). The run never depended on its caller: it finishes and keeps its answer either way.
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASYNC_DEFAULT = true;
+
+/**
+ * How long result_of waits for a running run to end before answering with its state (ms).
+ *
+ * Why: long enough that a caller collecting a run near its end gets the answer in one call, short enough that its turn
+ *   stays free for steers and new messages (2026-12-06).
+ * v2: none: new in v3
+ * Applies to: run_playtest (result_of)
+ */
+export const PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS = 45_000;
+
+/**
+ * What a background run's state answer tells its caller to do next; {project}, {run} and {seconds} (PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS).
+ *
+ * Why: the caller must know how to collect the answer and that its turn may end meanwhile (2026-12-06).
+ */
+export const PLAYTESTS_SCRIPTED_COLLECT_TEXT = "Running in the background. Collect it with run_playtest {project: '{project}', result_of: '{run}'}: that answers when the run ends, or after {seconds} s with its state. Do other work meanwhile; the run goes on if your turn ends.";
 
 /**
  * File in the data folder that keeps the recent runs (PLAYTESTS_SCRIPTED_RECENT_RUNS) and their answers.

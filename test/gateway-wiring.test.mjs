@@ -181,7 +181,7 @@ test('run_playtest: units in Edit with their own 120 s limit, suites in Play, an
   const openedAs = launcher.openedAs;
   launcher.openedAs = (id) => (id === 'agent:copy' ? /** @type {*} */ ({ launched: true, targetStudioId: id }) : openedAs(id));
   t.after(() => { launcher.openedAs = openedAs; });
-  const r = await g.call('run_playtest', { project: 'Game', intent: 'Release check for Game' });
+  const r = await g.call('run_playtest', { project: 'Game', async: false, intent: 'Release check for Game' });
   const value = json(r);
   assert.equal(r.isError, false, textOf(r));
   assert.equal(value.ok, true);
