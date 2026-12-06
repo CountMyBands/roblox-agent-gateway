@@ -224,7 +224,7 @@ test('slots (the user: "drag and drop a key in for each situation"): one key per
   view = await keys.add({ label: 'MisalignedAgent', value: 'ALT', uses: ['image', 'model'] }, u.hub.caller);
   const id = (label) => view.keys.find((k) => k.label === label).id;
   const slot = (v, use) => v.slots.find((s) => s.use === use);
-  assert.deepEqual(view.slots.map((s) => s.use), ['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'publish'], 'no Generic slot; Publish apart from Place downloads');
+  assert.deepEqual(view.slots.map((s) => s.use), ['image', 'audio', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'publish'], 'no Generic or Video slot; Publish apart from Place downloads');
   assert.equal(view.options, undefined, 'no auto-grant switch');
   assert.ok(!view.uses.some((x) => x.id === 'openCloud'));
   const scopes = (list) => list.map((n) => `${n.name}:${n.operation}`);
@@ -239,9 +239,9 @@ test('slots (the user: "drag and drop a key in for each situation"): one key per
   assert.deepEqual([slot(view, 'audio').status, slot(view, 'audio').warning], ['ok', null]);
 
   // Empty slots refuse, with why; nothing falls through to another key.
-  assert.deepEqual([slot(view, 'video').keyId, slot(view, 'video').status, slot(view, 'video').why], [null, 'none', "no key in the Keys tab's Video slot"]);
-  assert.equal(await keys.resolve('video'), null);
-  assert.equal(await keys.whyNoKey('video'), "no key in the Keys tab's Video slot");
+  assert.deepEqual([slot(view, 'product').keyId, slot(view, 'product').status, slot(view, 'product').why], [null, 'none', "no key in the Keys tab's Developer products slot"]);
+  assert.equal(await keys.resolve('product'), null);
+  assert.equal(await keys.whyNoKey('product'), "no key in the Keys tab's Developer products slot");
   assert.equal(slot(view, 'publish').status, 'none', 'a new key is never put in Publish (or anywhere) by itself');
 
   // Warn before the pick: MisalignedAgent has no game-pass or developer-product scopes.
@@ -288,7 +288,7 @@ test("Studio's sign-in only where it truly works: Animations fixed; Images a cho
   assert.deepEqual(slot(view, 'animation').candidates, []);
   assert.match(slot(view, 'animation').why, /^Animations upload only through Studio's sign-in/);
   assert.deepEqual([slot(view, 'image').studio, slot(view, 'image').studioOnly, slot(view, 'image').studioAllowed, slot(view, 'image').studioWhy], [false, false, true, null]);
-  for (const use of ['audio', 'video', 'model', 'gamepass', 'product', 'badge']) assert.equal(slot(view, use).studioAllowed, false, use);
+  for (const use of ['audio', 'model', 'gamepass', 'product', 'badge']) assert.equal(slot(view, use).studioAllowed, false, use);
   assert.match(slot(view, 'place').studioWhy, /opening the place in a window/);
   assert.match(slot(view, 'publish').studioWhy, /Publish dialog/);
   await assert.rejects(keys.assign('animation', id, u.hub.caller), /Animations upload only through Studio's sign-in/);

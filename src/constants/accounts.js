@@ -30,12 +30,12 @@ export const ACCOUNTS_FIRST_BECOMES_ACTIVE = true;
 /**
  * What a key can be marked for.
  *
- * Why: Open Cloud keys carry their own permissions, so each key is marked with the kinds of request it may sign ("place" = place downloads for test copies and Publish's read, "publish" = the window panel's Publish; split 2026-12-06, the user: a download-only fallback must never publish).
+ * Why: Open Cloud keys carry their own permissions, so each key is marked with the kinds of request it may sign ("place" = place downloads for test copies and Publish's read, "publish" = the window panel's Publish; split 2026-12-06, the user: a download-only fallback must never publish). No video: videos are uploaded by hand (UPLOADS_VIDEOS_BY_HAND_TEXT).
  * v2: lib/assets/accounts.js:21-32
  * Platform fact (Studio, Roblox or the OS).
  * Was the fixed rule accounts.keys.uses.
  */
-export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'video', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'publish']);
+export const ACCOUNTS_KEYS_USES = Object.freeze(['image', 'audio', 'model', 'animation', 'gamepass', 'product', 'badge', 'place', 'publish']);
 
 /**
  * Which key signs a request: only the key in that use's slot. An empty slot signs nothing and the request is refused, saying why; nothing
@@ -95,7 +95,7 @@ export const ACCOUNTS_COOKIE_USER_AGENT = 'Mozilla/5.0';
  * v2: lib/assets/accounts.js:36-50 (USE_FOR_TYPE)
  */
 export const ACCOUNTS_USE_FOR_TYPE = Object.freeze({
-  Images: 'image', Audios: 'audio', Videos: 'video', Models: 'model', Meshes: 'model', Animations: 'animation',
+  Images: 'image', Audios: 'audio', Models: 'model', Meshes: 'model', Animations: 'animation',
   Gamepasses: 'gamepass', 'Gamepass edits': 'gamepass', Products: 'product', 'Product edits': 'product', Badges: 'badge', 'Badge edits': 'badge',
 });
 
@@ -106,7 +106,7 @@ export const ACCOUNTS_USE_FOR_TYPE = Object.freeze({
  * v2: lib/assets/accounts.js:24-33 (KEY_USES)
  */
 export const ACCOUNTS_KEY_USE_LABELS = Object.freeze({
-  image: 'Images', audio: 'Audio', video: 'Video', model: 'Models', animation: 'Animations',
+  image: 'Images', audio: 'Audio', model: 'Models', animation: 'Animations',
   gamepass: 'Gamepasses', product: 'Developer products', badge: 'Badges', place: 'Place downloads', publish: 'Publish',
 });
 
@@ -202,7 +202,6 @@ export const KEYS_CHECK_TIMEOUT_MS = 15_000;
 export const KEYS_SCOPES_FOR_USE = Object.freeze({
   image: [['asset', 'read'], ['asset', 'write']],
   audio: [['asset', 'read'], ['asset', 'write']],
-  video: [['asset', 'read'], ['asset', 'write']],
   model: [['asset', 'read'], ['asset', 'write']],
   animation: [],
   gamepass: [['game-pass', 'read'], ['game-pass', 'write']],
@@ -220,7 +219,7 @@ export const KEYS_SCOPES_FOR_USE = Object.freeze({
  * Platform fact (Studio, Roblox or the OS): PATCH /asset-permissions-api/v1/assets/permissions is asset-permissions:write.
  * Applies to: Keys
  */
-export const KEYS_GRANT_USES = Object.freeze(['audio', 'video', 'model']);
+export const KEYS_GRANT_USES = Object.freeze(['audio', 'model']);
 
 /**
  * The gateway's own secrets the Keys tab lists, read-only: the secret's name (or, ending in '.', its prefix) and what it is.
@@ -247,6 +246,14 @@ export const KEYS_GATEWAY_SECRETS = Object.freeze([
  * Applies to: Keys, open_cloud_invoke
  */
 export const KEYS_GENERIC_USE = 'openCloud';
+
+/**
+ * The retired Video slot's stored use id: a key still marked with it (accounts.json) loses the mark on load, once (slots layout 3).
+ *
+ * Why: the user (2026-12-06): "I don't need anyone to upload videos, I do that manually, plus the API is broken."
+ * Applies to: Keys, upload_videos (UPLOADS_VIDEOS_BY_HAND_TEXT)
+ */
+export const KEYS_VIDEO_USE = 'video';
 
 /**
  * The Keys slot picker's value for "Studio's sign-in" (POST /api/keys/uses/:use {keyId: 'studio'}; GET /api/keys slots[].studio).

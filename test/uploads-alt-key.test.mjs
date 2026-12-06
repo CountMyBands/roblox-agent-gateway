@@ -37,7 +37,7 @@ async function setup(o = {}) {
   u.roblox.routes.users = (/** @type {*} */ c) => (c.host === 'users.roblox.com' ? new Response(JSON.stringify({ id: 0, name: c.path.endsWith('/333') ? 'altguy' : 'alex', displayName: c.path.endsWith('/333') ? 'Alt Guy' : 'the user' }), { headers: { 'content-type': 'application/json' } }) : null);
   u.roblox.routes.grant = (/** @type {*} */ c) => (c.path === '/asset-permissions-api/v1/assets/permissions' ? new Response(JSON.stringify({ successAssetIds: [] }), { headers: { 'content-type': 'application/json' } }) : null);
   const keys = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: introspection(o) });
-  await keys.add({ label: 'the user main', value: MAIN, uses: ['video'] }, u.hub.caller);
+  await keys.add({ label: 'the user main', value: MAIN, uses: ['model'] }, u.hub.caller);
   await keys.add({ label: 'Alt key', value: ALT, uses: ['audio', 'image', 'product'] }, u.hub.caller);
   const card = async (/** @type {number} */ id) => (await u.feature.api.listWithSigners()).pending.find((/** @type {*} */ r) => r.id === id);
   const assetCalls = () => u.roblox.calls.filter((c) => c.path === '/assets/v1/assets' && c.method === 'POST').map((c) => JSON.parse(c.field('request')));
@@ -179,7 +179,7 @@ test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"', async (
   const main = (await keys.list()).keys.find((k) => k.label === 'the user main');
   assert.equal(keys.noteError(main.id, 'HTTP 403 from /cloud/v2/x: User is moderated'), true);
   assert.equal(keys.noteError(main.id, 'HTTP 500: boom'), false, 'other errors hold nothing');
-  assert.match((await keys.resolve('video')).held, /'the user main' is moderated/);
+  assert.match((await keys.resolve('model')).held, /'the user main' is moderated/);
 });
 
 test('TEST_COPIES_DOWNLOAD_FALLBACK_KEYS: downloadKeys gives the keys whose check grants legacy-asset:manage, never the skipped or a held one', async () => {

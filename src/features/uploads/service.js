@@ -43,7 +43,7 @@ import {
   UPLOADS_STAGING_REMOVE_RETRY_DELAY_MS, UPLOADS_TEXT_ANIMATIONS_FAILED, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL, UPLOADS_TEXT_ANIMATIONS_OK,
   UPLOADS_TEXT_ANIMATIONS_WITH_APPROVAL, UPLOADS_TEXT_APPROVAL_CONTRACT, UPLOADS_TEXT_APPROVED_UPLOADING, UPLOADS_TEXT_BADGE_QUOTA,
   UPLOADS_TEXT_CANCEL_DONE, UPLOADS_TEXT_CANCELLED_NOTE, UPLOADS_TEXT_CREDENTIAL_FIX, UPLOADS_TEXT_DECLINED_REASONS, UPLOADS_TEXT_FAILED_AFTER_APPROVAL,
-  UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_PARTIAL,
+  UPLOADS_TEXT_NOT_INSERTED, UPLOADS_TEXT_NOTHING_SENT, UPLOADS_TEXT_PARTIAL, UPLOADS_VIDEOS_BY_HAND_TEXT,
   UPLOADS_TEXT_PARTIAL_ICONS, UPLOADS_TEXT_PARTIAL_SCREENING, UPLOADS_TEXT_PARTLY_UPLOADED, UPLOADS_TEXT_REST_PERMANENT, UPLOADS_TEXT_SOME_FAILED,
   UPLOADS_TEXT_STILL_PENDING, UPLOADS_TEXT_UNFLAGGED_IN_DECLINED,
   UPLOADS_APPROVAL_TTL_HOURS, UPLOADS_APPROVAL_TTL_HOURS_TEXT, UPLOADS_NOTIFY_SOUND, UPLOADS_NOTIFY_BRING_TO_FRONT, UPLOADS_ATTRIBUTION_ENABLED,
@@ -150,7 +150,6 @@ export function declinedItems(request) {
 const MEDIA_TOOLS = /** @type {Record<string, {type: string, assetType: string, itemsKey: string, noun: string, plural?: string, extensions?: readonly string[], insert?: boolean}>} */ ({
   upload_images: { type: 'Images', assetType: 'Image', itemsKey: 'images', noun: 'image' },
   upload_audios: { type: 'Audios', assetType: 'Audio', itemsKey: 'audios', noun: 'audio file' },
-  upload_videos: { type: 'Videos', assetType: 'Video', itemsKey: 'videos', noun: 'video' },
   upload_models: { type: 'Models', assetType: 'Model', itemsKey: 'models', noun: 'model' },
   upload_meshes: { type: 'Meshes', assetType: 'Model', itemsKey: 'meshes', noun: 'mesh', plural: 'meshes', extensions: UPLOADS_LIMITS_MESH_EXTENSIONS, insert: true },
 });
@@ -1580,7 +1579,6 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
   const builders = {
     upload_images: (args) => mediaBatchRequest('upload_images', args),
     upload_audios: (args) => mediaBatchRequest('upload_audios', args),
-    upload_videos: (args) => mediaBatchRequest('upload_videos', args),
     upload_models: (args) => mediaBatchRequest('upload_models', args),
     upload_meshes: (args) => mediaBatchRequest('upload_meshes', args),
     upload_game_passes: (args) => monetizationRequest('upload_game_passes', args),
@@ -1967,10 +1965,22 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     handler: (args) => handleTool(name, args ?? {}),
   });
 
+  /**
+   * upload_videos is gone (UPLOADS_VIDEOS_BY_HAND_TEXT): never listed; a call from an agent's older tool list gets the one line and a Decision.
+   * @type {FeatureTool & {hidden: true}}
+   */
+  const videosByHand = {
+    name: 'upload_videos', description: UPLOADS_VIDEOS_BY_HAND_TEXT, inputSchema: { type: 'object' }, readOnly: true, hidden: true,
+    handler: async () => {
+      activity.decide({ constant: 'uploads.UPLOADS_VIDEOS_BY_HAND_TEXT', action: 'refuse', summary: 'Refused upload_videos: videos are uploaded by hand', agentText: UPLOADS_VIDEOS_BY_HAND_TEXT, detail: { tool: 'upload_videos' } });
+      return { content: [{ type: 'text', text: UPLOADS_VIDEOS_BY_HAND_TEXT }], isError: true };
+    },
+  };
+
   const tools = [
+    videosByHand,
     tool('upload_images', () => `Upload images (max ${lim.Image.maxPixels}x${lim.Image.maxPixels}, ${mb(lim.Image.maxBytes)} MB each) as Image assets; they can't be updated later. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_SCREENING}`, mediaSchema(MEDIA_TOOLS.upload_images)),
     tool('upload_audios', () => `Upload audio files (max ${minutes(lim.Audio.maxSeconds)} min, ${mb(lim.Audio.maxBytes)} MB each) as Audio assets; uses the monthly audio quota, can't be updated later. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_audios)),
-    tool('upload_videos', () => `Upload videos (max ${minutes(lim.Video.maxSeconds)} min, ${lim.Video.maxWidth}x${lim.Video.maxHeight}, ${mb(lim.Video.maxBytes)} MB each) as Video assets; 20 a day. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_videos)),
     tool('upload_models', () => `Upload 3D models (max ${mb(lim.Model.maxBytes)} MB each), each as a package of MeshParts. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL}`, mediaSchema(MEDIA_TOOLS.upload_models)),
     tool('upload_meshes', () => `Upload mesh files (max ${mb(lim.Model.maxBytes)} MB each) as packages of MeshParts and insert each into the Studio (Edit mode) under parent. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL} A failed insert (inserted.error) keeps the upload: insert by id, don't upload again.`, mediaSchema(MEDIA_TOOLS.upload_meshes)),
     tool('upload_game_passes', () => `Create a batch of gamepasses in the Studio's universe; they go on sale at once. ${APPROVAL} ${UPLOADS_TEXT_PARTIAL_ICONS}`, createSchema('game_passes')),

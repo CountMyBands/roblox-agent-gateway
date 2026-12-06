@@ -13,18 +13,28 @@ const images = (dir, ...names) => names.map((n) => ({ file: writePng(dir, n) }))
 
 test('the tool list: every v2 upload tool plus upload_animations and the wrapped open_cloud_invoke, read-only flags, rule-driven descriptions', async () => {
   const u = await makeUploads();
-  const names = u.feature.tools.map((t) => t.name);
-  assert.deepEqual(names.sort(), ['asset_context', 'asset_request_status', 'cancel_asset_request', 'open_cloud_invoke', 'update_badges', 'update_game_passes', 'update_products', 'upload_animations', 'upload_audios', 'upload_badges', 'upload_game_passes', 'upload_images', 'upload_meshes', 'upload_models', 'upload_products', 'upload_videos'].sort());
-  const ro = u.feature.tools.filter((t) => t.readOnly).map((t) => t.name).sort();
+  const names = u.feature.tools.filter((t) => !t.hidden).map((t) => t.name);
+  assert.deepEqual(names.sort(), ['asset_context', 'asset_request_status', 'cancel_asset_request', 'open_cloud_invoke', 'update_badges', 'update_game_passes', 'update_products', 'upload_animations', 'upload_audios', 'upload_badges', 'upload_game_passes', 'upload_images', 'upload_meshes', 'upload_models', 'upload_products'].sort());
+  const ro = u.feature.tools.filter((t) => t.readOnly && !t.hidden).map((t) => t.name).sort();
   assert.deepEqual(ro, ['asset_context', 'asset_request_status']);
   const img = u.feature.tools.find((t) => t.name === 'upload_images');
   assert.match(img.description, /^Upload images \(max 8000x8000, 20 MB each\) as Image assets; they can't be updated later\. Opens ONE approval request \(max 50 entries\)/);
   assert.deepEqual(img.inputSchema.required, ['target_studio_id', 'model']);
-  assert.match(u.feature.tools.find((t) => t.name === 'upload_videos').description, /max 5 min, 4096x2160, 20 MB each/);
   const anim = u.feature.tools.find((t) => t.name === 'upload_animations');
   assert.equal(anim.description, UPLOADS_TEXT_ANIMATIONS_NO_APPROVAL);
   u.rules.useValues({ global: { 'uploads.autoUpload.animations': false } });
   assert.match(anim.description, /once the user approves.*Opens ONE approval request/);
+});
+
+test('upload_videos (the user, 2026-12-06: "I don\'t need anyone to upload videos, I do that manually"): never listed; a call gets one plain line and a Decision; nothing is filed', async () => {
+  const u = await makeUploads();
+  const videos = u.feature.tools.find((t) => t.name === 'upload_videos');
+  assert.equal(videos.hidden, true);
+  const r = await videos.handler({ target_studio_id: TARGET, videos: [{ file: 'x.mp4' }], model: MODEL });
+  assert.equal(r.isError, true);
+  assert.equal(r.content[0].text, 'Videos are uploaded by hand: the gateway does not upload them.');
+  assert.ok(u.decisions().some((d) => d.constant === 'uploads.UPLOADS_VIDEOS_BY_HAND_TEXT' && d.action === 'refuse'));
+  assert.deepEqual(u.feature.api.list().pending, [], 'no request filed');
 });
 
 test('a batch of images is one request, screened clear, uploaded at once under the place\'s creator with the stamp', async () => {

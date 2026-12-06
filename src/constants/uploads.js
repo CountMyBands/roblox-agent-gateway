@@ -1239,9 +1239,17 @@ export const UPLOADS_OPEN_CLOUD_GATED = Object.freeze([
   Object.freeze({ family: 'place versions', methods: Object.freeze(['POST']), path: '/places/[^/]+/versions', tool: 'none' }),
 ]);
 
-/** The gateway upload tool for each Assets API assetType, named when open_cloud_invoke is refused (UPLOADS_OPEN_CLOUD_GATED). */
+/**
+ * What upload_videos answers: the gateway does not upload videos. The tool is not listed; a call gets this one line (and a Decision).
+ *
+ * Why: the user (2026-12-06): "I don't need anyone to upload videos, I do that manually, plus the API is broken."
+ * Applies to: upload_videos, Keys (no Video slot), open_cloud_invoke (a Video asset names no tool)
+ */
+export const UPLOADS_VIDEOS_BY_HAND_TEXT = 'Videos are uploaded by hand: the gateway does not upload them.';
+
+/** The gateway upload tool for each Assets API assetType, named when open_cloud_invoke is refused (UPLOADS_OPEN_CLOUD_GATED); 'none': it has none (videos: UPLOADS_VIDEOS_BY_HAND_TEXT). */
 export const UPLOADS_OPEN_CLOUD_TOOL_FOR_ASSET_TYPE = Object.freeze({
-  Decal: 'upload_images', Image: 'upload_images', Audio: 'upload_audios', Video: 'upload_videos',
+  Decal: 'upload_images', Image: 'upload_images', Audio: 'upload_audios', Video: 'none',
   Model: 'upload_models', Mesh: 'upload_meshes', MeshPart: 'upload_meshes', Animation: 'upload_animations',
 });
 
@@ -1304,7 +1312,7 @@ export const UPLOADS_ALT_KEY_CREATES_AS_OWNER = true;
  * Platform fact (Studio, Roblox or the OS).
  * Applies to: upload_audios, upload_videos, upload_animations, upload_models
  */
-export const UPLOADS_ALT_KEY_GRANT_TYPES = Object.freeze(['Audios', 'Videos', 'Animations', 'Models']);
+export const UPLOADS_ALT_KEY_GRANT_TYPES = Object.freeze(['Audios', 'Animations', 'Models']);
 
 /** Open Cloud's asset permissions call that grants an experience "Use" of an asset (it can't be undone). */
 export const UPLOADS_ALT_KEY_GRANT_URL = 'https://apis.roblox.com/asset-permissions-api/v1/assets/permissions';

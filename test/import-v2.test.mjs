@@ -138,7 +138,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.deepEqual(g['tools.disabled'], [...new Set(['upload_models', 'upload_videos', ...TOOLS_OFF_BY_DEFAULT])].sort());
   assert.ok(!g['tools.disabled'].includes('start_stop_play'), 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
-  for (const type of ['audio', 'video', 'meshes', 'models', 'passEdits']) assert.equal(g[`uploads.autoUpload.${type}`], false, `${type}: both v2 switches off, so it waits`);
+  for (const type of ['audio', 'meshes', 'models', 'passEdits']) assert.equal(g[`uploads.autoUpload.${type}`], false, `${type}: both v2 switches off, so it waits`);
   for (const type of ['images', 'icons', 'animations']) assert.equal(g[`uploads.autoUpload.${type}`], undefined, `${type}: same as the default, so not stored`);
   assert.equal(g['playtests.warmupSeconds'], 45);
   assert.equal(g['studio.launch.gapMs'], 20000);
@@ -275,16 +275,16 @@ test('devices.tailscale and transfer.tailscale: v3 always publishes on the tailn
 test("v2's approval switches land on the per-type rules; every combination carries exactly", () => {
   const ad = (autoDecide) => run(tmpFolder({ ...BASE, assets: { ...BASE.assets, autoDecide } }));
   /** Which unscreened types wait after the import. */
-  const waiting = (r) => ['audio', 'video', 'meshes', 'models', 'passEdits'].filter((t) => r.values.global[`uploads.autoUpload.${t}`] === false);
+  const waiting = (r) => ['audio', 'meshes', 'models', 'passEdits'].filter((t) => r.values.global[`uploads.autoUpload.${t}`] === false);
   const cases = [
     [{}, []],
     [{ approveUnreviewable: true }, []],
     [{ approveWithoutImages: true, approveUnreviewable: false }, []],
-    [{ approveWithoutImages: false, approveUnreviewable: false }, ['audio', 'video', 'meshes', 'models', 'passEdits']],
-    // Not representable before the split: only audio and video wait.
-    [{ approveWithoutImages: false, approveUnreviewable: true }, ['audio', 'video']],
+    [{ approveWithoutImages: false, approveUnreviewable: false }, ['audio', 'meshes', 'models', 'passEdits']],
+    // Not representable before the split: only audio waits.
+    [{ approveWithoutImages: false, approveUnreviewable: true }, ['audio']],
     // v2 always had approveUnreviewable on, so leaving it out is the same.
-    [{ approveWithoutImages: false }, ['audio', 'video']],
+    [{ approveWithoutImages: false }, ['audio']],
   ];
   for (const [autoDecide, waits] of cases) {
     const r = ad(autoDecide);

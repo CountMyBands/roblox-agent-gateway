@@ -210,7 +210,7 @@ export async function makeUploads({ values = {}, deps = {}, provider = fakeProvi
 }
 
 /** Every slot a key can fill (all but Studio-only Animations). */
-export const ALL_KEY_SLOTS = ['image', 'audio', 'video', 'model', 'gamepass', 'product', 'badge', 'place', 'publish'];
+export const ALL_KEY_SLOTS = ['image', 'audio', 'model', 'gamepass', 'product', 'badge', 'place', 'publish'];
 
 /** An account with one Open Cloud key in every key slot (a key in no slot signs nothing), and optionally a cookie. */
 export async function addAccount(u, { key = 'KEY-GENERAL', cookie, userId = '111', label = 'Main', uses = ALL_KEY_SLOTS } = {}) {

@@ -53,7 +53,6 @@ export const APPROVAL_TYPES = [
   { key: 'images', title: 'Images', icon: 'image', screened: true, rule: 'uploads.autoUpload.images' },
   { key: 'icons', title: 'Badge, pass & product icons', icon: 'badge', screened: true, rule: 'uploads.autoUpload.icons' },
   { key: 'audio', title: 'Audio', icon: 'audio', screened: false, rule: 'uploads.autoUpload.audio' },
-  { key: 'video', title: 'Video', icon: 'video', screened: false, rule: 'uploads.autoUpload.video' },
   { key: 'meshes', title: 'Meshes', icon: 'mesh', screened: false, rule: 'uploads.autoUpload.meshes' },
   { key: 'models', title: 'Models', icon: 'model', screened: false, rule: 'uploads.autoUpload.models' },
   { key: 'animations', title: 'Animations', icon: 'anim', screened: false, rule: 'uploads.autoUpload.animations' },

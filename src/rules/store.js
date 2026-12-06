@@ -12,7 +12,7 @@ import { TOOLS_OFF_BY_DEFAULT } from '../constants/tools.js';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -138,6 +138,12 @@ const MIGRATIONS = [
     const g = values.global;
     if (g && Array.isArray(g['tools.disabled'])) g['tools.disabled'] = [...new Set([...g['tools.disabled'], ...TOOLS_OFF_BY_DEFAULT])].sort();
     return { ...f, schemaVersion: 6, values };
+  },
+  // 6 → 7: "Video uploads without asking" is gone with upload_videos (UPLOADS_VIDEOS_BY_HAND_TEXT, the user 2026-12-06): its value is dropped.
+  (f) => {
+    const values = f.values ?? {};
+    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) if (map) delete map['uploads.autoUpload.video'];
+    return { ...f, schemaVersion: 7, values };
   },
 ];
 

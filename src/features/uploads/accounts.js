@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import {
-  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, ACCOUNTS_KEY_USE_LABELS, KEYS_GENERIC_USE,
+  ACCOUNTS_BLANK_KEEPS_SECRET, ACCOUNTS_FIRST_BECOMES_ACTIVE, ACCOUNTS_KEYS_PICK_ORDER, ACCOUNTS_KEYS_USES, ACCOUNTS_STRIP_PASTED_QUOTES, ACCOUNTS_KEY_USE_LABELS, KEYS_GENERIC_USE, KEYS_VIDEO_USE,
 } from '../../constants/accounts.js';
 
 /**
@@ -28,8 +28,8 @@ import {
  */
 
 const OWNER_ONLY = 0o600; // not-a-rule: POSIX file mode (owner read/write)
-/** accounts.json's slots layout: 2 = no Generic slot, Place downloads and Publish apart (migrate()). */
-const SLOTS_VERSION = 2; // not-a-rule: file format version
+/** accounts.json's slots layout version: each step is in migrate(). */
+const SLOTS_VERSION = 3; // not-a-rule: file format version
 
 /** The secret names an account's values live under. */
 export const secretName = {
@@ -66,7 +66,8 @@ export class AccountStore {
   /**
    * Brings a saved slot layout up to SLOTS_VERSION, once (a file already at it is left alone, so a slot the user empties stays empty):
    * the retired Generic Open Cloud mark (KEYS_GENERIC_USE) comes off every key and nothing takes its place, and the key in Place
-   * downloads also goes in the new Publish slot (both were one Place downloads slot before). True when the file must be saved.
+   * downloads also goes in the new Publish slot (both were one Place downloads slot before); then the retired Video slot
+   * (KEYS_VIDEO_USE) comes off every key. True when the file must be saved.
    * @param {*} saved the file as read ({} when there was none)
    */
   migrate(saved) {
@@ -78,9 +79,14 @@ export class AccountStore {
       this.migrated.push(`key ${key.label || key.id} left the retired Generic Open Cloud slot`);
     }
     const place = keys.find((key) => key.uses?.includes('place'));
-    if (place && !keys.some((key) => key.uses?.includes('publish'))) {
+    if (!(saved.slotsVersion >= 2) && place && !keys.some((key) => key.uses?.includes('publish'))) {
       place.uses = [...place.uses, 'publish'];
       this.migrated.push(`key ${place.label || place.id} now fills both ${ACCOUNTS_KEY_USE_LABELS.place} and ${ACCOUNTS_KEY_USE_LABELS.publish}`);
+    }
+    for (const key of keys) {
+      if (!key.uses?.includes(KEYS_VIDEO_USE)) continue;
+      key.uses = key.uses.filter((u) => u !== KEYS_VIDEO_USE);
+      this.migrated.push(`key ${key.label || key.id} left the retired Video slot (videos are uploaded by hand)`);
     }
     return true;
   }

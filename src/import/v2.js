@@ -462,7 +462,7 @@ export function importV2(dir, registry) {
   // config names it. Every combination now carries exactly.
   const WIDE = 'assets.autoDecide.approveWithoutImages';
   const UNREVIEWABLE = 'assets.autoDecide.approveUnreviewable';
-  const PLAYABLE_TYPES = ['uploads.autoUpload.audio', 'uploads.autoUpload.video'];
+  const PLAYABLE_TYPES = ['uploads.autoUpload.audio']; // no video: videos are uploaded by hand (the user, 2026-12-06)
   const UNREVIEWABLE_TYPES = ['uploads.autoUpload.meshes', 'uploads.autoUpload.models', 'uploads.autoUpload.passEdits'];
   const autoDecide = isObject(cfg.assets?.autoDecide) ? cfg.assets.autoDecide : {};
   {

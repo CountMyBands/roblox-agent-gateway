@@ -7,7 +7,7 @@
 import { defineRule, t } from '../define.js';
 
 const group = 'uploads';
-const UPLOAD_TOOLS = ['upload_images', 'upload_audios', 'upload_videos', 'upload_models', 'upload_meshes', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges', 'update_badges'];
+const UPLOAD_TOOLS = ['upload_images', 'upload_audios', 'upload_models', 'upload_meshes', 'upload_game_passes', 'upload_products', 'update_game_passes', 'update_products', 'upload_badges', 'update_badges'];
 
 /**
  * The asset types an upload can be, each with its own "goes up on its own"
@@ -24,9 +24,6 @@ export const UPLOAD_TYPES = Object.freeze([
     v2: 'lib/assets/service.js:33,1308-1312 (assets.autoDecide.approveClear)' },
   { key: 'audio', rule: 'uploads.autoUpload.audio', title: 'Audio uploads without asking', screened: false, tools: ['upload_audios'],
     why: 'Only images are screened, so audio has nothing to wait for unless you want to hear it first.',
-    v2: 'lib/assets/service.js:33,163-168 (assets.autoDecide.approveWithoutImages)' },
-  { key: 'video', rule: 'uploads.autoUpload.video', title: 'Video uploads without asking', screened: false, tools: ['upload_videos'],
-    why: 'Only images are screened, so video has nothing to wait for unless you want to watch it first.',
     v2: 'lib/assets/service.js:33,163-168 (assets.autoDecide.approveWithoutImages)' },
   { key: 'meshes', rule: 'uploads.autoUpload.meshes', title: 'Meshes upload without asking', screened: false, tools: ['upload_meshes'],
     why: 'Only images are screened, so meshes have nothing to wait for unless you want to look first.',
