@@ -186,6 +186,14 @@ test('schema 6 (the user, 2026-12-06: "the relevant tools should just be off by 
   // Once: turning one back on afterwards sticks across a restart.
   s.set({ by: 'test', rule: 'tools.disabled', value: ['echo'] });
   assert.deepEqual(new RuleStore(dir, createRegistry()).registry.get('tools.disabled'), ['echo']);
+  // The short-lived switch (live at 84cd6ab) is dropped, so the store still loads; turned off there, the generate tools stay on.
+  const on = tmp();
+  fs.writeFileSync(path.join(on, 'rules.json'), JSON.stringify({ schemaVersion: 5, migrations: [], values: { global: { 'tools.studioGenerateBlocked': true } } }));
+  assert.deepEqual([...new RuleStore(on, createRegistry()).registry.get('tools.disabled')].sort(), [...TOOLS_OFF_BY_DEFAULT].sort());
+  const off = tmp();
+  fs.writeFileSync(path.join(off, 'rules.json'), JSON.stringify({ schemaVersion: 5, migrations: [], values: { global: { 'tools.studioGenerateBlocked': false, 'tools.disabled': ['echo'] } } }));
+  const kept = new RuleStore(off, createRegistry());
+  assert.deepEqual(kept.data.values.global, { 'tools.disabled': ['echo', 'subagent'] });
 });
 
 test('schema 7: "Video uploads without asking" goes with upload_videos (videos are uploaded by hand, 2026-12-06)', () => {

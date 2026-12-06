@@ -132,11 +132,16 @@ const MIGRATIONS = [
     return { ...f, schemaVersion: 5, values };
   },
   // 5 → 6: Studio's generate tools and subagent start off (TOOLS_OFF_BY_DEFAULT): a saved global tools.disabled gets them once
-  // (with no saved list the new default already has them). Turning one back on afterwards sticks.
+  // (with no saved list the new default already has them). Turning one back on afterwards sticks. The short-lived switch
+  // tools.studioGenerateBlocked (live 2026-12-06 at 84cd6ab, schema 5) is dropped; where it was turned off, the generate tools stay on
+  // (only subagent turns off).
   (f) => {
     const values = f.values ?? {};
     const g = values.global;
-    if (g && Array.isArray(g['tools.disabled'])) g['tools.disabled'] = [...new Set([...g['tools.disabled'], ...TOOLS_OFF_BY_DEFAULT])].sort();
+    const allowed = g?.['tools.studioGenerateBlocked'] === false;
+    for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) if (map) delete map['tools.studioGenerateBlocked'];
+    if (g && allowed) g['tools.disabled'] = [...new Set([...(Array.isArray(g['tools.disabled']) ? g['tools.disabled'] : []), 'subagent'])].sort();
+    else if (g && Array.isArray(g['tools.disabled'])) g['tools.disabled'] = [...new Set([...g['tools.disabled'], ...TOOLS_OFF_BY_DEFAULT])].sort();
     return { ...f, schemaVersion: 6, values };
   },
   // 6 → 7: "Video uploads without asking" is gone with upload_videos (UPLOADS_VIDEOS_BY_HAND_TEXT, the user 2026-12-06): its value is dropped.
