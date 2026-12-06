@@ -133,6 +133,10 @@ function needsYouItems() {
       });
     } else if (m.signIn === 'signed_out') {
       items.push({ sev: 'crit', label: `${m.label || m.id} signed out`, sub: 'Devices · Studio sign-in', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+    } else if (Array.isArray(m.alerts) && m.alerts.length) {
+      const a = m.alerts[0];
+      const word = a.id === 'studioMcpOff' ? 'Studio MCP off' : a.id === 'copiesNotConnecting' ? "test copies aren't connecting" : (a.title || 'needs attention');
+      items.push({ sev: 'crit', label: `${m.label || m.id}: ${word}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     }
   }
   for (const r of shellData.map?.rojo ?? []) {
@@ -530,7 +534,8 @@ async function refreshShell() {
       ]);
       shellData = { map, uploads, keys };
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
-      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out').length
+      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out' || (Array.isArray(m.alerts) && m.alerts.length > 0)).length
+        + (map?.studios ?? []).filter((s) => Boolean(s.pluginProblem)).length
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();

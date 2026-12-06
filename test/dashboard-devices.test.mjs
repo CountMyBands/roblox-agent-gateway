@@ -666,3 +666,35 @@ test('describeError and humanError: strip studio ids, RAG request failed, HTTP c
   assert.equal(plain.technical, null);
   assert.equal(humanError({ status: 502, body: { error: rawOldPlugin } }), 'This window runs an old plugin. Restart it to sync.');
 });
+
+test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP off, Copies not connecting), and pickOnly in syncChoices', () => {
+  const base = { id: 'agent', label: "MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3 };
+  // Calm when alerts is empty
+  assert.equal(D.machineState({ ...base, alerts: [] }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error, null);
+  // studioMcpOff -> MCP off
+  const mcpOff = D.machineState({
+    ...base,
+    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "MacBook: Studio's MCP server is off.", cause: 'left to owner', since: new Date(NOW - 120000).toISOString() }],
+  }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(mcpOff.error?.word, 'MCP off');
+  // copiesNotConnecting -> Copies not connecting
+  const noConn = D.machineState({
+    ...base,
+    alerts: [{ id: 'copiesNotConnecting', sev: 'crit', text: "MacBook: test copies aren't connecting", cause: 'Start Page' }],
+  }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(noConn.error?.word, 'Copies not connecting');
+  // studios[].pluginProblem -> Old plugin (crit flag)
+  const oldPlug = D.windowStatus({ id: 'win:harbor', status: 'idle', pluginProblem: { reason: 'oldPlugin', text: 'This window runs an old plugin. Restart it to sync.' } }, { now: NOW });
+  assert.equal(oldPlug.word, 'Old plugin');
+  assert.equal(oldPlug.flag, 'Old plugin');
+  assert.equal(oldPlug.tone, 'crit');
+  // pickOnly propagates in syncChoices
+  const map = sampleMap();
+  const labelOf = (id) => map.machines.find((m) => m.id === id)?.label ?? id;
+  const picked = D.syncChoices({
+    holder: null,
+    windows: [{ target_studio_id: 'igloo:1', machine: 'igloo', name: 'Hollow Game', kind: 'user', allowed: true, compatible: true, pickOnly: true }],
+  }, map, labelOf);
+  assert.equal(picked.choices.length, 1);
+  assert.equal(picked.choices[0].pickOnly, true);
+});

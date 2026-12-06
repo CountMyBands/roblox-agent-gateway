@@ -122,6 +122,14 @@ export function playSessionNote(sessions) {
  */
 export function windowStatus(studio, { copy = null, now }) {
   if (studio && (studio.status === 'quarantined' || studio.status === 'unresponsive')) return { word: 'Not answering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
+  if (studio?.pluginProblem) {
+    return {
+      word: 'Old plugin',
+      flag: 'Old plugin',
+      tip: studio.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.',
+      tone: 'crit',
+    };
+  }
   if (studio?.inUse) return { ...STATUS.agentWorking, tone: 'use' };
   if (copy) {
     if (copy.state === 'starting') return { word: 'Opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
@@ -156,11 +164,25 @@ function pairingCopy(m) {
   };
 }
 
+/** Short header word for a machine alert from /api/devices-map. @param {*} a */
+function machineAlertWord(a) {
+  if (a?.id === 'studioMcpOff') return 'MCP off';
+  if (a?.id === 'copiesNotConnecting') return 'Copies not connecting';
+  return a?.title || 'Needs attention';
+}
+
+/** Plain side-panel heading for a machine alert. @param {*} a */
+function machineAlertTitle(a) {
+  if (a?.id === 'studioMcpOff') return 'Studio MCP is off';
+  if (a?.id === 'copiesNotConnecting') return 'Test copies aren’t connecting';
+  return a?.title || 'Needs attention';
+}
+
 /**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
  * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
  * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
- * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean}}
+ * @returns {{error: null|{word: string, tip: string}, sub: string, offline: boolean, pairAgain?: boolean, alerts?: *[]}}
  */
 export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   void now; void rojo;
@@ -176,6 +198,13 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
     return { error: STATUS.unreachable(since), sub: '', offline: true };
   }
   if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
+  const alerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
+  if (alerts.length) {
+    const first = alerts[0];
+    const word = machineAlertWord(first);
+    const extra = alerts.length > 1 ? ` +${alerts.length - 1}` : '';
+    return { error: { word: `${word}${extra}`, tip: first.text || first.cause || word }, sub: '', offline: false, alerts };
+  }
   if (hub) return { error: null, sub: `${plural(studios, 'Studio')}${more}`, offline: false };
   if (m.roles?.includes('playtests')) return { error: null, sub: `Playtest copies · ${copies}${Number.isFinite(m.testCopiesMax) ? ` of ${m.testCopiesMax}` : ''}${more}`, offline: false };
   return { error: null, sub: `${studios ? plural(studios, 'Studio') : 'No Studio open'}${more}`, offline: false };
@@ -341,7 +370,9 @@ export function buildModel(map, now = Date.now()) {
         usedCopyIds.add(id);
         copyCount += 1;
         if (target) placed.add(target);
-        return { kind: 'copy', id, target, copy: c, name: c.purpose || readableStudioName(s, target || id) || 'Playtest copy', game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
+        const fallbackName = readableStudioName(s, target || id);
+        const copyName = c.purpose || (fallbackName && !/^Unidentified Studio\b/i.test(fallbackName) ? fallbackName : 'Playtest copy');
+        return { kind: 'copy', id, target, copy: c, name: copyName, game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -571,7 +602,7 @@ export function syncChoices(picker, map, labelOf) {
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
     const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Studio window';
-    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
+    choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
   }
   choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
@@ -611,13 +642,18 @@ function statusIconName(status) {
   return 'timer';
 }
 
-/** Small grey (or coloured when broken/needs-you) status icon for map and list rows; full wording in tooltip. */
+/** Small grey (or coloured when broken/needs-you) status icon/flag for map and list rows; full wording in tooltip. */
 function statusBadge(status) {
   const w = visibleWord(status?.word);
   const ic = statusIconName(status);
   if (!w || !ic) return null;
   const tone = status?.tone ?? 'plain';
   const tip = status?.tip && status.tip !== w ? `${w} — ${status.tip}` : w;
+  if (status?.flag) {
+    return h('span', { class: `st flag ${tone === 'warn' ? 'warn' : 'crit'}`, 'data-tip': tip, title: tip, 'aria-label': w },
+      h('span', { class: `dot ${tone === 'warn' ? 'warn' : 'bad'}` }),
+      status.flag);
+  }
   const cls = `st ic${tone === 'crit' ? ' crit' : tone === 'warn' ? ' warn' : ''}`;
   return h('span', { class: cls, 'data-tip': w, title: tip, 'aria-label': w }, icon(ic, 'dv-stic'));
 }
@@ -1121,6 +1157,10 @@ export async function mount(ctx) {
             : h('span', { class: 'nm' }, r.name),
           h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
         }))) : null);
+      const machineAlerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
+      const machineTechCauses = machineAlerts.map((a) => a.cause).filter(Boolean);
+      const acct = m.studioAccount ?? null;
+      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct);
       render(panelEl,
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
@@ -1145,6 +1185,11 @@ export async function mount(ctx) {
             h('div', null,
               h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
               h('div', null, c.state.pairAgain ? pairingCopy(m).body : 'The gateway cannot reach this machine right now.'))) : null,
+          machineAlerts.map((a) => h('div', { class: 'dv-alert' },
+            h('span', { class: 'dot bad' }),
+            h('div', null,
+              h('b', null, `${machineAlertTitle(a)}${a.since ? ` · ${ago(a.since)}` : ''}`),
+              h('div', null, a.text || a.cause || '')))),
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
               h('span', { class: 'dv-agent-who' }, agentInfo.agent),
@@ -1161,7 +1206,15 @@ export async function mount(ctx) {
             h('ul', { class: 'dv-open' }, c.hidden.map((r) => h('li', null, h('button', {
               class: 'dv-open-b',
               onclick: () => selectThing('rojo', r.id, { prev: { kind: 'machine', id: c.id } }),
-            }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null));
+            }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null,
+          hasMachineTech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+            h('summary', null, 'Technical ▸'),
+            acct ? h('dl', { class: 'tech-kv dv-kv' },
+              acct.account ? [h('dt', null, 'Studio account'), h('dd', null, String(acct.account))] : null,
+              acct.mcpServer ? [h('dt', null, 'MCP server'), h('dd', { class: 'mono' }, String(acct.mcpServer))] : null,
+              acct.why ? [h('dt', null, 'Note'), h('dd', null, String(acct.why))] : null,
+              acct.error ? [h('dt', null, 'Error'), h('dd', { class: 'mono' }, String(acct.error))] : null) : null,
+            machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))) : null));
       return;
     }
 
@@ -1224,7 +1277,7 @@ export async function mount(ctx) {
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
-                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.working ? ' · agent working' : ''}`)),
+                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.pickOnly ? ' · only when you pick it' : ''}${ch.working ? ' · agent working' : ''}`)),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'disconnect' }) }, 'Disconnect')
                   : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
@@ -1357,6 +1410,17 @@ export async function mount(ctx) {
           h('p', { class: 'dv-said' }, sel.said.text),
           sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
+        s?.pluginProblem ? h('div', { class: 'dv-alert dv-alert-act' },
+          h('span', { class: 'dot bad' }),
+          h('div', { class: 'dv-alert-t' },
+            h('b', null, 'Old plugin'),
+            h('div', null, s.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.')),
+          hub && studioId ? h('button', {
+            class: 'btn small',
+            disabled: busy || machineSignedOut,
+            title: machineSignedOut ? `${machineLabel} is signed out` : null,
+            onclick: () => void runStudioAction(studioId, 'restart', { displayName }),
+          }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
         droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
           h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),
           h('div', null,
@@ -1386,7 +1450,8 @@ export async function mount(ctx) {
             pid ? [h('dt', null, 'PID'), h('dd', { class: 'mono' }, String(pid))] : null,
             up ? [h('dt', null, 'Up'), h('dd', null, up)] : null,
             s?.place?.id ? [h('dt', null, 'Place ID'), h('dd', { class: 'mono' }, String(s.place.id))] : null,
-            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null),
+            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null,
+            s?.pluginProblem?.reason ? [h('dt', null, 'Plugin'), h('dd', { class: 'mono' }, String(s.pluginProblem.reason))] : null),
           sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null)));
   }
 
