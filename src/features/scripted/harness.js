@@ -333,13 +333,19 @@ export const wireStateLuau = ({ set, want }) => fillLuau(SCRIPTS.wireState, {
 /** One decimal place as text. @param {*} n */
 const one = (n) => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1); // not-a-rule: one decimal place
 
+/** " 29.0 pkt/s" from a packets-per-second field, or nothing when the row has none. @param {*} n */
+const packets = (n) => (n === undefined || n === null ? '' : ` ${one(n)} pkt/s`);
+
 /**
- * "[Client 1] NetTest Street 42.0s: steady rx 3.2 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s"
+ * "[Client 1] NetTest Street 42.0s: steady rx 3.2 KB/s 29.0 pkt/s, tx 0.8 KB/s 24.0 pkt/s over 38.5s; burst rx 120.0 KB 41.0 pkt/s, tx 4.0 KB 30.0 pkt/s in 3.0s; peak 45.1 KB/s at +12.5s"
+ * Packets per second come from the client's own packet counters (Stats.Network, plugin security: suites cannot read them).
  * @param {string} suite @param {number} client @param {Record<string, *>} row one wire-sample row
  */
 export function wireLine(suite, client, row) {
-  return `[Client ${client}] ${suite} ${row.Phase} ${one(row.Seconds)}s: steady rx ${one(row.SteadyRx)} KB/s, tx ${one(row.SteadyTx)} KB/s over ${one(row.SteadySeconds)}s; `
-    + `burst rx ${one(row.BurstRx)} KB, tx ${one(row.BurstTx)} KB in ${one(row.BurstSeconds)}s; peak ${one(row.Peak)} KB/s at +${one(row.PeakAt)}s`;
+  return `[Client ${client}] ${suite} ${row.Phase} ${one(row.Seconds)}s: `
+    + `steady rx ${one(row.SteadyRx)} KB/s${packets(row.SteadyRxPackets)}, tx ${one(row.SteadyTx)} KB/s${packets(row.SteadyTxPackets)} over ${one(row.SteadySeconds)}s; `
+    + `burst rx ${one(row.BurstRx)} KB${packets(row.BurstRxPackets)}, tx ${one(row.BurstTx)} KB${packets(row.BurstTxPackets)} in ${one(row.BurstSeconds)}s; `
+    + `peak ${one(row.Peak)} KB/s at +${one(row.PeakAt)}s`;
 }
 
 // ------------------------------------------------------------ the report

@@ -17,7 +17,7 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireReadLuau, wireSampleLuau, wireStateLuau,
+  suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
@@ -1294,7 +1294,10 @@ test('a "-- wire = true" multi-client suite is metered: a sampler in each client
   let state = '';
   let collected;
   const collectedSet = new Promise((r) => { collected = r; });
-  const row = (phase, rx) => ({ Phase: phase, Seconds: 42, SteadyRx: rx, SteadyTx: 0.8, SteadySeconds: 38.5, BurstRx: 120, BurstTx: 4, BurstSeconds: 3, Peak: 45.12, PeakAt: 12.5 });
+  const row = (phase, rx) => ({
+    Phase: phase, Seconds: 42, SteadyRx: rx, SteadyTx: 0.8, SteadySeconds: 38.5, BurstRx: 120, BurstTx: 4, BurstSeconds: 3, Peak: 45.12, PeakAt: 12.5,
+    SteadyRxPackets: 29.04, SteadyTxPackets: 23.96, BurstRxPackets: 41, BurstTxPackets: 30.02,
+  });
   const s = setup({
     projects,
     sessions: (id) => (id === 'agent:copy1' ? [
@@ -1325,11 +1328,16 @@ test('a "-- wire = true" multi-client suite is metered: a sampler in each client
   ]);
   assert.equal(state, 'collected');
   assert.deepEqual(value.wire, [
-    '[Client 1] Duel Start 42.0s: steady rx 1.0 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
-    '[Client 1] Duel Street 42.0s: steady rx 3.2 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
-    '[Client 2] Duel Start 42.0s: steady rx 1.0 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
-    '[Client 2] Duel Street 42.0s: steady rx 2.5 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 1] Duel Start 42.0s: steady rx 1.0 KB/s 29.0 pkt/s, tx 0.8 KB/s 24.0 pkt/s over 38.5s; burst rx 120.0 KB 41.0 pkt/s, tx 4.0 KB 30.0 pkt/s in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 1] Duel Street 42.0s: steady rx 3.2 KB/s 29.0 pkt/s, tx 0.8 KB/s 24.0 pkt/s over 38.5s; burst rx 120.0 KB 41.0 pkt/s, tx 4.0 KB 30.0 pkt/s in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 2] Duel Start 42.0s: steady rx 1.0 KB/s 29.0 pkt/s, tx 0.8 KB/s 24.0 pkt/s over 38.5s; burst rx 120.0 KB 41.0 pkt/s, tx 4.0 KB 30.0 pkt/s in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 2] Duel Street 42.0s: steady rx 2.5 KB/s 29.0 pkt/s, tx 0.8 KB/s 24.0 pkt/s over 38.5s; burst rx 120.0 KB 41.0 pkt/s, tx 4.0 KB 30.0 pkt/s in 3.0s; peak 45.1 KB/s at +12.5s',
   ]);
+});
+
+test('a wire row without packet counts (an older sampler) reads as before, with no pkt/s', () => {
+  const row = { Phase: 'Floor', Seconds: 10, SteadyRx: 1, SteadyTx: 2, SteadySeconds: 9, BurstRx: 3, BurstTx: 4, BurstSeconds: 1, Peak: 5, PeakAt: 0.5 };
+  assert.equal(wireLine('NetTest', 1, row), '[Client 1] NetTest Floor 10.0s: steady rx 1.0 KB/s, tx 2.0 KB/s over 9.0s; burst rx 3.0 KB, tx 4.0 KB in 1.0s; peak 5.0 KB/s at +0.5s');
 });
 
 test('a multi-client test of a harness without client pairing (Framework v1) says so in the answer and the report', async () => {
