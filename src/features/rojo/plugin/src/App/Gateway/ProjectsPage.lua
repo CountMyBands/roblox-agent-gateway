@@ -49,10 +49,18 @@ local e = Roact.createElement
 local ICON = 20
 
 -- Rojo's errors in plain words, one line: the whole text stays in the tooltip.
+-- Rojo refused this place (the project's servePlaceIds, or blockedPlaceIds, leave it out):
+-- trying again can never work.
+local function placeRefused(message: string?): boolean
+	return string.find(tostring(message or ""), "used with a specific list of places", 1, true) ~= nil
+end
+
 local function plainError(message: string?, project): string
 	local text = tostring(message or "")
 	local lower = string.lower(text)
-	if string.find(lower, "couldn't connect", 1, true) or string.find(lower, "connectfailed", 1, true) then
+	if placeRefused(text) then
+		return `{if project then project.name or project.id else "This project"} only syncs into its own place`
+	elseif string.find(lower, "couldn't connect", 1, true) or string.find(lower, "connectfailed", 1, true) then
 		local machine = if project then style.machine(project.hostLabel or project.machine) else ""
 		return if machine ~= "" then `Rojo isn't answering on {machine}` else "Rojo isn't answering"
 	elseif string.find(lower, "timed out", 1, true) then
@@ -248,7 +256,7 @@ local function render(props, width, onSize)
 			button("Cancel", "Cancel", props.onDisconnect)
 		elseif mode == "failed" then
 			button("Dismiss", "Dismiss", props.onDismissError)
-			if card and not offline then
+			if card and not offline and not placeRefused(props.errorMessage) then
 				button("TryAgain", "Try again", function()
 					props.onTryAgain(card)
 				end, { kind = "solid" })

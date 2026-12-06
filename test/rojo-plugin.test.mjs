@@ -199,6 +199,10 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(row, /room = getTextBoundsAsync\(text, theme\.Font\.Main, theme\.TextSize\.Small, math\.huge\)\.X \+ 28 \+ 10/);
   assert.match(row, /Size = UDim2\.new\(1, -room, 0, 0\),\s+AutomaticSize = Enum\.AutomaticSize\.Y/);
   assert.doesNotMatch(row, /BUTTON_ROOM/);
+  // Rojo's servePlaceIds refusal: one plain line and no Try again (it can never work); Connect refuses it up front.
+  assert.match(page, /if placeRefused\(text\) then\s+return `\{if project then project\.name or project\.id else "This project"\} only syncs into its own place`/);
+  assert.match(page, /if card and not offline and not placeRefused\(props\.errorMessage\) then/);
+  assert.match(automationSource, /if game\.PlaceId == 0 and type\(project\.placeIds\) == "table" and #project\.placeIds > 0 then\s+error\(`\{project\.name or label\} only syncs into its own place`, 0\)/);
   // Just after Disconnect the gateway's list may still say "here": Rojo's NotConnected wins, no "Connecting…" flash.
   assert.match(page, /local stopped = status == "NotConnected"\s+if card == nil and mode ~= "failed" and not stopped then/);
   // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes, the sync tick.

@@ -249,6 +249,10 @@ function AutomationApi:connect(query, options)
 			app.confirmationBindable:Fire("Accept")
 		end
 	else
+		-- Rojo refuses a project with servePlaceIds in a local file (PlaceId 0): say so before it does.
+		if game.PlaceId == 0 and type(project.placeIds) == "table" and #project.placeIds > 0 then
+			error(`{project.name or label} only syncs into its own place`, 0)
+		end
 		if project.state ~= "running" then
 			if not options.start then
 				error(
