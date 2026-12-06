@@ -62,13 +62,14 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 
 ### Unified `384px` Right Side Panels
 Devices (map selection), Uploads Waiting (selected image), and Uploads History (selected item) all use the same `384px` right side panel rhythm (`--panel` surface, `--line-2` left border, crisp `×` / `Esc` dismiss):
-- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker showing only the currently synced window, compatible windows (same game's place or unpublished copies; another machine's window that syncs only when the user picks it, such as Second PC, says a quiet `you pick`), and `None` (never different games, and no `"N others can't sync"` line), plus collapsed `Technical ▸` fold. Rows never say who opened a window or that it is a "Studio window"; the synced row has no subline (its radio and Disconnect say it). A move refused for a missing plugin reads `Plugin not installed` with `Install` (then `Restart`), the gateway's sentence under Technical.
+- **Devices — Rojo project clicked:** Header (project name, machine, status), `Restart` / `Stop` (or `Start`) buttons, `View in Projects ↗`, `Synced window` picker showing only the currently synced window, compatible windows (same game's place or unpublished copies; another machine's window that syncs only when the user picks it, such as Second PC, has no caption), and `None` (never different games, and no `"N others can't sync"` line), plus collapsed `Technical ▸` fold. Rows never say who opened a window or that it is a "Studio window"; the synced row has no subline (its radio and Disconnect say it). A move refused for a missing plugin reads `Plugin not installed` with `Install` (then `Restart`), the gateway's sentence under Technical.
 - **Devices — Test copy or Studio window clicked:** Exact vertical order:
-  1. Concise top header & state (window/copy name, game, machine, short status, plus `Playtest: Server, Player 1, …` when active).
+  1. Concise top header & state: the window/copy name, then its facts one quiet grey line each (`Up 1 h 52 min`, `PID 18244`, `Place 4417301`; the file path on hover), then game and `on <machine>`, short status, plus `Playtest: Server, Player 1, …` when active. Machine and Rojo panels show their facts the same way (`SSH · Tailscale`, account; `Port 34872`).
   2. Primary action buttons (`Save`, `Publish`, `Restart`, `Close`, with inline confirm when needed).
   3. Clean horizontal divider line.
-  4. Agent card (`Claude Code` / active agent: who is working, latest action/intent, `"View in Activity ›"` link).
-  5. Collapsed `Technical ▸` fold at the bottom (`PID`, `Up`, `Place ID`, `File`).
+  4. Agent card (`Claude Code` / active agent: who is working, latest action/intent, `"View in Activity ›"` link), only when there is one.
+  5. A `Technical ▸` fold only for a failure's raw words; never for facts.
+- **Reference copies:** a copy of a place file that isn't one of its project's own places (`kind: 'reference'`, else no place id) is just a place opened there: a Studio window row with the window icon, named after its source file, not in `Test copies` and not counted in its `N of max` (the box header's top right, grey, amber when full).
 - **Uploads Waiting & History:** Identical `384px` right side panel with `← 1 of N →` stepper, `Esc ×`, large preview stage (`Space` lightbox), file title, verdict/outcome card, and actions (`Decline D` / `Approve A` + `Next flagged F` on Waiting; metadata + `Copy Asset ID` / `Review it myself` on History).
 
 ---

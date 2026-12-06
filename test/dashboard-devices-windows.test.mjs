@@ -104,7 +104,8 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   const card = await page.eval(`(() => {
     const col = document.querySelector('[data-machine="agent"]');
     return [...col.querySelectorAll('.dv-group')].map((g) => ({
-      heading: g.querySelector('.dv-ghead')?.textContent.trim(),
+      heading: g.querySelector('.dv-ghead span')?.textContent.trim(),
+      count: g.querySelector('.dv-gcount')?.textContent.trim() ?? null,
       rows: [...g.querySelectorAll('.dv-row')].map((r) => ({
         id: r.getAttribute('data-row'),
         name: r.querySelector('.nm')?.textContent.trim(),
@@ -123,6 +124,7 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   const cardText = await page.eval(`document.querySelector('[data-machine="agent"]').innerText`);
   assert.ok(!cardText.includes('agent:1aad7e16') && !cardText.includes('agent:416442ca') && !cardText.includes('agent:84261289') && !cardText.includes('agent:d0c5bdc2'), 'no raw studio ids anywhere in visible Mac card text');
   assert.equal(copyGroup.rows.length, 2);
+  assert.equal(copyGroup.count, '2 of 4', 'the Test copies box says how many of the limit are in use (the user 2026-12-06)');
   const carPack = copyGroup.rows.find((r) => r.name === 'CarPackOnline 2-client feel');
   assert.match(carPack.from, /Jungle Base.*\+2 players/, 'multi-client playtest folds quietly into the copy row');
 

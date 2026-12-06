@@ -197,7 +197,12 @@
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
 /* A panel's few facts on the line under its title (the user 2026-12-06: no Technical fold for PID / up / place). */
-.dv-phead .dv-facts { color: var(--faint); font-variant-numeric: tabular-nums; }
+.dv-phead .dv-facts { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--faint); font-variant-numeric: tabular-nums; }
+.dv-phead .dv-facts + .psub { margin-top: 3px; }
+/* A box's count on its header's right (Test copies "2 of 3"): grey, amber only when full. */
+.dv-ghead { display: flex; justify-content: space-between; gap: 8px; }
+.dv-gcount { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
+.dv-gcount.full { color: var(--warn); }
 .dv-alert .dv-alert-since { color: var(--muted); font-weight: 400; white-space: nowrap; }
 
 /* Agent ("Claude Code") card on Test Copy / Studio window panel */

@@ -111,7 +111,8 @@ test('machine headers: Signed out and Unreachable are errors (red border, dot, w
   assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 15, hidden: 13, hub: true, now: NOW }).sub, '13 more projects', 'the projects left off the map, quietly');
   assert.equal(D.machineState(base, { studios: 0, copies: 0, rojo: 1, hidden: 1, hub: false, now: NOW }).sub, '1 more project');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
-  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, 'Copies full · 3 of 3', 'only a full machine says so');
+  // The Test copies box says "3 of 3" in its own header (the user 2026-12-06), so the card's line never repeats it.
+  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: null }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, enabled: false }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).sub, 'Off');
 });
@@ -804,7 +805,7 @@ test('no redundant words (the user, 2026-12-06): machine names without (local)/(
   assert.deepEqual(choices.map((ch) => [ch.title, D.choiceSub(ch)]), [
     ['Windows PC · Hollow Game', ''],
     ['Windows PC · its too soon for that', ''],
-    ["Second PC · its too soon for that", 'you pick'],
+    ["Second PC · its too soon for that", ''], // never "you pick" (the user 2026-12-06)
   ]);
   assert.ok(!JSON.stringify(choices).includes('Opened by'), 'who opened a window stays in the back end');
 
@@ -823,7 +824,7 @@ test('a window action that fails: the gateway\'s plain line (userError or error)
   assert.equal(restart.technical, 'pid 5532 shows Place1');
 });
 
-test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyramid reference captures", a copy of another file labelled "Chrono Game"): never "Place Chrono Game", and no game line it can\'t back up; only open_test_copy copies sit under Test copies', () => {
+test('a reference copy (the user 2026-12-06: a copy of another place file, "Pyramid reference captures" labelled "Chrono Game") is a Studio window: never "Place Chrono Game", no game line, not counted in Test copies "N of max"', () => {
   const map = sampleMap();
   map.testCopies.push({ machine: 'agent', target: 'agent:pyr', purpose: 'Pyramid reference captures', state: 'open', file: '/Users/j/.rag/places/chrono-game-20261206-022923.v3.rbxl', placeId: null, project: 'Chrono Game' });
   map.studios.push({ id: 'agent:pyr', machine: 'agent', name: 'chrono-game-20261206-022923.v3.rbxl', place: null, project: 'Chrono Game', kind: 'testCopy', owner: 'testCopy', purpose: 'Pyramid reference captures', status: 'idle', inUse: false });
@@ -832,14 +833,24 @@ test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyra
   map.studios.push({ id: 'agent:ref', machine: 'agent', name: 'Build the Pyramid', place: null, project: null, kind: 'opened', owner: 'opened', status: 'idle', inUse: false });
   map.machines.find((m) => m.id === 'agent').projects.push({ key: null, name: null, rojo: [], studios: ['agent:ref'], testCopies: [] });
   const mac = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
-  const copy = mac.groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
-  assert.deepEqual([copy.name, copy.from], ['Pyramid reference captures', null], 'no place id: the agent\'s project label is not shown as its game');
+  const copy = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.target === 'agent:pyr');
+  assert.deepEqual([copy.name, copy.from, copy.reference], ['Pyramid reference captures', null, true], 'no place id: a reference copy under Studio windows, no game line');
+  const copiesBox = mac.groups.find((g) => g.name === 'Test copies');
+  assert.ok(!copiesBox || !copiesBox.rows.some((r) => r.target === 'agent:pyr'), 'not in the Test copies box');
+  if (copiesBox?.count) assert.ok(!copiesBox.count.startsWith(String(copiesBox.rows.length + 1)), 'not counted');
+  // The gateway's kind (Devices health) wins over the guess.
+  assert.equal(D.isReferenceCopy({ kind: 'testCopy', file: 'x.rbxl', placeId: null }), false);
+  assert.equal(D.isReferenceCopy({ kind: 'reference', placeId: '1' }), true);
+  assert.equal(D.referenceName({ sourceFile: 'C:/Games/Build the Pyramid reference.rbxl', purpose: 'Pyramid reference captures' }), 'Build the Pyramid reference');
   assert.ok(!JSON.stringify(mac).includes('Place Christmas'), 'no "Place " glued onto a name');
   // The same copy made from the game's own place (a place id): its game line is the project.
   map.testCopies.at(-1).placeId = '10000000000004';
   map.machines.find((m) => m.id === 'agent').projects.find((p) => p.key === 'Chrono Game').testCopies[0].placeId = '10000000000004';
-  const withPlace = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies').rows.find((r) => r.target === 'agent:pyr');
-  assert.equal(withPlace.from, 'Chrono Game');
+  const withPlaceCol = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
+  const box = withPlaceCol.groups.find((g) => g.name === 'Test copies');
+  const withPlace = box.rows.find((r) => r.target === 'agent:pyr');
+  assert.equal(withPlace.from, 'Chrono Game', 'a copy of the game\'s own place is a test copy with its game line');
+  assert.equal(box.count, `${box.rows.length} of ${map.machines.find((m) => m.id === 'agent').testCopiesMax}`, 'the box header says N of max');
   const win = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.id === 'agent:ref');
   assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));

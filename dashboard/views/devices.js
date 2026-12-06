@@ -104,6 +104,7 @@ export function copyGame(c, map, s = null) {
  * @param {*} c @param {*} map @param {*} [s] @returns {string}
  */
 export function copyTitle(c, map, s = null) {
+  if (isReferenceCopy(c, map)) return referenceName(c, s);
   const purpose = typeof c?.purpose === 'string' ? c.purpose.trim() : '';
   if (purpose && !RAW_TARGET_ID.test(purpose)) return purpose;
   const agent = AGENT_COPY_NAME.exec(String(s?.name ?? '').trim());
@@ -340,9 +341,8 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
     const extra = alerts.length > 1 ? ` +${alerts.length - 1}` : '';
     return { error: { word: `${word}${extra}`, tip: first.text || first.cause || word }, sub: '', offline: false, alerts };
   }
-  // Fine: the card's own lists say what is open, so no counts; only a full test-copy machine says so.
-  if (!hub && m.roles?.includes('playtests') && Number.isFinite(m.testCopiesMax) && copies >= m.testCopiesMax) return { error: null, sub: `Copies full · ${copies} of ${m.testCopiesMax}${more}`, offline: false };
-  void studios;
+  // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
+  void studios; void copies;
   return { error: null, sub: more.replace(/^ · /, ''), offline: false };
 }
 
@@ -358,6 +358,28 @@ export function copyId(c, machine = '', idx = 0) {
   if (c?.file) return `copy:${m}:${c.file}`;
   if (c?.openedAt) return `copy:${m}:${c.openedAt}:${c.purpose ?? ''}`;
   return `copy:${m}:${c?.purpose ?? ''}:${idx}`;
+}
+
+/**
+ * A copy of a place file that is not one of its project's own places (the user 2026-12-06: the "Build the Pyramid"
+ * reference file): just a place opened on that machine, so it sits under Studio windows, not Test copies, and does
+ * not count toward the copies limit. The gateway's kind says so (Devices health); before it does, a copy with no
+ * place id was made from a file (place_file), which is how reference copies are made.
+ * @param {*} c a map.testCopies record or grouped copy entry @param {*} [map] /api/devices-map
+ */
+export function isReferenceCopy(c, map = null) {
+  if (!c) return false;
+  if (typeof c.kind === 'string') return c.kind === 'reference';
+  if ((map?.testCopies ?? []).some((/** @type {*} */ x) => typeof x?.kind === 'string')) return false;
+  return Boolean(c.file) && !c.placeId;
+}
+
+/** A reference copy's name: its source file or place, else what the agent called it. @param {*} c @param {*} [s] */
+export function referenceName(c, s = null) {
+  const src = c?.sourceName ?? c?.sourceFile ?? c?.source ?? null;
+  if (typeof src === 'string' && src.trim()) return src.trim().split(/[\\/]/).pop().replace(/\.rbxlx?$/i, '');
+  const purpose = typeof c?.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
+  return purpose ?? (s?.place?.name || 'Place file');
 }
 
 /** Find a test copy in map.testCopies by either its Studio target or its synthetic copyId. */
@@ -434,6 +456,9 @@ export function buildModel(map, now = Date.now()) {
     };
     let studioCount = 0;
     let copyCount = 0;
+    let realCopies = 0;
+    /** @type {*[]} reference copies: Studio windows, not Test copies */
+    const refRows = [];
     const allMapCopies = map.testCopies ?? [];
     const claimedCopies = new Set();
     const usedCopyIds = new Set();
@@ -492,7 +517,8 @@ export function buildModel(map, now = Date.now()) {
       }
       const copies = (g.source.testCopies ?? []).map((/** @type {*} */ entry) => {
         // closesAt, file, machine, openedAt come with the full copy record in map.testCopies.
-        const c = { ...(claimFullCopy(entry, g.key) ?? {}), ...entry };
+        const full = claimFullCopy(entry, g.key);
+        const c = { ...(full ?? {}), ...entry };
         const target = c.target || null;
         const s = target ? studios.get(target) : undefined;
         const sessions = target ? sessionsFor(target, c, s) : (c.playSessions ?? []);
@@ -510,8 +536,11 @@ export function buildModel(map, now = Date.now()) {
         // Purpose on the first line, game on the second (99b7977's per-copy file/placeId/project name it even before its window shows).
         const game = copyGame(c, map, s);
         const purpose = typeof c.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
-        const copyName = purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
-        return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
+        // Judged on the copy's own record (a grouped entry's placeId can be null); no record: a test copy.
+        const reference = typeof entry.kind === 'string' ? entry.kind === 'reference' : full ? isReferenceCopy(full, map) : false;
+        if (!reference) realCopies += 1;
+        const copyName = reference ? referenceName(c, s) : purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
+        return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null, reference };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -525,6 +554,7 @@ export function buildModel(map, now = Date.now()) {
         // The row's second line is just the game (the user, 2026-12-05); the panel's From also says where it is open.
         // The game's name (never the copy's own file name, see nameOf); the copy's Rojo project only when the place has no name.
         for (const c of copies) {
+          if (c.reference) { refRows.push({ ...c, nested: false, solo: false, from: null, fromWhere: null }); continue; }
           // A group keyed by a place id has the server's name for that place; one keyed by a name is only the agent's
           // label (a copy of another file can carry it): no game line rather than a wrong one.
           const game = c.game ?? (/^\d+$/.test(String(g.key ?? '')) ? gameNameFrom(g.name) : null);
@@ -535,6 +565,8 @@ export function buildModel(map, now = Date.now()) {
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
     }
     groups.sort((a, b) => Number(b.active) - Number(a.active) || Number(b.rows.some((x) => x.kind === 'rojo')) - Number(a.rows.some((x) => x.kind === 'rojo')) || a.name.localeCompare(b.name));
+    // The box's top right: copies used of the machine's limit, always (the user 2026-12-06); amber only when full.
+    if (Number.isFinite(m.testCopiesMax) && m.testCopiesMax > 0) Object.assign(testCopies, { count: `${realCopies} of ${m.testCopiesMax}`, full: realCopies >= m.testCopiesMax });
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the
     // map card (the user, 2026-12-05: "all games projects that are running Rojo
@@ -546,13 +578,13 @@ export function buildModel(map, now = Date.now()) {
     const rojoTier = (/** @type {*} */ r) => (r.holder ? 0 : r.status?.tone === 'crit' || r.status?.tone === 'warn' ? 1 : 2);
     const projects = allRojo.filter(showRojo).sort((a, b) => rojoTier(a) - rojoTier(b) || a.name.localeCompare(b.name));
     const hiddenRows = allRojo.filter((r) => !showRojo(r)).sort((a, b) => a.name.localeCompare(b.name));
-    const windows = allRows.filter((r) => r.kind === 'studio');
+    const windows = [...allRows.filter((r) => r.kind === 'studio'), ...refRows];
     const lists = [
       { key: '__projects', name: 'Rojo projects', source: { studios: [], testCopies: [] }, rows: projects, active: projects.some((r) => r.holder) },
       { key: '__windows', name: 'Studio windows', source: { studios: [], testCopies: [] }, rows: windows, active: windows.some((r) => r.status?.tone === 'use') },
       testCopies,
     ].filter((g) => g.rows.length);
-    const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hidden: hiddenRows.length, hub, now });
+    const state = machineState(m, { studios: studioCount, copies: realCopies, rojo: hosted.length, hidden: hiddenRows.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {
       id: m.id, label: machineName(m.label, m.id), hub, machine: m, link, groups: lists, state,
@@ -745,6 +777,12 @@ export function syncRefusal(e, nameOf) {
   return { ...err, text, technical: err.technical ?? (raw && raw !== text ? raw : null) };
 }
 
+/** A panel's facts, one quiet line each (the user 2026-12-06: "on all separate lines"). @param {(string|null|undefined|false)[]} facts @param {string|null} [title] */
+function factLines(facts, title = null) {
+  const list = facts.filter(Boolean);
+  return list.length ? h('div', { class: 'dv-facts', title: title || null }, list.map((t) => h('div', null, t))) : null;
+}
+
 export function closeErrorText(e) {
   if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
   // An older gateway's close_studio words for agents (40bfa6a sends userError instead): only Close says "close it".
@@ -820,13 +858,14 @@ export function syncChoices(picker, map, labelOf) {
 
 /**
  * A picker row's one quiet line: only what changes the pick (a test copy, an
- * unpublished copy, an agent at work, "you pick" for a window agents never
- * take). Nothing for the window it syncs now: its radio and Disconnect say so.
+ * unpublished copy, an agent at work). Nothing for the window it syncs now: its
+ * radio and Disconnect say so.
  * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean}} ch
  */
 export function choiceSub(ch) {
   if (ch.holds) return '';
-  return [ch.kind, ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : '', ch.pickOnly ? 'you pick' : ''].filter(Boolean).join(' · ');
+  // No "you pick" (the user 2026-12-06: "why does it still say you pick under Second PC?"): a pick-only window is just a row.
+  return [ch.kind, ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : ''].filter(Boolean).join(' · ');
 }
 
 // ------------------------------------------------------------ the view (Map only; C's map + A's 384px panel)
@@ -1314,7 +1353,7 @@ export async function mount(ctx) {
           }, icon('settings'))),
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
-          h('div', { class: 'dv-ghead' }, g.name),
+          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: `dv-gcount${g.full ? ' full' : ''}` }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
   }
@@ -1343,11 +1382,11 @@ export async function mount(ctx) {
     const rightIcon = badge ?? updateTag(r.studio);
     const rowTarget = r.kind === 'copy' ? r.target : r.id;
     const btn = h('button', {
-      class: `dv-row ${cls}${r.kind === 'copy' ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
+      class: `dv-row ${cls}${r.kind === 'copy' && !r.reference ? ' copy' : ''}${fromText ? ' from' : ''}${isSel ? ' sel' : ''}`,
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
       onclick: (e) => { e.stopPropagation(); selectThing(kindKey, r.id); },
     },
-    r.kind === 'copy' ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon ? h('span', { class: 'r' }, rightIcon) : null);
 
@@ -1425,8 +1464,8 @@ export async function mount(ctx) {
       const rows = c.groups.flatMap((g) => g.rows);
       const host = hostAction(c, { hub });
       const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
-      const studioRows = rows.filter((r) => r.kind === 'studio');
-      const copyRows = rows.filter((r) => r.kind === 'copy');
+      const studioRows = rows.filter((r) => r.kind === 'studio' || r.reference);
+      const copyRows = rows.filter((r) => r.kind === 'copy' && !r.reference);
       const rojoRows = rows.filter((r) => r.kind === 'rojo');
       const panelSection = (title, items) => (items.length ? h('div', { class: 'dv-psec-group' },
         h('div', { class: 'dv-psec' }, h('h3', null, title)),
@@ -1437,7 +1476,7 @@ export async function mount(ctx) {
             class: `dv-open-b${fromText ? ' two' : ''}`,
             onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }),
           },
-          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText))
             : h('span', { class: 'nm' }, r.name),
@@ -1449,8 +1488,8 @@ export async function mount(ctx) {
       for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !issues.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
       const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
       const acct = m.studioAccount ?? null;
-      // the user 2026-12-06: short facts go on the line under the title, not in a Technical fold; the fold is only for raw error text.
-      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null].filter(Boolean).join(' · ');
+      // the user 2026-12-06: short facts, one per quiet line under the title, not in a Technical fold; the fold is only for raw error text.
+      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null].filter(Boolean);
       const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error);
       render(panelEl,
         h('div', { class: 'dv-phead' },
@@ -1461,7 +1500,7 @@ export async function mount(ctx) {
                 c.label,
                 c.state.pairAgain ? h('span', { class: 'dot bad dv-pdot', 'data-tip': c.state.error?.tip || pairingCopy(m).short, 'aria-label': 'Needs pairing' }) : null),
               c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
-            machineFacts ? h('div', { class: 'psub', title: acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null) }, machineFacts) : null,
+            factLines(machineFacts, acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null)),
             h('div', { class: 'dv-phead-acts' },
               m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
@@ -1541,10 +1580,10 @@ export async function mount(ctx) {
           h('div', { class: 'pic' }, icon('folder')),
           h('div', { class: 'pt' },
             h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
+            factLines([entry?.port ? `Port ${entry.port}` : null]),
             h('div', { class: 'psub' },
               rojoMark(12),
-              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null,
-              entry?.port ? h('span', { class: 'dv-facts' }, ` · port ${entry.port}`) : null),
+              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
             h('div', { class: 'dv-phead-acts' },
               !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
               running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'restart') }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null,
@@ -1576,8 +1615,7 @@ export async function mount(ctx) {
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
-                  // The radio and its Disconnect say it syncs; the rest only what changes the pick. Another machine's
-                  // window (Second PC) that agents never sync on their own: a quiet "you pick".
+                  // The radio and its Disconnect say it syncs; the rest only what changes the pick.
                   choiceSub(ch) ? h('div', { class: 'csub' }, choiceSub(ch)) : null),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
@@ -1683,7 +1721,7 @@ export async function mount(ctx) {
       return null;
     };
 
-    const winFacts = [up ? `up ${up}` : null, pid ? `PID ${pid}` : null, s?.place?.id ? `place ${s.place.id}` : null].filter(Boolean).join(' · ');
+    const winFacts = [up ? `Up ${up}` : null, pid ? `PID ${pid}` : null, s?.place?.id ? `Place ${s.place.id}` : null];
     const subBits = [
       sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
       gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
@@ -1710,13 +1748,12 @@ export async function mount(ctx) {
 
     render(panelEl,
       h('div', { class: 'dv-phead' },
-        h('div', { class: 'pic' }, c ? icon('flask') : icon('studio')),
+        h('div', { class: 'pic' }, c && !(modelRow ? modelRow.reference : isReferenceCopy(c, data)) ? icon('flask') : icon('studio')),
         h('div', { class: 'pt' },
           h('div', { class: 'ptitle', title: displayName }, displayName),
+          // the user 2026-12-06: the window's facts, each on its own quiet line, right under the title and above "on <machine>".
+          factLines(winFacts, c?.file || null),
           h('div', { class: 'psub' }, subBits),
-          // the user 2026-12-06: the window's few facts, quiet, under the "on <machine>" line instead of a Technical fold
-          // (their own line: glued onto "on …" they wrap mid-list in the narrow panel).
-          winFacts ? h('div', { class: 'psub dv-facts', title: c?.file || null }, winFacts) : null,
           stateBits.length ? h('div', { class: `dv-phead-state${status.tone === 'crit' ? ' crit' : status.tone === 'warn' ? ' warn' : ''}` }, stateBits) : null,
           !sel.ask ? h('div', { class: 'dv-phead-acts' }, (wa?.actions ?? []).map((act) => h('button', {
             class: 'btn small',
