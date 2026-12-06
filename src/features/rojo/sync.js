@@ -557,6 +557,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
 
   return {
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, linkFor, gatewayWindow, record, sweep,
+    windowName, windowPlaceId,
     dropped, back, forgetDown, downOf, codeWarning,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,

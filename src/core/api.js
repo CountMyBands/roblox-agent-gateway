@@ -405,7 +405,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     };
     /** A Rojo route whose answer carries its own status. @param {(req: import('express').Request) => *} fn */
     const rojoRoute = (fn) => route(async (req, res) => { send(res, await fn(req)); });
-    api.get('/rojo/projects', need('any'), route(() => ({ projects: R.list(), summary: R.summary() })));
+    api.get('/rojo/projects', need('any'), route(() => ({ projects: R.listWithPlaces(), summary: R.summary() })));
     /**
      * full() only when the action reaches beyond the gateway's own records:
      * another machine (a project hosted there, Rojo run over its SSH link), or
@@ -436,6 +436,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       res.status(out.error ? FAILED : OK).json(out);
     }));
     api.get('/rojo/projects/:id/windows', need('any'), rojoRoute((req) => R.windows(req.params.id)));
+    // Projects' Open in Studio: one of the project's places, opened on the hub through open_place's launcher, as the user.
+    api.post('/rojo/projects/:id/open', need('hub', 'open places in Studio'), full('open places in Studio'), rojoRoute((req) => R.openPlace(req.params.id, { placeId: req.body?.placeId })));
     api.post('/rojo/projects/:id/sync', need('hub', 'move Rojo syncs'), full('move Rojo syncs'), rojoRoute((req) => R.pick(req.params.id, { action: req.body?.action, target_studio_id: req.body?.target_studio_id })));
     // "Host a Rojo project here" (features/rojo/picker.js): read-only on the hub's own disk; another machine is
     // reached over its SSH link, so that is behind full(). A clone is a real action wherever it runs.

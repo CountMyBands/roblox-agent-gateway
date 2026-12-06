@@ -262,6 +262,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       isGatewayWindow: (/** @type {string} */ id) => Boolean(copiesFeature?.copies.testCopyOf(id)) || L.launcher.openedAs(id)?.launched === true,
       // A plugin update restarts idle windows the gateway opened (the launch feature's restart), never the user's own.
       restartWindow: (/** @type {string} */ id, /** @type {*} */ o) => L.restart(id, o),
+      // Projects' Open in Studio: open_place's launcher, as the user (his own Studio, never the gateway's).
+      openPlace: (/** @type {*} */ args) => L.launcher.open(args, { byUser: true }),
+      isOpening: (/** @type {string} */ machine, /** @type {number} */ placeId) => L.launcher.isOpening(machine, placeId),
       isBusy: (/** @type {string} */ id) => S.inUse(id),
       lastCallAt: (/** @type {string} */ id) => S.lastCallAt(id),
       ...(deps.sleep ? { sleep: deps.sleep } : {}),

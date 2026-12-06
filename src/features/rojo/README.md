@@ -87,7 +87,7 @@ Done (2026-12-04): all eight steps below are in `src/core/gateway.js`, `src/core
 
 | Method and path | Who | Calls | Answer |
 |---|---|---|---|
-| `GET /api/rojo/projects` | any | `api.list()`, `api.summary()` | `{projects, summary: {running, configured, rojo, managerPort, machines}}` |
+| `GET /api/rojo/projects` | any | `api.listWithPlaces()`, `api.summary()` | `{projects, summary: {running, configured, rojo, managerPort, machines}}`; each project with `places` (its servePlaceIds, their names and the windows that have them open; `core/API.md`). The plugin API keeps `api.list()`, without other machines' windows |
 | `POST /api/rojo/projects` | hub; `full()` with a `machine` or `start: true` | `api.add({projectPath, start, machine?})` | `{project, existing?}` (201 when new). `machine`: a project whose folder is on that machine, served there. Devices' "Host a Rojo project here" sends `{machine, projectPath, start: true}` |
 | `POST /api/rojo/projects/:id/start\|stop\|restart` | hub; `full()` | `await api.act(id, action)` | `{project}` |
 | `DELETE /api/rojo/projects/:id` | hub; `full()` for a remote project or one whose server runs | `await api.remove(id)` | `{removed}`, or `{error}` when a remote server could not be stopped (the project stays) |
@@ -96,6 +96,7 @@ Done (2026-12-04): all eight steps below are in `src/core/gateway.js`, `src/core
 | `POST /api/rojo/plugin/install` | hub; `full()` | `api.installPlugin({machine?})` | `{installed, removed, machine}` (`removed`: the old plugin files it deleted) or `{error}` (500); 409 in observe mode |
 | `GET /api/rojo/projects/:id/windows` | any | `api.windows(id)` | the picker (below) |
 | `POST /api/rojo/projects/:id/sync` | hub; `full()` | `await api.pick(id, {action, target_studio_id?})` | `{ok, action, holder, previous?, released?}` or `{ok: false, error, refused?, reason?}` |
+| `POST /api/rojo/projects/:id/open` | hub; `full()` | `await api.openPlace(id, {placeId})` | Projects' Open in Studio: one of the project's places opened on the hub through `deps.openPlace` (the launch feature's open_place launcher, `byUser`). `{ok, outcome: 'already_open'\|'starting', alreadyOpen, placeId, name, machine, target_studio_id?}` or `{ok: false, outcome, error, refused?, reason?}` (`core/API.md`) |
 
 **Picker** (`windows`). It returns `{project, holder, windows}`:
 - `holder` is `{target_studio_id, machine, name, since, by, gone, userStudio}` or `null`.

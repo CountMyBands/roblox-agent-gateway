@@ -48,7 +48,7 @@ import {
  * @typedef {import('./studios.js').StudioAccess} StudioAccess
  * @typedef {import('../signIn/watch.js').SignInWatch} SignInWatch
  *
- * @typedef {{machine: string, placeId?: number, universeId?: number|null, file?: string, testCopy?: boolean}} Spec
+ * @typedef {{machine: string, placeId?: number, universeId?: number|null, file?: string, testCopy?: boolean, byUser?: boolean}} Spec  byUser: the user opened it from the dashboard (Projects' Open in Studio)
  *
  * @typedef {object} LaunchRecord  one entry of launches.json
  * @property {string} key                 '<machine>|place:<id>' or '<machine>|file:<path>'
@@ -64,6 +64,7 @@ import {
  * @property {string} [targetStudioId]
  * @property {string} [name]
  * @property {boolean} [testCopy]
+ * @property {boolean} [byUser]       the user opened it from the dashboard: his own Studio, not the gateway's (openedAs says launched: false)
  * @property {boolean} [signedOut]
  * @property {boolean} [closedByGateway]
  * @property {string} [undoBaseline]
@@ -251,7 +252,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   /** A refusal: recorded as a Decision, answered in v2's shape with the Decision's text. @param {Spec} spec @param {Omit<DecisionInit, 'action'>} init @param {Record<string, *>} [extra] */
   function refuse(spec, init, extra = {}) {
     const d = activity.decide({ action: 'refuse', machine: spec.machine, ...init });
-    return answer('refused', spec, { message: d.forAgent(), ...extra });
+    // The dashboard shows why by its rule or constant; agents' open_place answer keeps v2's shape.
+    return answer('refused', spec, { message: d.forAgent(), ...(spec.byUser ? { reason: d.rule ?? d.constant } : {}), ...extra });
   }
 
   const connected = (/** @type {Spec} */ spec, /** @type {{target_studio_id?: string, name?: string}} */ listed) => answer('connected', spec, {
@@ -471,7 +473,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       if (stopped()) return { result: answer('failed', spec, { message: 'The gateway is shutting down; nothing was launched. Try again in a minute.' }) };
     }
     const before = new Set((await host.listStudioProcesses().catch(() => procs)).map((p) => p.pid));
-    record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(spec.testCopy ? { testCopy: true } : {}) });
+    record = addRecord({ key, machine: spec.machine, place: placeOf(spec), launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(spec.testCopy ? { testCopy: true } : {}), ...(spec.byUser ? { byUser: true } : {}) });
     activity.event({ type: 'open-place', machine: spec.machine, message: `${key}: launching` });
     /** @type {{pid: number|null}|undefined} */
     let launched;
@@ -518,19 +520,22 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * open_place. Answers v2's shape: {ok, status, machine, place, message, ...}.
-   * @param {Record<string, *>} args @param {{testCopy?: boolean}} [o] testCopy: opened by open_test_copy
+   * @param {Record<string, *>} args @param {{testCopy?: boolean, byUser?: boolean}} [o] testCopy: opened by open_test_copy;
+   *   byUser: the user opened it from the dashboard (Projects' Open in Studio): the same rules, but the window is his own
+   *   (openedAs says launched: false, so agents never take its sync, close or restart it), and a refusal carries its reason
    * @returns {Promise<Answer>}
    */
-  async function open(args = {}, { testCopy = false } = {}) {
+  async function open(args = {}, { testCopy = false, byUser = false } = {}) {
     const parsed = parseSpec(args);
     if ('error' in parsed) {
       const d = activity.decide({ constant: 'launches.STUDIO_LAUNCH_VALIDATE_ARGS', action: 'refuse', summary: `Refused open_place: ${parsed.error}`, detail: { problem: parsed.error } });
-      return { ok: false, status: 'refused', message: d.forAgent() };
+      return { ok: false, status: 'refused', message: d.forAgent(), ...(byUser ? { reason: d.constant } : {}) };
     }
     const spec = parsed;
+    if (byUser) spec.byUser = true;
     // GATEWAY_MODE: while the gateway only watches, nothing is launched (the router refuses open_place first; this covers callers inside the gateway).
     const observing = guard.blocked('launch', { machine: spec.machine, summary: `Did not open ${describePlace(spec)} on '${spec.machine}': observe mode`, detail: { place: describePlace(spec) } });
-    if (observing) return answer('refused', spec, { message: observing.forAgent() });
+    if (observing) return answer('refused', spec, { message: observing.forAgent(), ...(byUser ? { reason: observing.rule ?? observing.constant } : {}) });
     if (testCopy || (spec.file && isTestCopyFile(spec.file))) spec.testCopy = true;
     const reach = hostFor(spec.machine);
     if ('problem' in reach) return refuse(spec, reach.problem);
@@ -547,7 +552,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     /** @type {Outcome} */
     let outcome;
     try { outcome = await decision; } catch (e) {
-      if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message });
+      if (e instanceof RuleRefusal) return answer('refused', spec, { message: e.message, ...(byUser ? { reason: e.decision.rule ?? e.decision.constant } : {}) });
       return answer('failed', spec, { message: `Could not check '${spec.machine}' for ${describePlace(spec)}: ${e instanceof Error ? e.message : e}. Nothing was launched.` });
     }
     if ('result' in outcome) return outcome.result;
@@ -577,7 +582,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     for (let i = records.length - 1; i >= 0; i--) {
       const r = records[i];
       if (r.targetStudioId === targetStudioId) {
-        return { machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+        // A window the user opened from the dashboard is his own Studio, as one he opened himself (byUser).
+        return { machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
       }
     }
     return null;
@@ -656,6 +662,11 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return picked;
   }
 
+  /** A launch of this published place on this machine is still being watched (launched, not connected yet). @param {string} machine @param {number} placeId */
+  function isOpening(machine, placeId) {
+    return [...watches.values()].some(({ record }) => record.machine === machine && Number(record.place?.place_id) === placeId);
+  }
+
   /** For gateway_status. */
   function summary() {
     return {
@@ -668,7 +679,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, resumeLeftover, summary,
+    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); },
     shutdown() { stopping.abort(); },

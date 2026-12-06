@@ -76,6 +76,9 @@ import {
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {string} [pickerHome]              the hub's home folder for the "Host a Rojo project here" picker (picker.js); default os.homedir(). Tests and the demo pass a temp folder
  * @property {'windows'|'mac'} [pickerOs]       the hub's OS for the picker's folders; default this PC's
+ * @property {(args: {machine: string, place_id: number, wait_seconds: number}) => Promise<*>} [openPlace]
+ *   Projects' Open in Studio: the launch feature's open_place launcher, as the user (launcher.open with byUser); unset: not offered
+ * @property {(machine: string, placeId: number) => boolean} [isOpening]  a launch of that place on that machine is in flight (launcher.isOpening)
  */
 
 /** v2's reply: the value as JSON text and structuredContent; an error when it has one. @param {Record<string, *>} value @param {boolean} [isError] @returns {ToolResult} */
@@ -341,8 +344,81 @@ export function createFeature(ctx) {
     activity, run: deps.run, dataDir, now,
   });
 
+  // ------------------------------------------------------------ a project's places (Projects' Open in Studio)
+
+  /** The last name seen for each place, from its windows: a place that is closed keeps its name. @type {Map<number, string>} */
+  const placeNames = new Map();
+
+  /**
+   * A project's places (its servePlaceIds), each with its name and the
+   * Studios that have it open, hub first. Test copies, play sessions and start
+   * pages don't count as open.
+   * @param {{name: string, placeIds?: number[]|null}} pub a project as projects.publicProject gives it
+   */
+  function placesOf(pub) {
+    const ids = (pub.placeIds ?? []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+    if (!ids.length) return [];
+    const hub = router.hub?.() ?? null;
+    const rows = sync.snapshot().filter((s) => !s.testCopy && s.owner !== 'playSession' && s.owner !== 'startPage' && s.noPlaceOpen !== true);
+    return ids.map((placeId) => {
+      const windows = rows.filter((s) => sync.windowPlaceId(s) === placeId).map((s) => ({
+        target_studio_id: s.target_studio_id, machine: s.machine, machineLabel: router.backends?.get(s.machine)?.label ?? s.machine, name: sync.windowName(s),
+      })).sort((a, b) => Number(b.machine === hub) - Number(a.machine === hub) || a.target_studio_id.localeCompare(b.target_studio_id));
+      const seen = windows.find((w) => w.name)?.name;
+      if (seen) placeNames.set(placeId, seen);
+      return {
+        placeId,
+        name: placeNames.get(placeId) ?? (ids.length === 1 ? pub.name : `Place ${placeId}`),
+        open: windows.length > 0,
+        openOnHub: windows.some((w) => w.machine === hub),
+        starting: Boolean(hub && deps.isOpening?.(hub, placeId)),
+        windows,
+      };
+    });
+  }
+
+  /**
+   * Projects' Open in Studio: opens one of a project's places in Studio on the
+   * hub, through open_place's launcher (its launch gap, cooldown, sign-in
+   * check and never-open-twice), as the user: the window is his own Studio. A
+   * place already open on the hub is answered with that window instead.
+   * @param {string} id @param {{placeId?: *}} body
+   */
+  async function openPlace(id, body = {}) {
+    const project = byId(id);
+    if (!project) return unknown();
+    const pub = projects.publicProject(project);
+    const places = placesOf(pub);
+    // No placeId: the project's only place.
+    const placeId = body.placeId == null || body.placeId === '' ? (places.length === 1 ? places[0].placeId : NaN) : Number(body.placeId);
+    if (!Number.isSafeInteger(placeId) || placeId <= 0) return { error: places.length ? "Give placeId: one of the project's places." : `${pub.name} has no places (servePlaceIds) to open.` };
+    const place = places.find((p) => p.placeId === placeId);
+    if (!place) return { error: `Place ${placeId} is not one of ${pub.name}'s places.` };
+    const hub = router.hub?.() ?? null;
+    if (!hub) return { error: 'The gateway has no hub machine to open it on.' };
+    const base = { placeId, name: place.name, machine: hub };
+    const there = place.windows.find((w) => w.machine === hub);
+    if (there) return { ok: true, outcome: 'already_open', alreadyOpen: true, ...base, target_studio_id: there.target_studio_id };
+    if (!deps.openPlace) return { error: 'Opening places is not available here.' };
+    // wait_seconds 0: answer once the launch is decided; the dashboard sees it connect in the project list.
+    const out = await deps.openPlace({ machine: hub, place_id: placeId, wait_seconds: 0 });
+    if (out?.status === 'connected') return { ok: true, outcome: 'already_open', alreadyOpen: true, ...base, target_studio_id: out.target_studio_id };
+    if (out?.status === 'starting') {
+      activity.event({ type: 'open-place', by: 'you', machine: hub, message: `opened ${place.name} (place ${placeId}) of ${pub.name} from Projects` });
+      return { ok: true, outcome: 'starting', alreadyOpen: false, ...base, message: out.message ?? '' };
+    }
+    const outcome = out?.status === 'refused' ? 'refused' : out?.status === 'open_without_mcp' ? 'open_without_mcp' : 'failed';
+    return {
+      ok: false, outcome, ...base, error: out?.message ?? `Could not open place ${placeId}.`,
+      ...(outcome === 'refused' ? { refused: true, reason: out?.reason ?? 'launches.STUDIO_LAUNCH_VALIDATE_ARGS' } : {}),
+    };
+  }
+
   const api = {
     list: () => projects.list(),
+    /** Every project, each with its places (placesOf): the dashboard's list (the plugin API keeps list(), with no other machines' windows). */
+    listWithPlaces: () => projects.list().map((p) => ({ ...p, places: placesOf(p) })),
+    openPlace,
     summary: () => ({ ...projects.summary(), machines: sync.syncMachines() }),
     /**
      * Adds a project on this PC (answered at once), or (machine: another
