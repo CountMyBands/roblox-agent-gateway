@@ -11,7 +11,7 @@ import os from 'node:os';
 import https from 'node:https';
 import path from 'node:path';
 import tls from 'node:tls';
-import { createShell, thisPc, lifecycleFlag } from '../app/shell.js';
+import { createShell, thisPc, lifecycleFlag, refusedForProtocol } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
@@ -622,4 +622,37 @@ test('device mode: a pairing starts the device side and opens the hub dashboard 
   assert.ok(!logOf(e).includes(pairing.token));
   await shell.quit('quit');
   assert.ok(started.includes('stopped'));
+});
+
+test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol, the app checks for the hub's version at once, at most once per gap", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token' };
+  const started = [];
+  let checks = 0;
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
+    fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick();
+  const { onState } = started[0];
+  onState({ state: 'refused', reason: 'This machine was unpaired.', constant: 'devices.DEVICES_LINK_NEEDS_TOKEN', machine: 'laptop' });
+  assert.equal(checks, 0, 'another refusal is not an update matter');
+  onState({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', constant: 'devices.DEVICES_PROTOCOL_VERSION', machine: 'laptop' });
+  assert.equal(checks, 1);
+  onState({ state: 'connecting', route: 'lan' });
+  onState({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', constant: 'devices.DEVICES_PROTOCOL_VERSION', machine: 'laptop' });
+  assert.equal(checks, 1, 'the next retry inside DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS does not ask again');
+  assert.match(logOf(e), /refused this app for its device protocol; checking for the hub's version now/);
+  // A hub from before the reject named its rule: its sentence still counts.
+  assert.equal(refusedForProtocol({ state: 'refused', reason: 'This app speaks device protocol 2; the hub speaks 3. Update the app.' }), true);
+  assert.equal(refusedForProtocol({ state: 'refused', reason: 'pairing rejected' }), false);
+  assert.equal(refusedForProtocol({ state: 'connected', constant: 'devices.DEVICES_PROTOCOL_VERSION' }), false);
+  await shell.quit('quit');
 });

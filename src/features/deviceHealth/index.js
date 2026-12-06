@@ -16,7 +16,8 @@ import { fill } from '../../core/text.js';
 /**
  * @typedef {import('../../core/activity.js').Activity} Activity
  * @typedef {'pluginOld'|'mcpDisconnected'|'mcpOff'|'copiesNotConnecting'|'relayMisconfigured'} Reason
- * @typedef {'restart'|'updateApp'|null} Fix  restart: POST /api/studio-action {action: 'restart'}; updateApp: the machine's app needs an update
+ * @typedef {'restart'|'updateApp'|'turnOnMcp'|null} Fix  restart: POST /api/studio-action {action: 'restart'}; updateApp: POST /api/machines/:id/app-update;
+ *   turnOnMcp: POST /api/machines/:id/studio-mcp {on: true}
  * @typedef {{reason: Reason, text: string, fix: Fix}} Problem
  * @typedef {{reason: Reason, text: string, fix: Fix, since: string, also: Reason[]}} Health  the worst problem, and the others
  *
@@ -60,7 +61,7 @@ export function machineProblems(m) {
   if (!m.enabled) return out;
   if (HEALTH_STATUS_MACHINE_DOWN && !m.connected) out.push({ reason: 'mcpDisconnected', text: fill(HEALTH_STATUS_MACHINE_DOWN_TEXT, { machine: m.label || m.id }), fix: null });
   if (HEALTH_STATUS_RELAY && m.protocol) out.push({ reason: 'relayMisconfigured', text: fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs: m.protocol.theirs, ours: DEVICES_PROTOCOL_VERSION }), fix: 'updateApp' });
-  if (m.mcpOff) out.push({ reason: 'mcpOff', text: m.mcpOff.text, fix: null });
+  if (m.mcpOff) out.push({ reason: 'mcpOff', text: m.mcpOff.text, fix: 'turnOnMcp' });
   if (m.copies) out.push({ reason: 'copiesNotConnecting', text: m.copies.cause ? `${m.copies.text}: ${m.copies.cause}` : m.copies.text, fix: null });
   return out;
 }

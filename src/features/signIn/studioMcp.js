@@ -19,7 +19,7 @@ import { fill } from '../../core/text.js';
 import {
   SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
-  SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
+  SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
 } from '../../constants/signIn.js';
 
 /**
@@ -215,6 +215,55 @@ export class StudioMcpWatch {
     const text = fill(SIGN_IN_STUDIO_MCP_TURN_ON_TEXT, { account, machine: label });
     this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON', action: 'other', machine, summary: text, agentText: text, detail: { userId, account } });
     return true;
+  }
+
+  /**
+   * Devices' Turn on button (SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND): turns Studio's MCP server on for the account
+   * signed in on any machine the gateway can reach, playtest machine or not; the person clicking is the consent.
+   * The same write as the automatic one (backed up, replaced in one move), then the machine is read again.
+   * @param {string} machine
+   * @returns {Promise<{ok: true, changed: boolean, text: string, studioAccount: ReturnType<StudioMcpWatch['summaryOf']>} | {ok: false, error: string}>}
+   */
+  async turnOnByHand(machine) {
+    if (!SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND) return { ok: false, error: "Turning Studio's MCP server on from Devices is off (SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND)." };
+    const reach = this.hostFor(machine);
+    if ('problem' in reach) return { ok: false, error: reach.problem.agentText || reach.problem.summary || `the gateway can't reach ${machine}` };
+    const { host } = reach;
+    const label = reach.label || machine;
+    if (typeof host.readStudioAccount !== 'function' || typeof host.writeAssistantSettings !== 'function') {
+      return { ok: false, error: `The gateway can't change Studio's settings on ${label}. In Studio there, open Assistant settings and turn on Studio as MCP server.` };
+    }
+    // A check already running read the file before this write: let it finish first.
+    await this.running.get(machine);
+    /** @type {import('../../machines/hosts/common.js').StudioAccount|null} */
+    let found;
+    try { found = await host.readStudioAccount(); } catch (e) { return { ok: false, error: `Reading Studio's account on ${label} failed: ${e instanceof Error ? e.message : e}` }; }
+    if (!found?.userId) return { ok: false, error: `No Roblox account shows in Studio's logs on ${label} yet. Open Studio there and sign in, then try again.` };
+    const { userId } = found;
+    const account = await this.#name(userId);
+    /** @type {boolean} */
+    let on;
+    /** @type {string} */
+    let text;
+    try {
+      on = mcpServerOn(found.settings);
+      text = on ? '' : withMcpServerOn(found.settings);
+    } catch {
+      return { ok: false, error: `Studio's settings file for ${account} on ${label} (${userId}.json) isn't readable JSON, so it was left alone. In Studio there, open Assistant settings and turn on Studio as MCP server.` };
+    }
+    if (!on) {
+      try { await host.writeAssistantSettings(userId, text); } catch (e) {
+        return { ok: false, error: `Writing Studio's settings file on ${label} failed: ${e instanceof Error ? e.message : e}` };
+      }
+      const said = fill(SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, { account, machine: label });
+      this.activity.decide({ constant: 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND', action: 'other', machine, summary: said, agentText: said, detail: { userId, account } });
+    }
+    await this.check(machine, { maxAgeMs: 0 });
+    return {
+      ok: true, changed: !on,
+      text: on ? `Studio's MCP server was already on for ${account} on ${label}.` : fill(SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, { account, machine: label }),
+      studioAccount: this.summaryOf(machine),
+    };
   }
 
   /** The alert's sentence while Studio's MCP server is off there, else null. @param {string} machine */

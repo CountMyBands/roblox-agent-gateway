@@ -19,7 +19,7 @@ import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
-import { DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
+import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -70,7 +70,7 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null}}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
@@ -373,6 +373,41 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     if (!out.ok && out.busy) { res.status(CONFLICT); return { error: out.error, busy: true, technical: out.technical ?? null }; }
     if (!out.ok) throw Object.assign(new Error(out.error ?? 'failed'), { status: CONFLICT });
     return out;
+  }));
+  // The fix buttons beside a machine's health status (the user, 2026-12-05: "a fix button with each device health status").
+  const refuse = (/** @type {string} */ error, status = CONFLICT) => Object.assign(new Error(error), { status });
+  const knownMachine = (/** @type {*} */ req) => {
+    const id = String(req.params.id ?? '');
+    if (!router.backends.has(id)) throw refuse(`No machine '${id}' in the gateway.`, NOT_FOUND);
+    return { id, label: router.backends.get(id)?.label || id };
+  };
+  // mcpOff → Turn on MCP (SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND): Studio's MCP server on for the account signed in there,
+  // any machine the gateway reaches (win too). Backed up, replaced in one move; {ok, changed, text, studioAccount}.
+  api.post('/machines/:id/studio-mcp', need('hub', "turn on Studio's MCP server"), full("change Studio's settings on a machine"), route(async (req) => {
+    const { id } = knownMachine(req);
+    if (req.body?.on !== true) throw refuse('Send {"on": true}: the gateway only turns Studio\'s MCP server on.', BAD_REQUEST);
+    if (!signIn.studioMcp) throw refuse("Studio's MCP switch isn't watched on this gateway.");
+    const out = await signIn.studioMcp.turnOnByHand(id);
+    if (!out.ok) throw refuse(out.error);
+    return out;
+  }));
+  // relayMisconfigured (protocol) → Update app: the hub can't reach an app it refused (no link to send "update now"
+  // down), so it makes its own exact version ready on the update relay (releases.js, UPDATES_DEVICES_MATCH_HUB) and
+  // that app installs it at its next poll of /api/updates, every DEVICES_UPDATES_CHECK_MINUTES (an app with
+  // DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL polls the moment it is refused). {ok, version, withinMinutes, text}.
+  api.post('/machines/:id/app-update', need('hub', 'update a device app'), route(async (req) => {
+    const { id, label } = knownMachine(req);
+    const refused = devices?.protocolRefusedOf?.(id) ?? null;
+    if (!refused) throw refuse(`${label}'s app isn't refused for its protocol, so there's nothing to update from here.`);
+    const byHand = `Install version ${info().version} on ${label} by hand.`;
+    if (!releases) throw refuse(`This gateway isn't running in the app, so it has no update relay for ${label}. ${byHand}`);
+    const s = await releases.check();
+    if (!s.latest) throw refuse(`The hub couldn't get version ${info().version} ready for devices${s.lastError ? `: ${s.lastError}` : ''}. ${byHand}`);
+    const min = Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, id) ? DEVICES_UPDATES_HOLD_BELOW[id] : null;
+    if (min && releases.heldBelow(min)) throw refuse(`${label} is held at version ${min} or newer (DEVICES_UPDATES_HOLD_BELOW), so it isn't offered ${s.latest.version}. ${byHand}`);
+    const text = `Version ${s.latest.version} is ready for ${label}. Its app installs it by itself within ${DEVICES_UPDATES_CHECK_MINUTES} minutes and restarts.`;
+    activity.event({ type: 'updates', machine: id, message: text, detail: { version: s.latest.version, theirs: refused.theirs } });
+    return { ok: true, version: s.latest.version, withinMinutes: DEVICES_UPDATES_CHECK_MINUTES, text };
   }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).

@@ -52,7 +52,7 @@ import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
   DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 
@@ -60,6 +60,14 @@ import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 export const LIFECYCLE = Object.freeze(['--restart', '--stop', '--quit']);
 /** @param {string[]} argv @returns {'--restart'|'--stop'|'--quit'|null} */
 export const lifecycleFlag = (argv) => /** @type {*} */ (LIFECYCLE.find((flag) => argv.includes(flag)) ?? null);
+/**
+ * Did the hub refuse this app for speaking another device protocol (DEVICES_PROTOCOL_VERSION)? Then the app checks
+ * for the hub's version at once (DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL). Hubs before the reject frame named its
+ * rule are matched by their sentence.
+ * @param {{state: string, reason?: string, constant?: string}} link
+ */
+export const refusedForProtocol = (link) => DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL && link.state === 'refused'
+  && (link.constant === 'devices.DEVICES_PROTOCOL_VERSION' || (!link.constant && /speaks device protocol/i.test(String(link.reason ?? ''))));
 /**
  * npm run update's hold (APP_UPDATE_WAITS_FOR_PLAYTESTS), sent to the running copy like a lifecycle flag:
  * --hold-for-update turns new playtests away while the running ones end; --release-update-hold lets them start again.
@@ -158,6 +166,14 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   // The device
   /** @type {*} */ let device = null;
   /** @type {*} */ let updater = null;
+  let protocolRefusalCheckAt = 0; // the last DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL check
+  /** Refused for its protocol: ask the hub for its version now, not at the next scheduled check. */
+  const checkForUpdateNow = () => {
+    if (!updater || Date.now() - protocolRefusalCheckAt < DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS) return;
+    protocolRefusalCheckAt = Date.now();
+    log("[update] the hub refused this app for its device protocol; checking for the hub's version now");
+    void updater.check();
+  };
   /** @type {*} */ let macAccess = null;
   let pairingLocked = false; // paired, but the pairing can't be read (the keychain): waitForPairing
   /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
@@ -586,6 +602,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         const changed = next.state !== link.state || next.route !== link.route;
         link = next;
         if (changed) buildTrayMenu();
+        if (refusedForProtocol(next)) checkForUpdateNow();
       },
     });
     flushAppErrors();

@@ -842,6 +842,24 @@ export const DEVICES_APP_PAIRING_LOCKED_TEXT = "Can't read this machine's pairin
 // ---------------------------------------------------------------- app updates on devices
 
 /**
+ * A device's app checks the hub for an update the moment the hub refuses it for speaking another device protocol (DEVICES_PROTOCOL_VERSION), at most once per DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS.
+ *
+ * Why: A refused app has no link, so the hub can't tell it "update now" (Devices' Update app button only makes the hub's version ready on the update relay); without this it waited up to DEVICES_UPDATES_CHECK_MINUTES. The update relay still answers its token, so it can fetch the hub's exact version (UPDATES_DEVICES_MATCH_HUB).
+ * Learned from: 2026-12-05 (the user: "a fix button with each device health status")
+ * Applies to: Devices, Updates
+ */
+export const DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL = true;
+
+/**
+ * The shortest time between two DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL checks (ms).
+ *
+ * Why: A refused app retries every DEVICES_CLIENT_REFUSED_PAUSE_MS; a check on each retry would ask the hub twice a minute while no update is ready.
+ * Learned from: 2026-12-05
+ * Applies to: Devices, Updates
+ */
+export const DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS = 120_000;
+
+/**
  * First update check after start (ms).
  *
  * Why: Devices check soon after starting, once the hub is reachable and the app has settled (it may quit to update).

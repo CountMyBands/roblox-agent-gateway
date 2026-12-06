@@ -1,0 +1,49 @@
+// The fix buttons beside a machine's Devices health status (the user, 2026-12-05: "a fix button with each device
+// health status"): POST /api/machines/:id/studio-mcp (Turn on MCP). Update app (POST /api/machines/:id/app-update)
+// needs a refused device link and is in devices-link.test.mjs. Fake place host only: no Studio, no real settings file.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mockMachine, startGateway } from './helpers.mjs';
+import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
+import { mcpServerOn } from '../src/features/signIn/studioMcp.js';
+
+const OFF = '{\n    "integrations": {\n        "integrations": []\n    }\n}';
+
+async function gateway(t) {
+  const host = new FakePlaceHost({ machine: 'win', clock: new FakeClock(Date.parse('2026-12-05T07:00:00Z')) });
+  const m = await startGateway([mockMachine('win')], { deps: { placeHost: () => host } });
+  t.after(() => m.close());
+  return { m, host };
+}
+
+test("Turn on MCP (health fix turnOnMcp): win, not a playtest machine, gets Studio's MCP server turned on for its account", async (t) => {
+  const { m, host } = await gateway(t);
+  host.account = { userId: '10000003', settings: { 10000003: OFF } };
+  const done = await m.api('POST', '/machines/win/studio-mcp', { on: true });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.ok, true);
+  assert.equal(done.body.changed, true);
+  assert.equal(done.body.studioAccount.mcpServer, 'on');
+  assert.equal(host.settingsWrites.length, 1);
+  assert.equal(host.settingsWrites[0].userId, '10000003');
+  assert.equal(mcpServerOn(host.settingsWrites[0].text), true);
+  const map = await m.api('GET', '/devices-map');
+  const win = map.body.machines.find((x) => x.id === 'win');
+  assert.equal(win.studioAccount.mcpServer, 'on');
+  assert.equal(win.health, null, 'nothing left to fix');
+  const again = await m.api('POST', '/machines/win/studio-mcp', { on: true });
+  assert.deepEqual([again.status, again.body.changed, host.settingsWrites.length], [200, false, 1]);
+});
+
+test('Turn on MCP refuses plainly: no {on: true}, an unknown machine, no account signed in, a paired device asking', async (t) => {
+  const { m, host } = await gateway(t);
+  assert.equal((await m.api('POST', '/machines/win/studio-mcp', {})).status, 400);
+  assert.equal((await m.api('POST', '/machines/nope/studio-mcp', { on: true })).status, 404);
+  const none = await m.api('POST', '/machines/win/studio-mcp', { on: true });
+  assert.equal(none.status, 409);
+  assert.match(none.body.error, /No Roblox account shows in Studio's logs/);
+  host.account = { userId: '1', settings: { 1: OFF } };
+  const device = await m.api('POST', '/machines/win/studio-mcp', { on: true }, { as: 'device' }).catch((e) => ({ status: e.status ?? 'threw' }));
+  assert.ok([401, 403].includes(device.status), `a device gets ${device.status}`);
+  assert.equal(host.settingsWrites.length, 0);
+});

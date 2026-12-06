@@ -107,6 +107,48 @@ test('SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR: when something keeps turning it off, 
   assert.match(st.why, /keeps turning it off/);
 });
 
+test("SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND: Devices' Turn on button writes it on any machine, playtest machine or not, the same safe way, and says plainly when it can't", async () => {
+  const s = await watchWorld({ playtest: [] });
+  s.mac.account = { userId: '42', settings: { 42: OFF } };
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.ok(s.watch.problem('agent'), 'not a playtest machine: only the alert');
+  assert.equal(s.mac.settingsWrites.length, 0);
+  const done = await s.watch.turnOnByHand('agent');
+  assert.equal(done.ok, true, JSON.stringify(done));
+  assert.equal(done.changed, true);
+  assert.equal(s.mac.settingsWrites.length, 1);
+  assert.equal(s.mac.settingsWrites[0].userId, '42');
+  assert.deepEqual(Object.keys(JSON.parse(s.mac.settingsWrites[0].text)), ['integrations', 'AssistantSkillsCloudMigrated', 'mcp-server', 'mcp-prompt-sharing'], 'other keys kept');
+  assert.equal(s.watch.problem('agent'), null, 'read again: the alert clears');
+  assert.equal(done.studioAccount.mcpServer, 'on');
+  assert.match(done.text, /^Turned on Studio's MCP server for user 42 on agent label/);
+  assert.equal(s.decisions().filter((d) => d.constant === 'signIn.SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND').length, 1);
+  // Already on: nothing is written.
+  const again = await s.watch.turnOnByHand('agent');
+  assert.deepEqual([again.ok, again.changed, s.mac.settingsWrites.length], [true, false, 1]);
+  assert.match(again.text, /already on/);
+  // The hourly limit is for the automatic turn-on only: a person's click always writes.
+  for (let i = 0; i < SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR + 1; i++) {
+    s.mac.account.settings[42] = OFF;
+    assert.equal((await s.watch.turnOnByHand('agent')).changed, true);
+  }
+
+  // Plain refusals, nothing written.
+  const writes = s.mac.settingsWrites.length;
+  s.mac.account.settings[42] = '{not json';
+  assert.match((await s.watch.turnOnByHand('agent')).error, /isn't readable JSON, so it was left alone/);
+  s.mac.account = null;
+  assert.match((await s.watch.turnOnByHand('agent')).error, /No Roblox account shows in Studio's logs on agent label/);
+  s.mac.account = { userId: '42', settings: { 42: OFF } };
+  s.mac.failures.writeAssistantSettings = new Error('Permission denied');
+  assert.match((await s.watch.turnOnByHand('agent')).error, /Writing Studio's settings file on agent label failed: Permission denied/);
+  assert.equal(s.mac.settingsWrites.length, writes);
+  const bare = new StudioMcpWatch({ hostFor: () => ({ host: /** @type {*} */ ({}), label: 'a second user PC' }), machines: () => [], playtestMachine: () => false, activity: s.activity });
+  assert.match((await bare.turnOnByHand('igloo')).error, /can't change Studio's settings on a second user PC/);
+  const away = new StudioMcpWatch({ hostFor: () => ({ problem: { summary: "Machine 'x' is not enabled", agentText: "Machine 'x' is not enabled in the gateway." } }), machines: () => [], playtestMachine: () => false, activity: s.activity });
+  assert.equal((await away.turnOnByHand('x')).error, "Machine 'x' is not enabled in the gateway.");
+});
+
 test('a machine whose account cannot be read (a remote Windows PC, a paired device) is skipped', async () => {
   const s = await watchWorld();
   assert.equal(await s.watch.check('win', { maxAgeMs: 0 }), null, 'the fake has no account: unknown');

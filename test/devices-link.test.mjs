@@ -6,9 +6,13 @@
 // small TCP proxy between them drops traffic to fake a network loss.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import WebSocket from 'ws';
-import { createGateway } from '../src/core/gateway.js';
+import { createReleases } from '../app/releases.js';
+import { VERSION, createGateway } from '../src/core/gateway.js';
 import { createDeviceClient, hubBase } from '../src/devices/client.js';
 import { lanAddress, resolveDevicePort } from '../src/machines/deviceLink.js';
 import { besidePort } from '../src/core/beside.js';
@@ -17,7 +21,7 @@ import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
-  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_V3_DEV_PORT,
+  DEVICES_LINK_PATH, DEVICES_MAX_MESSAGE_MB, DEVICES_PORT, DEVICES_PROTOCOL_VERSION, DEVICES_UPDATES_CHECK_MINUTES, DEVICES_V3_DEV_PORT,
 } from '../src/constants/devices.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE } from '../src/constants/machines.js';
 import { fill } from '../src/core/text.js';
@@ -54,11 +58,11 @@ async function proxy(target) {
  * 'win', and a code waiting. mode: GATEWAY_MODE unless given.
  * @param {{mode?: 'observe'|'full'}} [o]
  */
-async function hub({ mode = 'full' } = {}) {
+async function hub({ mode = 'full', shell = {} } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
     deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
-  });
+  }, shell);
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
   const base = gw.url.replace(/\/mcp$/, '');
   /** @param {string} method @param {string} route @param {*} [body] */
@@ -313,7 +317,7 @@ test('the Devices map says when a paired machine is down because of its pairing:
 });
 
 test('an app on another protocol is refused with a line that says to update', async () => {
-  const { gw } = await hub();
+  const { gw, api } = await hub();
   try {
     const { token } = await pairRaw(gw.devices.base);
     const old = raw(gw.devices.url, token);
@@ -329,6 +333,10 @@ test('an app on another protocol is refused with a line that says to update', as
     const health = gw.features.deviceHealth.machineOf('rawbox');
     assert.equal(health?.reason, 'mcpDisconnected', 'it is not connected, which leads');
     assert.deepEqual(health?.also, ['relayMisconfigured']);
+    // Update app without the desktop app's update relay: a plain 409 that says to install it by hand.
+    const noRelay = await api('POST', '/machines/rawbox/app-update');
+    assert.equal(noRelay.status, 409);
+    assert.match(noRelay.body.error, /isn't running in the app, so it has no update relay for .*Install version \S+ on .* by hand\.$/);
 
     // Something that never says hello is closed too.
     const silent = raw(gw.devices.url, token);
@@ -336,6 +344,46 @@ test('an app on another protocol is refused with a line that says to update', as
     assert.equal(decisions(gw, 'devices.DEVICES_HELLO_TIMEOUT_MS').length, 1);
     assert.equal(gw.devices.connected('rawbox'), false);
   } finally { await gw.close(); }
+});
+
+test("Update app (health fix updateApp): the hub can't push to an app it refused, so it makes its own version ready on the update relay for that app's next check", async () => {
+  // The relay with a fake release source: the hub's own version (UPDATES_DEVICES_MATCH_HUB), one file.
+  const relayDir = tmpDir();
+  const body = 'zip of the hub version';
+  const name = `Roblox-Agent-Gateway-${VERSION}-darwin-arm64.zip`;
+  const manifest = { version: VERSION, assets: [{ platform: 'darwin-arm64', name, size: body.length, sha256: crypto.createHash('sha256').update(body).digest('hex') }] };
+  const asked = [];
+  const source = {
+    async latest() { return { tag: `v${VERSION}`, manifest }; },
+    async release(/** @type {string} */ tag) { asked.push(tag); if (tag !== `v${VERSION}`) throw new Error(`no ${tag}`); return { tag, manifest }; },
+    async download(/** @type {string} */ _tag, /** @type {string} */ file, /** @type {string} */ dir) { fs.writeFileSync(path.join(dir, file), body); },
+  };
+  const releases = createReleases({ dataDir: relayDir, releases: source, enabled: true, hubVersion: VERSION });
+  const { gw, api } = await hub({ shell: { releases } });
+  try {
+    assert.equal((await api('POST', '/machines/nope/app-update')).status, 404);
+    const { token } = await pairRaw(gw.devices.base);
+    await waitFor(() => gw.backends.has('rawbox'), 5000, 'the paired machine');
+    const notYet = await api('POST', '/machines/rawbox/app-update');
+    assert.equal(notYet.status, 409, 'not refused: nothing to update from here');
+    assert.match(notYet.body.error, /isn't refused for its protocol/);
+    assert.equal(asked.length, 0);
+
+    const old = raw(gw.devices.url, token);
+    await old.opened;
+    old.hello({ protocol: DEVICES_PROTOCOL_VERSION + 1 });
+    assert.equal(await old.closed, 1008);
+    assert.equal(old.got[0].constant, 'devices.DEVICES_PROTOCOL_VERSION', "the reject names its rule, so a newer app checks for the hub's version at once");
+    const done = await api('POST', '/machines/rawbox/app-update');
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.deepEqual([done.body.ok, done.body.version, done.body.withinMinutes], [true, VERSION, DEVICES_UPDATES_CHECK_MINUTES]);
+    assert.match(done.body.text, new RegExp(`^Version ${VERSION.replace(/\./g, '\\.')} is ready for .*installs it by itself within ${DEVICES_UPDATES_CHECK_MINUTES} minutes`));
+    assert.deepEqual(asked, [`v${VERSION}`], "the hub's exact version, never the newest");
+    assert.ok(gw.activity.list().some((e) => e.type === 'updates' && e.machine === 'rawbox' && e.message === done.body.text));
+    // What the refused app then sees with its own token: that version and its file.
+    const offered = await fetch(`${gw.devices.base}/api/updates`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal((await offered.json()).latest.version, VERSION);
+  } finally { await gw.close(); fs.rmSync(relayDir, { recursive: true, force: true }); }
 });
 
 test('a message over the size limit closes the link', async () => {

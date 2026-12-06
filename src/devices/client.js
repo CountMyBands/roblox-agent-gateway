@@ -82,7 +82,8 @@ import { APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX } from '../constants/ap
  * @typedef {{hubUrl: string, machine: string, token: string, routes?: {kind: string, url: string}[], hubPin?: string|null, hubTls?: boolean}} Pairing
  *   hubPin: the hub certificate's pin (tls/hubCert.js), for encrypted LAN sync;
  *   hubTls: the hub said its device port speaks TLS (DEVICES_LINK_TLS): from then on the LAN only over TLS pinned to hubPin
- * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, machine?: string}} LinkState
+ * @typedef {{state: 'unpaired'|'connecting'|'connected'|'disconnected'|'refused'|'stopped', route?: string, reason?: string, constant?: string, machine?: string}} LinkState
+ *   constant: the hub's rule behind a refusal (its reject frame), e.g. 'devices.DEVICES_PROTOCOL_VERSION'
  * @typedef {{reconnectMinMs?: number, reconnectMaxMs?: number, refusedPauseMs?: number, connectTimeoutMs?: number, missedHeartbeats?: number, betterRouteCheckMs?: number, betterRouteProbeMs?: number}} ClientTiming
  *   tests pass shorter times; the app uses the constants
  * @typedef {{capture: (params: {pid?: number, display?: boolean}) => Promise<*>, status: () => Promise<*>, showPermissions: (why?: string|null) => void}} MacAccess
@@ -469,7 +470,7 @@ export function createDeviceClient({
    * over TLS pinned to the hub's certificate, set up before a byte of the link is sent; when that fails the route is
    * given up (the loop tries the next one, Tailscale), never dialled in the clear.
    * @param {{kind: string, url: string}} route @param {Pairing} p
-   * @returns {Promise<{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}>}
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
    */
   async function dial(route, p) {
     if (!tlsFor(route.url, p)) return dialOn(route, p, route.url, {});
@@ -488,7 +489,7 @@ export function createDeviceClient({
   /**
    * dial() on one address: the link until it closes.
    * @param {{kind: string, url: string}} route @param {Pairing} p @param {string} url @param {Partial<WebSocket.ClientOptions>} extra
-   * @returns {Promise<{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}>}
+   * @returns {Promise<{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}>}
    */
   function dialOn(route, p, url, extra) {
     const secure = url !== route.url;
@@ -501,6 +502,8 @@ export function createDeviceClient({
       let named = p.routes ?? [];
       /** @type {string|null} */
       let rejected = null;
+      /** @type {string|null} the hub's rule behind a reject ('devices.DEVICES_PROTOCOL_VERSION') */
+      let rejectedBy = null;
       let openedAt = 0;
       let lastHeard = now();
       /** @type {NodeJS.Timeout|null} */
@@ -592,6 +595,7 @@ export function createDeviceClient({
           }
           case 'reject':
             rejected = String(m.reason ?? 'refused');
+            rejectedBy = typeof m.constant === 'string' ? m.constant : null;
             return;
           case 'ping':
             send({ type: 'pong', t: m.t });
@@ -616,7 +620,7 @@ export function createDeviceClient({
         void closeMcp();
         uploads.clear();
         reads.clear();
-        resolve({ welcomed, rejected, switched, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), lasted: openedAt ? now() - openedAt : 0 });
+        resolve({ welcomed, rejected, rejectedBy, switched, reason: rejected ?? (welcomed ? 'connection closed' : 'could not connect'), lasted: openedAt ? now() - openedAt : 0 });
       });
     });
   }
@@ -720,7 +724,7 @@ export function createDeviceClient({
         await pause(refusedPauseMs);
         continue;
       }
-      /** @type {{welcomed: boolean, rejected: string|null, switched: boolean, reason: string, lasted: number}|null} */
+      /** @type {{welcomed: boolean, rejected: string|null, rejectedBy?: string|null, switched: boolean, reason: string, lasted: number}|null} */
       let outcome = null;
       for (const route of routesOf(p)) {
         if (stopped) return;
@@ -733,7 +737,7 @@ export function createDeviceClient({
       if (stopped) return;
       if (outcome?.rejected) {
         log(`the hub refused this machine: ${outcome.rejected}`);
-        setState({ state: 'refused', reason: outcome.rejected, machine: p.machine });
+        setState({ state: 'refused', reason: outcome.rejected, ...(outcome.rejectedBy ? { constant: outcome.rejectedBy } : {}), machine: p.machine });
         await pause(refusedPauseMs);
         continue;
       }

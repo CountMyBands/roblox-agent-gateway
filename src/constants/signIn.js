@@ -276,6 +276,21 @@ export const SIGN_IN_STUDIO_MCP_TURN_ON = true;
 export const SIGN_IN_STUDIO_MCP_TURN_ON_TEXT = "Turned on Studio's MCP server for {account} on {machine}";
 
 /**
+ * Devices' "Turn on MCP" button (POST /api/machines/:id/studio-mcp): turn Studio's MCP server on for the signed-in account on any machine the gateway can reach, win included.
+ *
+ * Why: the user wanted a fix button beside each Devices health status; the automatic turn-on (SIGN_IN_STUDIO_MCP_TURN_ON) only acts on playtest machines, so a person clicking for their own machine is the consent that rule waits for. Same safe write: backed up beside it, replaced in one move, other keys kept.
+ * Learned from: 2026-12-05 (the user: "a fix button with each device health status")
+ * Applies to: Devices, POST /api/machines/:id/studio-mcp
+ * Agents are told: SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT.
+ */
+export const SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND = true;
+
+/**
+ * What the activity feed says when SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND acts; {placeholders} are filled in at runtime.
+ */
+export const SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT = "Turned on Studio's MCP server for {account} on {machine} (Devices' Turn on button). If a window already open there still doesn't connect, restart it.";
+
+/**
  * The red Devices alert when Studio's MCP server is off and the gateway could not turn it on.
  *
  * Why: Every window there would open without connecting; only a person can fix it.
