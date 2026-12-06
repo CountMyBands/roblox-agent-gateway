@@ -64,6 +64,8 @@ test('History holds what went up too (the user, 2026-12-05): early uploads of wa
   assert.equal(U.historyItems([], []).length, 0);
   const cancelled = request({ id: 5, state: 'cancelled', cancelReason: 'Fixed the knife; re-uploaded', decidedAt: '2026-12-05T09:00:00.000Z' });
   assert.deepEqual(U.historyItems([cancelled]).map((x) => [x.decision, x.how])[0], ['Cancelled', 'Fixed the knife; re-uploaded']);
+  // Nothing went up, so nobody uploaded it (QA 2026-12-06: "Uploaded as Someone" on a Cancelled item).
+  assert.equal(U.historyItems([{ ...cancelled, account: 'Someone', signer: { label: 'Someone' } }])[0].uploadedAs, '');
 });
 
 test("History times are each record's own: decided, else finished, else asked; an expired one reads when it was asked; never now", () => {

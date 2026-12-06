@@ -161,7 +161,8 @@ export function historyItems(history, pending = []) {
   const push = (request, row, decision, by, at, res, out) => items.push({
     key: `${request.id}:${row.i}`, id: request.id, i: row.i, name: row.fileName || row.name, kind: row.kind, game: gameOf(request), url: row.url,
     decision, how: howOf(request, decision, by, res, out), bad: decision === 'Declined' || decision === 'Failed', by, asked: request.model || '', at,
-    uploadedAs: request.signer?.label || request.account || '',
+    // Only what went up was uploaded as anyone (QA 2026-12-06: a Cancelled item said "Uploaded as Someone").
+    uploadedAs: decision === 'Uploaded' || decision === 'Uploading' ? (request.signer?.label || request.account || '') : '',
     grant: request.grant || '',
     assetId: res?.ok && res.id ? String(res.id) : null,
     // The screening declined the whole request: the hub may reopen it to decide itself (UPLOADS_OWNER_REVIEW).
@@ -815,11 +816,11 @@ export async function mount(ctx) {
           h('h3', { class: 'up-fname', title: x.name }, x.name),
           h('span', { class: 'up-fspec' }, [kindWord(x.kind), x.game].filter(Boolean).join(' · '))),
         h('div', { class: `up-verdict${x.bad ? ' flag-bad' : ''}` },
-          h('div', { class: 'up-v-head' }, x.bad ? warnIcon() : checkIcon(),
+          // A tick only for what went up; Cancelled and Expired are plain words.
+          h('div', { class: 'up-v-head' }, x.bad ? warnIcon() : x.decision === 'Uploaded' ? checkIcon() : null,
             h('span', { class: 'up-v-sev' }, x.decision)),
           h('p', { class: `up-v-reason${x.bad ? '' : ' clear-note'}` }, x.how || '—')),
         h('dl', { class: 'tech-kv up-hist-meta' },
-          x.game ? [h('dt', null, 'Game'), h('dd', null, x.game)] : null,
           x.uploadedAs ? [h('dt', null, 'Uploaded as'), h('dd', null, x.uploadedAs)] : null,
           x.grant ? [h('dt', null, 'Game grant'), h('dd', null, x.grant)] : null,
           h('dt', null, 'When'), h('dd', null, x.at ? when(x.at) : '—'),
