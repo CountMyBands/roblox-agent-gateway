@@ -129,11 +129,12 @@ test('#/projects/<id> opens that project in place; Stop, Start and Restart work 
 
   assert.notEqual(await click('Stop'), 'missing');
   await waitFor(async () => (await stateOf()) === 'stopped', 15000, 'Stop to stop the server');
-  await b.waitFor(`/Stopped/.test(${ROW(projectId)}.querySelector('.pj-d-status')?.textContent ?? '')`, 10000, 'the drawer to say Stopped');
+  await b.waitFor(`${ROW(projectId)}.querySelector('.pj-row .pj-row-st')?.textContent?.trim() === 'Stopped'`, 10000, 'the title bar to say Stopped while open');
+  assert.equal(await b.eval(`/not syncing/i.test(${ROW(projectId)}.textContent ?? '')`), false, 'never says not syncing');
 
   assert.notEqual(await click('Start'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start to start it again');
-  await b.waitFor(`/Not syncing/.test(${ROW(projectId)}.querySelector('.pj-d-status')?.textContent ?? '')`, 10000, 'the drawer to say Not syncing');
+  await b.waitFor(`!${ROW(projectId)}.querySelector('.pj-row .pj-row-st') && [...${ROW(projectId)}.querySelectorAll('.pj-drawer button')].some((y) => y.textContent.trim() === 'Restart')`, 10000, 'running idle clears Stopped on the title bar');
 
   assert.notEqual(await click('Restart'), 'missing');
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Restart to leave it running');

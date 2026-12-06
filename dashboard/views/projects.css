@@ -78,6 +78,7 @@
 .pj-port { margin-left: auto; font-size: 12px; }
 
 .pj-d-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pj-d-right { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
 .pj-rm { margin-left: auto; }
 .pj-ask { margin-top: 2px; }
 .pj-err { font-size: 12px; color: var(--critical); }

@@ -317,32 +317,28 @@ export async function mount(ctx) {
           h('button', { class: 'btn small danger', onclick: () => void removeProject(p) }, 'Remove'),
           h('button', { class: 'btn small', onclick: () => { ask = null; lastSig = ''; draw(); } }, 'Cancel')))) : null;
 
-    const drawerStatus = () => {
-      if (p.state === 'error') {
-        return h('span', { class: 'pj-state crit' }, h('span', { class: 'dot bad' }), p.detail ? `Failed · ${p.detail}` : 'Failed');
+    const drawerDetail = () => {
+      if (p.state === 'error' && p.detail) {
+        return h('span', { class: 'pj-state crit' }, p.detail);
       }
       if (sd) {
         return h('span', { class: `pj-state ${sd.retrying ? 'warn' : 'crit'}` },
-          h('span', { class: `dot ${sd.retrying ? 'warn' : 'bad'}` }),
-          sd.retrying ? `Sync retrying · ${sd.label || sd.studioId}` : `Sync down · ${sd.label || sd.studioId}`);
+          sd.label || sd.studioId || '');
       }
       if (p.holder) {
-        return h('span', { class: 'pj-sync-wrap' },
-          h('button', {
-            class: 'pj-sync-btn', type: 'button', title: p.holder.tip,
-            onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
-          }, rojoMark(12), `→ ${p.holder.name}`),
-          h('span', { class: 'pj-state' }, 'Syncing'));
+        return h('button', {
+          class: 'pj-sync-btn', type: 'button', title: p.holder.tip,
+          onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
+        }, rojoMark(12), `→ ${p.holder.name}`);
       }
-      if (p.state === 'starting') return h('span', { class: 'pj-state' }, 'Starting…');
-      if (p.state === 'stopped') return h('span', { class: 'pj-state' }, 'Stopped · not syncing');
-      return h('span', { class: 'pj-state' }, 'Not syncing');
+      return null;
     };
 
+    const detailNode = isOpen ? drawerDetail() : null;
+    const portNode = p.port ? h('span', { class: 'pj-port mono muted', title: p.folderPath || p.projectPath || null }, `:${p.port}`) : null;
+
     const drawer = isOpen ? h('div', { class: 'pj-drawer' },
-      h('div', { class: 'pj-d-status' },
-        drawerStatus(),
-        p.port ? h('span', { class: 'pj-port mono muted', title: p.folderPath || p.projectPath || null }, `:${p.port}`) : null),
+      detailNode ? h('div', { class: 'pj-d-status' }, detailNode, portNode) : null,
       h('div', { class: 'pj-d-acts' },
         lc.main.map((a) => h('button', {
           class: `btn small${a === 'start' || a === 'retry' ? ' primary' : ''}`,
@@ -357,18 +353,27 @@ export async function mount(ctx) {
           class: 'btn small', title: 'Manage sync on Devices',
           onclick: () => ctx.jumpTo(`#/devices/rojo/${encodeURIComponent(p.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
         }, 'Sync ›'),
-        hub ? h('button', {
-          class: 'btn small ghost pj-rm', disabled: Boolean(busy),
-          onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
-        }, 'Remove') : null),
+        !detailNode && portNode ? h('span', { class: 'pj-d-right' }, portNode,
+          hub ? h('button', {
+            class: 'btn small ghost', disabled: Boolean(busy),
+            onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
+          }, 'Remove') : null)
+          : (hub ? h('button', {
+            class: 'btn small ghost pj-rm', disabled: Boolean(busy),
+            onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
+          }, 'Remove') : null)),
       askBar,
       rowErr ? h('div', { class: 'pj-err' }, rowErr) : null) : null;
 
-    const collapsedBadge = !isOpen
-      ? (isCrit ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
-        : isWarn ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
-          : isSyncing ? h('span', { class: 'pj-row-st' }, 'Syncing') : null)
-      : null;
+    const rowBadge = isCrit
+      ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
+      : isWarn
+        ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
+        : isSyncing
+          ? h('span', { class: 'pj-row-st' }, 'Syncing')
+          : p.state === 'stopped'
+            ? h('span', { class: 'pj-row-st' }, 'Stopped')
+            : null;
 
     return h('li', {
       class: `pj-item${nested ? ' nested' : ''}${p.state === 'stopped' ? ' stopped' : ''}${isOpen ? ' open' : ''}${isCrit ? ' crit' : isWarn ? ' warn' : ''}`,
@@ -381,7 +386,7 @@ export async function mount(ctx) {
     },
     nested ? null : icon('folder'),
     h('span', { class: 'pj-name' }, label),
-    collapsedBadge,
+    rowBadge,
     h('span', { class: 'pj-chev', 'aria-hidden': 'true' }, icon('down'))),
     drawer);
   }
