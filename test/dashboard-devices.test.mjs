@@ -579,6 +579,67 @@ test('two copies of the same game (open or still opening with empty target) each
   assert.equal(checkActions?.actions[0].off, 'Not opened yet');
 });
 
+test("two copies of different games starting on one machine at once never borrow each other's record (by file, purpose+project, or no fallback)", () => {
+  // Case 1: entry carries file/placeId/project (identical purpose across two games)
+  const mapWithFiles = {
+    hub: 'win',
+    machines: [
+      {
+        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        projects: [
+          { key: '1001', name: null, rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting', file: '/tmp/jb-gun.rbxl', placeId: '1001', project: 'Jungle Base' }] },
+          { key: '2002', name: null, rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore on iPhone 13', state: 'starting', file: '/tmp/late.rbxl', placeId: '2002', project: 'its too soon for that' }] },
+        ],
+      },
+    ],
+    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    studios: [],
+    testCopies: [
+      { target: '', machine: 'agent', file: '/tmp/late.rbxl', placeId: '2002', project: 'its too soon for that', purpose: 'Retry GunStore on iPhone 13', state: 'starting', openedAt: '2026-12-05T18:08:00Z' },
+      { target: '', machine: 'agent', file: '/tmp/jb-gun.rbxl', placeId: '1001', project: 'Jungle Base', purpose: 'Retry GunStore on iPhone 13', state: 'starting', openedAt: '2026-12-05T18:09:00Z' },
+    ],
+    rojo: [],
+  };
+  const rows1 = D.buildModel(mapWithFiles, Date.parse('2026-12-05T18:10:00Z')).columns[0].groups.find((g) => g.key === '__copies')?.rows ?? [];
+  assert.equal(rows1.length, 2);
+  const jb1 = rows1.find((r) => r.copy.file === '/tmp/jb-gun.rbxl');
+  const late1 = rows1.find((r) => r.copy.file === '/tmp/late.rbxl');
+  assert.equal(jb1?.game, 'Jungle Base');
+  assert.equal(jb1?.from, 'Jungle Base', 'the Jungle Base copy is not labelled with the other game');
+  assert.equal(late1?.from, 'its too soon for that');
+
+  // Case 2: old API shape without entry.file, AND one copy has no matching full record while another game is starting
+  const mapOldShape = {
+    hub: 'win',
+    machines: [
+      {
+        id: 'agent', label: "MacBook", enabled: true, state: 'connected', remote: true, roles: ['playtests'],
+        reach: { kind: 'ssh', via: 'tailscale' }, testCopiesMax: 4,
+        projects: [
+          { key: '1001', name: 'Jungle Base', rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Retry GunStore', state: 'starting' }] },
+          { key: '2002', name: 'Hollow Game', rojo: [], studios: [], testCopies: [{ target: '', purpose: 'Alley check', state: 'starting' }] },
+        ],
+      },
+    ],
+    links: [{ machineId: 'agent', transport: 'ssh', state: 'standby' }],
+    studios: [],
+    // Only Hollow Game's full record is present (simulating a transient mismatch); Jungle Base must NOT borrow Hollow's record!
+    testCopies: [
+      { target: '', machine: 'agent', file: '/tmp/harbor.rbxl', placeId: '2002', project: 'Hollow Game', purpose: 'Alley check', state: 'starting', openedAt: '2026-12-05T18:08:00Z' },
+    ],
+    rojo: [],
+  };
+  const rows2 = D.buildModel(mapOldShape, Date.parse('2026-12-05T18:10:00Z')).columns[0].groups.find((g) => g.key === '__copies')?.rows ?? [];
+  assert.equal(rows2.length, 2);
+  const jb2 = rows2.find((r) => r.name === 'Retry GunStore');
+  const harbor2 = rows2.find((r) => r.name === 'Alley check');
+  assert.equal(jb2?.from, 'Jungle Base');
+  assert.equal(jb2?.copy.file, undefined, 'never borrows another game\'s targetless record');
+  assert.equal(harbor2?.from, 'Hollow Game');
+  assert.equal(harbor2?.copy.file, '/tmp/harbor.rbxl');
+});
+
 test('describeError and humanError: strip studio ids, RAG request failed, HTTP codes and JSON; old plugin offers Restart and keeps raw text under Technical', async () => {
   const { describeError, humanError } = await import('../dashboard/ui.js');
   const rawOldPlugin = 'win:581aa022-293d-47d6-a425-72093385383b: RAG (Roblox Agent Gateway) request failed: Unknown HTTP error: 401: {"error":"This plugin is not one the gateway installed on this machine. Install the gateway\'s plugin from its Projects page, then restart Studio."}';

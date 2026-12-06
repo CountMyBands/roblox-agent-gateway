@@ -271,16 +271,26 @@ export function buildModel(map, now = Date.now()) {
     const allMapCopies = map.testCopies ?? [];
     const claimedCopies = new Set();
     const usedCopyIds = new Set();
-    const claimFullCopy = (/** @type {*} */ entry) => {
+    const claimFullCopy = (/** @type {*} */ entry, /** @type {string|null} */ groupKey) => {
       const pick = (/** @type {(x: *) => boolean} */ pred) => {
         const idx = allMapCopies.findIndex((x, i) => !claimedCopies.has(i) && pred(x));
         if (idx >= 0) { claimedCopies.add(idx); return allMapCopies[idx]; }
         return null;
       };
       if (entry.target) return pick((x) => x.target === entry.target);
-      return pick((x) => x.machine === m.id && !x.target && x.purpose === entry.purpose && x.state === entry.state)
-        ?? pick((x) => x.machine === m.id && !x.target && x.purpose === entry.purpose)
-        ?? pick((x) => x.machine === m.id && !x.target);
+      // A copy with no window yet: match strictly by file, or by purpose + project
+      // (never across games or files, and no "any targetless copy" fallback).
+      if (entry.file) return pick((x) => x.machine === m.id && x.file === entry.file);
+      const key = entry.placeId ?? entry.project ?? groupKey ?? null;
+      if (key === null && !entry.purpose) return null;
+      const sameProject = (/** @type {*} */ x) => {
+        if (entry.placeId != null && String(x.placeId ?? '') !== String(entry.placeId)) return false;
+        if (entry.project != null && String(x.project ?? '') !== String(entry.project)) return false;
+        if (key !== null && String(x.placeId ?? '') !== String(key) && String(x.project ?? '') !== String(key)) return false;
+        return true;
+      };
+      return pick((x) => x.machine === m.id && !x.target && sameProject(x) && x.purpose === entry.purpose && x.state === entry.state)
+        ?? pick((x) => x.machine === m.id && !x.target && sameProject(x) && x.purpose === entry.purpose);
     };
     const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
     for (const g of groups) {
@@ -316,7 +326,7 @@ export function buildModel(map, now = Date.now()) {
       }
       const copies = (g.source.testCopies ?? []).map((/** @type {*} */ entry) => {
         // closesAt, file, machine, openedAt come with the full copy record in map.testCopies.
-        const c = { ...(claimFullCopy(entry) ?? {}), ...entry };
+        const c = { ...(claimFullCopy(entry, g.key) ?? {}), ...entry };
         const target = c.target || null;
         const s = target ? studios.get(target) : undefined;
         const sessions = target ? sessionsFor(target, c, s) : (c.playSessions ?? []);
