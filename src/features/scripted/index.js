@@ -214,6 +214,8 @@ export function createFeature(ctx) {
       );
       const value = valueOf(reply);
       const target = value?.opened?.target_studio_id;
+      // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
+      if (target) need('testCopies').copies.notePlaytest?.(String(target));
       if (!value?.ok || !target || value.opened?.status !== 'connected') {
         // A window that opened but is no use to the run is closed now, not left for the idle sweep.
         if (target) await closeCopy(String(target), label).catch(() => {});

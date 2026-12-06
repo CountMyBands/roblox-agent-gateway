@@ -575,3 +575,35 @@ test("a copy's game comes from its record, else from its file's project name, so
   const fresh = createTestCopies({ ...s, dataDir: fs.mkdtempSync(path.join(s.dataDir, 'fresh-')), now: s.clock.now, deps: { launch: s.launch, projects: { find: () => ({ error: 'x' }), list: () => [{ id: 'harbor', name: 'Hollow Game' }, { id: 'h2', name: 'Hollow' }] } } });
   assert.deepEqual([fresh.copies.testCopyOf(target).project, fresh.copies.testCopyOf(target).placeId], ['Hollow Game', null], 'the longest project name the file starts with');
 });
+
+test('TEST_COPIES_FLAG_UNPLAYED: a copy used but closed without Play or run_playtest is written to Activity; a played one, or one never used, is not', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const flags = () => s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'testCopies.TEST_COPIES_FLAG_UNPLAYED');
+  const copy = async (intent) => {
+    const r = await s.open({ project: 'harbor' }, { intent });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.opened.target_studio_id;
+  };
+  // 2026-12-06: a copy opened to capture a reference place, only read and captured.
+  const looked = await copy('Pyramid reference captures');
+  s.tc.copies.touch(looked, 'execute_luau', { code: 'return 1' });
+  s.tc.copies.touch(looked, 'screen_capture', {});
+  assert.equal((await s.tc.copies.closeCopy(looked, 'close_studio')).ok, true);
+  assert.equal(flags().length, 1);
+  assert.equal(flags()[0].studio, looked);
+  assert.match(flags()[0].summary, /^Test copy "Pyramid reference captures" was used without a playtest/);
+
+  const played = await copy('Verify the door opens');
+  s.tc.copies.touch(played, 'execute_luau', {});
+  s.tc.copies.touch(played, 'start_stop_play', { is_start: true });
+  await s.tc.copies.closeCopy(played, 'close_studio');
+  const scripted = await copy('Release check');
+  s.tc.copies.notePlaytest(scripted);
+  s.tc.copies.touch(scripted, 'execute_luau', {});
+  await s.tc.copies.closeCopy(scripted, 'run_playtest');
+  const unused = await copy('Opened by mistake');
+  s.tc.copies.touch(unused, 'close_studio', {});
+  await s.tc.copies.closeCopy(unused, 'close_studio');
+  assert.equal(flags().length, 1, 'Play, run_playtest, or no use at all: nothing to say');
+});

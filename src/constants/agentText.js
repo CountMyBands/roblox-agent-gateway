@@ -580,14 +580,14 @@ export const AGENT_TEXT_INSTRUCTIONS_EDIT_ON_HUB = "Make in-Studio edits (buildi
 /**
  * Playtest in your own test copy.
  *
- * Why: Playing in the user's Studio interrupts them and can lose their unsaved work.
+ * Why: Playing in the user's Studio interrupts them and can lose their unsaved work. Test copies are for playtests only: an agent opened one on the Mac to capture a reference place (2026-12-06, "Pyramid reference captures", listed under Chrono Game) and the user said it should have been an open_place window.
  * Same for everyone: the gateway's own wording: playing in the user's Studio interrupts them.
  * v2: server.js:2700-2717 (instructions())
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.playtestInCopy (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY = "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done.";
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY = "Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are only for playtests; to view, read, capture or export a place, use open_place and close it afterwards.";
 
 // ------------------------------------------------- every sentence by name
 

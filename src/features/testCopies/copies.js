@@ -35,7 +35,8 @@ import {
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
-  TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
+  TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
+  TEST_COPIES_UNPLAYED_TEXT,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -91,6 +92,8 @@ const stamp = (/** @type {number} */ t) => new Date(t).toISOString().replace(/[-
 /** Registry key: the machine and the file, compared as sameFile compares them. @param {string} machine @param {string} file */
 const keyOf = (machine, file) => `${machine}|${String(file).replace(/\\/g, '/').toLowerCase()}`;
 const errText = (/** @type {unknown} */ e) => (e instanceof Error ? e.message : String(e));
+/** Calls that neither use a copy nor playtest in it (TEST_COPIES_FLAG_UNPLAYED). */
+const PLAYTEST_NEUTRAL_TOOLS = new Set(['open_test_copy', 'close_studio']);
 
 /** Asset delivery answers where the file is: {location} (Open Cloud) or {locations: [{location}]} (cookie). @param {*} json */
 export const deliveryLocation = (json) => json?.location || json?.locations?.find((/** @type {*} */ e) => e?.location)?.location || null;
@@ -143,6 +146,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   const strays = new Map();
   /** @type {Set<string>} copies past their idle time but spared as active, so the Decision is recorded once */
   const spared = new Set();
+  /** @type {Set<string>} copies a tool other than opening or closing ran on (TEST_COPIES_FLAG_UNPLAYED) */
+  const used = new Set();
+  /** @type {Set<string>} copies Play started in, or run_playtest ran in */
+  const played = new Set();
   let sweeps = 0;
 
   /** @type {Map<string, CopyRecord>} */
@@ -752,6 +759,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     }
     lastUsed.delete(id);
     spared.delete(id);
+    unplayed(id, copy);
     launcher.markClosed(id, `test copy closed${why ? `: ${why}` : ''}`);
     forget(copy.machine, copy.file);
     gone(id);
@@ -762,9 +770,34 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { ok: true, target_studio_id: id, closed: true, pid: proc.pid };
   }
 
-  /** A tool call on a copy restarts its idle clock (the integrator calls this before and after every call). @param {string} targetStudioId */
-  function touch(targetStudioId) {
-    if (testCopyOf(targetStudioId)) lastUsed.set(targetStudioId, now());
+  /**
+   * A tool call on a copy restarts its idle clock (the integrator calls this before and after every call). After
+   * the call it also names the tool and its arguments: Play started there (start_stop_play is_start) or run_playtest
+   * marks the copy as playtested (TEST_COPIES_FLAG_UNPLAYED).
+   * @param {string} targetStudioId @param {string} [tool] @param {Record<string, *>} [args]
+   */
+  function touch(targetStudioId, tool = '', args = {}) {
+    if (!testCopyOf(targetStudioId)) return;
+    lastUsed.set(targetStudioId, now());
+    if (!tool || PLAYTEST_NEUTRAL_TOOLS.has(tool)) return;
+    used.add(targetStudioId);
+    if ((tool === 'start_stop_play' && args?.is_start === true) || tool === 'run_playtest') played.add(targetStudioId);
+  }
+
+  /** run_playtest's own copies are playtests by making (scripted/index.js). @param {string} targetStudioId */
+  function notePlaytest(targetStudioId) {
+    played.add(targetStudioId);
+  }
+
+  /** TEST_COPIES_FLAG_UNPLAYED: a copy that was used, then closed without a playtest. @param {string} id @param {*} copy */
+  function unplayed(id, copy) {
+    const wasUsed = used.has(id);
+    const wasPlayed = played.has(id);
+    used.delete(id);
+    played.delete(id);
+    if (!TEST_COPIES_FLAG_UNPLAYED || !wasUsed || wasPlayed) return;
+    const text = fill(TEST_COPIES_UNPLAYED_TEXT, { name: copy.purpose ? `"${copy.purpose}"` : baseName(copy.file) });
+    activity.decide({ constant: 'testCopies.TEST_COPIES_FLAG_UNPLAYED', action: 'other', machine: copy.machine, studio: id, summary: text, agentText: text, detail: { file: copy.file, purpose: copy.purpose ?? null, project: copy.project ?? null } });
   }
 
   /** GATEWAY_MODE: while the gateway only watches, the sweeps close and delete nothing (recorded once). */
@@ -942,7 +975,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** Copies open or being made on a machine, as testCopies.maxPerMachine counts them (the Devices card's "N of M"). @param {string} machine */
   const openCount = (machine) => openOn(machine);
 
-  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download };
+  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download };
 }
 
 /** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

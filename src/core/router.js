@@ -88,7 +88,7 @@ import {
  * @property {(fullId: string) => string} [markedText]  the {marked} part of a timeout answer
  * @property {(o: {fullId: string, args: Record<string, *>, result: ToolResult}) => Promise<ToolResult>} [decorateResult]  playtest hints
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
- * @property {(targetStudioId: string) => void} [touch]  test copies' idle clock
+ * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
@@ -472,7 +472,7 @@ export class Router {
     } catch (e) {
       result = e instanceof RuleRefusal ? textResult(e.message, true) : textResult(`Gateway could not run '${name}': ${errorText(e)}`, true);
     }
-    if (target) this.#hook(() => this.hooks.touch?.(target));
+    if (target) this.#hook(() => this.hooks.touch?.(target, name, args));
     // Every image a tool returns is saved on the hub and the result says where (IMAGES_SAVE_ALL).
     if (this.hooks.saveImages) {
       const plain = result;

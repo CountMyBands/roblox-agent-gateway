@@ -458,7 +458,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     hooks: {
       guardCall: S.guardCall, timeoutAnswer: S.timeoutAnswer, markedText: S.markedText, noteListed: S.noteListed,
       decorateResult: playtests.playtests.decorateResult,
-      touch: (id) => testCopies.copies.touch(id),
+      touch: (id, tool, args) => testCopies.copies.touch(id, tool, args),
       saveImages: images.save,
       recordings: images.recordings,
     },

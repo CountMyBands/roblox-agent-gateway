@@ -180,8 +180,16 @@ test('open_test_copy records its purpose from the intent, and the copy appears o
   assert.ok(history.body.calls.some((c) => c.tool === 'open_test_copy'));
 
   // HEALTH_CLOSED_WINDOW_HIDE_MS: close_studio on the copy takes it off the Devices map and the list at once.
+  // TEST_COPIES_FLAG_UNPLAYED: used (a read) but never played in, so Activity says so when it closes; nothing is refused.
+  await g.call('execute_luau', { target_studio_id: target, code: 'return 1', intent: 'Read the edge settings' });
+  const unplayed = () => g.activity().then((all) => all.filter((e) => e.kind === 'decision' && e.constant === 'testCopies.TEST_COPIES_FLAG_UNPLAYED'));
+  assert.equal((await unplayed()).length, 0);
   const closed = json(await g.call('close_studio', { target_studio_id: target, intent: 'Done with the edge cleanup check' }));
   assert.equal(closed.ok, true, JSON.stringify(closed));
+  const flagged = await unplayed();
+  assert.equal(flagged.length, 1);
+  assert.equal(flagged[0].studio, target);
+  assert.equal(flagged[0].summary, 'Test copy "Verify the edge cleanup fix" was used without a playtest (no Play, no run_playtest). Test copies are for playtests; to view, read, capture or export a place, agents use open_place.');
   const after = await g.api('GET', '/devices-map');
   assert.equal(after.body.studios.some((s) => s.id === target), false, JSON.stringify(after.body.studios.map((s) => s.id)));
   assert.equal(after.body.testCopies.some((c) => c.target === target && c.state === 'open'), false, JSON.stringify(after.body.testCopies));

@@ -152,6 +152,21 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} ha
 export const TEST_COPIES_ONLY_PROJECT_PLACES = true;
 
 /**
+ * A test copy an agent used and closed without a playtest (no Play started in it, no run_playtest) is written to Activity, so the user can see a copy opened for the wrong job. Nothing is refused.
+ *
+ * Why: Test copies are for playtests; a place only looked at, read, captured or exported belongs in an open_place window. On 2026-12-06 a Mac copy "Pyramid reference captures" showed under Chrono Game and the user said it should not have been a test copy.
+ * Learned from: 2026-12-06 (the user: "that shouldn't have been opened as a test copy")
+ * Applies to: open_test_copy, close_studio, the idle sweep
+ * Agents are told: TEST_COPIES_UNPLAYED_TEXT.
+ */
+export const TEST_COPIES_FLAG_UNPLAYED = true;
+
+/**
+ * What Activity says when TEST_COPIES_FLAG_UNPLAYED acts; {placeholders} are filled in at runtime.
+ */
+export const TEST_COPIES_UNPLAYED_TEXT = 'Test copy {name} was used without a playtest (no Play, no run_playtest). Test copies are for playtests; to view, read, capture or export a place, agents use open_place.';
+
+/**
  * What agents are told when TEST_COPIES_ONLY_PROJECT_PLACES refuses; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_ONLY_PROJECT_PLACES_TEXT = "Place {placeId} is not {project}'s: its project serves only {served}. Leave place_id out to copy {project}'s own place, or name the project whose place it is.";
