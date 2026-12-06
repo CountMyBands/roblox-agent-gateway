@@ -466,6 +466,37 @@ test("a run_playtest copy: titled with the agent's words, its second line the ga
   assert.ok(!String(bare?.from).includes('.rbxl'), bare?.from);
 });
 
+test('a connected copy with no purpose never reads "Unidentified Studio (test copy)": "Test copy" + its game, from 99b7977\'s per-copy placeId/project (the user, 2026-12-06)', () => {
+  const map = sampleMap();
+  const FILE = 'jungle-base-20261206-010203.v3.rbxl';
+  const agent = map.machines.find((m) => m.id === 'agent');
+  // Three copies on the Mac: the agents' name for each is "Unidentified Studio (test copy)", their place the copy's file.
+  for (const n of [1, 2, 3]) {
+    const id = `agent:jb${n}`;
+    agent.projects.push({ key: '7700001', name: null, rojo: [], studios: [], testCopies: [{ target: id, purpose: null, state: 'open', file: `/x/${FILE}`, placeId: '7700001', project: '7700001' }] });
+    map.studios.push({ id, machine: 'agent', name: 'Unidentified Studio (test copy)', place: { id: 7700001, universeId: 9, name: FILE }, project: '7700001', kind: 'testCopy', purpose: null, status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
+    map.testCopies.push({ target: id, machine: 'agent', purpose: null, state: 'open', file: `/x/${FILE}`, placeId: '7700001', project: '7700001', closesAt: null });
+  }
+  // the user's own Jungle Base window on the hub names the game.
+  map.studios.push({ id: 'win:jb', machine: 'win', name: 'Jungle Base', place: { id: 7700001, universeId: 9, name: 'Jungle Base' }, project: '7700001', kind: 'user', status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
+  const rows = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).filter((r) => r.kind === 'copy' && /^agent:jb/.test(r.id)) ?? [];
+  assert.equal(rows.length, 3);
+  for (const r of rows) {
+    assert.equal(r.name, 'Test copy');
+    assert.equal(r.from, 'Jungle Base');
+  }
+  const facts = D.studioFacts(map, 'agent:jb1', { now: NOW });
+  assert.equal(facts?.title, 'Jungle Base test copy');
+  assert.equal(D.windowActions(map, 'agent:jb1', { hub: true, now: NOW })?.name, 'Jungle Base test copy');
+  assert.equal(D.studioName({ target_studio_id: 'agent:jb2', name: 'Unidentified Studio (test copy)', kind: 'testCopy' }, map.studios.find((s) => s.id === 'agent:jb2'), map), 'Jungle Base test copy');
+  // With no window of the game anywhere: still never "Unidentified".
+  map.studios = map.studios.filter((s) => s.id !== 'win:jb');
+  assert.equal(D.studioFacts(map, 'agent:jb1', { now: NOW })?.title, 'Test copy');
+  assert.equal(D.studioName({ target_studio_id: 'agent:zz', name: 'Unidentified Studio (test copy)' }, null), 'Test copy');
+  assert.equal(D.studioName({ target_studio_id: 'agent:zz', name: 'Hollow Game (test copy): Alley combat loop' }, null), 'Alley combat loop');
+  assert.equal(D.studioName({ target_studio_id: 'agent:zz', name: 'Hollow Game (test copy)' }, null), 'Hollow Game test copy');
+});
+
 test('Studio names are for people: never a raw id, "Unidentified Studio" when the id is all there is (the user, 2026-12-05)', () => {
   assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0-4c1e-9d2b-1f0e3a7b6c55' }, null), 'Unidentified Studio');
   assert.equal(D.studioName({ target_studio_id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }, { id: 'agent:84261289-fca0', name: 'agent:84261289-fca0' }), 'Unidentified Studio');

@@ -277,7 +277,14 @@ export async function mount(ctx) {
 
   function labels() {
     const base = labelsFrom(S.map);
-    for (const c of S.map?.testCopies ?? []) base.studios.set(c.target, c.purpose || base.studios.get(c.target) || 'Test copy');
+    for (const c of S.map?.testCopies ?? []) {
+      if (!c.target) continue;
+      // Never "Unidentified Studio (test copy)" or the copy's .rbxl name: its purpose, else "<game> test copy".
+      const own = base.studios.get(c.target) || '';
+      const game = typeof c.project === 'string' && !/^\d+$/.test(c.project) ? c.project : '';
+      const plain = own && !/\(test copy\)|^(?:unidentified|unresponsive|opening) studio\b|\.rbxlx?$/i.test(own) ? own : '';
+      base.studios.set(c.target, c.purpose || plain || (game ? `${game} test copy` : 'Test copy'));
+    }
     return base;
   }
 

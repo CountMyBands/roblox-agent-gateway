@@ -50,6 +50,63 @@ export function minutesLeft(closesAt, now) {
 const RAW_TARGET_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 const GENERIC_DATAMODEL_NAME = /^(?:place\d*|game)$/i;
 const PLACE_ID_SUFFIX = /\s*\(placeId:\s*\d+\)\s*$/i;
+/** What agents call a test copy (TEST_COPIES_AGENT_NAME): "<game> (test copy)[: <purpose>]". */
+const AGENT_COPY_NAME = /^(.*?)\s*\(test copy\)(?::\s*(.+))?$/i;
+/** A test copy's own .rbxl file name (v3 "<slug>-<yyyymmdd>-<hhmmss>.v3.rbxl", v2 without ".v3"): never a game name. */
+const COPY_FILE_NAME = /-\d{8}-\d{6}(?:\.v3)?\.rbxlx?$/i;
+/** A name that says nothing about the game ("Unidentified Studio", "Opening Studio", a .rbxl file). */
+const NO_GAME_NAME = /^(?:unidentified|unresponsive|opening) studio\b|\.rbxlx?$/i;
+
+/**
+ * A plain game name from one candidate, or null when it is an id, a file,
+ * "Unidentified Studio" or the agents' "<game> (test copy)" (its game part is kept).
+ * @param {*} v @returns {string|null}
+ */
+function gameNameFrom(v) {
+  if (typeof v !== 'string') return null;
+  let t = v.trim().replace(PLACE_ID_SUFFIX, '').trim();
+  const agent = AGENT_COPY_NAME.exec(t);
+  if (agent) t = agent[1].trim();
+  if (!t || RAW_TARGET_ID.test(t) || GENERIC_DATAMODEL_NAME.test(t) || NO_GAME_NAME.test(t) || COPY_FILE_NAME.test(t) || /^\d+$/.test(t) || /^Place \d+$/.test(t)) return null;
+  return t;
+}
+
+/**
+ * The game a test copy was made from, for people: its record's project name,
+ * else the name of a window or Rojo project on its place, else whatever its own
+ * window says (never "Unidentified Studio" or its file name). null when nothing knows.
+ * @param {*} c the copy (map.testCopies record and/or the grouped entry) @param {*} map /api/devices-map @param {*} [s] its window's studios row
+ * @returns {string|null}
+ */
+export function copyGame(c, map, s = null) {
+  const keys = [c?.placeId, s?.place?.id, c?.project].filter((x) => x != null && x !== '').map(String);
+  const copyTargets = new Set((map?.testCopies ?? []).map((/** @type {*} */ x) => x.target).filter(Boolean));
+  for (const key of keys) {
+    // A window of the same place (the user's own, never another copy: Studio names a copy after its file).
+    for (const w of map?.studios ?? []) {
+      if (w.kind === 'testCopy' || copyTargets.has(w.id)) continue;
+      if (String(w.place?.id ?? '') === key || String(w.project ?? '') === key) { const n = gameNameFrom(w.place?.name) ?? gameNameFrom(w.name); if (n) return n; }
+    }
+    const r = (map?.rojo ?? []).find((/** @type {*} */ x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
+    const rn = gameNameFrom(r?.name);
+    if (rn) return rn;
+  }
+  return gameNameFrom(c?.project) ?? gameNameFrom(s?.place?.name) ?? gameNameFrom(s?.name) ?? null;
+}
+
+/**
+ * A test copy's title: its purpose, else "<game> test copy", else "Test copy".
+ * Never "Unidentified Studio (test copy)" (the user, 2026-12-06: three Jungle Base copies said that).
+ * @param {*} c @param {*} map @param {*} [s] @returns {string}
+ */
+export function copyTitle(c, map, s = null) {
+  const purpose = typeof c?.purpose === 'string' ? c.purpose.trim() : '';
+  if (purpose && !RAW_TARGET_ID.test(purpose)) return purpose;
+  const agent = AGENT_COPY_NAME.exec(String(s?.name ?? '').trim());
+  if (agent?.[2]) return agent[2].trim();
+  const game = copyGame(c, map, s);
+  return game ? `${game} test copy` : 'Test copy';
+}
 
 /**
  * Whether a studio row is a Studio the user genuinely opened himself (only those
@@ -72,7 +129,12 @@ export function readableStudioName(studio, id) {
     if (typeof v !== 'string') return null;
     const trimmed = v.trim();
     if (!trimmed || trimmed === id || RAW_TARGET_ID.test(trimmed)) return null;
-    return trimmed.replace(PLACE_ID_SUFFIX, '').trim() || null;
+    const t = trimmed.replace(PLACE_ID_SUFFIX, '').trim();
+    // The agents' "<game> (test copy)[: purpose]": the purpose, else "<game> test copy", never "Unidentified Studio (test copy)".
+    const agent = AGENT_COPY_NAME.exec(t);
+    if (agent) return agent[2]?.trim() || (gameNameFrom(agent[1]) ? `${agent[1].trim()} test copy` : 'Test copy');
+    if (COPY_FILE_NAME.test(t)) return 'Test copy';
+    return t || null;
   };
   const place = clean(studio?.place?.name);
   const own = clean(studio?.name);
@@ -345,7 +407,7 @@ export function buildModel(map, now = Date.now()) {
           : sd ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Sync to ${sd.label || sd.studioId} dropped; reconnecting` : `Sync to ${sd.label || sd.studioId} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
             : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
               : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
-        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${readableStudioName(studios.get(holder) ?? { name: r.syncing?.name }, holder)}` : null });
+        g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map)}` : null });
         if (holder || sd) g.active = true;
         // Its holder right below it, when the holder is in this group (a short straight sync wire).
         if (holder && (g.source.studios ?? []).includes(holder) && !folded.has(holder)) {
@@ -370,9 +432,11 @@ export function buildModel(map, now = Date.now()) {
         usedCopyIds.add(id);
         copyCount += 1;
         if (target) placed.add(target);
-        const fallbackName = readableStudioName(s, target || id);
-        const copyName = c.purpose || (fallbackName && !/^Unidentified Studio\b/i.test(fallbackName) ? fallbackName : 'Playtest copy');
-        return { kind: 'copy', id, target, copy: c, name: copyName, game: c.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : null, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
+        // Purpose on the first line, game on the second (99b7977's per-copy file/placeId/project name it even before its window shows).
+        const game = copyGame(c, map, s);
+        const purpose = typeof c.purpose === 'string' && c.purpose.trim() ? c.purpose.trim() : null;
+        const copyName = purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
+        return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null };
       });
       for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
@@ -385,7 +449,10 @@ export function buildModel(map, now = Date.now()) {
         const where = open ? ` · ${labelOf(String(open.id).slice(0, String(open.id).indexOf(':')))}` : '';
         // The row's second line is just the game (the user, 2026-12-05); the panel's From also says where it is open.
         // The game's name (never the copy's own file name, see nameOf); the copy's Rojo project only when the place has no name.
-        for (const c of copies) { const game = /^Place \d+$/.test(g.name) && c.game ? c.game : g.name; testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: `${game}${where}` }); }
+        for (const c of copies) {
+          const game = c.game ?? gameNameFrom(g.name) ?? 'Test copy';
+          testCopies.rows.push({ ...c, nested: false, solo: false, from: game, fromWhere: `${game}${where}` });
+        }
         testCopies.active ||= copies.some((x) => x.status?.tone === 'use');
       }
       g.active ||= g.rows.some((x) => x.status?.tone === 'use');
@@ -474,12 +541,12 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
     { k: 'PID', v: pid ? String(pid) : proc ? 'Not found' : '…', mono: Boolean(pid), tip: !pid && proc?.problem ? String(proc.problem) : null },
     { k: 'Up', v: up ?? '—' },
     { k: 'Machine', v: (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label || machineId },
-    s?.place?.name || placeId ? { k: 'Place', v: s?.place?.name || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : readableStudioName(s, id) || 'Place'), sub: placeId ? String(placeId) : null } : null,
+    s?.place?.name || placeId ? { k: 'Place', v: (c ? copyGame(c, map, s) : null) || gameNameFrom(s?.place?.name) || readableStudioName(s, id) || 'Place', sub: placeId ? String(placeId) : null } : null,
     c?.file ? { k: 'File', v: c.file, mono: true, wrap: true } : null,
     rojo.length ? { k: 'Rojo', v: `Syncing ${rojo.join(', ')}` } : null,
   ].filter(Boolean);
   const startPage = Boolean(s?.owner === 'startPage' || s?.noPlaceOpen);
-  return { copy: Boolean(c), startPage, title: c ? (c.purpose || readableStudioName(s, id)) : readableStudioName(s, id), facts: /** @type {*} */ (facts) };
+  return { copy: Boolean(c), startPage, title: c ? copyTitle(c, map, s) : readableStudioName(s, id), facts: /** @type {*} */ (facts) };
 }
 
 /**
@@ -511,7 +578,7 @@ export function windowActions(map, id, { hub, now, publish }) {
               : null;
   const stuck = status.tone === 'crit' ? 'Studio is not answering' : null;
   const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
-  const name = c ? (c.purpose || readableStudioName(s, id)) : readableStudioName(s, id);
+  const name = c ? copyTitle(c, map, s) : readableStudioName(s, id);
   return {
     copy: Boolean(c), name,
     actions: [
@@ -569,9 +636,12 @@ const RAW_STUDIO_ID = /^[\w.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
  * all the gateway has is an id.
  * @param {{target_studio_id?: string, name?: string, kind?: string}} w @param {*} [s] its /api/devices-map studio row
  */
-export function studioName(w, s) {
+export function studioName(w, s, map = null) {
   const id = String(w.target_studio_id ?? s?.id ?? '');
-  if (w.kind === 'testCopy' && s?.purpose && s.purpose !== id && !RAW_STUDIO_ID.test(String(s.purpose))) return String(s.purpose);
+  const rec = id ? (map?.testCopies ?? []).find((/** @type {*} */ c) => c.target === id) ?? null : null;
+  if (w.kind === 'testCopy' || s?.kind === 'testCopy' || rec) {
+    return copyTitle({ ...(rec ?? {}), purpose: rec?.purpose ?? s?.purpose ?? null }, map, { ...(s ?? {}), name: s?.name ?? w.name });
+  }
   return readableStudioName({ ...(s ?? {}), name: s?.name ?? w.name }, id);
 }
 
@@ -598,7 +668,7 @@ export function syncChoices(picker, map, labelOf) {
   const choices = []; const refused = [];
   for (const w of picker?.windows ?? []) {
     const s = studioOf(w.target_studio_id);
-    const title = `${labelOf(w.machine)} · ${studioName(w, s)}`;
+    const title = `${labelOf(w.machine)} · ${studioName(w, s, map)}`;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
     const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Studio window';
@@ -1316,8 +1386,8 @@ export async function mount(ctx) {
     const machineLabel = machine?.label || mId;
     const machineSignedOut = machine?.signIn === 'signed_out';
     const status = windowStatus(s, { copy: c, now: Date.now() });
-    const displayName = c ? (c.purpose || readableStudioName(s, studioId || sel.id)) : readableStudioName(s, studioId || sel.id);
-    const gameName = s?.place?.name || modelRow?.from || (c?.project && !/^\d+$/.test(String(c.project)) ? String(c.project) : '');
+    const displayName = c ? copyTitle(c, data, s) : readableStudioName(s, studioId || sel.id);
+    const gameName = (c ? copyGame(c, data, s) : null) || gameNameFrom(s?.place?.name) || '';
     const startPage = Boolean(s?.noPlaceOpen || s?.owner === 'startPage');
     const sessionNote = modelRow?.sessionNote ?? playSessionNote(c?.playSessions ?? s?.playSessions);
     const pid = sel.proc?.pid ?? s?.pid ?? c?.pid ?? null;
@@ -1369,7 +1439,7 @@ export async function mount(ctx) {
 
     const subBits = [
       sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
-      gameName && gameName !== displayName ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
+      gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
       'on ',
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
     ];
