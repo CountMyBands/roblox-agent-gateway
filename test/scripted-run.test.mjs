@@ -24,6 +24,7 @@ import {
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MAX_CLIENTS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -56,6 +57,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const rules = createRegistry();
   const activity = new Activity(rules);
   const calls = [];
+  const touches = [];
+  const playing = new Map(); // target -> pids of its multi-client test's server and players, while the test runs
   let copyN = 0;
   const sent = new Map(); // target -> {id, names}
   const multi = new Map(); // target -> the multi-client test's request {Id, Names, Clients, BootSeconds, SuiteSeconds}
@@ -69,10 +72,12 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
         return { ok: true, purpose: args.purpose, ...(place ? { snapshot: { place_id: 555, sha256: place().sha256 } } : {}), opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
       ...(place ? { placeState: async (projectId) => { calls.push({ tool: 'placeState', projectId }); return { ok: true, ...place() }; } } : {}),
-      touch: (target) => { calls.push({ tool: 'touch', target }); },
-      // children(target): the multi-client test Studios still beside a copy (default: none, they closed by themselves).
-      playChildren: async (target) => { calls.push({ tool: 'playChildren', target }); return { ok: true, pids: children ? children(target) : [] }; },
-      stopPlayChildren: async (target) => { const pids = children ? children(target) : []; calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
+      // touches: kept apart from calls (whose order tests compare), each with how many calls came before it.
+      touch: (target) => { touches.push({ target, at: calls.length }); },
+      // children(target): the multi-client test Studios beside a copy. Default: a started test's server and players
+      // run until it reports (playing), then close by themselves.
+      playChildren: async (target) => { calls.push({ tool: 'playChildren', target }); return { ok: true, pids: children ? children(target) : (playing.get(target) ?? []) }; },
+      stopPlayChildren: async (target) => { const pids = children ? children(target) : (playing.get(target) ?? []); playing.delete(target); calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
     },
   };
   const playtests = {
@@ -101,6 +106,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     // studio may also answer later (a promise); undefined, now or later, is the default answer.
     let own = studio?.(kind, target, code, dm);
     if (own instanceof Promise) own = await own;
+    // A test that answered has ended: its Studios close by themselves.
+    if (kind === 'multiPoll' && (own === undefined || (typeof own === 'string' ? own : textOf(own)) !== 'WAITING')) playing.delete(target);
     if (own !== undefined) return typeof own === 'string' ? text(own) : own;
     switch (kind) {
       case 'inject': return text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
@@ -120,6 +127,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       case 'multiStart': {
         const request = JSON.parse(/\{"Id":"mc_[\s\S]*?\}(?=\]=*\])/.exec(code)[0]);
         multi.set(target, request);
+        playing.set(target, Array.from({ length: request.Clients + 1 }, (_, i) => 9000 + i));
         return text('STARTED');
       }
       case 'multiPoll': {
@@ -152,7 +160,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     const r = await feature.tools[0].handler(args.result_of || 'async' in args ? args : { ...args, async: false }, callCtx);
     return { result: r, value: JSON.parse(textOf(r)) };
   };
-  return { feature, activity, calls, closed, sleeps, reportDir, run, sent, multi };
+  return { feature, activity, calls, touches, closed, sleeps, reportDir, run, sent, multi };
 }
 
 function oneProject(root, opts) {
@@ -740,7 +748,8 @@ test('a run\'s copy is kept warm and reused by the next run of the game while th
   assert.deepEqual(s.closed, [], 'not closed: kept warm');
   assert.equal(s.feature.summary().running, 1, 'the warm copy keeps its slot, and its place under the Mac cap');
   assert.deepEqual(s.feature.warm().map((w) => [w.project, w.target, w.runs]), [['Game', 'agent:copy1', 1]]);
-  assert.ok(s.calls.some((c) => c.tool === 'touch' && c.target === 'agent:copy1'), 'its idle clock restarts, so the sweep leaves it to the warm timer');
+  const stopped = s.calls.map((c) => c.tool).lastIndexOf('start_stop_play') + 1;
+  assert.ok(s.touches.some((x) => x.target === 'agent:copy1' && x.at >= stopped), 'its idle clock restarts once the run is done, so the sweep leaves it to the warm timer');
 
   // Same place: no copy opened, the warm one is checked and used.
   const second = (await s.run({ project: 'Game' })).value;
@@ -1083,8 +1092,8 @@ test('a suite with a "-- clients = 2" line plays in a multiplayer test of its ow
   const { Id, ...request } = s.multi.get('agent:copy2');
   assert.match(Id, /^mc_/);
   assert.deepEqual(request, { Names: ['Duel'], Clients: 2, BootSeconds: PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / 1000, SuiteSeconds: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS / 1000 });
-  // In Edit: start, collect, then (its Studios gone) the gateway's scripts out again.
-  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy2' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
+  // In Edit: start, (its server and players up) collect, then (its Studios gone) the gateway's scripts out again.
+  assert.deepEqual(s.calls.filter((c) => c.target === 'agent:copy2' && /^multi|^playChildren/.test(c.tool)).map((c) => [c.tool, c.datamodel]), [['multiStart', 'Edit'], ['playChildren', undefined], ['multiPoll', 'Edit'], ['playChildren', undefined], ['multiClean', 'Edit']]);
   assert.equal(s.calls.filter((c) => c.tool === 'stopPlayChildren').length, 0, 'they closed by themselves');
   assert.deepEqual(value.suites.lines.filter((l) => l.includes('Duel')), [
     'PASS Duel > sees the other player [Server] (1s)', 'PASS Duel > sees the other player [Client 1] (1s)', 'PASS Duel > sees the other player [Client 2] (1s)',
@@ -1117,6 +1126,87 @@ test('a multi-client copy holds PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS slots whil
   }
   const order = s.calls.map((c) => c.tool);
   assert.ok(order.indexOf('playChildren') < order.lastIndexOf('open_test_copy'), 'the next copy opened once the test Studios were gone');
+});
+
+// 2026-12-06 12:57Z: the test copies' idle sweep closed a NetTest copy "unused for 10 min" mid-run: nothing held Play
+// in a multi-client copy and the run's own execute_luau polls did not count as use.
+test('every call a run makes in its copy restarts the copy\'s idle clock, before and after, so a long multi-client test is never idle-closed', async () => {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-06T10:00:00Z');
+  const s = setup({ projects, now: () => t, studio: (kind) => (kind === 'multiPoll' ? (t += 60_000, 'WAITING') : undefined) });
+  await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  const luau = s.calls.map((c, i) => ({ ...c, i })).filter((c) => c.target === 'agent:copy1' && c.args?.code !== undefined);
+  const polls = luau.filter((c) => c.tool === 'multiPoll').length;
+  assert.ok(polls > 5, `the test ran long enough to be idle-closed (${polls} polls of a minute)`);
+  // calls[i] is pushed as the call goes out: a touch with at === i came just before it, one with at === i + 1 just after.
+  const mine = s.touches.filter((x) => x.target === 'agent:copy1').map((x) => x.at);
+  for (const c of luau) {
+    assert.ok(mine.includes(c.i), `a touch before ${c.tool} (call ${c.i})`);
+    assert.ok(mine.includes(c.i + 1), `a touch after ${c.tool} (call ${c.i}), before the next call`);
+  }
+});
+
+// 2026-12-06 12:46Z: NetTest's test server stalled opening the place, started no players, and the copy held every
+// scripted slot for 11 minutes. The gateway gives the players PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, ends the
+// test, tries once more, then fails plainly.
+/** A copy whose multi-client test stalls (only its server runs) on the tries listed, until its Studios are ended. */
+function stallSetup(stallOn) {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-06T12:46:00Z');
+  let starts = 0;
+  let stalled = false;
+  const ended = '{"Ok":false,"Cases":[{"Suite":"(harness)","Case":"(run)","Side":"Server","Status":"fail","Message":"the multiplayer test ended without a report"}]}';
+  const s = setup({
+    projects, now: () => t,
+    studio: (kind) => {
+      if (kind === 'multiStart') { starts++; stalled = stallOn.includes(starts); }
+      // Its Studios were ended: the test ends with no report.
+      if (kind === 'multiPoll' && stallOn.includes(starts)) { stalled = false; return ended; }
+      return undefined;
+    },
+    // A stalled test: its server alone, a look every PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS. Otherwise the server and both players until it reports.
+    children: () => (stalled ? (t += PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, [701]) : (s.calls.filter((c) => c.tool === 'multiPoll').length < starts ? [801, 802, 803] : [])),
+  });
+  return { s, starts: () => starts };
+}
+
+test('a multi-client test whose players never join is ended after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS and tried once more', async () => {
+  const { s, starts } = stallSetup([1]);
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(starts(), 2, 'started twice');
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'stopPlayChildren').map((c) => c.pids), [[701]], 'the lone server is ended');
+  const join = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS');
+  assert.equal(join.length, 1);
+  assert.equal(join[0].action, 'other');
+  assert.match(join[0].summary, new RegExp(`Duel: the 2 test players never joined: 1 of the test's 3 Studios \\(a server and 2 players\\) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started; ended it, trying once more`));
+  assert.ok(s.sleeps.includes(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS));
+  assert.equal(s.feature.summary().running, 0, 'every slot back');
+});
+
+test('a multi-client test whose players never join on either try fails plainly, its Studios ended and its slots free', async () => {
+  const { s, starts } = stallSetup([1, 2]);
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, false);
+  assert.equal(starts(), PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES);
+  assert.match(value.suites.failures[0].line, /^FAIL \(harness\) > \(join\) \[Server\] .*the 2 test players never joined: 1 of the test's 3 Studios .* after it started \(2 tries\)/);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'stopPlayChildren').map((c) => c.pids), [[701], [701]]);
+  const join = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS').map((e) => e.action);
+  assert.deepEqual(join, ['other', 'skip']);
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS'), 'no wait for the suite time limit');
+  assert.deepEqual(s.closed, ['agent:copy1']);
+  assert.equal(s.feature.summary().running, 0, 'every slot back');
+});
+
+test('a multi-client test whose players join is never ended early', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true);
+  assert.equal(s.calls.filter((c) => c.tool === 'multiStart').length, 1);
+  assert.ok(!s.calls.some((c) => c.tool === 'stopPlayChildren'));
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS'));
+  assert.ok(!s.sleeps.includes(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS), 'its server and players were up at the first look');
 });
 
 test('a multi-client test that never reports is ended: every Studio it started is closed, and the case fails', async () => {

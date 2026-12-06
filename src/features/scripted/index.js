@@ -45,6 +45,7 @@ import {
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
   PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
@@ -65,7 +66,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @typedef {(name: string, args: Record<string, *>, o?: {timeoutMs?: number}) => Promise<ToolResult>} Forward
  *
  * @typedef {object} Deps  everything Studio- or disk-bound (tests pass fakes); read at call time, so setHooks may fill them later
- * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>, playChildren?: (target: string) => Promise<{ok: true, pids: number[]}|{ok: false, error: string}>, stopPlayChildren?: (target: string) => Promise<{ok: true, stopped: number[]}|{ok: false, error: string}>}}} [testCopies]
+ * @property {{copies: {open: (args: Record<string, *>, callCtx?: {intent?: string, rawArgs?: Record<string, *>}) => Promise<*>, touch?: (target: string) => void, playChildren?: (target: string) => Promise<{ok: true, pids: number[]}|{ok: false, error: string}>, stopPlayChildren?: (target: string) => Promise<{ok: true, stopped: number[]}|{ok: false, error: string}>}}} [testCopies]
  *   the test-copies feature (required to run); playChildren/stopPlayChildren: a copy's multi-client test Studios
  * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[], playtests?: {play?: {guardedStart?: <T>(fullId: string, start: () => Promise<T>) => Promise<{ok: true, value: T}|{ok: false, error: string}>}}}} [playtests]
  *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), and the holds before a Play it does not start (guardedStart)
@@ -185,7 +186,13 @@ export function createFeature(ctx) {
   /** @param {string} name @param {Record<string, *>} args */
   const call = async (name, args) => answer(await forward(name, args));
   /** @param {string} target @param {string} code @param {'Edit'|'Server'|'Client'} datamodel @param {number} timeoutMs */
-  const luau = async (target, code, datamodel, timeoutMs) => answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs }));
+  const luau = async (target, code, datamodel, timeoutMs) => {
+    // The run's own calls are use of its copy: the test copies' idle sweep (TEST_COPIES_IDLE_CLOSE_MINUTES) closed a
+    // multi-client copy mid-run, "unused for 10 min", while its polls went on, as nothing held Play there (2026-12-06).
+    const touch = () => deps.testCopies?.copies?.touch?.(target);
+    touch();
+    try { return answer(await forward('execute_luau', { target_studio_id: target, code, datamodel_type: datamodel }, { timeoutMs })); } finally { touch(); }
+  };
   /** @param {string} target */
   const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
   /**
@@ -572,6 +579,27 @@ export function createFeature(ctx) {
   }
 
   /**
+   * Waits up to PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS for a just-started multi-client test's server and all its
+   * players to be running beside the copy. joined: null when this machine cannot list a Studio's children (no check).
+   * @param {string} target @param {number} clients @returns {Promise<{joined: boolean|null, running: number}>}
+   */
+  async function joinCheck(target, clients) {
+    const copies = deps.testCopies?.copies;
+    if (!copies?.playChildren) return { joined: null, running: 0 };
+    const deadline = now() + PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS * SECOND;
+    let running = 0;
+    for (;;) {
+      const seen = await copies.playChildren(target);
+      if (!seen.ok) return { joined: null, running };
+      running = seen.pids.length;
+      // The server and every player: one Studio more than there are clients.
+      if (running >= clients + 1) return { joined: true, running };
+      if (now() >= deadline) return { joined: false, running };
+      await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS);
+    }
+  }
+
+  /**
    * The wire meter of one metered multi-client test (`-- wire = true`): finds the test's server and client Studios in
    * the gateway's list, waits for the server's "ready", starts a sampler in every client (its own Studio, so with the
    * plugin capability the byte counters need), says "go", waits for "done" after the suites, reads every client's rows
@@ -644,9 +672,7 @@ export function createFeature(ctx) {
    */
   async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false }) {
     say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
-    const id = `mc_${randomId()}`;
-    const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
-    const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+    const suite = session.join(', ');
     // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
     // rows to be read (metered), then asks each client for its errors.
     const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS
@@ -655,14 +681,46 @@ export function createFeature(ctx) {
     let ended = false;
     /** @type {Promise<{lines: string[], note: string|null}>|null} */
     let metering = null;
+    /** @type {string|null} why the test's players never joined (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS), on its last try */
+    let neverJoined = null;
     try {
       const guard = deps.playtests?.playtests?.play?.guardedStart;
-      const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
-      if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
-      if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
-      if (wire) metering = wireMeter({ target, id, clients, suite: session.join(', '), suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: e instanceof Error ? e.message : String(e) }));
-      const deadline = now() + waitMs;
-      while (raw === 'WAITING' && now() < deadline) raw = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+      for (let attempt = 1; ; attempt++) {
+        const id = `mc_${randomId()}`;
+        const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
+        const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+        const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
+        if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
+        if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+        // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
+        // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
+        const join = await joinCheck(target, clients);
+        if (join.joined === false) {
+          const why = `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
+          // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
+          await deps.testCopies?.copies?.stopPlayChildren?.(target).catch(() => null);
+          const after = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+          /** @type {*} */
+          let ending = null;
+          try { ending = JSON.parse(after); } catch { /* not a report */ }
+          // Only the test's own "ended without a report" (or a failed start) is an ended stall; a real report stands.
+          const stalled = after === 'WAITING' || (Array.isArray(ending?.Cases) && ending.Cases.length === 1 && ending.Cases[0]?.Case === '(run)');
+          if (!stalled) { raw = after; break; }
+          const again = attempt < PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES && after !== 'WAITING';
+          activity.decide({
+            constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS', action: again ? 'other' : 'skip', machine: machineOf(target), studio: target,
+            summary: `${label}: ${suite}: ${why}; ended it${again ? ', trying once more' : ` (try ${attempt} of ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES}), so its slots are free`}`,
+            detail: { suites: session, clients, running: join.running, attempt },
+          });
+          if (again) { say(`${why}; starting the test again in ${target}${of}`); continue; }
+          neverJoined = `${why} (${attempt === 1 ? 'one try' : `${attempt} tries`})`;
+          break;
+        }
+        if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: e instanceof Error ? e.message : String(e) }));
+        const deadline = now() + waitMs;
+        while (raw === 'WAITING' && now() < deadline) raw = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+        break;
+      }
       lap('suites');
     } finally {
       ended = true;
@@ -673,6 +731,7 @@ export function createFeature(ctx) {
     }
     const metered = metering ? await metering : null;
     const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
+    if (neverJoined) return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(join)', Side: 'Server', Clients: clients, Status: 'fail', Message: neverJoined }] }, errors: [], wire: wireLines, notes: [] };
     /** @type {Record<string, *>|null} */
     let report = null;
     try { report = JSON.parse(raw); } catch { /* not JSON */ }

@@ -383,6 +383,38 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS = 10_000;
 export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS = 2_000;
 
 /**
+ * How long a multi-client test's server and every client get to be running as Studios beside the copy after the test
+ * starts (seconds); a test whose players never joined by then is ended, tried again up to
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES times in all, then fails with "the test players never joined".
+ *
+ * Why: a test server that stalls opening the place never starts its players, nor the gateway's script in it that
+ *   gives up on missing players, so the copy held every scripted slot on the Mac for 11 minutes doing nothing
+ *   (NetTest, 12:46-12:57Z 2026-12-06; a healthy server and both players are up within 10 s). Orchestrator:
+ *   "fail fast at about 90 s, end it cleanly, free its slots, retry once if cheap".
+ * Applies to: run_playtest (a machine that cannot list a Studio's children skips the check)
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS = 90;
+
+/**
+ * How often the gateway looks for a multi-client test's server and players while they join (ms), within
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS.
+ *
+ * Why: one process list on the machine per look; the players are usually up within seconds.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS = 3_000;
+
+/**
+ * How many times a multi-client test is started when its players never join (PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS),
+ * the first try included.
+ *
+ * Why: the stall seen was one-off (the same copy's next test had its server and both players up in 4 s), so one more
+ *   try is cheap; more would hold the Mac's slots for minutes again.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES = 2;
+
+/**
  * The line in a suite module that asks for clients, as a regular expression over the module's source; its group is
  * the number. A Luau comment, so the module itself is unchanged: `-- clients = 2` in either half of the suite.
  *

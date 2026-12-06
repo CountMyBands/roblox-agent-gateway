@@ -103,10 +103,12 @@ export function macStop(pid, file = null) {
  * @param {number[]} pids
  */
 export function macStopAll(pids) {
+  // The pids are written into the script, never kept in a variable: SSH runs it in the Mac's login shell, zsh, which
+  // does not split an unquoted $var into words, so `kill $pp` with two pids killed nothing and the check said all gone.
   const list = pids.map(checkPid).join(' ');
-  const anyAlive = 'a=0; for p in $pp; do kill -0 $p 2>/dev/null && a=1; done';
-  return `pp='${list}'; kill $pp 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
-    + `k=0; for p in $pp; do kill -0 $p 2>/dev/null && kill -9 $p && k=1; done; [ $k = 1 ] && sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; ${anyAlive}; if [ $a = 0 ]; then echo ${MARK}true; else echo ${MARK}false; fi`;
+  const anyAlive = `a=0; for p in ${list}; do kill -0 $p 2>/dev/null && a=1; done`;
+  return `kill ${list} 2>/dev/null; i=0; while [ $i -lt ${POLLS} ]; do ${anyAlive}; [ $a = 0 ] && break; sleep ${STUDIO_HOST_STOP_POLL_MS / 1000}; i=$((i+1)); done; `
+    + `k=0; for p in ${list}; do kill -0 $p 2>/dev/null && kill -9 $p && k=1; done; [ $k = 1 ] && sleep ${STUDIO_HOST_STOP_SETTLE_MS / 1000}; ${anyAlive}; if [ $a = 0 ]; then echo ${MARK}true; else echo ${MARK}false; fi`;
 }
 
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */

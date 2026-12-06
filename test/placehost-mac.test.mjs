@@ -6,7 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createMacHost, macLaunchScript, macStudioBinary, parseMacProcesses } from '../src/machines/hosts/mac.js';
+import { spawnSync } from 'node:child_process';
+import { createMacHost, macLaunchScript, macStopAll, macStudioBinary, parseMacProcesses } from '../src/machines/hosts/mac.js';
+
+/** A POSIX sh to run a stop script in (Git Bash on Windows). */
+const shWorks = () => spawnSync('sh', ['-c', 'exit 0']).status === 0;
 import { parseElapsed, placeFromCommandLine, shQuote } from '../src/machines/hosts/common.js';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
@@ -254,13 +258,28 @@ test('Mac: a Studio\'s multi-client test server and clients are found by parent 
   const b = host([tree, 'GATEWAY_JSON:true', 'GATEWAY_JSON:true']);
   await b.host.stopStudio(321);
   const stopAll = String(b.fake.calls[1].args.at(-1));
-  assert.match(stopAll, /^pp='401 402 400'; kill \$pp 2>\/dev\/null;/);
-  assert.match(stopAll, /kill -9 \$p/);
+  assert.match(stopAll, /^kill 401 402 400 2>\/dev\/null;/);
+  assert.match(stopAll, /for p in 401 402 400; do kill -0 \$p 2>\/dev\/null && kill -9 \$p/);
+  assert.doesNotMatch(stopAll, /\$pp|in \$/, 'no pid list in a variable: zsh, the Mac\'s ssh shell, does not split it');
   assert.match(String(b.fake.calls[2].args.at(-1)), /^kill 321 /, 'the Studio itself after its test Studios');
   const stuck = host(['GATEWAY_JSON:false']);
   await assert.rejects(stuck.host.stopProcesses([400, 401]), /processes 400, 401 are still running after SIGKILL/);
   await assert.rejects(a.host.stopProcesses(/** @type {*} */ (['1; reboot'])), /not a process id/);
   await assert.rejects(a.host.playChildren(/** @type {*} */ ('1; reboot')), /not a process id/);
+});
+
+// 2026-12-06 12:57Z: a multi-client copy's two clients were "ended" but ran 5 more minutes and filled the Mac's room:
+// ssh runs the stop script in zsh, which leaves `$pp` whole, so `kill $pp` killed nothing and `for p in $pp` found
+// nothing alive. A shell with IFS empty splits no expansion either, as zsh: the script must still end every process.
+test('Mac: stopProcesses ends every pid in a shell that splits no $var, as zsh (the Mac\'s ssh shell)', { skip: !shWorks() && 'no sh here' }, () => {
+  const script = macStopAll([111111, 222222]);
+  // The script sets a, i, k and p itself: the test's own pids are kept as first_pid and second_pid.
+  const run = `IFS=; sleep 30 & first_pid=$!; sleep 30 & second_pid=$!; s=$(printf '%s' "$SCRIPT" | sed "s/111111/$first_pid/g; s/222222/$second_pid/g"); `
+    + `eval "$s"; for q in $first_pid $second_pid; do [ "$q" -gt 1 ] && kill -0 $q 2>/dev/null && echo "ALIVE $q" && kill -9 $q; done; exit 0`;
+  const out = spawnSync('sh', ['-c', run], { env: { ...process.env, SCRIPT: script }, encoding: 'utf8', timeout: 20_000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.doesNotMatch(out.stdout, /ALIVE/, `a process outlived the stop script:\n${out.stdout}`);
+  assert.match(out.stdout, /GATEWAY_JSON:true/);
 });
 
 test('Mac: the sign-in scan reads ~/Library/Logs/Roblox and answers the raw lines', async () => {
