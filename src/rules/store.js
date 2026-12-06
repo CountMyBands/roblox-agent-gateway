@@ -8,10 +8,11 @@
 // declare fails to load, so a release that turns a rule into a constant
 // (src/constants/) must add a migration below that removes its stored values.
 import fs from 'node:fs';
+import { TOOLS_OFF_BY_DEFAULT } from '../constants/tools.js';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -129,6 +130,14 @@ const MIGRATIONS = [
       }
     }
     return { ...f, schemaVersion: 5, values };
+  },
+  // 5 → 6: Studio's generate tools and subagent start off (TOOLS_OFF_BY_DEFAULT): a saved global tools.disabled gets them once
+  // (with no saved list the new default already has them). Turning one back on afterwards sticks.
+  (f) => {
+    const values = f.values ?? {};
+    const g = values.global;
+    if (g && Array.isArray(g['tools.disabled'])) g['tools.disabled'] = [...new Set([...g['tools.disabled'], ...TOOLS_OFF_BY_DEFAULT])].sort();
+    return { ...f, schemaVersion: 6, values };
   },
 ];
 

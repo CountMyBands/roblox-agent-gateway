@@ -8,6 +8,10 @@ import { Registry } from '../src/rules/registry.js';
 import { RuleLocked, RuleStore, SCHEMA_VERSION } from '../src/rules/store.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision, RuleRefusal } from '../src/rules/decision.js';
+import { TOOLS_OFF_BY_DEFAULT } from '../src/constants/tools.js';
+
+/** A saved global tools.disabled after schema 6 (TOOLS_OFF_BY_DEFAULT added). @param {string[]} list */
+const withOff = (list) => [...new Set([...list, ...TOOLS_OFF_BY_DEFAULT])].sort();
 
 const gap = defineRule({
   id: 'studio.launch.gapMs', title: 'Gap between Studio launches', group: 'launches',
@@ -88,11 +92,11 @@ test('schema 2: "Agents may start Play" and "Agents may record video here" (reti
   } }));
   const s = new RuleStore(dir, createRegistry());
   const v = s.data.values;
-  assert.deepEqual(v.global, { 'tools.disabled': ['start_stop_play', 'upload_videos'], 'studio.launch.gapMs': 20000 }, 'Play off everywhere: start_stop_play off everywhere');
+  assert.deepEqual(v.global, { 'tools.disabled': withOff(['start_stop_play', 'upload_videos']), 'studio.launch.gapMs': 20000 }, 'Play off everywhere: start_stop_play off everywhere');
   assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
   assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4], [4, 5]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6]]);
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
   const r = s.registry;
   assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
@@ -109,11 +113,11 @@ test('schema 3: "Agents may open places" (retired) becomes open_place and open_t
   } }));
   const s = new RuleStore(dir, createRegistry());
   const v = s.data.values;
-  assert.deepEqual(v.global, { 'tools.disabled': ['upload_videos'] }, 'nothing changes everywhere');
+  assert.deepEqual(v.global, { 'tools.disabled': withOff(['upload_videos']) }, 'nothing else changes everywhere');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.pc, { 'tools.disabled': ['open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.win, {}, 'an "on" is just dropped');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4], [4, 5]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4], [4, 5], [5, 6]]);
   assert.equal(s.registry.list().some((x) => x.id === 'machines.allowOpenPlace'), false, 'the rule is gone from the catalog');
 });
 
@@ -133,7 +137,7 @@ test('schema 4: "Gateway may pick this machine" (autoPick) merges into "Playtest
   assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 }, 'untouched');
   assert.deepEqual(v.machines.lap, { 'playtests.allowed': false }, 'allowed but kept out of picks: playtests off');
   assert.deepEqual(v.machines.pc, {});
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4], [4, 5]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4], [4, 5], [5, 6]]);
   assert.equal(s.registry.list().some((x) => x.id === 'playtests.autoPick'), false, 'the rule is gone from the catalog');
   assert.equal(s.registry.def('playtests.allowed').title, 'Playtests here');
 });
@@ -156,7 +160,7 @@ test('schema 5: the three approval switches split into one per asset type, so no
     'uploads.autoUpload.audio': false, 'uploads.autoUpload.video': false, 'uploads.autoUpload.meshes': false,
     'uploads.autoUpload.models': false, 'uploads.autoUpload.passEdits': false,
   }, 'every type the no-image switch covered');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[4, 5]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[4, 5], [5, 6]]);
   const ids = s.registry.list().map((x) => x.id);
   for (const gone of ['uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval']) assert.ok(!ids.includes(gone), `${gone} is gone from the catalog`);
   assert.equal(s.registry.get('uploads.autoUpload.animations'), false);
@@ -168,6 +172,20 @@ test('schema 5: the three approval switches split into one per asset type, so no
   const s2 = new RuleStore(dir2, createRegistry());
   assert.equal(s2.registry.get('uploads.autoUpload.images'), true);
   assert.equal(s2.registry.get('uploads.autoUpload.animations'), true);
+});
+
+test('schema 6 (the user, 2026-12-06: "the relevant tools should just be off by default"): Studio\'s generate tools and subagent start off; a saved list gets them once; execute_luau stays on', () => {
+  const fresh = new RuleStore(tmp(), createRegistry());
+  assert.deepEqual([...fresh.registry.get('tools.disabled')].sort(), [...TOOLS_OFF_BY_DEFAULT].sort(), 'no saved list: the default');
+  assert.ok(TOOLS_OFF_BY_DEFAULT.includes('subagent') && TOOLS_OFF_BY_DEFAULT.includes('generate_mesh') && !TOOLS_OFF_BY_DEFAULT.includes('execute_luau'));
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 5, migrations: [], values: { global: { 'tools.disabled': ['echo'] }, machines: { mac: { 'tools.disabled': ['video_capture'] } } } }));
+  const s = new RuleStore(dir, createRegistry());
+  assert.deepEqual(s.data.values.global['tools.disabled'], withOff(['echo']));
+  assert.deepEqual(s.data.values.machines.mac, { 'tools.disabled': ['video_capture'] }, 'a machine list adds to the global one: untouched');
+  // Once: turning one back on afterwards sticks across a restart.
+  s.set({ by: 'test', rule: 'tools.disabled', value: ['echo'] });
+  assert.deepEqual(new RuleStore(dir, createRegistry()).registry.get('tools.disabled'), ['echo']);
 });
 
 test('decisions name their rule and fill the agent text', () => {

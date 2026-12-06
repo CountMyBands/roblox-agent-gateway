@@ -23,7 +23,7 @@ import { fill, textOf, textResult } from './text.js';
 import { pickPlaytestMachines } from './playtestPick.js';
 import { Clients } from './clients.js';
 import {
-  GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_STUDIO_GENERATE, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
+  GATEWAY_MODE, GATEWAY_READ_ONLY_TOOLS, TOOLS_HIDE_ONLY_WHEN_OFF_EVERYWHERE, TOOLS_INTENT_REQUIRED_TEXT, TOOLS_SHADOWED, TOOLS_INTENT_OPTIONAL_FOR, TOOLS_LEGACY_HIDDEN, TOOLS_LIST_OFFLINE_MACHINES,
   TOOLS_LIST_STUDIOS_REPLACE_SCHEMA, TOOLS_LIST_STUDIOS_REPLACE_SCHEMA_TEXT, TOOLS_MACHINE_ARGUMENT, TOOLS_REQUIRE_TARGET_STUDIO_ID, TOOLS_REQUIRE_TARGET_STUDIO_ID_TEXT,
   TOOLS_SCHEMA_SOURCE, TOOLS_SKILLS_GET_DESCRIPTION, TOOLS_SKILLS_LIST_DESCRIPTION, TOOLS_SKILLS_LOAD_ON_DEMAND, TOOLS_SCREEN_CAPTURE_DESCRIPTION_SUFFIX, TOOLS_VIDEO_CAPTURE_DESCRIPTION_SUFFIX,
 } from '../constants/tools.js';
@@ -321,11 +321,6 @@ export class Router {
     return { everywhere: [...everywhere], here: [...new Set([...everywhere, ...own])] };
   }
 
-  /** Studio's generate tools while tools.studioGenerateBlocked is on (TOOLS_STUDIO_GENERATE), else none. @returns {string[]} */
-  generateBlocked() {
-    return this.rules.get('tools.studioGenerateBlocked') ? [...TOOLS_STUDIO_GENERATE] : [];
-  }
-
   /** Tools turned off on one machine: off everywhere, or by its own value (toolsOff). @param {string} machine @returns {Set<string>} */
   #offOn(machine) {
     return new Set(this.toolsOff(machine).here);
@@ -400,7 +395,7 @@ export class Router {
       }
     }
 
-    const globalOff = new Set([...r.get('tools.disabled'), ...TOOLS_SHADOWED, ...this.generateBlocked()]);
+    const globalOff = new Set([...r.get('tools.disabled'), ...TOOLS_SHADOWED]);
     /** @param {Tool} tool */
     const studioListed = (tool) => {
       const providers = sources.filter((b) => b.tools.some((x) => x.name === tool.name));
@@ -531,9 +526,6 @@ export class Router {
     if (TOOLS_SHADOWED.includes(name)) {
       this.#refuse({ constant: 'tools.TOOLS_SHADOWED', machine, studio, summary: `Refused '${name}': replaced by the gateway's own tool`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
-    if (this.generateBlocked().includes(name)) {
-      this.#refuse({ rule: 'tools.studioGenerateBlocked', machine, studio, summary: `Refused '${name}': Studio's generate tools are blocked`, detail: { tool } });
-    }
     if (r.get('tools.disabled').includes(name)) {
       this.#refuse({ rule: 'tools.disabled', machine, studio, summary: `Refused '${name}': turned off`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED, detail: { tool } });
     }
@@ -568,9 +560,6 @@ export class Router {
     const where = { machine: target.machine, studio: target.fullId };
     if (!backend.tools.some((x) => x.name === name)) {
       this.#refuse({ constant: 'agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE', ...where, summary: `Refused '${name}': machine '${target.machine}' does not offer it`, agentText: AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE, detail: { tool, machine: target.machine, label: backend.label } });
-    }
-    if (!internal && this.generateBlocked().includes(name)) {
-      this.#refuse({ rule: 'tools.studioGenerateBlocked', ...where, summary: `Refused '${name}': Studio's generate tools are blocked`, detail: { tool } });
     }
     if (!internal && this.#offOn(target.machine).has(name)) {
       this.#refuse({ rule: 'tools.disabled', ...where, summary: `Refused '${name}': turned off on '${target.machine}'`, agentText: AGENT_TEXT_REFUSALS_TOOL_DISABLED_ON_MACHINE, detail: { tool, machine: target.machine, label: backend.label } });

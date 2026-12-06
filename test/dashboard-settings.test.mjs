@@ -53,7 +53,7 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 38, 'the window is built for the 38 editable settings');
+  assert.equal(defs.length, 37, 'the window is built for the 37 editable settings');
 });
 
 test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
@@ -225,7 +225,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 38);
+    assert.equal(settings.rules.length, 37);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 
@@ -303,21 +303,4 @@ test('insert_instance folders must be full paths: the box says so, and the API r
     const good = await g.api('POST', '/settings', { rule: 'transfer.insert.allowedFolders', scope: 'global', value: ['~/Models', 'C:\\Models'] });
     assert.equal(good.status, 200, good.text);
   } finally { await g.close(); }
-});
-
-test('Studio\'s generate tools: while the block switch is on, every grid shows them as one locked line, whatever tools.disabled says', async () => {
-  const on = await startGateway([mockMachine('win')], { mode: 'full', values: [{ rule: 'tools.disabled', scope: 'global', value: [] }] });
-  try {
-    const tools = (await on.api('GET', '/tools')).body;
-    assert.equal(tools.generate.rule, 'tools.studioGenerateBlocked');
-    const blocked = S.generateBlocked(tools);
-    assert.ok(blocked.has('generate_mesh') && blocked.has('segment_mesh'), 'on by default');
-    assert.ok(!blocked.has('execute_luau'));
-  } finally { await on.close(); }
-  const off = await startGateway([mockMachine('win')], { mode: 'full', values: [{ rule: 'tools.studioGenerateBlocked', scope: 'global', value: false }] });
-  try {
-    assert.equal(S.generateBlocked((await off.api('GET', '/tools')).body).size, 0, 'switch off: normal switches');
-  } finally { await off.close(); }
-  assert.equal(S.generateBlocked(null).size, 0, 'an older hub without the field');
-  assert.equal(S.generateBlocked({ generate: { blocked: true } }).size, 0);
 });

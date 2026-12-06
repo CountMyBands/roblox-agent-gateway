@@ -9,6 +9,7 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Registry } from '../src/rules/registry.js';
 import { importV2, TABLES, V2_BUILT_IN } from '../src/import/v2.js';
 import { constant, isConstantRef } from '../src/constants/index.js';
+import { TOOLS_OFF_BY_DEFAULT } from '../src/constants/tools.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const EXAMPLE = path.join(here, 'fixtures', 'v2-example');
@@ -134,7 +135,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   const g = r.values.global;
   assert.equal(g['machines.hub'], 'win');
   assert.equal(g['playtests.allowed'], undefined, 'allowed per machine, not everywhere');
-  assert.deepEqual(g['tools.disabled'], ['upload_models', 'upload_videos']);
+  assert.deepEqual(g['tools.disabled'], [...new Set(['upload_models', 'upload_videos', ...TOOLS_OFF_BY_DEFAULT])].sort());
   assert.ok(!g['tools.disabled'].includes('start_stop_play'), 'Play is off per machine, not everywhere');
   assert.equal(g['screening.effort'], 'xhigh');
   for (const type of ['audio', 'video', 'meshes', 'models', 'passEdits']) assert.equal(g[`uploads.autoUpload.${type}`], false, `${type}: both v2 switches off, so it waits`);
@@ -242,7 +243,7 @@ test('values a rule cannot hold, and Play off everywhere, are handled', () => {
   assert.match(r.unmapped.find((u) => u.key === 'playWarmupSeconds').reason, /at most 300/);
   assert.ok(r.unmapped.some((u) => u.key === 'disabledTools[ghost:upload_audios]'));
   assert.equal(r.values.global['playtests.agentPlay'], undefined, 'never the retired rule');
-  assert.deepEqual(r.values.global['tools.disabled'], ['start_stop_play'], 'Play off everywhere stays the tool switch');
+  assert.deepEqual(r.values.global['tools.disabled'], [...new Set(['start_stop_play', ...TOOLS_OFF_BY_DEFAULT])].sort(), 'Play off everywhere stays the tool switch');
   assert.equal(r.unmapped.find((u) => u.key === 'insertInstance.maxBytes').reason, 'fixed in code (constants/transfer.js TRANSFER_INSERT_MAX_MB)');
 });
 

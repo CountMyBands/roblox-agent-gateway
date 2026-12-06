@@ -17,7 +17,7 @@ import { checkValue } from '../rules/define.js';
 import { Registry } from '../rules/registry.js';
 import { constant, isConstantRef } from '../constants/index.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
-import { TOOLS_MACHINE_ARGUMENT } from '../constants/tools.js';
+import { TOOLS_MACHINE_ARGUMENT, TOOLS_OFF_BY_DEFAULT } from '../constants/tools.js';
 import { TRANSFER_RELAY_TOKEN_SECRET_NAME } from '../constants/transfer.js';
 import { DEVICES_TOKEN_SECRET_PREFIX } from '../constants/devices.js';
 import { secretName } from '../features/uploads/accounts.js';
@@ -605,7 +605,8 @@ export function importV2(dir, registry) {
   put('tools.TOOLS_SHADOWED', shadowed, { from: 'assets.shadowedBackendTools + disabledTools', note: !recorded ? 'not recorded yet: v2 turns these off everywhere on its next start' : shadowed.length === shadowList.length ? undefined : 'turned back on on some machine in v2' });
   // start_stop_play stays a tool switch, as in v2 (v3's own rule for it, playtests.agentPlay, was retired 2026-12-04).
   const globalList = [...globalOff].sort();
-  put('tools.disabled', globalList, { from: 'disabledTools' });
+  // TOOLS_OFF_BY_DEFAULT: Studio's generate tools and subagent stay off, as v3 starts them (the user, 2026-12-06).
+  put('tools.disabled', [...new Set([...globalList, ...TOOLS_OFF_BY_DEFAULT])].sort(), { from: 'disabledTools' });
   // openPlace: false = open_place and open_test_copy off on that machine (TOOLS_MACHINE_ARGUMENT).
   for (const machine of openPlaceOff) {
     if (!machineOff.has(machine)) machineOff.set(machine, new Set());

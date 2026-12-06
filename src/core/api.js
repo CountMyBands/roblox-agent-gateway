@@ -17,7 +17,7 @@ import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
 import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/identity.js';
-import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, TOOLS_STUDIO_GENERATE, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
+import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 
@@ -607,10 +607,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const perMachine = TOOLS_MACHINE_ARGUMENT.filter((n) => gateway.includes(n));
     const machines = Object.fromEntries([...router.backends.values()].map((b) => [b.id, [...new Set([...b.tools.map((t) => t.name), ...perMachine])].filter((n) => !never.has(n))]));
     const off = { everywhere: router.toolsOff().everywhere, machines: Object.fromEntries([...router.backends.keys()].map((id) => [id, router.toolsOff(id).here])) };
-    // TOOLS_STUDIO_GENERATE: blocked by the switch tools.studioGenerateBlocked (Settings shows them locked off while it is on).
-    const generate = { rule: 'tools.studioGenerateBlocked', blocked: router.generateBlocked().length > 0, tools: [...TOOLS_STUDIO_GENERATE] };
     // TOOLS_PLAIN_NAMES: what Settings shows above each tool's id.
-    return { gateway, machines, off, generate, names: TOOLS_PLAIN_NAMES };
+    return { gateway, machines, off, names: TOOLS_PLAIN_NAMES };
   }));
 
   // ------------------------------------------------------------ keys (the Keys tab; never a value)
