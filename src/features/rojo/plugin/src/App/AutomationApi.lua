@@ -73,14 +73,16 @@ end
 	A session that ended before it connected, in words that fit the gateway:
 	Rojo's own connect failure says to run 'rojo serve', which is the
 	gateway's job here, so it names the project and the address instead.
+	label and project are optional (GetStatus has only the message).
 ]]
-local function sessionError(message: string?, label: string, project): string
+local function sessionError(message: string?, label: string?, project): string?
 	if message == nil or message == "" then
-		return `Sync session for '{label}' was disconnected before it connected`
+		return if label then `Sync session for '{label}' was disconnected before it connected` else message
 	end
 	if string.find(message, "Couldn't connect to the Rojo server", 1, true) then
 		local address = if project and project.host then ` at {project.host}:{project.port}` else ""
-		return `Couldn't reach Rojo for '{label}'{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
+		local name = if label then ` for '{label}'` else ""
+		return `Couldn't reach Rojo{name}{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
 	end
 	return message
 end
@@ -93,6 +95,7 @@ end
 
 local AutomationApi = {}
 AutomationApi.__index = AutomationApi
+AutomationApi.sessionError = sessionError
 
 function AutomationApi.projectLabel(project): string
 	local name = tostring(project.name or project.id)
@@ -274,8 +277,8 @@ function AutomationApi:connect(query, options)
 		if status == ServeSession.Status.Connected then
 			return app:getExternalStatus()
 		elseif status == ServeSession.Status.Disconnected then
-			local external = app:getExternalStatus()
-			error(sessionError(external.errorMessage, label, project), 0)
+			-- Rojo's own words (GetStatus has them reworded without the project).
+			error(sessionError(app.state.errorMessage, label, project), 0)
 		elseif now() >= deadline then
 			-- The session is left running: it is usually waiting on the user to
 			-- accept the initial sync, which may still happen.

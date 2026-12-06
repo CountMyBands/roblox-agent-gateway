@@ -29,12 +29,11 @@ local Roact = require(Packages.Roact)
 
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
+local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 local Button = require(script.Parent.Button)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
-
-local BUTTON_ROOM = 100
 
 local function label(theme, props)
 	return e("TextLabel", {
@@ -164,12 +163,16 @@ return function(props)
 				}),
 			}))
 		else
-			-- At rest: name and host on the left, the one button on the right.
+			-- At rest: name and host on the left (wrapping in a narrow dock), the one button on the right.
 			local action = nil
+			local room = 0
 			if project.action == "sync" or project.action == "move" then
 				local move = project.action == "move"
+				local text = if move then "Move here" else "Sync"
+				-- The button's own width (as Button sizes it) and a gap: the text gets the rest.
+				room = getTextBoundsAsync(text, theme.Font.Main, theme.TextSize.Small, math.huge).X + 28 + 10
 				action = e(Button, {
-					text = if move then "Move here" else "Sync",
+					text = text,
 					enabled = enabled,
 					position = UDim2.new(1, 0, 0.5, 0),
 					anchorPoint = Vector2.new(1, 0.5),
@@ -191,22 +194,37 @@ return function(props)
 
 			add("Top", e("Frame", {
 				Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
+				AutomaticSize = Enum.AutomaticSize.Y,
 				LayoutOrder = order + 1,
 				BackgroundTransparency = 1,
 			}, {
-				Name = label(theme, {
-					text = name,
-					bold = true,
-					size = theme.TextSize.Body,
-					color = theme.TextColor,
-					transparency = transparency,
-					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
-				}),
-				Host = label(theme, {
-					text = sub,
-					transparency = transparency,
-					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
-					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
+				Text = e("Frame", {
+					Size = UDim2.new(1, -room, 0, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					BackgroundTransparency = 1,
+				}, {
+					Layout = e("UIListLayout", {
+						FillDirection = Enum.FillDirection.Vertical,
+						SortOrder = Enum.SortOrder.LayoutOrder,
+						Padding = UDim.new(0, 2),
+					}),
+					Name = label(theme, {
+						text = name,
+						bold = true,
+						wrap = true,
+						size = theme.TextSize.Body,
+						color = theme.TextColor,
+						transparency = transparency,
+						sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
+						layoutOrder = 1,
+					}),
+					Host = label(theme, {
+						text = sub,
+						wrap = true,
+						transparency = transparency,
+						sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
+						layoutOrder = 2,
+					}),
 				}),
 				Action = action,
 				-- Why this window can't sync it, as the tooltip of the name and host. Here and not on the

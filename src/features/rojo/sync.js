@@ -82,6 +82,17 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const downs = new Map();
   /** Windows a reconnect runs in now. @type {Set<string>} */
   const reattaching = new Set();
+  /**
+   * Leases granted to a window that has not said it is connected yet, as `project|window`: when such a sync ends, its
+   * connect failed, which is not a drop to reconnect (ROJO_SYNC_REATTACH). Kept in memory only: a lease kept across a
+   * gateway restart counts as connected, so a sync the restart cut is still reconnected.
+   * @type {Set<string>}
+   */
+  const unconfirmed = new Set();
+  /** @param {string} projectId @param {string} fullId */
+  const syncKey = (projectId, fullId) => `${projectId}|${fullId}`;
+  /** The window's plugin says it is connected to the project (Rojo's Connected, not just connecting). @param {string} fullId @param {string} projectId */
+  const confirmSync = (fullId, projectId) => { unconfirmed.delete(syncKey(projectId, fullId)); };
 
   /** Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync). @param {string} machine */
   const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
@@ -249,6 +260,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * @param {Target} target @param {Project} project @returns {{release: boolean}}
    */
   function dropped(target, project) {
+    // Never connected here (a connect that failed, or a prompt declined): the lease goes, nothing reconnects it.
+    if (unconfirmed.delete(syncKey(project.id, target.fullId))) {
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} never connected to ${project.name}; its lease goes (not reconnected)` });
+      return { release: true };
+    }
     let d = downs.get(project.id);
     if (!d || d.studioId !== target.fullId) {
       d = { project: project.id, name: project.name, studioId: target.fullId, machine: target.machine, label: windowName(rowOf(target.fullId)), since: now(), tries: 0, nextAt: now(), alerted: false, gaveUp: false };
@@ -421,6 +437,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: pub.host, port: pub.port });
     connecting.delete(target.fullId);
     if (run.error) return failed(run.error);
+    if (syncs(run.report, project.id)) confirmSync(target.fullId, project.id);
     activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
     back(project.id);
     return { report: run.report, lease, previous, link };
@@ -474,6 +491,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     if (lease.action === 'refuse') throw new RuleRefusal(lease);
     /** @type {string|undefined} */
     const outcome = lease.detail?.outcome;
+    if (outcome !== 'already') unconfirmed.add(syncKey(project.id, target.fullId));
     changed();
     return { lease, outcome, choice, link };
   }
@@ -630,7 +648,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   return {
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep,
     windowName, windowPlaceId, pickOnly,
-    dropped, back, forgetDown, downOf, codeWarning,
+    dropped, back, forgetDown, downOf, codeWarning, confirmSync,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */

@@ -184,10 +184,23 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   // the gateway's own rojo_connect says it frees it itself.
   const automationSource = child(plugin, 'App', 'AutomationApi').props.Source;
   assert.match(automationSource, /if app\.serveSession ~= nil and not fromGateway then\s+pcall\(Gateway\.disconnect\)/);
-  assert.match(automationSource, /Couldn't reach Rojo for/, "no 'rojo serve' advice for a failed Connect");
+  assert.match(automationSource, /`Couldn't reach Rojo\{name\}\{address\}: its server in the gateway isn't answering/, "no 'rojo serve' advice for a failed Connect");
+  assert.match(automationSource, /error\(sessionError\(app\.state\.errorMessage, label, project\), 0\)/, "Connect rewords Rojo's own words");
+  // GetStatus and StatusChanged carry the reworded error too.
+  const appSource = child(plugin, 'App').props.Source;
+  assert.match(appSource, /errorMessage = if status == AppStatus\.Error then AutomationApi\.sessionError\(self\.state\.errorMessage\) else nil/);
+  // The report says whether Rojo is Connected, not just connecting: the gateway reconnects only a sync that was.
+  assert.match(appSource, /Gateway\.report\(external\.projectId, external\.status\)/);
+  assert.match(child(plugin, 'Gateway').props.Source, /Gateway\.post\("report", \{ connected = connected, status = status \}\)/);
   const row = panel('ProjectRow');
   for (const text of ['`Move {name} here?`', '"Stops it there and syncs here."', 'text = "Move here"', 'text = "Cancel"', '"In " .. windowName(holder)']) assert.ok(row.includes(text), text);
   assert.equal(row.match(/style\.Amber/g)?.length, 1, "amber only on the confirm's Move here: no amber border or dot");
+  // At 281 px a row's name and host wrap, beside only as much room as its button takes (QA: "[Game] Dart…").
+  assert.match(row, /room = getTextBoundsAsync\(text, theme\.Font\.Main, theme\.TextSize\.Small, math\.huge\)\.X \+ 28 \+ 10/);
+  assert.match(row, /Size = UDim2\.new\(1, -room, 0, 0\),\s+AutomaticSize = Enum\.AutomaticSize\.Y/);
+  assert.doesNotMatch(row, /BUTTON_ROOM/);
+  // Just after Disconnect the gateway's list may still say "here": Rojo's NotConnected wins, no "Connecting…" flash.
+  assert.match(page, /local stopped = status == "NotConnected"\s+if card == nil and mode ~= "failed" and not stopped then/);
   // Our green is the theme: filled buttons (Sync, Try again, Accept), checkboxes, the sync tick.
   const theme = child(plugin, 'App', 'Theme').props.Source;
   assert.match(theme, /local BRAND_COLOR = Color3\.fromHex\("34D399"\)/, "the dashboard's --accent");
@@ -362,11 +375,19 @@ test('the panel\'s list (in an unpublished place: every project on every machine
   assert.deepEqual(r.body.window, { studioId: 'win:harbor', machine: 'win', machineLabel: 'win label', name: 'Hollow Game' });
   assert.equal(r.body.holds, null);
   const harbor = byId(r.body.projects, w.harbor.id);
-  assert.deepEqual({ machine: harbor.machine, hostLabel: harbor.hostLabel, host: harbor.host, port: harbor.port, placeMatches: harbor.placeMatches, action: harbor.action, holder: harbor.holder }, { machine: 'win', hostLabel: 'win label', host: 'localhost', port: w.harbor.port, placeMatches: false, action: 'sync', holder: null });
+  // A local file (PlaceId 0) never syncs a project with servePlaceIds: Rojo refuses it, so the gateway says so up front (QA 2026-12-06).
+  assert.deepEqual({ machine: harbor.machine, hostLabel: harbor.hostLabel, host: harbor.host, port: harbor.port, placeMatches: harbor.placeMatches, action: harbor.action, why: harbor.why, holder: harbor.holder }, { machine: 'win', hostLabel: 'win label', host: 'localhost', port: w.harbor.port, placeMatches: false, action: 'none', why: 'Hollow Game only syncs into its own place', holder: null });
+  const refused = await w.post('connect', w.plugin('s-harbor', { studioId: 'win:harbor', placeId: 0, project: w.harbor.id }));
+  assert.equal(refused.body.ok, false);
+  assert.equal(refused.body.error, 'Hollow Game only syncs into its own place');
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'no lease taken');
   const protect = byId(r.body.projects, w.protect.id);
-  // win:harbor has Hollow Game's place (555) open, so the Mac's Prairie Fort (999) never syncs there (ROJO_CONNECT_SAME_GAME_ONLY).
+  // The plugin says its window is a local file, so the Mac's Prairie Fort (999) never syncs there either.
   assert.deepEqual({ machine: protect.machine, hostLabel: protect.hostLabel, placeMatches: protect.placeMatches, action: protect.action }, { machine: 'agent', hostLabel: 'agent label', placeMatches: false, action: 'none' });
-  assert.match(protect.why, /Hollow Game is a different game; Prairie Fort only syncs into Prairie Fort/);
+  assert.equal(protect.why, 'Prairie Fort only syncs into its own place');
+  // In its published place (555) the same-game rule names the game (ROJO_CONNECT_SAME_GAME_ONLY).
+  const published = await w.post('projects', w.plugin('s-harbor', { studioId: 'win:harbor', placeId: 555 }));
+  assert.equal(byId(published.body.projects, w.harbor.id).action, 'sync');
 
   // An agent syncs the Mac's project in the Mac's Studio: the hub's panel names that window.
   const synced = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Prairie Fort' });
@@ -585,8 +606,13 @@ test('a sync the gateway did not grant takes the lease by the agents\' rules or 
   assert.equal((await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor' }))).body.action, 'keep');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'win:harbor');
   w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+  const before = w.studios.scripts.filter((s) => s.fullId === 'win:harbor' && s.action === 'connect').length;
   await w.post('report', w.plugin('s-harbor', { studioId: 'win:harbor' }));
-  assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'win:harbor', 'after the grace, a window that is not syncing is reconnected, not dropped at once');
+  await new Promise((r) => setTimeout(r, 20));
+  // It never said it was connected, so its connect failed: nothing to reconnect (QA 2026-12-06: a failed Connect
+  // was reattached to the project's real address).
+  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'after the grace, a sync that never connected lets its lease go');
+  assert.equal(w.studios.scripts.filter((s) => s.fullId === 'win:harbor' && s.action === 'connect').length, before, 'no reconnect try');
 });
 
 test('a window the gateway can\'t name can\'t sync by hand (ROJO_GATEWAY_PLUGIN_KNOWN_WINDOWS_ONLY); one it can is found by place', async (t) => {

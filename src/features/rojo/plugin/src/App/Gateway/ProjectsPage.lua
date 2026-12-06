@@ -125,7 +125,10 @@ local function render(props, width, onSize)
 		card = findById(projects, props.sessionId)
 		mode = if status == "Connecting" then "connecting" else "failed"
 	end
-	if card == nil and mode ~= "failed" then
+	-- Rojo's own state wins: a window that is not connected does not sync, though the
+	-- gateway's list may still say so until its next answer (just after Disconnect).
+	local stopped = status == "NotConnected"
+	if card == nil and mode ~= "failed" and not stopped then
 		for _, project in projects do
 			if project.action == "here" or (holds ~= nil and holds.id == project.id) then
 				card = project
@@ -138,7 +141,7 @@ local function render(props, width, onSize)
 		-- Nothing syncs here: the place's own project, when it is the one to sync.
 		local ready = {}
 		for _, project in projects do
-			if project.placeMatches and project.action == "sync" then
+			if project.placeMatches and (project.action == "sync" or (stopped and project.action == "here")) then
 				table.insert(ready, project)
 			end
 		end

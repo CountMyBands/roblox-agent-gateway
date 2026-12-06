@@ -120,3 +120,32 @@ test('codeWarning: null when a window of the place syncs the project; why not ot
   assert.equal(await w.feature.sync.codeWarning(w.lab.id, []), null);
   assert.equal(await w.feature.sync.codeWarning('no-such-project', []), null);
 });
+
+test('a connect that never reached Connected is not a drop: the lease goes and nothing reconnects it (QA 2026-12-06)', async (t) => {
+  const w = await world(t);
+  // Free Jungle Base, then a caller's Connect to a dead address: the plugin reports the project while it connects.
+  await w.feature.sync.disconnect({ target: { fullId: 'win:jb', machine: 'win' }, timeoutSeconds: 5 });
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  const body = { session: 's-jb2', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION };
+  w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+  await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connecting' }, secret);
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'connecting claims the lease');
+  const before = w.connects();
+  w.win.connected = null;
+  await postPlugin(port, 'report', { ...body, connected: null, status: 'Error' }, secret);
+  await settle();
+  assert.equal(w.connects(), before, 'no reconnect try');
+  assert.equal(w.feature.leases.holderOf(w.jb.id), null, 'the lease goes');
+  assert.ok(w.activity.list().some((e) => /never connected to Jungle Base; its lease goes \(not reconnected\)/.test(e.message ?? '')));
+
+  // Once it is Connected, a drop is a drop again.
+  await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connecting' }, secret);
+  w.win.connected = w.jb.id;
+  await postPlugin(port, 'report', { ...body, connected: w.jb.id, status: 'Connected' }, secret);
+  w.win.connected = null;
+  await postPlugin(port, 'report', { ...body, connected: null, status: 'NotConnected' }, secret);
+  await settle();
+  assert.equal(w.connects(), before + 1, 'a sync that was connected is reconnected');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
+});

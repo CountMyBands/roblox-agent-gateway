@@ -107459,7 +107459,8 @@ function App:reportToGateway()
 	if self.gatewayBusy then
 		return
 	end
-	local answer = Gateway.report(self:getExternalStatus().projectId)
+	local external = self:getExternalStatus()
+	local answer = Gateway.report(external.projectId, external.status)
 	if answer == nil or answer.ok == false then
 		self:gatewayOffline(if answer then answer.error else nil)
 		return
@@ -107623,7 +107624,8 @@ function App:getExternalStatus()
 		projectId = if sessionActive then self.managedProjectId else nil,
 		projectName = if status == AppStatus.Connected then self.state.projectName else nil,
 		address = if status == AppStatus.Connected then self.state.address else nil,
-		errorMessage = if status == AppStatus.Error then self.state.errorMessage else nil,
+		-- Rojo's "use 'rojo serve'" advice reworded: the gateway runs the server here.
+		errorMessage = if status == AppStatus.Error then AutomationApi.sessionError(self.state.errorMessage) else nil,
 	}
 end
 
@@ -108677,14 +108679,16 @@ end
 	A session that ended before it connected, in words that fit the gateway:
 	Rojo's own connect failure says to run 'rojo serve', which is the
 	gateway's job here, so it names the project and the address instead.
+	label and project are optional (GetStatus has only the message).
 ]]
-local function sessionError(message: string?, label: string, project): string
+local function sessionError(message: string?, label: string?, project): string?
 	if message == nil or message == "" then
-		return `Sync session for '{label}' was disconnected before it connected`
+		return if label then `Sync session for '{label}' was disconnected before it connected` else message
 	end
 	if string.find(message, "Couldn't connect to the Rojo server", 1, true) then
 		local address = if project and project.host then ` at {project.host}:{project.port}` else ""
-		return `Couldn't reach Rojo for '{label}'{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
+		local name = if label then ` for '{label}'` else ""
+		return `Couldn't reach Rojo{name}{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
 	end
 	return message
 end
@@ -108697,6 +108701,7 @@ end
 
 local AutomationApi = {}
 AutomationApi.__index = AutomationApi
+AutomationApi.sessionError = sessionError
 
 function AutomationApi.projectLabel(project): string
 	local name = tostring(project.name or project.id)
@@ -108878,8 +108883,8 @@ function AutomationApi:connect(query, options)
 		if status == ServeSession.Status.Connected then
 			return app:getExternalStatus()
 		elseif status == ServeSession.Status.Disconnected then
-			local external = app:getExternalStatus()
-			error(sessionError(external.errorMessage, label, project), 0)
+			-- Rojo's own words (GetStatus has them reworded without the project).
+			error(sessionError(app.state.errorMessage, label, project), 0)
 		elseif now() >= deadline then
 			-- The session is left running: it is usually waiting on the user to
 			-- accept the initial sync, which may still happen.
@@ -114562,12 +114567,11 @@ local Roact = require(Packages.Roact)
 
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
+local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 local Button = require(script.Parent.Button)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
-
-local BUTTON_ROOM = 100
 
 local function label(theme, props)
 	return e("TextLabel", {
@@ -114697,12 +114701,16 @@ return function(props)
 				}),
 			}))
 		else
-			-- At rest: name and host on the left, the one button on the right.
+			-- At rest: name and host on the left (wrapping in a narrow dock), the one button on the right.
 			local action = nil
+			local room = 0
 			if project.action == "sync" or project.action == "move" then
 				local move = project.action == "move"
+				local text = if move then "Move here" else "Sync"
+				-- The button's own width (as Button sizes it) and a gap: the text gets the rest.
+				room = getTextBoundsAsync(text, theme.Font.Main, theme.TextSize.Small, math.huge).X + 28 + 10
 				action = e(Button, {
-					text = if move then "Move here" else "Sync",
+					text = text,
 					enabled = enabled,
 					position = UDim2.new(1, 0, 0.5, 0),
 					anchorPoint = Vector2.new(1, 0.5),
@@ -114724,22 +114732,37 @@ return function(props)
 
 			add("Top", e("Frame", {
 				Size = UDim2.new(1, 0, 0, style.LineHeight * 2 + 2),
+				AutomaticSize = Enum.AutomaticSize.Y,
 				LayoutOrder = order + 1,
 				BackgroundTransparency = 1,
 			}, {
-				Name = label(theme, {
-					text = name,
-					bold = true,
-					size = theme.TextSize.Body,
-					color = theme.TextColor,
-					transparency = transparency,
-					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
-				}),
-				Host = label(theme, {
-					text = sub,
-					transparency = transparency,
-					sizeUDim = UDim2.new(1, -BUTTON_ROOM, 0, style.LineHeight),
-					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
+				Text = e("Frame", {
+					Size = UDim2.new(1, -room, 0, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					BackgroundTransparency = 1,
+				}, {
+					Layout = e("UIListLayout", {
+						FillDirection = Enum.FillDirection.Vertical,
+						SortOrder = Enum.SortOrder.LayoutOrder,
+						Padding = UDim.new(0, 2),
+					}),
+					Name = label(theme, {
+						text = name,
+						bold = true,
+						wrap = true,
+						size = theme.TextSize.Body,
+						color = theme.TextColor,
+						transparency = transparency,
+						sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
+						layoutOrder = 1,
+					}),
+					Host = label(theme, {
+						text = sub,
+						wrap = true,
+						transparency = transparency,
+						sizeUDim = UDim2.new(1, 0, 0, style.LineHeight),
+						layoutOrder = 2,
+					}),
 				}),
 				Action = action,
 				-- Why this window can't sync it, as the tooltip of the name and host. Here and not on the
@@ -114929,7 +114952,10 @@ local function render(props, width, onSize)
 		card = findById(projects, props.sessionId)
 		mode = if status == "Connecting" then "connecting" else "failed"
 	end
-	if card == nil and mode ~= "failed" then
+	-- Rojo's own state wins: a window that is not connected does not sync, though the
+	-- gateway's list may still say so until its next answer (just after Disconnect).
+	local stopped = status == "NotConnected"
+	if card == nil and mode ~= "failed" and not stopped then
 		for _, project in projects do
 			if project.action == "here" or (holds ~= nil and holds.id == project.id) then
 				card = project
@@ -114942,7 +114968,7 @@ local function render(props, width, onSize)
 		-- Nothing syncs here: the place's own project, when it is the one to sync.
 		local ready = {}
 		for _, project in projects do
-			if project.placeMatches and project.action == "sync" then
+			if project.placeMatches and (project.action == "sync" or (stopped and project.action == "here")) then
 				table.insert(ready, project)
 			end
 		end
@@ -117952,10 +117978,12 @@ function Gateway.projects()
 	return Gateway.post("projects")
 end
 
--- connected: the project id this window syncs now (or nil).
-function Gateway.report(connected: string?)
+-- connected: the project id this window syncs now, or is connecting to (or nil).
+-- status: the sync's state ("Connecting", "Confirming", "Connected"...): the
+-- gateway reconnects a dropped sync only once it has seen it Connected.
+function Gateway.report(connected: string?, status: string?)
 	-- nil leaves the key out: the gateway reads that as "nothing synced here".
-	return Gateway.post("report", { connected = connected })
+	return Gateway.post("report", { connected = connected, status = status })
 end
 
 -- takeover: Move here; confirm: the person confirmed it in the panel.

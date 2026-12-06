@@ -486,8 +486,10 @@ export const ROJO_LEASES_DROP_PLACE_MISMATCH = true;
  * the place kept old code and every test copy made from it ran that (orchestrator, 2026-12-05: "Re-attach after
  * restarts"). A person's Disconnect (the panel, or rojo_connect disconnect) tells the gateway and is never undone; a
  * sync still down after the last try lets the lease go as before and stays marked down (ROJO_SYNC_DOWN_ALERT_MS).
+ * Only a sync its plugin reported Connected is reconnected: a lease that never got there was a connect that failed
+ * (a dead address, a declined prompt), and its lease goes; a lease kept across a gateway restart counts as connected.
  * Applies to: the Studio plugin, rojo_connect, Map, Projects
- * Learned from: orchestrator, 2026-12-05 (Jungle Base stalled at an old Build after a restart)
+ * Learned from: orchestrator, 2026-12-05 (Jungle Base stalled at an old Build after a restart); QA, 2026-12-06 (a failed Connect was reconnected)
  */
 export const ROJO_SYNC_REATTACH = true;
 

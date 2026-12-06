@@ -88,10 +88,12 @@ function Gateway.projects()
 	return Gateway.post("projects")
 end
 
--- connected: the project id this window syncs now (or nil).
-function Gateway.report(connected: string?)
+-- connected: the project id this window syncs now, or is connecting to (or nil).
+-- status: the sync's state ("Connecting", "Confirming", "Connected"...): the
+-- gateway reconnects a dropped sync only once it has seen it Connected.
+function Gateway.report(connected: string?, status: string?)
 	-- nil leaves the key out: the gateway reads that as "nothing synced here".
-	return Gateway.post("report", { connected = connected })
+	return Gateway.post("report", { connected = connected, status = status })
 end
 
 -- takeover: Move here; confirm: the person confirmed it in the panel.

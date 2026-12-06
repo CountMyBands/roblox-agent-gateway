@@ -178,6 +178,16 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
   }
 
   /**
+   * Why a project can't sync into a local file (the window's PlaceId is 0), or null: Rojo refuses a project whose
+   * servePlaceIds don't name the place, and a local file has none. Only a plugin that sent its placeId is judged.
+   * @param {{name: string, placeIds?: number[]|null}} p @param {*} placeId
+   */
+  function localFileRefusal(p, placeId) {
+    if (placeId !== 0 || !(p.placeIds ?? []).length) return null;
+    return `${p.name} only syncs into its own place`;
+  }
+
+  /**
    * Every project, for the panel in one window (or none it can name): the
    * machine hosting it (machine, hostLabel), who syncs it, and what this
    * window may do:
@@ -204,6 +214,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       };
       if (!target) return { ...base, action: 'none', why: noWindow };
       if (holder?.studioId === target.fullId) return { ...base, action: 'here' };
+      const local = localFileRefusal(p, placeId);
+      if (local) return { ...base, action: 'none', why: local };
       const found = projects.find(p.id).project;
       const no = found ? sync.accessRefusal(found, target) : { summary: 'Unknown project' };
       if (no) return { ...base, action: 'none', why: no.summary };
@@ -250,6 +262,9 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     const who = resolve(body);
     if (!who.fullId && typeof body?.machine === 'string' && body.machine) void sync.refreshMachine?.(body.machine);
     const connected = typeof body?.connected === 'string' && body.connected ? body.connected : null;
+    // connected names the project while Rojo is still connecting too; status says whether it is Connected. A plugin
+    // from before status counts as connected, as it did.
+    const live = Boolean(connected) && (typeof body?.status === 'string' ? body.status === 'Connected' : true);
     // The machine its secret names: only a pinned request gets its machine's plugin reinstalled.
     const pinned = body?.pinned === true && typeof body?.machine === 'string' && body.machine ? body.machine : null;
     const plugin = updates
@@ -275,6 +290,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       if (project && project.id === connected) {
         try {
           sync.claim({ target, project, by: 'plugin' });
+          if (live) sync.confirmSync?.(target.fullId, project.id);
           sync.back(project.id);
           activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${studioLabel(target.fullId)} started syncing ${project.name} in Studio` });
         } catch (e) {
@@ -294,6 +310,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
       }
     } else if (connected && connected === held) {
       sync.connectDone(target.fullId);
+      if (live) sync.confirmSync?.(target.fullId, held);
       sync.back(held);
     }
     return { ...base, ...view(who, body), action, ...(why ? { why } : {}) };
@@ -316,6 +333,8 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     const found = projects.find(wanted);
     if (found.error) return { ok: false, error: found.error };
     const project = found.project;
+    const local = localFileRefusal(projects.publicProject(project), body?.placeId);
+    if (local) return { ok: false, error: local, refused: true, reason: 'rojo.ROJO_CONNECT_SAME_GAME_ONLY' };
     const takeover = body?.takeover === true;
     // The user moving a project from their own Studio to another of their own windows: only with
     // the panel's explicit confirm, and never from a window the gateway opened (an agent's).

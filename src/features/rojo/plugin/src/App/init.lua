@@ -279,7 +279,8 @@ function App:reportToGateway()
 	if self.gatewayBusy then
 		return
 	end
-	local answer = Gateway.report(self:getExternalStatus().projectId)
+	local external = self:getExternalStatus()
+	local answer = Gateway.report(external.projectId, external.status)
 	if answer == nil or answer.ok == false then
 		self:gatewayOffline(if answer then answer.error else nil)
 		return
@@ -443,7 +444,8 @@ function App:getExternalStatus()
 		projectId = if sessionActive then self.managedProjectId else nil,
 		projectName = if status == AppStatus.Connected then self.state.projectName else nil,
 		address = if status == AppStatus.Connected then self.state.address else nil,
-		errorMessage = if status == AppStatus.Error then self.state.errorMessage else nil,
+		-- Rojo's "use 'rojo serve'" advice reworded: the gateway runs the server here.
+		errorMessage = if status == AppStatus.Error then AutomationApi.sessionError(self.state.errorMessage) else nil,
 	}
 end
 
