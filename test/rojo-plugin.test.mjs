@@ -134,8 +134,20 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   const panel = (name) => child(plugin, 'App', 'Gateway', name).props.Source;
   const header = child(plugin, 'App', 'Components', 'Header').props.Source;
   assert.match(header, /Text = "RAG \+ Rojo"/, "RAG + Rojo in place of Rojo's wordmark");
-  assert.match(header, /Image = Assets\.Images\.GatewayButton/, "RAG's hub mark");
-  assert.doesNotMatch(header, /Assets\.Images\.Logo/);
+  // RAG's hub mark is drawn with Frames: an uploaded image is refused in a group's place (QA 2026-12-06).
+  assert.match(header, /Logo = e\(RagMark, \{/, "RAG's hub mark, drawn");
+  assert.doesNotMatch(header, /Assets\.Images\.(Logo|GatewayButton)\b/, 'no image asset in the header');
+  assert.match(header, /VersionIndicator = if props\.compact\s+then nil/, 'a narrow panel leaves out the version');
+  const mark = child(plugin, 'App', 'Components', 'RagMark').props.Source;
+  assert.doesNotMatch(mark, /Image|rbxasset/, 'the mark loads nothing');
+  assert.match(mark, /Color3\.fromHex\("34D399"\)/, 'the green gateway square');
+  // The toolbar shows RAG's uploaded logo only where the place may load it, else Rojo's public R.
+  const icons = child(plugin, 'Icons').props.Source;
+  assert.match(icons, /then Assets\.Images\.GatewayButton else Assets\.Images\.PluginButton/);
+  assert.match(icons, /GetProductInfo\(/, 'asks who owns the image, never loads it');
+  const app = child(plugin, 'App').props.Source;
+  assert.doesNotMatch(app, /Assets\.Images\.GatewayButton/, 'the App never names the uploaded icon directly');
+  assert.match(app, /Icons\.check\(/);
   const page = panel('ProjectsPage');
   assert.match(page, /Brand = e\(Header,/, "the page's header is the branded one");
   assert.match(page, /e\(ProjectCard, \{/);
@@ -149,10 +161,21 @@ test('the build holds Rojo\'s client, its packages, the gateway\'s modules and t
   assert.match(page, /HorizontalAlignment = Enum\.HorizontalAlignment\.Right/, 'buttons right-aligned, as in Rojo');
   assert.doesNotMatch(page, /SyncPill|StatusLine|Agent syncing|Served from/, 'no pill, footer or ambiguous title');
   assert.match(page, /elseif props\.pickOnly then[\s\S]*are picked on the RAG dashboard/, "a machine that syncs only picks says so, not 'Can't reach'");
-  assert.match(child(plugin, 'App').props.Source, /gatewayPickOnly = answer\.pickOnly == true/);
+  assert.match(app, /gatewayPickOnly = answer\.pickOnly == true/);
+  // Studio's default dock is 281 px: under NARROW the time is short and the buttons small, and the row wraps.
+  assert.match(page, /local NARROW = 360/);
+  assert.match(page, /Brand = e\(Header, \{ transparency = props\.transparency, compact = narrow \}\)/);
+  assert.match(page, /Wraps = true/, 'a button that does not fit goes on the next line, never cut off');
   const card = panel('ProjectCard');
-  for (const text of ['`port {project.port}`', 'style.machine(project.hostLabel or project.machine)', '"Agent"', 'style.Critical']) assert.ok(card.includes(text), text);
-  assert.doesNotMatch(card, /Agent syncing|Served from|This window/);
+  for (const text of ['`port {project.port}`', 'style.machine(project.hostLabel or project.machine)', 'style.Critical']) assert.ok(card.includes(text), text);
+  assert.doesNotMatch(card, /Agent syncing|Served from|This window|"Agent"|props\.agent/, 'who started the sync is not shown (the user: "I do not care if it\'s spawned by an agent")');
+  assert.doesNotMatch(page, /agent = /, 'no agent flag passed to the card');
+  assert.match(card, /line\(props\.error, 4, style\.Critical, props\.errorTip, true\)/, 'the error line wraps');
+  // An automation caller's Disconnect frees the gateway's lease first (else ROJO_SYNC_REATTACH reconnects it);
+  // the gateway's own rojo_connect says it frees it itself.
+  const automationSource = child(plugin, 'App', 'AutomationApi').props.Source;
+  assert.match(automationSource, /if app\.serveSession ~= nil and not fromGateway then\s+pcall\(Gateway\.disconnect\)/);
+  assert.match(automationSource, /Couldn't reach Rojo for/, "no 'rojo serve' advice for a failed Connect");
   const row = panel('ProjectRow');
   for (const text of ['`Move {name} here?`', '"Stops it there and syncs here."', 'text = "Move here"', 'text = "Cancel"', '"In " .. windowName(holder)']) assert.ok(row.includes(text), text);
   assert.equal(row.match(/style\.Amber/g)?.length, 1, "amber only on the confirm's Move here: no amber border or dot");

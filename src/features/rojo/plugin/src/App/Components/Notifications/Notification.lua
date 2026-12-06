@@ -10,6 +10,7 @@ local Log = require(Packages.Log)
 
 local Theme = require(Plugin.App.Theme)
 local Assets = require(Plugin.Assets)
+local Icons = require(Plugin.Icons)
 local bindingUtil = require(Plugin.App.bindingUtil)
 local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 
@@ -155,7 +156,7 @@ function Notification:render()
 				}, {
 					Logo = e("ImageLabel", {
 						ImageTransparency = transparency,
-						Image = Assets.Images.GatewayButton,
+						Image = Icons.normal(),
 						BackgroundTransparency = 1,
 						Size = UDim2.fromOffset(logoSize, logoSize),
 						Position = UDim2.new(0, 0, 0, 0),

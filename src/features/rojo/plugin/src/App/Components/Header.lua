@@ -11,6 +11,7 @@ local Version = require(Plugin.Version)
 
 local Tooltip = require(Plugin.App.Components.Tooltip)
 local SlicedImage = require(script.Parent.SlicedImage)
+local RagMark = require(script.Parent.RagMark)
 
 local e = Roact.createElement
 
@@ -74,7 +75,8 @@ local function VersionIndicator(props)
 end
 
 -- The gateway's brand in Rojo's place (2026-12-06): RAG's hub mark,
--- "RAG + Rojo", then Rojo's version, as Rojo's own header lays out its logo.
+-- "RAG + Rojo", then Rojo's version (props.compact: none), as Rojo's own header
+-- lays out its logo.
 local function Header(props)
 	return Theme.with(function(theme)
 		return e("Frame", {
@@ -82,15 +84,11 @@ local function Header(props)
 			LayoutOrder = props.layoutOrder,
 			BackgroundTransparency = 1,
 		}, {
-			Logo = e("ImageLabel", {
-				Image = Assets.Images.GatewayButton,
-				ImageTransparency = props.transparency,
-				ScaleType = Enum.ScaleType.Fit,
-
-				Size = UDim2.new(0, 24, 0, 24),
-
-				LayoutOrder = 1,
-				BackgroundTransparency = 1,
+			-- Drawn, not an image: an uploaded image fails in places whose owner may not use it.
+			Logo = e(RagMark, {
+				size = 24,
+				transparency = props.transparency,
+				layoutOrder = 1,
 			}),
 
 			Name = e("TextLabel", {
@@ -107,10 +105,13 @@ local function Header(props)
 				LayoutOrder = 2,
 			}),
 
-			VersionIndicator = e(VersionIndicator, {
-				transparency = props.transparency,
-				layoutOrder = 3,
-			}),
+			-- Left out on a narrow panel, where it would run into the header's right side.
+			VersionIndicator = if props.compact
+				then nil
+				else e(VersionIndicator, {
+					transparency = props.transparency,
+					layoutOrder = 3,
+				}),
 
 			Layout = e("UIListLayout", {
 				VerticalAlignment = Enum.VerticalAlignment.Center,

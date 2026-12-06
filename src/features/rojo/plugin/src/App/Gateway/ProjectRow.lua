@@ -209,6 +209,9 @@ return function(props)
 					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
 				}),
 				Action = action,
+				-- Why this window can't sync it, as the tooltip of the name and host. Here and not on the
+				-- row: a Trigger fills its parent, and in the row's list layout it took a slot and grew the row.
+				Tip = if project.why then e(Tooltip.Trigger, { text = project.why }) else nil,
 			}))
 
 			-- Held by another window: name it, quietly, under a thin line.
@@ -250,10 +253,6 @@ return function(props)
 			Color = theme.BorderedContainer.BorderColor,
 			Transparency = transparency,
 		})
-		-- Why this window can't sync it (or what the gateway knows of it), as the row's tooltip.
-		if project.why then
-			children.Tip = e(Tooltip.Trigger, { text = project.why })
-		end
 
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 0, 0),

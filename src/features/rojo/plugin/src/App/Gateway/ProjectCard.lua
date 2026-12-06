@@ -1,16 +1,17 @@
 --[[
 	The one card under the panel's header, shaped like Rojo's own connected
-	card (2026-12-06): the project's name in bold, and under it where it
-	is served from in plain words, "Windows PC · port 34928". A quiet "Agent"
-	tag on the right when an agent started the sync. The buttons are under the
-	card, right-aligned (ProjectsPage), as in Rojo.
+	card (2026-12-06): the project's name in bold, and under it where it is
+	served from in plain words, "Windows PC · port 34928". Who started the
+	sync (a person or an agent) is not shown: it doesn't matter here. The
+	buttons are under the card, right-aligned (ProjectsPage), as in Rojo.
 
 	The same card holds the project while it syncs here, while it connects,
-	when its sync failed (one plain line in the dashboard's --critical, the
-	whole error in its tooltip), and the place's own project ready to sync.
+	when its sync failed (one plain line in the dashboard's --critical,
+	wrapped on a narrow panel, the whole error in its tooltip), and the
+	place's own project ready to sync.
 
-	props: project (from the gateway's list), agent, note, error, errorTip,
-	faded, layoutOrder, transparency
+	props: project (from the gateway's list), note, error, errorTip, faded,
+	layoutOrder, transparency
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -21,7 +22,6 @@ local Roact = require(Packages.Roact)
 
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
-local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
@@ -55,12 +55,9 @@ return function(props)
 
 	return Theme.with(function(theme)
 		local name = project.name or project.id
-		local tag = if props.agent then "Agent" else nil
-		local tagWidth = if tag
-			then getTextBoundsAsync(tag, theme.Font.Main, theme.TextSize.Small, math.huge).X + 16
-			else 0
 
-		local function line(text, order, color, tip)
+		-- wrap: grows to as many lines as it needs (the error); else one line, cut with "…".
+		local function line(text, order, color, tip, wrap)
 			return e("TextLabel", {
 				Text = text,
 				FontFace = theme.Font.Main,
@@ -68,7 +65,9 @@ return function(props)
 				TextColor3 = color,
 				TextTransparency = transparency,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
+				TextTruncate = if wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
+				TextWrapped = wrap == true,
+				AutomaticSize = if wrap then Enum.AutomaticSize.Y else Enum.AutomaticSize.None,
 				Size = UDim2.new(1, 0, 0, LINE_HEIGHT),
 				LayoutOrder = order,
 				BackgroundTransparency = 1,
@@ -93,7 +92,7 @@ return function(props)
 			Padding = e("UIPadding", {
 				PaddingTop = UDim.new(0, 12),
 				PaddingBottom = UDim.new(0, 12),
-				PaddingLeft = UDim.new(0, 18),
+				PaddingLeft = UDim.new(0, 16),
 				PaddingRight = UDim.new(0, 14),
 			}),
 			Layout = e("UIListLayout", {
@@ -102,44 +101,17 @@ return function(props)
 				Padding = UDim.new(0, 2),
 			}),
 
-			Top = e("Frame", {
+			Name = e("TextLabel", {
+				Text = name,
+				FontFace = theme.Font.Bold,
+				TextSize = theme.TextSize.Medium,
+				TextColor3 = theme.TextColor,
+				TextTransparency = transparency,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
 				Size = UDim2.new(1, 0, 0, NAME_HEIGHT),
 				LayoutOrder = 1,
 				BackgroundTransparency = 1,
-			}, {
-				Name = e("TextLabel", {
-					Text = name,
-					FontFace = theme.Font.Bold,
-					TextSize = theme.TextSize.Medium,
-					TextColor3 = theme.TextColor,
-					TextTransparency = transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					TextTruncate = Enum.TextTruncate.AtEnd,
-					Size = UDim2.new(1, -(tagWidth + 8), 1, 0),
-					BackgroundTransparency = 1,
-				}),
-				-- Quiet: who started it matters only now and then.
-				Tag = if tag
-					then e("TextLabel", {
-						Text = tag,
-						FontFace = theme.Font.Main,
-						TextSize = theme.TextSize.Small,
-						TextColor3 = theme.SubTextColor,
-						TextTransparency = transparency,
-						Size = UDim2.new(0, tagWidth, 0, 20),
-						Position = UDim2.new(1, 0, 0.5, 0),
-						AnchorPoint = Vector2.new(1, 0.5),
-						BackgroundTransparency = 1,
-					}, {
-						Corner = e("UICorner", { CornerRadius = UDim.new(1, 0) }),
-						Stroke = e("UIStroke", {
-							ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-							Color = theme.BorderedContainer.BorderColor,
-							Transparency = transparency,
-						}),
-						Tip = e(Tooltip.Trigger, { text = "An agent started this sync" }),
-					})
-					else nil,
 			}),
 
 			Where = line(whereText(project), 2, theme.SubTextColor, project.why),
@@ -161,8 +133,8 @@ return function(props)
 				})
 				else nil,
 
-			-- A failed sync: one plain line; the whole error is its tooltip.
-			Error = if props.error then line(props.error, 4, style.Critical, props.errorTip) else nil,
+			-- A failed sync: one plain line, wrapped rather than cut; the whole error is its tooltip.
+			Error = if props.error then line(props.error, 4, style.Critical, props.errorTip, true) else nil,
 		})
 	end)
 end

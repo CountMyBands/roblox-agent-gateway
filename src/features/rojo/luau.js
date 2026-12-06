@@ -41,7 +41,7 @@ local ok, result = pcall(function()
 		return folder.Connect:Invoke(__PROJECT__, { start = true, accept = __ACCEPT__, timeout = __TIMEOUT__, host = __HOST__, port = __PORT__ })
 	elseif action == "disconnect" then
 		local was = folder.GetStatus:Invoke()
-		local disconnected = folder.Disconnect:Invoke()
+		local disconnected = folder.Disconnect:Invoke({ gateway = true })
 		return { disconnected = disconnected, was = was, status = folder.GetStatus:Invoke() }
 	end
 	return folder.GetStatus:Invoke()

@@ -66,12 +66,28 @@ end
 
 -- The last changes Rojo applied here: "2 minutes ago", and whether Rojo
 -- could not apply something (then the line and the tick go amber).
-local function changesOf(patchData)
+-- On a narrow panel the short form, "38s ago", "2m ago", so the header fits.
+local SHORT_UNIT = { year = "y", month = "mo", week = "w", day = "d", hour = "h", minute = "m" }
+
+local function shortAgo(seconds: number): string
+	if seconds < 3 then
+		return "just now"
+	end
+	for _, unit in timeUtil.AGE_UNITS do
+		if seconds >= unit[1] then
+			return `{math.floor(seconds / unit[1])}{SHORT_UNIT[unit[2]]} ago`
+		end
+	end
+	return `{math.floor(seconds)}s ago`
+end
+
+local function changesOf(patchData, narrow)
 	if patchData == nil or patchData.timestamp == nil then
 		return nil
 	end
+	local seconds = math.max(0, os.time() - patchData.timestamp)
 	return {
-		ago = timeUtil.elapsedToText(math.max(0, os.time() - patchData.timestamp)),
+		ago = if narrow then shortAgo(seconds) else timeUtil.elapsedToText(seconds),
 		warning = patchData.unapplied ~= nil and not PatchSet.isEmpty(patchData.unapplied),
 	}
 end
@@ -88,7 +104,13 @@ local function findById(projects, id)
 	return nil
 end
 
-return function(props)
+-- Under this width (Studio's default dock is 281) the header leaves out Rojo's
+-- version and shortens the time, and the buttons use the small text.
+local NARROW = 360
+
+-- width: the panel's own width (0 until it is known).
+local function render(props, width, onSize)
+	local narrow = width > 0 and width < NARROW
 	local projects = props.projects or {}
 	local holds = props.holds
 	local confirming = props.confirmMove
@@ -134,7 +156,7 @@ return function(props)
 	local rest = table.move(others, 1, #others, #mine + 1, mine)
 
 	local changes = if mode == "syncing" and card and props.syncingId == card.id
-		then changesOf(props.patchData)
+		then changesOf(props.patchData, narrow)
 		else nil
 
 	return Theme.with(function(theme)
@@ -176,7 +198,6 @@ return function(props)
 		if card then
 			put("Card", e(ProjectCard, {
 				project = card,
-				agent = mode == "syncing" and holds ~= nil and holds.id == card.id and holds.by == "agent",
 				note = noteFor(card),
 				error = errorLine,
 				errorTip = errorTip,
@@ -201,7 +222,8 @@ return function(props)
 				text = text,
 				onClick = onClick,
 				height = style.ActionHeight,
-				large = true,
+				large = not narrow,
+				pad = if narrow then 18 else nil,
 				enabled = not faded,
 				layoutOrder = #buttons + 1,
 				transparency = props.transparency,
@@ -247,6 +269,8 @@ return function(props)
 				HorizontalAlignment = Enum.HorizontalAlignment.Right,
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Padding = UDim.new(0, 8),
+				-- Never cut a button off: what doesn't fit goes on the next line.
+				Wraps = true,
 			}),
 		}
 		for _, b in buttons do
@@ -254,6 +278,7 @@ return function(props)
 		end
 		put("Buttons", e("Frame", {
 			Size = UDim2.new(1, 0, 0, style.ActionHeight),
+			AutomaticSize = Enum.AutomaticSize.Y,
 			LayoutOrder = order + 1,
 			BackgroundTransparency = 1,
 		}, row))
@@ -379,6 +404,7 @@ return function(props)
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
+			[Roact.Change.AbsoluteSize] = onSize,
 		}, {
 			Padding = e("UIPadding", {
 				PaddingTop = UDim.new(0, 10),
@@ -391,7 +417,7 @@ return function(props)
 				Size = UDim2.new(1, 0, 0, style.HeaderHeight),
 				BackgroundTransparency = 1,
 			}, {
-				Brand = e(Header, { transparency = props.transparency }),
+				Brand = e(Header, { transparency = props.transparency, compact = narrow }),
 				Status = right,
 			}),
 
@@ -409,3 +435,22 @@ return function(props)
 		})
 	end)
 end
+
+-- The page keeps its own width, so it can lay out for a narrow dock.
+local ProjectsPage = Roact.Component:extend("GatewayProjectsPage")
+
+function ProjectsPage:init()
+	self:setState({ width = 0 })
+	self.onSize = function(rbx)
+		local width = rbx.AbsoluteSize.X
+		if width ~= self.state.width then
+			self:setState({ width = width })
+		end
+	end
+end
+
+function ProjectsPage:render()
+	return render(self.props, self.state.width, self.onSize)
+end
+
+return ProjectsPage

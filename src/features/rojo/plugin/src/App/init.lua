@@ -13,6 +13,7 @@ local Promise = require(Packages.Promise)
 local Http = require(Packages.Http)
 
 local Assets = require(Plugin.Assets)
+local Icons = require(Plugin.Icons)
 local Version = require(Plugin.Version)
 local Config = require(Plugin.Config)
 local Settings = require(Plugin.Settings)
@@ -140,7 +141,7 @@ function App:init()
 			timestamp = os.time(),
 		},
 		notifications = {},
-		toolbarIcon = Assets.Images.GatewayButton,
+		toolbarIcon = Icons.normal(),
 		managedProjects = {},
 		managerStatus = "Looking for projects...",
 		managerOnline = nil,
@@ -154,6 +155,17 @@ function App:init()
 		confirmMove = nil,
 		syncDetails = false,
 	})
+
+	-- RAG's logo on the toolbar only where this place may load it (Icons): else Rojo's R.
+	Icons.check(function()
+		self:setState(function(state)
+			return {
+				toolbarIcon = if state.toolbarIcon == Assets.Images.PluginButtonWarning
+					then Icons.warning()
+					else Icons.normal(),
+			}
+		end)
+	end)
 
 	self.automationApi = AutomationApi.new(self)
 	self.lastExternalStatus = self:getExternalStatus()
@@ -898,7 +910,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 		self:setState({
 			appStatus = AppStatus.Error,
 			errorMessage = msg,
-			toolbarIcon = Assets.Images.GatewayButtonWarning,
+			toolbarIcon = Icons.warning(),
 		})
 
 		return
@@ -974,7 +986,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 
 			self:setState({
 				appStatus = AppStatus.Connecting,
-				toolbarIcon = Assets.Images.GatewayButton,
+				toolbarIcon = Icons.normal(),
 			})
 			self:addNotification({
 				text = "Connecting to session...",
@@ -989,7 +1001,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				appStatus = AppStatus.Connected,
 				projectName = details,
 				address = address,
-				toolbarIcon = Assets.Images.GatewayButton,
+				toolbarIcon = Icons.normal(),
 			})
 			self:addNotification({
 				text = string.format("Connected to session '%s' at %s.", details, address),
@@ -1014,7 +1026,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				self:setState({
 					appStatus = AppStatus.Error,
 					errorMessage = tostring(details),
-					toolbarIcon = Assets.Images.GatewayButtonWarning,
+					toolbarIcon = Icons.warning(),
 				})
 				self:addNotification({
 					text = tostring(details),
@@ -1023,7 +1035,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			else
 				self:setState({
 					appStatus = AppStatus.NotConnected,
-					toolbarIcon = Assets.Images.GatewayButton,
+					toolbarIcon = Icons.normal(),
 				})
 				self:addNotification({
 					text = "Disconnected from session.",
@@ -1111,7 +1123,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			confirmData = {
 				serverInfo = serverInfo,
 			},
-			toolbarIcon = Assets.Images.GatewayButton,
+			toolbarIcon = Icons.normal(),
 		})
 
 		self:addNotification({
@@ -1250,13 +1262,13 @@ function App:render()
 						onDismissError = function()
 							self:setState({
 								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.GatewayButton,
+								toolbarIcon = Icons.normal(),
 							})
 						end,
 						onTryAgain = function(project)
 							self:setState({
 								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.GatewayButton,
+								toolbarIcon = Icons.normal(),
 							})
 							self:syncProject(project)
 						end,
@@ -1342,7 +1354,7 @@ function App:render()
 				name = "GatewayRojoConnection",
 				title = "Gateway: Sync/Disconnect",
 				description = "Syncs this place's Rojo project here, or stops the sync",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -1357,7 +1369,7 @@ function App:render()
 				name = "GatewayRojoConnect",
 				title = "Gateway: Sync",
 				description = "Syncs this place's Rojo project here",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -1370,7 +1382,7 @@ function App:render()
 				name = "GatewayRojoDisconnect",
 				title = "Gateway: Disconnect",
 				description = "Stops the Rojo sync in this window",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession ~= nil then

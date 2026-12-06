@@ -69,6 +69,22 @@ local function awaitManager(promise)
 	error(`RAG (Roblox Agent Gateway) request failed: {tostring(result)}`, 0)
 end
 
+--[[
+	A session that ended before it connected, in words that fit the gateway:
+	Rojo's own connect failure says to run 'rojo serve', which is the
+	gateway's job here, so it names the project and the address instead.
+]]
+local function sessionError(message: string?, label: string, project): string
+	if message == nil or message == "" then
+		return `Sync session for '{label}' was disconnected before it connected`
+	end
+	if string.find(message, "Couldn't connect to the Rojo server", 1, true) then
+		local address = if project and project.host then ` at {project.host}:{project.port}` else ""
+		return `Couldn't reach Rojo for '{label}'{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
+	end
+	return message
+end
+
 local function normalize(text: string): string
 	-- Lets "Folder / Name", "folder/name" and Windows paths match regardless of
 	-- spacing, slash direction, or case.
@@ -154,7 +170,14 @@ function AutomationApi.new(app)
 	bindFunction("Connect", function(query, options)
 		return self:connect(query, options)
 	end)
-	bindFunction("Disconnect", function()
+	bindFunction("Disconnect", function(options)
+		-- A caller's Disconnect frees the gateway's lease first, as the panel's does:
+		-- otherwise the gateway reconnects the sync it still holds (ROJO_SYNC_REATTACH).
+		-- The gateway's own rojo_connect frees it itself after (options.gateway).
+		local fromGateway = type(options) == "table" and options.gateway == true
+		if app.serveSession ~= nil and not fromGateway then
+			pcall(Gateway.disconnect)
+		end
 		return self:disconnect()
 	end)
 	bindFunction("GetStatus", function()
@@ -252,7 +275,7 @@ function AutomationApi:connect(query, options)
 			return app:getExternalStatus()
 		elseif status == ServeSession.Status.Disconnected then
 			local external = app:getExternalStatus()
-			error(external.errorMessage or `Sync session for '{label}' was disconnected before it connected`, 0)
+			error(sessionError(external.errorMessage, label, project), 0)
 		elseif now() >= deadline then
 			-- The session is left running: it is usually waiting on the user to
 			-- accept the initial sync, which may still happen.

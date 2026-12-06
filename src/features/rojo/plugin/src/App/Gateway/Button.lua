@@ -6,7 +6,8 @@
 	             Try again)
 	  "danger"   tinted like the dashboard's .btn.danger (Disconnect)
 	`color` makes it the one amber "decide" button (Move here).
-	props: text, onClick, kind?, color?, enabled?, tip?, height?, large?, layoutOrder,
+	props: text, onClick, kind?, color?, enabled?, tip?, height?, large?, pad? (the
+	room beside the text, 28 by default), layoutOrder,
 	position, anchorPoint, transparency
 ]]
 
@@ -64,7 +65,7 @@ return function(props)
 			Active = enabled,
 			BackgroundColor3 = fill,
 			BackgroundTransparency = transparency,
-			Size = UDim2.new(0, size.X + 28, 0, props.height or style.ButtonHeight),
+			Size = UDim2.new(0, size.X + (props.pad or 28), 0, props.height or style.ButtonHeight),
 			Position = props.position,
 			AnchorPoint = props.anchorPoint,
 			LayoutOrder = props.layoutOrder,

@@ -107193,6 +107193,7 @@ local Promise = require(Packages.Promise)
 local Http = require(Packages.Http)
 
 local Assets = require(Plugin.Assets)
+local Icons = require(Plugin.Icons)
 local Version = require(Plugin.Version)
 local Config = require(Plugin.Config)
 local Settings = require(Plugin.Settings)
@@ -107320,7 +107321,7 @@ function App:init()
 			timestamp = os.time(),
 		},
 		notifications = {},
-		toolbarIcon = Assets.Images.GatewayButton,
+		toolbarIcon = Icons.normal(),
 		managedProjects = {},
 		managerStatus = "Looking for projects...",
 		managerOnline = nil,
@@ -107334,6 +107335,17 @@ function App:init()
 		confirmMove = nil,
 		syncDetails = false,
 	})
+
+	-- RAG's logo on the toolbar only where this place may load it (Icons): else Rojo's R.
+	Icons.check(function()
+		self:setState(function(state)
+			return {
+				toolbarIcon = if state.toolbarIcon == Assets.Images.PluginButtonWarning
+					then Icons.warning()
+					else Icons.normal(),
+			}
+		end)
+	end)
 
 	self.automationApi = AutomationApi.new(self)
 	self.lastExternalStatus = self:getExternalStatus()
@@ -108078,7 +108090,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 		self:setState({
 			appStatus = AppStatus.Error,
 			errorMessage = msg,
-			toolbarIcon = Assets.Images.GatewayButtonWarning,
+			toolbarIcon = Icons.warning(),
 		})
 
 		return
@@ -108154,7 +108166,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 
 			self:setState({
 				appStatus = AppStatus.Connecting,
-				toolbarIcon = Assets.Images.GatewayButton,
+				toolbarIcon = Icons.normal(),
 			})
 			self:addNotification({
 				text = "Connecting to session...",
@@ -108169,7 +108181,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				appStatus = AppStatus.Connected,
 				projectName = details,
 				address = address,
-				toolbarIcon = Assets.Images.GatewayButton,
+				toolbarIcon = Icons.normal(),
 			})
 			self:addNotification({
 				text = string.format("Connected to session '%s' at %s.", details, address),
@@ -108194,7 +108206,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 				self:setState({
 					appStatus = AppStatus.Error,
 					errorMessage = tostring(details),
-					toolbarIcon = Assets.Images.GatewayButtonWarning,
+					toolbarIcon = Icons.warning(),
 				})
 				self:addNotification({
 					text = tostring(details),
@@ -108203,7 +108215,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			else
 				self:setState({
 					appStatus = AppStatus.NotConnected,
-					toolbarIcon = Assets.Images.GatewayButton,
+					toolbarIcon = Icons.normal(),
 				})
 				self:addNotification({
 					text = "Disconnected from session.",
@@ -108291,7 +108303,7 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 			confirmData = {
 				serverInfo = serverInfo,
 			},
-			toolbarIcon = Assets.Images.GatewayButton,
+			toolbarIcon = Icons.normal(),
 		})
 
 		self:addNotification({
@@ -108430,13 +108442,13 @@ function App:render()
 						onDismissError = function()
 							self:setState({
 								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.GatewayButton,
+								toolbarIcon = Icons.normal(),
 							})
 						end,
 						onTryAgain = function(project)
 							self:setState({
 								appStatus = AppStatus.NotConnected,
-								toolbarIcon = Assets.Images.GatewayButton,
+								toolbarIcon = Icons.normal(),
 							})
 							self:syncProject(project)
 						end,
@@ -108522,7 +108534,7 @@ function App:render()
 				name = "GatewayRojoConnection",
 				title = "Gateway: Sync/Disconnect",
 				description = "Syncs this place's Rojo project here, or stops the sync",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -108537,7 +108549,7 @@ function App:render()
 				name = "GatewayRojoConnect",
 				title = "Gateway: Sync",
 				description = "Syncs this place's Rojo project here",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession == nil then
@@ -108550,7 +108562,7 @@ function App:render()
 				name = "GatewayRojoDisconnect",
 				title = "Gateway: Disconnect",
 				description = "Stops the Rojo sync in this window",
-				icon = Assets.Images.GatewayButton,
+				icon = Icons.normal(),
 				bindable = true,
 				onTriggered = function()
 					if self.serveSession ~= nil then
@@ -108664,6 +108676,22 @@ local function awaitManager(promise)
 	error(`RAG (Roblox Agent Gateway) request failed: {tostring(result)}`, 0)
 end
 
+--[[
+	A session that ended before it connected, in words that fit the gateway:
+	Rojo's own connect failure says to run 'rojo serve', which is the
+	gateway's job here, so it names the project and the address instead.
+]]
+local function sessionError(message: string?, label: string, project): string
+	if message == nil or message == "" then
+		return `Sync session for '{label}' was disconnected before it connected`
+	end
+	if string.find(message, "Couldn't connect to the Rojo server", 1, true) then
+		local address = if project and project.host then ` at {project.host}:{project.port}` else ""
+		return `Couldn't reach Rojo for '{label}'{address}: its server in the gateway isn't answering (check the project on the gateway's Projects page)`
+	end
+	return message
+end
+
 local function normalize(text: string): string
 	-- Lets "Folder / Name", "folder/name" and Windows paths match regardless of
 	-- spacing, slash direction, or case.
@@ -108749,7 +108777,14 @@ function AutomationApi.new(app)
 	bindFunction("Connect", function(query, options)
 		return self:connect(query, options)
 	end)
-	bindFunction("Disconnect", function()
+	bindFunction("Disconnect", function(options)
+		-- A caller's Disconnect frees the gateway's lease first, as the panel's does:
+		-- otherwise the gateway reconnects the sync it still holds (ROJO_SYNC_REATTACH).
+		-- The gateway's own rojo_connect frees it itself after (options.gateway).
+		local fromGateway = type(options) == "table" and options.gateway == true
+		if app.serveSession ~= nil and not fromGateway then
+			pcall(Gateway.disconnect)
+		end
 		return self:disconnect()
 	end)
 	bindFunction("GetStatus", function()
@@ -108847,7 +108882,7 @@ function AutomationApi:connect(query, options)
 			return app:getExternalStatus()
 		elseif status == ServeSession.Status.Disconnected then
 			local external = app:getExternalStatus()
-			error(external.errorMessage or `Sync session for '{label}' was disconnected before it connected`, 0)
+			error(sessionError(external.errorMessage, label, project), 0)
 		elseif now() >= deadline then
 			-- The session is left running: it is usually waiting on the user to
 			-- accept the initial sync, which may still happen.
@@ -109493,6 +109528,7 @@ local Version = require(Plugin.Version)
 
 local Tooltip = require(Plugin.App.Components.Tooltip)
 local SlicedImage = require(script.Parent.SlicedImage)
+local RagMark = require(script.Parent.RagMark)
 
 local e = Roact.createElement
 
@@ -109556,7 +109592,8 @@ local function VersionIndicator(props)
 end
 
 -- The gateway's brand in Rojo's place (2026-12-06): RAG's hub mark,
--- "RAG + Rojo", then Rojo's version, as Rojo's own header lays out its logo.
+-- "RAG + Rojo", then Rojo's version (props.compact: none), as Rojo's own header
+-- lays out its logo.
 local function Header(props)
 	return Theme.with(function(theme)
 		return e("Frame", {
@@ -109564,15 +109601,11 @@ local function Header(props)
 			LayoutOrder = props.layoutOrder,
 			BackgroundTransparency = 1,
 		}, {
-			Logo = e("ImageLabel", {
-				Image = Assets.Images.GatewayButton,
-				ImageTransparency = props.transparency,
-				ScaleType = Enum.ScaleType.Fit,
-
-				Size = UDim2.new(0, 24, 0, 24),
-
-				LayoutOrder = 1,
-				BackgroundTransparency = 1,
+			-- Drawn, not an image: an uploaded image fails in places whose owner may not use it.
+			Logo = e(RagMark, {
+				size = 24,
+				transparency = props.transparency,
+				layoutOrder = 1,
 			}),
 
 			Name = e("TextLabel", {
@@ -109589,10 +109622,13 @@ local function Header(props)
 				LayoutOrder = 2,
 			}),
 
-			VersionIndicator = e(VersionIndicator, {
-				transparency = props.transparency,
-				layoutOrder = 3,
-			}),
+			-- Left out on a narrow panel, where it would run into the header's right side.
+			VersionIndicator = if props.compact
+				then nil
+				else e(VersionIndicator, {
+					transparency = props.transparency,
+					layoutOrder = 3,
+				}),
 
 			Layout = e("UIListLayout", {
 				VerticalAlignment = Enum.VerticalAlignment.Center,
@@ -109942,6 +109978,7 @@ local Log = require(Packages.Log)
 
 local Theme = require(Plugin.App.Theme)
 local Assets = require(Plugin.Assets)
+local Icons = require(Plugin.Icons)
 local bindingUtil = require(Plugin.App.bindingUtil)
 local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 
@@ -110087,7 +110124,7 @@ function Notification:render()
 				}, {
 					Logo = e("ImageLabel", {
 						ImageTransparency = transparency,
-						Image = Assets.Images.GatewayButton,
+						Image = Icons.normal(),
 						BackgroundTransparency = 1,
 						Size = UDim2.fromOffset(logoSize, logoSize),
 						Position = UDim2.new(0, 0, 0, 0),
@@ -111011,6 +111048,115 @@ return DomLabel
           </Item>
           <Item class="ModuleScript" referent="91">
             <Properties>
+              <string name="Name">RagMark</string>
+              <string name="Source"><![CDATA[--[[
+	RAG's hub mark (dashboard/app-icon.svg), drawn with Frames so it needs no
+	image asset: an uploaded image is refused in places whose owner may not
+	use it ("User is not authorized to access Asset", a group's game), and a
+	plugin can't load a local file. The SVG's 128 grid, scaled to `size`:
+	a dark rounded tile, three white arms 120 degrees apart from (64, 68),
+	46 long and 10 wide, with round ends, and the green gateway square (44,
+	its 16 hole) on top.
+	props: size, transparency, layoutOrder, position, anchorPoint
+]]
+
+local Rojo = script:FindFirstAncestor("Rojo")
+local Packages = Rojo.Packages
+
+local Roact = require(Packages.Roact)
+
+local e = Roact.createElement
+
+local TILE_TOP = Color3.fromHex("2C2F37")
+local TILE_BOTTOM = Color3.fromHex("18191E")
+local HOLE = Color3.fromHex("23252B")
+local INK = Color3.fromHex("F1F1F2")
+local GREEN = Color3.fromHex("34D399")
+
+return function(props)
+	local size = props.size or 24
+	local k = size / 128
+	local cx, cy = 64 * k, 68 * k
+	local arm, width, dot = 46 * k, 10 * k, 20 * k
+	local transparency = props.transparency
+
+	local children = {
+		Corner = e("UICorner", { CornerRadius = UDim.new(30 / 128, 0) }),
+		Gradient = e("UIGradient", {
+			Rotation = 90,
+			Color = ColorSequence.new(TILE_TOP, TILE_BOTTOM),
+		}),
+		Stroke = e("UIStroke", {
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Color = Color3.new(1, 1, 1),
+			Transparency = transparency:map(function(t)
+				return t + (1 - t) * 0.88
+			end),
+		}),
+	}
+	-- The jack: up, down-right, down-left (Rotation turns a Frame about its centre, clockwise).
+	for i, angle in { 0, 120, 240 } do
+		local dx, dy = math.sin(math.rad(angle)), -math.cos(math.rad(angle))
+		children["Arm" .. i] = e("Frame", {
+			Size = UDim2.fromOffset(width, arm),
+			Position = UDim2.fromOffset(cx + dx * arm / 2, cy + dy * arm / 2),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Rotation = angle,
+			BackgroundColor3 = INK,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+		})
+		children["Dot" .. i] = e("Frame", {
+			Size = UDim2.fromOffset(dot, dot),
+			Position = UDim2.fromOffset(cx + dx * arm, cy + dy * arm),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = INK,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+		}, {
+			Corner = e("UICorner", { CornerRadius = UDim.new(1, 0) }),
+		})
+	end
+	-- The gateway: the green square with its hole, over the arms' meeting point.
+	children.Gateway = e("Frame", {
+		Size = UDim2.fromOffset(44 * k, 44 * k),
+		Position = UDim2.fromOffset(cx, cy),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = GREEN,
+		BackgroundTransparency = transparency,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, {
+		Corner = e("UICorner", { CornerRadius = UDim.new(3 / 44, 0) }),
+		Hole = e("Frame", {
+			Size = UDim2.fromScale(16 / 44, 16 / 44),
+			Position = UDim2.fromScale(0.5, 0.5),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = HOLE,
+			BackgroundTransparency = transparency,
+			BorderSizePixel = 0,
+			ZIndex = 4,
+		}),
+	})
+
+	return e("Frame", {
+		Size = UDim2.fromOffset(size, size),
+		Position = props.position,
+		AnchorPoint = props.anchorPoint,
+		LayoutOrder = props.layoutOrder,
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = transparency,
+		BorderSizePixel = 0,
+		ClipsDescendants = false,
+	}, children)
+end
+]]></string>
+            </Properties>
+          </Item>
+          <Item class="ModuleScript" referent="92">
+            <Properties>
               <string name="Name">ScrollingFrame</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
 local Plugin = Rojo.Plugin
@@ -111076,7 +111222,7 @@ return ScrollingFrame
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="92">
+          <Item class="ModuleScript" referent="93">
             <Properties>
               <string name="Name">SlicedImage</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -111113,7 +111259,7 @@ return SlicedImage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="93">
+          <Item class="ModuleScript" referent="94">
             <Properties>
               <string name="Name">Spinner</string>
               <string name="Source"><![CDATA[local RunService = game:GetService("RunService")
@@ -111186,7 +111332,7 @@ return Spinner
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="94">
+          <Item class="ModuleScript" referent="95">
             <Properties>
               <string name="Name">StringDiffVisualizer</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -111643,7 +111789,7 @@ end
 return StringDiffVisualizer
 ]]></string>
             </Properties>
-            <Item class="ModuleScript" referent="95">
+            <Item class="ModuleScript" referent="96">
               <Properties>
                 <string name="Name">StringDiff</string>
                 <string name="Source"><![CDATA[--!strict
@@ -112384,11 +112530,11 @@ return StringDiff
               </Properties>
             </Item>
           </Item>
-          <Item class="Folder" referent="96">
+          <Item class="Folder" referent="97">
             <Properties>
               <string name="Name">Studio</string>
             </Properties>
-            <Item class="ModuleScript" referent="97">
+            <Item class="ModuleScript" referent="98">
               <Properties>
                 <string name="Name">StudioPluginAction</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112442,7 +112588,7 @@ return StudioPluginActionWrapper
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="98">
+            <Item class="ModuleScript" referent="99">
               <Properties>
                 <string name="Name">StudioPluginContext</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112456,7 +112602,7 @@ return StudioPluginContext
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="99">
+            <Item class="ModuleScript" referent="100">
               <Properties>
                 <string name="Name">StudioPluginGui</string>
                 <string name="Source"><![CDATA[local HttpService = game:GetService("HttpService")
@@ -112573,7 +112719,7 @@ return StudioPluginGuiWrapper
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="100">
+            <Item class="ModuleScript" referent="101">
               <Properties>
                 <string name="Name">StudioToggleButton</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112649,7 +112795,7 @@ return StudioToggleButtonWrapper
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="101">
+            <Item class="ModuleScript" referent="102">
               <Properties>
                 <string name="Name">StudioToolbar</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112704,7 +112850,7 @@ return StudioToolbarWrapper
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="102">
+            <Item class="ModuleScript" referent="103">
               <Properties>
                 <string name="Name">StudioToolbarContext</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112719,7 +112865,7 @@ return StudioToolbarContext
               </Properties>
             </Item>
           </Item>
-          <Item class="ModuleScript" referent="103">
+          <Item class="ModuleScript" referent="104">
             <Properties>
               <string name="Name">TableDiffVisualizer</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112772,7 +112918,7 @@ end
 return TableDiffVisualizer
 ]]></string>
             </Properties>
-            <Item class="ModuleScript" referent="104">
+            <Item class="ModuleScript" referent="105">
               <Properties>
                 <string name="Name">Array</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -112973,7 +113119,7 @@ return Array
 ]]></string>
               </Properties>
             </Item>
-            <Item class="ModuleScript" referent="105">
+            <Item class="ModuleScript" referent="106">
               <Properties>
                 <string name="Name">Dictionary</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -113189,7 +113335,7 @@ return Dictionary
               </Properties>
             </Item>
           </Item>
-          <Item class="ModuleScript" referent="106">
+          <Item class="ModuleScript" referent="107">
             <Properties>
               <string name="Name">Tag</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -113254,7 +113400,7 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="107">
+          <Item class="ModuleScript" referent="108">
             <Properties>
               <string name="Name">TextButton</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -113413,7 +113559,7 @@ return TextButton
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="108">
+          <Item class="ModuleScript" referent="109">
             <Properties>
               <string name="Name">TextInput</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -113538,7 +113684,7 @@ return TextInput
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="109">
+          <Item class="ModuleScript" referent="110">
             <Properties>
               <string name="Name">Tooltip</string>
               <string name="Source"><![CDATA[local HttpService = game:GetService("HttpService")
@@ -113814,7 +113960,7 @@ return {
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="110">
+          <Item class="ModuleScript" referent="111">
             <Properties>
               <string name="Name">TouchRipple</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -113960,7 +114106,7 @@ return TouchRipple
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="111">
+          <Item class="ModuleScript" referent="112">
             <Properties>
               <string name="Name">VirtualScroller</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -114142,11 +114288,11 @@ return VirtualScroller
             </Properties>
           </Item>
         </Item>
-        <Item class="Folder" referent="112">
+        <Item class="Folder" referent="113">
           <Properties>
             <string name="Name">Gateway</string>
           </Properties>
-          <Item class="ModuleScript" referent="113">
+          <Item class="ModuleScript" referent="114">
             <Properties>
               <string name="Name">Button</string>
               <string name="Source"><![CDATA[--[[
@@ -114157,7 +114303,8 @@ return VirtualScroller
 	             Try again)
 	  "danger"   tinted like the dashboard's .btn.danger (Disconnect)
 	`color` makes it the one amber "decide" button (Move here).
-	props: text, onClick, kind?, color?, enabled?, tip?, height?, large?, layoutOrder,
+	props: text, onClick, kind?, color?, enabled?, tip?, height?, large?, pad? (the
+	room beside the text, 28 by default), layoutOrder,
 	position, anchorPoint, transparency
 ]]
 
@@ -114215,7 +114362,7 @@ return function(props)
 			Active = enabled,
 			BackgroundColor3 = fill,
 			BackgroundTransparency = transparency,
-			Size = UDim2.new(0, size.X + 28, 0, props.height or style.ButtonHeight),
+			Size = UDim2.new(0, size.X + (props.pad or 28), 0, props.height or style.ButtonHeight),
 			Position = props.position,
 			AnchorPoint = props.anchorPoint,
 			LayoutOrder = props.layoutOrder,
@@ -114238,22 +114385,23 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="114">
+          <Item class="ModuleScript" referent="115">
             <Properties>
               <string name="Name">ProjectCard</string>
               <string name="Source"><![CDATA[--[[
 	The one card under the panel's header, shaped like Rojo's own connected
-	card (2026-12-06): the project's name in bold, and under it where it
-	is served from in plain words, "Windows PC · port 34928". A quiet "Agent"
-	tag on the right when an agent started the sync. The buttons are under the
-	card, right-aligned (ProjectsPage), as in Rojo.
+	card (2026-12-06): the project's name in bold, and under it where it is
+	served from in plain words, "Windows PC · port 34928". Who started the
+	sync (a person or an agent) is not shown: it doesn't matter here. The
+	buttons are under the card, right-aligned (ProjectsPage), as in Rojo.
 
 	The same card holds the project while it syncs here, while it connects,
-	when its sync failed (one plain line in the dashboard's --critical, the
-	whole error in its tooltip), and the place's own project ready to sync.
+	when its sync failed (one plain line in the dashboard's --critical,
+	wrapped on a narrow panel, the whole error in its tooltip), and the
+	place's own project ready to sync.
 
-	props: project (from the gateway's list), agent, note, error, errorTip,
-	faded, layoutOrder, transparency
+	props: project (from the gateway's list), note, error, errorTip, faded,
+	layoutOrder, transparency
 ]]
 
 local Rojo = script:FindFirstAncestor("Rojo")
@@ -114264,7 +114412,6 @@ local Roact = require(Packages.Roact)
 
 local Theme = require(Plugin.App.Theme)
 local Tooltip = require(Plugin.App.Components.Tooltip)
-local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
@@ -114298,12 +114445,9 @@ return function(props)
 
 	return Theme.with(function(theme)
 		local name = project.name or project.id
-		local tag = if props.agent then "Agent" else nil
-		local tagWidth = if tag
-			then getTextBoundsAsync(tag, theme.Font.Main, theme.TextSize.Small, math.huge).X + 16
-			else 0
 
-		local function line(text, order, color, tip)
+		-- wrap: grows to as many lines as it needs (the error); else one line, cut with "…".
+		local function line(text, order, color, tip, wrap)
 			return e("TextLabel", {
 				Text = text,
 				FontFace = theme.Font.Main,
@@ -114311,7 +114455,9 @@ return function(props)
 				TextColor3 = color,
 				TextTransparency = transparency,
 				TextXAlignment = Enum.TextXAlignment.Left,
-				TextTruncate = Enum.TextTruncate.AtEnd,
+				TextTruncate = if wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
+				TextWrapped = wrap == true,
+				AutomaticSize = if wrap then Enum.AutomaticSize.Y else Enum.AutomaticSize.None,
 				Size = UDim2.new(1, 0, 0, LINE_HEIGHT),
 				LayoutOrder = order,
 				BackgroundTransparency = 1,
@@ -114336,7 +114482,7 @@ return function(props)
 			Padding = e("UIPadding", {
 				PaddingTop = UDim.new(0, 12),
 				PaddingBottom = UDim.new(0, 12),
-				PaddingLeft = UDim.new(0, 18),
+				PaddingLeft = UDim.new(0, 16),
 				PaddingRight = UDim.new(0, 14),
 			}),
 			Layout = e("UIListLayout", {
@@ -114345,44 +114491,17 @@ return function(props)
 				Padding = UDim.new(0, 2),
 			}),
 
-			Top = e("Frame", {
+			Name = e("TextLabel", {
+				Text = name,
+				FontFace = theme.Font.Bold,
+				TextSize = theme.TextSize.Medium,
+				TextColor3 = theme.TextColor,
+				TextTransparency = transparency,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
 				Size = UDim2.new(1, 0, 0, NAME_HEIGHT),
 				LayoutOrder = 1,
 				BackgroundTransparency = 1,
-			}, {
-				Name = e("TextLabel", {
-					Text = name,
-					FontFace = theme.Font.Bold,
-					TextSize = theme.TextSize.Medium,
-					TextColor3 = theme.TextColor,
-					TextTransparency = transparency,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					TextTruncate = Enum.TextTruncate.AtEnd,
-					Size = UDim2.new(1, -(tagWidth + 8), 1, 0),
-					BackgroundTransparency = 1,
-				}),
-				-- Quiet: who started it matters only now and then.
-				Tag = if tag
-					then e("TextLabel", {
-						Text = tag,
-						FontFace = theme.Font.Main,
-						TextSize = theme.TextSize.Small,
-						TextColor3 = theme.SubTextColor,
-						TextTransparency = transparency,
-						Size = UDim2.new(0, tagWidth, 0, 20),
-						Position = UDim2.new(1, 0, 0.5, 0),
-						AnchorPoint = Vector2.new(1, 0.5),
-						BackgroundTransparency = 1,
-					}, {
-						Corner = e("UICorner", { CornerRadius = UDim.new(1, 0) }),
-						Stroke = e("UIStroke", {
-							ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-							Color = theme.BorderedContainer.BorderColor,
-							Transparency = transparency,
-						}),
-						Tip = e(Tooltip.Trigger, { text = "An agent started this sync" }),
-					})
-					else nil,
 			}),
 
 			Where = line(whereText(project), 2, theme.SubTextColor, project.why),
@@ -114404,15 +114523,15 @@ return function(props)
 				})
 				else nil,
 
-			-- A failed sync: one plain line; the whole error is its tooltip.
-			Error = if props.error then line(props.error, 4, style.Critical, props.errorTip) else nil,
+			-- A failed sync: one plain line, wrapped rather than cut; the whole error is its tooltip.
+			Error = if props.error then line(props.error, 4, style.Critical, props.errorTip, true) else nil,
 		})
 	end)
 end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="115">
+          <Item class="ModuleScript" referent="116">
             <Properties>
               <string name="Name">ProjectRow</string>
               <string name="Source"><![CDATA[--[[
@@ -114626,6 +114745,9 @@ return function(props)
 					position = UDim2.new(0, 0, 0, style.LineHeight + 2),
 				}),
 				Action = action,
+				-- Why this window can't sync it, as the tooltip of the name and host. Here and not on the
+				-- row: a Trigger fills its parent, and in the row's list layout it took a slot and grew the row.
+				Tip = if project.why then e(Tooltip.Trigger, { text = project.why }) else nil,
 			}))
 
 			-- Held by another window: name it, quietly, under a thin line.
@@ -114667,10 +114789,6 @@ return function(props)
 			Color = theme.BorderedContainer.BorderColor,
 			Transparency = transparency,
 		})
-		-- Why this window can't sync it (or what the gateway knows of it), as the row's tooltip.
-		if project.why then
-			children.Tip = e(Tooltip.Trigger, { text = project.why })
-		end
 
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 0, 0),
@@ -114684,7 +114802,7 @@ end
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="116">
+          <Item class="ModuleScript" referent="117">
             <Properties>
               <string name="Name">ProjectsPage</string>
               <string name="Source"><![CDATA[--[[
@@ -114755,12 +114873,28 @@ end
 
 -- The last changes Rojo applied here: "2 minutes ago", and whether Rojo
 -- could not apply something (then the line and the tick go amber).
-local function changesOf(patchData)
+-- On a narrow panel the short form, "38s ago", "2m ago", so the header fits.
+local SHORT_UNIT = { year = "y", month = "mo", week = "w", day = "d", hour = "h", minute = "m" }
+
+local function shortAgo(seconds: number): string
+	if seconds < 3 then
+		return "just now"
+	end
+	for _, unit in timeUtil.AGE_UNITS do
+		if seconds >= unit[1] then
+			return `{math.floor(seconds / unit[1])}{SHORT_UNIT[unit[2]]} ago`
+		end
+	end
+	return `{math.floor(seconds)}s ago`
+end
+
+local function changesOf(patchData, narrow)
 	if patchData == nil or patchData.timestamp == nil then
 		return nil
 	end
+	local seconds = math.max(0, os.time() - patchData.timestamp)
 	return {
-		ago = timeUtil.elapsedToText(math.max(0, os.time() - patchData.timestamp)),
+		ago = if narrow then shortAgo(seconds) else timeUtil.elapsedToText(seconds),
 		warning = patchData.unapplied ~= nil and not PatchSet.isEmpty(patchData.unapplied),
 	}
 end
@@ -114777,7 +114911,13 @@ local function findById(projects, id)
 	return nil
 end
 
-return function(props)
+-- Under this width (Studio's default dock is 281) the header leaves out Rojo's
+-- version and shortens the time, and the buttons use the small text.
+local NARROW = 360
+
+-- width: the panel's own width (0 until it is known).
+local function render(props, width, onSize)
+	local narrow = width > 0 and width < NARROW
 	local projects = props.projects or {}
 	local holds = props.holds
 	local confirming = props.confirmMove
@@ -114823,7 +114963,7 @@ return function(props)
 	local rest = table.move(others, 1, #others, #mine + 1, mine)
 
 	local changes = if mode == "syncing" and card and props.syncingId == card.id
-		then changesOf(props.patchData)
+		then changesOf(props.patchData, narrow)
 		else nil
 
 	return Theme.with(function(theme)
@@ -114865,7 +115005,6 @@ return function(props)
 		if card then
 			put("Card", e(ProjectCard, {
 				project = card,
-				agent = mode == "syncing" and holds ~= nil and holds.id == card.id and holds.by == "agent",
 				note = noteFor(card),
 				error = errorLine,
 				errorTip = errorTip,
@@ -114890,7 +115029,8 @@ return function(props)
 				text = text,
 				onClick = onClick,
 				height = style.ActionHeight,
-				large = true,
+				large = not narrow,
+				pad = if narrow then 18 else nil,
 				enabled = not faded,
 				layoutOrder = #buttons + 1,
 				transparency = props.transparency,
@@ -114936,6 +115076,8 @@ return function(props)
 				HorizontalAlignment = Enum.HorizontalAlignment.Right,
 				SortOrder = Enum.SortOrder.LayoutOrder,
 				Padding = UDim.new(0, 8),
+				-- Never cut a button off: what doesn't fit goes on the next line.
+				Wraps = true,
 			}),
 		}
 		for _, b in buttons do
@@ -114943,6 +115085,7 @@ return function(props)
 		end
 		put("Buttons", e("Frame", {
 			Size = UDim2.new(1, 0, 0, style.ActionHeight),
+			AutomaticSize = Enum.AutomaticSize.Y,
 			LayoutOrder = order + 1,
 			BackgroundTransparency = 1,
 		}, row))
@@ -115068,6 +115211,7 @@ return function(props)
 		return e("Frame", {
 			Size = UDim2.new(1, 0, 1, 0),
 			BackgroundTransparency = 1,
+			[Roact.Change.AbsoluteSize] = onSize,
 		}, {
 			Padding = e("UIPadding", {
 				PaddingTop = UDim.new(0, 10),
@@ -115080,7 +115224,7 @@ return function(props)
 				Size = UDim2.new(1, 0, 0, style.HeaderHeight),
 				BackgroundTransparency = 1,
 			}, {
-				Brand = e(Header, { transparency = props.transparency }),
+				Brand = e(Header, { transparency = props.transparency, compact = narrow }),
 				Status = right,
 			}),
 
@@ -115098,10 +115242,29 @@ return function(props)
 		})
 	end)
 end
+
+-- The page keeps its own width, so it can lay out for a narrow dock.
+local ProjectsPage = Roact.Component:extend("GatewayProjectsPage")
+
+function ProjectsPage:init()
+	self:setState({ width = 0 })
+	self.onSize = function(rbx)
+		local width = rbx.AbsoluteSize.X
+		if width ~= self.state.width then
+			self:setState({ width = width })
+		end
+	end
+end
+
+function ProjectsPage:render()
+	return render(self.props, self.state.width, self.onSize)
+end
+
+return ProjectsPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="117">
+          <Item class="ModuleScript" referent="118">
             <Properties>
               <string name="Name">style</string>
               <string name="Source"><![CDATA[--[[
@@ -115144,7 +115307,7 @@ return {
             </Properties>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="118">
+        <Item class="ModuleScript" referent="119">
           <Properties>
             <string name="Name">Page</string>
             <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -115222,7 +115385,7 @@ return Page
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="119">
+        <Item class="ModuleScript" referent="120">
           <Properties>
             <string name="Name">StatusPages</string>
             <string name="Source"><![CDATA[return {
@@ -115234,7 +115397,7 @@ return Page
 }
 ]]></string>
           </Properties>
-          <Item class="ModuleScript" referent="120">
+          <Item class="ModuleScript" referent="121">
             <Properties>
               <string name="Name">Confirming</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -115487,7 +115650,7 @@ return ConfirmingPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="121">
+          <Item class="ModuleScript" referent="122">
             <Properties>
               <string name="Name">Connected</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116132,7 +116295,7 @@ return ConnectedPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="122">
+          <Item class="ModuleScript" referent="123">
             <Properties>
               <string name="Name">Connecting</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116185,7 +116348,7 @@ return ConnectingPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="123">
+          <Item class="ModuleScript" referent="124">
             <Properties>
               <string name="Name">Error</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116366,7 +116529,7 @@ return ErrorPage
 ]]></string>
             </Properties>
           </Item>
-          <Item class="ModuleScript" referent="124">
+          <Item class="ModuleScript" referent="125">
             <Properties>
               <string name="Name">Settings</string>
               <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116644,7 +116807,7 @@ end
 return SettingsPage
 ]]></string>
             </Properties>
-            <Item class="ModuleScript" referent="125">
+            <Item class="ModuleScript" referent="126">
               <Properties>
                 <string name="Name">Setting</string>
                 <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -116904,7 +117067,7 @@ return Setting
             </Item>
           </Item>
         </Item>
-        <Item class="ModuleScript" referent="126">
+        <Item class="ModuleScript" referent="127">
           <Properties>
             <string name="Name">Theme</string>
             <string name="Source"><![CDATA[--[[
@@ -117207,7 +117370,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="127">
+        <Item class="ModuleScript" referent="128">
           <Properties>
             <string name="Name">bindingUtil</string>
             <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -117272,7 +117435,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="128">
+        <Item class="ModuleScript" referent="129">
           <Properties>
             <string name="Name">getTextBoundsAsync</string>
             <string name="Source"><![CDATA[local TextService = game:GetService("TextService")
@@ -117320,7 +117483,7 @@ return getTextBoundsAsync
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="129">
+      <Item class="ModuleScript" referent="130">
         <Properties>
           <string name="Name">Assets</string>
           <string name="Source"><![CDATA[local strict = require(script.Parent.strict)
@@ -117416,7 +117579,7 @@ return Assets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="130">
+      <Item class="ModuleScript" referent="131">
         <Properties>
           <string name="Name">ChangeBatcher</string>
           <string name="Source"><![CDATA[--[[
@@ -117502,7 +117665,7 @@ end
 return ChangeBatcher
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="131">
+        <Item class="ModuleScript" referent="132">
           <Properties>
             <string name="Name">createPatchSet</string>
             <string name="Source"><![CDATA[--[[
@@ -117549,7 +117712,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="132">
+        <Item class="ModuleScript" referent="133">
           <Properties>
             <string name="Name">encodePatchUpdate</string>
             <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Parent.Packages
@@ -117595,7 +117758,7 @@ end
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="133">
+        <Item class="ModuleScript" referent="134">
           <Properties>
             <string name="Name">encodeProperty</string>
             <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Parent.Packages
@@ -117624,7 +117787,7 @@ end
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="134">
+      <Item class="ModuleScript" referent="135">
         <Properties>
           <string name="Name">Config</string>
           <string name="Source"><![CDATA[local strict = require(script.Parent.strict)
@@ -117660,7 +117823,7 @@ return strict("Config", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="135">
+      <Item class="ModuleScript" referent="136">
         <Properties>
           <string name="Name">Dictionary</string>
           <string name="Source"><![CDATA[--[[
@@ -117699,7 +117862,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="136">
+      <Item class="ModuleScript" referent="137">
         <Properties>
           <string name="Name">Gateway</string>
           <string name="Source"><![CDATA[--[[
@@ -117816,7 +117979,7 @@ return Gateway
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="137">
+      <Item class="ModuleScript" referent="138">
         <Properties>
           <string name="Name">GatewayAuth</string>
           <string name="Source"><![CDATA[--[[
@@ -117866,7 +118029,7 @@ return GatewayAuth
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="138">
+      <Item class="ModuleScript" referent="139">
         <Properties>
           <string name="Name">GatewayConfig</string>
           <string name="Source"><![CDATA[--[[
@@ -117896,7 +118059,84 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="139">
+      <Item class="ModuleScript" referent="140">
+        <Properties>
+          <string name="Name">Icons</string>
+          <string name="Source"><![CDATA[--[[
+	The toolbar's and notifications' icon. RAG's hub logo is an uploaded image
+	(Assets.Images.GatewayButton), and Studio refuses an uploaded image in a
+	place whose owner may not use it: in a group's game, Output fills with
+	"Unable to load plugin icon ... User is not authorized to access Asset" and
+	the button is blank. So RAG's logo is used only where it can load: a local
+	file (PlaceId 0), or a place owned by whoever owns the image. Everywhere
+	else Rojo's own public R mark, which loads in any place. The check asks
+	the image's owner (MarketplaceService), never loads the image itself, and
+	starts on Rojo's mark until it answers.
+]]
+
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local Rojo = script:FindFirstAncestor("Rojo")
+local Plugin = Rojo.Plugin
+
+local Assets = require(Plugin.Assets)
+
+local Icons = {
+	-- RAG's logo can load in this place (set by check).
+	rag = false,
+}
+
+function Icons.normal(): string
+	return if Icons.rag then Assets.Images.GatewayButton else Assets.Images.PluginButton
+end
+
+function Icons.warning(): string
+	return if Icons.rag then Assets.Images.GatewayButtonWarning else Assets.Images.PluginButtonWarning
+end
+
+-- The id inside an "rbxassetid://123" string.
+local function idOf(content: string): number?
+	return tonumber(string.match(content, "%d+$"))
+end
+
+--[[
+	Whether this place may use the image: a local file, or the same owner (a
+	user's place and the user's image, or a group's place and the group's).
+]]
+function Icons.placeMayUse(info, placeId: number, creatorType, creatorId: number): boolean
+	if placeId == 0 then
+		return true
+	end
+	local creator = if type(info) == "table" then info.Creator else nil
+	if type(creator) ~= "table" then
+		return false
+	end
+	local kind = if creatorType == Enum.CreatorType.Group then "Group" else "User"
+	return creator.CreatorType == kind and creator.CreatorTargetId == creatorId
+end
+
+-- Decides once, then calls onChange(true) if RAG's logo can be used here.
+function Icons.check(onChange)
+	task.spawn(function()
+		local usable = game.PlaceId == 0
+		if not usable then
+			local ok, info = pcall(function()
+				return MarketplaceService:GetProductInfo(idOf(Assets.Images.GatewayButton), Enum.InfoType.Asset)
+			end)
+			usable = ok and Icons.placeMayUse(info, game.PlaceId, game.CreatorType, game.CreatorId)
+		end
+		if usable and not Icons.rag then
+			Icons.rag = true
+			onChange(true)
+		end
+	end)
+end
+
+return Icons
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="141">
         <Properties>
           <string name="Name">InstanceMap</string>
           <string name="Source"><![CDATA[local RunService = game:GetService("RunService")
@@ -118143,7 +118383,7 @@ return InstanceMap
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="140">
+      <Item class="ModuleScript" referent="142">
         <Properties>
           <string name="Name">PatchSet</string>
           <string name="Source"><![CDATA[--[[
@@ -118559,7 +118799,7 @@ return PatchSet
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="141">
+      <Item class="ModuleScript" referent="143">
         <Properties>
           <string name="Name">PatchTree</string>
           <string name="Source"><![CDATA[--[[
@@ -119103,7 +119343,7 @@ return PatchTree
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="142">
+      <Item class="ModuleScript" referent="144">
         <Properties>
           <string name="Name">Reconciler</string>
           <string name="Source"><![CDATA[--[[
@@ -119160,7 +119400,7 @@ end
 return Reconciler
 ]]></string>
         </Properties>
-        <Item class="ModuleScript" referent="143">
+        <Item class="ModuleScript" referent="145">
           <Properties>
             <string name="Name">Error</string>
             <string name="Source"><![CDATA[--[[
@@ -119204,7 +119444,7 @@ return Error
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="144">
+        <Item class="ModuleScript" referent="146">
           <Properties>
             <string name="Name">applyPatch</string>
             <string name="Source"><![CDATA[--[[
@@ -119450,7 +119690,7 @@ return applyPatch
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="145">
+        <Item class="ModuleScript" referent="147">
           <Properties>
             <string name="Name">countMatchingProperties</string>
             <string name="Source"><![CDATA[--[[
@@ -119500,7 +119740,7 @@ return countMatchingProperties
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="146">
+        <Item class="ModuleScript" referent="148">
           <Properties>
             <string name="Name">decodeValue</string>
             <string name="Source"><![CDATA[--[[
@@ -119549,7 +119789,7 @@ return decodeValue
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="147">
+        <Item class="ModuleScript" referent="149">
           <Properties>
             <string name="Name">diff</string>
             <string name="Source"><![CDATA[--[[
@@ -119744,7 +119984,7 @@ return diff
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="148">
+        <Item class="ModuleScript" referent="150">
           <Properties>
             <string name="Name">getProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -119815,7 +120055,7 @@ return getProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="149">
+        <Item class="ModuleScript" referent="151">
           <Properties>
             <string name="Name">hydrate</string>
             <string name="Source"><![CDATA[--[[
@@ -120009,7 +120249,7 @@ return hydrate
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="150">
+        <Item class="ModuleScript" referent="152">
           <Properties>
             <string name="Name">reify</string>
             <string name="Source"><![CDATA[--[[
@@ -120168,7 +120408,7 @@ return {
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="151">
+        <Item class="ModuleScript" referent="153">
           <Properties>
             <string name="Name">setProperty</string>
             <string name="Source"><![CDATA[--[[
@@ -120226,7 +120466,7 @@ return setProperty
 ]]></string>
           </Properties>
         </Item>
-        <Item class="ModuleScript" referent="152">
+        <Item class="ModuleScript" referent="154">
           <Properties>
             <string name="Name">trueEquals</string>
             <string name="Source"><![CDATA[--[[
@@ -120333,7 +120573,7 @@ return trueEquals
           </Properties>
         </Item>
       </Item>
-      <Item class="ModuleScript" referent="153">
+      <Item class="ModuleScript" referent="155">
         <Properties>
           <string name="Name">ServeSession</string>
           <string name="Source"><![CDATA[local StudioService = game:GetService("StudioService")
@@ -120930,7 +121170,7 @@ return ServeSession
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="154">
+      <Item class="ModuleScript" referent="156">
         <Properties>
           <string name="Name">Settings</string>
           <string name="Source"><![CDATA[--[[
@@ -121061,7 +121301,7 @@ return Settings
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="155">
+      <Item class="ModuleScript" referent="157">
         <Properties>
           <string name="Name">Timer</string>
           <string name="Source"><![CDATA[local Settings = require(script.Parent.Settings)
@@ -121124,7 +121364,7 @@ return Timer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="156">
+      <Item class="ModuleScript" referent="158">
         <Properties>
           <string name="Name">Types</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121243,7 +121483,7 @@ return strict("Types", {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="157">
+      <Item class="ModuleScript" referent="159">
         <Properties>
           <string name="Name">Version</string>
           <string name="Source"><![CDATA[local Rojo = script:FindFirstAncestor("Rojo")
@@ -121482,7 +121722,7 @@ return Version
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="158">
+      <Item class="ModuleScript" referent="160">
         <Properties>
           <string name="Name">ignorePlaceIds</string>
           <string name="Source"><![CDATA[--[[
@@ -121515,7 +121755,7 @@ return {
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="159">
+      <Item class="ModuleScript" referent="161">
         <Properties>
           <string name="Name">invariant</string>
           <string name="Source"><![CDATA[local Packages = script.Parent.Parent.Packages
@@ -121551,7 +121791,7 @@ return invariant
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="160">
+      <Item class="ModuleScript" referent="162">
         <Properties>
           <string name="Name">orderSwaps</string>
           <string name="Source"><![CDATA[--[[
@@ -121601,7 +121841,7 @@ return orderSwaps
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="161">
+      <Item class="ModuleScript" referent="163">
         <Properties>
           <string name="Name">placeProjects</string>
           <string name="Source"><![CDATA[--[[
@@ -121650,7 +121890,7 @@ return placeProjects
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="162">
+      <Item class="ModuleScript" referent="164">
         <Properties>
           <string name="Name">preloadAssets</string>
           <string name="Source"><![CDATA[local ContentProvider = game:GetService("ContentProvider")
@@ -121689,7 +121929,7 @@ return preloadAssets
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="163">
+      <Item class="ModuleScript" referent="165">
         <Properties>
           <string name="Name">soundPlayer</string>
           <string name="Source"><![CDATA[-- Sounds only play in Edit mode when parented to a plugin widget, for some reason
@@ -121733,7 +121973,7 @@ return SoundPlayer
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="164">
+      <Item class="ModuleScript" referent="166">
         <Properties>
           <string name="Name">strict</string>
           <string name="Source"><![CDATA[local function strictInner(name, target)
@@ -121763,7 +122003,7 @@ end
 ]]></string>
         </Properties>
       </Item>
-      <Item class="ModuleScript" referent="165">
+      <Item class="ModuleScript" referent="167">
         <Properties>
           <string name="Name">timeUtil</string>
           <string name="Source"><![CDATA[local timeUtil = {}
@@ -121801,7 +122041,7 @@ return timeUtil
         </Properties>
       </Item>
     </Item>
-    <Item class="StringValue" referent="166">
+    <Item class="StringValue" referent="168">
       <Properties>
         <string name="Name">Version</string>
         <string name="Value">7.7.1</string>
