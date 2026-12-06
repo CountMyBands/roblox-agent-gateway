@@ -34,6 +34,7 @@ import {
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
+  PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau, reportMarkdown, requestLuau, round, suiteNames,
@@ -93,6 +94,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string} doing     its latest progress line
  * @property {string|null} target
  * @property {string[]} suites
+ * @property {number|null} room   its place in the test copies' line for room on the Mac, while it waits there
  *
  * @typedef {object} RunCallCtx  a run's context, handed down from the call that started it
  * @property {string} [intent]
@@ -187,51 +189,118 @@ export function createFeature(ctx) {
   // ------------------------------------------------------------ copies at once
 
   let running = 0; // copies in use or opening, across every run
-  /** @type {(() => void)[]} */
-  const slotWaiters = [];
   let lastOpenAt = 0;
   /** @type {Promise<unknown>} */
   let openChain = Promise.resolve();
   /** @type {Set<string>} copies open right now, for stop() */
   const openCopies = new Set();
 
-  /** @param {string} label @param {() => boolean} [queued] the run has no copy yet (it may end for an update) */
-  async function takeSlot(label, queued = () => false) {
-    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
-      activity.decide({
-        constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
-        summary: `${label} waits for a copy slot: ${running} scripted copies are open, the most at once`, detail: { running, label },
-      });
-    }
-    while (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
-      if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) {
-        activity.decide({
-          constant: 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE', action: 'refuse',
-          summary: `${label} ended before it started: an update is waiting and the run had no copy yet`, detail: { label },
-        });
-        throw new Error(PLAYTESTS_SCRIPTED_UPDATE_TEXT);
-      }
-      await new Promise((resolve) => slotWaiters.push(() => resolve(undefined)));
-    }
-    running++;
+  // ------------------------------------------------------------ the line for a copy
+  // One line, first come first served, in three parts, front to back:
+  //   1. waiting for room on the Mac (test copies' own line, which open_test_copy shares): copies.waitingForRoom();
+  //   2. waiting for the open chain (one scripted launch at a time, PLAYTESTS_SCRIPTED_OPEN_GAP_MS apart): openQueue;
+  //   3. waiting for a scripted copy slot (PLAYTESTS_SCRIPTED_MAX_COPIES): slotQueue.
+  // A slot that frees passes straight to the first in slotQueue, so nobody arriving later takes it.
+
+  /** @typedef {{group: Group, label: string, queued: () => boolean, resolve: () => void, reject: (e: Error) => void, moved: () => void}} SlotWaiter */
+  /** @type {SlotWaiter[]} */
+  const slotQueue = [];
+  /** @type {{group: Group, moved: () => void}[]} groups waiting for their turn to open (openChain) */
+  const openQueue = [];
+  /** @type {number[]} how long each recent copy held its slot (ms), newest last, for the wait estimate */
+  const holds = [];
+
+  const roomWaiting = () => /** @type {number} */ (deps.testCopies?.copies?.waitingForRoom?.() ?? 0);
+  /** A queued group's place in the whole line (1 = next), or null when it is not waiting. @param {Group} group */
+  function positionOf(group) {
+    if (group.phase !== 'queued') return null;
+    if (group.room) return group.room;
+    const o = openQueue.findIndex((w) => w.group === group);
+    if (o >= 0) return roomWaiting() + o + 1;
+    const s = slotQueue.findIndex((w) => w.group === group);
+    if (s >= 0) return roomWaiting() + openQueue.length + s + 1;
+    return null;
+  }
+  /** About how long the one at this place waits (s): whole rounds of PLAYTESTS_SCRIPTED_MAX_COPIES copies, each as long as recent copies held their slot. @param {number} position */
+  function estimateSeconds(position) {
+    const recentHolds = holds.length ? holds.reduce((a, b) => a + b, 0) / holds.length / SECOND : PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS;
+    return Math.round(Math.ceil(position / PLAYTESTS_SCRIPTED_MAX_COPIES) * recentHolds);
+  }
+  /** The progress line for a queued group. @param {Group} group */
+  function lineText(group) {
+    const position = positionOf(group);
+    if (position === null) return 'waiting for a copy';
+    const minutes = Math.max(1, Math.round(estimateSeconds(position) / 60)); // not-a-rule: seconds to minutes
+    return `waiting in line for a test copy: ${position === 1 ? 'next' : `${position - 1} ahead`}, about ${minutes} min`;
+  }
+  /** Everyone still in line hears their new place. */
+  const moved = () => { for (const w of [...openQueue, ...slotQueue]) w.moved(); };
+
+  /**
+   * Takes a scripted copy slot, waiting in line for one (PLAYTESTS_SCRIPTED_MAX_COPIES).
+   * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
+   */
+  async function takeSlot(label, queued, group, onMove) {
+    if (running < PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running++; return; }
+    if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) endForUpdate(label);
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
+      summary: `${label} waits in line for a copy slot: ${running} scripted copies are open, the most at once, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`, detail: { running, label, ahead: slotQueue.length },
+    });
+    // Nobody is using the warm copies while someone waits: they give up their slots.
+    await new Promise((resolve, reject) => {
+      slotQueue.push({ group, label, queued, resolve: () => resolve(undefined), reject, moved: onMove });
+      onMove();
+      makeRoom(null);
+    });
   }
   function giveSlot() {
-    running--;
-    slotWaiters.shift()?.();
+    const next = slotQueue.shift();
+    // The slot passes on as it is: running stays the same.
+    if (next) next.resolve(); else running--;
+    moved();
   }
-  /** An update started waiting: every run in the slot queue looks again, and one with no copy yet ends (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). */
+  /** @param {string} label @returns {never} */
+  function endForUpdate(label) {
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE', action: 'refuse',
+      summary: `${label} ended before it started: an update is waiting and the run had no copy yet`, detail: { label },
+    });
+    throw new Error(PLAYTESTS_SCRIPTED_UPDATE_TEXT);
+  }
+  /** An update started waiting: every run still in line with no copy yet ends (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). */
   function updateHeld() {
-    for (const wake of slotWaiters.splice(0)) wake();
+    if (!PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE || !deps.updatePending?.()) return;
+    for (const w of [...slotQueue]) {
+      if (!w.queued()) continue;
+      slotQueue.splice(slotQueue.indexOf(w), 1);
+      try { endForUpdate(w.label); } catch (e) { w.reject(/** @type {Error} */ (e)); }
+    }
+    // Runs waiting for room on the Mac look again now, and end the same way (their giveUp).
+    deps.testCopies?.copies?.wakeWaiters?.();
+    moved();
   }
+  /**
+   * Room for someone in line: closes warm copies nobody is using (item: warm copies). machine: only those on it, null: any.
+   * @param {string|null} _machine
+   */
+  async function makeRoom(_machine) { /* no warm copies yet */ }
 
   /**
    * Opens a fresh copy. Launches are spaced out: several within a few
-   * seconds can leave one without its MCP connection.
-   * @param {Project} project @param {string} label @param {{intent?: string, rawArgs?: Record<string, *>}} callCtx
+   * seconds can leave one without its MCP connection. On a full Mac it waits
+   * in the test copies' line until room frees (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM).
+   * @param {Project} project @param {string} label @param {RunCallCtx} callCtx @param {Group} group @param {(p: Group['phase']) => void} phase @param {() => void} onMove
    * @returns {Promise<{target: string, copy: Record<string, *>}>}
    */
-  function openCopy(project, label, callCtx) {
+  function openCopy(project, label, callCtx, group, phase, onMove) {
+    const waiter = { group, moved: onMove };
+    openQueue.push(waiter);
+    if (openQueue.length > 1 || roomWaiting() > 0) { phase('queued'); onMove(); }
     const run = openChain.then(async () => {
+      openQueue.splice(openQueue.indexOf(waiter), 1);
+      moved();
+      phase('opening');
       const wait = lastOpenAt + PLAYTESTS_SCRIPTED_OPEN_GAP_MS - now();
       if (lastOpenAt && wait > 0) {
         activity.decide({
@@ -240,15 +309,31 @@ export function createFeature(ctx) {
         });
         await sleep(wait);
       }
-      lastOpenAt = now();
       // The copy is named with the agent's own words, its intent (the user, 2026-12-05: "I want to see the
       // text the agent set the name of the playtest to"), as open_test_copy's copies are; the run's label without one.
+      lastOpenAt = now();
       const purpose = purposeFrom({ intent: callCtx.intent }) ?? label;
+      /** @type {import('../testCopies/copies.js').Room} */
+      const room = {
+        ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
+        giveUp: () => (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && deps.updatePending?.() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
+        onWait: (at) => {
+          const was = group.room;
+          group.room = at.position;
+          if (group.phase !== 'queued') phase('queued');
+          if (was !== at.position) onMove();
+        },
+        // The launch goes now: the gap counts from here, not from when the wait for room began.
+        onClaimed: () => { lastOpenAt = now(); group.room = null; phase('opening'); },
+        makeRoom: (machine) => makeRoom(machine),
+      };
       const reply = await need('testCopies').copies.open(
         { project: project.id, purpose, wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS },
-        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose } },
+        { ...(callCtx.intent ? { intent: callCtx.intent } : {}), rawArgs: { ...(callCtx.rawArgs ?? {}), purpose }, room },
       );
+      group.room = null;
       const value = valueOf(reply);
+      if (value?.ended) endForUpdate(label);
       const target = value?.opened?.target_studio_id;
       // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
       if (target) need('testCopies').copies.notePlaytest?.(String(target));
@@ -294,21 +379,21 @@ export function createFeature(ctx) {
     let mark = now();
     const lap = (/** @type {string} */ key) => { timing[key] = round((now() - mark) / SECOND); mark = now(); };
     /** @type {Group} this copy's share of the run, as result_of shows it */
-    const group = { phase: 'queued', doing: '', target: null, suites };
+    const group = { phase: 'opening', doing: '', target: null, suites, room: null };
     callCtx.groups?.push(group);
     const say = (/** @type {string} */ text) => { group.doing = text; callCtx.progress?.(text); };
     const phase = (/** @type {Group['phase']} */ p) => { group.phase = p; callCtx.placed?.(); };
-    if (running >= PLAYTESTS_SCRIPTED_MAX_COPIES) {
-      say(`waiting for a copy slot (${running} scripted copies open, the most at once)`);
-      phase('queued');
-    }
-    await takeSlot(label, () => !callCtx.started?.());
+    // In line: each move is a progress line with the place and the wait (positionOf, estimateSeconds).
+    const inLine = () => { if (group.phase !== 'queued') phase('queued'); say(lineText(group)); };
+    const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
+    await takeSlot(label, () => !callCtx.started?.(), group, inLine);
+    const slotAt = now();
     /** @type {string|null} */
     let target = null;
     try {
       say(`opening a test copy of ${project.name}`);
       phase('opening');
-      const opened = await openCopy(project, label, callCtx);
+      const opened = await openCopy(project, label, callCtx, group, phase, onMove);
       target = opened.target;
       group.target = target;
       phase('running');
@@ -419,6 +504,8 @@ export function createFeature(ctx) {
       say(target ? `closing ${target}` : 'done');
       // stop() may have closed it already.
       if (target && openCopies.has(target)) await closeCopy(target, label).catch(() => {});
+      // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
+      if (target) { holds.push(now() - slotAt); holds.splice(0, Math.max(0, holds.length - PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES)); }
       giveSlot();
       group.phase = 'done';
     }
@@ -594,9 +681,12 @@ export function createFeature(ctx) {
     const going = (entry?.groups ?? []).filter((g) => g.phase !== 'done');
     const state = going.some((g) => g.phase === 'running') ? 'running' : going.length && going.every((g) => g.phase === 'queued') ? 'queued' : 'opening';
     const doing = going.length ? going.map((g) => g.doing).filter(Boolean).join('; ') : entry?.doing ?? '';
+    // The front-most of its copies still in line: its place and about how long until it gets a copy.
+    const places = going.map(positionOf).filter((p) => p !== null);
+    const position = places.length ? Math.min(...places) : null;
     return {
       ok: true, run: run.id, state, project: run.project, startedAt: run.startedAt,
-      ...(doing ? { doing } : {}), copies: run.copies,
+      ...(doing ? { doing } : {}), ...(position !== null ? { queue: { position, estimatedWaitSeconds: estimateSeconds(position) } } : {}), copies: run.copies,
       ...(run.report ? { report: run.report } : {}),
       next: fill(PLAYTESTS_SCRIPTED_COLLECT_TEXT, { project: run.project, run: run.id, seconds: Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND) }),
     };
@@ -761,7 +851,7 @@ export function createFeature(ctx) {
 
   const tool = {
     name: 'run_playtest',
-    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id; collect the pass/fail JSON later with result_of (each call waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s). ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
+    description: `Run a game's scripted tests in your own test copy: PlayTest/${UNITS_FOLDER} in Edit mode, then PlayTest/${SUITES_FOLDER} in Play, then the copy closes. Runs in the background: it answers at once with a run id; collect the pass/fail JSON later with result_of (each call waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s). When the Mac is full it waits its turn in line, so never retry. ${PLAYTESTS_SCRIPTED_DESCRIPTION_HINT}.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -803,7 +893,7 @@ export function createFeature(ctx) {
     },
     injectHarness,
     /** For gateway_status (runPlaytest): copies in use or opening, and the cap. */
-    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length }),
+    summary: () => ({ running, maxCopies: PLAYTESTS_SCRIPTED_MAX_COPIES, runs: recent.filter((r) => r.state === 'running').length, inLine: slotQueue.length + openQueue.length + roomWaiting() }),
     /**
      * Background runs still going whose call has answered, for a pending update (the router's playtestsRunning): the update
      * waits for them by name, as it waits for a run_playtest call in flight. A queued one ends at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).

@@ -688,6 +688,24 @@ export const TEST_COPIES_ROOM_POLL_MS = 5_000;
 export const TEST_COPIES_PICK_SIGN_IN_WAIT_MS = 2_000;
 
 /**
+ * Copies waiting for room on a full machine take it in the order they asked: a newcomer queues behind anyone waiting
+ * and never takes room that frees ahead of them.
+ *
+ * Why: every waiter looked again whenever a copy closed, so whoever looked first won; runs retried in a busy loop and
+ *   about 120 run_playtest calls a day failed after the 60 s wait while others jumped ahead (2026-12-06). run_playtest
+ *   now waits in this line until room frees (PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM).
+ * Learned from: 2026-12-06 Daily Usage: 1,400 run_playtest calls, up to 12 threads at once
+ * Applies to: open_test_copy, run_playtest
+ */
+export const TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED = true;
+
+/**
+ * What open_test_copy is told when its TEST_COPIES_ROOM_WAIT_MS ran out while others were ahead of it in line
+ * (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED); {ahead} and {seconds}.
+ */
+export const TEST_COPIES_ROOM_QUEUE_TEXT = '{ahead} other test copies were waiting for room ahead of this call, and room did not reach it in the {seconds}s it waited. Call open_test_copy again to keep waiting; for scripted tests use run_playtest, which keeps its place in line.';
+
+/**
  * What agents are told when TEST_COPIES_ROOM_WAIT_MS runs out; {placeholders} are filled in at runtime.
  */
 export const TEST_COPIES_ROOM_WAIT_TEXT = '{full}, its limit, and none closed in the {seconds}s this call waited. Copies close as other agents finish: call open_test_copy again to keep waiting, or close yours first if you are done with it (close_studio).';

@@ -389,6 +389,51 @@ test('a copy closed with close_studio wakes an agent waiting for room at once', 
   assert.ok(s.activity.list().some((e) => e.type === 'test-copy' && /after waiting 2s/.test(e.message)), 'woken at the close, not at the next 5 s poll');
 });
 
+test('room is first come first served: run_playtest waits until room frees (no 60 s give-up) and hears its place; an update ends its wait', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  const holder = host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const t0 = s.clock.now();
+  const claimed = [];
+  // An agent's open_test_copy asks first; run_playtest asks 5 s later and waits for as long as it takes.
+  const first = s.open({ project: 'harbor', purpose: 'first' });
+  const places = [];
+  const runner = s.clock.sleep(5_000).then(() => s.tc.copies.open({ project: 'harbor', purpose: 'runner' }, {
+    room: { waitMs: Infinity, onWait: (at) => places.push(at.position), onClaimed: () => claimed.push(['runner', s.clock.now() - t0]) },
+  }));
+  // The holder closes at 30 s: the room is the first asker's, even though the runner looks too.
+  void s.clock.sleep(30_000).then(() => host.stopStudio(holder));
+  const a = await first;
+  assert.equal(a.ok, true, JSON.stringify(a));
+  assert.equal(a.purpose, 'first');
+  assert.equal(places[0], 2, 'the runner was second in line');
+  // The first copy closes after 5 minutes: the runner, still waiting well past TEST_COPIES_ROOM_WAIT_MS, takes it.
+  void s.clock.sleep(300_000).then(() => s.close(a.opened.target_studio_id));
+  const r = await runner;
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.ok(claimed[0][1] >= 300_000, `waited ${claimed[0][1]} ms, past the 60 s`);
+  assert.equal(places.at(-1), 1, 'first in line once the other copy had its room');
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
+
+  // An update: giveUp ends a wait with its reason, and the line moves on.
+  let reason = null;
+  const ended = s.tc.copies.open({ project: 'harbor', purpose: 'queued' }, { room: { waitMs: Infinity, giveUp: () => reason } });
+  void s.clock.sleep(20_000).then(() => { reason = 'The gateway is updating; nothing ran. Re-run in a few minutes.'; s.tc.copies.wakeWaiters(); });
+  assert.deepEqual(await ended, { ok: false, error: 'The gateway is updating; nothing ran. Re-run in a few minutes.', ended: true });
+  assert.equal(s.tc.copies.waitingForRoom(), 0);
+});
+
+test('an open_test_copy behind others in line is told so when its wait runs out', async () => {
+  const s = await setup(CAP(1));
+  const host = s.hosts.get('agent');
+  host.addProcess({ file: '/Users/tester/.rag/places/other-20261204-110000.v3.rbxl' }, 60);
+  const ahead = s.tc.copies.open({ project: 'harbor', purpose: 'ahead' }, { room: { waitMs: 120_000 } });
+  const behind = await s.clock.sleep(1_000).then(() => s.open({ project: 'harbor', purpose: 'behind' }));
+  assert.equal(behind.ok, false);
+  assert.match(behind.error, /^1 other test copies were waiting for room ahead of this call, and room did not reach it in the 60s it waited\. Call open_test_copy again/);
+  assert.equal((await ahead).ok, false, 'the one ahead ran out of its own wait later');
+});
+
 test('with two machines allowed, the one with fewer copies takes it', async () => {
   const s = await setup({
     machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'mac2', os: 'mac', remote: true }],

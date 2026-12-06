@@ -59,7 +59,7 @@ function setup({ projects, open, studio, now, turn, dataDir } = {}) {
     copies: {
       async open(args, callCtx) {
         calls.push({ tool: 'open_test_copy', args, callCtx });
-        if (open) { const r = await open(args, copyN); if (r) return r; }
+        if (open) { const r = await open(args, copyN, callCtx); if (r) return r; }
         const target = `agent:copy${++copyN}`;
         return { ok: true, purpose: args.purpose, opened: { ok: true, status: 'connected', target_studio_id: target } };
       },
@@ -376,7 +376,7 @@ test('run_playtest: when an update starts waiting, a run still queued for its fi
   const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
   while (s.feature.summary().running < 3) await new Promise((r) => setTimeout(r, 5));
   const queued = s.run({ project: 'Game', copies: 1 }, { intent: 'queued', progress: (t) => said[3].push(t) });
-  while (!said[3].some((l) => /waiting for a copy slot/.test(l))) await new Promise((r) => setTimeout(r, 5));
+  while (!said[3].some((l) => /waiting in line for a test copy: next, about 3 min/.test(l))) await new Promise((r) => setTimeout(r, 5));
 
   pending = true;
   s.feature.updateHeld();
@@ -599,7 +599,81 @@ test('run_playtest async: a run that ends before any copy answers whole; async: 
   assert.equal(whole.suites.passed, 2);
   const schema = s.feature.tools[0].inputSchema.properties;
   assert.equal(schema.async.type, 'boolean');
-  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id; collect the pass\/fail JSON later with result_of \(each call waits up to 45 s\)/);
+  assert.match(s.feature.tools[0].description, /Runs in the background: it answers at once with a run id; collect the pass\/fail JSON later with result_of \(each call waits up to 45 s\)\. When the Mac is full it waits its turn in line, so never retry\./);
+});
+
+// ------------------------------------------------------------ the line for a copy
+
+const until = async (fn) => { while (!fn()) await new Promise((r) => setTimeout(r, 5)); };
+
+test('run_playtest waits its turn: a freed slot passes to the first run in line, and each queued run shows its place and an estimated wait', async () => {
+  const { projects } = oneProject(tmp());
+  const gates = [];
+  let free = false;
+  const s = setup({ projects, turn: async () => { if (!free) await new Promise((r) => gates.push(r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}` }));
+  await until(() => gates.length === 3);
+  const start = async (intent) => JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game' }, { intent })));
+  const a = await start('A');
+  const b = await start('B');
+  assert.equal(a.state, 'queued');
+  assert.deepEqual(a.queue, { position: 1, estimatedWaitSeconds: 180 }, 'next in line: one round of copies, 180 s before any copy finished');
+  assert.deepEqual(b.queue, { position: 2, estimatedWaitSeconds: 180 });
+  assert.match(b.doing, /^waiting in line for a test copy: 1 ahead, about 3 min$/);
+  assert.equal(s.feature.summary().inLine, 2);
+
+  // Run 0 ends: its slot goes to A, the first in line, never to a run arriving later.
+  gates[0]();
+  await until(() => s.calls.filter((c) => c.tool === 'open_test_copy').length === 4);
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy')[3].args.purpose, 'A');
+  const bNow = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: b.run }, {})));
+  assert.equal(bNow.state, 'queued');
+  assert.equal(bNow.queue.position, 1, 'B moved up');
+  assert.equal(s.feature.summary().running, 3, 'the slot passed on: still three copies at once');
+
+  free = true;
+  for (const g of gates.splice(0)) g();
+  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true);
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  assert.equal(s.feature.summary().running, 0);
+  assert.deepEqual(s.feature.runs.list().slice(0, 2).map((r) => [r.intent, r.state]), [['B', 'passed'], ['A', 'passed']]);
+});
+
+test('run_playtest on a full Mac waits in the test copies\' line with no give-up, shows its place there, and ends if an update starts while it has no copy', async () => {
+  const { projects } = oneProject(tmp());
+  let room;
+  let let_in;
+  const gate = new Promise((r) => { let_in = r; });
+  const s = setup({
+    projects,
+    open: async (_args, _n, callCtx) => {
+      room = callCtx.room;
+      room.onWait({ position: 2, machine: 'agent', open: 4, limit: 4 });
+      await gate;
+      const why = room.giveUp();
+      if (why) return { ok: false, error: why, ended: true };
+      room.onClaimed();
+      return undefined;
+    },
+  });
+  let pending = false;
+  s.feature.setHooks({ updatePending: () => pending });
+  const first = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game' }, { intent: 'waits for room' })));
+  assert.equal(room.waitMs, Infinity, 'never gives up after TEST_COPIES_ROOM_WAIT_MS');
+  assert.equal(first.state, 'queued');
+  assert.deepEqual(first.queue, { position: 2, estimatedWaitSeconds: 180 });
+  assert.match(first.doing, /waiting in line for a test copy: 1 ahead/);
+  let_in();
+  const done = JSON.parse(textOf(await s.feature.tools[0].handler({ project: 'Game', result_of: first.run, async: false }, {})));
+  await until(() => s.feature.runs.list()[0].state !== 'running');
+  assert.equal(s.feature.runs.list()[0].state, 'passed', JSON.stringify(done));
+
+  // An update while a run waits for room with no copy: it ends at once with the update's words (3bc00f7).
+  const t = setup({ projects, open: async (_args, _n, callCtx) => { room = callCtx.room; room.onWait({ position: 1, machine: 'agent', open: 4, limit: 4 }); await new Promise((r) => setTimeout(r, 20)); const why = room.giveUp(); return why ? { ok: false, error: why, ended: true } : undefined; } });
+  t.feature.setHooks({ updatePending: () => true });
+  const ended = await t.run({ project: 'Game' });
+  assert.equal(ended.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
+  assert.ok(t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'));
 });
 
 // ------------------------------------------------------------ harness helpers

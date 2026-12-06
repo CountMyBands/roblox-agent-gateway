@@ -33,7 +33,7 @@ import {
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
-  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
+  TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
   TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT,
@@ -80,6 +80,13 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
  * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean}} CopyRecord
+ *
+ * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
+ * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
+ * @property {() => string|null|undefined} [giveUp]  a reason to stop waiting now (an update), answered as the error
+ * @property {(at: {position: number, machine: string, open: number|null, limit: number|null}) => void} [onWait]  its place in line, after each look
+ * @property {() => void} [onClaimed]  room was found: the copy is being made
+ * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
  */
 
 const MINUTE = 60 * 1000;
@@ -450,38 +457,70 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     return { refusal: refuse({ rule: 'playtests.allowed', summary: `Refused a test copy: no machine can take one (${reasons.join('; ')})`, agentText: AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE, detail: { reasons: reasons.join('; '), hub: router.hub() ? `'${router.hub()}'` : 'the hub' } }) };
   }
 
+  /** @type {object[]} copies waiting for room, first come first served (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) */
+  const roomQueue = [];
+
   /**
-   * Picks a machine and takes a slot on it, waiting up to
-   * TEST_COPIES_ROOM_WAIT_MS while every machine that could take the copy is
-   * full. The caller must release the slot (starting.delete) when done.
-   * @param {string|null} asked
+   * Picks a machine and takes a slot on it, waiting while every machine that
+   * could take the copy is full: up to TEST_COPIES_ROOM_WAIT_MS, or as long as
+   * room.waitMs says (run_playtest: until room frees). Waiters take room in
+   * the order they came (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED): a newcomer
+   * queues behind anyone waiting. room.giveUp ends the wait with its reason
+   * (an update); room.onWait hears the place in line after each look.
+   * The caller must release the slot (starting.delete) when done.
+   * @param {string|null} asked @param {Room} [room]
    * @returns {Promise<{machine: string, reach: Reach, slot: {machine: string, file: string|null}, waited: number}|{refusal: Record<string, *>}>}
    */
-  async function claim(asked) {
+  async function claim(asked, room = {}) {
     const started = now();
-    for (let attempt = 0; ; attempt++) {
-      const got = await oneAtATime(async () => {
-        const picked = await pickMachine(asked, attempt === 0);
-        if (!('machine' in picked)) return picked;
-        const slot = { machine: picked.machine, file: null };
-        starting.add(slot);
-        return { ...picked, slot };
-      });
-      const waited = now() - started;
-      if ('slot' in got) {
-        if (attempt > 0) activity.event({ type: 'test-copy', machine: got.machine, message: `room for a test copy on '${got.machine}' after waiting ${Math.round(waited / SECOND)}s` });
-        return { ...got, waited };
+    const waitMs = room.waitMs ?? TEST_COPIES_ROOM_WAIT_MS;
+    /** @type {object|null} this call's place in roomQueue once it waits */
+    let ticket = null;
+    try {
+      for (let attempt = 0; ; attempt++) {
+        // Someone came first: room that frees is theirs, so a newcomer does not even look.
+        const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && (ticket ? roomQueue[0] !== ticket : roomQueue.length > 0);
+        const got = behind ? null : await oneAtATime(async () => {
+          const picked = await pickMachine(asked, attempt === 0);
+          if (!('machine' in picked)) return picked;
+          const slot = { machine: picked.machine, file: null };
+          starting.add(slot);
+          return { ...picked, slot };
+        });
+        const waited = now() - started;
+        if (got && 'slot' in got) {
+          if (attempt > 0) activity.event({ type: 'test-copy', machine: got.machine, message: `room for a test copy on '${got.machine}' after waiting ${Math.round(waited / SECOND)}s` });
+          return { ...got, waited };
+        }
+        if (got && 'refusal' in got) return got;
+        if (!ticket) {
+          ticket = {};
+          roomQueue.push(ticket);
+        }
+        const ahead = roomQueue.indexOf(ticket);
+        const fullText = got ? got.full.map((f) => `'${f.machine}' already has ${f.open} test copies open`).join('; ') : `${ahead} test ${ahead === 1 ? 'copy is' : 'copies are'} already waiting for room`;
+        const first = got?.full[0];
+        const detail = { machine: first?.machine ?? asked ?? '', open: first?.open ?? null, limit: first?.limit ?? null, seconds: Number.isFinite(waitMs) ? Math.round(waitMs / SECOND) : null, ahead };
+        if (attempt === 0) {
+          activity.decide({ rule: 'testCopies.maxPerMachine', action: 'hold', machine: detail.machine || undefined, summary: `Holding a test copy ${detail.seconds === null ? 'until room frees' : `up to ${detail.seconds}s`}: ${fullText}${got ? ', its limit' : ''}`, detail });
+        }
+        room.onWait?.({ position: ahead + 1, machine: detail.machine, open: detail.open, limit: detail.limit });
+        const why = room.giveUp?.();
+        if (why) return { refusal: { ok: false, error: why, ended: true } };
+        if (waited >= waitMs) {
+          const agentText = fill(got ? TEST_COPIES_ROOM_WAIT_TEXT : TEST_COPIES_ROOM_QUEUE_TEXT, { full: fullText, ahead, seconds: Math.round(waited / SECOND) });
+          return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine || undefined, summary: `Refused a test copy: ${fullText}${got ? ', its limit,' : ','} after waiting ${Math.round(waited / SECOND)}s`, agentText, detail }) };
+        }
+        // Room may be freed by closing a copy nobody is using (run_playtest's warm copies).
+        if (got && first) await room.makeRoom?.(first.machine);
+        await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, waitMs - waited));
       }
-      if ('refusal' in got) return got;
-      const fullText = got.full.map((f) => `'${f.machine}' already has ${f.open} test copies open`).join('; ');
-      const detail = { machine: got.full[0].machine, open: got.full[0].open, limit: got.full[0].limit, seconds: Math.round(TEST_COPIES_ROOM_WAIT_MS / SECOND) };
-      if (attempt === 0) {
-        activity.decide({ rule: 'testCopies.maxPerMachine', action: 'hold', machine: detail.machine, summary: `Holding a test copy up to ${detail.seconds}s: ${fullText}, its limit`, detail });
+    } finally {
+      // Leaving the line (room taken, refused or given up) lets the next one look at once.
+      if (ticket) {
+        roomQueue.splice(roomQueue.indexOf(ticket), 1);
+        wake();
       }
-      if (waited >= TEST_COPIES_ROOM_WAIT_MS) {
-        return { refusal: refuse({ rule: 'testCopies.maxPerMachine', machine: detail.machine, summary: `Refused a test copy: ${fullText}, its limit, after waiting ${Math.round(waited / SECOND)}s`, agentText: fill(TEST_COPIES_ROOM_WAIT_TEXT, { full: fullText, seconds: Math.round(waited / SECOND) }), detail }) };
-      }
-      await nap(Math.min(TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS - waited));
     }
   }
 
@@ -490,7 +529,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Makes, delivers and opens a copy. Answers v2's shape plus `purpose`.
    * @param {Record<string, *>} args the call's arguments (intent may already be stripped)
-   * @param {{intent?: string, rawArgs?: Record<string, *>}} [callCtx] the raw call, so the purpose can fall back to its intent
+   * @param {{intent?: string, rawArgs?: Record<string, *>, room?: Room}} [callCtx] the raw call, so the purpose can fall back to its intent; room: how a caller inside the gateway waits for room
    */
   async function open(args = {}, callCtx = {}) {
     const purpose = purposeFrom({ ...args, intent: callCtx.intent ?? callCtx.rawArgs?.intent ?? args.intent });
@@ -516,8 +555,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       reach = r;
     } else {
-      const picked = await claim(asked);
+      const picked = await claim(asked, callCtx.room);
       if ('refusal' in picked) return picked.refusal;
+      callCtx.room?.onClaimed?.();
       const { slot } = picked;
       try { return await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited }); } finally {
         starting.delete(slot);
@@ -975,7 +1015,13 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /** Copies open or being made on a machine, as testCopies.maxPerMachine counts them (the Devices card's "N of M"). @param {string} machine */
   const openCount = (machine) => openOn(machine);
 
-  return { open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download };
+  return {
+    open, build, saveLatest, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
+    /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
+    wakeWaiters: wake,
+    /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */
+    waitingForRoom: () => roomQueue.length,
+  };
 }
 
 /** @typedef {ReturnType<typeof createTestCopies>} TestCopies */

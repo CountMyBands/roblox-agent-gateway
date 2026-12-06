@@ -1132,6 +1132,38 @@ export const PLAYTESTS_SCRIPTED_RECENT_RUNS = 200;
 export const PLAYTESTS_SCRIPTED_ASYNC_DEFAULT = true;
 
 /**
+ * run_playtest waits in the test copies' line (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED) until the Mac has room, instead
+ * of giving up after TEST_COPIES_ROOM_WAIT_MS. A run still in line with no copy ends when an update starts waiting
+ * (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+ *
+ * Why: about 120 runs a day ended with "'agent' already has 4 test copies open, its limit, and none closed in the 60s"
+ *   and their threads retried in a busy loop, losing their place each time (Daily Usage, 2026-12-06). Runs go in the
+ *   background (PLAYTESTS_SCRIPTED_ASYNC_DEFAULT), so waiting costs the caller nothing.
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM = true;
+
+/**
+ * The wait estimate's guess at how long one copy holds its slot (s), before any copy has finished since the start.
+ *
+ * Why: a copy takes about 2 to 4 minutes from opening to closed (Daily Usage, 2026-12-06: median call 4.1 min, most of it the copy);
+ *   after the first copies the estimate uses their own times (PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES).
+ * v2: none: new in v3
+ * Applies to: run_playtest (queue position and estimated wait)
+ */
+export const PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS = 180;
+
+/**
+ * How many recent copies the wait estimate averages (how long each held its slot).
+ *
+ * Why: recent enough to follow the afternoon rush, enough not to swing on one slow run (2026-12-06).
+ * v2: none: new in v3
+ * Applies to: run_playtest (estimated wait)
+ */
+export const PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES = 20;
+
+/**
  * How long result_of waits for a running run to end before answering with its state (ms).
  *
  * Why: long enough that a caller collecting a run near its end gets the answer in one call, short enough that its turn
