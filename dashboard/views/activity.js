@@ -468,7 +468,7 @@ export async function mount(ctx) {
               const lPct = Math.min(100 - wPct, Math.max(0, (100 * (opened - start)) / WINDOW_PAST));
               return h('div', {
                 class: 'act-lane click', role: 'button', tabindex: 0,
-                onclick: () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: '#/activity' }),
+                onclick: () => ctx.jumpTo(`#/devices/copy/${encodeURIComponent(c.target)}`, { fromLabel: 'Activity', fromHash: location.hash }),
               },
               h('span', { class: 'act-lane-l' },
                 h('span', { class: 'act-lane-n' }, icon('flask', `act-flask${active ? ' on' : ''}`), c.purpose || 'Test copy'),

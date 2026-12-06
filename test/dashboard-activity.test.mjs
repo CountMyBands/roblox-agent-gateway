@@ -120,3 +120,11 @@ test('app-error events show as App with the error style and count under failed',
   assert.equal(A.feedRows(entries, { filter: 'failed' }, labels).length, 1);
   assert.equal(A.feedCounts(entries).failed, 1);
 });
+
+test("Activity's links back carry the filter you were on: no jump sets a fixed '#/activity' return (QA 2026-12-06: the Playtests strip lost ?filter=all)", async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../dashboard/views/activity.js', import.meta.url), 'utf8');
+  const jumps = src.split('\n').filter((line) => line.includes('ctx.jumpTo('));
+  assert.ok(jumps.length >= 3, 'the view still links to Devices and Settings');
+  for (const j of jumps) assert.match(j, /fromHash: location\.hash/, j);
+});
