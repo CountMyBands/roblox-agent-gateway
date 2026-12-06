@@ -1411,7 +1411,9 @@ export async function mount(ctx) {
       for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !issues.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
       const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
       const acct = m.studioAccount ?? null;
-      const hasMachineTech = true; // at least how the gateway reaches it
+      // the user 2026-12-06: short facts go on the line under the title, not in a Technical fold; the fold is only for raw error text.
+      const machineFacts = [c.hub ? 'Hub' : linkText(m.reach), acct?.account ? String(acct.account) : null].filter(Boolean).join(' · ');
+      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct?.error);
       render(panelEl,
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
@@ -1421,7 +1423,7 @@ export async function mount(ctx) {
                 c.label,
                 c.state.pairAgain ? h('span', { class: 'dot bad dv-pdot', 'data-tip': c.state.error?.tip || pairingCopy(m).short, 'aria-label': 'Needs pairing' }) : null),
               c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
-            c.hub ? h('div', { class: 'psub' }, 'Hub') : null,
+            machineFacts ? h('div', { class: 'psub', title: acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null) }, machineFacts) : null,
             h('div', { class: 'dv-phead-acts' },
               m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
@@ -1471,12 +1473,7 @@ export async function mount(ctx) {
             }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null,
           hasMachineTech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
-            h('dl', { class: 'tech-kv dv-kv' },
-              [h('dt', null, 'Reached'), h('dd', null, c.hub ? 'This PC' : linkText(m.reach))],
-              acct?.account ? [h('dt', null, 'Studio account'), h('dd', null, String(acct.account))] : null,
-              acct?.mcpServer ? [h('dt', null, 'MCP server'), h('dd', { class: 'mono' }, String(acct.mcpServer))] : null,
-              acct?.why ? [h('dt', null, 'Note'), h('dd', null, String(acct.why))] : null,
-              acct?.error ? [h('dt', null, 'Error'), h('dd', { class: 'mono' }, String(acct.error))] : null),
+            acct?.error ? h('p', { class: 'mono dv-said-tech' }, String(acct.error)) : null,
             machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))) : null));
       return;
     }
@@ -1508,7 +1505,8 @@ export async function mount(ctx) {
             h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
             h('div', { class: 'psub' },
               rojoMark(12),
-              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
+              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null,
+              entry?.port ? h('span', { class: 'dv-facts' }, ` · port ${entry.port}`) : null),
             h('div', { class: 'dv-phead-acts' },
               !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
               running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'restart') }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null,
@@ -1563,9 +1561,8 @@ export async function mount(ctx) {
                   onclick: () => void installPluginFromRojo(sel.said.action, sel.id),
                 }, sel.busy === 'install' ? 'Installing…' : 'Install')
                 : null) : null,
-          (entry?.port || sel.said?.tech) ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+          sel.said?.tech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
-            entry?.port ? h('dl', { class: 'tech-kv' }, h('dt', null, 'Port'), h('dd', { class: 'mono' }, String(entry.port)), h('dt', null, 'Project ID'), h('dd', { class: 'mono' }, sel.id)) : null,
             sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null) : null));
       return;
     }
@@ -1648,11 +1645,14 @@ export async function mount(ctx) {
       return null;
     };
 
+    const winFacts = [up ? `up ${up}` : null, pid ? `PID ${pid}` : null, s?.place?.id ? `place ${s.place.id}` : null].filter(Boolean).join(' · ');
     const subBits = [
       sel.prev ? [h('button', { class: 'tcard-link', onclick: () => selectThing(sel.prev.kind, sel.prev.id) }, '← Back'), ' · '] : null,
       gameName && !displayName.includes(gameName) ? `${gameName} · ` : (startPage ? 'No place open · ' : ''),
       'on ',
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
+      // the user 2026-12-06: the window's few facts on this line, quiet, instead of a Technical fold.
+      winFacts ? h('span', { class: 'dv-facts', title: c?.file || null }, ` · ${winFacts}`) : null,
     ];
 
     // "Agent working" is the agent card's green dot below; the header doesn't repeat it.
@@ -1726,17 +1726,10 @@ export async function mount(ctx) {
               class: 'tcard-link',
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
             }, 'View in Activity ›') : null)) : null,
-        // Technical details folded cleanly at the bottom
-        h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
+        // Only a failure's raw words fold under Technical (its facts are on the line under the title).
+        sel.said?.tech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
           h('summary', null, 'Technical ▸'),
-          h('dl', { class: 'tech-kv dv-kv' },
-            pid ? [h('dt', null, 'PID'), h('dd', { class: 'mono' }, String(pid))] : null,
-            up ? [h('dt', null, 'Up'), h('dd', null, up)] : null,
-            s?.place?.id ? [h('dt', null, 'Place ID'), h('dd', { class: 'mono' }, String(s.place.id))] : null,
-            c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null,
-            s?.pluginProblem?.reason ? [h('dt', null, 'Plugin'), h('dd', { class: 'mono' }, String(s.pluginProblem.reason))] : null,
-            s?.health?.reason ? [h('dt', null, 'Health'), h('dd', { class: 'mono' }, [s.health.reason, ...(Array.isArray(s.health.also) ? s.health.also : [])].join(', '))] : null),
-          sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null)));
+          h('p', { class: 'mono dv-said-tech' }, sel.said.tech)) : null));
   }
 
   applyRoute(ctx.rest);

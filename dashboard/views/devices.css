@@ -196,6 +196,8 @@
 .dv-alert.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line-2)); background: color-mix(in srgb, var(--warn) 8%, var(--page)); }
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
+/* A panel's few facts on the line under its title (the user 2026-12-06: no Technical fold for PID / up / place). */
+.dv-phead .psub .dv-facts { color: var(--faint); font-variant-numeric: tabular-nums; }
 .dv-alert .dv-alert-since { color: var(--muted); font-weight: 400; white-space: nowrap; }
 
 /* Agent ("Claude Code") card on Test Copy / Studio window panel */
