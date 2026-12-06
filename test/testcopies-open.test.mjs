@@ -564,3 +564,14 @@ test('TEST_COPIES_OPEN_FAILED_PLAIN: a copy that failed to open says so plainly 
   assert.equal(r.opened.status, 'failed');
   assert.match(r.next, /^The test copy failed to open on agent, so there is no copy to playtest in\. Do not use another window \(not the user's own Studios, not one on its Start Page\)/);
 });
+
+test("a copy's game comes from its record, else from its file's project name, so it is never an Unidentified Studio", async () => {
+  const s = await setup();
+  const r = await s.open({ project: 'harbor', purpose: 'check names' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const target = r.opened.target_studio_id;
+  assert.deepEqual([s.tc.copies.testCopyOf(target).project, s.tc.copies.testCopyOf(target).placeId], ['Hollow Game', String(PLACE)]);
+  // No record of it (an older gateway's copy, or one forgotten): the file's name still names its game.
+  const fresh = createTestCopies({ ...s, dataDir: fs.mkdtempSync(path.join(s.dataDir, 'fresh-')), now: s.clock.now, deps: { launch: s.launch, projects: { find: () => ({ error: 'x' }), list: () => [{ id: 'harbor', name: 'Hollow Game' }, { id: 'h2', name: 'Hollow' }] } } });
+  assert.deepEqual([fresh.copies.testCopyOf(target).project, fresh.copies.testCopyOf(target).placeId], ['Hollow Game', null], 'the longest project name the file starts with');
+});

@@ -102,10 +102,16 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                                  // (features/signIn/studioMcp.js); null when it can't be read (a remote Windows PC, a paired device)
                alerts: [{ id: 'studioMcpOff'|'copiesNotConnecting', sev: 'crit', text, cause, since }],   // red: the user must act ([] when fine).
                                  // studioMcpOff: SIGN_IN_STUDIO_MCP_OFF (cause: why the gateway did not turn it on); copiesNotConnecting: TEST_COPIES_NOT_CONNECTING_AFTER (cause: the likely one)
+               health,           // Health|null (features/deviceHealth): its worst problem. reason 'mcpDisconnected' (the gateway can't reach it) | 'relayMisconfigured'
+                                 // (the hub refused its app's device protocol; fix 'updateApp') | 'mcpOff' (Studio's MCP server off for the signed-in account) | 'copiesNotConnecting'
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],
   links:   [{ machineId, transport: 'thisPC'|'ssh', state: 'inUse'|'standby'|'offline' }],
   studios: [{ id, machine, name, place: {id, universeId, name}|null, project, kind: 'user'|'testCopy', purpose?, status, inUse, heldBy, rojo, openedAt, lastCallAt, lastAgentCallAt, pluginRestart?, pluginProblem? }],   // lastAgentCallAt: an agent's last tool call in it (the gateway's own probes don't count);
                                  // pluginProblem: {reason: 'oldPlugin', text} while its plugin was refused for no machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): offer Restart
+                                 // health: Health|null, its worst problem. reason 'mcpDisconnected' (Studio's MCP stopped answering it; fix 'restart') | 'pluginOld' (fix 'restart')
+                                 // | 'relayMisconfigured' (its copy relay check fell back to the inline path; text names the setting; fix null)
+                                 // Health = { reason, text, fix: 'restart'|'updateApp'|null, since (ISO), also: [reason] } (fix 'restart' = POST /studio-action {action: 'restart'});
+                                 // each reason is written to Activity (type 'health') once when it starts and once when it clears (HEALTH_STATUS_CHECK_EVERY_MS)
   testCopies: [ListedCopy],   // features/testCopies/README.md: purpose, state, placeId, project, ..., plus closesAt (lastUsedAt + TEST_COPIES_IDLE_CLOSE_MINUTES while open)
   rojo: [{ project, holder, also, name, label, host, port, state, link, syncing, syncDown, placeIds }],   // the Rojo feature's api.map(), plus the project's servePlaceIds; link: how the holder gets it ('thisPC'|'sshTunnel'|'tailscale'|'lan'; 'thisPC' while idle); syncing.tunnel: {state, error?} for an SSH tunnel; syncDown: {studioId, label, machine, since (ISO), retrying, tries} while its sync dropped on its own over ROJO_SYNC_DOWN_ALERT_MS ago and is not back (colour the project's row and its window's row: the user must act; retrying false = the gateway gave up), else null; candidates: [{target_studio_id, compatible, why?}] the edit windows it could sync into (compatible false: another game, ROJO_CONNECT_SAME_GAME_ONLY)
 }

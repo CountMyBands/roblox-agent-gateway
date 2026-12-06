@@ -530,7 +530,8 @@ export function resolveStudios(studios, processes) {
       // TEST_COPIES_AGENT_NAME: "<game> (test copy)[: <short purpose>]", never the .rbxl file name.
       const project = s.testCopy?.project && !/^\d+$/.test(String(s.testCopy.project)) ? String(s.testCopy.project) : null;
       const purpose = String(s.testCopy?.purpose ?? '').trim();
-      agentName = TEST_COPIES_AGENT_NAME.replace('{game}', project || cleanPlace || 'Unidentified Studio')
+      const fromPlace = posInt(s.testCopy?.placeId) ? `Place ${s.testCopy?.placeId}` : null;
+      agentName = TEST_COPIES_AGENT_NAME.replace('{game}', project || cleanPlace || fromPlace || 'Unidentified Studio')
         + (purpose && purpose.length <= TEST_COPIES_AGENT_NAME_PURPOSE_MAX_CHARS ? `: ${purpose}` : '');
     } else if (owner === 'playSession' && ps) {
       displayName = playSessionLabel(ps.role, ps.playerNumber, ps.parentName);

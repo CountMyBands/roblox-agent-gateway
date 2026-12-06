@@ -665,7 +665,22 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const opened = launcher.openedAs(String(targetStudioId || ''));
     const f = opened?.place?.file;
     if (!opened || !f || !(opened.testCopy || isTestCopyFile(f))) return null;
-    return { machine: opened.machine, file: f, pid: opened.pid, purpose: registry.get(keyOf(opened.machine, f))?.purpose ?? null };
+    const record = registry.get(keyOf(opened.machine, f));
+    // Its game for the Studio list's name ("<game> (test copy)"): a local copy's own PlaceId is 0, so it comes from
+    // the record, else from the project whose name the file starts with.
+    return {
+      machine: opened.machine, file: f, pid: opened.pid, purpose: record?.purpose ?? null,
+      project: record?.project ?? projectOfFile(f), placeId: record?.placeId ?? null,
+    };
+  }
+
+  /** The project a copy's file was named after ("<project slug>-<stamp>..."), or null. @param {string} file */
+  function projectOfFile(file) {
+    const name = baseName(file).toLowerCase();
+    const found = (deps.projects?.list?.() ?? []).map((p) => /** @type {{name: string}} */ (p)).filter((p) => name.startsWith(`${slug(p.name)}-`));
+    // The longest matching slug wins ("hollow-game-2" over "hollow-game").
+    found.sort((a, b) => slug(b.name).length - slug(a.name).length);
+    return found[0]?.name ?? null;
   }
 
   /** @param {string} machine @param {string} file @returns {boolean} it was listed */

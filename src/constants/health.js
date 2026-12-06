@@ -420,3 +420,56 @@ export const HEALTH_RESTART_WHEN_ALL_STUCK = true;
  * Applies to: run_playtest, rojo_connect
  */
 export const HEALTH_FORWARD_TIMEOUT_MAX_MS = HEALTH_LONG_CALL_TIMEOUT_MS;
+
+// ------------------------------------------- Devices health status (the user, 2026-12-06)
+
+/**
+ * Each Studio window and machine on Devices carries one health status, its worst problem with a fix action:
+ * pluginOld, mcpDisconnected, mcpOff, copiesNotConnecting or relayMisconfigured; each logged to Activity once when
+ * it starts and once when it clears.
+ *
+ * Why: the user: "Add status in device for not having the right plugin / mcp disconnected / relay protocol
+ * misconfigured". On 2026-12-05 a new account's MCP switch was off for 30 minutes with nothing on Devices saying so.
+ * Learned from: orchestrator, 2026-12-06 (Devices health)
+ * Applies to: the dashboard's Devices (GET /api/devices-map studios[].health, machines[].health)
+ */
+export const HEALTH_STATUS_CHECK_EVERY_MS = 15_000;
+
+/**
+ * A window Studio's MCP lists but that has stopped answering (unresponsive or quarantined).
+ *
+ * Why: Its calls fail or hang until Studio is restarted; Devices says so with a Restart.
+ * Learned from: orchestrator, 2026-12-06 (Devices health: "mcp disconnected")
+ * Applies to: the dashboard's Devices (studios[].health reason mcpDisconnected)
+ */
+export const HEALTH_STATUS_WINDOW_NOT_ANSWERING = true;
+
+/**
+ * What Devices says for HEALTH_STATUS_WINDOW_NOT_ANSWERING.
+ */
+export const HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT = "Studio's MCP isn't answering in this window. Restart it.";
+
+/**
+ * A machine the gateway can't reach: its StudioMCP, its SSH link or its app is down.
+ *
+ * Why: Nothing on that machine can be used until it is back; Devices says so with Reconnect.
+ * Learned from: orchestrator, 2026-12-06 (Devices health: "mcp disconnected")
+ * Applies to: the dashboard's Devices (machines[].health reason mcpDisconnected)
+ */
+export const HEALTH_STATUS_MACHINE_DOWN = true;
+
+/**
+ * What Devices says for HEALTH_STATUS_MACHINE_DOWN; {placeholders} are filled in at runtime.
+ */
+export const HEALTH_STATUS_MACHINE_DOWN_TEXT = "{machine} isn't connected to the gateway.";
+
+/**
+ * A Studio whose copy relay check fell back to the slow inline path (the transfer feature's relayCause), or a
+ * machine whose app the hub refused for speaking another device protocol (DEVICES_PROTOCOL_VERSION).
+ *
+ * Why: the user's "relay protocol misconfigured": the relay a Studio reaches the gateway over (HTTP to the copy relay)
+ * or the protocol a machine's app speaks to the hub does not match, and only a setting or an app update fixes it.
+ * Learned from: orchestrator, 2026-12-06 (Devices health)
+ * Applies to: the dashboard's Devices (studios[].health and machines[].health reason relayMisconfigured)
+ */
+export const HEALTH_STATUS_RELAY = true;

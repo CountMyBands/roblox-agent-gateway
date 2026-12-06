@@ -54,6 +54,7 @@ import { createFeature as createTestCopies } from '../features/testCopies/index.
 import { createFeature as createUploads } from '../features/uploads/index.js';
 import { createKeys } from '../features/keys/index.js';
 import { createFeature as createTransfer } from '../features/transfer/index.js';
+import { createDeviceHealth } from '../features/deviceHealth/index.js';
 import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
@@ -431,7 +432,24 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const unsubscribeClosed = L.onWindowClosed((fullId) => S.closed(fullId));
   const unsubscribe = () => { unsubscribeGone(); unsubscribeClosed(); };
 
-  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status];
+  // Devices health status (HEALTH_STATUS_CHECK_EVERY_MS): each window's and machine's worst problem, from what the
+  // features already know, logged to Activity when it starts and when it clears.
+  const deviceHealth = createDeviceHealth({
+    activity, ...(deps.now ? { now: deps.now } : {}),
+    windows: () => S.snapshot().map((s) => ({
+      id: s.target_studio_id, machine: s.machine, notAnswering: s.health?.state !== 'ok',
+      pluginProblem: rojo.api.pluginProblem?.(s.target_studio_id) ?? null, relay: transfer.studioRelaySummary(s.target_studio_id),
+    })),
+    machines: () => [...router.backends.values()].map((b) => {
+      const off = signIn.studioMcp?.problem(b.id) ?? null;
+      return {
+        id: b.id, label: b.label, enabled: b.enabled, connected: b.state === 'connected',
+        mcpOff: off ? { text: off } : null, copies: L.copyStreaks?.alertOf(b.id) ?? null, protocol: devices.protocolRefusedOf?.(b.id) ?? null,
+      };
+    }),
+  });
+
+  const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status, deviceHealth];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
     hooks: {
@@ -461,7 +479,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth },
     info: () => ({ version: VERSION, port: listening }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -506,7 +524,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

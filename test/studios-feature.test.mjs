@@ -335,3 +335,14 @@ test('STUDIO_LAUNCH_START_PAGE_SETTLE_MS: startPageWindow finds a window listed 
   assert.equal(s.studios.ownerOf('pc:harbor'), 'user');
   assert.equal(s.studios.ownerOf('pc:nope'), 'unknown');
 });
+
+test('a test copy with no place of its own (PlaceId 0) is named by its project, else its source place, never "Unidentified Studio"', async () => {
+  const mac = fakeBackend('mac', [{ id: 'jb', name: 'jungle-base-20261206-010203.v3.rbxl' }, { id: 'old', name: 'x-20261206-010203.v3.rbxl' }], { remote: true });
+  const s = setup([mac], {
+    values: { machines: { mac: { 'playtests.allowed': true } } },
+    deps: { hooks: { testCopyOf: (id) => (id === 'mac:jb' ? { purpose: 'Retry GunStore', project: 'Jungle Base', placeId: '777' } : id === 'mac:old' ? { purpose: 'check', placeId: '777' } : null) } },
+  });
+  const out = await s.list();
+  assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:jb').name, 'Jungle Base (test copy): Retry GunStore');
+  assert.equal(out.studios.find((x) => x.target_studio_id === 'mac:old').name, 'Place 777 (test copy): check');
+});

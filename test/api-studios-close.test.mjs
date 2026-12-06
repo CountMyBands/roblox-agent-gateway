@@ -40,6 +40,9 @@ test("a window the gateway didn't open asks for the dashboard's confirm first, a
   const win = map.body.machines.find((x) => x.id === 'win');
   assert.deepEqual(win.alerts, []);
   assert.ok('studioAccount' in win && 'testCopiesOpen' in win);
+  // Devices health status: a healthy machine and window carry health: null.
+  assert.equal(win.health, null);
+  assert.ok(map.body.studios.every((s) => 'health' in s));
   const listed = JSON.parse(textOf(await m.call('list_roblox_studios', {})));
   assert.equal(listed.studios.some((s) => s.target_studio_id === 'win:harbor'), false, 'agents are not handed it either');
 });

@@ -40,6 +40,7 @@ import { DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
  * @property {ReturnType<typeof import('../features/rojo/index.js').createFeature>} [rojo]        without it the map lists the leases and /api/rojo is absent
  * @property {ReturnType<typeof import('../features/scripted/index.js').createFeature>} [scripted] run_playtest's recent runs (testRuns)
  * @property {ReturnType<typeof import('../features/devices/index.js').createFeature>} [devices]  list_devices' list, for GET /devices
+ * @property {import('../features/deviceHealth/index.js').DeviceHealth} [deviceHealth]  each window's and machine's health on /devices-map
  *
  * @typedef {{registry: import('../machines/registry.js').MachineRegistry, ssh: import('../machines/sshAdd.js').SshAdd, pairing: import('../machines/pairing.js').Pairing}} AddMachines
  */
@@ -204,6 +205,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       ...c, closesAt: c.state === 'open' && TEST_COPIES_IDLE_CLOSE_MINUTES > 0 ? new Date(Date.parse(c.lastUsedAt) + TEST_COPIES_IDLE_CLOSE_MINUTES * 60 * 1000).toISOString() : null,
     }));
     const signedIn = signIn.watch.summary();
+    // Devices health status: each window's and machine's worst problem, read fresh for this map.
+    const health = features.deviceHealth ?? null;
+    try { health?.refresh(); } catch { /* the map still answers */ }
     const entries = activity.list();
     /** @type {Map<string, string>} window → when an agent's tool call last ran in it (the gateway's own probes don't count) */
     const agentCalls = new Map();
@@ -255,6 +259,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         ...(rojo?.api.pluginRestart?.(s.target_studio_id) ? { pluginRestart: true } : {}),
         // Its plugin was refused lately for no valid machine secret (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS): {reason: 'oldPlugin', text}.
         ...(rojo?.api.pluginProblem?.(s.target_studio_id) ? { pluginProblem: rojo.api.pluginProblem(s.target_studio_id) } : {}),
+        // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
+        health: health?.windowOf(s.target_studio_id) ?? null,
       };
     });
     const enrichedCopies = copies.map((c) => {
@@ -307,6 +313,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
+        // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
+        health: health?.machineOf(b.id) ?? null,
         projects: [...groups.values()],
       };
     });

@@ -284,6 +284,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   const lastFrom = new Map();
   /** @type {Map<string, string>} when the hub last refused each machine's token (Devices: "Pair again"); gone once it connects */
   const tokenRefused = new Map();
+  /** @type {Map<string, {theirs: string, at: string}>} the protocol a machine's app spoke when the hub last refused it (DEVICES_PROTOCOL_VERSION); gone once it connects */
+  const protocolRefused = new Map();
   /** @type {Map<string, {start: number, count: number}>} each machine's app errors this minute (APP_ERRORS_TO_ACTIVITY_PER_MINUTE) */
   const appErrorsThisMinute = new Map();
 
@@ -625,6 +627,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   function protocolOk(socket, machine, m) {
     if (m?.type === 'hello' && Number(m.protocol) === DEVICES_PROTOCOL_VERSION) return true;
     const theirs = m?.type === 'hello' ? String(m.protocol ?? 'none') : 'none';
+    if (machine) protocolRefused.set(machine, { theirs: theirs.slice(0, SHOWN_CHARS), at: new Date(now()).toISOString() });
     rejectSocket(socket, machine, 'devices.DEVICES_PROTOCOL_VERSION', fill(DEVICES_PROTOCOL_VERSION_TEXT, { theirs, ours: DEVICES_PROTOCOL_VERSION }),
       `Refused ${machine ? `'${machine}''s` : 'an'} app: it speaks device protocol ${theirs}, the hub ${DEVICES_PROTOCOL_VERSION}`);
     return false;
@@ -702,6 +705,7 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     if (session.app.agentMcp) agentAt.set(machine, session.app.agentMcp);
     if (from) lastFrom.set(machine, from);
     tokenRefused.delete(machine);
+    protocolRefused.delete(machine);
     lastRefusal = '';
     // DEVICES_ONE_CONNECTION_PER_DEVICE: the newest wins, as in v2.
     const old = sessions.get(machine);
@@ -1175,6 +1179,8 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
     connected: (machine) => sessions.has(machine),
     /** When the hub last refused this machine's app's token, while it is not connected; else null. @param {string} machine */
     tokenRefusedAt: (machine) => (sessions.has(machine) ? null : tokenRefused.get(machine) ?? null),
+    /** The device protocol this machine's app spoke when the hub last refused it, while it is not connected; else null. @param {string} machine */
+    protocolRefusedOf: (machine) => (sessions.has(machine) ? null : protocolRefused.get(machine) ?? null),
     /** Where the device port listens ({port, local, lan}). */
     get listening() { return { ...listening }; },
     /** ws:// URL of the link on this PC (tests). */
