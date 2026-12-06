@@ -1095,6 +1095,24 @@ export async function mount(ctx) {
       const rows = c.groups.flatMap((g) => g.rows);
       const host = hostAction(c, { hub });
       const agentInfo = latestAgentFor(activityEntries, { machineId: c.id });
+      const studioRows = rows.filter((r) => r.kind === 'studio');
+      const copyRows = rows.filter((r) => r.kind === 'copy');
+      const rojoRows = rows.filter((r) => r.kind === 'rojo');
+      const panelSection = (title, items) => (items.length ? h('div', { class: 'dv-psec-group' },
+        h('div', { class: 'dv-psec' }, h('h3', null, title), h('span', { class: 'muted dv-pcount' }, String(items.length))),
+        h('ul', { class: 'dv-open' }, items.map((r) => {
+          const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
+          const fromText = r.kind === 'copy' ? (r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '')) : '';
+          return h('li', null, h('button', {
+            class: `dv-open-b${fromText ? ' two' : ''}`,
+            onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }),
+          },
+          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
+          fromText
+            ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText))
+            : h('span', { class: 'nm' }, r.name),
+          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
+        }))) : null);
       render(panelEl,
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
@@ -1127,16 +1145,9 @@ export async function mount(ctx) {
             h('div', { class: 'dv-agent-foot' },
               h('span', null, `Recent on ${c.label}`),
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
-          rows.length ? [
-            h('h3', null, 'Running here'),
-            h('ul', { class: 'dv-open' }, rows.map((r) => {
-              const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
-              return h('li', null, h('button', { class: 'dv-open-b', onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }) },
-                r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' ? icon('flask') : icon('studio'),
-                h('span', { class: 'nm' }, r.name),
-                h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
-            })),
-          ] : null));
+          panelSection('Studio windows', studioRows),
+          panelSection('Test copies', copyRows),
+          panelSection('Rojo projects', rojoRows)));
       return;
     }
 

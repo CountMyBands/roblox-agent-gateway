@@ -199,14 +199,19 @@
 .dv-agent-last { font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
 .dv-agent-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 7px; border-top: 1px solid var(--hair); font-size: 12px; color: var(--muted); }
 
+.dv-psec-group { display: flex; flex-direction: column; gap: 4px; }
+.dv-pcount { font-size: 12px; font-variant-numeric: tabular-nums; }
 .dv-open { list-style: none; margin: 0; padding: 0; }
 .dv-open li { border-bottom: 1px solid var(--hair); }
 .dv-open li:last-child { border-bottom: 0; }
 .dv-open-b { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 4px 4px; border: 0; background: none; color: var(--ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; border-radius: 4px; }
+.dv-open-b.two { padding: 6px 4px; }
 .dv-open-b:hover { background: var(--raised); color: var(--ink); }
 .dv-open-b > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
+.dv-open-b .nm2 { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; gap: 1px; }
 .dv-open-b .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dv-open-b .r { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.dv-open-b .from { font-size: 11.5px; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-open-b .r { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
 
 .dv-act-b { display: flex; gap: 7px; flex-wrap: wrap; }
 .dv-said { margin: 0; font-size: 12px; color: var(--muted); }
