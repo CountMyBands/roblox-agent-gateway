@@ -119,7 +119,7 @@ function scopesOf(body) {
  * @param {() => number} [o.now]
  */
 /**
- * The .ROBLOSECURITY value from what the user pasted, or null when it is plainly not one (QA 2026-12-06:
+ * The .ROBLOSECURITY value from what the user pasted, or null when it is plainly not one (QA pass:
  * "not a cookie" was saved). Takes the bare value, or "name=value" with quotes or a trailing ';'.
  * Roblox's cookie starts with its _|WARNING: banner; anything else must at least be one long token
  * with no spaces, so a future format still goes through and is checked with Roblox as it is saved.
