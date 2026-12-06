@@ -130,6 +130,15 @@ const LINE = {
 };
 
 /**
+ * The windows on a machine an agent is working in now (GET /api/devices-map studios' inUse), by name:
+ * turning that machine off cuts them off, so Settings asks first (QA 2026-12-06).
+ * @param {*} map @param {string} machine @returns {string[]}
+ */
+export function agentWindowsOn(map, machine) {
+  return (map?.studios ?? []).filter((s) => s?.machine === machine && s.inUse).map((s) => s.name || s.place?.name || 'a window');
+}
+
+/**
  * The four ways a Rojo project may reach another machine (rojo.links.allowed's items). This PC has no
  * switch: a Studio on the machine that holds the project always syncs over loopback (chooseLink in
  * src/core/rojoAccess.js ignores the item), so a switch there would do nothing.
@@ -394,7 +403,7 @@ const cache = { settings: null, status: null, map: null, tools: null, history: n
 /** @param {{rest: string[], overlay: () => HTMLElement, closeOverlay: () => void, navigate: (h: string) => void}} ctx */
 export async function mount(ctx) {
   const root = ctx.overlay();
-  const st = { route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, adding: false, focusAdd: false };
+  const st = { route: parseRoute(ctx.rest), highlight: ctx.query?.get('highlight') || '', didScrollHl: false, query: '', toolFilter: '', errors: new Map(), loadError: null, hubDialog: null, lockDialog: null, offDialog: null, adding: false, focusAdd: false };
   const hub = isHub();
   let alive = true;
 
@@ -449,9 +458,14 @@ export async function mount(ctx) {
     if (rule === 'tools.disabled') cache.tools = await get('/tools').catch(() => cache.tools);
   }
 
-  /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean}} body */
+  /** A new value, or with reset: back to the layer below (POST /settings/revert, a gateway decision). @param {string} rule @param {{scope?: string, target?: string, value?: *, reset?: boolean, unlock?: boolean, confirmed?: boolean}} body */
   async function write(rule, body) {
     const key = `${rule}|${body.target ?? ''}`;
+    // Turning a machine off while an agent works there asks first (offDialog); its button writes with confirmed.
+    if (rule === 'machines.enabled' && body.value === false && body.target && !body.confirmed) {
+      const working = agentWindowsOn(cache.map, body.target);
+      if (working.length) { st.offDialog = { body, working, busy: false }; draw(); return; }
+    }
     try {
       const where = { rule, scope: body.scope ?? 'global', ...(body.target ? { target: body.target } : {}), ...(body.unlock ? { unlock: true } : {}) };
       if (body.reset) await post('/settings/revert', where);
@@ -908,6 +922,31 @@ export async function mount(ctx) {
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'hubCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
   }
 
+  // -------------------------------------------------------------- turning off a machine an agent works on
+
+  function offDialog() {
+    const d = st.offDialog; if (!d) return null;
+    const close = () => { st.offDialog = null; draw(); };
+    const confirm = async () => {
+      if (d.busy) return;
+      d.busy = true;
+      st.offDialog = null;
+      await write('machines.enabled', { ...d.body, confirmed: true });
+    };
+    const name = nameOf(d.body.target);
+    const where = d.working.length === 1 ? d.working[0] : `${d.working.length} windows`;
+    return h('div', { class: 'scrim dlg-scrim', onclick: (e) => { if (e.target === e.currentTarget) close(); } },
+      h('div', {
+        class: 'window dlg hub-dlg off-dlg', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'off-dlg-t', 'aria-describedby': 'off-dlg-d',
+        onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
+      },
+      h('h2', { id: 'off-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), `Turn off ${name}?`),
+      h('div', { id: 'off-dlg-d', class: 'dlg-body' }, h('p', null, 'An agent is working in ', h('b', { class: 'ink' }, where), '. Turning it off cuts the agent off.')),
+      h('div', { class: 'dlg-actions' },
+        h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, 'Turn off'),
+        h('button', { type: 'button', class: 'btn primary', 'data-fk': 'offCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));
+  }
+
   // -------------------------------------------------------------- undoing a locked change (the same warning as editing it)
 
   /** @param {*} c @param {*} rule */
@@ -1008,7 +1047,7 @@ export async function mount(ctx) {
           h('header', { class: 'set-head' }, crumbs(), h('div', { class: 'set-head-r' }, headNote(),
             h('button', { type: 'button', class: 'set-close', 'aria-label': 'Close settings', 'data-tip': 'Close · Esc', onclick: () => ctx.closeOverlay() }, icon('close')))),
           h('div', { class: 'set-body' }, h('div', { class: 'set-col' }, body()))))),
-    hubDialog(), lockDialog());
+    hubDialog(), lockDialog(), offDialog());
 
     root.querySelector('.set-body').scrollTop = scroll;
     if (st.highlight && !st.didScrollHl) {
