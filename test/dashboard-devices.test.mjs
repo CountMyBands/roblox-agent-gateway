@@ -842,3 +842,19 @@ test('a copy whose project is a name, not a place id (the user 2026-12-06, "Pyra
   assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
 });
+
+test('a refused Move here reads as one short line naming machines as the user knows them; the whole sentence sits under Technical (QA 2026-12-06)', () => {
+  const err = (body) => Object.assign(new Error(body.error), { status: 409, body });
+  const names = { win: 'Windows PC', agent: "MacBook" };
+  const nameOf = (id) => names[id] ?? null;
+  const host = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_REMOTE_HOST_LINKS', error: "Rojo project 'hollow-game' is hosted on 'agent', and a project hosted there reaches only Studios on 'agent' itself or on the hub 'win' (over an SSH tunnel). Use a Studio on 'agent' or 'win'. (fixed in code: rojo.ROJO_REMOTE_HOST_LINKS)" }), nameOf);
+  assert.equal(host.text, "Syncs only into MacBook or Windows PC");
+  assert.match(host.technical, /hosted on 'agent'/);
+  const lan = D.syncRefusal(err({ ok: false, refused: true, reason: 'rojo.ROJO_LINKS_LAN_ENCRYPTED', error: "Rojo project 'hollow-game' reaches 'agent' over the LAN only encrypted, through the gateway app on a machine paired by code; 'agent' is reached over SSH, so it syncs over its SSH tunnel. Ask the user to allow the SSH tunnel (Settings, Rojo), or use a Studio on 'win'. (fixed in code: rojo.ROJO_LINKS_LAN_ENCRYPTED)" }), nameOf);
+  assert.equal(lan.text, "MacBook needs its SSH tunnel · allow it in Settings");
+  const other = D.syncRefusal(err({ ok: false, error: "Studios on 'agent' may not sync. Ask the user to change it in Settings." }), nameOf);
+  assert.equal(other.text, "Studios on MacBook may not sync");
+  assert.ok(!/'(agent|win)'/.test([host.text, lan.text, other.text].join(' ')), 'no raw machine ids in the line');
+  const plugin = D.syncRefusal(err({ ok: false, error: "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio." }), nameOf);
+  assert.deepEqual([plugin.text, plugin.action], ['Plugin not installed', 'install'], 'a fix-it error keeps its own line and button');
+});

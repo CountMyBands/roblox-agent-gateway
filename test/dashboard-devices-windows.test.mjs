@@ -146,6 +146,11 @@ test('Devices Mac card folds multi-client Server and player windows into their t
   assert.match(startPanel, /PID 6553/);
   assert.doesNotMatch(startPanel, /Not found/);
 
+  // A jump to plain #/devices (the sidebar) while a panel is open closes it: the URL and the panel agree (QA 2026-12-06).
+  assert.equal(await page.eval(`document.querySelector('.dv').classList.contains('panel-open')`), true);
+  await page.eval(`location.hash = '#/devices'`);
+  await page.waitFor(`!document.querySelector('.dv').classList.contains('panel-open')`, 5000, 'panel closes on #/devices');
+
   // Devices is Map-only (List view removed per the user's final pick).
   const hasListToggle = await page.eval(`[...document.querySelectorAll('.seg button')].some((x) => x.textContent.trim() === 'List')`);
   assert.equal(hasListToggle, false, 'Devices has no List view toggle');

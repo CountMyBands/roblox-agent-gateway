@@ -715,6 +715,33 @@ export function closeAskText(name, w) {
  * "(fixed in code: ...)" tail, which is for agents.
  * @param {*} e the ApiError (status, message, body) @returns {string}
  */
+/**
+ * What a refused Move here / Disconnect says: one short line naming machines as the user knows them (never 'agent' or
+ * 'win'); the gateway's whole sentence for agents goes under Technical (QA 2026-12-06).
+ * @param {*} e the ApiError @param {(id: string) => string|null} nameOf a machine id's name, or null when it is not one
+ * @returns {{text: string, technical: string|null, reason: string|null, action: string|null}}
+ */
+export function syncRefusal(e, nameOf) {
+  const err = describeError(e, 'Could not move sync.');
+  const raw = String(e?.body?.error ?? e?.message ?? '').trim();
+  const why = `${e?.body?.reason ?? ''} ${raw}`;
+  const name = (/** @type {string} */ id) => nameOf(id) ?? id;
+  let text = null;
+  if (/ROJO_REMOTE_HOST_LINKS/.test(why)) {
+    const m = raw.match(/hosted on '([^']+)'[\s\S]*?hub '([^']+)'/);
+    if (m) text = `Syncs only into ${name(m[1])} or ${name(m[2])}`;
+  } else if (/ROJO_LINKS_LAN_ENCRYPTED/.test(why)) {
+    const m = raw.match(/reaches '([^']+)'/);
+    if (m) text = `${name(m[1])} needs its SSH tunnel · allow it in Settings`;
+  }
+  if (!text && !err.action) {
+    // Any other refusal: its first sentence, machine ids in names.
+    text = err.text.split(/(?<=[.;])\s+/)[0].replace(/[.;]$/, '').replace(/'([\w.-]+)'/g, (all, id) => nameOf(id) ?? all);
+  }
+  if (!text) return err;
+  return { ...err, text, technical: err.technical ?? (raw && raw !== text ? raw : null) };
+}
+
 export function closeErrorText(e) {
   if (e?.body?.reason === 'playtest_running') return 'A playtest is running in this window';
   // An older gateway's close_studio words for agents (40bfa6a sends userError instead): only Close says "close it".
@@ -1002,6 +1029,14 @@ export async function mount(ctx) {
     }
   };
   window.addEventListener('rag:subroute', onSubroute);
+  // Opening a panel pushes its hash without a hashchange, so the shell's last route can still read "#/devices" and a
+  // jump to plain #/devices (the sidebar) sends no subroute: close the panel here so the URL and the panel agree (QA 2026-12-06).
+  const onHash = () => {
+    if (!sel) return;
+    const path = location.hash.replace(/^#/, '').split('&').find((p) => p.startsWith('/devices'));
+    if (path !== undefined && path.split('?')[0].replace(/\/+$/, '') === '/devices') { sel = null; lastSig = ''; draw(); }
+  };
+  window.addEventListener('hashchange', onHash);
 
   const onKey = (e) => {
     if (e.key === 'Escape' && sel && !document.querySelector('#overlay .scrim') && !document.querySelector('#jump .jump-scrim')) {
@@ -1165,7 +1200,7 @@ export async function mount(ctx) {
       notifyShell();
     } catch (e) {
       if (sel) {
-        const err = describeError(e, 'Could not move sync.');
+        const err = syncRefusal(e, (id) => { const m = (data?.machines ?? []).find((x) => x.id === id); return m ? machineName(m.label, id) : null; });
         sel.said = {
           ok: false,
           calm: true,
@@ -1742,6 +1777,7 @@ export async function mount(ctx) {
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('rag:subroute', onSubroute);
+    window.removeEventListener('hashchange', onHash);
     document.removeEventListener('keydown', onKey);
   };
 }
