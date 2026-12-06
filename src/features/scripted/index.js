@@ -467,7 +467,16 @@ export function createFeature(ctx) {
     const group = { phase: 'opening', doing: '', target: null, suites, room: null };
     callCtx.groups?.push(group);
     const say = (/** @type {string} */ text) => { group.doing = text; callCtx.progress?.(text); };
-    const phase = (/** @type {Group['phase']} */ p) => { group.phase = p; callCtx.placed?.(); };
+    // Time spent in line is its own timing (queue), never part of open's.
+    let inLineMs = 0;
+    /** @type {number|null} */
+    let lineSince = null;
+    const phase = (/** @type {Group['phase']} */ p) => {
+      if (p === 'queued' && group.phase !== 'queued') lineSince = now();
+      if (p !== 'queued' && lineSince !== null) { inLineMs += now() - lineSince; lineSince = null; }
+      group.phase = p;
+      callCtx.placed?.();
+    };
     // In line: each move is a progress line with the place and the wait (positionOf, estimateSeconds).
     const inLine = () => { if (group.phase !== 'queued') phase('queued'); say(lineText(group)); };
     const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
@@ -514,6 +523,8 @@ export function createFeature(ctx) {
       group.target = target;
       phase('running');
       out.target_studio_id = target;
+      if (inLineMs > 0) timing.queue = round(inLineMs / SECOND);
+      mark += inLineMs;
       lap('open');
 
       say(`writing the tests into ${target}`);

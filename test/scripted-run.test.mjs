@@ -679,6 +679,25 @@ test('run_playtest on a full Mac waits in the test copies\' line with no give-up
   assert.ok(t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'));
 });
 
+test('time in line is timing.queue, never part of timing.open (live check 2026-12-06: open 1785 s was half an hour in line)', async () => {
+  const { projects } = oneProject(tmp());
+  let t = Date.parse('2026-12-06T04:10:00Z');
+  const s = setup({
+    projects, now: () => t,
+    open: async (_args, _n, callCtx) => {
+      callCtx.room.onWait({ position: 3, machine: 'agent', open: 4, limit: 4 });
+      t += 600_000;
+      callCtx.room.onClaimed();
+      t += 30_000;
+      return undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(value.ok, true);
+  assert.equal(value.copies[0].timing.queue, 600);
+  assert.equal(value.copies[0].timing.open, 30);
+});
+
 // ------------------------------------------------------------ warm copies
 
 test('a run\'s copy is kept warm and reused by the next run of the game while the place is unchanged; a changed place gets a fresh copy', async () => {
