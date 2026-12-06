@@ -47,3 +47,18 @@ test('Turn on MCP refuses plainly: no {on: true}, an unknown machine, no account
   assert.ok([401, 403].includes(device.status), `a device gets ${device.status}`);
   assert.equal(host.settingsWrites.length, 0);
 });
+
+test("Re-check sign-in (QA 2026-12-06): POST /machines/:id/sign-in/check reads Studio's logs now, not the watch's last answer", async (t) => {
+  const { m, host } = await gateway(t);
+  host.logSignIn('dialog');
+  const out = await m.api('POST', '/machines/win/sign-in/check', {});
+  assert.equal(out.status, 200, JSON.stringify(out.body));
+  assert.equal(out.body.state, 'signed_out');
+  assert.match(out.body.text, /still signed out/);
+  host.logSignIn('success', host.clock.now() + 1000);
+  const again = await m.api('POST', '/machines/win/sign-in/check', {});
+  assert.deepEqual([again.body.state, again.body.text], ['signed_in', 'win label is signed in.'], 'a sign-in seconds ago shows at once');
+  const map = await m.api('GET', '/devices-map');
+  assert.equal(map.body.machines.find((x) => x.id === 'win').signIn, 'signed_in', 'the map says so on its next read');
+  assert.equal((await m.api('POST', '/machines/nope/sign-in/check', {})).status, 404);
+});

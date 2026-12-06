@@ -410,6 +410,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     activity.event({ type: 'updates', machine: id, message: text, detail: { version: s.latest.version, theirs: refused.theirs } });
     return { ok: true, version: s.latest.version, withinMinutes: DEVICES_UPDATES_CHECK_MINUTES, text };
   }));
+  // Devices' "Re-check sign-in" on a signed-out machine: reads Studio's logs there now instead of waiting for the
+  // watch's next round. {ok, state: 'signed_in'|'signed_out'|'unknown', since, text}; 409 when it can't be read now.
+  api.post('/machines/:id/sign-in/check', need('hub', "re-check a machine's sign-in"), route(async (req) => {
+    const { id, label } = knownMachine(req);
+    const s = await signIn.watch.check(id, { maxAgeMs: 0 });
+    if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
+    const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? `${label} is still signed out. Sign in to Studio there.` : `Could not tell whether Studio on ${label} is signed in.`;
+    return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text };
+  }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address
   // that answers (LAN before the tailnet: v2 electron/main.cjs:771-779).
   if (features.devices) { const deviceTools = features.devices; api.get('/devices', need('any'), route(() => deviceTools.list())); }

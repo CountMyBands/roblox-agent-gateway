@@ -773,3 +773,13 @@ test('QA 2026-12-06: the user\'s own window asks before Restart and Close (also 
   assert.equal(D.actionAsk(act(copy, 'stop'), { agentWorking: false, copy: true }), null);
   assert.deepEqual(D.actionAsk(act(copy, 'stop'), { agentWorking: true, copy: true }), { kind: 'close-active' });
 });
+
+test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a window an agent works in (Move elsewhere, Disconnect, None) or lands on one; otherwise it runs at once', () => {
+  const busy = { title: 'Windows PC · Hollow Game', working: true };
+  const calm = { title: "MacBook · Hollow Game", working: false };
+  assert.equal(D.syncAsk(calm, { title: 'x', working: false }), null, 'no agent either side: no question');
+  assert.equal(D.syncAsk(null, calm), null, 'Disconnect from an idle window: at once');
+  assert.deepEqual(D.syncAsk(null, busy), { kind: 'unsync', target: null, from: busy, why: 'An agent is working in Windows PC · Hollow Game; its sync stops.' }, 'Disconnect or None under a working agent asks');
+  assert.equal(D.syncAsk(calm, busy)?.kind, 'move', 'moving away from a working agent asks');
+  assert.deepEqual(D.syncAsk(busy, null), { kind: 'move', target: busy, from: null, why: 'An agent is working in this window.' }, 'moving into a working window asks, as before');
+});

@@ -659,6 +659,20 @@ export function windowActions(map, id, { hub, now, publish }) {
 }
 
 /**
+ * Whether a sync change asks first (DESIGN.md: "yanking sync from an active agent" confirms): moving the sync
+ * into a window an agent works in, or taking it from one (Move elsewhere, Disconnect, None). null: run it at once.
+ * @param {{title: string, working?: boolean}|null} target the window it moves to (null: no window)
+ * @param {{title: string, working?: boolean}|null} holder the window syncing now
+ * @returns {null|{kind: 'move'|'unsync', target: *, from: *, why: string}}
+ */
+export function syncAsk(target, holder) {
+  const yank = Boolean(holder?.working) && holder !== target;
+  if (!target?.working && !yank) return null;
+  const why = yank ? `An agent is working in ${holder?.title}; its sync stops.` : 'An agent is working in this window.';
+  return { kind: target ? 'move' : 'unsync', target, from: holder, why };
+}
+
+/**
  * What clicking a window panel button asks first, or null to run it at once.
  * Publish always asks (it updates the live game). the user's own windows ask before
  * Restart and Close (unsaved edits are thrown away), also while an agent works
@@ -1064,6 +1078,20 @@ export async function mount(ctx) {
     void refresh();
   }
 
+  /** Re-check sign-in: asks the machine now (POST /machines/:id/sign-in/check) and says what it found. */
+  async function recheckSignIn(machineId) {
+    if (!sel || sel.kind !== 'machine' || sel.id !== machineId) return;
+    sel.busy = 'sign-in'; lastSig = ''; draw();
+    try {
+      const out = await post(`/machines/${encodeURIComponent(machineId)}/sign-in/check`, {});
+      showToast(out?.text || 'Checked');
+    } catch (e) {
+      showToast(humanError(e, 'Could not check the sign-in.'));
+    }
+    if (sel && sel.id === machineId) { sel.busy = null; lastSig = ''; draw(); }
+    await refresh();
+  }
+
   async function runRojoServer(id, verb) {
     if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
     sel.busy = verb; sel.said = null; sel.ask = null; lastSig = ''; draw();
@@ -1355,7 +1383,7 @@ export async function mount(ctx) {
               c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
             h('div', { class: 'psub' }, c.hub ? 'Hub · This PC' : linkText(m.reach)),
             h('div', { class: 'dv-phead-acts' },
-              m.signIn === 'signed_out' ? h('button', { class: 'btn primary small', onclick: () => { showToast(`Re-checking ${c.label}…`); void refresh(); } }, 'Re-check sign-in') : null,
+              m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
               h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
           h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
@@ -1423,14 +1451,14 @@ export async function mount(ctx) {
       const running = entry?.state === 'running';
       const busy = Boolean(sel.busy);
 
-      const tryMove = (ch) => {
-        if (ch.working) {
-          sel.ask = { kind: 'move', target: ch };
-          lastSig = ''; draw();
-          return;
-        }
-        void runRojoSync(sel.id, { action: 'move', target_studio_id: ch.id });
+      const holderChoice = choices.find((ch) => ch.holds) ?? null;
+      /** Move, Disconnect or None: ask first when it lands on or pulls the sync from a window an agent works in (syncAsk). */
+      const trySync = (/** @type {*} */ body, /** @type {*} */ target) => {
+        const ask = syncAsk(target, holderChoice);
+        if (ask) { sel.ask = { ...ask, body }; sel.said = null; lastSig = ''; draw(); return; }
+        void runRojoSync(sel.id, body);
       };
+      const tryMove = (/** @type {*} */ ch) => trySync({ action: 'move', target_studio_id: ch.id }, ch);
 
       render(panelEl,
         h('div', { class: 'dv-phead' },
@@ -1458,12 +1486,12 @@ export async function mount(ctx) {
               h('button', { class: 'btn small warn', onclick: () => void runRojoServer(sel.id, 'stop') }, 'Stop server'),
               h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep running'))) : null,
           h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted', style: { fontSize: '12px' } }, '1 at a time')),
-          sel.ask?.kind === 'move' ? h('div', { class: 'inline-ask' },
+          sel.ask?.kind === 'move' || sel.ask?.kind === 'unsync' ? h('div', { class: 'inline-ask' },
             h('p', null,
-              h('b', null, `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?`), ' ',
-              sel.ask.target.working ? 'An agent is working in this window.' : ''),
+              h('b', null, sel.ask.kind === 'move' ? `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?` : `Stop syncing ${entry?.name ?? sel.id} into ${sel.ask.from?.title ?? 'its window'}?`), ' ',
+              sel.ask.why),
             h('div', { class: 'inline-ask-b' },
-              h('button', { class: 'btn small warn', onclick: () => void runRojoSync(sel.id, { action: 'move', target_studio_id: sel.ask.target.id }) }, 'Move sync'),
+              h('button', { class: 'btn small warn', onclick: () => void runRojoSync(sel.id, sel.ask.body) }, sel.ask.kind === 'move' ? 'Move sync' : 'Stop sync'),
               h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Cancel'))) : null,
           !picker ? h('p', { class: 'muted', style: { fontSize: '12.5px', margin: 0 } }, 'Loading windows…')
             : h('div', { class: 'dv-choices' },
@@ -1475,12 +1503,12 @@ export async function mount(ctx) {
                   // Another machine's window (Second PC): agents never sync there on their own; quiet, not a warning.
                   ch.pickOnly && !ch.holds ? h('div', { class: 'cpick' }, 'Only when you pick it') : null),
                 ch.holds
-                  ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'disconnect' }) }, 'Disconnect')
+                  ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
                   : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
               h('div', { class: `dv-choice${!holderId ? ' on' : ''}` },
                 h('span', { class: `radio${!holderId ? ' on' : ''}` }),
                 h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None'), h('div', { class: 'csub' }, 'Keep serving, sync no window')),
-                holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoSync(sel.id, { action: 'none' }) }, 'Choose') : null)),
+                holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'none' }, null) }, 'Choose') : null)),
           sel.said ? h('div', { class: 'dv-said-calm' },
             h('p', { class: 'dv-said' }, sel.said.text),
             sel.said.action?.kind === 'restart-window' && hub
