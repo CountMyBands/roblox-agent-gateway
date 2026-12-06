@@ -661,6 +661,8 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       const r = records[i];
       const file = r.place?.file;
       if (r.machine !== machine || !r.launched || r.byUser || !r.testCopy || !file || !isTestCopyFile(file)) continue;
+      // A launch still starting may be this very window, not yet picked up: the launcher names it when it connects.
+      if (!TERMINAL.has(r.outcome) || r.targetStudioId === targetStudioId) continue;
       const name = baseName(file).toLowerCase();
       if (shown.some((n) => n === name || n.includes(name))) return r;
     }
