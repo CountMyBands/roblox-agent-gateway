@@ -44,11 +44,12 @@ import {
   PLAYTESTS_SCRIPTED_WARM_HANDOFF, PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SPLIT_ONLY_INTO_FREE_SLOTS,
   PLAYTESTS_SCRIPTED_OPEN_CHAIN_UNTIL_LAUNCHED, PLAYTESTS_SCRIPTED_PACKED_TEXT,
   PLAYTESTS_SCRIPTED_MAX_CLIENTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
-  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
   reportMarkdown, requestLuau, round, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { parseStopResult } from '../images/recordings.js';
@@ -68,6 +69,8 @@ import { parseStopResult } from '../images/recordings.js';
  *   the test-copies feature (required to run); playChildren/stopPlayChildren: a copy's multi-client test Studios
  * @property {{tools: {name: string, handler: (args: Record<string, *>, callCtx?: *) => Promise<ToolResult>}[], playtests?: {play?: {guardedStart?: <T>(fullId: string, start: () => Promise<T>) => Promise<{ok: true, value: T}|{ok: false, error: string}>}}}} [playtests]
  *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), and the holds before a Play it does not start (guardedStart)
+ * @property {{list: () => Promise<{studios: {target_studio_id: string, playSessions?: {target_studio_id: string, role: string, playerNumber?: number|null}[]}[]}>}} [studios]
+ *   the gateway's Studio list: a metered multi-client test's server and client Studios (the wire meter)
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
@@ -569,33 +572,107 @@ export function createFeature(ctx) {
   }
 
   /**
-   * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
-   * its report, then make sure its Studios are gone and the gateway's scripts are out of the copy.
-   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void}} o
-   * @returns {Promise<{report: Record<string, *>, errors: string[]}>}
+   * The wire meter of one metered multi-client test (`-- wire = true`): finds the test's server and client Studios in
+   * the gateway's list, waits for the server's "ready", starts a sampler in every client (its own Studio, so with the
+   * plugin capability the byte counters need), says "go", waits for "done" after the suites, reads every client's rows
+   * and says "collected" so the test can end. Gives up quietly when the test ends first (ended()).
+   * @param {{target: string, id: string, clients: number, suite: string, suiteTimeoutMs: number, label: string, ended: () => boolean}} o
+   * @returns {Promise<{lines: string[], note: string|null}>}
    */
-  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap }) {
-    say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${of}`);
+  async function wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended }) {
+    const list = deps.studios?.list;
+    if (!list) return { lines: [], note: 'the gateway has no Studio list to find the test clients in' };
+    const waitSeconds = PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS;
+    // 1. The test's Studios, and its server ready for the samplers (it waits waitSeconds for them after the clients boot).
+    /** @type {{server: string, clients: string[]}|null} */
+    let found = null;
+    const readyBy = now() + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + waitSeconds * SECOND;
+    while (!found && !ended() && now() < readyBy) {
+      const copy = (await list().catch(() => ({ studios: [] }))).studios.find((s) => s.target_studio_id === target);
+      const kids = copy?.playSessions ?? [];
+      const server = kids.find((k) => k.role === 'server')?.target_studio_id;
+      const players = kids.filter((k) => k.role === 'client').map((k) => k.target_studio_id);
+      if (server && players.length >= clients && (await luau(server, wireStateLuau({ want: 'ready' }), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text === 'ready') found = { server, clients: players };
+      else await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS);
+    }
+    if (!found) {
+      if (ended()) return { lines: [], note: 'the test ended before its clients were found' };
+      const d = activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS', action: 'skip', machine: machineOf(target), studio: target,
+        summary: `${label}: ${suite} ran unmetered: its test's server and ${clients} clients were not all ready in the gateway's list in time`, detail: { suite, clients },
+      });
+      return { lines: [], note: `ran unmetered: the test's server and ${clients} clients were not all ready in the gateway's list in time (${d.constant})` };
+    }
+    // 2. A sampler in every client, then go.
+    /** @type {string[]} */
+    const sampling = [];
+    /** @type {string[]} */
+    const problems = [];
+    for (const player of found.clients) {
+      const started = await luau(player, wireSampleLuau(id), 'Client', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      if (started.text === 'SAMPLING') sampling.push(player);
+      else problems.push(`${player}: ${started.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+    }
+    await luau(found.server, wireStateLuau({ set: 'go' }), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+    // 3. The suites run; the server says done, and the samplers close their last rows.
+    let state = 'go';
+    const doneBy = now() + suiteTimeoutMs + waitSeconds * SECOND;
+    while (state !== 'done' && !ended() && now() < doneBy) state = (await luau(found.server, wireStateLuau({ want: 'done' }), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+    // 4. Every client's rows, then the test may end.
+    /** @type {{client: number, line: string}[]} */
+    const rows = [];
+    for (const player of sampling) {
+      const read = await luau(player, wireReadLuau(id), 'Client', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+      /** @type {*} */
+      let meter = null;
+      try { meter = JSON.parse(read.text); } catch { /* not JSON */ }
+      if (!meter || !Array.isArray(meter.Rows)) { problems.push(`${player}: ${read.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`); continue; }
+      const client = Number(meter.Client) || 0;
+      for (const row of meter.Rows) rows.push({ client, line: wireLine(suite, client, row) });
+    }
+    await luau(found.server, wireStateLuau({ set: 'collected' }), 'Server', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS).catch(() => null);
+    rows.sort((a, b) => a.client - b.client);
+    return { lines: rows.map((r) => r.line), note: problems.length ? `no rows from ${problems.join('; ')}` : null };
+  }
+
+  /**
+   * One multi-client Play session in a copy: start the test from Edit (through the playtests feature's holds), wait for
+   * its report (metering its clients' wire alongside when asked), then make sure its Studios are gone and the gateway's
+   * scripts are out of the copy.
+   * @param {{target: string, session: string[], clients: number, suiteTimeoutMs: number, label: string, of: string, say: (text: string) => void, lap: (key: string) => void, wire?: boolean}} o
+   * @returns {Promise<{report: Record<string, *>, errors: string[], wire: string[]}>}
+   */
+  async function multiSession({ target, session, clients, suiteTimeoutMs, label, of, say, lap, wire = false }) {
+    say(`playing suites ${session.join(', ')} in ${target} with a server and ${clients} clients${wire ? ', metering their wire' : ''}${of}`);
     const id = `mc_${randomId()}`;
-    const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND) });
+    const code = multiStartLuau({ id, names: session, clients, bootSeconds: round(PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS / SECOND), suiteSeconds: round(suiteTimeoutMs / SECOND), wire });
     const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
-    // The test's server waits for the clients (boot), runs the suites, then asks each client for its errors.
-    const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS;
+    // The test's server waits for the clients (boot), for the wire samplers (metered), runs the suites, waits for the
+    // rows to be read (metered), then asks each client for its errors.
+    const waitMs = PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS + suiteTimeoutMs + clients * PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS * SECOND + PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS
+      + (wire ? 2 * PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS * SECOND : 0);
     let raw = 'WAITING';
+    let ended = false;
+    /** @type {Promise<{lines: string[], note: string|null}>|null} */
+    let metering = null;
     try {
       const guard = deps.playtests?.playtests?.play?.guardedStart;
       const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
       if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
       if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+      if (wire) metering = wireMeter({ target, id, clients, suite: session.join(', '), suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: e instanceof Error ? e.message : String(e) }));
       const deadline = now() + waitMs;
       while (raw === 'WAITING' && now() < deadline) raw = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
       lap('suites');
     } finally {
+      ended = true;
       say(`closing the multi-client test's Studios beside ${target}${of}`);
       await endPlayChildren(target, label).catch(() => {});
       await luau(target, multiCleanLuau(), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS).catch(() => null);
       lap('stop');
     }
+    const metered = metering ? await metering : null;
+    const wireLines = metered ? [...metered.lines, ...(metered.note ? [`${session.join(', ')}: ${metered.note}`] : [])] : [];
     /** @type {Record<string, *>|null} */
     let report = null;
     try { report = JSON.parse(raw); } catch { /* not JSON */ }
@@ -608,10 +685,11 @@ export function createFeature(ctx) {
     const errors = Array.isArray(report?.Errors) ? report.Errors.map(String) : [];
     if (report && Array.isArray(report.Cases)) {
       delete report.Errors;
-      return { report, errors };
+      delete report.Metered;
+      return { report, errors, wire: wireLines };
     }
     const message = raw === 'WAITING' ? `no report from the multi-client test within ${round(waitMs / SECOND)}s` : String(report?.Error ?? raw).slice(0, PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS);
-    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors };
+    return { report: { Ok: false, Cases: [{ Suite: '(harness)', Case: '(run)', Side: 'Server', Clients: clients, Status: 'fail', Message: message }] }, errors, wire: wireLines };
   }
 
   // ------------------------------------------------------------ one copy's share
@@ -619,11 +697,12 @@ export function createFeature(ctx) {
   /**
    * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[]}} o
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
+   *   wired: suites whose multi-client test is metered (`-- wire = true`)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1 }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [] }) {
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
     const weight = clients > 1 ? Math.min(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MAX_COPIES) : 1;
     /** @type {Record<string, number>} */
@@ -728,13 +807,18 @@ export function createFeature(ctx) {
       const reports = [];
       /** @type {string[]} */
       const logged = [];
+      /** @type {string[]} */
+      const wireLines = [];
       const playable = sessions.filter((x) => x.length);
       for (const [n, session] of playable.entries()) {
         const of = playable.length > 1 ? ` (Play session ${n + 1} of ${playable.length})` : '';
         if (clients > 1) {
-          const played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap });
+          const wire = session.some((name) => wired.includes(name));
+          const played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire });
           reports.push(played.report);
           logged.push(...played.errors);
+          wireLines.push(...played.wire);
+          if (wireLines.length) out.wire = wireLines;
           continue;
         }
         say(`waiting for a Play turn on ${target}${of}`);
@@ -868,9 +952,14 @@ export function createFeature(ctx) {
     /** @type {string[]} */
     let suites = allSuites ? available : (Array.isArray(args.suites) ? args.suites : [args.suites]).map(String);
     if (args.unit === true && args.suites == null) suites = [];
+    // `-- manual` suites run only when named (PLAYTESTS_SCRIPTED_MANUAL_LINE): a suites 'all' pass leaves them out.
+    const manual = allSuites ? suites.filter((name) => suiteManual(tests, name)) : [];
+    if (manual.length) suites = suites.filter((name) => !manual.includes(name));
+    const manualOut = manual.length ? { manual_skipped: manual, manual_note: manualSkippedText(manual) } : {};
     if (!hasHarness(tests)) {
       return { ...base, ok: false, error: `${project.name} has no PlayTest harness with a ${RUNNER_MODULE} (looked for PlayTest/${SERVER_MODULE}.lua, ${CLIENT_MODULE}.lua and ${RUNNER_MODULE}.lua under ${repoDir}/src).` };
     }
+    if (!wantUnits && !suites.length && manual.length) return { ...base, ok: true, ...manualOut };
     if (!wantUnits && !suites.length) {
       return { ...base, ok: true, untested: `no PlayTest/${UNITS_FOLDER} or PlayTest/${SUITES_FOLDER} modules${args.unit === true ? ` (unit: true, but PlayTest/${UNITS_FOLDER} is empty)` : ''}`, available: { units: tests.units.map((u) => u.name), suites: available } };
     }
@@ -910,7 +999,8 @@ export function createFeature(ctx) {
     const runs = await Promise.all(shares.map((share, i) => runInCopy(project, tests, label, callCtx, {
       unit: wantUnits && first(i), filter: args.filter, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
-      ...(share.clients > 1 ? { clients: share.clients, clip: false } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
+      // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
+      ...(share.clients > 1 ? { clients: share.clients, clip: false, wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
     }).then((r) => (share.clients > 1 ? { ...r, clients: share.clients } : r))));
     const unitReports = runs.map((r) => r.unitReport).filter(Boolean);
     const suiteReports = runs.map((r) => r.suiteReport).filter(Boolean);
@@ -921,6 +1011,8 @@ export function createFeature(ctx) {
       ...(unitReports.length ? { units: summarize(unitReports) } : {}),
       ...(unitReports[0]?.BootProblems ? { boot_problems: unitReports[0].BootProblems.slice(0, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN) } : {}),
       ...(suiteReports.length ? { suites: summarize(suiteReports) } : {}),
+      ...(runs.some((r) => r.wire) ? { wire: runs.flatMap((r) => r.wire || []) } : {}),
+      ...manualOut,
       ...(runs.some((r) => r.errors) ? { errors: runs.flatMap((r) => r.errors || []).slice(0, PLAYTESTS_SCRIPTED_MAX_ERRORS) } : {}),
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
@@ -1193,7 +1285,7 @@ export function createFeature(ctx) {
             ok: tested.every((r) => r.ok),
             seconds: round((now() - startedAt) / SECOND),
             failing: tested.filter((r) => !r.ok),
-            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds })),
+            passing: tested.filter((r) => r.ok).map((r) => ({ project: r.project.name, units: r.units ? `${r.units.passed}/${r.units.passed + r.units.failed}` : null, suites: r.suites ? `${r.suites.passed}/${r.suites.passed + r.suites.failed}` : null, seconds: r.seconds, ...(r.manual_note ? { manual_note: r.manual_note } : {}), ...(r.wire ? { wire: r.wire } : {}) })),
             no_tests: results.filter((r) => r.untested).map((r) => r.project.name),
           };
           if (base) value.report = writeReport(results, base);
@@ -1228,11 +1320,11 @@ export function createFeature(ctx) {
       type: 'object',
       properties: {
         project: { type: 'string', description: "Rojo project (rojo_projects), or 'all'." },
-        suites: { description: "Suite names, or 'all' (default). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
+        suites: { description: "Suite names, or 'all' (default; leaves out suites with a '-- manual' line, which run only when named). [] runs units only.", anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'string' }] },
         unit: { type: 'boolean', description: `Run PlayTest/${UNITS_FOLDER} first. Default: when suites is 'all'.` },
         filter: { type: 'string', description: 'Only unit modules whose name contains this.' },
         copies: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_COPIES, description: `Copies to spread suites over at once; fewer while others wait in line, each share still in its own Play session. Default ${PLAYTESTS_SCRIPTED_DEFAULT_COPIES}.` },
-        clients: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_CLIENTS, description: `Play every suite asked with a server and this many clients, each suite in its own test. A suite can ask itself with a '-- clients = ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}' line.` },
+        clients: { type: 'integer', minimum: 1, maximum: PLAYTESTS_SCRIPTED_MAX_CLIENTS, description: `Play every suite asked with a server and this many clients, each suite in its own test. A suite can ask itself with a '-- clients = ${PLAYTESTS_SCRIPTED_MAX_CLIENTS}' line, and for its clients' network KB/s per phase with '-- wire = true'.` },
         device: { type: 'string', description: 'Emulated device during Play, as set_emulated_device.' },
         orientation: { type: 'string', enum: ['portrait', 'landscape'] },
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },

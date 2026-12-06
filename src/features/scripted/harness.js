@@ -20,7 +20,9 @@ import {
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
-  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API,
+  PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
+  PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
+  PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS,
 } from '../../constants/playtests.js';
 
 /**
@@ -53,6 +55,17 @@ export function suiteClients(tests, name) {
   }
   return clients;
 }
+
+const MANUAL_LINE = new RegExp(PLAYTESTS_SCRIPTED_MANUAL_LINE, 'm');
+const WIRE_LINE = new RegExp(PLAYTESTS_SCRIPTED_WIRE_LINE, 'm');
+/** @param {Tests} tests @param {string} name @param {RegExp} line */
+const suiteSays = (tests, name, line) => [...tests.serverSuites, ...tests.clientSuites].some((suite) => suite.name === name && line.test(suite.source));
+
+/** A suite that runs only when named (`-- manual` in either half; PLAYTESTS_SCRIPTED_MANUAL_LINE). @param {Tests} tests @param {string} name */
+export const suiteManual = (tests, name) => suiteSays(tests, name, MANUAL_LINE);
+
+/** A suite asking for the wire meter (`-- wire = true` in either half; PLAYTESTS_SCRIPTED_WIRE_LINE). @param {Tests} tests @param {string} name */
+export const suiteWire = (tests, name) => suiteSays(tests, name, WIRE_LINE);
 
 /** @type {Files} */
 export const nodeFiles = {
@@ -177,6 +190,7 @@ const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf
 const SCRIPTS = Object.freeze({
   inject: load('inject'), units: load('units'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
+  wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'),
 });
 
 /** A JS value as a Luau string literal (JSON escapes are Luau escapes). @param {*} v */
@@ -235,16 +249,17 @@ const MULTI = { SCRIPT: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT), MAX_CHARS: 
 /**
  * Edit Luau that writes the gateway's multi-client scripts into the copy and starts a Studio multiplayer test of
  * these suites with a server and `clients` clients; answers STARTED at once (multiPollLuau collects the report).
- * @param {{id: string, names: string[], clients: number, bootSeconds: number, suiteSeconds: number}} o
+ *   wire: the test's server waits for the gateway's wire samplers before the suites and for their rows after (wire*Luau)
+ * @param {{id: string, names: string[], clients: number, bootSeconds: number, suiteSeconds: number, wire?: boolean}} o
  */
-export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds }) {
+export function multiStartLuau({ id, names, clients, bootSeconds, suiteSeconds, wire = false }) {
   const server = fillLuau(SCRIPTS.multiServer, {
     ...LAYOUT, ...PROTOCOL, ...MULTI, ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY), READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE),
     CLIENT_NUMBER_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE), CLIENT_API: str(PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API), SUITES_FOLDER: str(SUITES_FOLDER),
-    POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS,
+    POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, LOG_WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, WIRE_STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE),
   });
   const client = fillLuau(SCRIPTS.multiClient, { ...MULTI, BOOT_SECONDS: Math.ceil(bootSeconds) });
-  const request = { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds };
+  const request = { Id: id, Names: names, Clients: clients, BootSeconds: bootSeconds, SuiteSeconds: suiteSeconds, ...(wire ? { Wire: true, WireSeconds: PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS } : {}) };
   return fillLuau(SCRIPTS.multiStart, {
     ...MULTI, ID: str(id), CLIENTS: Math.trunc(clients), ARGS_KEY: str(PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY),
     SERVER_SOURCE: luauLongString(server), CLIENT_SOURCE: luauLongString(client), REQUEST: luauLongString(JSON.stringify(request)),
@@ -256,6 +271,41 @@ export const multiPollLuau = (id) => fillLuau(SCRIPTS.multiPoll, { ...MULTI, ID:
 
 /** Edit Luau removing the gateway's multi-client scripts from the copy. */
 export const multiCleanLuau = () => fillLuau(SCRIPTS.multiClean, MULTI);
+
+/** The _G key of one session's wire samplers. @param {string} id the multi-client session's id */
+const wireKey = (id) => str(`${PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT}Wire_${id}`);
+
+/** Client Luau (in a test client's own Studio) starting the wire sampler; answers SAMPLING or ERROR <why>. @param {string} id */
+export const wireSampleLuau = (id) => fillLuau(SCRIPTS.wireSample, {
+  KEY: wireKey(id), CLIENT_NUMBER_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE), PHASE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE),
+  MOVED_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE), STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE),
+  BURST_SECONDS: PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, SAMPLE_SECONDS: PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
+});
+
+/** Client Luau answering that client's wire rows as JSON ({Client, Closed, Rows}), or NONE. @param {string} id */
+export const wireReadLuau = (id) => fillLuau(SCRIPTS.wireRead, { KEY: wireKey(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS });
+
+/**
+ * Server Luau (in the test server's own Studio) setting the wire state attribute and/or waiting for it to read `want`
+ * (up to the poll wait); answers its value.
+ * @param {{set?: string, want?: string}} o
+ */
+export const wireStateLuau = ({ set, want }) => fillLuau(SCRIPTS.wireState, {
+  STATE_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE), SET: set ? str(set) : 'nil', WANT: want ? str(want) : 'nil',
+  WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS,
+});
+
+/** One decimal place as text. @param {*} n */
+const one = (n) => (Math.round((Number(n) || 0) * 10) / 10).toFixed(1); // not-a-rule: one decimal place
+
+/**
+ * "[Client 1] NetTest Street 42.0s: steady rx 3.2 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s"
+ * @param {string} suite @param {number} client @param {Record<string, *>} row one wire-sample row
+ */
+export function wireLine(suite, client, row) {
+  return `[Client ${client}] ${suite} ${row.Phase} ${one(row.Seconds)}s: steady rx ${one(row.SteadyRx)} KB/s, tx ${one(row.SteadyTx)} KB/s over ${one(row.SteadySeconds)}s; `
+    + `burst rx ${one(row.BurstRx)} KB, tx ${one(row.BurstTx)} KB in ${one(row.BurstSeconds)}s; peak ${one(row.Peak)} KB/s at +${one(row.PeakAt)}s`;
+}
 
 // ------------------------------------------------------------ the report
 
@@ -292,6 +342,9 @@ export function summarize(reports) {
   };
 }
 
+/** "1 manual suite skipped: NetTest (it runs only when named in suites)" @param {string[]} names */
+export const manualSkippedText = (names) => `${names.length} manual ${names.length === 1 ? 'suite' : 'suites'} skipped: ${names.join(', ')} (${names.length === 1 ? 'it runs' : 'they run'} only when named in suites)`;
+
 /**
  * The release-check report as markdown: failing games first.
  * @param {Record<string, *>|Record<string, *>[]} results @param {{when?: Date}} [o]
@@ -310,6 +363,8 @@ export function reportMarkdown(results, { when = new Date() } = {}) {
       lines.push('', `${label}: ${part.passed} passed, ${part.failed} failed, ${part.seconds}s`);
       for (const failure of part.failures || []) lines.push(`- ${failure.line}`);
     }
+    if (game.manual_skipped?.length) lines.push('', manualSkippedText(game.manual_skipped));
+    if (game.wire?.length) { lines.push('', 'Wire meter:'); for (const w of game.wire) lines.push(`- ${w}`); }
     if (game.errors?.length) { lines.push('', 'Console errors during Play:'); for (const e of game.errors) lines.push(`- ${e}`); }
     if (game.clip) lines.push('', `Clip: ${game.clip}`);
     for (const c of game.copies || []) if (c.clip_warning || c.clip_error) lines.push(`- Clip problem: ${c.clip_warning || c.clip_error}`);

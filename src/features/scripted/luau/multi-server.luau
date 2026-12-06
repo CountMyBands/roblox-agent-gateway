@@ -52,6 +52,13 @@ local function run()
 	local bootSeconds = os.clock() - started
 	for i, player in ready do player:SetAttribute(__CLIENT_NUMBER_ATTRIBUTE__, i) end
 
+	-- A metered test: the gateway starts its wire sampler in every client (they need plugin capability), then says go.
+	local metered = false
+	if request.Wire then
+		workspace:SetAttribute(__WIRE_STATE_ATTRIBUTE__, "ready")
+		metered = waitUntil(os.clock() + request.WireSeconds, function() return workspace:GetAttribute(__WIRE_STATE_ATTRIBUTE__) == "go" end)
+	end
+
 	local roots = findFolders()
 	local protocol = game:GetService(__PROTOCOL_SERVICE__):FindFirstChild(__PROTOCOL_FOLDER__)
 	local clientAPI = protocol and protocol:FindFirstChild(__CLIENT_API__)
@@ -130,6 +137,12 @@ local function run()
 	end
 	for _, result in results do result.Clients = #ready end
 
+	-- The samplers close their last row; the test stays up until the gateway has read them.
+	if metered then
+		workspace:SetAttribute(__WIRE_STATE_ATTRIBUTE__, "done")
+		waitUntil(os.clock() + request.WireSeconds, function() return workspace:GetAttribute(__WIRE_STATE_ATTRIBUTE__) == "collected" end)
+	end
+
 	-- Each client's console errors.
 	for i, player in ready do
 		local answer = nil
@@ -148,7 +161,7 @@ local function run()
 		if result.Status == "pass" then passed += 1 else failed += 1 end
 	end
 	return {
-		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results,
+		Ok = failed == 0, Passed = passed, Failed = failed, Clients = #ready, Cases = results, Metered = if request.Wire then metered else nil,
 		Seconds = math.floor((os.clock() - start) * 1000) / 1000, BootSeconds = math.floor(bootSeconds * 10) / 10,
 	}
 end

@@ -392,6 +392,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       playtests,
       closeStudio: (args) => L.closer.close(args),
       projects,
+      studios: S,
       forward: (name, args, o) => router.forward(name, args, o),
       updatePending: () => router.updateHold() !== null,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),

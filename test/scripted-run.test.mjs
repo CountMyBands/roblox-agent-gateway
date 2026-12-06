@@ -17,7 +17,7 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  suiteClients, summarize, unitLuau,
+  suiteClients, summarize, unitLuau, suiteManual, suiteWire, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
@@ -52,7 +52,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions } = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const calls = [];
@@ -86,6 +86,9 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children } =
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
+      : code.includes('ServerStatsItem') ? 'wireSample'
+      : code.includes('"NONE"') ? 'wireRead'
+      : code.includes('local WANT =') ? 'wireState'
       : code.includes('"WAITING"') ? 'multiPoll'
       : code.includes('"CLEAN "') ? 'multiClean'
       : code.includes('Instance.new("ModuleScript")') ? 'inject'
@@ -137,6 +140,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children } =
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); } }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
+      // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
+      ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
       sleep: async (ms) => { sleeps.push(ms); },
       git: async (_cwd, args) => (args[0] === 'rev-parse' ? 'abcdef1234567\n' : ' M src/Server/Game.lua\n?? src/Server/Services/Core/PlayTest/Units/New.lua\n'),
       randomId: (() => { let n = 0; return () => `id${++n}`; })(),
@@ -1152,6 +1157,103 @@ test('clients: n plays every suite asked with n clients; clients: 1 plays them s
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_CLIENTS'));
 });
 
+/** A game with a solo Round suite and a manual Bench suite (its server half's `-- manual` line). */
+function benchProject(root, { onlyBench = false } = {}) {
+  const made = oneProject(root, { serverSuites: onlyBench ? ['Bench'] : ['Round', 'Bench'], clientSuites: [] });
+  fs.writeFileSync(path.join(made.repo.server, 'Suites', 'Bench.lua'), '-- A long bench, run by name.\n-- manual\nreturn function(t) end');
+  return made;
+}
+
+test('a "-- manual" suite runs only when named: suites all leaves it out and says so, in the answer and the release-check report', async () => {
+  let { projects } = benchProject(tmp());
+  let s = setup({ projects });
+  let { value } = await s.run({ project: 'Game', unit: false, report: true, verbose: true });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(s.sent.get('agent:copy1').names, ['Round']);
+  assert.deepEqual(value.manual_skipped, ['Bench']);
+  assert.equal(value.manual_note, '1 manual suite skipped: Bench (it runs only when named in suites)');
+  assert.match(fs.readFileSync(value.report.markdown, 'utf8'), /\n1 manual suite skipped: Bench \(it runs only when named in suites\)\n/);
+  // Named, it runs.
+  ({ projects } = benchProject(tmp()));
+  s = setup({ projects });
+  ({ value } = await s.run({ project: 'Game', unit: false, suites: ['Bench'] }));
+  assert.deepEqual(s.sent.get('agent:copy1').names, ['Bench']);
+  assert.equal(value.manual_skipped, undefined);
+  // A game whose only suite is manual opens no copy for an 'all' pass.
+  ({ projects } = benchProject(tmp(), { onlyBench: true }));
+  s = setup({ projects });
+  ({ value } = await s.run({ project: 'Game', unit: false }));
+  assert.equal(value.ok, true);
+  assert.deepEqual(value.manual_skipped, ['Bench']);
+  assert.equal(value.untested, undefined, 'it has tests, they just run by name');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 0);
+});
+
+/** duelProject whose Duel also asks for the wire meter. */
+function wiredDuel(root) {
+  const made = duelProject(root);
+  fs.writeFileSync(path.join(made.repo.server, 'Suites', 'Duel.lua'), '-- wire = true\nreturn function(t) end');
+  return made;
+}
+
+test('a "-- wire = true" multi-client suite is metered: a sampler in each client Studio, in step with the test server, rows back as [Client n] lines', async () => {
+  const { projects } = wiredDuel(tmp());
+  /** @type {string} */
+  let state = '';
+  let collected;
+  const collectedSet = new Promise((r) => { collected = r; });
+  const row = (phase, rx) => ({ Phase: phase, Seconds: 42, SteadyRx: rx, SteadyTx: 0.8, SteadySeconds: 38.5, BurstRx: 120, BurstTx: 4, BurstSeconds: 3, Peak: 45.12, PeakAt: 12.5 });
+  const s = setup({
+    projects,
+    sessions: (id) => (id === 'agent:copy1' ? [
+      { target_studio_id: 'agent:srv', role: 'server', playerNumber: null },
+      { target_studio_id: 'agent:p2', role: 'client', playerNumber: 2 },
+      { target_studio_id: 'agent:p1', role: 'client', playerNumber: 1 },
+    ] : []),
+    studio: (kind, target, code) => {
+      // The test's server: ready once its clients are numbered; done after the suites; it ends once the rows are collected.
+      if (kind === 'wireState') {
+        const set = /local SET = "(\w+)"/.exec(code)?.[1];
+        if (set) { state = set; if (set === 'collected') collected(); return state; }
+        return /local WANT = "(\w+)"/.exec(code)[1];
+      }
+      if (kind === 'wireSample') return 'SAMPLING';
+      if (kind === 'wireRead') return JSON.stringify({ Client: target === 'agent:p1' ? 1 : 2, Closed: true, Rows: [row('Start', 1.04), row('Street', target === 'agent:p1' ? 3.21 : 2.5)] });
+      if (kind === 'multiPoll') return collectedSet.then(() => undefined);
+      return undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', unit: false, suites: ['Duel'] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(s.multi.get('agent:copy1').Wire, true);
+  // In step: server ready, a sampler in each client, go, done, each client's rows, collected.
+  assert.deepEqual(s.calls.filter((c) => /^wire/.test(c.tool)).map((c) => [c.tool, c.target, c.datamodel]), [
+    ['wireState', 'agent:srv', 'Server'], ['wireSample', 'agent:p2', 'Client'], ['wireSample', 'agent:p1', 'Client'], ['wireState', 'agent:srv', 'Server'],
+    ['wireState', 'agent:srv', 'Server'], ['wireRead', 'agent:p2', 'Client'], ['wireRead', 'agent:p1', 'Client'], ['wireState', 'agent:srv', 'Server'],
+  ]);
+  assert.equal(state, 'collected');
+  assert.deepEqual(value.wire, [
+    '[Client 1] Duel Start 42.0s: steady rx 1.0 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 1] Duel Street 42.0s: steady rx 3.2 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 2] Duel Start 42.0s: steady rx 1.0 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
+    '[Client 2] Duel Street 42.0s: steady rx 2.5 KB/s, tx 0.8 KB/s over 38.5s; burst rx 120.0 KB, tx 4.0 KB in 3.0s; peak 45.1 KB/s at +12.5s',
+  ]);
+});
+
+test('the wire meter never holds a test up: a test that ends before its clients are found reports so, and an unmetered suite has no meter', async () => {
+  let { projects } = wiredDuel(tmp());
+  let s = setup({ projects, sessions: () => [] });
+  let { value } = await s.run({ project: 'Game', unit: false, suites: ['Duel'] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(value.wire, ['Duel: the test ended before its clients were found']);
+  assert.equal(s.calls.filter((c) => c.tool === 'wireSample').length, 0);
+  ({ projects } = duelProject(tmp()));
+  s = setup({ projects, sessions: () => [] });
+  ({ value } = await s.run({ project: 'Game', unit: false, suites: ['Duel'] }));
+  assert.equal(value.wire, undefined);
+  assert.equal(s.multi.get('agent:copy1').Wire, undefined);
+});
+
 test('harness: multi-client Luau is filled with nothing left open; a suite asks for clients in either half', () => {
   const { repo } = duelProject(tmp());
   const tests = discoverTests(path.dirname(repo.projectPath));
@@ -1169,6 +1271,20 @@ test('harness: multi-client Luau is filled with nothing left open; a suite asks 
   assert.match(start, /StudioTestService:EndTest\(json\)/);
   assert.match(start, /"Id":"mc_1","Names":\["Duel"\],"Clients":2,"BootSeconds":120,"SuiteSeconds":600/);
   assert.match(multiPollLuau('mc_1'), /_G\["GatewayMultiClient"\]/);
+  // The wire meter's Luau.
+  const wired = multiStartLuau({ id: 'mc_1', names: ['Duel'], clients: 2, bootSeconds: 120, suiteSeconds: 600, wire: true });
+  assert.match(wired, /"Wire":true,"WireSeconds":\d+/);
+  assert.match(wired, /SetAttribute\("GatewayWire", "ready"\)/);
+  for (const code of [wireSampleLuau('mc_1'), wireReadLuau('mc_1'), wireStateLuau({ set: 'go' }), wireStateLuau({ want: 'done' })]) {
+    assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
+  }
+  assert.match(wireSampleLuau('mc_1'), /local KEY = "GatewayMultiClientWire_mc_1"/);
+  assert.match(wireSampleLuau('mc_1'), /GetAttribute\("BenchPhase"\)/);
+  assert.match(wireSampleLuau('mc_1'), /GetAttribute\("BenchMoved"\)/);
+  assert.match(wireStateLuau({ set: 'go' }), /local SET = "go"\n[\s\S]*local WANT = nil/);
+  assert.match(wireStateLuau({ want: 'done' }), /local SET = nil\n[\s\S]*local WANT = "done"/);
+  assert.equal(suiteWire(tests, 'Duel'), false);
+  assert.equal(suiteManual(tests, 'Duel'), false);
   assert.equal(caseLine({ Suite: 'Duel', Case: 'hits', Side: 'Server', Clients: 2, Status: 'pass', Seconds: 1 }), 'PASS Duel > hits [Server] (1s)');
   assert.equal(caseLine({ Suite: 'Duel', Case: 'hits', Side: 'Client 2', Clients: 2, Status: 'fail', Seconds: 1, Message: 'missed' }), 'FAIL Duel > hits [Client 2] (1s): missed');
   assert.equal(caseLine({ Suite: 'Round', Case: 'works', Side: 'Server', Status: 'pass', Seconds: 1 }), 'PASS Round > works (1s)');

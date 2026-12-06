@@ -438,6 +438,88 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS = 5;
 export const PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API = 'ClientAPI';
 
 /**
+ * The line in a suite module that keeps it out of every run that doesn't name it, as a regular expression over the
+ * module's source: `-- manual` in either half. Such a suite runs only when the run's `suites` lists it, never in a
+ * suites 'all' (or project 'all') pass; the answer lists it under `manual_skipped`, and the release-check report says
+ * "1 manual suite skipped".
+ *
+ * Why: some suites are benches, not checks (Jungle Base's NetTest: about 110 s of phases in a multi-client copy of
+ *   its own that holds every scripted slot), too long and heavy for every release check (orchestrator, 2026-12-06).
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MANUAL_LINE = '^\\s*--\\s*manual\\s*$';
+
+/**
+ * The line in a multi-client suite module that asks for the gateway's wire meter, as a regular expression over the
+ * module's source: `-- wire = true` in either half. The gateway then samples each client's network byte counters
+ * through the session (PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS) and answers per-phase rates as `[Client n]` lines in
+ * the suites' `wire`. Ignored in a suite without clients.
+ *
+ * Why: Stats.Network's counters need plugin capability, so a game's own suite can't read them, and
+ *   Stats.DataReceiveKbps reads 0 in Studio (Jungle Base Docs/TwoClient.md, 2026-12-06).
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_LINE = '^\\s*--\\s*wire\\s*=\\s*true\\s*$';
+
+/**
+ * Workspace attribute the wire meter cuts its samples on: the suite's server half sets it to the phase's name; each
+ * change closes one row and opens the next ("Start" until it is first set).
+ *
+ * The harness contract, kept as Jungle Base's NetTest names it (Docs/TwoClient.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE = 'BenchPhase';
+
+/**
+ * Workspace attribute a suite bumps (any new value) when it moves or spawns something: the wire meter counts the
+ * PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS after each bump (and after the meter starts) as a burst, apart from the
+ * steady rate.
+ *
+ * The harness contract, kept as Jungle Base's NetTest names it (Docs/TwoClient.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE = 'BenchMoved';
+
+/**
+ * How long after a move or spawn (PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE) the wire meter's samples count as a burst (s).
+ *
+ * Why: a spawn's first replication is a burst; the steady rate, the one held to a bar, is everything outside it
+ *   (Jungle Base Docs/TwoClient.md, BURST = 3).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS = 3;
+
+/**
+ * How often the wire meter reads each client's byte counters (s); a row's peak is the highest rate over one of these.
+ *
+ * Why: as Jungle Base's sampler (Docs/TwoClient.md): fine enough for a peak, cheap enough not to show in the rates.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS = 0.5;
+
+/**
+ * Workspace attribute through which the gateway and its script in a metered test's server keep in step: the server
+ * sets "ready" once the clients are numbered and waits for the gateway's "go" (its samplers run in every client);
+ * after the suites it sets "done" (the samplers close their last row) and waits for the gateway's "collected".
+ *
+ * The harness contract (features/scripted/README.md).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE = 'GatewayWire';
+
+/**
+ * How long a metered test's server waits for the gateway's samplers to start before running the suites unmetered (s),
+ * and, after them, for the gateway to collect the rows before ending the test.
+ *
+ * Why: the gateway finds the test's client Studios in its list and starts a sampler in each, which takes several
+ *   calls; a gateway that never comes (a cut-off run) must not hold the test open past its suite time.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_WAIT_SECONDS = 60;
+
+/**
  * Gap between scripted copy launches (ms).
  *
  * Why: Copies launched seconds apart can lose their Studio connection or race the Roblox sign-in.
