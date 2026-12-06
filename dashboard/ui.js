@@ -110,16 +110,29 @@ export function localDateTime(t) {
   return sameDay ? `Today, ${time}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }
 
-const RAW_ID_PREFIX = /^(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\s*/i;
+/**
+ * A machine's name as people say it: the config label without a trailing
+ * connection word ("Windows PC (local)", "Second PC (SSH)" → "Windows PC",
+ * "Second PC"). the user, 2026-12-06: how a machine is reached is not news.
+ * @param {string|null|undefined} label @param {string} [id]
+ */
+export function machineName(label, id = '') {
+  const plain = String(label ?? '').replace(/\s*\((?:local|ssh|lan|tailscale|app|this pc|remote|paired)\)\s*$/i, '').trim();
+  return plain || String(id ?? '');
+}
+
+const RAW_ID_PREFIX =/^(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\s*/i;
 const RAW_UUID_RE = /\b(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const OLD_PLUGIN_RE = /not one the gateway installed|old plugin|outdated plugin|restart studio to finish the update/i;
+// ROJO_PLUGIN_MISSING_TEXT and kin: the gateway's plugin isn't in that Studio (the user: one short line plus a button).
+const PLUGIN_MISSING_RE = /plugin is not (?:running|installed) in this Studio|plugin isn't (?:running|installed)/i;
 
 /**
  * Turns a gateway/fetch error into a calm human sentence plus optional
  * technical detail (for a folded Technical section) and action hint.
  * Never returns raw Studio IDs, "RAG request failed", HTTP codes, or JSON.
  * @param {*} e @param {string} [fallback]
- * @returns {{text: string, technical: string|null, reason: string|null, action: 'restart'|null}}
+ * @returns {{text: string, technical: string|null, reason: string|null, action: 'restart'|'install'|null}}
  */
 export function describeError(e, fallback = 'That did not work.') {
   const body = e?.body && typeof e.body === 'object' ? e.body : null;
@@ -128,6 +141,8 @@ export function describeError(e, fallback = 'That did not work.') {
   const explicitTech = typeof body?.technical === 'string' && body.technical.trim() ? body.technical.trim() : null;
 
   let text = rawErr.replace(/\s*\(fixed in code[\s\S]*$/i, '').trim();
+
+  if (PLUGIN_MISSING_RE.test(text)) return { text: 'Plugin not installed', technical: explicitTech ?? (rawErr || null), reason, action: 'install' };
 
   const isOldPlugin = Boolean(reason && /old_?plugin|plugin_?(?:mismatch|restart|outdated|stale|unauthorized)/i.test(reason))
     || OLD_PLUGIN_RE.test(text);

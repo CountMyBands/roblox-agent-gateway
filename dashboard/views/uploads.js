@@ -7,7 +7,7 @@
 // image left has one, then sent as that one decision. A staged or
 // screened-out image leaves the grid, so a request half decided shows only
 // what still waits ("partial").
-import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell } from '../ui.js';
+import { h, render, icon, ago, poll, svg, copyText, humanError, notifyShell, machineName } from '../ui.js';
 import { get, post, blobUrl, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -301,8 +301,8 @@ export async function mount(ctx) {
     try {
       const st = await get('/status');
       const hub = (st?.machines ?? []).find((m) => m.name === st.hub);
-      S.where = hub?.label || st?.hub || '';
-      for (const m of st?.machines ?? []) machineLabels.set(m.name, m.label || m.name);
+      S.where = machineName(hub?.label, st?.hub || '');
+      for (const m of st?.machines ?? []) machineLabels.set(m.name, machineName(m.label, m.name));
     } catch { /* the label is optional */ }
   }
 
@@ -386,10 +386,9 @@ export async function mount(ctx) {
         }, label, id === 'waiting' && n ? h('span', { class: 'up-cnt' }, String(n)) : null))));
   }
 
+  // It only ever showed on the hub, naming the hub: nothing the user didn't know (2026-12-06).
   function whereBadge() {
-    if (S.viewOnly) return null;
-    if (!S.where || !isHub()) return null;
-    return h('span', { class: 'up-where' }, icon('monitor'), 'Approving on ', h('b', null, S.where));
+    return null;
   }
 
   function draw() {
@@ -423,7 +422,7 @@ export async function mount(ctx) {
 
   function rail(reqs, sel) {
     return h('aside', { class: 'up-rail', 'aria-label': 'Waiting requests' },
-      h('div', { class: 'up-rail-head' }, h('span', null, 'Waiting requests'), h('span', { class: 'mono' }, String(reqs.length))),
+      h('div', { class: 'up-rail-head' }, h('span', null, 'Waiting requests')),
       h('div', { class: 'up-rail-list' }, reqs.map((r) => {
         const c = countsOf(r, stagedOf(r.id));
         const busy = S.busy.get(String(r.id));
@@ -469,8 +468,8 @@ export async function mount(ctx) {
       : readyToUpload ? h('span', { class: 'tag' }, approvedCount ? 'Ready to upload' : 'Ready to decline')
         : partial ? h('span', { class: 'tag warn' }, `${c.decided} decided · ${c.waiting} waiting for you`)
           : c.uploaded ? [h('span', { class: 'tag warn' }, `${c.waiting} waiting`), h('span', { class: 'tag' }, `${c.uploaded} uploaded`)]
-            : c.flagged && c.flagged === c.total ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`)
-              : [h('span', { class: 'tag' }, `${c.total} ${c.total === 1 ? 'item' : 'items'}`), c.flagged ? h('span', { class: 'tag warn' }, `${c.flagged} flagged`) : null];
+            // Untouched: the title and the All / Flagged / Clear counts already say it.
+            : null;
 
     const head = h('div', { class: 'up-head' },
       h('div', { class: 'up-in up-head-in' },
@@ -531,13 +530,12 @@ export async function mount(ctx) {
               h('i', { class: 'done', style: { width: `${(100 * c.decided) / Math.max(1, c.total)}%` } }),
               h('i', { class: 'wait', style: { width: `${(100 * c.waiting) / Math.max(1, c.total)}%` } })),
             h('span', { class: 'up-ptxt' }, h('b', null, `${c.decided} decided · ${c.waiting} waiting for you`),
-              c.leftOut ? ` · the screening left ${c.leftOut} out` : '', ' · nothing uploads until the last one is decided'),
+              c.leftOut ? ` · the screening left ${c.leftOut} out` : ''),
             staged.size && !S.viewOnly ? h('button', { class: 'btn small up-bar-r', onclick: () => { staged.clear(); S.sel = { id: request.id, i: null }; draw(); } }, 'Undo my choices') : null,
           ]
           : [
             h('div', { class: 'seg up-filter', role: 'group', 'aria-label': 'Show' },
               [['all', `All (${c.waiting})`], ['flagged', `Flagged (${c.flagged})`], ['clear', `Clear (${c.clear})`]].map(([id, label]) => h('button', { class: S.filter === id ? 'on' : null, onclick: () => { S.filter = id; if (S.sel && !visibleRows(request).some((x) => x.i === S.sel?.i)) S.sel.i = null; drawBody(); } }, label))),
-            selRow ? null : h('span', { class: 'up-bar-r muted' }, S.viewOnly ? 'Click an image to inspect it' : 'Click an image to inspect or decide individually'),
           ];
     const bar = h('div', { class: 'up-bar' }, h('div', { class: 'up-in up-bar-in' }, barInner));
 

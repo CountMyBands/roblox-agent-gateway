@@ -250,8 +250,7 @@ export async function mount(ctx) {
       // 1. KEYS LIST ABOVE THE SLOT ROWS (the user's pick!)
       h('section', { 'aria-label': 'API keys' },
         h('div', { class: 'ky-h' },
-          h('h2', null, 'API keys'),
-          h('span', { class: 'cap' }, `${keys.length} ${keys.length === 1 ? 'key' : 'keys'} · drag onto any slot below · secrets never shown`)),
+          h('h2', null, 'API keys')),
         keys.length
           ? h('div', { class: 'ky-keys-grid' }, keys.map((k) => keyCard(k, keys, useSlots)))
           : h('div', { class: 'card ky-empty' },
@@ -261,8 +260,7 @@ export async function mount(ctx) {
       // 2. WHICH KEY SIGNS WHAT (slot table)
       h('section', { 'aria-label': 'Which key signs what' },
         h('div', { class: 'ky-h' },
-          h('h2', null, 'Which key signs what'),
-          h('span', { class: 'cap' }, 'Drag a key onto a slot, or click a slot to change')),
+          h('h2', null, 'Which key signs what')),
         h('div', { class: 'card', style: { '--ky-drop-w': dropWidth } },
           h('ul', { class: 'ky-slots' }, useSlots.map((s) => slotRow(s, keys, keyById, useSlots))))),
 
@@ -278,9 +276,8 @@ export async function mount(ctx) {
     const isWarn = !isHeld && k.status === 'short';
     const pinned = slots.filter((s) => !s.fallback && s.keyId === k.id);
     const owner = ownerTag(k);
-    const summaryText = pinned.length
-      ? `Fills ${pinned.slice(0, 3).map((s) => s.label).join(', ')}${pinned.length > 3 ? ` +${pinned.length - 3}` : ''}`
-      : 'Not pinned to any slot';
+    // The slot table below says what each key fills; the card only says when a key fills nothing.
+    const summaryText = pinned.length ? '' : 'In no slot · signs nothing';
     const clearBusy = busyId === `clear:${k.id}`;
     const holdBusy = busyId === `hold:${k.id}`;
     const heldWhen = k.held?.at ? (ago(k.held.at) === 'now' ? 'just now' : `${ago(k.held.at)} ago`) : '';
@@ -336,10 +333,11 @@ export async function mount(ctx) {
         ? h('span', { class: 'ky-key-st crit' }, h('span', { class: 'dot bad' }), heldWord)
         : h('span', { class: `ky-key-st${isCrit ? ' crit' : isWarn ? ' warn' : ''}` },
           isCrit ? h('span', { class: 'dot bad' }) : isWarn ? h('span', { class: 'dot warn' }) : null,
-          keyStatusWord(k.status))),
+          // A fine key says nothing (grey when fine); the rest in words.
+          k.status === 'ok' ? '' : keyStatusWord(k.status))),
     isHeld
       ? h('div', { class: 'ky-key-sub ky-held-line', title: heldLongText || heldLine }, h('span', { class: 'ky-held-txt' }, heldLine), heldWhen ? h('span', { class: 'ky-held-when' }, `· ${heldWhen}`) : null)
-      : h('div', { class: 'ky-key-sub' }, `${summaryText}${k.check?.at ? ` · Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : ''}`),
+      : summaryText ? h('div', { class: 'ky-key-sub', title: k.check?.at ? `Checked ${ago(k.check.at) === 'now' ? 'just now' : `${ago(k.check.at)} ago`}` : null }, summaryText) : null,
     isHeld && heldLongText ? h('details', { class: 'tech-fold ky-held-tech' },
       h('summary', null, 'Technical ▸'),
       h('p', { class: 'ky-held-detail' }, heldLongText)) : null,
@@ -450,10 +448,11 @@ export async function mount(ctx) {
             ? h('span', { class: 'ky-slot-why muted', title: slot.warning }, slot.warning)
             : null;
 
+    // Scopes are raw detail: the row's tooltip has them all; the line shows only the ones its key lacks.
     const parts = scopeParts(slot, allSlots);
     const slotQual = [
       placeFallback?.label ? h('span', null, `Test copies download with ${placeFallback.label} meanwhile`) : null,
-      ...parts.map((x) => h('span', { class: x.miss ? 'miss' : null, title: x.tip || null }, x.t)),
+      ...parts.filter((x) => x.miss).map((x) => h('span', { class: 'miss', title: x.tip || null }, `Needs ${x.t}`)),
     ].filter(Boolean).flatMap((el, i) => (i ? [' · ', el] : [el]));
     // Why Studio's sign-in can't take this slot (studioWhy), or why it is Studio-only (why).
     const slotTip = isStudioOnly
@@ -465,7 +464,7 @@ export async function mount(ctx) {
           : null;
 
     return h('li', { class: `ky-slot-row${isWarn ? ' warn' : ''}${isCrit ? ' crit' : ''}${isFocused ? ' focus-hi' : ''}` },
-      h('div', { class: 'ky-slot-l', 'data-tip': slotTip || null },
+      h('div', { class: 'ky-slot-l', 'data-tip': slotTip || null, title: slotTip ? null : parts.map((x) => x.t).join(' · ') },
         h('span', { class: 'ky-slot-nm' }, slot.label || slot.use),
         slotQual.length ? h('span', { class: 'ky-slot-qual' }, slotQual) : null),
       slotWhy,

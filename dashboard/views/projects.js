@@ -3,7 +3,7 @@
 // game has multiple places (single-place games stay plain rows with no group
 // container). Collapsed rows show a small grey "Syncing" only when actively
 // syncing (red only when broken). Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 import { hostAction, linkText, studioName } from './devices.js';
 
@@ -27,7 +27,7 @@ const lastPart = (p) => String(p ?? '').split(/[\\/]/).filter(Boolean).at(-1) ??
  */
 export function projectsModel({ list, map, hub }) {
   const machinesById = new Map((map?.machines ?? []).map((/** @type {*} */ m) => [m.id, m]));
-  const labelOf = (/** @type {string} */ id) => machinesById.get(id)?.label || id;
+  const labelOf = (/** @type {string} */ id) => machineName(machinesById.get(id)?.label, id);
   const studios = new Map((map?.studios ?? []).map((/** @type {*} */ s) => [s.id, s]));
   const copies = new Map((map?.testCopies ?? []).map((/** @type {*} */ c) => [c.target, c]));
   const projects = (list ?? []).map((/** @type {*} */ p) => {
@@ -292,11 +292,9 @@ export async function mount(ctx) {
       return;
     }
 
-    const strip = h('div', { class: 'pj-strip' },
-      h('span', { class: 'stat' }, rojoMark(13), h('b', null, String(model.stats.syncing)), ' syncing'),
-      h('span', { class: 'stat' }, h('b', null, String(model.stats.running)), ` of ${model.stats.total} running`),
-      model.stats.failed ? h('span', { class: 'stat crit' }, h('span', { class: 'dot bad' }), h('b', null, String(model.stats.failed)), ' failed') : null,
-      model.stats.version ? h('span', { class: 'r mono' }, `Rojo ${model.stats.version}`) : null);
+    // Each row says its own state, so no totals; only failures get a line (the user 2026-12-06: no repeated counts).
+    const strip = model.stats.failed ? h('div', { class: 'pj-strip' },
+      h('span', { class: 'stat crit' }, h('span', { class: 'dot bad' }), h('b', null, String(model.stats.failed)), ' failed')) : null;
 
     render(root, h('div', { class: 'pj-in' },
       strip,
@@ -309,7 +307,6 @@ export async function mount(ctx) {
             icon(m.laptop ? 'laptop' : 'monitor'),
             h('h2', null, m.label),
             m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
-            m.link ? h('span', { class: 'muted', style: { fontSize: '12px' } }, m.link) : null,
             h('div', { class: 'm-acts' },
               m.host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(m.host.href) }, rojoMark(12), 'Host project') : null)),
           entries.length
@@ -361,7 +358,8 @@ export async function mount(ctx) {
         return h('span', { class: `pj-state ${sd.retrying ? 'warn' : 'crit'}` },
           sd.label || sd.studioId || '');
       }
-      if (p.holder) {
+      // Syncing into a window this drawer already lists as an open place: that row says Syncing instead.
+      if (p.holder && !p.places.some((pl) => pl.windows?.[0]?.target_studio_id === p.holder.id)) {
         return h('button', {
           class: 'pj-sync-btn', type: 'button', title: p.holder.tip,
           onclick: () => ctx.jumpTo(`#/devices/${p.holder.isCopy ? 'copy' : 'window'}/${encodeURIComponent(p.holder.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
@@ -371,7 +369,6 @@ export async function mount(ctx) {
     };
 
     const detailNode = isOpen ? drawerDetail() : null;
-    const portNode = p.port ? h('span', { class: 'pj-port mono muted', title: p.folderPath || p.projectPath || null }, `:${p.port}`) : null;
     const placesNode = isOpen && p.places.length
       ? h('ul', { class: 'pj-places' }, p.places.map((pl) => {
         const win = pl.windows?.[0] ?? null;
@@ -384,10 +381,12 @@ export async function mount(ctx) {
           h('span', { class: 'pj-pl-r' },
             isOpenPlace && win?.target_studio_id
               ? [
-                h('span', { class: 'pj-pl-st' }, !pl.openOnHub && win.machineLabel ? `Open · ${win.machineLabel}` : 'Open'),
+                win.target_studio_id === p.holder?.id
+                  ? h('span', { class: 'pj-pl-st' }, rojoMark(11), ' Syncing')
+                  : h('span', { class: 'pj-pl-st' }, !pl.openOnHub && win.machineLabel ? `Open · ${machineName(win.machineLabel)}` : 'Open'),
                 h('button', {
                   class: 'btn small', type: 'button',
-                  title: `Jump to ${win.name || plName}${win.machineLabel ? ` on ${win.machineLabel}` : ''}`,
+                  title: `Jump to ${win.name || plName}${win.machineLabel ? ` on ${machineName(win.machineLabel)}` : ''}`,
                   onclick: () => ctx.jumpTo(`#/devices/window/${encodeURIComponent(win.target_studio_id)}`, { fromLabel: `${p.name} · Projects`, fromHash: `#/projects/${encodeURIComponent(p.id)}` }),
                 }, 'Window ›'),
               ]
@@ -403,7 +402,7 @@ export async function mount(ctx) {
       : null;
 
     const drawer = isOpen ? h('div', { class: 'pj-drawer' },
-      detailNode ? h('div', { class: 'pj-d-status' }, detailNode, portNode) : null,
+      detailNode ? h('div', { class: 'pj-d-status' }, detailNode) : null,
       placesNode,
       h('div', { class: 'pj-d-acts' },
         lc.main.map((a) => h('button', {
@@ -419,15 +418,10 @@ export async function mount(ctx) {
           class: 'btn small', title: 'Manage sync on Devices',
           onclick: () => ctx.jumpTo(`#/devices/rojo/${encodeURIComponent(p.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
         }, 'Sync ›'),
-        !detailNode && portNode ? h('span', { class: 'pj-d-right' }, portNode,
-          hub ? h('button', {
-            class: 'btn small ghost', disabled: Boolean(busy),
-            onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
-          }, 'Remove') : null)
-          : (hub ? h('button', {
-            class: 'btn small ghost pj-rm', disabled: Boolean(busy),
-            onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
-          }, 'Remove') : null)),
+        hub ? h('button', {
+          class: 'btn small ghost pj-rm', disabled: Boolean(busy),
+          onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
+        }, 'Remove') : null),
       askBar,
       rowErr ? h('div', { class: 'pj-err' }, rowErr.text,
         rowErr.technical ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono' }, rowErr.technical)) : null) : null) : null;

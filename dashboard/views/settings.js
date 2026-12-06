@@ -8,7 +8,7 @@
 // failed write shows its error under the row. "Recent changes" at the foot of
 // the System pages (#/settings/changes) lists each change with Undo. A rule not placed below
 // still shows, under "Other", so a new rule is never hidden.
-import { h, render, icon, svg, ago, humanError, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, svg, ago, humanError, showToast, notifyShell, machineName } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 // ------------------------------------------------------------------ layout
@@ -411,7 +411,7 @@ export async function mount(ctx) {
       const label = R.get('machines.label')?.machines?.[id]?.value;
       const os = R.get('machines.os')?.machines?.[id]?.value ?? 'auto';
       return {
-        id, name: label || s?.label || mm?.label || id, hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
+        id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
         signedOut: mm?.signIn === 'signed_out' || s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || mm?.robloxAuth === 'signed_out' || Boolean(mm?.signedOut || s?.signedOut),
         reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
@@ -770,7 +770,7 @@ export async function mount(ctx) {
     return h('div', { class: 'set-row' },
       h('div', { class: 'set-txt' },
         h('div', { class: 'set-name' }, m.reach === 'ssh' ? 'SSH' : 'This PC'),
-        h('div', { class: 'set-desc' }, [m.reach === 'ssh' ? 'Reached over SSH from the hub' : 'Runs on the hub\'s own PC', since].filter(Boolean).join(' · '))));
+        since ? h('div', { class: 'set-desc' }, since.charAt(0).toUpperCase() + since.slice(1)) : null));
   }
 
   /** A titled card of rows. */
@@ -797,15 +797,16 @@ export async function mount(ctx) {
   function machinePage(m) {
     const R = rules(); const placed = placeRules(cache.settings.rules);
     const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
-    const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.signedOut ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Signed out') : m.hub ? h('span', { class: 'muted' }, 'This PC')
+    // Signed out has its own banner above; the Connection header says only how the link is.
+    const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
       : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
     const out = [];
     if (m.signedOut) {
       out.push(h('div', { class: 'set-alert-banner', role: 'alert' },
         h('span', { class: 'dot bad' }),
         h('div', null,
-          h('b', null, `Roblox Studio is signed out on ${m.name}`),
-          h('span', { class: 'muted' }, 'Open Roblox Studio on that machine and sign in so agents can run playtests there again.'))));
+          h('b', null, 'Studio signed out'),
+          h('span', { class: 'muted' }, 'Sign in to Roblox Studio there.'))));
     }
     for (const s of MACHINE_SECTIONS) {
       if (s.rows[0] === '@tools') { out.push(toolsSection('machine', m)); continue; }

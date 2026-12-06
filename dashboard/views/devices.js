@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, STATUS } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -333,9 +333,10 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
     const extra = alerts.length > 1 ? ` +${alerts.length - 1}` : '';
     return { error: { word: `${word}${extra}`, tip: first.text || first.cause || word }, sub: '', offline: false, alerts };
   }
-  if (hub) return { error: null, sub: `${plural(studios, 'Studio')}${more}`, offline: false };
-  if (m.roles?.includes('playtests')) return { error: null, sub: `Playtest copies · ${copies}${Number.isFinite(m.testCopiesMax) ? ` of ${m.testCopiesMax}` : ''}${more}`, offline: false };
-  return { error: null, sub: `${studios ? plural(studios, 'Studio') : 'No Studio open'}${more}`, offline: false };
+  // Fine: the card's own lists say what is open, so no counts; only a full test-copy machine says so.
+  if (!hub && m.roles?.includes('playtests') && Number.isFinite(m.testCopiesMax) && copies >= m.testCopiesMax) return { error: null, sub: `Copies full · ${copies} of ${m.testCopiesMax}${more}`, offline: false };
+  void studios;
+  return { error: null, sub: more.replace(/^ · /, ''), offline: false };
 }
 
 /**
@@ -383,7 +384,7 @@ export function buildModel(map, now = Date.now()) {
     const r = rojo.find((x) => x.project === key || (x.placeIds ?? []).map(String).includes(key));
     return r?.name ?? `Place ${key}`;
   };
-  const labelOf = (/** @type {string} */ id) => (map.machines ?? []).find((m) => m.id === id)?.label || id;
+  const labelOf = (/** @type {string} */ id) => machineName((map.machines ?? []).find((m) => m.id === id)?.label, id);
 
   const machines = [...(map.machines ?? [])].sort((a, b) => Number(b.id === map.hub) - Number(a.id === map.hub));
   const columns = machines.map((m) => {
@@ -544,7 +545,7 @@ export function buildModel(map, now = Date.now()) {
     const state = machineState(m, { studios: studioCount, copies: copyCount, rojo: hosted.length, hidden: hiddenRows.length, hub, now });
     const link = (map.links ?? []).find((l) => l.machineId === m.id) ?? null;
     return {
-      id: m.id, label: m.label || m.id, hub, machine: m, link, groups: lists, state,
+      id: m.id, label: machineName(m.label, m.id), hub, machine: m, link, groups: lists, state,
       // Stopped projects left off the map: listed in the machine side panel so a click can start them.
       hidden: hiddenRows,
       laptop: /macbook|laptop/i.test(m.label || ''),
@@ -606,7 +607,7 @@ export function studioFacts(map, id, { now, proc = null, from = null }) {
     sessionNote ? { k: 'Playtest', v: sessionNote.summary, tip: sessionNote.tip } : null,
     { k: 'PID', v: pid ? String(pid) : proc ? 'Not found' : '…', mono: Boolean(pid), tip: !pid && proc?.problem ? String(proc.problem) : null },
     { k: 'Up', v: up ?? '—' },
-    { k: 'Machine', v: (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label || machineId },
+    { k: 'Machine', v: machineName((map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId)?.label, machineId) },
     s?.place?.name || placeId ? { k: 'Place', v: (c ? copyGame(c, map, s) : null) || gameNameFrom(s?.place?.name) || readableStudioName(s, id) || 'Place', sub: placeId ? String(placeId) : null } : null,
     c?.file ? { k: 'File', v: c.file, mono: true, wrap: true } : null,
     rojo.length ? { k: 'Rojo', v: `Syncing ${rojo.join(', ')}` } : null,
@@ -637,7 +638,7 @@ export function windowActions(map, id, { hub, now, publish }) {
   /** Why none of them can run, or null. */
   const all = !hub ? 'Only the hub PC can do this'
     : map.gateway?.mode && map.gateway.mode !== 'full' ? 'The gateway is only watching for now'
-      : machine && machine.state !== 'connected' ? `${machine.label || machineId} is not connected`
+      : machine && machine.state !== 'connected' ? `${machineName(machine.label, machineId)} is not connected`
         : c && c.state === 'built' ? 'Not opened yet'
           : c && (c.state === 'starting' || !c.target) ? 'Still opening'
             : playing ? 'A playtest is running: stop it first'
@@ -698,7 +699,7 @@ export function actionAsk(act, { agentWorking, copy }) {
  */
 export function closeAskText(name, w) {
   const clean = typeof w?.name === 'string' ? w.name.replace(PLACE_ID_SUFFIX, '').trim() : '';
-  return `Close '${clean || name}'${w?.machineLabel ? ` on ${w.machineLabel}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
+  return `Close '${clean || name}'${w?.machineLabel ? ` on ${machineName(w.machineLabel)}` : ''}${Number.isFinite(w?.pid) ? ` (pid ${w.pid})` : ''}?`;
 }
 
 /**
@@ -770,11 +771,23 @@ export function syncChoices(picker, map, labelOf) {
     const title = `${labelOf(w.machine)} · ${studioName(w, s, map)}`;
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
-    const kind = w.kind === 'testCopy' ? 'Playtest copy' : w.kind === 'opened' ? 'Opened by an agent' : 'Studio window';
+    // Who opened a window is the back end's business (it keeps agents off the user's own windows); the picker never says it.
+    const kind = w.kind === 'testCopy' ? 'Test copy' : '';
     choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind, working: s ? windowStatus(s, { now: Date.now() })?.tone === 'use' : false });
   }
   choices.sort((a, b) => Number(b.holds) - Number(a.holds) || Number(b.placeMatches) - Number(a.placeMatches));
   return { choices, refused };
+}
+
+/**
+ * A picker row's one quiet line: only what changes the pick (a test copy, an
+ * unpublished copy, an agent at work, "you pick" for a window agents never
+ * take). Nothing for the window it syncs now: its radio and Disconnect say so.
+ * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean}} ch
+ */
+export function choiceSub(ch) {
+  if (ch.holds) return '';
+  return [ch.kind, ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : '', ch.pickOnly ? 'you pick' : ''].filter(Boolean).join(' · ');
 }
 
 // ------------------------------------------------------------ the view (Map only; C's map + A's 384px panel)
@@ -1149,12 +1162,31 @@ export async function mount(ctx) {
           calm: true,
           text: err.text,
           tech: err.technical,
-          action: err.action === 'restart' && body.target_studio_id ? { kind: 'restart-window', studioId: body.target_studio_id } : null,
+          action: err.action === 'restart' && body.target_studio_id ? { kind: 'restart-window', studioId: body.target_studio_id }
+            : err.action === 'install' && body.target_studio_id ? { kind: 'install-plugin', studioId: body.target_studio_id, machine: String(body.target_studio_id).slice(0, Math.max(0, String(body.target_studio_id).indexOf(':'))) }
+              : null,
         };
       }
     }
     if (sel) { sel.busy = null; lastSig = ''; draw(); }
     await refresh();
+  }
+
+  /** "Plugin not installed · Install": the gateway's plugin on that window's machine, then Restart loads it. */
+  async function installPluginFromRojo(action, projectId) {
+    if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
+    sel.busy = 'install'; lastSig = ''; draw();
+    try {
+      await post('/rojo/plugin/install', action.machine ? { machine: action.machine } : {});
+      if (!sel || sel.kind !== 'rojo' || sel.id !== projectId) return;
+      sel.said = { ok: true, calm: true, text: 'Installed · restart the window to load it', tech: null, action: { kind: 'restart-window', studioId: action.studioId } };
+    } catch (e) {
+      if (sel && sel.kind === 'rojo' && sel.id === projectId) {
+        const err = describeError(e, 'Could not install the plugin.');
+        sel.said = { ok: false, calm: true, text: err.text, tech: err.technical };
+      }
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
   }
 
   async function restartWindowFromRojo(studioId, projectId) {
@@ -1193,7 +1225,7 @@ export async function mount(ctx) {
   }
 
   function drawMap(model) {
-    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'), h('span', { class: 'sep' }, '·'), h('span', { class: 'sub' }, `${model.columns.length} machines`));
+    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'));
     const cols = h('div', { class: 'dv-cols' }, model.columns.map((c) => mapColumn(c)));
     const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
     const pills = h('div', { class: 'dv-pills' });
@@ -1301,8 +1333,7 @@ export async function mount(ctx) {
       const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
       wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
-      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` } }, linkText(c.machine.reach)));
+      // No link label: how a machine is reached (SSH, Tailscale, This PC) is under its panel's Technical.
     });
     for (const s of model.syncs) {
       const from = scene.querySelector(`[data-row="rojo:${CSS.escape(s.from)}"]`);
@@ -1351,7 +1382,7 @@ export async function mount(ctx) {
       const copyRows = rows.filter((r) => r.kind === 'copy');
       const rojoRows = rows.filter((r) => r.kind === 'rojo');
       const panelSection = (title, items) => (items.length ? h('div', { class: 'dv-psec-group' },
-        h('div', { class: 'dv-psec' }, h('h3', null, title), h('span', { class: 'muted dv-pcount' }, String(items.length))),
+        h('div', { class: 'dv-psec' }, h('h3', null, title)),
         h('ul', { class: 'dv-open' }, items.map((r) => {
           const k = r.kind === 'rojo' ? 'rojo' : r.kind === 'copy' ? 'copy' : 'studio';
           const fromText = r.kind === 'copy' ? (r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '')) : '';
@@ -1371,7 +1402,7 @@ export async function mount(ctx) {
       for (const k of [...fixSaid.keys()]) if (k.startsWith(`${c.id}:`) && !issues.some((it) => `${c.id}:${it.key}` === k) && !fixSaid.get(k)?.busy) fixSaid.delete(k);
       const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
       const acct = m.studioAccount ?? null;
-      const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct);
+      const hasMachineTech = true; // at least how the gateway reaches it
       render(panelEl,
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon(c.laptop ? 'laptop' : 'monitor')),
@@ -1381,7 +1412,7 @@ export async function mount(ctx) {
                 c.label,
                 c.state.pairAgain ? h('span', { class: 'dot bad dv-pdot', 'data-tip': c.state.error?.tip || pairingCopy(m).short, 'aria-label': 'Needs pairing' }) : null),
               c.state.pairAgain && hub ? h('button', { class: 'btn small dv-phead-pair', onclick: () => ctx.navigate('#/add-machine/code') }, 'Pair again') : null),
-            h('div', { class: 'psub' }, c.hub ? 'Hub · This PC' : linkText(m.reach)),
+            c.hub ? h('div', { class: 'psub' }, 'Hub') : null,
             h('div', { class: 'dv-phead-acts' },
               m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
               host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
@@ -1390,13 +1421,13 @@ export async function mount(ctx) {
         h('div', { class: 'dv-pbody' },
           m.signIn === 'signed_out' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
-            h('div', null, h('b', null, `Studio signed out${m.signInSince ? ` · ${ago(m.signInSince)}` : ''}`), h('div', null, `Open Roblox Studio on ${c.label} and sign in. Launches and publishing wait until then.`))) : null,
+            h('div', null, h('b', null, 'Studio signed out', m.signInSince ? h('span', { class: 'dv-alert-since' }, ` · ${ago(m.signInSince)}`) : null), h('div', null, 'Sign in to Roblox Studio there.'))) : null,
           // An app refused for its protocol has its own issue below ("Update app"), not this generic one.
           c.state.offline && c.state.error && m.health?.reason !== 'relayMisconfigured' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),
             h('div', null,
               h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
-              h('div', null, c.state.pairAgain ? pairingCopy(m).body : 'The gateway cannot reach this machine right now.'))) : null,
+              c.state.pairAgain ? h('div', null, pairingCopy(m).body) : null)) : null,
           issues.map((it) => {
             const said = fixSaid.get(`${c.id}:${it.key}`) ?? null;
             const fixLabel = it.fix === 'turnOnMcp' ? 'Turn on MCP' : it.fix === 'updateApp' ? 'Update app' : null;
@@ -1418,7 +1449,7 @@ export async function mount(ctx) {
               h('span', { class: 'muted' }, localTime(agentInfo.at))),
             h('div', { class: 'dv-agent-last' }, agentInfo.summary),
             h('div', { class: 'dv-agent-foot' },
-              h('span', null, `Recent on ${c.label}`),
+              h('span'),
               h('button', { class: 'tcard-link', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'View in Activity ›'))) : null,
           panelSection('Studio windows', studioRows),
           panelSection('Test copies', copyRows),
@@ -1431,11 +1462,12 @@ export async function mount(ctx) {
             }, icon('folder'), h('span', { class: 'nm' }, r.name), h('span', { class: 'r' }, statusBadge(r.status))))))) : null,
           hasMachineTech ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
-            acct ? h('dl', { class: 'tech-kv dv-kv' },
-              acct.account ? [h('dt', null, 'Studio account'), h('dd', null, String(acct.account))] : null,
-              acct.mcpServer ? [h('dt', null, 'MCP server'), h('dd', { class: 'mono' }, String(acct.mcpServer))] : null,
-              acct.why ? [h('dt', null, 'Note'), h('dd', null, String(acct.why))] : null,
-              acct.error ? [h('dt', null, 'Error'), h('dd', { class: 'mono' }, String(acct.error))] : null) : null,
+            h('dl', { class: 'tech-kv dv-kv' },
+              [h('dt', null, 'Reached'), h('dd', null, c.hub ? 'This PC' : linkText(m.reach))],
+              acct?.account ? [h('dt', null, 'Studio account'), h('dd', null, String(acct.account))] : null,
+              acct?.mcpServer ? [h('dt', null, 'MCP server'), h('dd', { class: 'mono' }, String(acct.mcpServer))] : null,
+              acct?.why ? [h('dt', null, 'Note'), h('dd', null, String(acct.why))] : null,
+              acct?.error ? [h('dt', null, 'Error'), h('dd', { class: 'mono' }, String(acct.error))] : null),
             machineTechCauses.map((cause) => h('p', { class: 'mono dv-said-tech' }, cause))) : null));
       return;
     }
@@ -1464,10 +1496,10 @@ export async function mount(ctx) {
         h('div', { class: 'dv-phead' },
           h('div', { class: 'pic' }, icon('folder')),
           h('div', { class: 'pt' },
-            h('div', { class: 'ptitle' }, entry?.name ?? sel.id, entry?.port ? h('span', { class: 'mono muted' }, `:${entry.port}`) : null),
+            h('div', { class: 'ptitle' }, entry?.name ?? sel.id),
             h('div', { class: 'psub' },
-              rojoMark(12), 'Rojo project',
-              host ? [' · on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
+              rojoMark(12),
+              host ? [' on ', h('button', { class: 'tcard-link', onclick: () => selectThing('machine', host.id, { prev: { kind: 'rojo', id: sel.id } }) }, host.label)] : null),
             h('div', { class: 'dv-phead-acts' },
               !running ? h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'start') }, sel.busy === 'start' ? 'Starting…' : 'Start') : null,
               running ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => void runRojoServer(sel.id, 'restart') }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null,
@@ -1485,7 +1517,7 @@ export async function mount(ctx) {
             h('div', { class: 'inline-ask-b' },
               h('button', { class: 'btn small warn', onclick: () => void runRojoServer(sel.id, 'stop') }, 'Stop server'),
               h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep running'))) : null,
-          h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window'), h('span', { class: 'muted', style: { fontSize: '12px' } }, '1 at a time')),
+          h('div', { class: 'dv-psec' }, h('h3', null, 'Synced window')),
           sel.ask?.kind === 'move' || sel.ask?.kind === 'unsync' ? h('div', { class: 'inline-ask' },
             h('p', null,
               h('b', null, sel.ask.kind === 'move' ? `Sync ${entry?.name ?? sel.id} to ${sel.ask.target.title}?` : `Stop syncing ${entry?.name ?? sel.id} into ${sel.ask.from?.title ?? 'its window'}?`), ' ',
@@ -1499,15 +1531,15 @@ export async function mount(ctx) {
                 h('span', { class: `radio${ch.holds ? ' on' : ''}` }),
                 h('div', { class: 'ct' },
                   h('div', { class: 'ctitle' }, ch.title),
-                  h('div', { class: 'csub' }, ch.holds ? 'Syncing now' : `${ch.kind}${ch.unpublished ? ' · unpublished copy' : ''}${ch.working ? ' · agent working' : ''}`),
-                  // Another machine's window (Second PC): agents never sync there on their own; quiet, not a warning.
-                  ch.pickOnly && !ch.holds ? h('div', { class: 'cpick' }, 'Only when you pick it') : null),
+                  // The radio and its Disconnect say it syncs; the rest only what changes the pick. Another machine's
+                  // window (Second PC) that agents never sync on their own: a quiet "you pick".
+                  choiceSub(ch) ? h('div', { class: 'csub' }, choiceSub(ch)) : null),
                 ch.holds
                   ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'disconnect' }, null) }, 'Disconnect')
                   : h('button', { class: 'btn small primary', disabled: busy || !hub, onclick: () => tryMove(ch) }, 'Move here'))),
               h('div', { class: `dv-choice${!holderId ? ' on' : ''}` },
                 h('span', { class: `radio${!holderId ? ' on' : ''}` }),
-                h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None'), h('div', { class: 'csub' }, 'Keep serving, sync no window')),
+                h('div', { class: 'ct' }, h('div', { class: 'ctitle' }, 'None')),
                 holderId ? h('button', { class: 'btn small', disabled: busy || !hub, onclick: () => trySync({ action: 'none' }, null) }, 'Choose') : null)),
           sel.said ? h('div', { class: 'dv-said-calm' },
             h('p', { class: 'dv-said' }, sel.said.text),
@@ -1516,7 +1548,12 @@ export async function mount(ctx) {
                 class: 'btn small', disabled: busy,
                 onclick: () => void restartWindowFromRojo(sel.said.action.studioId, sel.id),
               }, sel.busy === 'restart-win' ? 'Restarting…' : 'Restart')
-              : null) : null,
+              : sel.said.action?.kind === 'install-plugin' && hub
+                ? h('button', {
+                  class: 'btn small', disabled: busy,
+                  onclick: () => void installPluginFromRojo(sel.said.action, sel.id),
+                }, sel.busy === 'install' ? 'Installing…' : 'Install')
+                : null) : null,
           (entry?.port || sel.said?.tech) ? h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
             h('summary', null, 'Technical ▸'),
             entry?.port ? h('dl', { class: 'tech-kv' }, h('dt', null, 'Port'), h('dd', { class: 'mono' }, String(entry.port)), h('dt', null, 'Project ID'), h('dd', { class: 'mono' }, sel.id)) : null,
@@ -1537,7 +1574,7 @@ export async function mount(ctx) {
     if (!s && !c) { dismissSel(); return; }
     const mId = c?.machine || s?.machine || (studioId ? String(studioId).slice(0, Math.max(0, String(studioId).indexOf(':'))) : '');
     const machine = (data?.machines ?? []).find((x) => x.id === mId);
-    const machineLabel = machine?.label || mId;
+    const machineLabel = machineName(machine?.label, mId);
     const machineSignedOut = machine?.signIn === 'signed_out';
     const status = windowStatus(s, { copy: c, now: Date.now() });
     const displayName = c ? copyTitle(c, data, s) : readableStudioName(s, studioId || sel.id);
@@ -1609,7 +1646,8 @@ export async function mount(ctx) {
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
     ];
 
-    const stateText = startPage ? 'No place open' : visibleWord(status.word);
+    // "Agent working" is the agent card's green dot below; the header doesn't repeat it.
+    const stateText = startPage ? 'No place open' : status.tone === 'use' ? '' : visibleWord(status.word);
     const stateIc = startPage ? null : statusIconName(status);
     const stateBits = [];
     if (stateText) {
@@ -1665,20 +1703,20 @@ export async function mount(ctx) {
         machineSignedOut ? h('div', { class: 'dv-alert' },
           h('span', { class: 'dot bad' }),
           h('div', null, h('b', null, `${machineLabel} is signed out`), h('div', null, 'Publishing and restarting wait until Studio signs back in.'))) : null,
-        // A's "Claude Code" agent card (below divider from header/buttons!)
-        h('div', { class: 'dv-agent-box' },
+        // A's "Claude Code" agent card (below divider from header/buttons!); none when no agent has been here.
+        (agentInfo || agentWorking) ? h('div', { class: 'dv-agent-box' },
           h('div', { class: 'dv-agent-h' },
             h('span', { class: 'dv-agent-who' },
               agentWorking ? h('span', { class: 'dot good' }) : null,
-              agentInfo ? agentInfo.agent : agentWorking ? 'Agent working' : 'No recent agent activity'),
+              agentInfo ? agentInfo.agent : 'Agent working'),
             agentInfo ? h('span', { class: 'muted' }, localTime(agentInfo.at)) : null),
           agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
           h('div', { class: 'dv-agent-foot' },
-            agentWorking ? h('span', null, 'Active in this window') : h('span'),
+            h('span'),
             studioId ? h('button', {
               class: 'tcard-link',
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
-            }, 'View in Activity ›') : null)),
+            }, 'View in Activity ›') : null)) : null,
         // Technical details folded cleanly at the bottom
         h('details', { class: 'tech-fold', open: sel.techOpen || null, ontoggle: (e) => { if (sel) sel.techOpen = e.currentTarget.open; } },
           h('summary', null, 'Technical ▸'),

@@ -85,7 +85,7 @@ test('status words: Agent working beats everything calm; copies count down; unto
   for (const s of [D.windowStatus({ inUse: true }, { now: NOW }), closing, broken]) assert.ok(s.tip, 'every status word has a tooltip');
 });
 
-test('machine headers: Signed out and Unreachable are errors (red border, dot, word); otherwise a short subtitle', () => {
+test('machine headers: Signed out and Unreachable are errors (red border, dot, word); when fine no counts (the lists show them), only a full copy machine or folded projects', () => {
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   assert.equal(D.machineState({ ...base, signIn: 'signed_out' }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error.word, 'Signed out');
   const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
@@ -106,11 +106,13 @@ test('machine headers: Signed out and Unreachable are errors (red border, dot, w
   assert.equal(pairedOff.error.word, 'Unreachable · 5 min', 'a code-paired machine without reason still reads Unreachable');
   assert.ok(!pairedOff.pairAgain);
   assert.equal(D.machineState({ ...base, state: 'connecting' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error, null, 'a first connect is not an error');
-  assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 2, hub: true, now: NOW }).sub, '2 Studios');
-  assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 15, hidden: 13, hub: true, now: NOW }).sub, '2 Studios · 13 more projects', 'the projects left off the map, quietly');
-  assert.equal(D.machineState(base, { studios: 0, copies: 0, rojo: 1, hidden: 1, hub: false, now: NOW }).sub, 'No Studio open · 1 more project');
-  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, 'Playtest copies · 2 of 3');
-  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: null }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, 'Playtest copies · 2');
+  // the user 2026-12-06: no counts the card's own lists already show.
+  assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 2, hub: true, now: NOW }).sub, '');
+  assert.equal(D.machineState(base, { studios: 2, copies: 0, rojo: 15, hidden: 13, hub: true, now: NOW }).sub, '13 more projects', 'the projects left off the map, quietly');
+  assert.equal(D.machineState(base, { studios: 0, copies: 0, rojo: 1, hidden: 1, hub: false, now: NOW }).sub, '1 more project');
+  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
+  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: 3 }, { studios: 1, copies: 3, rojo: 0, hub: false, now: NOW }).sub, 'Copies full · 3 of 3', 'only a full machine says so');
+  assert.equal(D.machineState({ ...base, roles: ['playtests'], testCopiesMax: null }, { studios: 1, copies: 2, rojo: 0, hub: false, now: NOW }).sub, '');
   assert.equal(D.machineState({ ...base, enabled: false }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).sub, 'Off');
 });
 
@@ -128,12 +130,12 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.equal(projects[0].inlineHolder, false, 'the wire to its window is the curved one with the Syncing pill');
   assert.equal(projects[0].holder, 'win:harbor');
   assert.equal(projects[0].holderLabel, 'Windows PC · Hollow Game');
-  assert.equal(win.state.sub, '2 Studios');
+  assert.equal(win.state.sub, '');
   assert.deepEqual(win.hidden, [], 'every project here has a window');
 
   const mac = m.columns[1];
   assert.equal(mac.laptop, true);
-  assert.equal(mac.state.sub, 'Playtest copies · 2 of 3');
+  assert.equal(mac.state.sub, '', '2 of 3 copies: not full, nothing to say');
   // Every copy sits in the machine's one "Test copies" group, last, never
   // nested under its place, its second line just the game it was copied
   // from (the user, 2026-12-04, 2026-12-05).
@@ -159,7 +161,7 @@ test('the model: every project running Rojo shows on the map (the user); stopped
   assert.deepEqual(win.groups[0].rows.map((r) => r.id), ['hollow-game', 'diamond-dig', 'shop-ui'], 'every running Rojo project shows on the map, syncing first');
   assert.deepEqual(win.hidden.map((r) => [r.id, r.status.word]), [['lobby-ui', 'Stopped']], 'only stopped projects stay folded');
   assert.deepEqual(D.rowTarget(win.hidden[0]), { kind: 'project', id: 'lobby-ui' }, 'a click opens its picker, where it can be started');
-  assert.equal(win.state.sub, '2 Studios · 1 more project');
+  assert.equal(win.state.sub, '1 more project');
 
   // A Rojo server that failed needs the user: drawn even when not running.
   map.rojo.find((r) => r.project === 'lobby-ui').state = 'error';
@@ -302,7 +304,7 @@ test('/api/devices-map gives the Devices view what it reads: how SSH machines ar
   const model = D.buildModel(body);
   const win = model.columns.find((c) => c.id === 'win');
   assert.deepEqual(win.groups.map((x) => [x.name, x.rows.map((r) => r.kind)]), [['Rojo projects', ['rojo']], ['Studio windows', ['studio']]]);
-  assert.equal(model.columns.find((c) => c.id === 'agent').state.sub, 'Playtest copies · 0 of 3');
+  assert.equal(model.columns.find((c) => c.id === 'agent').testCopiesMax ?? model.columns.find((c) => c.id === 'agent').machine.testCopiesMax, 3, 'the copy limit reaches the view (its header speaks only when full)');
 });
 
 test('the project picker: a move through the API puts the one wire on the new window; a refused move answers a message the panel shows', async () => {
@@ -782,4 +784,30 @@ test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a
   assert.deepEqual(D.syncAsk(null, busy), { kind: 'unsync', target: null, from: busy, why: 'An agent is working in Windows PC · Hollow Game; its sync stops.' }, 'Disconnect or None under a working agent asks');
   assert.equal(D.syncAsk(calm, busy)?.kind, 'move', 'moving away from a working agent asks');
   assert.deepEqual(D.syncAsk(busy, null), { kind: 'move', target: busy, from: null, why: 'An agent is working in this window.' }, 'moving into a working window asks, as before');
+});
+
+test('no redundant words (the user, 2026-12-06): machine names without (local)/(SSH); the picker never says who opened a window; a missing plugin is one line plus Install', async () => {
+  const { machineName, describeError } = await import('../dashboard/ui.js');
+  assert.equal(machineName('Windows PC (local)', 'win'), 'Windows PC');
+  assert.equal(machineName("Second PC (SSH)", 'igloo'), "Second PC");
+  assert.equal(machineName('Studio (Office)', 'x'), 'Studio (Office)', 'a name that only ends in brackets keeps them');
+  assert.equal(machineName('', 'win'), 'win');
+
+  const picker = { windows: [
+    { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', holds: true, allowed: true },
+    { target_studio_id: 'win:late', machine: 'win', name: 'its too soon for that', kind: 'opened', holds: false, allowed: true, compatible: true },
+    { target_studio_id: 'igloo:late', machine: 'igloo', name: 'its too soon for that', kind: 'user', holds: false, allowed: true, compatible: true, pickOnly: true },
+  ] };
+  const { choices } = D.syncChoices(picker, { studios: [], machines: [] }, (id) => machineName(id === 'win' ? 'Windows PC (local)' : "Second PC (SSH)", id));
+  assert.deepEqual(choices.map((ch) => [ch.title, D.choiceSub(ch)]), [
+    ['Windows PC · Hollow Game', ''],
+    ['Windows PC · its too soon for that', ''],
+    ["Second PC · its too soon for that", 'you pick'],
+  ]);
+  assert.ok(!JSON.stringify(choices).includes('Opened by'), 'who opened a window stays in the back end');
+
+  const err = describeError({ body: { error: "The gateway's Rojo plugin is not running in this Studio. Install it from the gateway's Projects page (Install Studio plugin), then restart this Studio." } });
+  assert.equal(err.text, 'Plugin not installed');
+  assert.equal(err.action, 'install');
+  assert.match(String(err.technical), /Install Studio plugin/, 'the gateway\'s sentence goes under Technical');
 });

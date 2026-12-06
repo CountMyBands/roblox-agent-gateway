@@ -5,7 +5,7 @@
 // (the user, 2026-12-04: no side panel; no Test runs list, it repeated the lanes).
 // Mock-ups: %TEMP%/rag-rebuild/gemini/r12/activity.html, activity-playtests.html.
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
-import { h, render, icon, ago, localTime, poll, svg } from '../ui.js';
+import { h, render, icon, ago, localTime, poll, svg, machineName } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
 import { get } from '../api.js';
 
@@ -25,8 +25,8 @@ const RAW_STUDIO_ID = /^[a-z0-9_.-]+:[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i;
 /** Machine labels and each Studio's place name, from the Devices map (or /api/status). @param {*} map @param {*} [status] */
 export function labelsFrom(map, status) {
   const machines = new Map();
-  for (const m of status?.machines ?? []) machines.set(m.name, m.label || m.name);
-  for (const m of map?.machines ?? []) machines.set(m.id, m.label || m.id);
+  for (const m of status?.machines ?? []) machines.set(m.name, machineName(m.label, m.name));
+  for (const m of map?.machines ?? []) machines.set(m.id, machineName(m.label, m.id));
   const studios = new Map();
   for (const s of map?.studios ?? []) {
     let label = '';
@@ -426,8 +426,7 @@ export async function mount(ctx) {
     }) : h('div', { class: 'empty' }, S.error || 'No matching activity.');
 
     const foot = h('div', { class: 'act-foot' },
-      all.length > shown.length ? h('button', { class: 'btn small ghost', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, 'Show older') : h('span'),
-      h('span', null, `${all.length} ${all.length === 1 ? 'entry' : 'entries'}`));
+      all.length > shown.length ? h('button', { class: 'btn small ghost', onclick: () => { S.rows += PAGE_ROWS; drawFeed(); } }, 'Show older') : h('span'));
     render(feedEl, head, body, foot);
   }
 
@@ -440,7 +439,7 @@ export async function mount(ctx) {
     for (const m of S.map?.machines ?? []) if ((m.roles ?? []).includes('playtests')) machineIds.add(m.id);
 
     render(playtestsEl,
-      h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests'), h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Click any copy to inspect on Devices')),
+      h('div', { class: 'act-pt-head' }, h('h2', null, 'Playtests')),
       machineIds.size ? [...machineIds].map((id) => {
         const m = (S.map?.machines ?? []).find((x) => x.id === id);
         const mine = copies.filter((c) => c.machine === id);
@@ -449,9 +448,8 @@ export async function mount(ctx) {
         return h('div', { class: 'card act-mc' },
           h('div', { class: 'act-mc-head' },
             icon(m?.remote ? 'laptop' : 'monitor'),
-            h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id),
-            m ? h('span', { class: 'tag' }, reachTag(m.reach)) : null,
-            h('span', { class: 'act-mc-r' }, h('b', null, String(mine.length)), ` ${mine.length === 1 ? 'test copy' : 'test copies'}`)),
+            // The lanes below are the copies: no link tag, no count (the user 2026-12-06).
+            h('span', { class: 'act-mc-name' }, L.machines.get(id) ?? id)),
           h('div', { class: 'act-tl' },
             h('div', { class: 'act-lane act-axis' }, h('span'),
               h('span', { class: 'act-track' },
@@ -465,7 +463,7 @@ export async function mount(ctx) {
               const active = Boolean(s?.inUse);
               const game = s?.place?.name || (c.project && !/^\d+$/.test(String(c.project)) ? c.project : 'Game');
               const opened = Math.max(start, Date.parse(c.openedAt) || (now - 5 * MIN));
-              const stateText = active ? 'Agent working' : c.closesAt ? `Closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : '';
+              const stateText = active ? '' : c.closesAt ? `Closes in ${Math.max(1, Math.ceil((Date.parse(c.closesAt) - now) / MIN))} min` : '';
               const wPct = Math.max(8, (100 * (now - opened)) / WINDOW_PAST);
               const lPct = Math.min(100 - wPct, Math.max(0, (100 * (opened - start)) / WINDOW_PAST));
               return h('div', {

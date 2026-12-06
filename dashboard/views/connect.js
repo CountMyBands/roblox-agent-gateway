@@ -1,12 +1,11 @@
 // Connect an agent — compact 480px dialog (Option A pick).
 // Lists ALL live connected sessions in a top bar, single-line client tabs,
 // safe clipboard copy, and tab-accurate status in the footer.
-import { h, render, icon, ago, poll, svg, copyText } from '../ui.js';
+import { h, render, icon, ago, poll, copyText } from '../ui.js';
 import { get, isHub } from '../api.js';
 
 const POLL_MS = 3000;
 
-const check = () => svg('svg', { viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'conn-ic', 'aria-hidden': 'true' }, svg('path', { d: 'M3.5 8.6l3 3 6-7' }));
 
 const NAME = 'agent-gateway';
 
@@ -90,17 +89,13 @@ export function mount(ctx) {
     }
     return h('div', { class: 'conn-bar on' },
       h('span', { class: 'dot good' }),
-      h('span', { class: 'conn-bar-cnt' }, `${s.total} active`),
-      h('span', { class: 'sep' }, '·'),
       h('span', { class: 'conn-bar-names', title: s.summary }, s.summary));
   };
 
   const statusLine = () => {
     const seen = tabSession(clientsAns, tab);
-    if (seen) {
-      const agoStr = ago(seen.at) === 'now' ? 'just now' : `${ago(seen.at)} ago`;
-      return h('div', { class: 'wait on', role: 'status' }, check(), `${seen.name} connected · ${agoStr}`);
-    }
+    // Connected: the green bar above already names it, so the footer stays quiet.
+    if (seen) return h('div', { class: 'wait on', role: 'status', title: `${seen.name} connected ${ago(seen.at) === 'now' ? 'just now' : `${ago(seen.at)} ago`}` });
     return h('div', { class: 'wait', role: 'status' },
       h('span', { class: 'ring', 'aria-hidden': 'true' }),
       `Not connected · ${tab.id === 'other' ? 'waiting for agent' : tab.label}`);

@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
 
 /** A page's code that hasn't arrived after this long counts as not answering (the gateway is restarting). */
@@ -132,27 +132,27 @@ function needsYouItems() {
       const pairAgain = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
       items.push({
         sev: 'crit',
-        label: pairAgain ? `${m.label || m.id} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${m.label || m.id}: update the app` : `${m.label || m.id} unreachable`,
-        sub: pairAgain ? 'Devices · Pair again' : 'Devices',
+        label: pairAgain ? `${machineName(m.label, m.id)} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${machineName(m.label, m.id)}: update the app` : `${machineName(m.label, m.id)} unreachable`,
+        sub: 'Devices',
         hash: `#/devices/machine/${encodeURIComponent(m.id)}`,
         icon: 'monitor',
       });
     } else if (m.signIn === 'signed_out') {
-      items.push({ sev: 'crit', label: `${m.label || m.id} signed out`, sub: 'Devices · Studio sign-in', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)} signed out`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     } else if (m.health?.reason) {
-      items.push({ sev: 'crit', label: `${m.label || m.id}: ${HEALTH_TRIAGE[m.health.reason] ?? 'needs attention'}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)}: ${HEALTH_TRIAGE[m.health.reason] ?? 'needs attention'}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     } else if (Array.isArray(m.alerts) && m.alerts.length) {
       const a = m.alerts[0];
       const word = a.id === 'studioMcpOff' ? 'Studio MCP off' : a.id === 'copiesNotConnecting' ? "test copies aren't connecting" : (a.title || 'needs attention');
-      items.push({ sev: 'crit', label: `${m.label || m.id}: ${word}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+      items.push({ sev: 'crit', label: `${machineName(m.label, m.id)}: ${word}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     }
   }
   // A window's health (old plugin, MCP disconnected, relay misconfigured), else the older pluginProblem.
   for (const s of shellData.map?.studios ?? []) {
     const reason = s.health?.reason ?? (s.pluginProblem ? 'pluginOld' : null);
     if (!reason) continue;
-    const where = (shellData.map?.machines ?? []).find((m) => m.id === s.machine)?.label || s.machine;
-    items.push({ sev: 'crit', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs attention'}`, sub: `Devices · ${s.purpose || s.place?.name || 'Studio window'}`, hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
+    const where = machineName((shellData.map?.machines ?? []).find((m) => m.id === s.machine)?.label, s.machine);
+    items.push({ sev: 'crit', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs attention'}`, sub: s.purpose || s.place?.name || 'Devices', hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.state === 'error') {
@@ -240,19 +240,19 @@ function buildJumpRows(q) {
     groups.push({ group: 'Recent', rows: recents.map((r) => ({ label: r.label, sub: r.sub, hash: r.hash, ic: r.kind || 'devices' })) });
   }
 
-  const mLabel = (id) => (shellData.map?.machines ?? []).find((m) => m.id === id)?.label || id;
+  const mLabel = (id) => machineName((shellData.map?.machines ?? []).find((m) => m.id === id)?.label, id);
   /** @type {{label: string, sub: string, hash: string, ic: string}[]} */
   const things = [];
   for (const m of shellData.map?.machines ?? []) {
-    if (match(m.label || m.id, 'machine settings devices')) {
-      things.push({ label: m.label || m.id, sub: 'Machine · Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, ic: 'monitor' });
-      if (t) things.push({ label: `${m.label || m.id} settings`, sub: 'Settings', hash: `#/settings/machine/${encodeURIComponent(m.id)}`, ic: 'settings' });
+    if (match(machineName(m.label, m.id), 'machine settings devices')) {
+      things.push({ label: machineName(m.label, m.id), sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, ic: 'monitor' });
+      if (t) things.push({ label: `${machineName(m.label, m.id)} settings`, sub: 'Settings', hash: `#/settings/machine/${encodeURIComponent(m.id)}`, ic: 'settings' });
     }
   }
   for (const c of shellData.map?.testCopies ?? []) {
     const label = c.purpose || 'Test copy';
     if (match(label, `test copy ${c.project || ''}`)) {
-      things.push({ label, sub: 'Test copy · Devices', hash: `#/devices/copy/${encodeURIComponent(c.target)}`, ic: 'flask' });
+      things.push({ label, sub: 'Devices', hash: `#/devices/copy/${encodeURIComponent(c.target)}`, ic: 'flask' });
     }
   }
   for (const s of shellData.map?.studios ?? []) {
@@ -260,24 +260,24 @@ function buildJumpRows(q) {
     const label = s.place?.name || s.name || 'Studio window';
     const where = mLabel(s.machine);
     if (match(label, `studio window ${where}`)) {
-      things.push({ label, sub: `Studio window · ${where}`, hash: `#/devices/window/${encodeURIComponent(s.id)}`, ic: 'studio' });
+      things.push({ label, sub: where, hash: `#/devices/window/${encodeURIComponent(s.id)}`, ic: 'studio' });
     }
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (match(r.name || r.project, 'rojo project')) {
-      things.push({ label: r.name || r.project, sub: 'Rojo project · Devices', hash: `#/devices/rojo/${encodeURIComponent(r.project)}`, ic: 'folder' });
+      things.push({ label: r.name || r.project, sub: 'Devices', hash: `#/devices/rojo/${encodeURIComponent(r.project)}`, ic: 'folder' });
     }
   }
   for (const k of shellData.keys?.keys ?? []) {
     if (match(k.label, 'key api open cloud')) {
-      things.push({ label: k.label, sub: 'API key · Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}`, ic: 'key' });
+      things.push({ label: k.label, sub: 'Keys', hash: `#/keys?key=${encodeURIComponent(k.id)}`, ic: 'key' });
     }
   }
   for (const tab of TABS) {
-    if (match(tab.label, 'tab page')) things.push({ label: tab.label, sub: 'Page', hash: `#/${tab.id}`, ic: tab.icon });
+    if (match(tab.label, 'tab page')) things.push({ label: tab.label, sub: '', hash: `#/${tab.id}`, ic: tab.icon });
   }
-  if (match('Settings', 'rules preferences')) things.push({ label: 'Settings', sub: 'Pop-up window', hash: '#/settings', ic: 'settings' });
-  if (match('Connect', 'mcp client claude codex cursor')) things.push({ label: 'Connect', sub: 'Dialog', hash: '#/connect', ic: 'connect' });
+  if (match('Settings', 'rules preferences')) things.push({ label: 'Settings', sub: '', hash: '#/settings', ic: 'settings' });
+  if (match('Connect', 'mcp client claude codex cursor')) things.push({ label: 'Connect', sub: '', hash: '#/connect', ic: 'connect' });
   if (things.length) groups.push({ group: t ? 'Matches' : 'Go to', rows: things.slice(0, t ? 12 : 8) });
   return groups;
 }
@@ -332,7 +332,7 @@ function drawJump() {
         },
         r.sev ? h('span', { class: `dot ${r.sev === 'crit' ? 'bad' : 'warn'}` }) : icon(/** @type {*} */ (r.ic)),
         h('span', { class: 'j-nm' }, r.label),
-        h('span', { class: 'j-sub' }, r.sub),
+        r.sub ? h('span', { class: 'j-sub' }, r.sub) : null,
         h('span', { class: 'j-r' }, '↵'));
       }),
     ]) : h('div', { class: 'empty', style: { padding: '24px' } }, 'Nothing matches.'));

@@ -14,7 +14,7 @@
 // (POST /api/rojo/projects {machine, projectPath, start: true}); the result is
 // one line in the footer. The new project shows in that machine's column on
 // the next Devices poll. Only the hub adds projects.
-import { h, render, icon, rojoMark, svg, humanError } from '../ui.js';
+import { h, render, icon, rojoMark, svg, humanError, machineName } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const CONFLICT = 409; // not-a-rule: HTTP status of an action the gateway does not take now
@@ -206,7 +206,7 @@ export async function mount(ctx) {
     const map = await get('/devices-map');
     machine = (map?.machines ?? []).find((/** @type {*} */ m) => m.id === machineId) ?? null;
   } catch { /* the line below says so */ }
-  const label = machine?.label || machineId;
+  const label = machineName(machine?.label, machineId);
   const mayHost = Boolean(machine?.roles?.includes('rojoHost'));
   const can = hub && mayHost && Boolean(machine);
   const base = `/rojo/picker/${encodeURIComponent(machineId)}`;
