@@ -43,6 +43,14 @@ async function world({ links = ['thisPC', 'sshTunnel'], ...o } = {}) {
 }
 
 const forwardOf = (/** @type {number} */ port, remote = port) => `127.0.0.1:${remote}:127.0.0.1:${port}`;
+/**
+ * The ssh -R forward of a project on that machine: its port there reaches the project's secret check on this PC's
+ * loopback (ROJO_TUNNEL_SECRET_CHECK), never Rojo itself. @param {*} links @param {{id: string, port: number}} p
+ */
+const guarded = (links, p) => {
+  const g = links.guards().find((/** @type {*} */ x) => x.project === p.id);
+  return g ? forwardOf(g.port, p.port) : `no secret check for ${p.id}`;
+};
 
 test('an SSH tunnel carries a hub project to a Mac Studio: made on connect, reused, removed with the last lease', async () => {
   const w = await world();
@@ -50,8 +58,8 @@ test('an SSH tunnel carries a hub project to a Mac Studio: made on connect, reus
   assert.equal(r.isError, false, r.text);
   assert.equal(r.value.connected, true);
   // One ssh -N -R for the project's port, over the Mac's own ssh arguments minus its remote command.
-  assert.deepEqual(w.ssh.live(), [forwardOf(w.harbor.port)]);
-  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', forwardOf(w.harbor.port), '-T', 'me@agent']);
+  assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)]);
+  assert.deepEqual(w.ssh.runs[0].args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', guarded(w.feature.links, w.harbor), '-T', 'me@agent']);
   assert.equal(w.ssh.runs[0].command, 'ssh');
   assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'sshTunnel');
   // The map says how the holder gets it, and that the tunnel is up.
@@ -67,12 +75,12 @@ test('an SSH tunnel carries a hub project to a Mac Studio: made on connect, reus
 
   // A second project to the other Mac window gets its own port's tunnel; the first stays.
   assert.equal((await w.call('rojo_connect', { target_studio_id: 'agent:mac2', project: 'Sim' })).isError, false);
-  assert.deepEqual(w.ssh.live().sort(), [forwardOf(w.harbor.port), forwardOf(w.sim.port)].sort());
+  assert.deepEqual(w.ssh.live().sort(), [guarded(w.feature.links, w.harbor), guarded(w.feature.links, w.sim)].sort());
 
   // Releasing a lease removes its tunnel; releasing the last removes them all.
   await w.call('rojo_connect', { target_studio_id: 'agent:mac2', action: 'disconnect' });
-  assert.deepEqual(w.ssh.live(), [forwardOf(w.harbor.port)]);
-  assert.equal(w.ssh.runs.find((x) => w.ssh.forward(x) === forwardOf(w.sim.port)).killed, true);
+  assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)]);
+  assert.equal(w.ssh.runs.find((x) => w.ssh.forward(x).startsWith(`127.0.0.1:${w.sim.port}:`)).killed, true);
   await w.call('rojo_connect', { target_studio_id: 'agent:mac', action: 'disconnect' });
   assert.deepEqual(w.ssh.live(), []);
   assert.ok(w.activity.list().some((e) => e.kind === 'event' && /Rojo tunnel for Hollow Game's port \d+ to 'agent' stopped: no sync there needs it/.test(e.message)));
@@ -81,14 +89,14 @@ test('an SSH tunnel carries a hub project to a Mac Studio: made on connect, reus
 test('a takeover back to the hub, or a window gone past its grace, takes the tunnel down too', async () => {
   const w = await world();
   await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
-  assert.deepEqual(w.ssh.live(), [forwardOf(w.harbor.port)]);
+  assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)]);
   const moved = await w.call('rojo_connect', { target_studio_id: 'win:copy', project: 'Hollow Game', takeover: true });
   assert.equal(moved.isError, false, moved.text);
   assert.equal(w.feature.leases.holderOf(w.harbor.id).link, 'thisPC');
   assert.deepEqual(w.ssh.live(), []);
 
   await w.call('rojo_connect', { target_studio_id: 'agent:mac2', project: 'Sim' });
-  assert.deepEqual(w.ssh.live(), [forwardOf(w.sim.port)]);
+  assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.sim)]);
   w.feature.onStudioGone('agent:mac2');
   w.clock.advance(ROJO_CONNECT_RELEASE_AFTER_GONE_MS);
   w.feature.onStudioGone('agent:mac2');
@@ -111,7 +119,7 @@ test('a dropped tunnel is retried on its own with a doubling gap, as a Decision;
     mock.timers.tick(ROJO_TUNNEL_RETRY_MIN_MS);
     assert.equal(w.ssh.runs.length, 2);
     await new Promise((r) => queueMicrotask(r)); // the fake ssh says it is up
-    assert.deepEqual(w.ssh.live(), [forwardOf(w.harbor.port)]);
+    assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)]);
     assert.equal(w.feature.api.map().find((e) => e.project === w.harbor.id).syncing.tunnel.state, 'up');
     // A second drop waits twice as long.
     w.ssh.drop(w.ssh.runs[1]);
@@ -151,7 +159,7 @@ test('G6: the window\'s own "not connected" report while the tunnel is still com
   const r = w.feature.api.plugin.report({ machine: 'agent', studioId: 'agent:mac', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: null });
   assert.equal(r.action, 'keep');
   assert.equal(w.feature.leases.holderOf(w.harbor.id)?.studioId, 'agent:mac', 'the report frees nothing while the sync is set up');
-  assert.deepEqual(w.ssh.live(), [forwardOf(w.harbor.port)], 'and the tunnel prepare() waits for stays');
+  assert.deepEqual(w.ssh.live(), [guarded(w.feature.links, w.harbor)], 'and the tunnel prepare() waits for stays');
   w.ssh.up(w.ssh.runs[0]);
   release();
   const out = await pending;
@@ -373,10 +381,11 @@ test('the manager port rides along for the plugin\'s project list, once per mach
   leases.acquire(w.harbor.id, { id: 'agent:mac', machine: 'agent' }, { link: 'sshTunnel', now: w.clock.now() });
   leases.acquire(w.sim.id, { id: 'agent:mac2', machine: 'agent' }, { link: 'sshTunnel', now: w.clock.now() });
   await links.reconcile(leases.list());
-  assert.deepEqual(ssh.live().sort(), [forwardOf(w.harbor.port), forwardOf(w.sim.port), forwardOf(5871, ROJO_MANAGER_PORT)].sort());
+  assert.deepEqual(ssh.live().sort(), [guarded(links, w.harbor), guarded(links, w.sim), forwardOf(5871, ROJO_MANAGER_PORT)].sort());
   leases.release(w.harbor.id, 'agent:mac');
   await links.reconcile(leases.list());
-  assert.deepEqual(ssh.live().sort(), [forwardOf(w.sim.port), forwardOf(5871, ROJO_MANAGER_PORT)].sort());
+  assert.deepEqual(ssh.live().sort(), [guarded(links, w.sim), forwardOf(5871, ROJO_MANAGER_PORT)].sort());
+  assert.deepEqual(links.guards().map((g) => g.project), [w.sim.id], "the released project's secret check closed");
   leases.release(w.sim.id, 'agent:mac2');
   await links.reconcile(leases.list());
   // The gateway's own plugin (ROJO_PLUGIN_MANAGED) keeps the list reachable on a machine whose Studios may sync.
@@ -464,7 +473,7 @@ test('leases are saved and a new gateway has the same holders, links and tunnels
     const kept = w2.decisions().find((d) => d.constant === 'rojo.ROJO_LEASES_KEEP_ACROSS_RESTARTS');
     assert.match(kept.summary, /^Kept 2 Rojo leases from before the restart$/);
     // The SSH tunnel the kept lease needs is back.
-    assert.deepEqual(ssh.live(), [forwardOf(w.sim.port)]);
+    assert.deepEqual(ssh.live(), [guarded(w2.feature.links, w.sim)]);
     // Still exclusive: another window is refused, naming the kept holder.
     const r = await w2.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
     assert.match(r.text, /already syncing to Studio Hollow Game copy \(win:copy\)/);

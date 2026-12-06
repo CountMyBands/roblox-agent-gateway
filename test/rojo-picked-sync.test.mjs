@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { mayPickSync, maySync, syncAccess, syncRefusal } from '../src/core/rojoAccess.js';
-import { ROJO_MANAGER_PORT, ROJO_SYNC_DOWN_ALERT_MS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../src/constants/rojo.js';
+import { ROJO_SYNC_DOWN_ALERT_MS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS } from '../src/constants/rojo.js';
 
 const HARBOR = 555;
 const forwardOf = (/** @type {number} */ port, remote = port) => `127.0.0.1:${remote}:127.0.0.1:${port}`;
@@ -53,9 +53,23 @@ test('the user picks a window on a second user\'s PC: the picker offers it (pick
   const lease = w.feature.leases.holderOf(w.harbor.id);
   assert.deepEqual([lease.machine, lease.by, lease.link], ['igloo', 'user', 'sshTunnel']);
   // The project's port and the plugin's project list reach a second user's loopback, over his machine's own ssh arguments minus its remote command.
-  assert.deepEqual(w.ssh.live().sort(), [forwardOf(w.harbor.port), forwardOf(w.feature.manager?.port() ?? 0, ROJO_MANAGER_PORT)].filter((f) => !f.includes(':0')).sort());
-  const run = w.ssh.runs.find((x) => w.ssh.forward(x) === forwardOf(w.harbor.port));
-  assert.deepEqual(run.args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', forwardOf(w.harbor.port), '-T', 'me@igloo']);
+  // Rojo is reached only through the project's secret check on the hub's loopback (ROJO_TUNNEL_SECRET_CHECK).
+  const [guard] = w.feature.links.guards();
+  assert.deepEqual([guard.project, guard.state], [w.harbor.id, 'listening']);
+  const tunnel = forwardOf(guard.port, w.harbor.port);
+  assert.notEqual(guard.port, w.harbor.port);
+  assert.deepEqual(w.ssh.live(), [tunnel]);
+  const run = w.ssh.runs.find((x) => w.ssh.forward(x) === tunnel);
+  assert.deepEqual(run.args, ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', tunnel, '-T', 'me@igloo']);
+  const made = w.relays.guards()[0].o;
+  assert.deepEqual([made.address, made.port, made.targetPort], ['127.0.0.1', 0, w.harbor.port]);
+  // It lets in only the plugin secret of the machine holding the sync.
+  const iglooSecret = await w.feature.pluginSecrets.issue('igloo');
+  const macSecret = await w.feature.pluginSecrets.issue('agent');
+  assert.deepEqual(await made.check(iglooSecret), { ok: true });
+  assert.equal((await made.check(macSecret)).status, 403);
+  assert.equal((await made.check(undefined)).status, 401);
+  assert.equal((await made.check('guessed')).status, 401);
   // The window's Rojo was pointed at its own localhost and the project's port.
   const connect = w.studios.scripts.filter((s) => s.fullId === 'igloo:pc' && s.action === 'connect');
   assert.deepEqual(connect.map((s) => [s.host, s.port]), [['localhost', w.harbor.port]]);
@@ -65,7 +79,8 @@ test('the user picks a window on a second user\'s PC: the picker offers it (pick
   // Turning the machine to no frees it, naming the rule.
   w.rules.useValues({ machines: { igloo: { 'rojo.maySync': 'no' } } });
   assert.deepEqual(w.feature.revalidateLeases(), [w.harbor.id]);
-  assert.deepEqual(w.ssh.live().filter((f) => f === forwardOf(w.harbor.port)), [], 'its tunnel goes with it');
+  assert.deepEqual(w.ssh.live(), [], 'its tunnel goes with it');
+  assert.deepEqual(w.feature.links.guards(), [], 'and its secret check');
 });
 
 test('agents and a second user\'s own plugin never sync into a second user\'s Studios; agents never take the user\'s pick from there', async () => {

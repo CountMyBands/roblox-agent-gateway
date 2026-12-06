@@ -364,6 +364,17 @@ export const ROJO_LINKS_PREFERENCE_TEXT = "Rojo project '{project}' is hosted on
 export const ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY = true;
 
 /**
+ * An SSH tunnel to another machine reaches Rojo only through a secret-checking relay on this PC's loopback.
+ *
+ * Why: the user (2026-12-06, B): while the hub's Rojo is forwarded to another machine (Second PC, the Mac), any program there could read the project or change its scripts through Rojo's API at its own 127.0.0.1:<port>, so the link needs a secret first. Rojo itself has no authentication, so the check sits in front of it: for each project an SSH tunnel carries, the gateway runs the same relay as Tailscale and LAN (features/rojo/relay.js, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY) on 127.0.0.1 at a free port, and the ssh -R forward on that machine points at the relay, never at Rojo. Only a request carrying the plugin secret of the machine whose window holds the project's lease gets through (else 401/403, one Decision per kind); the secret is not passed on. The gateway's plugin already sends its machine's secret on every HTTP request and on the WebSocket (plugin/src/GatewayAuth.lua), so nothing changes for the user. A program on that machine that reads the plugin file in that user's Roblox plugins folder can still find the secret; a new install writes a new one.
+ * v2: none (v2 synced only on the hub)
+ * Learned from: 2026-12-06 the user: "add a secret check to that link first" (the Second PC sync risk)
+ * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
+ * Applies to: rojo_connect, Projects, Map
+ */
+export const ROJO_TUNNEL_SECRET_CHECK = true;
+
+/**
  * LAN sync is encrypted: TLS between the gateway's own apps, pinned to the hub's certificate.
  *
  * Why: the user (Q17): Rojo sync over the LAN must be encrypted, by default. Studio's Rojo client can't pin a certificate and refuses a self-signed one, so the encrypted hop is between the gateway's processes: the hub's LAN relay serves only TLS with the hub's certificate (src/tls/hubCert.js; no plain-HTTP listener on the LAN address), and on a machine paired by code the gateway app listens on that machine's loopback at the project's port and carries each connection to the relay over TLS pinned to the certificate's SHA-256 fingerprint (src/devices/rojoForward.js), so Studio is pointed at localhost there. The pin travels with pairing (machines/pairing.js); a pairing made before pins gets it once over the device link's welcome, and a different one is never taken afterwards. The plugin secret is checked by the relay as before, inside TLS. A machine reached over SSH syncs over its SSH tunnel (already encrypted), so a LAN sync to it is refused, naming this, rather than sent in the clear: allow sshTunnel for it. Tailscale stays as it was: WireGuard already encrypts it, and Studio connects to the tailnet relay directly.

@@ -140,6 +140,9 @@ export class FakeSsh {
  * while fail is set). live() lists the open ones.
  */
 export class FakeRelays {
+  /** The first fake "free port" a relay asked for port 0 gets (then one up per relay made). */
+  static FREE_PORT_BASE = 41000; // not-a-rule: fake port numbers in tests
+
   constructor() {
     /** @type {{o: import('./relay.js').RelayOptions, state: 'starting'|'listening'|'failed'|'closed'}[]} */
     this.made = [];
@@ -152,18 +155,23 @@ export class FakeRelays {
       this.made.push(entry);
       /** @type {string|null} */
       let error = null;
+      // Port 0 (an SSH tunnel's secret check): a free port, as the OS would pick.
+      const port = o.port || FakeRelays.FREE_PORT_BASE + this.made.length;
       return {
         start: async () => { error = this.fail; entry.state = error ? 'failed' : 'listening'; return error ? { error } : {}; },
         close: async () => { entry.state = 'closed'; },
         state: () => entry.state,
         error: () => error,
-        address: () => ({ address: o.address, port: o.port }),
+        address: () => ({ address: o.address, port }),
       };
     };
   }
 
-  /** The open relays, as 'address:port'. */
-  live() { return this.made.filter((r) => r.state === 'listening').map((r) => `${r.o.address}:${r.o.port}`); }
+  /** The open relays on a network address (Tailscale, LAN), as 'address:port'; the SSH tunnels' loopback secret checks are guards(). */
+  live() { return this.made.filter((r) => r.state === 'listening' && r.o.port).map((r) => `${r.o.address}:${r.o.port}`); }
+
+  /** The open secret checks in front of SSH tunnels (listening on a free loopback port), with the project port they reach. */
+  guards() { return this.made.filter((r) => r.state === 'listening' && !r.o.port); }
 }
 
 /**

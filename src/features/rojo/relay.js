@@ -10,6 +10,11 @@
 // those requests. One relay per project while a Tailscale or LAN lease holds
 // it (links.js starts and stops them); nothing polls.
 //
+// For an SSH tunnel (ROJO_TUNNEL_SECRET_CHECK) the same relay listens on the
+// hub's loopback at a free port (port 0) and the ssh -R forward targets it
+// instead of Rojo, so a program on the far machine can't reach Rojo without
+// the lease holder's secret either.
+//
 // On the LAN it speaks only TLS (ROJO_LINKS_LAN_ENCRYPTED, `tls`): the hub's
 // certificate (tls/hubCert.js), which the app on the machine syncing pins
 // (devices/rojoForward.js); the secret check is the same, inside TLS. There is

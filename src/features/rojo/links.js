@@ -6,7 +6,10 @@
 //   sshTunnel  an `ssh -N -R` forward of the project's port over the
 //              machine's own SSH link (tunnel.js), so the plugin there
 //              connects to localhost:<port> as on the hub; the server stays
-//              on loopback. For a project hosted on another machine the
+//              on loopback. The forward reaches Rojo only through a relay on
+//              this PC's loopback that checks the holder's plugin secret
+//              (ROJO_TUNNEL_SECRET_CHECK), so no other program on that
+//              machine can read or change the project through it. For a project hosted on another machine the
 //              forward runs the other way (`ssh -N -L` over the host's link),
 //              to a Studio on the hub only (ROJO_REMOTE_HOST_LINKS).
 //   tailscale  Rojo stays on loopback; the gateway's relay (relay.js) listens
@@ -41,7 +44,7 @@ import { createTunnel } from './tunnel.js';
 import { createRelay } from './relay.js';
 import {
   ROJO_LINKS_FORWARD_MANAGER_PORT, ROJO_LINKS_LAN_ENCRYPTED, ROJO_LINKS_PREFERENCE, ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY, ROJO_MANAGER_PORT, ROJO_PLUGIN_MANAGED,
-  ROJO_REMOTE_HOST_LINKS, ROJO_TUNNEL_UP_WAIT_MS, ROJO_WAIT_RUNNING_POLL_MS,
+  ROJO_REMOTE_HOST_LINKS, ROJO_SERVE_ADDRESS, ROJO_TUNNEL_SECRET_CHECK, ROJO_TUNNEL_UP_WAIT_MS, ROJO_WAIT_RUNNING_POLL_MS,
 } from '../../constants/rojo.js';
 
 const UNAUTHORIZED = 401; // not-a-rule: HTTP status
@@ -67,6 +70,7 @@ const SECOND = 1000;
  * @property {number} remotePort   on the machine
  * @property {number|null} projectPort  the project's port it carries; null for the project list
  * @property {string} what
+ * @property {string} [guard]      the project whose secret-checking relay it must point at (ROJO_TUNNEL_SECRET_CHECK); port is then the relay's
  */
 
 /**
@@ -90,6 +94,10 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
   const relays = new Map();
   /** @type {Map<string, {key: string, session: string, done: Promise<{error?: string}>}>} machine paired by code → the LAN forwards last sent to its app */
   const forwards = new Map();
+  /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → the loopback relay its SSH tunnels point at (ROJO_TUNNEL_SECRET_CHECK) */
+  const guards = new Map();
+  /** The leases last reconciled: a guard that comes up starts its tunnel with them. @type {Entry[]} */
+  let lastEntries = [];
   let stopped = false;
 
   /**
@@ -106,12 +114,15 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     return { ok: true };
   };
 
-  /** The relay for a project's Tailscale or LAN lease. @param {Project} p @param {string} address @param {string} link */
-  function startRelay(p, address, link) {
+  /**
+   * The relay for a project's Tailscale or LAN lease, or (link sshTunnel) the loopback one its SSH tunnels point at.
+   * @param {Project} p @param {string} address @param {string} link @param {number} [port] where it listens (0: any free port)
+   */
+  function startRelay(p, address, link, port = p.port) {
     /** @type {Set<string>} */
     const refused = new Set();
     const r = relay({
-      address, port: p.port, targetPort: p.port, check: relayCheck(p.id),
+      address, port, targetPort: p.port, check: relayCheck(p.id),
       // The LAN only ever over TLS with the hub's certificate (ROJO_LINKS_LAN_ENCRYPTED); no certificate, no relay.
       ...(link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? { tls: async () => (hubCert ? hubCert.ensure() : null) } : {}),
       log: (message) => activity.event({ type: 'rojo', message: `${p.name}: ${message}` }),
@@ -121,13 +132,17 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
         refused.add(kind);
         activity.decide({
           constant: 'rojo.ROJO_LINKS_RELAY_KNOWN_MACHINES_ONLY', action: 'refuse',
-          summary: `Refused a ${websocket ? 'WebSocket' : 'request'} to ${p.name} on ${address}:${p.port} (${link}): ${why}`,
+          summary: `Refused a ${websocket ? 'WebSocket' : 'request'} to ${p.name} on ${link === 'sshTunnel' ? 'its SSH tunnel' : `${address}:${p.port}`} (${link}): ${why}`,
           detail: { project: p.id, link, status, request: `${method} ${path}` },
         });
       },
     });
     const ready = r.start();
     void ready.then((out) => {
+      if (link === 'sshTunnel') {
+        activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s secret check for its SSH tunnel: ${out.error}` : `${p.name}'s SSH tunnel reaches Rojo only through the gateway's secret check (127.0.0.1:${r.address()?.port}), for the machine syncing it only` });
+        return;
+      }
       activity.event({ type: 'rojo', message: out.error ? `could not open ${p.name}'s ${link} relay: ${out.error}` : `${p.name} offered on ${address}:${p.port} (${link}${link === 'lan' && ROJO_LINKS_LAN_ENCRYPTED ? ', encrypted' : ''}) through the gateway's relay, to the machine syncing it only` });
     });
     return { relay: r, ready, refused };
@@ -214,7 +229,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       if (holder.link === 'sshTunnel' && p) {
         const what = `${p.name}'s port ${p.port}`;
         if (host === hubId || !host) {
-          if (sshOf(holder.machine)) out.set(keyOf(holder.machine, 'R', p.port), { machine: holder.machine, holder: holder.machine, direction: 'R', port: p.port, remotePort: p.port, projectPort: p.port, what });
+          // The forward points at the project's secret check (ROJO_TUNNEL_SECRET_CHECK), never at Rojo itself.
+          if (sshOf(holder.machine)) out.set(keyOf(holder.machine, 'R', p.port), { machine: holder.machine, holder: holder.machine, direction: 'R', port: p.port, remotePort: p.port, projectPort: p.port, what, ...(ROJO_TUNNEL_SECRET_CHECK ? { guard: p.id } : {}) });
         } else if (sshOf(host)) {
           out.set(keyOf(host, 'L', p.port), { machine: host, holder: holder.machine, direction: 'L', port: p.port, remotePort: p.port, projectPort: p.port, what });
         }
@@ -253,14 +269,37 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
    */
   function reconcile(entries) {
     if (stopped) return Promise.resolve();
+    lastEntries = entries;
     const want = wanted(entries);
-    for (const [key, spec] of want) {
+    /** @type {Set<string>} */
+    const guarded = new Set();
+    /** Secret checks still starting: the answer waits for them and the tunnels they start. @type {Promise<unknown>[]} */
+    const pending = [];
+    for (const [key, wantedSpec] of want) {
+      let spec = wantedSpec;
+      if (spec.guard) {
+        // The tunnel points at the project's secret check: started first, then the tunnel with its port.
+        guarded.add(spec.guard);
+        const port = guardPort(spec.guard, pending);
+        if (!port) {
+          const current = tunnels.get(key);
+          if (current) { current.tunnel.stop(); tunnels.delete(key); }
+          continue;
+        }
+        spec = { ...spec, port };
+      }
       const transport = sshOf(spec.machine);
       const id = JSON.stringify([transport?.command, transport?.args, spec.direction, spec.port, spec.remotePort]);
       const current = tunnels.get(key);
       if (current?.key === id) continue;
       current?.tunnel.stop();
       tunnels.set(key, { key: id, tunnel: startTunnel(spec), spec });
+    }
+    // Secret checks no tunnel needs any more go.
+    for (const [id, { relay: r }] of guards) {
+      if (guarded.has(id)) continue;
+      guards.delete(id);
+      void r.close();
     }
     for (const [key, { tunnel, spec }] of tunnels) {
       if (want.has(key)) continue;
@@ -298,7 +337,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       await projects.serveAt(found.project, offered);
     })).then(() => {}, (e) => { activity.event({ type: 'rojo', message: `could not set a Rojo address: ${e instanceof Error ? e.message : e}` }); })
       // The relays listen first, so each app's check of its new forwards reaches them.
-      .then(() => { if (!stopped) sendForwards(entries, a); });
+      .then(() => { if (!stopped) sendForwards(entries, a); })
+      .then(() => Promise.all(pending)).then(() => {});
     // Relays no Tailscale or LAN lease needs any more go.
     for (const [id, { relay: r }] of relays) {
       if (relayed.has(id)) continue;
@@ -307,6 +347,35 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       activity.event({ type: 'rojo', message: `Rojo relay for ${projects.find(id).project?.name ?? id} closed: no sync over Tailscale or LAN needs it` });
     }
     return done;
+  }
+
+  /**
+   * The loopback port of a project's secret check (ROJO_TUNNEL_SECRET_CHECK)
+   * once it listens, else null: it is started (again, after a failure), and
+   * the leases are reconciled once it listens, so its tunnels start then
+   * (pending gets that promise).
+   * @param {string} id @param {Promise<unknown>[]} pending @returns {number|null}
+   */
+  function guardPort(id, pending) {
+    const found = projects.find(id);
+    if (!found.project) return null;
+    const key = String(found.project.port);
+    let g = guards.get(id);
+    if (g && (g.key !== key || g.relay.state() === 'failed' || g.relay.state() === 'closed')) {
+      void g.relay.close();
+      guards.delete(id);
+      g = undefined;
+    }
+    if (!g) {
+      g = { key, ...startRelay(found.project, ROJO_SERVE_ADDRESS, 'sshTunnel', 0) };
+      guards.set(id, g);
+      const mine = g;
+      pending.push(mine.ready.then((out) => (!out.error && !stopped && guards.get(id) === mine ? reconcile(lastEntries) : undefined)));
+      return null;
+    }
+    if (g.relay.state() === 'listening') return g.relay.address()?.port ?? null;
+    pending.push(g.ready);
+    return null;
   }
 
   /**
@@ -389,6 +458,12 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       return carried.error ? { error: `The gateway could not carry ${project.name} to '${machine}' over the LAN, encrypted: ${carried.error}.` } : {};
     }
     const need = [...wanted(entries).entries()].filter(([, s]) => s.holder === machine && (s.projectPort === project.port || s.projectPort === null));
+    // The project's secret check must listen too (its tunnel starts once it does).
+    const guard = guards.get(project.id);
+    if (guard) {
+      const out = await guard.ready;
+      if (out.error) return { error: `The gateway could not open ${project.name}'s secret check for its SSH tunnel: ${out.error}.` };
+    }
     const deadline = now() + ROJO_TUNNEL_UP_WAIT_MS;
     for (;;) {
       const down = need.filter(([key]) => tunnels.get(key)?.tunnel.state() !== 'up');
@@ -417,6 +492,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     list: () => [...tunnels.values()].map(({ tunnel, spec }) => ({ machine: spec.machine, what: spec.what, ...tunnel.summary() })),
     /** Every Tailscale/LAN relay: project, where it listens, its state. */
     relays: () => [...relays].map(([project, { key, relay: r }]) => ({ project, at: key.replace('|', ':'), state: r.state(), secure: r.secure?.() ?? false })),
+    /** Every SSH tunnel's secret check (ROJO_TUNNEL_SECRET_CHECK): project, its loopback port, its state. */
+    guards: () => [...guards].map(([project, { relay: r }]) => ({ project, port: r.address()?.port ?? null, state: r.state() })),
     /** The LAN forwards last sent to each machine paired by code. */
     forwards: () => [...forwards].map(([machine, { key }]) => ({ machine, forwards: key ? JSON.parse(key) : null })),
     /** The gateway is stopping: every tunnel and relay goes (the next gateway starts what its leases need). */
@@ -426,6 +503,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       tunnels.clear();
       for (const { relay: r } of relays.values()) void r.close();
       relays.clear();
+      for (const { relay: r } of guards.values()) void r.close();
+      guards.clear();
       // The apps keep their forwards (the relay they reach is gone); the next gateway sends each its list.
       forwards.clear();
     },
