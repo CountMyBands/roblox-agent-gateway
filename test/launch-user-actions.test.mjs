@@ -125,6 +125,17 @@ test('Restart on a window whose place is unknown says so and changes nothing', a
   assert.equal(s.hosts.get('win').launches.length, 0);
 });
 
+test('a button on a window that has just closed says so plainly (QA 2026-12-06: "does not know which place")', async () => {
+  const s = await setup();
+  s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
+  for (const action of ['restart', 'save', 'stop', 'publish']) {
+    const r = await s.run('win:gone', action);
+    assert.deepEqual(r, { ok: false, error: 'That window has already closed' }, action);
+  }
+  assert.deepEqual(s.mine(), [], 'nothing was done, so nothing is recorded as the user\'s');
+  assert.equal((await s.run('win:mine', 'save')).ok, true, 'an open window still saves');
+});
+
 test('an unknown action or target is refused', async () => {
   const s = await setup();
   assert.match((await s.run('win:mine', 'explode')).error, /Unknown action 'explode': save, publish, stop, restart/);

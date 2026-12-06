@@ -874,6 +874,8 @@ export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh a
  * Applies to: POST /api/studio-action
  */
 export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
+  // A button clicked on a window that had just closed (its machine no longer lists it).
+  windowClosed: 'That window has already closed',
   saved: 'Saved {name}',
   saveNeedsUser: 'Could not save {name}: Studio is waiting for someone at that machine (a dialog is open)',
   saveBusy: 'Could not save {name}: Studio is busy, try again in a moment',

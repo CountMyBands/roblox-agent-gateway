@@ -63,6 +63,19 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   /** @param {string} text @param {string} id @param {Record<string, *>} [vars] */
   const say = (text, id, vars = {}) => fill(text, { name: named.get(id) ?? nameOf(id), ...vars });
 
+  /**
+   * The window is gone: its machine lists its Studios and this one is not among them (a click that
+   * raced the window closing). A machine that can't list now counts as open, so the action says why;
+   * so does a copy still on the list or a window the gateway is opening (not listed until it connects).
+   * @param {string} id
+   */
+  async function closedAlready(id) {
+    if (testCopies()?.testCopyOf(id) || launcher.openedAs(id)) return false;
+    let listed;
+    try { listed = await studios.listOn(id.slice(0, id.indexOf(':'))); } catch { return false; }
+    return Array.isArray(listed) && !listed.some((s) => s.target_studio_id === id);
+  }
+
   /** The place or file a window shows, to open it again. @param {string} id @returns {{place_id: number}|{file: string}|null} */
   function placeOf(id) {
     const opened = launcher.openedAs(id);
@@ -198,6 +211,8 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     async run(id, action) {
       const target = String(id ?? '').trim();
       if (!target.includes(':')) return { ok: false, error: `Not a Studio window: '${target}'.` };
+      if (!USER_ACTIONS.includes(/** @type {*} */ (action))) return { ok: false, error: `Unknown action '${action}': ${USER_ACTIONS.join(', ')}.` };
+      if (await closedAlready(target)) return { ok: false, error: STUDIO_USER_ACTION_TEXTS.windowClosed };
       named.set(target, nameOf(target));
       if (action === 'save') return save(target);
       if (action === 'publish') return publish(target);
