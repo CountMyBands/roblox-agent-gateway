@@ -25,7 +25,7 @@ import { baseName } from '../../machines/placeHost.js';
 import { STUDIO_USER_ACTION_TEXTS } from '../../constants/launches.js';
 
 /**
- * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null}} ActionResult
+ * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean}} ActionResult
  * @typedef {'save'|'publish'|'stop'|'restart'} Action
  */
 
@@ -54,9 +54,9 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     const known = studios.identityOf(id);
     return windowName(id) || known.names[0] || (known.file ? baseName(known.file) : known.placeId ? `place ${known.placeId}` : id);
   };
-  /** Records what the user did, as theirs. @param {string} id @param {string} message @param {boolean} ok */
-  const record = (id, message, ok) => {
-    activity.event({ type: 'studio-action', by: 'you', machine: id.slice(0, id.indexOf(':')), studio: id, message, ...(ok ? {} : { failed: true }) });
+  /** Records what the user did, as theirs. @param {string} id @param {string} message @param {boolean} ok @param {string|null} [technical] why, for the log */
+  const record = (id, message, ok, technical = null) => {
+    activity.event({ type: 'studio-action', by: 'you', machine: id.slice(0, id.indexOf(':')), studio: id, message, ...(ok ? {} : { failed: true }), ...(technical ? { detail: { technical } } : {}) });
   };
   /** The window's name, read once before it closes. @type {Map<string, string>} */
   const named = new Map();
@@ -136,9 +136,9 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   /** @param {string} id @returns {Promise<ActionResult>} */
   async function stop(id) {
     const r = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
-    const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.stopped, id) : say(STUDIO_USER_ACTION_TEXTS.stopFailed, id, { error: r.error || r.message || 'it could not be closed' });
-    record(id, message, Boolean(r.ok));
-    return r.ok ? { ok: true, message, ...(r.unsaved_work ? { unsaved_work: r.unsaved_work } : {}) } : { ok: false, error: message };
+    const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.stopped, id) : say(STUDIO_USER_ACTION_TEXTS.stopFailed, id, { error: r.userError || r.error || r.message || 'it could not be closed' });
+    record(id, message, Boolean(r.ok), r.technical);
+    return r.ok ? { ok: true, message, ...(r.unsaved_work ? { unsaved_work: r.unsaved_work } : {}) } : { ok: false, error: message, ...(r.technical ? { technical: r.technical } : {}) };
   }
 
   /** @param {string} id @returns {Promise<ActionResult>} */
@@ -148,9 +148,10 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       const r = await restarter.restart(id, { why: 'by you', discardUnsaved: true });
       const reason = r.reason === 'playtest' || r.reason === 'playing' ? STUDIO_USER_ACTION_TEXTS.restartPlaying : null;
       const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id)
-        : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.error || r.reason || 'it could not be restarted' });
-      record(id, message, r.ok);
-      return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message };
+        : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.reason === 'no_process' ? STUDIO_USER_ACTION_TEXTS.noProcess : r.error || r.reason || 'it could not be restarted' });
+      const technical = !r.ok && r.reason === 'no_process' ? r.error ?? null : null;
+      record(id, message, r.ok, technical);
+      return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message, ...(technical ? { technical } : {}) };
     }
     const place = placeOf(id);
     if (!place) {
@@ -161,9 +162,9 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     const machine = id.slice(0, id.indexOf(':'));
     const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
     if (!closed.ok) {
-      const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.error || closed.message || 'it could not be closed' });
-      record(id, message, false);
-      return { ok: false, error: message };
+      const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.userError || closed.error || closed.message || 'it could not be closed' });
+      record(id, message, false, closed.technical);
+      return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
     }
     // The normal launch path: the gap between launches, sign-in checks and warm-up all hold. Not waited for.
     const again = await launcher.open({ machine, ...place, wait_seconds: 0 });

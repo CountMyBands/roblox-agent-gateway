@@ -21,7 +21,7 @@ import path from 'node:path';
 import { RECORDINGS_CAPTURE_FOLDER_WINDOWS } from '../../constants/capture.js';
 import {
   STUDIO_HOST_CAPTURE_READ_TIMEOUT_MS, STUDIO_HOST_POWERSHELL_ARGS, STUDIO_HOST_POWERSHELL_LOCAL, STUDIO_HOST_POWERSHELL_REMOTE,
-  STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE, STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS, STUDIO_HOST_REMOTE_TASK_PREFIX, STUDIO_HOST_SIGN_IN_LINE_CHARS,
+  STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS, STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE, STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS, STUDIO_HOST_REMOTE_TASK_PREFIX, STUDIO_HOST_SIGN_IN_LINE_CHARS,
   STUDIO_HOST_SIGN_IN_LINES, STUDIO_HOST_SIGN_IN_LOG_NAME, STUDIO_HOST_STOP_POLL_MS, STUDIO_HOST_STOP_SETTLE_MS, STUDIO_HOST_WINDOWS_LOCAL_APP_DATA,
   STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE, STUDIO_HOST_WINDOWS_STOP_WAIT_MS, STUDIO_LAUNCH_WINDOWS_VIA_WMI, STUDIO_PATHS_WINDOWS_STUDIO_REGISTRY_KEY,
   STUDIO_PROCESS_NAMES,
@@ -50,6 +50,7 @@ const LOGS_BELOW = below(LOG_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const [SETTINGS_FOLDER_WINDOWS] = SIGN_IN_ASSISTANT_SETTINGS_FOLDERS;
 const SETTINGS_BELOW = below(SETTINGS_FOLDER_WINDOWS, LOCAL_APP_DATA);
 const POLLS = Math.round(STUDIO_HOST_WINDOWS_STOP_WAIT_MS / STUDIO_HOST_STOP_POLL_MS);
+const LOG_NAME_TIME = String.raw`\d{8}T\d{6}`; // not-a-rule: the time in Studio's log names, yyyyMMddTHHmmss
 /** Text for a PowerShell single-quoted literal. @param {string} text */
 const psLiteral = (text) => text.replace(/'/g, "''");
 /** A JSON error line the scripts print. @param {string} message */
@@ -133,6 +134,38 @@ for($i=0;$i -lt ${POLLS} -and (Get-Process -Id ${p});$i++){Start-Sleep -Millisec
 $gone=-not (Get-Process -Id ${p})
 if($gone){Start-Sleep -Milliseconds ${STUDIO_HOST_STOP_SETTLE_MS}}${remove}
 '${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$gone})`;
+}
+
+/**
+ * Each Studio process's own log (the one named within STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS of its start, closest
+ * first) and the last place that log says opened (STUDIO_HOST_LOG_OPEN_PLACE_PATTERN): [{pid, log, place}].
+ * Times are this machine's own, so its clock never skews the match.
+ */
+export const psStudioLogPlaces = () => `$ErrorActionPreference='SilentlyContinue'
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
+$ci=[Globalization.CultureInfo]::InvariantCulture
+$utc=[Globalization.DateTimeStyles]'AssumeUniversal,AdjustToUniversal'
+$logs=@(Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}' -and $_.Name -match '_(${LOG_NAME_TIME})Z_'}|%{[pscustomobject]@{f=$_;at=[DateTime]::ParseExact($Matches[1],'yyyyMMddTHHmmss',$ci,$utc)}})
+$r=@(Get-CimInstance Win32_Process -Filter "Name='${STUDIO_PROCESS}.exe'"|%{
+$s=$_.CreationDate.ToUniversalTime()
+$b=$logs|?{[Math]::Abs(($_.at-$s).TotalSeconds) -le ${STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS}}|Sort-Object {[Math]::Abs(($_.at-$s).TotalSeconds)}|Select-Object -First 1
+$p=$null
+if($b){$m=Select-String -LiteralPath $b.f.FullName -Pattern '${psLiteral(STUDIO_HOST_LOG_OPEN_PLACE_PATTERN)}'|Select-Object -Last 1;if($m){$p=$m.Matches[0].Groups[1].Value}}
+@{pid=[int]$_.ProcessId;log=$(if($b){$b.f.Name}else{$null});place=$p}})
+'${MARK}'+(ConvertTo-Json -Compress -InputObject $r)`;
+
+/**
+ * psStudioLogPlaces's answer: per pid, the log it wrote and the place id or file that log last opened.
+ * @param {string} stdout @returns {import('../placeHost.js').LogPlace[]}
+ */
+export function parseLogPlaces(stdout) {
+  const raw = extractResult(stdout);
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.map((/** @type {*} */ p) => {
+    const place = typeof p.place === 'string' ? p.place.trim() : '';
+    const id = /^[0-9]+$/.test(place) ? Number(place) : null; // not-a-rule: a regex digit class
+    return { pid: Number(p.pid), log: p.log ? String(p.log) : null, placeId: id && Number.isSafeInteger(id) ? id : null, file: place && !id ? place : null };
+  }).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
 }
 
 /** Studio's newest logs' login lines, as `LOG <name>` then the matching lines, newest log first. */
@@ -239,6 +272,8 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
     remote,
 
     async listStudioProcesses() { return parseWindowsProcesses(await powershell(psList())); },
+
+    async studioLogPlaces() { return parseLogPlaces(await powershell(psStudioLogPlaces())); },
 
     async fileExists(file) { return extractResult(await powershell(psFileExists(file))).exists === true; },
 

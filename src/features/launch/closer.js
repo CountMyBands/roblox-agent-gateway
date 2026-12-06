@@ -20,10 +20,10 @@
 import { assessUnsaved } from './unsaved.js';
 import { claimsProcess } from './processMatch.js';
 import { fill } from '../../core/text.js';
-import { sameFile } from '../../machines/placeHost.js';
+import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 import {
   STUDIO_CLOSE_COPY_FILE_PATTERN, STUDIO_CLOSE_EXACT_PROCESS_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY, STUDIO_CLOSE_GATEWAY_OPENED_ONLY_TEXT, STUDIO_CLOSE_NOT_DURING_PLAYTEST,
-  STUDIO_LAUNCH_PID_REUSE_SLACK_MS,
+  STUDIO_LAUNCH_PID_REUSE_SLACK_MS, STUDIO_USER_ACTION_TEXTS,
 } from '../../constants/launches.js';
 
 /**
@@ -94,10 +94,11 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
    * launched (unless the OS gave that number to a younger process, or it
    * shows another place); otherwise the one process whose place matches.
    * @param {PlaceProcess[]} procs @param {string} id @param {ReturnType<Launcher['openedAs']>} opened @param {boolean} alive
+   * @param {import('./studios.js').Identity} identity  what the window is known to show
    * Several processes on one gateway copy file (STUDIO_CLOSE_COPY_FILE_PATTERN) are that copy: all of them close.
    * @returns {{proc: PlaceProcess, also?: PlaceProcess[]}|{gone: true}|{problem: string}}
    */
-  function findProcess(procs, id, opened, alive) {
+  function findProcess(procs, id, opened, alive, identity) {
     if (opened?.launched && opened.pid) {
       const proc = procs.find((p) => p.pid === opened.pid);
       const tooYoung = proc && proc.age != null && opened.launchedAt && proc.age * SECOND < now() - opened.launchedAt - STUDIO_LAUNCH_PID_REUSE_SLACK_MS;
@@ -106,7 +107,6 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       if (proc && !tooYoung && !otherPlace) return { proc };
     }
     if (opened?.launched && !alive) return { gone: true };
-    const identity = studios.identityOf(id);
     const matches = procs.filter((p) => claimsProcess(identity, p));
     if (matches.length === 1) return { proc: matches[0] };
     if (!matches.length) return opened?.launched ? { gone: true } : { problem: `no Studio process on that machine shows this window's place${identity.placeId ? ` (place ${identity.placeId})` : identity.file ? ` ('${identity.file}')` : ''}` };
@@ -172,10 +172,20 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     // A window the gateway didn't launch is matched by its listed name, known only once this machine was listed here
     // (a launch lists it); on a machine the gateway never launches on (the hub) that never happened, so list it now.
     if (!ours) await studios.listOn(machine).catch(() => null);
-    const found = findProcess(procs, id, opened, Boolean(state));
+    // STUDIO_CLOSE_MATCH_BY_LOG: processes that show no place or title (a Windows PC over SSH) are matched by their own log.
+    const read = await withLogPlaces(reach.host, procs);
+    procs = read.procs;
+    let identity = studios.identityOf(id);
+    if (!identity.placeId && !identity.file) {
+      const placeId = await studios.placeIdOf(id).catch(() => null);
+      if (placeId) identity = { ...identity, placeId };
+    }
+    const found = findProcess(procs, id, opened, Boolean(state), identity);
     if ('problem' in found) {
-      const d = activity.decide({ constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine, studio: id, summary: `Could not close ${id}: ${found.problem}`, agentText: `Could not find the Studio process for '${id}': ${found.problem}. Ask the user to close that window.` });
-      return reply({ ok: false, status: 'failed', target_studio_id: id, closed: false, error: d.forAgent() });
+      // Every pid and what it shows goes to Activity, so the log says why (the user, 2026-12-05: the app logs everything).
+      const technical = `${found.problem}. ${machine}: ${processesShown(procs)}${read.logProblem ? `; ${read.logProblem}` : ''}`;
+      const d = activity.decide({ constant: 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY', action: 'refuse', machine, studio: id, summary: `Could not close ${id}: ${technical}`, agentText: `Could not find the Studio process for '${id}': ${found.problem}. Ask the user to close that window.`, detail: { processes: procs.map((p) => ({ pid: p.pid, placeId: p.placeId ?? null, file: p.file ?? null, title: p.title ?? null, ...(/** @type {*} */ (p).placeFrom ? { placeFrom: /** @type {*} */ (p).placeFrom } : {}) })), identity, logProblem: read.logProblem } });
+      return reply({ ok: false, status: 'failed', reason: 'no_process', target_studio_id: id, closed: false, error: d.forAgent(), userError: STUDIO_USER_ACTION_TEXTS.noProcess, technical });
     }
     if ('gone' in found) {
       launcher.markClosed(id, 'found already closed by close_studio');

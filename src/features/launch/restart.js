@@ -14,7 +14,7 @@
 // window gets a new target_studio_id; the old one settles "closed", so
 // open_place hands out the new one.
 import { assessUnsaved } from './unsaved.js';
-import { sameFile } from '../../machines/placeHost.js';
+import { processesShown, sameFile, withLogPlaces } from '../../machines/placeHost.js';
 
 /**
  * @typedef {{ok: boolean, restarted?: boolean, wait?: boolean, reason?: string, error?: string, target_studio_id?: string|null, status?: string}} RestartResult
@@ -62,8 +62,18 @@ export function createRestarter({ activity, studios, launcher, hostFor, guard, t
     try { procs = await reach.host.listStudioProcesses(); } catch (e) { return { ok: false, wait: true, reason: 'unreachable', error: e instanceof Error ? e.message : String(e) }; }
     const place = opened.place;
     const shows = (/** @type {import('../../machines/placeHost.js').PlaceProcess} */ p) => (place.file ? sameFile(p.file, place.file) : !p.placeId || p.placeId === place.place_id);
-    const proc = procs.find((p) => p.pid === opened.pid && shows(p));
-    if (!proc) return { ok: false, reason: 'no_process', error: `no Studio process on '${machine}' is the one the gateway opened (pid ${opened.pid ?? 'unknown'})` };
+    let proc = opened.pid ? procs.find((p) => p.pid === opened.pid && shows(p)) : null;
+    /** @type {string|null} */
+    let logProblem = null;
+    if (!proc && !opened.pid) {
+      // A launch on a remote Windows PC has no pid: the one process that shows its place, by its own log when it shows nothing (STUDIO_CLOSE_MATCH_BY_LOG).
+      const read = await withLogPlaces(reach.host, procs);
+      procs = read.procs;
+      logProblem = read.logProblem;
+      const showing = procs.filter((p) => (place.file ? sameFile(p.file, place.file) : p.placeId === place.place_id));
+      if (showing.length === 1) [proc] = showing;
+    }
+    if (!proc) return { ok: false, reason: 'no_process', error: `no Studio process on '${machine}' is the one the gateway opened (pid ${opened.pid ?? 'unknown'}; ${processesShown(procs)}${logProblem ? `; ${logProblem}` : ''})` };
     // 4. Still nobody using it.
     if (!stillIdle()) return { ok: false, wait: true, reason: 'busy' };
     try { await reach.host.stopStudio(proc.pid); } catch (e) {

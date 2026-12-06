@@ -7,7 +7,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWindowsHost, parseWindowsProcesses, psPlaceWrite, eitherPattern } from '../src/machines/hosts/windows.js';
+import { createWindowsHost, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern } from '../src/machines/hosts/windows.js';
+import { processesShown, withLogPlaces } from '../src/machines/placeHost.js';
+import { STUDIO_HOST_LOG_OPEN_PLACE_PATTERN, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS } from '../src/constants/launches.js';
 import { base64Lines, protocolLaunch } from '../src/machines/hosts/common.js';
 import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
 import { parseSignInScan } from '../src/features/signIn/scan.js';
@@ -231,6 +233,45 @@ test('Windows: the process list runs v2\'s PowerShell, locally and over ssh, and
   // Windows PowerShell collapses a one-element array to an object.
   assert.equal(parseWindowsProcesses(`GATEWAY_JSON:${JSON.stringify(ROWS[0])}`).length, 1);
   assert.throws(() => parseWindowsProcesses('Access denied'), /no result/);
+});
+
+test("STUDIO_CLOSE_MATCH_BY_LOG: each Studio's own log names its place (Second PC over SSH shows no titles and empty command lines)", async () => {
+  // What Second PC answered on 2026-12-06 (read-only): two Studios opened from the Start Page.
+  const answer = [{ pid: 18420, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', place: '100000000000001' }, { pid: 40212, log: '0.749.0.7491426_20261204T234419Z_Studio_E613E_last.log', place: '100000000000002' }, { pid: 9, log: null, place: null }, { pid: 10, log: 'x', place: 'C:/Users/me/Documents/Games/Ragdoll Physics.rbxlx' }];
+  const a = host([`GATEWAY_JSON:${JSON.stringify(answer)}`], { remote: true });
+  const logs = await a.host.studioLogPlaces();
+  assert.deepEqual(logs, [
+    { pid: 18420, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', placeId: 100000000000001, file: null },
+    { pid: 40212, log: '0.749.0.7491426_20261204T234419Z_Studio_E613E_last.log', placeId: 100000000000002, file: null },
+    { pid: 9, log: null, placeId: null, file: null },
+    { pid: 10, log: 'x', placeId: null, file: 'C:/Users/me/Documents/Games/Ragdoll Physics.rbxlx' },
+  ]);
+  assert.match(a.fake.calls[0].args.join(' '), /ssh|-T/, 'over ssh');
+  const script = psStudioLogPlaces();
+  assert.equal(a.fake.calls[0].script, script);
+  assert.ok(script.includes(STUDIO_HOST_LOG_OPEN_PLACE_PATTERN), "Studio's own open-place line");
+  assert.match(script, new RegExp(`-le ${STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS}\\}`), 'only a log named within the slack of its process start');
+  assert.match(script, /\$_\.CreationDate\.ToUniversalTime\(\)/, "the machine's own clock on both sides");
+  assert.doesNotMatch(script, /Stop-Process|Remove-Item|Set-Content|Out-File/, 'it only reads');
+  assert.match(String.raw`[FLog::StudioKeyEvents] open place (identifier = 100000000000002) [start]`.match(new RegExp(STUDIO_HOST_LOG_OPEN_PLACE_PATTERN))?.[1] ?? '', /^100000000000002$/);
+  assert.deepEqual(parseLogPlaces(`GATEWAY_JSON:${JSON.stringify(answer[0])}`).length, 1, 'one process: PowerShell answers an object');
+
+  // Only processes that show nothing get a place from their log; the rest stay as their command line says.
+  const procs = [
+    { pid: 18420, age: 1, title: null, placeId: null, file: null },
+    { pid: 40212, age: 1, title: null, placeId: null, file: null },
+    { pid: 17308, age: 1, title: 'My Obby - Roblox Studio', placeId: 111, file: null },
+  ];
+  let asked = 0;
+  const fakeHost = /** @type {*} */ ({ studioLogPlaces: async () => { asked++; return logs; } });
+  const read = await withLogPlaces(fakeHost, procs);
+  assert.deepEqual(read.procs.map((p) => [p.pid, p.placeId, /** @type {*} */ (p).placeFrom ?? null]), [[18420, 100000000000001, 'log'], [40212, 100000000000002, 'log'], [17308, 111, null]]);
+  assert.equal(processesShown(read.procs), 'pid 18420: place 100000000000001 (from its log); pid 40212: place 100000000000002 (from its log); pid 17308: place 111');
+  assert.equal((await withLogPlaces(fakeHost, [procs[2]])).procs[0], procs[2]);
+  assert.equal(asked, 1, 'no log read when every process already shows its place');
+  assert.deepEqual(await withLogPlaces(/** @type {*} */ ({}), procs), { procs, logProblem: null }, 'a host that cannot read logs (the Mac) is left as it was');
+  const failing = await withLogPlaces(/** @type {*} */ ({ studioLogPlaces: async () => { throw new Error('ssh: timed out'); } }), procs);
+  assert.equal(failing.logProblem, 'its Studio logs could not be read (ssh: timed out)');
 });
 
 test('Windows: fileExists sends the path as base64, never as code', async () => {

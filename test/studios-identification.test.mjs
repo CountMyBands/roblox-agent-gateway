@@ -344,6 +344,49 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
   assert.ok(statusFeat.status.forAgents().machines.length === 1);
 });
 
+test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio over SSH (no titles, empty command lines) by its own log", async () => {
+  const PLACES = { late: 100000000000001, branch: 100000000000002 };
+  const clock = { now: () => 1_700_000_000_000, setTimer: (fn) => fn, clearTimer: () => {} };
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const backend = {
+    id: 'igloo', label: "Second PC (SSH)", enabled: true, state: 'connected', remote: true, generation: 0,
+    tools: [{ name: 'list_roblox_studios', inputSchema: { type: 'object', properties: {} } }, { name: 'execute_luau', inputSchema: { type: 'object', properties: { studio_id: { type: 'string' } } } }],
+    studios: [{ id: 'late', name: 'its too soon for that' }, { id: 'branch', name: 'Jungle Base' }],
+    async call(tool, args) {
+      if (tool === 'list_roblox_studios') return { content: [{ type: 'text', text: JSON.stringify({ studios: backend.studios }) }] };
+      const placeId = PLACES[args.studio_id];
+      if (placeId) return { content: [{ type: 'text', text: JSON.stringify({ placeId, universeId: 1, creatorId: 2, creatorType: 'Group', name: args.studio_id }) }] };
+      return { content: [{ type: 'text', text: 'not available' }], isError: true };
+    },
+    async answersPing() { return true; },
+    async restart() { return true; },
+    summary() { return { name: 'igloo' }; },
+  };
+  const router = new Router({ rules, activity, backends: /** @type {*} */ ([backend]), mode: 'full' });
+  const procs = [{ pid: 18420, age: 138629, title: null, placeId: null, file: null }, { pid: 40212, age: 95840, title: null, placeId: null, file: null }];
+  let logReads = 0;
+  const feat = createStudios({
+    rules, activity, router, machines: router.backends,
+    deps: {
+      clock,
+      listStudioProcesses: async () => procs,
+      withLogPlaces: async (_machine, list) => {
+        logReads++;
+        const byPid = { 18420: PLACES.late, 40212: PLACES.branch };
+        return { procs: list.map((p) => ({ ...p, placeId: byPid[p.pid], placeFrom: 'log' })), logProblem: null };
+      },
+    },
+  });
+  await feat.studios.list();
+  // Let the place reads land.
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  await feat.studios.list();
+  assert.deepEqual(await feat.studios.processOf('igloo:late'), { pid: 18420, age: 138629 });
+  assert.deepEqual(await feat.studios.processOf('igloo:branch'), { pid: 40212, age: 95840 });
+  assert.ok(logReads >= 1);
+});
+
 test('TEST_COPIES_AGENT_NAME: list_roblox_studios calls a test copy "<game> (test copy)", with a short purpose, never its .rbxl file name', () => {
   const file = '/Users/x/.rag/places/jungle-base-20261205-165336.v3.rbxl';
   const copy = (id, testCopy) => ({ target_studio_id: id, listedName: 'jungle-base-20261205-165336.v3.rbxl', unpublished: true, testCopy: { target: id, file, pid: null, ...testCopy } });

@@ -60,7 +60,7 @@ import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
-import { osOf, realPlaceHosts, studioProcessLister } from '../machines/placeHost.js';
+import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 
@@ -208,6 +208,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     deps: {
       // Names untitled windows from the machine's Studio processes.
       listStudioProcesses: studioProcessLister(() => launch?.hostFor),
+      withLogPlaces: studioLogPlaceReader(() => launch?.hostFor),
       ...fd.studios,
     },
   });

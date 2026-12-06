@@ -386,6 +386,33 @@ export const STUDIO_CLOSE_TEAM_CREATE_IS_SAVED = true;
 export const STUDIO_CLOSE_EXACT_PROCESS_ONLY = true;
 
 /**
+ * When a Windows Studio process shows neither its place on its command line nor a window title, its place is read from its own Studio log (the log started with it, STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS; the last STUDIO_HOST_LOG_OPEN_PLACE_PATTERN line), so Close, Restart and the window panel can find it.
+ *
+ * Why: Over SSH a Windows PC's processes show no window titles (another session's desktop), and a place opened from Studio's Start Page leaves the command line empty; Second PC had two such Studios and Restart on "its too soon for that" failed "could not find the matching Studio process". The match still has to be unique (STUDIO_CLOSE_EXACT_PROCESS_ONLY).
+ * Learned from: 2026-12-06 (the user's Restart on an Second PC window)
+ * Applies to: close_studio, Devices' Close and Restart, the window panel's process line
+ */
+export const STUDIO_CLOSE_MATCH_BY_LOG = true;
+
+/**
+ * A Studio log belongs to the process that started within this many seconds of the time in its file name (s).
+ *
+ * Why: Studio names its log after the moment it starts (…_20261204T115110Z_Studio_…), within a second of the process; the slack covers a slow start without reaching another Studio started later (the gateway spaces its own launches further apart than this). The closest log wins.
+ * Learned from: 2026-12-06 (Second PC: processes and their logs one second apart)
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS = 10;
+
+/**
+ * The line a Studio log writes each time a place opens in that process (a regular expression; group 1: a place id or a file path).
+ *
+ * Why: The last one is the place the process shows now, also when it was opened from the Start Page; Studio logs nothing when a place closes.
+ * Learned from: 2026-12-06 (68 of 68 logs on the hub: "[FLog::StudioKeyEvents] open place (identifier = 100000000000002) [start]")
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const STUDIO_HOST_LOG_OPEN_PLACE_PATTERN = 'open place \\(identifier = ([^)]+)\\)';
+
+/**
  * A gateway test copy's file, v2's or v3's: several processes showing one such file are all closed.
  *
  * Why: A copy is a throwaway file the gateway made, in its own places folder; when Studio was started on it more than once (a retried launch, a window v2 opened before the cut-over), every process showing it is that same copy, so STUDIO_CLOSE_EXACT_PROCESS_ONLY's "cannot tell which" left it open for good (agent:af92694c, 2026-12-05). A place of the user's never matches: only these folders and the dated copy names.
@@ -858,6 +885,8 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open',
   restartFailed: 'Could not restart {name}: {error}',
   reopenFailed: 'Stopped {name} but could not open it again: {error}',
+  // close_studio's no_process, in the user's words: the action's own verb comes first (Could not restart/stop {name}: ...).
+  noProcess: "the gateway can't tell which Studio on that machine is this window",
   published: 'Published {name}{version}',
   publishFailed: 'Could not publish {name}: {error}',
   publishPlaying: 'Could not publish {name}: a playtest is running there; stop it first',

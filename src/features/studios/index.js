@@ -60,6 +60,8 @@ import {
  * @property {Clock} [clock]
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {(machine: string) => Promise<StudioProcess[]>|null} [listStudioProcesses]  the machine's Studio processes; null when it cannot list them
+ * @property {(machine: string, procs: StudioProcess[]) => Promise<{procs: StudioProcess[], logProblem: string|null}>} [withLogPlaces]
+ *   STUDIO_CLOSE_MATCH_BY_LOG: processes that show no place or title get the place their own log opened (the window panel's process line)
  * @property {import('./places.js').LookupCreator} [lookupCreator]
  * @property {Hooks} [hooks]
  *
@@ -734,6 +736,14 @@ export function createFeature(ctx) {
     const late = Math.max(0, (clock.now() - (processCache.get(machine)?.at || clock.now())) / 1000);
     const found = (/** @type {StudioProcess} */ p) => ({ pid: p.pid, age: Number.isFinite(p.age) ? Math.round(Number(p.age) + late) : null });
     if (res?.process) return found(res.process);
+    // STUDIO_CLOSE_MATCH_BY_LOG: a Windows PC over SSH shows no titles, and a place opened from the Start Page no command line.
+    if (deps.withLogPlaces) {
+      const read = await deps.withLogPlaces(machine, procs).catch(() => null);
+      if (read && read.procs !== procs) {
+        const byLog = resolveMachine(machine, rows, read.procs).get(fullId);
+        if (byLog?.process) return found(byLog.process);
+      }
+    }
     const pinned = hooks.testCopyOf?.(fullId)?.pid ?? hooks.openedAs?.(fullId)?.pid;
     const own = pinned ? procs.find((p) => p.pid === pinned) : null;
     if (own) return found(own);

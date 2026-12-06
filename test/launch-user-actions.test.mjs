@@ -64,6 +64,58 @@ test('Restart closes the window and opens the same place on the same machine thr
   assert.ok(launches[1].at - launches[0].at >= GAP, 'studio.launch.gapMs still spaces it');
 });
 
+test("STUDIO_CLOSE_MATCH_BY_LOG: Restart on a Windows PC whose Studios show no title or place (Second PC over SSH) finds the window by each process's own log", async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  // 2026-12-06, Second PC: two Studios opened from the Start Page, empty command lines, no titles over SSH.
+  s.studios.add('win', { id: 'late', name: 'its too soon for that', placeId: 100000000000001 });
+  s.studios.add('win', { id: 'branch', name: 'Jungle Base', placeId: 100000000000002 });
+  const late = host.addProcess({ pid: 18420 }, 138629);
+  const branch = host.addProcess({ pid: 40212 }, 95840);
+
+  // Without logs nothing can tell them apart: one plain line that names the action, every pid under Technical and in Activity.
+  const blind = await s.run('win:late', 'restart');
+  assert.equal(blind.ok, false);
+  assert.equal(blind.error, "Could not restart its too soon for that: the gateway can't tell which Studio on that machine is this window");
+  assert.doesNotMatch(blind.error, /close it/i, 'it never tells him to close a window he asked to restart');
+  assert.match(blind.technical, /pid 18420: no place or title; pid 40212: no place or title/);
+  const refused = s.activity.list().filter((e) => e.kind === 'decision' && e.constant === 'launches.STUDIO_CLOSE_EXACT_PROCESS_ONLY').at(-1);
+  assert.match(refused.summary, /pid 18420: no place or title; pid 40212: no place or title/, 'the log says why');
+  assert.equal(s.mine().at(-1).detail.technical, blind.technical);
+  const stop = await s.run('win:late', 'stop');
+  assert.equal(stop.error, "Could not stop its too soon for that: the gateway can't tell which Studio on that machine is this window");
+  assert.equal(host.stops.length, 0);
+
+  // Each process's own log names the place it opened: the right one ends (reopening is the test above's).
+  host.logPlaces = [
+    { pid: late, log: '0.749.0.7491426_20261204T115110Z_Studio_3165C_last.log', placeId: 100000000000001, file: null },
+    { pid: branch, log: '0.749.0.7491426_20261204T234419Z_Studio_E613E_last.log', placeId: 100000000000002, file: null },
+  ];
+  const r = await s.run('win:late', 'restart');
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(host.stops.map((x) => x.pid), [late], "only that window's Studio, never Jungle Base");
+  assert.ok(host.processes.has(branch));
+  assert.equal(r.message, 'Restarting its too soon for that');
+  assert.match(s.activity.list().filter((e) => e.type === 'close-studio').at(-1).message, /closed pid 18420 \(place 100000000000001\)/);
+});
+
+test('STUDIO_CLOSE_MATCH_BY_LOG: a log read that fails is named in the reason; two processes on one place are still refused', async () => {
+  const s = await setup();
+  const host = s.hosts.get('win');
+  s.studios.add('win', { id: 'late', name: 'its too soon for that', placeId: 77 });
+  host.addProcess({ pid: 1 }, 60);
+  host.addProcess({ pid: 2 }, 50);
+  host.failures.studioLogPlaces = new Error('ssh: connect timed out');
+  const failed = await s.run('win:late', 'stop');
+  assert.match(failed.technical, /its Studio logs could not be read \(ssh: connect timed out\)/);
+  delete host.failures.studioLogPlaces;
+  host.logPlaces = [{ pid: 1, log: 'a', placeId: 77, file: null }, { pid: 2, log: 'b', placeId: 77, file: null }];
+  const two = await s.run('win:late', 'stop');
+  assert.equal(two.ok, false);
+  assert.match(two.technical, /2 Studio processes on that machine show this window's place/);
+  assert.equal(host.stops.length, 0);
+});
+
 test('Restart on a window whose place is unknown says so and changes nothing', async () => {
   const s = await setup();
   s.studios.add('win', { id: 'blank', name: 'Untitled' });

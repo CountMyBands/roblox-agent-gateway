@@ -15,7 +15,7 @@
 // may ever reach a shell as code: ids are integers and paths travel as base64
 // (PowerShell) or single-quoted literals (sh), as in v2.
 // v2: lib/place-hosts.js (createPlaceHost, backendOs, isTestCopyFile).
-import { STUDIO_LAUNCH_PLACE_FILE_RULES } from '../constants/launches.js';
+import { STUDIO_CLOSE_MATCH_BY_LOG, STUDIO_LAUNCH_PLACE_FILE_RULES } from '../constants/launches.js';
 import { TEST_COPIES_RECOGNISE_PATTERN, TEST_COPIES_RECOGNISE_RBXLX } from '../constants/testCopies.js';
 import { createWindowsHost } from './hosts/windows.js';
 import { createMacHost } from './hosts/mac.js';
@@ -56,6 +56,10 @@ import { createMacHost } from './hosts/mac.js';
  *   replaces that account's AssistantSettings file, the old one kept beside it (SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX)
  * @property {(relative: string|string[]) => Promise<Buffer>} [readCapture]
  *   one file below Studio's tmp-capture-storage folder there, by its plain path segments (recordings)
+ * @property {() => Promise<LogPlace[]>} [studioLogPlaces]
+ *   per Studio process, the place its own log last opened (STUDIO_CLOSE_MATCH_BY_LOG; Windows)
+ *
+ * @typedef {{pid: number, log: string|null, placeId: number|null, file: string|null}} LogPlace
  *
  * @typedef {import('./hosts/common.js').Run} Run
  * @typedef {{run?: Run, env?: Record<string, string|undefined>, home?: string, files?: typeof import('node:fs').promises}} HostDeps
@@ -196,6 +200,35 @@ export function realPlaceHosts({ rules, run, ...rest }) {
 }
 
 /**
+ * STUDIO_CLOSE_MATCH_BY_LOG: processes that show neither a place nor a window title (a Windows PC over SSH, a place
+ * opened from the Start Page) get the place their own Studio log last opened (placeFrom: 'log'). The rest, and hosts
+ * that can't read logs, are left as they are; a failed read is answered in logProblem so the caller can say why.
+ * @param {PlaceHost} host @param {PlaceProcess[]} procs
+ * @returns {Promise<{procs: (PlaceProcess & {placeFrom?: 'log'})[], logProblem: string|null}>}
+ */
+export async function withLogPlaces(host, procs) {
+  const blind = procs.filter((p) => !p.placeId && !p.file && !p.title);
+  if (!STUDIO_CLOSE_MATCH_BY_LOG || !blind.length || typeof host.studioLogPlaces !== 'function') return { procs, logProblem: null };
+  /** @type {LogPlace[]} */
+  let logs;
+  try { logs = await host.studioLogPlaces(); } catch (e) { return { procs, logProblem: `its Studio logs could not be read (${e instanceof Error ? e.message : e})` }; }
+  const byPid = new Map(logs.map((l) => [l.pid, l]));
+  return {
+    procs: procs.map((p) => {
+      const l = blind.includes(p) ? byPid.get(p.pid) : null;
+      return l && (l.placeId || l.file) ? { ...p, placeId: l.placeId, file: l.file, placeFrom: /** @type {const} */ ('log') } : p;
+    }),
+    logProblem: null,
+  };
+}
+
+/** Why a machine's processes can't be told apart, for the log: each pid and what it shows. @param {(PlaceProcess & {placeFrom?: string})[]} procs */
+export function processesShown(procs) {
+  if (!procs.length) return 'no Studio processes';
+  return procs.map((p) => `pid ${p.pid}: ${p.placeId ? `place ${p.placeId}` : p.file ? baseName(p.file) : p.title ? `"${p.title}"` : 'no place or title'}${p.placeFrom === 'log' ? ' (from its log)' : ''}`).join('; ');
+}
+
+/**
  * A machine's Studio processes through a hostFor (the launch feature's), for
  * the studios feature's deps.listStudioProcesses: null when the machine
  * can't be reached, so the studios feature names windows without it.
@@ -206,6 +239,18 @@ export function studioProcessLister(hostFor) {
   return (machine) => {
     const reach = hostFor()?.(machine);
     return reach && 'host' in reach ? reach.host.listStudioProcesses() : null;
+  };
+}
+
+/**
+ * withLogPlaces through a hostFor, for the studios feature's deps.withLogPlaces (the window panel's process line).
+ * @param {() => ((machine: string) => Reach|NoReach)|null|undefined} hostFor  read at call time
+ * @returns {(machine: string, procs: PlaceProcess[]) => Promise<{procs: PlaceProcess[], logProblem: string|null}>}
+ */
+export function studioLogPlaceReader(hostFor) {
+  return async (machine, procs) => {
+    const reach = hostFor()?.(machine);
+    return reach && 'host' in reach ? withLogPlaces(reach.host, procs) : { procs, logProblem: null };
   };
 }
 

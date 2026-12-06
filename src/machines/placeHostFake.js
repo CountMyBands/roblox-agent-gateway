@@ -215,6 +215,8 @@ export class FakePlaceHost {
     this.account = null;
     /** @type {{userId: string, text: string}[]} */
     this.settingsWrites = [];
+    /** @type {import('./placeHost.js').LogPlace[]} per pid, the place its own Studio log last opened (studioLogPlaces) */
+    this.logPlaces = [];
     this.nextPid = 1000;
     this.nextWindow = 1;
   }
@@ -242,6 +244,11 @@ export class FakePlaceHost {
     this.#maybeFail('listStudioProcesses');
     const now = this.clock.now();
     return [...this.processes.values()].map(({ startedAt, ...p }) => ({ ...p, age: Math.floor((now - startedAt) / 1000) }));
+  }
+
+  async studioLogPlaces() {
+    this.#maybeFail('studioLogPlaces');
+    return this.logPlaces.filter((l) => this.processes.has(l.pid)).map((l) => ({ ...l }));
   }
 
   /** @param {string} file */

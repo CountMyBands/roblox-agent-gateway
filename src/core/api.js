@@ -371,7 +371,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const out = await features.launch.userActions.run(String(req.body?.id ?? ''), String(req.body?.action ?? ''));
     // Roblox was busy: the panel says so calmly, with Try again and Roblox's own words (technical) folded.
     if (!out.ok && out.busy) { res.status(CONFLICT); return { error: out.error, busy: true, technical: out.technical ?? null }; }
-    if (!out.ok) throw Object.assign(new Error(out.error ?? 'failed'), { status: CONFLICT });
+    // Any other failure: one plain line, and the gateway's reason (every pid and what it shows, ...) under Technical.
+    if (!out.ok) { res.status(CONFLICT); return { error: out.error ?? 'failed', technical: out.technical ?? null }; }
     return out;
   }));
   // The fix buttons beside a machine's health status (the user, 2026-12-05: "a fix button with each device health status").
