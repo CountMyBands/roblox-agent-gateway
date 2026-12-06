@@ -196,6 +196,7 @@
 .dv-alert.warn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line-2)); background: color-mix(in srgb, var(--warn) 8%, var(--page)); }
 .dv-alert .dot { margin-top: 5px; }
 .dv-alert b { color: var(--ink); }
+.dv-alert .dv-alert-since { color: var(--muted); font-weight: 400; white-space: nowrap; }
 
 /* Agent ("Claude Code") card on Test Copy / Studio window panel */
 .dv-agent-box { background: var(--page); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; }

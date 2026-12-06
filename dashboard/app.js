@@ -118,6 +118,11 @@ function markHoldsSeen(keys) {
   return changed;
 }
 
+/** The triage pill's words for a machine's or window's health reason (devices.js HEALTH_WORDS, lower case). */
+const HEALTH_TRIAGE = /** @type {Record<string, string>} */ ({
+  mcpDisconnected: 'MCP disconnected', pluginOld: 'old plugin', relayMisconfigured: 'relay misconfigured', mcpOff: 'Studio MCP off', copiesNotConnecting: "test copies aren't connecting",
+});
+
 /** Collects every active "Needs you" item across Devices, Rojo, Uploads, and Keys. */
 function needsYouItems() {
   /** @type {{sev: 'crit'|'warn', label: string, sub: string, hash: string, icon: string}[]} */
@@ -127,18 +132,27 @@ function needsYouItems() {
       const pairAgain = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
       items.push({
         sev: 'crit',
-        label: pairAgain ? `${m.label || m.id} needs pairing` : `${m.label || m.id} unreachable`,
+        label: pairAgain ? `${m.label || m.id} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${m.label || m.id}: update the app` : `${m.label || m.id} unreachable`,
         sub: pairAgain ? 'Devices · Pair again' : 'Devices',
         hash: `#/devices/machine/${encodeURIComponent(m.id)}`,
         icon: 'monitor',
       });
     } else if (m.signIn === 'signed_out') {
       items.push({ sev: 'crit', label: `${m.label || m.id} signed out`, sub: 'Devices · Studio sign-in', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
+    } else if (m.health?.reason) {
+      items.push({ sev: 'crit', label: `${m.label || m.id}: ${HEALTH_TRIAGE[m.health.reason] ?? 'needs attention'}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     } else if (Array.isArray(m.alerts) && m.alerts.length) {
       const a = m.alerts[0];
       const word = a.id === 'studioMcpOff' ? 'Studio MCP off' : a.id === 'copiesNotConnecting' ? "test copies aren't connecting" : (a.title || 'needs attention');
       items.push({ sev: 'crit', label: `${m.label || m.id}: ${word}`, sub: 'Devices', hash: `#/devices/machine/${encodeURIComponent(m.id)}`, icon: 'monitor' });
     }
+  }
+  // A window's health (old plugin, MCP disconnected, relay misconfigured), else the older pluginProblem.
+  for (const s of shellData.map?.studios ?? []) {
+    const reason = s.health?.reason ?? (s.pluginProblem ? 'pluginOld' : null);
+    if (!reason) continue;
+    const where = (shellData.map?.machines ?? []).find((m) => m.id === s.machine)?.label || s.machine;
+    items.push({ sev: 'crit', label: `${where}: ${HEALTH_TRIAGE[reason] ?? 'needs attention'}`, sub: `Devices · ${s.purpose || s.place?.name || 'Studio window'}`, hash: `#/devices/window/${encodeURIComponent(s.id)}`, icon: 'studio' });
   }
   for (const r of shellData.map?.rojo ?? []) {
     if (r.state === 'error') {
@@ -535,8 +549,8 @@ async function refreshShell() {
       ]);
       shellData = { map, uploads, keys };
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
-      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out' || (Array.isArray(m.alerts) && m.alerts.length > 0)).length
-        + (map?.studios ?? []).filter((s) => Boolean(s.pluginProblem)).length
+      devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out' || Boolean(m.health?.reason) || (Array.isArray(m.alerts) && m.alerts.length > 0)).length
+        + (map?.studios ?? []).filter((s) => Boolean(s.pluginProblem || s.health?.reason)).length
         + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();

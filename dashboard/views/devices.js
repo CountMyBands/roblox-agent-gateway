@@ -184,6 +184,11 @@ export function playSessionNote(sessions) {
  */
 export function windowStatus(studio, { copy = null, now }) {
   if (studio && (studio.status === 'quarantined' || studio.status === 'unresponsive')) return { word: 'Not answering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
+  // health (Devices-health back end): the worst of MCP disconnected / old plugin / relay misconfigured, one plain sentence.
+  if (studio?.health?.reason) {
+    const word = HEALTH_WORDS[studio.health.reason] ?? 'Needs attention';
+    return { word, flag: word, tip: studio.health.text || word, tone: 'crit' };
+  }
   if (studio?.pluginProblem) {
     return {
       word: 'Old plugin',
@@ -226,6 +231,45 @@ function pairingCopy(m) {
   };
 }
 
+/**
+ * Short red words for a machine's or window's health reason (the user: "status in device for not having the right
+ * plugin / mcp disconnected / relay protocol misconfigured"). The back end's health.text says the rest.
+ */
+export const HEALTH_WORDS = /** @type {Record<string, string>} */ ({
+  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
+  mcpOff: 'MCP off', copiesNotConnecting: 'Copies not connecting',
+});
+/** Side-panel headings for the same reasons. */
+const HEALTH_TITLES = /** @type {Record<string, string>} */ ({
+  mcpDisconnected: 'MCP disconnected', pluginOld: 'Old plugin', relayMisconfigured: 'Relay misconfigured',
+  mcpOff: 'Studio MCP is off', copiesNotConnecting: 'Test copies aren’t connecting',
+});
+/** A machine alert id → the health reason that covers it. */
+const ALERT_REASON = /** @type {Record<string, string>} */ ({ studioMcpOff: 'mcpOff', copiesNotConnecting: 'copiesNotConnecting' });
+
+/**
+ * A machine's side-panel issues, worst first, each one plain line and its fix:
+ * health first (when the back end sends it), then any alert health does not already cover.
+ * fix: 'restart' | 'updateApp' | 'activity' (see what failed) | null (the line says what to do).
+ * @param {*} m a machines row @returns {{key: string, title: string, line: string, fix: string|null, since: string|null, tech: string[]}[]}
+ */
+export function machineIssues(m) {
+  const out = [];
+  const health = m?.health?.reason ? m.health : null;
+  if (health) {
+    const alert = (m.alerts ?? []).find((/** @type {*} */ a) => ALERT_REASON[a?.id] === health.reason);
+    out.push({ key: health.reason, title: HEALTH_TITLES[health.reason] ?? 'Needs attention', line: health.text || '', since: health.since ?? null,
+      fix: health.fix ?? (health.reason === 'copiesNotConnecting' ? 'activity' : null), tech: alert?.cause && alert.cause !== health.text ? [alert.cause] : [] });
+  }
+  for (const a of Array.isArray(m?.alerts) ? m.alerts.filter(Boolean) : []) {
+    const reason = ALERT_REASON[a.id];
+    if (health && reason === health.reason) continue;
+    const f = machineAlertFix(a);
+    out.push({ key: a.id, title: machineAlertTitle(a), line: f.line, fix: f.button, since: a.since ?? null, tech: [a.text, a.cause].filter((t) => t && t !== f.line) });
+  }
+  return out;
+}
+
 /** Short header word for a machine alert from /api/devices-map. @param {*} a */
 function machineAlertWord(a) {
   if (a?.id === 'studioMcpOff') return 'MCP off';
@@ -241,6 +285,21 @@ function machineAlertTitle(a) {
 }
 
 /**
+ * A machine alert's one plain line for the side panel and its button
+ * ('activity': see what failed there; null: nothing on the dashboard can fix it yet).
+ * The gateway's full sentence (a.text) and cause go under Technical.
+ * @param {*} a @returns {{line: string, button: 'activity'|null}}
+ */
+export function machineAlertFix(a) {
+  if (a?.id === 'studioMcpOff') return { line: 'In Studio there, open Assistant settings and turn on Studio as MCP server.', button: null };
+  if (a?.id === 'copiesNotConnecting') {
+    const cause = typeof a.cause === 'string' && a.cause.trim() ? a.cause.trim() : '';
+    return { line: cause || 'The last copies opened but never connected.', button: 'activity' };
+  }
+  return { line: a?.text || a?.cause || '', button: null };
+}
+
+/**
  * The machine's state for its header: an error (red border + dot + word) or a calm subtitle.
  * hidden: Rojo projects the map leaves out (not syncing, no window open), said quietly after the rest.
  * @param {*} m a machines row @param {{studios: number, copies: number, rojo: number, hidden?: number, hub: boolean, now: number}} counts
@@ -251,6 +310,8 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
   const more = hidden ? ` · ${hidden} more ${hidden === 1 ? 'project' : 'projects'}` : '';
   if (!m.enabled) return { error: null, sub: 'Off', offline: true };
   if (m.state !== 'connected') {
+    // The hub refused its app for another protocol version: say so instead of "Unreachable".
+    if (m.health?.reason === 'relayMisconfigured') return { error: { word: 'Update app', tip: m.health.text || 'Update the app on this machine' }, sub: '', offline: true };
     if (isPairingReason(m.reason)) {
       const since = m.reasonSince ? ago(m.reasonSince) : null;
       return { error: STATUS.pairAgain(m.reason, since), sub: '', offline: true, pairAgain: true };
@@ -261,6 +322,11 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
   }
   if (m.signIn === 'signed_out') return { error: STATUS.signedOut, sub: '', offline: false };
   const alerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
+  if (m.health?.reason) {
+    const word = HEALTH_WORDS[m.health.reason] ?? 'Needs attention';
+    const n = machineIssues(m).length;
+    return { error: { word: `${word}${n > 1 ? ` +${n - 1}` : ''}`, tip: m.health.text || word }, sub: '', offline: false, alerts };
+  }
   if (alerts.length) {
     const first = alerts[0];
     const word = machineAlertWord(first);
@@ -566,7 +632,7 @@ export function windowActions(map, id, { hub, now, publish }) {
   if (!s && !c) return null;
   const machineId = c?.machine || s?.machine || String(id).slice(0, Math.max(0, String(id).indexOf(':')));
   const machine = (map.machines ?? []).find((/** @type {*} */ m) => m.id === machineId);
-  const status = windowStatus(s, { copy: c, now });
+  void now;
   const playing = Boolean(s?.heldBy);
   /** Why none of them can run, or null. */
   const all = !hub ? 'Only the hub PC can do this'
@@ -576,7 +642,8 @@ export function windowActions(map, id, { hub, now, publish }) {
           : c && (c.state === 'starting' || !c.target) ? 'Still opening'
             : playing ? 'A playtest is running: stop it first'
               : null;
-  const stuck = status.tone === 'crit' ? 'Studio is not answering' : null;
+  // Only a window that really isn't answering (not one with an old plugin or the relay off: those still save).
+  const stuck = s && (s.status === 'quarantined' || s.status === 'unresponsive' || s.health?.reason === 'mcpDisconnected') ? 'Studio is not answering' : null;
   const noPlace = s?.owner === 'startPage' || s?.noPlaceOpen ? 'No place is open in this window' : null;
   const name = c ? copyTitle(c, map, s) : readableStudioName(s, id);
   return {
@@ -1227,8 +1294,9 @@ export async function mount(ctx) {
             : h('span', { class: 'nm' }, r.name),
           h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
         }))) : null);
-      const machineAlerts = Array.isArray(m.alerts) ? m.alerts.filter(Boolean) : [];
-      const machineTechCauses = machineAlerts.map((a) => a.cause).filter(Boolean);
+      // health first (one plain line + its fix), then alerts health doesn't cover; the gateway's longer sentences go under Technical.
+      const issues = machineIssues(m);
+      const machineTechCauses = [...new Set(issues.flatMap((it) => it.tech))];
       const acct = m.studioAccount ?? null;
       const hasMachineTech = machineTechCauses.length > 0 || Boolean(acct);
       render(panelEl,
@@ -1255,11 +1323,14 @@ export async function mount(ctx) {
             h('div', null,
               h('b', null, c.state.pairAgain ? pairingCopy(m).title : c.state.error.word),
               h('div', null, c.state.pairAgain ? pairingCopy(m).body : 'The gateway cannot reach this machine right now.'))) : null,
-          machineAlerts.map((a) => h('div', { class: 'dv-alert' },
+          issues.map((it) => h('div', { class: 'dv-alert dv-alert-act', 'data-issue': it.key },
             h('span', { class: 'dot bad' }),
-            h('div', null,
-              h('b', null, `${machineAlertTitle(a)}${a.since ? ` · ${ago(a.since)}` : ''}`),
-              h('div', null, a.text || a.cause || '')))),
+            h('div', { class: 'dv-alert-t' },
+              h('b', null, it.title, it.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(it.since)}`) : null),
+              it.line ? h('div', null, it.line) : null),
+            it.fix === 'activity'
+              ? h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/activity?machine=${encodeURIComponent(c.id)}`, { fromLabel: `${c.label} · Devices`, fromHash: hashFor(sel) }) }, 'See what failed')
+              : null)),
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
               h('span', { class: 'dv-agent-who' }, agentInfo.agent),
@@ -1397,11 +1468,19 @@ export async function mount(ctx) {
     const syncedRojo = studioId ? (data?.rojo ?? []).find((r) => (r.syncing?.target_studio_id ?? r.holder?.studioId ?? r.holder?.target_studio_id) === studioId) ?? null : null;
     const agentInfo = studioId ? latestAgentFor(activityEntries, { studioId }) : null;
     const wa = windowActions(data ?? {}, sel.id, { hub, now: Date.now(), publish: sel.publish });
+    // health (MCP disconnected / old plugin / relay misconfigured), else the older pluginProblem: one plain line + its fix.
+    const winIssue = s?.health?.reason
+      ? { key: s.health.reason, title: HEALTH_WORDS[s.health.reason] ?? 'Needs attention', line: s.health.text || '', fix: s.health.fix ?? null, since: s.health.since ?? null }
+      : s?.pluginProblem
+        ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
+        : null;
     const busy = Boolean(sel.busy);
+    // An agent working there, even while a red health word takes the status line.
+    const agentWorking = status.tone === 'use' || Boolean(s?.inUse);
 
     const onActionClick = (act) => {
       if (act.key === 'stop') {
-        if (status.tone === 'use') { sel.ask = { kind: 'close-active' }; lastSig = ''; draw(); return; }
+        if (agentWorking) { sel.ask = { kind: 'close-active' }; lastSig = ''; draw(); return; }
         if (act.confirm) { sel.ask = { kind: 'stop', win: null }; lastSig = ''; draw(); return; }
         void runStudioAction(sel.id, 'stop', { displayName });
       } else if (act.key === 'publish') {
@@ -1480,12 +1559,12 @@ export async function mount(ctx) {
           h('p', { class: 'dv-said' }, sel.said.text),
           sel.said.retry ? h('button', { class: 'btn small', onclick: () => { if (!sel) return; const step = sel.said?.retry; sel.said = null; if (step === 'publish') sel.ask = { kind: 'publish' }; lastSig = ''; draw(); } }, 'Try again') : null)
           : sel.said ? h('p', { class: `dv-said${sel.said.ok ? '' : ' bad'}` }, sel.said.text) : null,
-        s?.pluginProblem ? h('div', { class: 'dv-alert dv-alert-act' },
+        winIssue ? h('div', { class: 'dv-alert dv-alert-act', 'data-issue': winIssue.key },
           h('span', { class: 'dot bad' }),
           h('div', { class: 'dv-alert-t' },
-            h('b', null, 'Old plugin'),
-            h('div', null, s.pluginProblem.text || 'This window runs an old plugin. Restart it to sync.')),
-          hub && studioId ? h('button', {
+            h('b', null, winIssue.title, winIssue.since ? h('span', { class: 'dv-alert-since' }, ` · ${ago(winIssue.since)}`) : null),
+            winIssue.line ? h('div', null, winIssue.line) : null),
+          winIssue.fix === 'restart' && hub && studioId ? h('button', {
             class: 'btn small',
             disabled: busy || machineSignedOut,
             title: machineSignedOut ? `${machineLabel} is signed out` : null,
@@ -1503,12 +1582,12 @@ export async function mount(ctx) {
         h('div', { class: 'dv-agent-box' },
           h('div', { class: 'dv-agent-h' },
             h('span', { class: 'dv-agent-who' },
-              status.tone === 'use' ? h('span', { class: 'dot good' }) : null,
-              agentInfo ? agentInfo.agent : status.tone === 'use' ? 'Agent working' : 'No recent agent activity'),
+              agentWorking ? h('span', { class: 'dot good' }) : null,
+              agentInfo ? agentInfo.agent : agentWorking ? 'Agent working' : 'No recent agent activity'),
             agentInfo ? h('span', { class: 'muted' }, localTime(agentInfo.at)) : null),
           agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
           h('div', { class: 'dv-agent-foot' },
-            status.tone === 'use' ? h('span', null, 'Active in this window') : h('span'),
+            agentWorking ? h('span', null, 'Active in this window') : h('span'),
             studioId ? h('button', {
               class: 'tcard-link',
               onclick: () => ctx.jumpTo(`#/activity?studio=${encodeURIComponent(studioId)}&label=${encodeURIComponent(displayName)}`, { fromLabel: `${displayName} · Devices`, fromHash: hashFor(sel) }),
@@ -1521,7 +1600,8 @@ export async function mount(ctx) {
             up ? [h('dt', null, 'Up'), h('dd', null, up)] : null,
             s?.place?.id ? [h('dt', null, 'Place ID'), h('dd', { class: 'mono' }, String(s.place.id))] : null,
             c?.file ? [h('dt', null, 'File'), h('dd', { class: 'mono' }, c.file)] : null,
-            s?.pluginProblem?.reason ? [h('dt', null, 'Plugin'), h('dd', { class: 'mono' }, String(s.pluginProblem.reason))] : null),
+            s?.pluginProblem?.reason ? [h('dt', null, 'Plugin'), h('dd', { class: 'mono' }, String(s.pluginProblem.reason))] : null,
+            s?.health?.reason ? [h('dt', null, 'Health'), h('dd', { class: 'mono' }, [s.health.reason, ...(Array.isArray(s.health.also) ? s.health.also : [])].join(', '))] : null),
           sel.said?.tech ? h('p', { class: 'mono dv-said-tech' }, sel.said.tech) : null)));
   }
 

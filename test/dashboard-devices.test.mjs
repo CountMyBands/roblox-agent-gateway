@@ -729,3 +729,31 @@ test('device health statuses: pluginProblem (Old plugin), machine alerts (MCP of
   assert.equal(picked.choices.length, 1);
   assert.equal(picked.choices[0].pickOnly, true);
 });
+
+test('device health (the user: "status for not having the right plugin / mcp disconnected / relay protocol misconfigured"): one red word on the row or card, one plain line + its fix in the panel', () => {
+  const base = { id: 'agent', label: "MacBook", enabled: true, state: 'connected', roles: ['playtests'], testCopiesMax: 3, alerts: [] };
+  const since = new Date(NOW - 5 * 60000).toISOString();
+  // Windows: health beats the older pluginProblem, one word each, red.
+  const words = Object.fromEntries(['mcpDisconnected', 'pluginOld', 'relayMisconfigured'].map((reason) => [reason, D.windowStatus({ id: 'agent:a', status: 'idle', inUse: true, health: { reason, text: 'x', fix: null, since, also: [] } }, { now: NOW })]));
+  assert.equal(words.mcpDisconnected.word, 'MCP disconnected');
+  assert.equal(words.pluginOld.word, 'Old plugin');
+  assert.equal(words.relayMisconfigured.word, 'Relay misconfigured');
+  for (const w of Object.values(words)) assert.equal(w.tone, 'crit', 'red even while an agent works there');
+  // Machines: health's word on the card, "+N" for an alert it doesn't cover.
+  const mcp = { ...base, health: { reason: 'mcpOff', text: "Studio's MCP server is off for @altaccount.", fix: null, since, also: ['copiesNotConnecting'] },
+    alerts: [{ id: 'studioMcpOff', sev: 'crit', text: "Studio's MCP server is off for @altaccount.", cause: 'keeps turning off', since }, { id: 'copiesNotConnecting', sev: 'crit', text: "copies aren't connecting", cause: "Studio's MCP server is off", since }] };
+  assert.equal(D.machineState(mcp, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'MCP off +1');
+  const issues = D.machineIssues(mcp);
+  assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'health first; the alert health covers is not repeated');
+  assert.equal(issues[0].line, "Studio's MCP server is off for @altaccount.");
+  assert.deepEqual(issues[0].tech, ['keeps turning off'], 'the cause goes under Technical');
+  assert.equal(issues[1].fix, 'activity', 'copies not connecting: See what failed');
+  // A machine whose app speaks another protocol: "Update app", not "Unreachable".
+  const old = { ...base, state: 'disconnected', health: { reason: 'relayMisconfigured', text: 'This app speaks device protocol 2; the hub speaks 3. Update the app.', fix: 'updateApp', since, also: [] } };
+  assert.equal(D.machineState(old, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'Update app');
+  // Without health (before the back end sends it) the alerts still say one plain line each.
+  assert.deepEqual(D.machineIssues({ ...base, alerts: mcp.alerts }).map((i) => [i.key, i.line]), [
+    ['studioMcpOff', 'In Studio there, open Assistant settings and turn on Studio as MCP server.'],
+    ['copiesNotConnecting', "Studio's MCP server is off"],
+  ]);
+});
