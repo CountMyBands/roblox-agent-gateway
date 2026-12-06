@@ -118,6 +118,20 @@ function scopesOf(body) {
  * @param {typeof fetch} [o.fetch]
  * @param {() => number} [o.now]
  */
+/**
+ * The .ROBLOSECURITY value from what the user pasted, or null when it is plainly not one (QA 2026-12-06:
+ * "not a cookie" was saved). Takes the bare value, or "name=value" with quotes or a trailing ';'.
+ * Roblox's cookie starts with its _|WARNING: banner; anything else must at least be one long token
+ * with no spaces, so a future format still goes through and is checked with Roblox as it is saved.
+ * @param {*} raw @returns {string|null}
+ */
+export function cookieValue(raw) {
+  let v = String(raw ?? '').trim().replace(/^\.?ROBLOSECURITY\s*=\s*/i, '').replace(/;\s*$/, '').trim();
+  if (/^"[^"]*"$/.test(v)) v = v.slice(1, -1).trim();
+  if (v.startsWith('_|WARNING:')) return v;
+  return v.length >= 100 && !/\s/.test(v) ? v : null;
+}
+
 export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch = globalThis.fetch, now = Date.now }) {
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
@@ -533,7 +547,9 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       /** @param {string} value @param {*} caller */
       async set(value, caller) {
         if (!String(value ?? '').trim()) throw Object.assign(new Error('Paste the cookie.'), { status: BAD_REQUEST });
-        await saveOnAccount(caller, { cookie: String(value) });
+        const cookie = cookieValue(value);
+        if (!cookie) throw Object.assign(new Error("That doesn't look like a Roblox cookie. Copy the whole .ROBLOSECURITY value; it starts with _|WARNING:"), { status: BAD_REQUEST });
+        await saveOnAccount(caller, { cookie });
         return list();
       },
       /** @param {*} caller */

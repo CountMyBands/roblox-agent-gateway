@@ -136,7 +136,7 @@ test('the cookie: set (checked with Roblox as it is saved), checked, removed; ne
   const { u, keys } = await setup();
   let view = await keys.list();
   assert.deepEqual(view.cookie, { set: false });
-  view = await keys.cookie.set('GOOD-COOKIE', u.hub.caller);
+  view = await keys.cookie.set('_|WARNING:-GOOD-COOKIE', u.hub.caller);
   assert.equal(view.cookie.set, true);
   assert.equal(view.cookie.valid, true);
   assert.equal(view.cookie.who, 'Tester');
@@ -146,6 +146,19 @@ test('the cookie: set (checked with Roblox as it is saved), checked, removed; ne
   view = await keys.cookie.remove(u.hub.caller);
   assert.deepEqual(view.cookie, { set: false });
   await assert.rejects(keys.cookie.set(' ', u.hub.caller), /Paste the cookie/);
+});
+
+test("the cookie box refuses an obvious non-cookie with one plain line, and takes the value however it was copied (QA 2026-12-06: 'not a cookie' was saved)", async () => {
+  const { cookieValue } = await import('../src/features/keys/index.js');
+  const real = `_|WARNING:-DO-NOT-SHARE-THIS.--Sharing-this-will-allow-someone-to-log-in-as-you-and-to-steal-your-ROBUX-and-items.|_${'A1'.repeat(300)}`;
+  assert.equal(cookieValue(real), real);
+  assert.equal(cookieValue(`.ROBLOSECURITY=${real};`), real, 'name=value with a trailing ;');
+  assert.equal(cookieValue(`  "${real}"  `), real, 'quoted');
+  assert.equal(cookieValue('B'.repeat(120)), 'B'.repeat(120), 'a long token in some future format is still taken (Roblox checks it)');
+  for (const bad of ['not a cookie', 'hello', 'x'.repeat(40), `${'x'.repeat(60)} ${'y'.repeat(60)}`]) assert.equal(cookieValue(bad), null, bad);
+  const { u, keys } = await setup();
+  await assert.rejects(keys.cookie.set('not a cookie', u.hub.caller), /^Error: That doesn't look like a Roblox cookie\. Copy the whole \.ROBLOSECURITY value; it starts with _\|WARNING:$/);
+  assert.deepEqual((await keys.list()).cookie, { set: false }, 'nothing saved');
 });
 
 test('gateway secrets: what and when, one row per paired machine, never a value or a token hash', async () => {
