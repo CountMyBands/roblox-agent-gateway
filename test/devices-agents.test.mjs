@@ -28,7 +28,12 @@ import {
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
+// answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+// The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
+// machine never drops a link the test did not cut.
+const LINK_CLOCK = new FakeClock();
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 5761, 34871]);
 const TAILNET = 'hub.your-tailnet.ts.net';
@@ -82,7 +87,7 @@ const local = (url) => String(url).replace(TAILNET, '127.0.0.1');
 async function hub({ mode = 'full', tailscale } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, ...(tailscale ? { run: tailscale.run } : {}) } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now, ...(tailscale ? { run: tailscale.run } : {}) } }),
   });
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
   const base = gw.url.replace(/\/mcp$/, '');
@@ -106,7 +111,7 @@ async function device(name = 'imac', { timing = {} } = {}) {
   const secrets = new MemorySecretStore();
   const lines = [];
   const app = await startDevice({
-    secrets, version: '3.0.0-test', hostname: name, platform: 'darwin', agentMcpPort: 0, timing: { ...CLIENT_TIMING, ...timing },
+    secrets, version: '3.0.0-test', hostname: name, platform: 'darwin', agentMcpPort: 0, timing: { ...CLIENT_TIMING, ...timing }, now: LINK_CLOCK.now,
     placeHost: new FakePlaceHost({ machine: name, os: 'mac', remote: false, clock: new FakeClock() }),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
     log: (l) => lines.push(l),
@@ -231,7 +236,12 @@ test('a dropped link fails the device\'s agent calls at once with a clear reason
     assert.ok(failed, 'the call failed');
     assert.ok(Date.now() - started < 1000, 'fast, not after a timeout');
     // The agent is told in one line (HTTP 503 with a JSON-RPC error).
-    assert.ok(String(failed.message).includes(DEVICES_AGENT_MCP_LINK_DOWN_TEXT.replace('{reason}', 'connection closed')), failed.message);
+    // The reason is the app's state when the call lands: the link that closed, or its next try (still connecting, or
+    // could not connect while the network is still gone), whichever a busy machine reached first.
+    const [before, after] = DEVICES_AGENT_MCP_LINK_DOWN_TEXT.split('{reason}');
+    const said = String(failed.message);
+    assert.ok(said.includes(before) && said.includes(after), said);
+    assert.match(said.slice(said.indexOf(before) + before.length, said.indexOf(after)), /^(connection closed|still connecting|could not connect)$/);
 
     // The network comes back: the same agent session works again.
     net1.state.blackhole = false;

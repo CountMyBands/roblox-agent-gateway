@@ -30,7 +30,12 @@ import { fill } from '../src/core/text.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '515151';
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
+// answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
+// The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
+// machine (a pause longer than the 300 ms the beats allow) never drops a link the test did not cut.
+const LINK_CLOCK = new FakeClock();
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c636060606000000005000162d9a0e60000000049454e44ae426082', 'hex');
 const V2_CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'rag-client.mjs');
 
@@ -58,7 +63,7 @@ async function hub() {
   const gw = await createGateway({
     machines: [mockMachine('win'), sshMachine('agent', { MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game (placeId: 77)' }, { id: 'obby', name: 'Obby (placeId: 88)' }]) }), sshMachine('igloo')],
     dataDir, port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ secrets, addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT }, placeHost: (/** @type {string} */ m) => (m === 'agent' ? /** @type {*} */ (host) : null) }),
+    deps: testDeps({ secrets, addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now }, placeHost: (/** @type {string} */ m) => (m === 'agent' ? /** @type {*} */ (host) : null) }),
   });
   await waitFor(() => ['win', 'agent', 'igloo'].every((m) => gw.backends.get(m)?.state === 'connected'), 20000, 'the machines');
   return { gw, tokens, harborPid, dataDir };
@@ -132,7 +137,13 @@ test("v2's app connects with its v2 token: welcomed, pinged, asked for info, lis
 
     // The hub asks for its system info (v2: on every connection), and pings it; it answers pongs and stays.
     await waitFor(() => app.asked.some((m) => m.method === 'info'), 5000, 'the info request');
-    await waitFor(() => app.got.filter((m) => m.type === 'ping').length >= 6, 5000, 'a few heartbeats');
+    // Its pongs keep it: three times the whole missed limit passes on the link's clock, each with a pong between.
+    const limit = HEARTBEAT.heartbeatMs * HEARTBEAT.missedHeartbeats;
+    for (let i = 0; i < 3; i++) {
+      LINK_CLOCK.advance(limit);
+      const at = new Date(LINK_CLOCK.now()).toISOString();
+      await waitFor(() => gw.devices.describe('agent').lastHeardAt === at, 5000, 'a pong');
+    }
     assert.ok(gw.devices.connected('agent'), 'still connected after more beats than the missed limit');
     assert.equal(app.out.code, null);
 
@@ -325,7 +336,7 @@ test("machine_screenshot through v2's Mac app: the screen, a Studio's window by 
 test("v3's app on a Mac answers screen.capture and permissions through its Mac access (devices-link.test.mjs: without one it offers neither)", async () => {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode: 'full',
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now } }),
   });
   /** @type {*[]} */
   const captured = [];
@@ -339,7 +350,7 @@ test("v3's app on a Mac answers screen.capture and permissions through its Mac a
   const secrets = new MemorySecretStore();
   const client = createDeviceClient({
     secrets, mac, version: '3.0.0-test', hostname: 'imac', platform: 'darwin',
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     placeHost: /** @type {*} */ (new FakePlaceHost({ machine: 'imac', os: 'mac', remote: false, clock: new FakeClock() })),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: 'imac-studio' } },
   });
@@ -382,7 +393,7 @@ test("v3's app on an SSH machine adopts v2's pairing and connects for presence o
   const captured = [];
   const client = createDeviceClient({
     secrets, version: '3.0.0-test', hostname: 'agent-host', platform: 'darwin', log: (l) => lines.push(l),
-    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 },
+    timing: { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 }, now: LINK_CLOCK.now,
     mac: { capture: async (/** @type {*} */ p) => { captured.push(p); return { ok: true, mimeType: 'image/png', data: PNG.toString('base64'), width: 2, height: 2, window: null }; }, status: async () => ({ screenRecording: true }), showPermissions: () => {} },
     // Never started: the hub keeps this machine's Studio on SSH.
     studioMcp: { kind: 'local', command: path.join(tmpDir(), 'no-studio-mcp-here'), args: [], env: {} },

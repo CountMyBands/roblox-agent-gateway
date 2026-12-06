@@ -164,6 +164,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     // The device port serves TLS with the same certificate (DEVICES_LINK_TLS).
     hubTls: async () => (hubCertRef ? hubCertRef.ensure() : null),
     ...(deps.devices?.timing ? { timing: deps.devices.timing } : {}),
+    // Tests: the heartbeat check's clock, so a busy test machine never misses a beat that never went missing.
+    ...(deps.devices?.now ? { now: deps.devices.now } : {}),
   });
 
   const pattern = new RegExp(MACHINES_NAME_PATTERN);

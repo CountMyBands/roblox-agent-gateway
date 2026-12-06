@@ -28,9 +28,14 @@ import { fill } from '../src/core/text.js';
 import { MOCK, mockMachine, testDeps, tmpDir, waitFor } from './helpers.mjs';
 
 const CODE = '424242';
-const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000, infoTimeoutMs: 1000 };
+// No infoTimeoutMs: the hub's system-info request keeps its default (DEVICES_INFO_TIMEOUT_MS); the tests wait for its
+// answer, and a 1 s limit in real time gave up on a busy machine before the in-process app could answer.
+const HEARTBEAT = { heartbeatMs: 100, missedHeartbeats: 3, helloTimeoutMs: 500, requestTimeoutMs: 3000 };
 // The app waits longer than the hub before it gives up on a silent link, so the hub's heartbeat check is the one that acts here.
 const CLIENT_TIMING = { reconnectMinMs: 50, reconnectMaxMs: 200, refusedPauseMs: 150, connectTimeoutMs: 400, missedHeartbeats: 8 };
+// The link's clock on both sides: heartbeats are judged on it, and it moves only when a test moves it, so a busy
+// machine (a pause longer than the 300 ms the beats allow) never drops a link the test did not cut.
+const LINK_CLOCK = new FakeClock();
 const RESERVED = new Set([4747, 4748, 4750, 4760, 5747, 5760, 34871]);
 
 /** A TCP proxy in front of the device port; blackhole drops every byte both ways. @param {number} target */
@@ -61,7 +66,7 @@ async function proxy(target) {
 async function hub({ mode = 'full', shell = {} } = {}) {
   const gw = await createGateway({
     machines: [mockMachine('win')], dataDir: tmpDir(), port: 0, devicePort: 0, mode,
-    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT } }),
+    deps: testDeps({ addMachines: { randomCode: () => CODE }, devices: { timing: HEARTBEAT, now: LINK_CLOCK.now } }),
   }, shell);
   await waitFor(() => gw.backends.get('win')?.state === 'connected', 20000, 'the hub machine');
   const base = gw.url.replace(/\/mcp$/, '');
@@ -85,7 +90,7 @@ function device(name = 'macbook') {
   host.addProcess({ placeId: 77, commandLine: 'RobloxStudio -placeId 77' }, 30);
   const lines = [];
   const client = createDeviceClient({
-    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, log: (l) => lines.push(l),
+    secrets, placeHost: host, version: '3.0.0-test', hostname: name, platform: 'darwin', timing: CLIENT_TIMING, now: LINK_CLOCK.now, log: (l) => lines.push(l),
     studioMcp: { kind: 'local', command: process.execPath, args: [MOCK], env: { MOCK_NAME: `${name}-studio`, MOCK_STUDIOS: JSON.stringify([{ id: 'harbor', name: 'Hollow Game' }]) } },
   });
   return { client, secrets, host, lines };
@@ -177,6 +182,7 @@ test('pair, connect, list its Studios, forward a call, use its place host, lose 
 
     // Heartbeat loss: the network goes silent; the hub marks it down after its missed beats.
     net1.state.blackhole = true;
+    LINK_CLOCK.advance(HEARTBEAT.heartbeatMs * HEARTBEAT.missedHeartbeats + 1);
     await waitFor(() => backend.state !== 'connected', 5000, 'the machine to go down');
     assert.equal(decisions(gw, 'devices.DEVICES_MISSED_HEARTBEATS').length >= 1, true);
     await waitFor(() => backend.lastError === fill(MACHINES_DEVICE_LINK_WAITING_MESSAGE, { machine: 'macbook' }), 5000, 'the waiting reason');
