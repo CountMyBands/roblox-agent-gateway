@@ -542,7 +542,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     api.post('/keys/:id', hub('replace keys'), full('replace keys'), route((req, res) => keys.replace(req.params.id, req.body ?? {}, callerOf(res))));
     api.delete('/keys/:id', hub('remove keys'), route((req, res) => keys.remove(req.params.id, callerOf(res))));
     api.post('/keys/:id/check', hub('check keys'), full('check keys with Roblox'), route((req) => keys.check(req.params.id)));
-    // KEYS_HOLD_MODERATED: a person says the account's moderation is over (never a timer or a check).
+    // A person puts a key on hold by hand (KEYS_MANUAL_HOLD_TEXT): {reason?}; only clear-hold lifts it.
+    api.post('/keys/:id/hold', hub('hold keys'), full('hold keys'), route((req, res) => keys.hold(req.params.id, req.body?.reason, callerOf(res))));
+    // KEYS_HOLD_MODERATED (or a hold by hand): a person says it is over (never a timer or a check).
     api.post('/keys/:id/clear-hold', hub('clear key holds'), full('clear key holds'), route((req, res) => keys.clearHold(req.params.id, callerOf(res))));
   }
 

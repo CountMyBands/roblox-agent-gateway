@@ -20,7 +20,7 @@ import path from 'node:path';
 import { describeSecret } from '../../secrets/index.js';
 import { secretName } from '../uploads/accounts.js';
 import { errorText } from '../../machines/backend.js';
-import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
+import { ACCOUNTS_KEYS_USES, ACCOUNTS_KEY_USE_LABELS, KEYS_CHECK_TIMEOUT_MS, KEYS_GATEWAY_SECRETS, KEYS_GRANT_USES, KEYS_INTROSPECT_URL, KEYS_SCOPES_FOR_USE, KEYS_STUDIO_SIGN_IN, KEYS_STUDIO_SIGN_IN_LABEL, KEYS_STUDIO_SIGN_IN_OPTIONAL, KEYS_STUDIO_SIGN_IN_TEXT, KEYS_STUDIO_SIGN_IN_USES, KEYS_HOLD_MODERATED, KEYS_MANUAL_HOLD_TEXT, KEYS_MODERATED_MATCH, KEYS_MODERATED_TEXT, KEYS_HOLD_CLEARS_ON_CHECK } from '../../constants/accounts.js';
 import { TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_SCOPE } from '../../constants/testCopies.js';
 import { UPLOADS_ALT_KEY_GRANT_SCOPE } from '../../constants/uploads.js';
 import { fill } from '../../core/text.js';
@@ -122,7 +122,11 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   const file = path.join(dataDir, CHECKS_FILE);
   /** @type {Record<string, Check>} */
   let checks = {};
-  /** @type {Record<string, {at: string, reason: string}>} keys held because Roblox said their account is moderated (KEYS_HOLD_MODERATED) */
+  /**
+   * Held keys: Roblox said their account is moderated (source 'moderated', KEYS_HOLD_MODERATED; older entries have no source and are
+   * these), or a person put them on hold in Keys (source 'manual', KEYS_MANUAL_HOLD_TEXT). Either way nothing signs with them.
+   * @type {Record<string, {at: string, reason: string, source?: 'moderated'|'manual'}>}
+   */
   let holds = {};
   /** The slots set to Studio's sign-in by choice (KEYS_STUDIO_SIGN_IN_OPTIONAL); the Studio-only ones are always it. @type {Set<string>} */
   let studioSlots = new Set();
@@ -179,8 +183,8 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
           id: key.id, label: key.label || check?.ok && check.name || 'Unnamed key', uses: key.uses ?? [],
           set: secret.set, setAt: secret.setAt ?? null, lastUsedAt: key.lastUsedAt ?? null,
           owner, check: check && (check.ok ? { at: check.at, ok: true, name: check.name, expiresAt: check.expiresAt } : { at: check.at, ok: false, error: check.error }),
-          permissions: chips, status: holds[key.id] ? 'moderated' : keyStatus(secret, check, chips),
-          held: holds[key.id] ? { ...holds[key.id], text: heldText(key) } : null,
+          permissions: chips, status: holds[key.id] ? holdStatus(key.id) : keyStatus(secret, check, chips),
+          held: holds[key.id] ? { at: holds[key.id].at, reason: holds[key.id].reason, source: holdSource(key.id), text: heldText(key) } : null,
         });
       }
     }
@@ -206,7 +210,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     const grantMissing = lacking(check, grantNeedsOf(use));
     const held = Boolean(holds[key.id]);
     const broken = check && (!check.ok ? (check.bad ? 'Roblox does not accept this key' : 'its last check failed') : check.expired ? 'it has expired' : !check.enabled ? 'it is turned off on Roblox' : null);
-    const warning = held ? 'held: Roblox moderated its account'
+    const warning = held ? (holdSource(key.id) === 'manual' ? 'on hold (you)' : 'held: Roblox moderated its account')
       : broken || (missing.length ? `lacks ${missing.map((m) => `${m.name}:${m.operation}`).join(', ')}` : null);
     return { keyId: key.id, label: key.label || (check?.ok && check.name) || 'Unnamed key', ok: !held && Boolean(check?.ok) && !broken && !missing.length, held, unchecked: !check, missing, grantMissing, warning };
   }
@@ -245,7 +249,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       const key = allKeys.find((/** @type {*} */ k) => (k.uses ?? []).includes(use)) ?? null;
       const check = key ? checks[key.id] ?? null : null;
       const fit = key ? fitOf(key, use) : null;
-      const status = !key ? 'none' : holds[key.id] ? 'moderated' : !check ? 'unchecked' : !check.ok || check.expired || !check.enabled ? 'failed' : fit?.missing.length ? 'missing' : 'ok';
+      const status = !key ? 'none' : holds[key.id] ? holdStatus(key.id) : !check ? 'unchecked' : !check.ok || check.expired || !check.enabled ? 'failed' : fit?.missing.length ? 'missing' : 'ok';
       const fallback = use === 'place' && status !== 'ok' ? (await downloadKeys(key?.id ?? null, { values: false }))[0] ?? null : null;
       out.push({
         ...base, keyId: key?.id ?? null, keyLabel: fit?.label ?? null, studio: false,
@@ -298,9 +302,9 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   /**
    * Which key signs a use right now, never its value (the user: "Keys are set on the hub and can be changed out at any given time": one
    * set of slots, read when the call runs, so a key swapped in applies to uploads still waiting): the slot's key and nothing else
-   * (source 'slot'), held when its account is moderated. null when the slot is empty or on Studio's sign-in (viaStudio says which).
+   * (source 'slot'), held when its account is moderated or a person held it (heldBy says which). null when the slot is empty or on Studio's sign-in (viaStudio says which).
    * @param {string} use
-   * @returns {Promise<{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string, held?: string}|null>}
+   * @returns {Promise<{keyId: string, label: string, owner: {userId: string, name: string|null}|null, source: string, held?: string, heldBy?: 'moderated'|'manual'}|null>}
    */
   async function resolve(use) {
     if (viaStudio(use)) return null;
@@ -310,7 +314,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
       return {
         keyId: key.id, label: key.label || (checks[key.id]?.ok && /** @type {*} */ (checks[key.id]).name) || 'Unnamed key', owner: ownerOf(account, key), source: 'slot',
         // KEYS_HOLD_MODERATED: still this key (never another), refused with why.
-        ...(holds[key.id] ? { held: heldText(key) } : {}),
+        ...(holds[key.id] ? { held: heldText(key), heldBy: holdSource(key.id) } : {}),
       };
     }
     return null;
@@ -406,8 +410,17 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
   }
 
   // The uploads service signs with what the Keys tab resolves (who owns each key, Studio's sign-in where chosen).
-  /** The refusal for a held key (KEYS_MODERATED_TEXT). @param {*} key */
-  function heldText(key) { return fill(KEYS_MODERATED_TEXT, { label: key.label || key.id }); }
+  /** Who held a key: 'manual' (a person, in Keys) or 'moderated' (Roblox). @param {string} id */
+  function holdSource(id) { return holds[id]?.source === 'manual' ? 'manual' : 'moderated'; }
+  /** A held key's status word: 'held' (by hand) or 'moderated'. @param {string} id */
+  function holdStatus(id) { return holdSource(id) === 'manual' ? 'held' : 'moderated'; }
+  /** The refusal for a held key (KEYS_MODERATED_TEXT, or KEYS_MANUAL_HOLD_TEXT for one held by hand). @param {*} key */
+  function heldText(key) {
+    const label = key.label || key.id;
+    if (holdSource(key.id) !== 'manual') return fill(KEYS_MODERATED_TEXT, { label });
+    const reason = holds[key.id]?.reason;
+    return fill(KEYS_MANUAL_HOLD_TEXT, { label, reason: reason ? `: ${reason}` : '' });
+  }
 
   /**
    * Holds a key whose call Roblox refused because its account is moderated (KEYS_HOLD_MODERATED); a Decision the first time.
@@ -415,17 +428,33 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
    */
   function noteError(keyId, error) {
     if (!KEYS_HOLD_MODERATED || !keyId || !String(error ?? '').toLowerCase().includes(KEYS_MODERATED_MATCH.toLowerCase())) return false;
-    if (holds[keyId]) return true;
+    // Already held: by Roblox, nothing changes; by hand, it becomes the moderation hold it now is (the card tells the truth).
+    if (holds[keyId] && holdSource(keyId) !== 'manual') return true;
     let label = keyId;
     try { label = find(keyId).key.label || keyId; } catch { /* gone */ }
-    holds[keyId] = { at: new Date(now()).toISOString(), reason: String(error).slice(0, ERROR_CHARS) };
+    holds[keyId] = { at: new Date(now()).toISOString(), reason: String(error).slice(0, ERROR_CHARS), source: 'moderated' };
     saveChecks();
     activity.decide({ constant: 'accounts.KEYS_HOLD_MODERATED', action: 'hold', summary: `Held key ${label}: Roblox says the account behind it is moderated; nothing signs with it until it is cleared on roblox.com and Refresh succeeds`, detail: { keyId, label, reason: holds[keyId].reason } });
     return true;
   }
 
   /**
-   * Lifts a KEYS_HOLD_MODERATED hold: a person says the account's moderation is over (Clear hold on the key's card). Activity says who.
+   * Puts a key on hold by hand (KEYS_MANUAL_HOLD_TEXT; Hold on the key's card): from now on it works like a moderation hold. A key
+   * Roblox already holds stays that hold; one already held by hand takes the new reason. Activity says who and why.
+   * @param {string} id @param {*} reason @param {*} caller
+   */
+  async function hold(id, reason, caller) {
+    const { key } = find(id);
+    const why = String(reason ?? '').trim().slice(0, ERROR_CHARS);
+    if (holds[id] && holdSource(id) !== 'manual') return list();
+    holds[id] = { at: holds[id]?.at ?? new Date(now()).toISOString(), reason: why, source: 'manual' };
+    saveChecks();
+    activity.event({ type: 'keys', message: `Key ${key.label || id} put on hold in Keys${why ? `: ${why}` : ''}; nothing signs with it until Clear hold`, ...(caller ? { caller } : {}) });
+    return list();
+  }
+
+  /**
+   * Lifts a hold (KEYS_HOLD_MODERATED, or one made by hand): a person says the account's moderation is over (Clear hold on the key's card). Activity says who.
    * @param {string} id @param {*} caller
    */
   async function clearHold(id, caller) {
@@ -472,6 +501,7 @@ export function createKeys({ uploads, secrets, dataDir, activity, fetch: doFetch
     resolve,
     viaStudio,
     noteError,
+    hold,
     clearHold,
     downloadKeys,
     /** @param {{label?: string, value?: string, uses?: string[]}} input @param {*} caller */

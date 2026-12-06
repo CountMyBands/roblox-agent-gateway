@@ -34,7 +34,7 @@ import {
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
 } from '../../constants/testCopies.js';
 import { STUDIO_LAUNCH_WAIT_MS } from '../../constants/launches.js';
 import { realSleep } from '../launch/launcher.js';
@@ -58,7 +58,8 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {string} [cookie]
  * @property {string} [keyId]    the Place downloads key's id
  * @property {string} [label]    its name
- * @property {string} [held]     why it is held (KEYS_HOLD_MODERATED), '' when not
+ * @property {string} [held]     why it is held (KEYS_HOLD_MODERATED, or by hand), '' when not
+ * @property {string} [heldBy]   'manual' when a person held it in Keys, else 'moderated' or ''
  * @property {() => Promise<{keyId: string, label: string, apiKey: string}[]>} [fallbacks]  download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS)
  * @property {(keyId: string, error: string) => boolean} [noteError]  holds a key Roblox refused as moderated; true when it was that
  *
@@ -177,14 +178,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * The Place downloads slot's key and the active account's cookie (TEST_COPIES_DOWNLOAD_ACCOUNT, ACCOUNTS_COOKIE_ALLOWED); keyId and label name the
-   * key, held says it is held (KEYS_HOLD_MODERATED), fallbacks are the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), and
+   * key, held says it is held (KEYS_HOLD_MODERATED, or by hand: heldBy 'manual'), fallbacks are the download-only keys (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS), and
    * noteError(keyId, error) holds a key Roblox refused as moderated (true when it was that).
-   * @returns {Promise<{apiKey: string, cookie: string, keyId: string, label: string, held: string, fallbacks: () => Promise<{keyId: string, label: string, apiKey: string}[]>, noteError: (keyId: string, error: string) => boolean}>}
+   * @returns {Promise<{apiKey: string, cookie: string, keyId: string, label: string, held: string, heldBy: string, fallbacks: () => Promise<{keyId: string, label: string, apiKey: string}[]>, noteError: (keyId: string, error: string) => boolean}>}
    */
   async function credentials() {
     const c = (await deps.credentials?.()) ?? {};
     return {
-      apiKey: c.apiKey || '', cookie: c.cookie || '', keyId: c.keyId || '', label: c.label || '', held: c.held || '',
+      apiKey: c.apiKey || '', cookie: c.cookie || '', keyId: c.keyId || '', label: c.label || '', held: c.held || '', heldBy: c.heldBy || '',
       fallbacks: async () => (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS && c.fallbacks ? (await c.fallbacks()) ?? [] : []),
       noteError: (keyId, error) => Boolean(c.noteError?.(keyId, error)),
     };
@@ -207,8 +208,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const jar = cookie ? { via: 'cookie', url: fill(TEST_COPIES_DOWNLOAD_URL_COOKIE, { placeId }), headers: { Cookie: `.ROBLOSECURITY=${cookie}`, 'User-Agent': ACCOUNTS_COOKIE_USER_AGENT } } : null;
     for (const route of TEST_COPIES_DOWNLOAD_VIA === 'keyThenCookie' ? [key, jar] : [jar, key]) if (route) routes.push(route);
     const failures = [];
-    // The slot's own key is held, or Roblox just said its account is moderated.
-    let moderated = Boolean(c.held);
+    // The slot's own key is held by Roblox, or Roblox just said its account is moderated; or a person held it in Keys.
+    let moderated = Boolean(c.held) && c.heldBy !== 'manual';
+    const heldByHand = Boolean(c.held) && c.heldBy === 'manual';
     let borrowed = false;
     for (let i = 0; i < routes.length || !borrowed; i++) {
       if (i >= routes.length) {
@@ -229,8 +231,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if (route.keyId && c.noteError(route.keyId, errText(e)) && route.keyId === c.keyId) moderated = true;
       }
     }
-    const tried = failures.length ? ` (${failures.join('; ')})` : moderated ? '' : TEST_COPIES_DOWNLOAD_NOTHING_TEXT;
+    const tried = failures.length ? ` (${failures.join('; ')})` : moderated || heldByHand ? '' : TEST_COPIES_DOWNLOAD_NOTHING_TEXT;
     if (moderated) throw Object.assign(new Error(fill(TEST_COPIES_DOWNLOAD_MODERATED_TEXT, { placeId, label: c.label || c.keyId, tried })), { moderated: true });
+    if (heldByHand) throw Object.assign(new Error(fill(TEST_COPIES_DOWNLOAD_HELD_TEXT, { placeId, label: c.label || c.keyId, tried })), { moderated: true });
     throw new Error(fill(TEST_COPIES_DOWNLOAD_VIA_TEXT, { placeId, tried }));
   }
 

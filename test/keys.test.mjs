@@ -186,6 +186,16 @@ test('/api/keys: the hub only; adds, checks, replaces, removes through the route
     r = await g.api('DELETE', '/keys/cookie');
     assert.equal(r.status, 200);
     assert.equal(r.body.keys.length, 1, 'removing the (absent) cookie left the key alone');
+    // Hold by hand and Clear hold: the hub only.
+    assert.equal((await g.api('POST', `/keys/${id}/hold`, { reason: 'x' }, { as: null })).status, 401);
+    r = await g.api('POST', `/keys/${id}/hold`, { reason: 'testing' });
+    assert.equal(r.status, 200, r.text);
+    assert.deepEqual([r.body.keys[0].status, r.body.keys[0].held.source, r.body.keys[0].held.reason], ['held', 'manual', 'testing']);
+    r = await g.api('POST', `/keys/${id}/hold`);
+    assert.deepEqual([r.status, r.body.keys[0].held.reason], [200, ''], 'no body: no reason');
+    assert.equal((await g.api('POST', '/keys/nope/hold', {})).status, 404);
+    r = await g.api('POST', `/keys/${id}/clear-hold`);
+    assert.equal(r.body.keys[0].held, null);
     r = await g.api('DELETE', `/keys/${id}`);
     assert.deepEqual(r.body.keys, []);
     r = await g.api('DELETE', '/keys/nope');
@@ -357,6 +367,46 @@ test('downloadKeys and the Place downloads slot: the fallback key is named whene
   view = await keys.list();
   assert.deepEqual([place(view).status, place(view).downloadFallback?.label], ['moderated', 'two']);
   assert.deepEqual((await keys.downloadKeys(view.keys[0].id)).map((k) => [k.label, k.apiKey]), [['two', 'B']]);
+});
+
+test('a hold by hand (the user: "let me add holds myself") works exactly like the moderation hold, is marked manual, survives a restart, and only Clear hold lifts it', async () => {
+  const READ = { ...GOOD, name: 'reader', scopes: [{ name: 'legacy-asset', operations: ['manage'] }, { name: 'asset', operations: ['read', 'write'] }] };
+  const { u, keys } = await setup({ A: { body: READ }, B: { body: READ } });
+  let view = await keys.add({ label: 'one', value: 'A', uses: ['place', 'image'] }, u.hub.caller);
+  view = await keys.add({ label: 'two', value: 'B', uses: [] }, u.hub.caller);
+  const one = view.keys[0].id;
+  const slot = (v, use) => v.slots.find((s) => s.use === use);
+  view = await keys.hold(one, '  lending it to a second user  ', u.hub.caller);
+  const card = view.keys.find((k) => k.id === one);
+  assert.equal(card.status, 'held');
+  assert.deepEqual([card.held.source, card.held.reason, card.held.at], ['manual', 'lending it to a second user', '2026-12-05T12:00:00.000Z']);
+  assert.equal(card.held.text, "the key 'one' is on hold (put on hold in Keys: lending it to a second user), so nothing signs with it until the hold is cleared on the key in Keys (Clear hold)");
+  // Its slots refuse; Place downloads borrow the other key; the picker warns.
+  assert.deepEqual([slot(view, 'image').status, slot(view, 'image').warning], ['held', 'on hold (you)']);
+  assert.deepEqual([slot(view, 'place').status, slot(view, 'place').downloadFallback?.label], ['held', 'two']);
+  const cand = slot(view, 'badge').candidates.find((c) => c.label === 'one');
+  assert.deepEqual([cand.held, cand.ok, cand.warning], [true, false, 'on hold (you)']);
+  assert.match((await keys.resolve('image')).held, /^the key 'one' is on hold/);
+  assert.deepEqual((await keys.downloadKeys(null)).map((k) => k.label), ['two'], 'never a fallback');
+  assert.ok(u.activity.list().some((e) => e.type === 'keys' && /Key one put on hold in Keys: lending it to a second user/.test(e.message)));
+  // A later "User is moderated" makes it the moderation hold it now is; holding by hand again leaves that alone.
+  assert.equal(keys.noteError(one, '403 User is moderated'), true);
+  view = await keys.list();
+  assert.deepEqual([view.keys[0].status, view.keys[0].held.source], ['moderated', 'moderated']);
+  view = await keys.hold(one, 'mine', u.hub.caller);
+  assert.deepEqual([view.keys[0].held.source, view.keys[0].held.reason], ['moderated', '403 User is moderated']);
+  await keys.clearHold(one, u.hub.caller);
+  // No reason is fine; a refresh keeps the hold; a restart keeps it; only Clear hold lifts it.
+  view = await keys.hold(one, undefined, u.hub.caller);
+  assert.equal(view.keys[0].held.text, "the key 'one' is on hold (put on hold in Keys), so nothing signs with it until the hold is cleared on the key in Keys (Clear hold)");
+  view = await keys.check(one);
+  assert.equal(view.keys[0].status, 'held');
+  const again = createKeys({ uploads: u.feature, secrets: u.secrets, dataDir: path.join(u.dataDir, 'uploads'), activity: u.activity, fetch: async () => { throw new Error('offline'); }, now: () => Date.now() });
+  const reloaded = (await again.list()).keys[0];
+  assert.deepEqual([reloaded.status, reloaded.held.source, reloaded.held.reason], ['held', 'manual', '']);
+  view = await keys.clearHold(one, u.hub.caller);
+  assert.deepEqual([view.keys[0].held, slot(view, 'image').status], [null, 'ok']);
+  await assert.rejects(keys.hold('nope', '', u.hub.caller), /No such key/);
 });
 
 test('checkOf: a key\'s last check for the gateway\'s own callers, never its value; null before any check', async () => {

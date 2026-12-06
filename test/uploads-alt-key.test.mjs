@@ -161,6 +161,19 @@ test('KEYS_HOLD_MODERATED: a 403 "User is moderated" holds that key: the rest of
   assert.equal(after.slots.find((s) => s.use === 'image').status, 'ok');
 });
 
+test('a hold by hand refuses that key\'s uploads like a moderation hold, naming it as yours; nothing is sent and no other key signs', async () => {
+  const { u, keys, assetCalls } = await setup();
+  const alt = (await keys.list()).keys.find((k) => k.label === 'Alt key');
+  await keys.hold(alt.id, 'testing', u.hub.caller);
+  await u.call('upload_images', { target_studio_id: TARGET, images: [{ file: writePng(u.dataDir, 'a.png') }], model: MODEL });
+  const refused = await u.feature.api.approve(1, u.hub);
+  assert.equal(refused.state, 'failed', JSON.stringify(refused));
+  assert.match(refused.error, /the key 'Alt key' is on hold \(put on hold in Keys: testing\)/);
+  assert.equal(assetCalls().length, 0, 'nothing sent');
+  await keys.clearHold(alt.id, u.hub.caller);
+  assert.equal((await keys.resolve('image')).held, undefined);
+});
+
 test('KEYS_HOLD_MODERATED: noteError holds only on "User is moderated"', async () => {
   const { keys } = await setup();
   const main = (await keys.list()).keys.find((k) => k.label === 'the user main');

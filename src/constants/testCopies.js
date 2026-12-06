@@ -74,6 +74,12 @@ export const TEST_COPIES_DOWNLOAD_SCOPE = Object.freeze(['legacy-asset', 'manage
 export const TEST_COPIES_DOWNLOAD_MODERATED_TEXT = "Could not download place {placeId}: the download account is moderated (Roblox refuses the key '{label}' with 'User is moderated'){tried}. Do not retry: no test copy of this place can be made until the hold on that key is cleared in Keys, or a key that can read the place is added. Or pass place_file: a .rbxl saved on the hub PC.";
 
 /**
+ * What agents are told when the Place downloads key is on hold by hand (KEYS_MANUAL_HOLD_TEXT) and no fallback key could download the
+ * place either; {placeId}, {label} and {tried} are filled in at runtime. Not "moderated": a person held it, Roblox did not.
+ */
+export const TEST_COPIES_DOWNLOAD_HELD_TEXT = "Could not download place {placeId}: the Place downloads key '{label}' is on hold in Keys{tried}. Do not retry: no test copy of this place can be made until that hold is cleared in Keys (Clear hold), or a key that can read the place is added. Or pass place_file: a .rbxl saved on the hub PC.";
+
+/**
  * Place download time limit (ms).
  *
  * Why: A large place over a slow link takes a while, but a hung download must end.

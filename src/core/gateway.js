@@ -299,7 +299,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
         return {
           apiKey: signer ? (signer.held ? '' : await accounts.keyValue(signer.keyId)) : keysFeature ? '' : await accounts.keyFor(account, 'place'),
           cookie: await accounts.cookieFor(account),
-          keyId: signer?.keyId ?? '', label: signer?.label ?? '', held: signer?.held ?? '',
+          keyId: signer?.keyId ?? '', label: signer?.label ?? '', held: signer?.held ?? '', heldBy: signer?.heldBy ?? '',
           fallbacks: async () => (keysFeature ? keysFeature.downloadKeys(signer?.keyId ?? null) : []),
           noteError: (/** @type {string} */ keyId, /** @type {string} */ error) => (keysFeature ? keysFeature.noteError(keyId, error) : false),
         };

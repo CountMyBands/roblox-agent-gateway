@@ -202,6 +202,16 @@ test('a held place key with no other key that can read the place fails at once w
   assert.equal(roblox.calls.length, 0, 'nothing was sent to Roblox');
 });
 
+test('a Place downloads key held by hand, with no other key that can read the place, says it is on hold in Keys (not moderated), once', async () => {
+  const roblox = moderatedRoblox();
+  const credentials = () => ({ apiKey: '', keyId: 'k-bands', label: 'altaccount', held: 'held', heldBy: 'manual', fallbacks: async () => [], noteError: () => false });
+  const s = await setup({ deps: { fetch: roblox.fetch, credentials } });
+  const r = await s.open({ project: 'harbor', open: false });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /^Could not download place 555: the Place downloads key 'altaccount' is on hold in Keys\. Do not retry/);
+  assert.equal(roblox.calls.length, 0, 'nothing was sent to Roblox');
+});
+
 test('a place key refused as moderated whose fallback cannot read the place either says so, with each route\'s error', async () => {
   const roblox = moderatedRoblox();
   const credentials = () => ({ apiKey: 'BANNED', keyId: 'k-prompts', label: 'mainaccount', fallbacks: async () => [{ keyId: 'k-x', label: 'other', apiKey: 'BANNED' }], noteError: (_k, e) => /moderated/i.test(e) });

@@ -276,6 +276,18 @@ export const KEYS_HOLD_MODERATED = true;
 /** The words in Roblox's 403 that mean the key's account is moderated (KEYS_HOLD_MODERATED), matched without case. */
 export const KEYS_MODERATED_MATCH = 'User is moderated';
 
+/**
+ * A person may put a key on hold by hand from Keys (Hold on its card, POST /api/keys/:id/hold {reason?}): it then works exactly like a
+ * KEYS_HOLD_MODERATED hold (nothing signs with it, its slots refuse, Place downloads borrow a download-only key, and only Clear hold
+ * lifts it), but is marked source 'manual' so the card can say "On hold (you)" rather than "Account moderated". Refusals say this.
+ * {label} is the key's, {reason} the person's words (or nothing).
+ *
+ * Why: the user (2026-12-06): "let me add holds myself".
+ * Learned from: 2026-12-06, the user via the orchestrator
+ * Applies to: Keys, every upload tool, Publish, place downloads
+ */
+export const KEYS_MANUAL_HOLD_TEXT = "the key '{label}' is on hold (put on hold in Keys{reason}), so nothing signs with it until the hold is cleared on the key in Keys (Clear hold)";
+
 /** What a held key's uploads and calls are refused with (KEYS_HOLD_MODERATED); {label} is the key's. */
 export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' is moderated, so nothing signs with it until its owner says the moderation is over and the hold is cleared on the key in Keys (Clear hold)";
 
