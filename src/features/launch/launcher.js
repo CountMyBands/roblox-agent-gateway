@@ -31,7 +31,7 @@ import {
   STUDIO_LAUNCH_POLL_MS, STUDIO_LAUNCH_RECORD_LIMIT, STUDIO_LAUNCH_RECORD_TTL_MS, STUDIO_LAUNCH_REFUSE_UNKNOWN_UNIVERSE,
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
-  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
+  STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -313,6 +313,35 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     }
   }
 
+  /**
+   * A launch that came up on its Start Page: a test copy closes as any abandoned one; any other window the gateway
+   * launched closes too while the launch is young (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS) and its process is still
+   * that launch's: no place has loaded and nobody has used it yet. the user's own (byUser) never.
+   * @param {LaunchRecord} record @param {PlaceHost} host @returns {Promise<boolean>} closed
+   */
+  async function closeStartPage(record, host) {
+    if (record.testCopy) return closeAbandoned(record, host);
+    const age = now() - (record.launchedAt || 0);
+    if (!record.launched || record.byUser || !record.pid || !(age <= STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS)) return false;
+    if (guard.blocked('closeAbandoned', { machine: record.machine, summary: `${record.key}: did not close the Studio left on its Start Page: observe mode`, detail: { pid: record.pid } })) return false;
+    try {
+      const proc = (await host.listStudioProcesses()).find((p) => p.pid === record.pid);
+      if (!proc) return false;
+      // The pid still shows this launch: never another place's window that took the number.
+      const want = record.place?.place_id;
+      if (want && proc.placeId && String(proc.placeId) !== String(want)) return false;
+      if (record.place?.file && proc.file && !sameFile(proc.file, record.place.file)) return false;
+      await host.stopStudio(proc.pid);
+      Object.assign(record, { closedByGateway: true });
+      save();
+      activity.decide({ constant: 'launches.STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS', action: 'close', machine: record.machine, summary: `${record.key}: closed the Studio it launched (pid ${proc.pid}): it came up on its Start Page ${seconds(age)} s after launching, with no place loaded`, detail: { pid: proc.pid, ageSeconds: seconds(age) } });
+      return true;
+    } catch (e) {
+      activity.event({ type: 'open-place', machine: record.machine, message: `${record.key}: could not close the Studio left on its Start Page (pid ${record.pid}): ${e instanceof Error ? e.message : e}` });
+      return false;
+    }
+  }
+
   /** The machine's sign-in state when it is signed out (since a time), else null. @param {string} machine @param {{since?: number, maxAgeMs?: number}} [o] */
   async function signedOutNow(machine, { since = 0, maxAgeMs } = {}) {
     if (!signIn) return null;
@@ -376,7 +405,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
           const window = await startPageOf(spec.machine, record.launchedAt || startedAt).catch(() => null);
           if (window && !(await findOpen(spec).catch(() => null))) {
             record.startPage = true;
-            const closed = await closeAbandoned(record, host);
+            const closed = await closeStartPage(record, host);
             return settle(record, 'failed', fill(STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT, { machine: spec.machine, place: describePlace(spec), closed: closed ? ` The gateway closed that window (pid ${record.pid}).` : '' }), { startPage: true, startPageWindow: window });
           }
         }
@@ -603,9 +632,10 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   function openedAs(targetStudioId) {
     for (let i = records.length - 1; i >= 0; i--) {
       const r = records[i];
-      if (r.targetStudioId === targetStudioId) {
+      // A launch that failed on the Start Page knows that window too (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): close_studio may close it.
+      if (r.targetStudioId === targetStudioId || (r.startPage && r.startPageWindow === targetStudioId)) {
         // A window the user opened from the dashboard is his own Studio, as one he opened himself (byUser).
-        return { machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
+        return { startPage: Boolean(r.startPage), machine: r.machine, place: r.place, pid: r.pid || null, testCopy: Boolean(r.testCopy), launched: Boolean(r.launched) && !r.byUser, byUser: Boolean(r.byUser), launchedAt: r.launchedAt || null, connectedAt: r.outcome === 'connected' ? r.outcomeAt || null : null, outcome: r.outcome, undoBaseline: typeof r.undoBaseline === 'string' ? r.undoBaseline : null };
       }
     }
     return null;

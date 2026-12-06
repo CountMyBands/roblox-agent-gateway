@@ -46,6 +46,7 @@ import {
 
 const SECOND = 1000;
 const COPY_FILE = new RegExp(STUDIO_CLOSE_COPY_FILE_PATTERN, 'i');
+const NO_PLACE_OPEN = /Place is not open/i; // not-a-rule: Studio's own answer on its Start Page
 
 /** What each unsaved_work value means, for the answer. @param {string} unsaved */
 export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} */ ({
@@ -150,10 +151,10 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
     }
 
     // 3. Unsaved work.
-    const assessed = assessUnsaved(
-      state ? await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' },
-      ours ? opened?.undoBaseline ?? null : null,
-    );
+    const editRead = state || (ours && opened?.startPage) ? await studios.editState(id).catch((e) => ({ error: e instanceof Error ? e.message : String(e) })) : { error: 'its mode could not be read (it may be unresponsive or not connected)' };
+    // A launch that failed on the Start Page (STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS): Studio itself says no place is open, so nothing can be lost.
+    const emptyStartPage = ours && opened?.startPage && 'error' in editRead && NO_PLACE_OPEN.test(String(editRead.error));
+    const assessed = emptyStartPage ? { unsaved: 'none', why: 'it is on the Start Page with no place open' } : assessUnsaved(editRead, ours ? opened?.undoBaseline ?? null : null);
     const risky = assessed.unsaved === 'edited' || assessed.unsaved === 'unknown';
     if (risky && args.discard_unsaved !== true) { // STUDIO_CLOSE_UNSAVED_CHECK
       return refuse(id, 'unsaved_changes', { constant: 'launches.STUDIO_CLOSE_UNSAVED_CHECK', summary: `Refused to close ${id}: ${assessed.unsaved} unsaved work`, detail: { why: assessed.why } }, { unsaved_work: assessed.unsaved, ...(assessed.lastChange ? { last_change: assessed.lastChange } : {}) });

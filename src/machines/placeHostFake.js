@@ -137,6 +137,8 @@ export class FakeStudios {
     this.calls.push(`editState ${fullId}`);
     const w = this.get(fullId);
     if (!w || !w.answers) return { error: `'${fullId}' did not answer` };
+    // A window on Studio's Start Page (noPlace) answers as Studio does there.
+    if (w.noPlace) return { error: `execute_luau on '${fullId}' failed: Place is not open` };
     return { report: { undoKnown: w.undoKnown !== false, edited: w.undo != null && w.undo !== '', lastChange: w.undo || null, editors: w.editors ?? 0 } };
   }
 

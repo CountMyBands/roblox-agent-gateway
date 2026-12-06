@@ -141,6 +141,21 @@ export const STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT = "Studio on '{machine}' came
 export const STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS = 10_000;
 
 /**
+ * A Studio the gateway launched (open_place, not one the user opened from the dashboard) that came up on its Start Page is
+ * closed when STUDIO_LAUNCH_START_PAGE_FAIL_MS finds it at most this long after its launch (ms), test copy or not, and
+ * only while it is still that launch's process on the Start Page; found later, it is left open. close_studio also
+ * treats such a window as the gateway's (launcher.openedAs knows its Start Page window), with nothing unsaved in it.
+ * 0: only test copies (TEST_COPIES_CLOSE_ABANDONED).
+ *
+ * Why: an agent's open_place of a published place on 'agent' came up on the Start Page at 05:37Z on 2026-12-06 and,
+ *   not being a test copy, stayed open two hours, holding memory on a Mac already swapping, and close_studio refused
+ *   it as not the gateway's. Within the first checks after the launch no place has loaded and nobody has used it yet.
+ * Learned from: 2026-12-06 (pid 57698 on 'agent')
+ * Applies to: open_place, open_test_copy, close_studio
+ */
+export const STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS = 60_000;
+
+/**
  * How long a window must have been listed before its "Place is not open" counts as the Start Page (ms).
  *
  * Why: A copy still loading its place answers "Place is not open" for a few seconds, and several copies start side by side; only a window that keeps answering it this long after it appeared is on the Start Page.

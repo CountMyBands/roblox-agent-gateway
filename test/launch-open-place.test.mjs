@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { createFeature as createLaunch } from '../src/features/launch/index.js';
 import { createFeature as createSignIn } from '../src/features/signIn/index.js';
-import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS } from '../src/constants/launches.js';
+import { STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_LAUNCH_IDENTIFY_TIMEOUT_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS } from '../src/constants/launches.js';
 
 const GAP = 15000;
 const COOLDOWN = 600000;
@@ -221,6 +221,57 @@ test('the description states the cooldown fixed in code', async () => {
   const s = await setup();
   assert.match(s.launch.tools[0].description, /not retried for 10 min/);
   assert.equal(s.launch.tools.find((t) => t.name === 'close_test_copy').hidden, true);
+});
+
+test("STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS: a place the gateway launched that came up on its Start Page closes too while the launch is young; found later, or the user's own, it stays; close_studio may close one that stayed (pid 57698, 2026-12-06)", async () => {
+  let after = STUDIO_LAUNCH_START_PAGE_FAIL_MS;
+  const s = await setup({ plan: { connectAfterMs: null }, deps: { startPageOf: async (machine, since) => (s.clock.now() - since >= after ? `${machine}:startpage` : null) } });
+  const host = s.hosts.get('agent');
+  const alive = async (pid) => (await host.listStudioProcesses()).some((p) => p.pid === pid);
+  const t0 = s.clock.now();
+  const r = await s.open({ machine: 'agent', place_id: 7 });
+  assert.equal(r.status, 'failed', r.message);
+  assert.equal(r.start_page, true);
+  assert.match(r.message, /The gateway closed that window \(pid \d+\)/);
+  assert.equal(await alive(r.pid), false, 'not a test copy, closed all the same');
+  assert.ok(s.clock.now() - t0 <= STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS);
+  const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS');
+  assert.equal(d.action, 'close');
+  assert.match(d.summary, /came up on its Start Page \d+ s after launching, with no place loaded/);
+
+  // Found only after the window: someone may be using it by then, so it stays.
+  after = STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS + 1;
+  const late = await s.open({ machine: 'agent', place_id: 8 });
+  assert.equal(late.start_page, true);
+  assert.doesNotMatch(late.message, /closed that window/);
+  assert.equal(await alive(late.pid), true);
+
+  // the user opened it from the dashboard (byUser): his window, never closed.
+  after = STUDIO_LAUNCH_START_PAGE_FAIL_MS;
+  const his = await s.launch.launcher.open({ machine: 'agent', place_id: 9 }, { byUser: true });
+  assert.equal(his.start_page, true);
+  assert.equal(await alive(his.pid), true);
+
+  // close_studio knows a failed launch's Start Page window as the gateway's, with nothing unsaved in it.
+  s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+  const lateRecord = s.launch.launcher.openedAs('agent:startpage');
+  assert.equal(lateRecord.startPage, true);
+  assert.equal(lateRecord.launched, false, "the newest launch with that window is the user's: not the gateway's");
+  const refused = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: 'agent:startpage' })).structuredContent;
+  assert.equal(refused.reason, 'not_opened_by_gateway');
+});
+
+test('close_studio closes a Start Page window a failed gateway launch left open: it is the gateway\'s and Studio says no place is open', async () => {
+  const s = await setup({ plan: { connectAfterMs: null }, deps: { startPageOf: async (machine, since) => (s.clock.now() - since >= STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS + 1 ? `${machine}:startpage` : null) } });
+  const host = s.hosts.get('agent');
+  const late = await s.open({ machine: 'agent', place_id: 8 });
+  assert.equal(late.start_page, true);
+  s.studios.add('agent', { id: 'startpage', name: 'Studio Start Page', noPlace: true });
+  const closed = (await s.launch.tools.find((t) => t.name === 'close_studio').handler({ target_studio_id: 'agent:startpage' })).structuredContent;
+  assert.equal(closed.closed, true, JSON.stringify(closed));
+  assert.equal(closed.pid, late.pid);
+  assert.equal(closed.unsaved_work, 'none');
+  assert.equal((await host.listStudioProcesses()).some((p) => p.pid === late.pid), false);
 });
 
 test('STUDIO_LAUNCH_START_PAGE_FAIL_MS: a copy whose Studio came up on the Start Page fails within a minute and is closed; two in a row raise one alert', async () => {
