@@ -169,3 +169,12 @@ test('rows start collapsed on #/projects with no inline buttons, each with its g
   await waitFor(async () => (await stateOf()) === 'running', 15000, 'Start from drawer');
   assert.deepEqual(b.errors, []);
 });
+
+test("QA 2026-12-06: a project row's refusal is one plain line with the gateway's own words under Technical", () => {
+  const raw = "Could not restart Rojo for 'diamond-dig' on 'win': port 34873 is taken by pid 4412 (rojo.exe). (fixed in code: rojo.ROJO_PORT_IN_USE)";
+  const err = Object.assign(new Error(raw), { status: 409, body: { error: raw } });
+  const out = P.rowError(err);
+  assert.equal(out.text, "Could not restart Rojo for 'diamond-dig' on 'win': port 34873 is taken by pid 4412 (rojo.exe).");
+  assert.match(String(out.technical), /fixed in code: rojo\.ROJO_PORT_IN_USE/);
+  assert.deepEqual(P.rowError(new Error(''), 'Could not open in Studio.'), { text: 'Could not open in Studio.', technical: null });
+});

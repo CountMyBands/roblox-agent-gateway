@@ -3,7 +3,7 @@
 // game has multiple places (single-place games stay plain rows with no group
 // container). Collapsed rows show a small grey "Syncing" only when actively
 // syncing (red only when broken). Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, humanError, showToast, notifyShell } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 import { hostAction, linkText, studioName } from './devices.js';
 
@@ -168,6 +168,15 @@ export function logLine(line) {
 }
 
 /** @param {*} ctx */
+/**
+ * A project row's refusal: one plain line, and the gateway's own words (with its "(fixed in code: ...)" rule) under
+ * Technical, as the Devices panels show them. @param {*} e @param {string} [fallback] @returns {{text: string, technical: string|null}}
+ */
+export function rowError(e, fallback = 'That did not work.') {
+  const { text, technical } = describeError(e, fallback);
+  return { text, technical };
+}
+
 export async function mount(ctx) {
   ctx.setTitle('Projects');
   const view = ctx.view();
@@ -184,7 +193,7 @@ export async function mount(ctx) {
   /** @type {Map<string, string>} */ const busyById = new Map();
   /** @type {Set<string>} */ const openingPlaces = new Set();
   /** @type {null|{id: string, kind: 'stop'|'remove'}} */ let ask = null;
-  /** @type {Map<string, string>} */ const rowErrors = new Map();
+  /** @type {Map<string, {text: string, technical: string|null}>} */ const rowErrors = new Map();
   let lastSig = '';
   let alive = true;
 
@@ -216,7 +225,7 @@ export async function mount(ctx) {
       showToast(action === 'stop' ? `Stopped ${p.name}` : action === 'restart' ? `Restarted ${p.name}` : `Started ${p.name}`);
       notifyShell();
     } catch (e) {
-      rowErrors.set(p.id, humanError(e));
+      rowErrors.set(p.id, rowError(e));
     } finally {
       busyById.delete(p.id);
       lastSig = '';
@@ -234,7 +243,7 @@ export async function mount(ctx) {
       showToast(`Removed ${p.name}`);
       notifyShell();
     } catch (e) {
-      rowErrors.set(p.id, humanError(e));
+      rowErrors.set(p.id, rowError(e));
     } finally {
       busyById.delete(p.id);
       lastSig = '';
@@ -259,7 +268,7 @@ export async function mount(ctx) {
       }
       notifyShell();
     } catch (e) {
-      rowErrors.set(p.id, humanError(e, 'Could not open in Studio.'));
+      rowErrors.set(p.id, rowError(e, 'Could not open in Studio.'));
     } finally {
       openingPlaces.delete(key);
       lastSig = '';
@@ -420,7 +429,8 @@ export async function mount(ctx) {
             onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },
           }, 'Remove') : null)),
       askBar,
-      rowErr ? h('div', { class: 'pj-err' }, rowErr) : null) : null;
+      rowErr ? h('div', { class: 'pj-err' }, rowErr.text,
+        rowErr.technical ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono' }, rowErr.technical)) : null) : null) : null;
 
     const rowBadge = isCrit
       ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
