@@ -1,0 +1,60 @@
+// Uploads History in a real headless Chrome (QA pass, 2026-12-06): "Copy Asset ID" copies the id and
+// says Copied, with no page error (the click handler read e.currentTarget after an await, which is null by then).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { openBrowser, chromePath } from './browser.mjs';
+import { startDashboardServer } from './dashboard-server.mjs';
+import { mockMachine, startGateway } from './helpers.mjs';
+
+const NO_CHROME = chromePath() ? false : 'Chrome is not installed (set RAG_TEST_CHROME)';
+
+// One finished upload, as /api/uploads lists it in history.
+const DONE = {
+  id: 41, state: 'completed', tool: 'upload_images', type: 'Images', title: 'Upload 1 image', model: 'Claude Test',
+  createdAt: '2026-12-06T02:57:10.922Z', decidedAt: '2026-12-06T02:57:10.976Z', finishedAt: '2026-12-06T02:57:11.020Z', decidedBy: 'user', approvedBy: 'hub',
+  account: 'Main', project: { target: 'win:dig', machine: 'win', name: 'Diamond Dig', game: { name: 'Diamond Dig' } },
+  batch: [{ index: 0, name: 'Coin', fileName: 'coin.png', kind: 'image', mimeType: 'image/png', url: '/api/uploads/requests/41/file?i=0' }],
+  review: { state: 'done', verdict: 'clear', summary: 'All fine', images: [{ index: 0, label: 'coin.png', verdict: 'clear', reason: '' }] },
+  result: { items: [{ index: 0, ok: true, id: '5088', reference: 'rbxassetid://5088' }], uploaded: 1, failed: 0, account: 'Main' },
+};
+
+/** @type {*} */ let g; /** @type {*} */ let stub; /** @type {*} */ let srv; /** @type {*} */ let b;
+
+before(async () => {
+  if (NO_CHROME) return;
+  g = await startGateway([mockMachine('win', {}, { label: 'Windows PC' })], { mode: 'full' });
+  // The real gateway behind a shim that adds the finished upload to /api/uploads' history.
+  stub = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const r = await fetch(`${g.base}${req.url}`, { method: req.method, headers: /** @type {*} */ (req.headers), ...(chunks.length ? { body: Buffer.concat(chunks) } : {}) });
+    let body = Buffer.from(await r.arrayBuffer());
+    if (req.method === 'GET' && String(req.url).split('?')[0] === '/api/uploads' && r.ok) {
+      const j = JSON.parse(body.toString('utf8'));
+      j.history = [DONE, ...(j.history ?? [])];
+      body = Buffer.from(JSON.stringify(j));
+    }
+    res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' });
+    res.end(body);
+  });
+  await new Promise((resolve) => stub.listen(0, '127.0.0.1', () => resolve(null)));
+  srv = await startDashboardServer({ upstream: { base: `http://127.0.0.1:${stub.address().port}`, token: g.gw.adminToken() } });
+  b = await openBrowser();
+});
+after(async () => { await b?.close(); await srv?.close(); stub?.close(); await g?.close(); });
+
+test('History: Copy Asset ID copies and says Copied, with no page error', { skip: NO_CHROME }, async () => {
+  await b.goto(`${srv.base}/?n=1#/uploads&admin=test`);
+  await b.eval(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.__copied = t; } } })`);
+  await b.waitFor(`[...document.querySelectorAll('[role=tab]')].some((x) => x.textContent.trim().startsWith('History'))`, 15000, 'the History tab');
+  await b.eval(`[...document.querySelectorAll('[role=tab]')].find((x) => x.textContent.trim().startsWith('History')).click()`);
+  await b.waitFor(`[...document.querySelectorAll('main *')].some((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin')`, 10000, 'the uploaded tile');
+  await b.eval(`[...document.querySelectorAll('main *')].find((x) => x.childElementCount === 0 && x.textContent.trim() === 'coin').click()`);
+  await b.waitFor(`[...document.querySelectorAll('main button')].some((x) => x.textContent.trim() === 'Copy Asset ID')`, 5000, 'the Copy Asset ID button');
+  await b.eval(`[...document.querySelectorAll('main button')].find((x) => x.textContent.trim() === 'Copy Asset ID').click()`);
+  await b.waitFor(`[...document.querySelectorAll('main button')].some((x) => x.textContent.trim() === 'Copied')`, 5000, 'the button saying Copied');
+  assert.equal(await b.eval('window.__copied'), 'rbxassetid://5088');
+  assert.deepEqual(b.errors, [], 'no uncaught errors');
+  assert.equal(b.consoleErrors.filter((t) => /a page hit an error/.test(t)).length, 0, 'the app never logged a page error');
+});

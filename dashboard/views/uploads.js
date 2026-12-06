@@ -830,8 +830,10 @@ export async function mount(ctx) {
           x.assetId ? h('button', {
             class: 'btn primary',
             onclick: async (e) => {
+              // currentTarget is null once the click event is over, so keep the button before awaiting.
+              const btn = /** @type {HTMLElement} */ (e.currentTarget);
               const ok = await copyText(`rbxassetid://${x.assetId}`, 'Copied Asset ID');
-              if (ok) { e.currentTarget.textContent = 'Copied'; window.setTimeout(() => { if (alive) drawBody(); }, 1500); }
+              if (ok) { btn.textContent = 'Copied'; window.setTimeout(() => { if (alive) drawBody(); }, 1500); }
             },
           }, icon('copy'), 'Copy Asset ID') : null,
           x.reviewable && isHub() ? h('button', { class: 'btn', onclick: () => reviewMyself(x.id) }, 'Review it myself') : null),
