@@ -29,9 +29,9 @@ test('History marks a request the screening declined as reviewable; reopening pu
   assert.equal(reopened.ownerReview.confirm, UPLOADS_OWNER_REVIEW_CONFIRM_TEXT);
   assert.equal(reopened.ownerReview.flagged.length, 2);
   assert.equal(reopened.banners[0].level, 'danger');
-  assert.match(reopened.banners[0].text, /^The screening called this a violation and declined it: .* You reopened it to decide yourself\.$/);
+  assert.match(reopened.banners[0].text, /^The screening called this a violation and declined it: .* Reopened for review\.$/);
   assert.equal(u.feature.api.list().pending.length, 1);
-  assert.ok(u.decisions().some((d) => d.constant === 'uploads.UPLOADS_OWNER_REVIEW' && d.action === 'other' && d.detail.decider === 'you, on the hub'));
+  assert.ok(u.decisions().some((d) => d.constant === 'uploads.UPLOADS_OWNER_REVIEW' && d.action === 'other' && d.detail.decider === 'the hub'));
   assert.throws(() => u.feature.api.reviewMyself(id, u.hub), /can't be reopened: request #\d+ was not declined by the screening/, 'once only');
 });
 
@@ -46,8 +46,8 @@ test("approving a reopened request needs the hub and the one confirm, then uploa
   assert.equal(done.state, 'completed');
   assert.equal(uploadsTo(u), 2);
   const d = u.decisions().find((x) => x.constant === 'uploads.UPLOADS_OWNER_REVIEW' && x.action === 'approve');
-  assert.match(d.summary, /^You approved upload request #\d+ yourself on the hub, although the screening called it a violation$/);
-  assert.equal(d.detail.decider, 'you, on the hub');
+  assert.match(d.summary, /^Upload request #\d+ approved on the hub, although the screening called it a violation$/);
+  assert.equal(d.detail.decider, 'the hub');
 });
 
 test('declining a reopened request declines it as usual; it is not offered again', async () => {

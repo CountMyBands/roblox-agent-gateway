@@ -355,7 +355,6 @@ function ProjectsPage:render()
 							onClick = function()
 								props.onMove(confirming)
 							end,
-							tip = if project.holder and project.holder.userStudio then "Stops your own window there" else nil,
 						},
 					}
 				elseif confirming or cantAct then

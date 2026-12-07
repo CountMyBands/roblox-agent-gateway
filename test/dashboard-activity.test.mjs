@@ -107,7 +107,7 @@ test("the user's own window buttons show as You, among the changes; a failed one
     { kind: 'event', type: 'studio-action', by: 'you', machine: 'win', studio: 'win:harbor', message: 'Could not stop Hollow Game: a playtest', failed: true, at: '2026-12-05T10:01:00.000Z' },
   ];
   const rows = A.feedRows(entries, { filter: 'changes' }, { machines: new Map([['win', 'Windows PC']]), studios: new Map([['win:harbor', 'Hollow Game']]) });
-  assert.deepEqual(rows.map((r) => [r.who, r.text, r.failed]), [['You', 'Could not stop Hollow Game: a playtest', true], ['You', 'Saved Hollow Game', false]]);
+  assert.deepEqual(rows.map((r) => [r.who, r.text, r.failed]), [['Dashboard', 'Could not stop Hollow Game: a playtest', true], ['Dashboard', 'Saved Hollow Game', false]]);
 });
 
 test('app-error events show as App with the error style and count under failed', () => {

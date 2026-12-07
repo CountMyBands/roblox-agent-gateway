@@ -140,7 +140,7 @@ export function deciderOf(request, out) {
   const person = (who) => (!who || who === 'hub' ? 'You' : `From ${who}`);
   if (out) return out.by === 'user' ? person(request.approvedBy) : 'Screening (flagged)';
   if (request.state === 'expired') return 'Nobody: it timed out';
-  if (request.state === 'cancelled') return 'The agent withdrew it';
+  if (request.state === 'cancelled') return 'Withdrawn';
   if (request.decidedBy === 'screening') return request.state === 'denied' ? 'Screening (flagged)' : 'Screening (clear)';
   if (request.decidedBy === 'no-images') return 'Automatic (nothing to screen)';
   return person(request.state === 'denied' ? request.declinedBy : request.approvedBy);
@@ -221,7 +221,7 @@ function howOf(request, decision, by, res, out) {
     return by === 'You' ? 'You approved' : `Approved ${by.toLowerCase()}`;
   }
   if (decision === 'Declined') return clean(out?.reason) || clean(request.denyReason) || (by === 'You' ? 'You declined' : by);
-  if (decision === 'Cancelled') return clean(request.cancelReason) || 'The agent withdrew it';
+  if (decision === 'Cancelled') return clean(request.cancelReason) || 'Withdrawn';
   if (decision === 'Expired') return 'Nobody decided in time';
   if (decision === 'Failed') return clean(res?.error) || 'Roblox refused it';
   return '';

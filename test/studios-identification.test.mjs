@@ -2,7 +2,7 @@
 //   - process command-line parsing (StartServer, StartClient, StudioPlayer_N, -editpid, Start Page)
 //   - multi-pass resolution tying every Studio to its PID, owner and parent test copy
 //   - list_roblox_studios, gateway_status, /api/devices-map and /api/studio-process
-//   - Devices model: play-session folding, "+2 players" note, "Yours" only for real user Studios
+//   - Devices model: play-session folding, "+2 players" note, every window Idle whoever opened it
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -264,7 +264,7 @@ test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api
     assert.equal(r.body.pid, pid, `${id} must resolve to pid ${pid}`);
   }
 
-  // 4. /api/devices-map + Devices buildModel fold play-session windows into copy2, fix Place1, and tag "Yours" only on place1.
+  // 4. /api/devices-map + Devices buildModel fold play-session windows into copy2, fix Place1, and show every window Idle.
   const map = (await g.api('GET', '/devices-map')).body;
   const model = D.buildModel(map, Date.now());
   const mac = model.columns.find((c) => c.id === 'agent');
@@ -272,9 +272,9 @@ test('end-to-end: list_roblox_studios, gateway_status, /api/devices-map and /api
   const copyRows = mac.groups.find((gr) => gr.name === 'Test copies').rows;
 
   assert.deepEqual(winRows.map((r) => [r.name, r.status.word]), [
-    ["mainaccount's Place", 'Yours'],
+    ["mainaccount's Place", 'Idle'],
     ['Studio Start Page', 'Idle'],
-  ], 'Server, Player 1 and Player 2 never appear under Studio windows; Start Page is Idle, not Yours');
+  ], 'Server, Player 1 and Player 2 never appear under Studio windows; no window says who opened it');
   assert.equal(copyRows.length, 2);
   const carPack = copyRows.find((r) => r.id === 'agent:copy2');
   assert.equal(carPack.name, 'CarPackOnline 2-client feel');

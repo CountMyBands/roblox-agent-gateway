@@ -197,7 +197,7 @@ export function createUserActions({ activity, studios, launcher, closer, restart
   async function restart(id) {
     if (testCopies()?.testCopyOf(id)) {
       // restart.js keeps the copy's file, so it reopens with its purpose and name; the user's click throws its edits away.
-      const r = await restarter.restart(id, { why: 'by you', discardUnsaved: true });
+      const r = await restarter.restart(id, { why: 'from the dashboard', discardUnsaved: true });
       const reason = r.reason === 'playtest' || r.reason === 'playing' ? STUDIO_USER_ACTION_TEXTS.restartPlaying : null;
       const message = r.ok ? say(STUDIO_USER_ACTION_TEXTS.restarted, id)
         : say(reason ?? STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: r.reason === 'no_process' ? STUDIO_USER_ACTION_TEXTS.noProcess : r.error || r.reason || 'it could not be restarted' });

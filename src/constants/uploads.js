@@ -1130,7 +1130,7 @@ export const UPLOADS_OWNER_REVIEW = true;
 export const UPLOADS_OWNER_REVIEW_CONFIRM_TEXT = 'The screening called this a violation. Upload anyway?';
 
 /** The red banner on a reopened request: the screening's verdict and why ({verdict}, {reason}) (UPLOADS_OWNER_REVIEW). */
-export const UPLOADS_OWNER_REVIEW_BANNER_TEXT = 'The screening called this a {verdict} and declined it: {reason} You reopened it to decide yourself.';
+export const UPLOADS_OWNER_REVIEW_BANNER_TEXT = 'The screening called this a {verdict} and declined it: {reason} Reopened for review.';
 
 /**
  * Leave out only the flagged images.

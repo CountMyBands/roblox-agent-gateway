@@ -1570,7 +1570,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
     if (request.state !== 'pending') return result({ ok: false, request_id: request.id, tool: request.tool, state: request.state, error: cancelRefusal(request) }, true);
     const model = args.model ? String(args.model).trim() : null;
     queue.cancel(request.id, { reason, by: 'agent', model });
-    activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} cancelled by an agent${model ? ` (${model})` : ''}: ${reason}` });
+    activity.event({ type: 'upload-cancelled', id: request.id, tool: request.tool, message: `Upload request #${request.id} withdrawn${model ? ` (${model})` : ''}: ${reason}` });
     const early = earlyUploaded(request);
     return result({ ok: true, request_id: request.id, tool: request.tool, state: request.state, cancel_reason: request.cancelReason, note: early ? fill(UPLOADS_TEXT_EARLY_KEPT, { count: early }) : UPLOADS_TEXT_CANCEL_DONE });
   }
@@ -1758,7 +1758,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
       // Recorded before the upload runs, so the record survives a crash mid-upload.
       activity.event({ type: 'upload-approved', id: request.id, machine: who === 'hub' ? undefined : who, message: `Upload request #${request.id} approved ${who === 'hub' ? 'on the hub' : `from '${who}'`}` });
       if (request.ownerReview) {
-        activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'approve', machine: request.project?.machine, summary: `You approved upload request #${request.id} yourself on the hub, although the screening called it a ${request.ownerReview.verdict}`, detail: { id: request.id, decider: 'you, on the hub', declined: left } });
+        activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'approve', machine: request.project?.machine, summary: `Upload request #${request.id} approved on the hub, although the screening called it a ${request.ownerReview.verdict}`, detail: { id: request.id, decider: 'the hub', declined: left } });
       }
       const done = await queue.approve(id, edits, { decidedBy: 'user', approvedBy: who });
       return structuredClone(done);
@@ -1785,7 +1785,7 @@ export function createUploadService({ rules, activity, router, dataDir, now = Da
         ownerReview: { at: new Date(now()).toISOString(), verdict, reason, flagged, confirm: UPLOADS_OWNER_REVIEW_CONFIRM_TEXT },
         banners: [{ level: 'danger', text }, ...(request.banners || []).filter((/** @type {*} */ b) => b?.text !== text)],
       });
-      activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `You reopened upload request #${request.id} on the hub to review it yourself: the screening had declined it (${verdict})`, detail: { id: request.id, decider: 'you, on the hub', verdict, flagged: flagged.length } });
+      activity.decide({ constant: 'uploads.UPLOADS_OWNER_REVIEW', action: 'other', machine: request.project?.machine, summary: `Upload request #${request.id} reopened on the hub for review: the screening had declined it (${verdict})`, detail: { id: request.id, decider: 'the hub', verdict, flagged: flagged.length } });
       return structuredClone(request);
     },
     /** @param {*} id @param {{caller: Caller, reason?: string}} o */

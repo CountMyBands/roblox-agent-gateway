@@ -46,7 +46,7 @@ test('turning off a machine an agent works on asks first; Cancel changes nothing
   assert.equal(await b.eval(`${sw}.getAttribute('aria-checked')`), 'true');
   await b.eval(`${sw}.click()`);
   await b.waitFor(`!!document.querySelector('#overlay .off-dlg')`, 5000, 'the ask');
-  assert.match(await b.eval(`document.querySelector('#overlay .off-dlg').textContent`), /Turn off MacBook\?.*An agent is working in Wave 3 check/);
+  assert.match(await b.eval(`document.querySelector('#overlay .off-dlg').textContent`), /Turn off MacBook\?.*Wave 3 check is in use/);
   assert.deepEqual(posts, [], 'nothing saved while it asks');
   await b.eval(`${btn('Cancel')}.click()`);
   await b.waitFor(`!document.querySelector('#overlay .off-dlg')`, 5000, 'the ask closed');

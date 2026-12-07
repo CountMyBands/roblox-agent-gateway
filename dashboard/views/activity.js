@@ -71,7 +71,7 @@ const isAppError = (e) => e.kind === 'event' && e.type === 'app-error';
  * @param {*} e @param {{machines: Map<string, string>}} labels
  */
 export function whoCalled(e, labels) {
-  const name = e.agent || e.client || 'Agent';
+  const name = e.agent || e.client || 'Unnamed client';
   return e.via ? `${name} · ${labels.machines.get(e.via) ?? e.via}` : name;
 }
 /**
@@ -117,8 +117,9 @@ export function feedRows(entries, { filter = 'changes', machine = '', search = '
     const place = e.studio ? labels.studios.get(e.studio) ?? '' : '';
     const row = {
       key: `${n}:${e.at}`, n, kind: e.kind === 'decision' ? 'decision' : call ? 'call' : 'event',
-      // by: 'you': the user's own click in the dashboard (a window's Save / Restart / Stop).
-      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : e.by === 'you' ? 'You' : isAppError(e) ? 'App' : 'Gateway',
+      // by: 'you': a click in the dashboard (a window's Save / Restart / Stop). Who names where it came from, never
+      // whether a person or an agent did it (the user 2026-12-07).
+      who: e.kind === 'decision' ? 'Gateway' : call ? whoCalled(e, labels) : e.by === 'you' ? 'Dashboard' : isAppError(e) ? 'App' : 'Gateway',
       where: [machineLabel, place].filter(Boolean),
       text: e.kind === 'decision' ? e.summary : call ? (e.intent || e.tool) : e.message,
       mono: call && !e.intent,
@@ -335,7 +336,7 @@ export async function mount(ctx) {
       }
       if (S.machine && e.machine !== S.machine) continue;
       if (S.studio && e.studio !== S.studio) continue;
-      const who = e.by === 'you' ? 'You' : call ? (e.agent || e.client || 'Agent') : isAppError(e) ? 'App' : 'Gateway';
+      const who = e.by === 'you' ? 'Dashboard' : call ? (e.agent || e.client || 'Unnamed client') : isAppError(e) ? 'App' : 'Gateway';
       if (S.agent && who.toLowerCase() !== S.agent.toLowerCase()) continue;
       const machineLabel = e.machine ? (L.machines.get(e.machine) ?? e.machine) : '';
       const place = e.studio ? (L.studios.get(e.studio) ?? '') : '';
@@ -361,7 +362,7 @@ export async function mount(ctx) {
         drawTools(); drawFeed();
       },
     }, label, count ? h('span', { class: 'act-n' }, String(count)) : null);
-    render(chipsEl, chip('agents', 'Agents'), chip('needs', 'Needs you', needsN), chip('all', 'Everything'), chip('system', 'System'));
+    render(chipsEl, chip('agents', 'Actions'), chip('needs', 'Needs you', needsN), chip('all', 'Everything'), chip('system', 'System'));
     const L = labels();
     render(machineEl, h('option', { value: '' }, 'All machines'), [...L.machines].map(([id, label]) => h('option', { value: id, selected: id === S.machine || null }, label)));
     machineEl.value = S.machine;

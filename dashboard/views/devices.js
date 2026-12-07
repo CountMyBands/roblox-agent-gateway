@@ -122,18 +122,6 @@ export function copyTitle(c, map, s = null) {
 }
 
 /**
- * Whether a studio row is a Studio the user genuinely opened himself (only those
- * get tagged "Yours"). Legacy fixtures without owner/kind keep 'user'.
- * @param {*} studio
- */
-export function isUserOwned(studio) {
-  if (!studio) return false;
-  if (studio.owner) return studio.owner === 'user';
-  if (studio.kind && studio.kind !== 'user') return false;
-  return true;
-}
-
-/**
  * Plain human-readable name for a Studio window, never a raw agent:<uuid> id.
  * @param {*} studio @param {string} id @returns {string}
  */
@@ -191,7 +179,7 @@ export function playSessionNote(sessions) {
 
 /**
  * The status word, its tooltip and its tone for one window.
- * tone: 'use' (an agent works in it), 'crit' (broken), 'idle', 'plain'.
+ * tone: 'use' (in use now), 'crit' (broken), 'idle', 'plain'. Never who opened it or who works in it (the user 2026-12-07).
  * @param {*} studio a /devices-map studios row (or undefined) @param {{copy?: *, holds?: boolean, now: number}} o
  * @returns {{word: string, tip: string, tone: 'use'|'crit'|'idle'|'plain'}}
  */
@@ -216,14 +204,13 @@ export function windowStatus(studio, { copy = null, now }) {
       tone: 'crit',
     };
   }
-  if (studio?.inUse) return { ...STATUS.agentWorking, tone: 'use' };
+  if (studio?.inUse) return { ...STATUS.inUse, tone: 'use' };
   if (copy) {
     if (copy.state === 'starting') return { word: 'Opening', tip: 'Studio is opening this playtest copy', tone: 'idle' };
     if (copy.state === 'built') return { word: 'Not opened', tip: 'The copy is made but not opened yet', tone: 'idle' };
     const min = minutesLeft(copy.closesAt, now);
     return min !== null ? { ...STATUS.closesIn(min), tone: 'idle' } : { ...STATUS.idle, tone: 'idle' };
   }
-  if (studio && !studio.lastAgentCallAt && isUserOwned(studio)) return { ...STATUS.yours, tone: 'plain' };
   return { ...STATUS.idle, tone: 'idle' };
 }
 
@@ -836,7 +823,7 @@ export function headerActions(actions, { restartOff = null, issueFix = null } = 
 
 /**
  * Whether a sync change asks first (DESIGN.md: "yanking sync from an active agent" confirms): moving the sync
- * into a window an agent works in, or taking it from one (Move elsewhere, Disconnect, None). null: run it at once.
+ * into a window in use, or taking it from one (Move elsewhere, Disconnect, None). null: run it at once.
  * @param {{title: string, working?: boolean}|null} target the window it moves to (null: no window)
  * @param {{title: string, working?: boolean}|null} holder the window syncing now
  * @returns {null|{kind: 'move'|'unsync', target: *, from: *, why: string}}
@@ -844,7 +831,7 @@ export function headerActions(actions, { restartOff = null, issueFix = null } = 
 export function syncAsk(target, holder) {
   const yank = Boolean(holder?.working) && holder !== target;
   if (!target?.working && !yank) return null;
-  const why = yank ? `An agent is working in ${holder?.title}; its sync stops.` : 'An agent is working in this window.';
+  const why = yank ? `${holder?.title} is in use; its sync stops.` : 'This window is in use.';
   return { kind: target ? 'move' : 'unsync', target, from: holder, why };
 }
 
@@ -1078,10 +1065,10 @@ export function syncChoices(picker, map, labelOf) {
     if (!w.holds && !w.allowed) { refused.push({ id: w.target_studio_id, title, why: w.why || 'The gateway may not sync this window' }); continue; }
     if (!w.holds && !isCompatibleSyncWindow(w)) { refused.push({ id: w.target_studio_id, title, why: w.why || 'Different game' }); continue; }
     // the user 2026-12-06: no copies of another game's place (the back end calls a copy with no place id compatible), no
-    // reference copies (another place file), and nothing an agent is working in.
+    // reference copies (another place file), and nothing in use.
     if (!w.holds && !w.placeMatches && game && serves.length && !serves.includes(game)) { refused.push({ id: w.target_studio_id, title, why: 'Different game' }); continue; }
     if (!w.holds && reference && !w.placeMatches) { refused.push({ id: w.target_studio_id, title, why: 'A copy of another place file' }); continue; }
-    if (!w.holds && working) { refused.push({ id: w.target_studio_id, title, why: 'An agent is working in it' }); continue; }
+    if (!w.holds && working) { refused.push({ id: w.target_studio_id, title, why: 'In use' }); continue; }
     // Who opened a window is the back end's business (it keeps agents off the user's own windows); the picker never says it.
     choices.push({ id: w.target_studio_id, title, holds: Boolean(w.holds), placeMatches: Boolean(w.placeMatches), unpublished: Boolean(w.unpublished), pickOnly: Boolean(w.pickOnly), kind: copy ? 'Test copy' : '', group: copy ? 'copy' : 'window', working });
   }
@@ -1091,7 +1078,7 @@ export function syncChoices(picker, map, labelOf) {
 
 /**
  * A picker row's one quiet line: only what changes the pick (a test copy, an
- * unpublished copy, an agent at work). Nothing for the window it syncs now: its
+ * unpublished copy, one in use). Nothing for the window it syncs now: its
  * radio and Disconnect say so.
  * @param {{holds: boolean, kind: string, unpublished: boolean, working: boolean, pickOnly?: boolean}} ch
  */
@@ -1099,12 +1086,12 @@ export function choiceSub(ch) {
   if (ch.holds) return '';
   // No "you pick" (the user 2026-12-06: "why does it still say you pick under Second PC?"): a pick-only window is just a row.
   // No "Test copy" either: the picker groups copies under their own heading (the user 2026-12-06).
-  return [ch.unpublished ? 'unpublished' : '', ch.working ? 'agent working' : ''].filter(Boolean).join(' · ');
+  return [ch.unpublished ? 'unpublished' : '', ch.working ? 'in use' : ''].filter(Boolean).join(' · ');
 }
 
 // ------------------------------------------------------------ the view (Map only; C's map + A's 384px panel)
 
-/** Recent agent activity for one window/copy/machine: latest agent, intent, timestamp. */
+/** The last tool call in one window/copy/machine: its intent and time (never who made it: the user 2026-12-07). */
 function latestAgentFor(entries, { studioId = null, machineId = null }) {
   for (let i = (entries ?? []).length - 1; i >= 0; i -= 1) {
     const e = entries[i];
@@ -1113,7 +1100,6 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
     if (!studioId && machineId && e.machine !== machineId) continue;
     if (e.tool === 'list_roblox_studios') continue;
     return {
-      agent: e.agent || e.client || 'Claude Code',
       summary: e.intent || e.tool || 'Working in Studio',
       at: e.at,
       failed: Boolean(e.isError),
@@ -1122,7 +1108,7 @@ function latestAgentFor(entries, { studioId = null, machineId = null }) {
   return null;
 }
 
-const HIDDEN_STATUS_WORDS = new Set(['Idle', 'Yours']);
+const HIDDEN_STATUS_WORDS = new Set(['Idle']);
 const visibleWord = (w) => (w && !HIDDEN_STATUS_WORDS.has(w) ? w : '');
 
 /** Shared icon name per status so map nodes and side panels always match. */
@@ -1131,7 +1117,7 @@ function statusIconName(status) {
   if (!w) return null;
   const tone = status?.tone ?? 'plain';
   if (tone === 'crit' || tone === 'warn') return 'warn';
-  if (tone === 'use' || /agent working/i.test(w)) return 'bot';
+  if (tone === 'use') return 'busy';
   if (/^stopped$|^not opened$/i.test(w)) return 'stop';
   return 'timer';
 }
@@ -1766,7 +1752,7 @@ export async function mount(ctx) {
           }),
           agentInfo ? h('div', { class: 'dv-agent-box' },
             h('div', { class: 'dv-agent-h' },
-              h('span', { class: 'dv-agent-who' }, agentInfo.agent),
+              h('span', { class: 'dv-agent-who' }, 'Last action'),
               h('span', { class: 'muted' }, localTime(agentInfo.at))),
             h('div', { class: 'dv-agent-last' }, agentInfo.summary),
             h('div', { class: 'dv-agent-foot' },
@@ -1831,7 +1817,7 @@ export async function mount(ctx) {
         ? { key: 'pluginOld', title: 'Old plugin', line: s.pluginProblem?.text || 'This window runs an old plugin. Restart it to sync.', fix: 'restart', since: null }
         : null;
     const busy = Boolean(sel.busy);
-    // An agent working there, even while a red health word takes the status line.
+    // In use there, even while a red health word takes the status line.
     const agentWorking = status.tone === 'use' || Boolean(s?.inUse);
 
     const onActionClick = (act) => {
@@ -1852,14 +1838,14 @@ export async function mount(ctx) {
       }
       if (sel.ask?.kind === 'close-active') {
         return h('div', { class: 'inline-ask' },
-          h('p', null, h('b', null, `${agentInfo?.agent || 'An agent'} is working here.`), ' Close this test copy anyway?'),
+          h('p', null, h('b', null, 'In use right now.'), ' Close this test copy anyway?'),
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small warn', onclick: () => void runStudioAction(sel.id, 'stop', { confirmed: true, displayName }) }, 'Close copy'),
             h('button', { class: 'btn small', onclick: () => { sel.ask = null; lastSig = ''; draw(); } }, 'Keep')));
       }
       if (sel.ask?.kind === 'stop') {
         return h('div', { class: 'inline-ask bad' },
-          h('p', null, sel.ask.agentWorking ? `${agentInfo?.agent || 'An agent'} is working here. ` : null,
+          h('p', null, sel.ask.agentWorking ? 'In use right now. ' : null,
             h('b', null, closeAskText(displayName, sel.ask.win)), ' Unsaved changes in Studio will be lost.'),
           h('div', { class: 'inline-ask-b' },
             !startPage ? h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'stop', { saveFirst: true, confirmed: true, displayName }) }, 'Save first') : null,
@@ -1888,7 +1874,7 @@ export async function mount(ctx) {
       h('button', { class: 'tcard-link', onclick: () => selectThing('machine', mId, { prev: { kind: sel.kind, id: sel.id } }) }, machineLabel),
     ];
 
-    // "Agent working" is the agent card's green dot below; the header doesn't repeat it.
+    // "In use" is the last-action card's green dot below; the header doesn't repeat it.
     // A window with an issue banner below doesn't say it here too (the user 2026-12-06: "you don't need old plugin
     // underneath the title because you already have that banner").
     const stateText = winIssue ? '' : startPage ? 'No place open' : status.tone === 'use' ? '' : visibleWord(status.word);
@@ -1964,12 +1950,13 @@ export async function mount(ctx) {
         machineSignedOut ? h('div', { class: 'dv-alert' },
           h('span', { class: 'dot bad' }),
           h('div', null, h('b', null, `${machineLabel} is signed out`), h('div', null, 'Publishing and restarting wait until Studio signs back in.'))) : null,
-        // A's "Claude Code" agent card (below divider from header/buttons!); none when no agent has been here.
+        // The last-action card (below the header and buttons); none when no tool call has been here. It never names who
+        // made the call (the user 2026-12-07: nothing tells apart what an agent did from what a person did).
         (agentInfo || agentWorking) ? h('div', { class: 'dv-agent-box' },
           h('div', { class: 'dv-agent-h' },
             h('span', { class: 'dv-agent-who' },
               agentWorking ? h('span', { class: 'dot good' }) : null,
-              agentInfo ? agentInfo.agent : 'Agent working'),
+              agentWorking ? 'In use' : 'Last action'),
             agentInfo ? h('span', { class: 'muted' }, localTime(agentInfo.at)) : null),
           agentInfo ? h('div', { class: 'dv-agent-last' }, agentInfo.summary) : null,
           h('div', { class: 'dv-agent-foot' },

@@ -68,7 +68,8 @@ const ICONS = {
   back: 'M9.5 4.5 6 8l3.5 3.5',
   chev: 'M6.5 4.5 10 8l-3.5 3.5',
   warn: 'M8 5.2v3.6M8 11.2h.01M7.1 2.4 1.6 12.2a1 1 0 0 0 .9 1.5h11a1 1 0 0 0 .9-1.5L8.9 2.4a1 1 0 0 0-1.8 0z',
-  bot: 'M3.5 5.8h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM8 2.6v3.2M6.2 9.2h.01M9.8 9.2h.01',
+  // In use: a pulse, the same for whoever works in a window (the user 2026-12-07: no agent-vs-person marks anywhere).
+  busy: 'M1.8 8.2h2.7l1.6-3.6 2.9 7 1.6-3.4h3.6',
   timer: 'M8 4a4.8 4.8 0 1 1 0 9.6A4.8 4.8 0 0 1 8 4zM8 6.4v2.4l1.7 1.1M6.5 2.2h3',
   // A window's facts (Devices panel): how long it has been up, its process, its place.
   clock: 'M8 2.2a5.8 5.8 0 1 1 0 11.6A5.8 5.8 0 0 1 8 2.2zM8 4.8V8l2.2 1.4',
@@ -327,10 +328,12 @@ export function poll(fn, ms) {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
-/** Status words the user approved, with their hover explanations. */
+/**
+ * Status words the user approved, with their hover explanations. None says who opened or works in a window
+ * (the user 2026-12-07: "i dont want to distinguish thing that agents did and things that were done by a human anywhere").
+ */
 export const STATUS = {
-  agentWorking: { word: 'Agent working', tip: 'An agent is working in this window right now' },
-  yours: { word: 'Yours', tip: "Your own Studio window, not an agent's copy" },
+  inUse: { word: 'In use', tip: 'Something is running in this window right now' },
   idle: { word: 'Idle', tip: 'Open, nobody is using it' },
   closesIn: (min) => ({ word: `Closes in ${min} min`, tip: `Unused playtest copy · closes by itself in ${min} min` }),
   signedOut: { word: 'Signed out', tip: 'Studio on this machine is signed out: launches wait until someone signs in' },

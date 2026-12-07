@@ -1007,7 +1007,7 @@ export async function mount(ctx) {
         onkeydown: (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } trapTab(e); },
       },
       h('h2', { id: 'off-dlg-t', class: 'dlg-title' }, sicon('warn', 'warn-ic'), `Turn off ${name}?`),
-      h('div', { id: 'off-dlg-d', class: 'dlg-body' }, h('p', null, 'An agent is working in ', h('b', { class: 'ink' }, where), '. Turning it off cuts the agent off.')),
+      h('div', { id: 'off-dlg-d', class: 'dlg-body' }, h('p', null, h('b', { class: 'ink' }, where), `${d.working.length === 1 ? ' is' : ' are'} in use. Turning it off stops that work.`)),
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn', disabled: d.busy, onclick: confirm }, 'Turn off'),
         h('button', { type: 'button', class: 'btn primary', 'data-fk': 'offCancel', 'data-autofocus': '', onclick: close }, 'Cancel'))));

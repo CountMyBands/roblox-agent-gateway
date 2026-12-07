@@ -95,14 +95,14 @@ test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a
   assert.doesNotMatch(js, /ic play[^\n]*animation/, 'no animation');
 });
 
-test('status words: Agent working beats everything calm; copies count down; untouched windows are Yours; broken ones are red', () => {
-  assert.equal(D.windowStatus({ inUse: true, status: 'busy' }, { now: NOW }).word, 'Agent working');
-  assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null }, { now: NOW }).word, 'Yours');
+test('status words: In use beats everything calm; copies count down; every other window is Idle, whoever opened it; broken ones are red', () => {
+  assert.equal(D.windowStatus({ inUse: true, status: 'busy' }, { now: NOW }).word, 'In use');
+  assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null, owner: 'user' }, { now: NOW }).word, 'Idle', 'no "Yours": nothing tells apart who opened a window (the user 2026-12-07)');
   assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: 'x' }, { now: NOW }).word, 'Idle');
   const closing = D.windowStatus({ inUse: false, status: 'idle' }, { copy: { state: 'open', closesAt: new Date(NOW + 5.2 * 60000).toISOString() }, now: NOW });
   assert.deepEqual([closing.word, closing.tone], ['Closes in 6 min', 'idle']);
   assert.match(closing.tip, /closes by itself in 6 min/);
-  assert.equal(D.windowStatus({ inUse: true }, { copy: { state: 'open', closesAt: null }, now: NOW }).word, 'Agent working');
+  assert.equal(D.windowStatus({ inUse: true }, { copy: { state: 'open', closesAt: null }, now: NOW }).word, 'In use');
   const broken = D.windowStatus({ inUse: false, status: 'quarantined' }, { now: NOW });
   assert.deepEqual([broken.word, broken.tone], ['Not answering', 'crit']);
   assert.equal(D.minutesLeft(new Date(NOW - 60000).toISOString(), NOW), 1, 'never "Closes in 0 min"');
@@ -159,7 +159,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.deepEqual(win.groups.map((g) => g.name), ['Rojo projects', 'Studio windows']);
   const [projects, windows] = win.groups.map((g) => g.rows);
   assert.deepEqual(projects.map((r) => [r.kind, r.id, r.status.word]), [['rojo', 'hollow-game', ''], ['rojo', 'diamond-dig', 'Idle']], 'a syncing one has its wire, no word; an idle project with its place open still shows, no wire');
-  assert.deepEqual(windows.map((r) => [r.kind, r.id, r.status.word]), [['studio', 'win:harbor', 'Agent working'], ['studio', 'win:dig', 'Idle']]);
+  assert.deepEqual(windows.map((r) => [r.kind, r.id, r.status.word]), [['studio', 'win:harbor', 'In use'], ['studio', 'win:dig', 'Idle']]);
   assert.equal(projects[0].inlineHolder, false, 'the wire to its window is the curved one with the Syncing pill');
   assert.equal(projects[0].holder, 'win:harbor');
   assert.equal(projects[0].holderLabel, 'Windows PC · Hollow Game');
@@ -174,9 +174,9 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   // from (the user, 2026-12-04, 2026-12-05).
   assert.deepEqual(mac.groups.map((g) => g.name), ['Studio windows', 'Test copies'], 'no projects list where none is active');
   const [harborGroup, copiesGroup] = mac.groups;
-  assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Yours']]);
+  assert.deepEqual(harborGroup.rows.map((r) => [r.kind, r.name, r.status.word]), [['studio', 'Hollow Game', 'Idle']]);
   assert.deepEqual(copiesGroup.rows.map((r) => [r.kind, r.name, r.status.word, Boolean(r.nested), r.from]), [
-    ['copy', 'Alley combat loop', 'Agent working', false, 'Hollow Game'],
+    ['copy', 'Alley combat loop', 'In use', false, 'Hollow Game'],
     ['copy', 'Wave 3 check', 'Closes in 6 min', false, 'Prairie Fort'],
   ]);
   assert.ok(!JSON.stringify(m).includes('"Test copy"'), 'a copy is named by its purpose, never "Test copy"');
@@ -265,7 +265,7 @@ test("a Studio window's panel (the user): state, PID, uptime, machine, place and
   const harbor = D.studioFacts(map, 'win:harbor', { now: NOW, proc: { pid: 18244, age: 2 * 3600 + 14 * 60, at: NOW } });
   assert.equal(harbor?.copy, false);
   assert.equal(harbor?.title, 'Hollow Game');
-  assert.deepEqual(kv(harbor), { State: 'Agent working', PID: '18244', Up: '2 h 14 min', Machine: 'Windows PC', Place: 'Hollow Game 4417301', Rojo: 'Syncing hollow-game' });
+  assert.deepEqual(kv(harbor), { State: 'In use', PID: '18244', Up: '2 h 14 min', Machine: 'Windows PC', Place: 'Hollow Game 4417301', Rojo: 'Syncing hollow-game' });
   assert.equal(kv(D.studioFacts(map, 'win:harbor', { now: NOW + 3 * 60000, proc: { pid: 18244, age: 60, at: NOW } })).Up, '4 min', 'the uptime ticks on from when it was read');
 
   const copyRow = model.columns.find((c) => c.id === 'agent')?.groups.flatMap((g) => g.rows).find((r) => r.id === 'agent:wave3');
@@ -279,7 +279,7 @@ test("a Studio window's panel (the user): state, PID, uptime, machine, place and
   const lost = D.studioFacts(map, 'agent:harbor', { now: NOW, proc: { problem: "no Studio process on 'agent' matches it", at: NOW } });
   const pid = lost?.facts.find((x) => x.k === 'PID');
   assert.deepEqual([pid?.v, pid?.tip], ['Not found', "no Studio process on 'agent' matches it"], 'a process it cannot find says so, the reason on hover');
-  assert.equal(kv(lost).State, 'Yours');
+  assert.equal(kv(lost).State, 'Idle');
   assert.equal(D.studioFacts(map, 'win:gone', { now: NOW }), null, 'a closed window has no panel');
 
   assert.deepEqual([40, 12 * 60, 2 * 3600, 2 * 3600 + 14 * 60, 3 * 86400 + 4 * 3600, null].map(D.uptimeText), ['40 s', '12 min', '2 h', '2 h 14 min', '3 d 4 h', null]);
@@ -623,7 +623,7 @@ test('the Synced window picker: only holder and compatible windows (same game or
   assert.deepEqual(grouped.choices.map((c) => [c.group, c.title]), [
     ['window', 'Windows PC · Hollow Game'], ['window', "Second PC · Hollow Game"], ['copy', "MacBook · Hollow copy"],
   ]);
-  assert.deepEqual(grouped.refused.map((r) => r.why), ['Different game', 'A copy of another place file', 'An agent is working in it']);
+  assert.deepEqual(grouped.refused.map((r) => r.why), ['Different game', 'A copy of another place file', 'In use']);
   assert.equal(D.choiceSub(grouped.choices[2]), '', 'the heading says it is a test copy');
 });
 
@@ -863,9 +863,9 @@ test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a
   const calm = { title: "MacBook · Hollow Game", working: false };
   assert.equal(D.syncAsk(calm, { title: 'x', working: false }), null, 'no agent either side: no question');
   assert.equal(D.syncAsk(null, calm), null, 'Disconnect from an idle window: at once');
-  assert.deepEqual(D.syncAsk(null, busy), { kind: 'unsync', target: null, from: busy, why: 'An agent is working in Windows PC · Hollow Game; its sync stops.' }, 'Disconnect or None under a working agent asks');
+  assert.deepEqual(D.syncAsk(null, busy), { kind: 'unsync', target: null, from: busy, why: 'Windows PC · Hollow Game is in use; its sync stops.' }, 'Disconnect or None under a working agent asks');
   assert.equal(D.syncAsk(calm, busy)?.kind, 'move', 'moving away from a working agent asks');
-  assert.deepEqual(D.syncAsk(busy, null), { kind: 'move', target: busy, from: null, why: 'An agent is working in this window.' }, 'moving into a working window asks, as before');
+  assert.deepEqual(D.syncAsk(busy, null), { kind: 'move', target: busy, from: null, why: 'This window is in use.' }, 'moving into a working window asks, as before');
 });
 
 test('no redundant words (the user, 2026-12-06): machine names without (local)/(SSH); the picker never says who opened a window; a missing plugin is one line plus Install', async () => {

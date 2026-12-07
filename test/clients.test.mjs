@@ -82,7 +82,7 @@ test('the router lists a call as in flight while it runs and names its client in
   assert.equal(call.client, 'Claude Code');
   // Activity's Who column shows it; a call with no client stays "Agent"; decisions stay "Gateway".
   const rows = A.feedRows([...activity.list(), { kind: 'event', type: 'call', tool: 'x', at: new Date().toISOString() }, { kind: 'decision', rule: 'tools.disabled', action: 'refuse', summary: 's', at: new Date().toISOString() }], { filter: 'all' });
-  assert.deepEqual(rows.map((r) => r.who), ['Gateway', 'Agent', 'Claude Code']);
+  assert.deepEqual(rows.map((r) => r.who), ['Gateway', 'Unnamed client', 'Claude Code']);
 });
 
 test('over MCP: initialize records the name, a call moves lastCallAt, DELETE ends the session, /api/clients leaks no id, header or token', async (t) => {
