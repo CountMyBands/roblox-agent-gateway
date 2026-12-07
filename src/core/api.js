@@ -70,7 +70,7 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null}}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
@@ -176,6 +176,19 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     if (/tailscale|\.ts\.net\b|(^|[^\d.])100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+/i.test(text)) return 'tailscale'; // not-a-rule: Tailscale's CGNAT range 100.64/10
     if (/(^|[^\d.])(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+|\.local\b|\.lan\b/i.test(text)) return 'lan'; // not-a-rule: private address ranges
     return null;
+  };
+
+  /**
+   * The port an SSH machine's link uses, for the map's link label: ssh's -p or -o Port=, else ssh's default.
+   * @param {*} b a Backend
+   */
+  const sshPort = (b) => {
+    const a = (b.machine?.transport?.args ?? []).map(String);
+    for (let i = 0; i < a.length; i += 1) {
+      const v = a[i] === '-p' ? a[i + 1] : a[i] === '-o' ? /^port[= ]\s*(\d+)$/i.exec(a[i + 1] ?? '')?.[1] : /^-p(\d+)$/.exec(a[i])?.[1] ?? /^-oport[= ]?\s*(\d+)$/i.exec(a[i])?.[1];
+      if (v && /^\d+$/.test(v)) return Number(v);
+    }
+    return 22; // not-a-rule: ssh's default port
   };
 
   /**
@@ -308,7 +321,12 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         signIn: signedIn[b.id]?.state ?? 'unknown',
         signInSince: signedIn[b.id]?.since ?? null,
-        reach: { kind: b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC', ...(via ? { via } : {}) },
+        // port: the link's port for the map's label (SSH's, or the hub's device port the app connects to).
+        reach: (() => {
+          const kind = b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC';
+          const port = kind === 'ssh' ? sshPort(b) : kind === 'device' ? info().devicePort ?? null : null;
+          return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}) };
+        })(),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),

@@ -503,7 +503,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
     features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth },
-    info: () => ({ version: VERSION, port: listening }),
+    info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
     onRulesChanged: () => { void applyRules(); },

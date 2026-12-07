@@ -71,6 +71,16 @@ test('link pills: This PC, SSH · Tailscale, SSH · LAN, or plain SSH', () => {
   assert.equal(D.linkText({ kind: 'ssh' }), 'SSH');
 });
 
+test('line labels: the link\'s protocol and port on each Gateway → machine line (the user 2026-12-07: "how come i cant see the port or the protocol on the lines anymore")', () => {
+  assert.equal(D.linkLabel({ kind: 'thisPC' }), 'Local');
+  assert.equal(D.linkLabel({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH · 22');
+  assert.equal(D.linkLabel({ kind: 'device', port: 4760 }), 'WSS · 4760');
+  assert.equal(D.linkLabel({ kind: 'ssh' }), 'SSH');
+  assert.equal(D.linkTip({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH over Tailscale, port 22');
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.match(js, /pills\.append\(h\('span', \{ class: `dv-lk/, 'the label sits on the line');
+});
+
 test('status words: Agent working beats everything calm; copies count down; untouched windows are Yours; broken ones are red', () => {
   assert.equal(D.windowStatus({ inUse: true, status: 'busy' }, { now: NOW }).word, 'Agent working');
   assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null }, { now: NOW }).word, 'Yours');
@@ -277,7 +287,7 @@ before(async () => {
   g = await startGateway([
     mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }), MOCK_ROJO: '1' }, { label: 'Windows PC' }),
     { id: 'agent', label: "MacBook", enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, 'macbook.tail1234.ts.net'], env: { MOCK_NAME: 'agent', MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) } } },
-    { id: 'build', label: 'Build PC', enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, '192.168.1.40'], env: { MOCK_NAME: 'build', MOCK_STUDIOS: '[]' } } },
+    { id: 'build', label: 'Build PC', enabled: true, transport: { kind: 'ssh', command: process.execPath, args: [MOCK, '-o', 'Port=2222', '192.168.1.40'], env: { MOCK_NAME: 'build', MOCK_STUDIOS: '[]' } } },
   ], {
     mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'agent', value: true }, { rule: 'testCopies.maxPerMachine', scope: 'machine', target: 'agent', value: 3 }],
@@ -294,8 +304,8 @@ test('/api/devices-map gives the Devices view what it reads: how SSH machines ar
   assert.equal(status, 200);
   const by = Object.fromEntries(body.machines.map((m) => [m.id, m]));
   assert.deepEqual(by.win.reach, { kind: 'thisPC' });
-  assert.deepEqual(by.agent.reach, { kind: 'ssh', via: 'tailscale' });
-  assert.deepEqual(by.build.reach, { kind: 'ssh', via: 'lan' });
+  assert.deepEqual(by.agent.reach, { kind: 'ssh', via: 'tailscale', port: 22 }, "the line label's port: ssh's default");
+  assert.deepEqual(by.build.reach, { kind: 'ssh', via: 'lan', port: 2222 }, 'or the -o Port= its ssh command gives');
   assert.ok(!JSON.stringify(body).includes('tail1234') && !JSON.stringify(body).includes('192.168'), 'never the host or address');
   assert.equal(by.agent.testCopiesMax, 3);
   assert.equal(by.win.downSince, null);

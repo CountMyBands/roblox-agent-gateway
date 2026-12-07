@@ -31,6 +31,24 @@ export function linkText(reach) {
   return via ? `SSH · ${via}` : 'SSH';
 }
 
+/**
+ * The map's label on a Gateway → machine line: the link's protocol and port (the user 2026-12-07: "how come i cant see
+ * the port or the protocol on the lines anymore"). "Local" for the hub, "SSH · 22", "WSS · 4760" for an app paired by code.
+ * @param {{kind: string, via?: string, port?: number}} reach
+ */
+export function linkLabel(reach) {
+  if (reach?.kind === 'thisPC' || !reach?.kind) return 'Local';
+  const proto = reach.kind === 'device' ? 'WSS' : 'SSH';
+  return reach.port ? `${proto} · ${reach.port}` : proto;
+}
+
+/** The label's tooltip: "SSH over Tailscale, port 22". @param {{kind: string, via?: string, port?: number}} reach */
+export function linkTip(reach) {
+  if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC: no network link';
+  const what = reach.kind === 'device' ? 'Gateway app link (secure WebSocket)' : `SSH${reach.via ? ` over ${{ tailscale: 'Tailscale', lan: 'the LAN' }[reach.via] ?? reach.via}` : ''}`;
+  return reach.port ? `${what}, port ${reach.port}` : what;
+}
+
 /** Minutes until a copy closes by itself, at least 1. @param {string|null|undefined} closesAt @param {number} now */
 export function minutesLeft(closesAt, now) {
   const t = Date.parse(String(closesAt ?? ''));
@@ -1524,7 +1542,9 @@ export async function mount(ctx) {
       const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
       wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
-      // No link label: how a machine is reached (SSH, Tailscale, This PC) is under its panel's Technical.
+      // Its link's protocol and port, grey on the line's middle (brighter while in use).
+      const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': linkTip(c.machine.reach) }, linkLabel(c.machine.reach)));
     });
     // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
     // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.

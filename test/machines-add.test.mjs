@@ -252,7 +252,9 @@ test('SSH: a Mac is tested with the hub\'s own key setup and added', async () =>
     assert.equal(b.machine.transport.kind, 'ssh');
     assert.equal(b.machine.transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
     assert.ok((await g.api('GET', '/settings')).body.machines.includes('igloos-mac'));
-    assert.equal((await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'igloos-mac').reach.kind, 'ssh');
+    const reach = (await g.api('GET', '/devices-map')).body.machines.find((m) => m.id === 'igloos-mac').reach;
+    assert.equal(reach.kind, 'ssh');
+    assert.equal(reach.port, 22, "the map's line label: ssh's default port");
     assert.equal(loadMachines(file).find((m) => m.id === 'igloos-mac').transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
   } finally { await g.close(); }
 });
