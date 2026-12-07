@@ -458,3 +458,142 @@ export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
  * Applies to: Devices (machine card and panel)
  */
 export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after runs', word: 'Studio updated', rest: 'Its link restarts by itself when its runs end.' });
+
+/**
+ * A playtest machine whose display is asleep takes no new test copies (a Decision), and Devices shows a grey note
+ * (MACHINES_DISPLAY_ASLEEP_NOTE). The state comes from Studio's own log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON),
+ * read every MACHINES_DISPLAY_CHECK_EVERY_MS from the machine's newest Studio logs: the newest line says. While no
+ * Studio runs there, nothing logs a change, so an "off" counts only for MACHINES_DISPLAY_OFF_HOLDS_MS after it.
+ *
+ * Why: with its display asleep, Windows throttles Studio's Play: home's play server fell from 240-300 Hz to about
+ *   65 Hz, characters stopped moving, face sheets timed out, screen_capture got no answer for 90 s and set off
+ *   "every Studio stopped responding" restarts, and copies were closed before they connected.
+ * Learned from: 2026-12-07 (home from 19:20Z, its display off after 5 min idle; edu from 18:12Z, after 10 min)
+ * Applies to: the test copy pick (open_test_copy, run_playtest), Devices
+ */
+export const MACHINES_DISPLAY_ASLEEP_SKIPS = true;
+
+/**
+ * Studio's log line when the display turns off, and when it turns on (regular expressions), for
+ * MACHINES_DISPLAY_ASLEEP_SKIPS. Studio logs the state when it starts too.
+ *
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_PATTERN_OFF = 'StudioHardwareSleepListenerLog\\] onMonitorOff';
+
+/** The "display on" line, for MACHINES_DISPLAY_PATTERN_OFF. Platform fact (Studio, Roblox or the OS). Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS */
+export const MACHINES_DISPLAY_PATTERN_ON = 'StudioHardwareSleepListenerLog\\] onMonitorOn';
+
+/**
+ * How often (ms) each playtest machine's display state is read, for MACHINES_DISPLAY_ASLEEP_SKIPS.
+ *
+ * Why: one short log read per machine a minute is cheap, and a minute of copies on a sleeping display costs more.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_CHECK_EVERY_MS = 60_000;
+
+/**
+ * Newest Studio logs read for the display state (MACHINES_DISPLAY_ASLEEP_SKIPS): each running Studio writes its own.
+ *
+ * Why: a playtest machine runs up to four copies, each with a server and clients in Play.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_LOGS_TO_SCAN = 8;
+
+/**
+ * How long (ms) a logged "display off" holds once no Studio runs on the machine (MACHINES_DISPLAY_ASLEEP_SKIPS):
+ * nothing logs the display waking then, so after this the state is unknown and the next copy may go there.
+ *
+ * Why: a machine must never stay passed over for good just because no Studio was left to see its display wake.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_OFF_HOLDS_MS = 20 * 60_000;
+
+/**
+ * Devices' grey note while MACHINES_DISPLAY_ASLEEP_SKIPS passes a machine over: the card's line and the panel's line.
+ *
+ * Why: the user 2026-12-05 wants grey when nothing needs him and short captions; other machines take the copies.
+ * Applies to: Devices (machine card and panel)
+ */
+export const MACHINES_DISPLAY_ASLEEP_NOTE = Object.freeze({ card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.' });
+
+/**
+ * While test copies are open on a machine, the gateway keeps its display on (rule machines.keepDisplayAwake, per
+ * machine; auto = Windows on, Mac off): a held command on that machine asks the OS to keep the display on, and ends
+ * when the last copy there closes (or the gateway or its link stops), which lets the display sleep again. Windows:
+ * SetThreadExecutionState (MACHINES_DISPLAY_KEEP_AWAKE_FLAGS); Mac: caffeinate -d. Nothing is changed in the
+ * machine's settings and nothing is typed or clicked.
+ *
+ * Why: a display that sleeps mid-run slows Studio's Play (MACHINES_DISPLAY_ASLEEP_SKIPS).
+ * Learned from: 2026-12-07 (home and edu; the user: "keep the display awake only while test copies are open there")
+ * Applies to: open_test_copy, run_playtest, Devices
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE = true;
+
+/**
+ * Windows' SetThreadExecutionState flags for MACHINES_DISPLAY_KEEP_AWAKE: ES_CONTINUOUS | ES_DISPLAY_REQUIRED.
+ *
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_FLAGS = 0x80000002;
+
+/**
+ * How often (ms) the gateway looks at which machines have test copies open, for MACHINES_DISPLAY_KEEP_AWAKE.
+ *
+ * Why: a copy takes longer than this to open, so the display is held before it plays.
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_CHECK_MS = 5_000;
+
+/**
+ * The wait (ms) before holding a machine's display again after its hold ended by itself (the link dropped, or the
+ * machine refused it), for MACHINES_DISPLAY_KEEP_AWAKE.
+ *
+ * Why: a hold the machine refuses (antivirus, no session) must not be retried every few seconds.
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_RETRY_MS = 5 * 60_000;
+
+/**
+ * Where a remote Windows PC keeps MACHINES_DISPLAY_KEEP_AWAKE's heartbeat: the helper that holds the display request
+ * runs in the logged-on user's session (a request made over ssh, from session 0, is ignored: home listed none under
+ * powercfg /requests while one was held, 2026-12-07) and ends once this file is gone or older than
+ * MACHINES_DISPLAY_KEEP_AWAKE_EXPIRE_MS. Its result goes beside it, with ".status" added.
+ *
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_FILE_WINDOWS = '%LOCALAPPDATA%\\RAG\\display-hold.beat';
+
+/**
+ * How often (ms) the gateway freshens MACHINES_DISPLAY_KEEP_AWAKE_FILE_WINDOWS while a remote PC's display is held.
+ *
+ * Why: one short ssh command a minute; the helper allows three missed beats (MACHINES_DISPLAY_KEEP_AWAKE_EXPIRE_MS).
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_BEAT_MS = 60_000;
+
+/**
+ * How old (ms) the heartbeat may get before the helper lets the display sleep again by itself, for
+ * MACHINES_DISPLAY_KEEP_AWAKE: a stopped or unreachable gateway leaves no display held for long.
+ *
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_EXPIRE_MS = 180_000;
+
+/**
+ * How often (ms) the helper looks at its heartbeat, for MACHINES_DISPLAY_KEEP_AWAKE: it ends this soon after the
+ * gateway deletes the file once the machine's last copy closes.
+ *
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_POLL_MS = 10_000;
+
+/**
+ * How long (ms) starting the helper waits for it to say whether Windows took the request, for
+ * MACHINES_DISPLAY_KEEP_AWAKE.
+ *
+ * Applies to: MACHINES_DISPLAY_KEEP_AWAKE
+ */
+export const MACHINES_DISPLAY_KEEP_AWAKE_START_WAIT_MS = 15_000;

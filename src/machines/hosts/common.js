@@ -22,6 +22,8 @@ import { RECORDINGS_SEGMENT_PATTERN } from '../../constants/capture.js';
  * @property {number} [stallMs]     with input: kill it when nothing more is taken off stdin for this long
  * @property {boolean} [binary]     stdout as raw bytes
  * @property {boolean} [detached]   start it outside the gateway and don't wait: answers {pid}
+ * @property {AbortSignal} [hold]   keep it running, its stdin open, with no time limit, until this aborts: then its stdin
+ *   ends (so a remote command reading it ends, and its ssh with it) and it is killed if it is still running shortly after
  *
  * @typedef {{code: number|null, stdout: string|Buffer, stderr: string, problem?: string|null}} RunResult
  *   problem: why the runner killed it (timeout, stall), else absent
@@ -52,6 +54,19 @@ export function extractResult(stdout) {
 
 /** Whether the output says `<MARK>true`. @param {*} stdout */
 export const saidTrue = (stdout) => String(stdout ?? '').includes(`${MARK}true`);
+
+/**
+ * A held display request's end (MACHINES_DISPLAY_KEEP_AWAKE): ok when the machine took it, else why not.
+ * @param {{stdout: string, stderr: string, code: number|null}} r @returns {{ok: boolean, error: string|null}}
+ */
+export function heldResult(r) {
+  /** @type {*} */
+  let said = null;
+  try { said = extractResult(r.stdout); } catch { said = null; }
+  if (said?.ok === true) return { ok: true, error: null };
+  const why = said?.error || r.stderr.trim().split(/\r?\n/).slice(-1)[0] || `it ended with code ${r.code}`;
+  return { ok: false, error: String(why) };
+}
 
 /**
  * @typedef {{userId: string|null, log: string|null, settings: string|null}} StudioAccount
@@ -224,6 +239,15 @@ export function commands(run) {
       const r = await run(command, args, { ...o, binary: true });
       if (r.code !== 0 || r.problem) throw failure(r);
       return Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(String(r.stdout ?? ''), 'binary');
+    },
+    /**
+     * Runs it until signal aborts (RunOptions.hold) and answers what it printed; never throws for its exit.
+     * @param {string} command @param {string[]} args @param {AbortSignal} signal
+     * @returns {Promise<{stdout: string, stderr: string, code: number|null}>}
+     */
+    async held(command, args, signal) {
+      const r = await run(command, args, { hold: signal });
+      return { stdout: Buffer.isBuffer(r.stdout) ? r.stdout.toString('utf8') : String(r.stdout ?? ''), stderr: r.stderr ?? '', code: r.code };
     },
     /** @param {string} command @param {string[]} args @returns {Promise<number>} the pid */
     async detached(command, args) {

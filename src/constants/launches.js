@@ -685,6 +685,15 @@ export const STUDIO_HOST_ERROR_LINES = 3;
 export const STUDIO_HOST_STDERR_KEEP_CHARS = 4000;
 
 /**
+ * How long (ms) a held command (a run with `hold`, such as MACHINES_DISPLAY_KEEP_AWAKE's) gets to end by itself once
+ * its stdin closes, before it is killed.
+ *
+ * Why: over ssh the remote command ends when it reads the end of its input; a killed ssh can leave it running a little.
+ * v2: none
+ */
+export const STUDIO_HOST_HOLD_END_GRACE_MS = 5_000;
+
+/**
  * Characters of output quoted when a command printed no result.
  *
  * Why: Enough to see what came back instead of the marker (an error page, a login banner).

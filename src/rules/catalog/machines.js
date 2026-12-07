@@ -46,4 +46,13 @@ export default [
     applies: 'machine-reconnect', level: 'advanced',
     v2: 'lib/place-hosts.js:358-365 (os key; local = process.platform; remote: .app/ or /Applications/ = mac, mcp.bat, %LOCALAPPDATA% or \\Roblox = windows)',
   }),
+  defineRule({
+    id: 'machines.keepDisplayAwake', title: 'Keep the display on while test copies are open', group,
+    type: t.choice(['auto', 'on', 'off']), default: 'auto', scopes: ['machine'],
+    why: "A display that sleeps slows Studio's Play there. On, the gateway asks the machine to keep its display on while test copies are open, and stops when the last one closes; auto is on for Windows and off for a Mac (someone works on it).",
+    learnedFrom: { ref: 'MACHINES_DISPLAY_KEEP_AWAKE' },
+    applies: 'immediately', level: 'advanced',
+    appliesTo: ['open_test_copy', 'run_playtest'],
+    v2: 'none',
+  }),
 ];

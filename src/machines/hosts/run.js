@@ -3,7 +3,7 @@
 // a machine's OS side. Everything else in src/machines/hosts/ takes this as
 // an injected `run`, so tests pass a fake and never start anything.
 //
-// run(command, args, {input, timeoutMs, stallMs, binary, detached}):
+// run(command, args, {input, timeoutMs, stallMs, binary, detached, hold}):
 //   - answers {code, stdout, stderr, problem?} once the process has exited;
 //     problem says why the runner killed it (the time limit, or input that
 //     stopped being taken). It rejects only when the process can't start.
@@ -12,10 +12,12 @@
 //     of waiting out the whole time limit.
 //   - binary: stdout as raw bytes (a capture file); otherwise text, capped.
 //   - detached: started in its own process group, not waited for: {pid}.
+//   - hold: an AbortSignal; it runs with its stdin open and no time limit until the signal aborts, then its stdin
+//     ends and, if it is still running STUDIO_HOST_HOLD_END_GRACE_MS later, it is killed.
 // v2: lib/place-hosts.js:181-255 (execCapture, execBinary, execWithInput), 433-441 (detached spawn).
 import { spawn } from 'node:child_process';
 import {
-  STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_OUTPUT_MAX_BYTES, STUDIO_HOST_RUN_TIMEOUT_MS, STUDIO_HOST_STDERR_KEEP_CHARS,
+  STUDIO_HOST_HOLD_END_GRACE_MS, STUDIO_HOST_INPUT_CHUNK_BYTES, STUDIO_HOST_OUTPUT_MAX_BYTES, STUDIO_HOST_RUN_TIMEOUT_MS, STUDIO_HOST_STDERR_KEEP_CHARS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_DELIVER_STALL_MS } from '../../constants/testCopies.js';
 
@@ -27,7 +29,31 @@ import { TEST_COPIES_DELIVER_STALL_MS } from '../../constants/testCopies.js';
  * @returns {Run}
  */
 export function createProcessRunner({ spawnImpl = spawn } = {}) {
-  return (command, args, { input, timeoutMs = STUDIO_HOST_RUN_TIMEOUT_MS, stallMs = TEST_COPIES_DELIVER_STALL_MS, binary = false, detached = false } = {}) => {
+  return (command, args, { input, timeoutMs = STUDIO_HOST_RUN_TIMEOUT_MS, stallMs = TEST_COPIES_DELIVER_STALL_MS, binary = false, detached = false, hold } = {}) => {
+    if (hold) {
+      return new Promise((resolve, reject) => {
+        const child = spawnImpl(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        let stdout = '';
+        let stderr = '';
+        /** @type {NodeJS.Timeout|null} */
+        let kill = null;
+        const end = () => {
+          child.stdin?.end();
+          kill = setTimeout(() => { child.kill(); }, STUDIO_HOST_HOLD_END_GRACE_MS);
+          kill.unref?.();
+        };
+        child.stdin?.on('error', () => {}); // the close handler reports how it ended
+        child.stdout?.on('data', (/** @type {Buffer} */ chunk) => { stdout = (stdout + chunk).slice(-STUDIO_HOST_STDERR_KEEP_CHARS); });
+        child.stderr?.on('data', (/** @type {Buffer} */ chunk) => { stderr = (stderr + chunk).slice(-STUDIO_HOST_STDERR_KEEP_CHARS); });
+        child.once('error', (error) => { hold.removeEventListener('abort', end); reject(error); });
+        child.once('close', (code) => {
+          hold.removeEventListener('abort', end);
+          if (kill) clearTimeout(kill);
+          resolve({ code, stdout, stderr });
+        });
+        if (hold.aborted) end(); else hold.addEventListener('abort', end, { once: true });
+      });
+    }
     if (detached) {
       return new Promise((resolve, reject) => {
         // Its own process group, outside the gateway's job object: a gateway

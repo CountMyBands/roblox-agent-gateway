@@ -39,7 +39,11 @@ import {
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
 import {
-  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
+  MACHINES_DISPLAY_KEEP_AWAKE_BEAT_MS, MACHINES_DISPLAY_KEEP_AWAKE_EXPIRE_MS, MACHINES_DISPLAY_KEEP_AWAKE_FILE_WINDOWS, MACHINES_DISPLAY_KEEP_AWAKE_FLAGS, MACHINES_DISPLAY_KEEP_AWAKE_POLL_MS,
+  MACHINES_DISPLAY_KEEP_AWAKE_START_WAIT_MS, MACHINES_DISPLAY_LOGS_TO_SCAN, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
+} from '../../constants/machines.js';
+import {
+  MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult, heldResult,
   placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, userIdIn, writeLocalSettings, writtenPlace,
 } from './common.js';
 import { isTestCopyFile } from '../placeHost.js';
@@ -77,6 +81,8 @@ export function eitherPattern(a, b) {
   return `${a.slice(0, n)}(${a.slice(n)}|${b.slice(n)})`;
 }
 export const SIGN_IN_EVENTS = eitherPattern(SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS);
+/** Studio's display off/on lines (MACHINES_DISPLAY_ASLEEP_SKIPS), as one pattern. */
+export const DISPLAY_EVENTS = eitherPattern(MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON);
 
 // ------------------------------------------------------------ scripts
 
@@ -286,6 +292,90 @@ Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(SIGN_IN_EVENTS)}'|S
 '${MARK}true'`;
 
 /**
+ * MACHINES_DISPLAY_ASLEEP_SKIPS: how many Studios run (`STUDIOS <n>`), then each newest log's last display line, as
+ * `LOG <name>` and the line (features read it with machines/display.js parseDisplayScan).
+ */
+export const psDisplayScan = () => `$ErrorActionPreference='SilentlyContinue'
+'STUDIOS '+@(Get-Process ${STUDIO_PROCESS}).Count
+$d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
+Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}'}|Sort-Object LastWriteTime -Descending|Select-Object -First ${MACHINES_DISPLAY_LOGS_TO_SCAN}|%{
+'LOG '+$_.Name
+Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(DISPLAY_EVENTS)}'|Select-Object -Last 1|%{$l=$_.Line;$l.Substring(0,[Math]::Min(${STUDIO_HOST_SIGN_IN_LINE_CHARS},$l.Length))}}
+'${MARK}true'`;
+
+/** MACHINES_DISPLAY_KEEP_AWAKE: the display request itself; $r is not 0 when Windows took it. */
+const PS_KEEP_DISPLAY_ON = `Add-Type -Namespace RagDisplay -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+$r=[RagDisplay.Power]::SetThreadExecutionState([uint32]${MACHINES_DISPLAY_KEEP_AWAKE_FLAGS})`;
+
+/**
+ * MACHINES_DISPLAY_KEEP_AWAKE on this PC (the gateway runs in the user's session): the request, {ok}, then its input
+ * read to the end; the request ends with it.
+ */
+export const psDisplayHold = () => `$ErrorActionPreference='Stop'
+try{${PS_KEEP_DISPLAY_ON}}catch{'${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=$false;error=$_.Exception.Message});exit}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=($r -ne 0)})
+foreach($l in $input){}`;
+
+const HOLD_BELOW = below(MACHINES_DISPLAY_KEEP_AWAKE_FILE_WINDOWS, LOCAL_APP_DATA);
+const STATUS_POLL_MS = 250; // not-a-rule: how often the start script looks for the helper's status file
+
+/**
+ * MACHINES_DISPLAY_KEEP_AWAKE on a PC over ssh: the helper that runs in the logged-on user's session. It makes the
+ * request, writes ok/refused/error to the status file, and keeps it while the heartbeat file is fresh. One per session.
+ */
+export const psDisplayHelper = () => `$ErrorActionPreference='Stop'
+$f=Join-Path $env:LOCALAPPDATA '${psLiteral(HOLD_BELOW)}'
+$s=$f+'.status'
+$m=New-Object Threading.Mutex($false,'Local\\RagDisplayHold')
+if(-not $m.WaitOne(0)){Set-Content -LiteralPath $s -Value 'ok';exit}
+try{${PS_KEEP_DISPLAY_ON}
+Set-Content -LiteralPath $s -Value $(if($r -ne 0){'ok'}else{'Windows refused the display request'})
+while((Test-Path -LiteralPath $f) -and ((Get-Date)-(Get-Item -LiteralPath $f).LastWriteTime).TotalMilliseconds -lt ${MACHINES_DISPLAY_KEEP_AWAKE_EXPIRE_MS}){Start-Sleep -Milliseconds ${MACHINES_DISPLAY_KEEP_AWAKE_POLL_MS}}
+}catch{Set-Content -LiteralPath $s -Value $_.Exception.Message}finally{$m.ReleaseMutex()}`;
+
+/**
+ * Starts psDisplayHelper in the logged-on user's session, windowless (conhost --headless), through a one-shot
+ * Interactive scheduled task as psInteractiveLaunch does, with a fresh heartbeat; answers {ok, error} from its status.
+ */
+export const psDisplayHelperStart = () => `$ErrorActionPreference='Stop'
+if(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){${psError(STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE)};exit}
+$f=Join-Path $env:LOCALAPPDATA '${psLiteral(HOLD_BELOW)}'
+$s=$f+'.status'
+$p=$f+'.ps1'
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $f)|Out-Null
+Set-Content -LiteralPath $p -Value (${psDecode(psDisplayHelper())}) -Encoding UTF8
+Set-Content -LiteralPath $f -Value ''
+Remove-Item -LiteralPath $s -Force -ErrorAction SilentlyContinue
+$n='${STUDIO_HOST_REMOTE_TASK_PREFIX}'+[guid]::NewGuid().ToString('N')
+$a=New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ('--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$p+'"')
+$u=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
+$o=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
+Register-ScheduledTask -TaskName $n -Action $a -Principal $u -Settings $o -Force|Out-Null
+try{Start-ScheduledTask -TaskName $n;Start-Sleep -Seconds ${STUDIO_HOST_REMOTE_TASK_HOLD_SECONDS}}finally{Unregister-ScheduledTask -TaskName $n -Confirm:$false}
+$w=0;while(-not (Test-Path -LiteralPath $s) -and $w -lt ${MACHINES_DISPLAY_KEEP_AWAKE_START_WAIT_MS}){Start-Sleep -Milliseconds ${STATUS_POLL_MS};$w+=${STATUS_POLL_MS}}
+$t=if(Test-Path -LiteralPath $s){(Get-Content -LiteralPath $s -Raw).Trim()}else{'the helper did not start'}
+'${MARK}'+(ConvertTo-Json -Compress -InputObject @{ok=($t -eq 'ok');error=$(if($t -eq 'ok'){$null}else{$t})})`;
+
+/**
+ * Waits one MACHINES_DISPLAY_KEEP_AWAKE_BEAT_MS, or until signal aborts; true when it is time for the next heartbeat.
+ * @param {AbortSignal} signal @returns {Promise<boolean>}
+ */
+const realBeat = (signal) => new Promise((resolve) => {
+  if (signal.aborted) { resolve(false); return; }
+  const stop = () => { clearTimeout(timer); resolve(false); };
+  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(true); }, MACHINES_DISPLAY_KEEP_AWAKE_BEAT_MS);
+  signal.addEventListener('abort', stop, { once: true });
+});
+
+/**
+ * The heartbeat for psDisplayHelper, as a cmd command (cheaper than PowerShell): freshened, or deleted to end it. No
+ * redirection: the ssh user's shell may be PowerShell, which refuses cmd's `>nul` (seen on home).
+ */
+export const cmdDisplayBeat = () => `cmd /d /c copy /y nul "%LOCALAPPDATA%\\${HOLD_BELOW}"`;
+/** @see cmdDisplayBeat */
+export const cmdDisplayRelease = () => `cmd /d /c del /q "%LOCALAPPDATA%\\${HOLD_BELOW}"`;
+
+/**
  * A test copy's bytes come in on stdin as base64 lines (base64Lines).
  * Copies older than a few days go first.
  * @param {string} name
@@ -442,6 +532,31 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
     },
 
     async scanSignIn() { return powershell(psSignInScan()); },
+
+    async scanDisplay() { return powershell(psDisplayScan()); },
+
+    // MACHINES_DISPLAY_KEEP_AWAKE. Here the gateway is in the user's session, so a held PowerShell makes the request; over
+    // ssh (session 0, whose request Windows ignores) a helper starts in the user's session and lives on a heartbeat.
+    async holdDisplay(signal, { beat = realBeat } = {}) {
+      if (!remote) {
+        const [command, args] = powershellCall(psDisplayHold());
+        return heldResult(await cmd.held(command, args, signal));
+      }
+      const via = /** @type {(c: string) => [string, string[]]} */ (ssh);
+      /** @type {*} */
+      let started = null;
+      try { started = extractResult(await powershell(psDisplayHelperStart())); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+      if (started?.error || started?.ok !== true) {
+        await cmd.text(...via(cmdDisplayRelease())).catch(() => '');
+        return { ok: false, error: String(started?.error || 'the helper did not start') };
+      }
+      try {
+        while (!signal.aborted && await beat(signal)) await cmd.text(...via(cmdDisplayBeat())).catch(() => '');
+      } finally {
+        await cmd.text(...via(cmdDisplayRelease())).catch(() => '');
+      }
+      return { ok: true, error: null };
+    },
 
     // On this PC from its files; on a remote PC over ssh (STUDIO_MCP_SETTING per account, 64a004e: a PC that signs
     // into a new Roblox account gets Studio's MCP server switched on there too).

@@ -32,10 +32,11 @@ import {
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_MAC, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS } from '../../constants/testCopies.js';
 import {
-  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, parseAccountScan, parseElapsed, placeFromCommandLine,
+  MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, heldResult, parseAccountScan, parseElapsed, placeFromCommandLine,
   protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, writeLocalSettings, writtenPlace,
 } from './common.js';
-import { SIGN_IN_EVENTS } from './windows.js';
+import { DISPLAY_EVENTS, SIGN_IN_EVENTS } from './windows.js';
+import { MACHINES_DISPLAY_LOGS_TO_SCAN } from '../../constants/machines.js';
 import { isTestCopyFile } from '../placeHost.js';
 
 /**
@@ -116,6 +117,13 @@ export function macStopAll(pids) {
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
+
+/** MACHINES_DISPLAY_ASLEEP_SKIPS: as windows.js psDisplayScan, `STUDIOS <n>`, then `LOG <name>` and its last display line. */
+export const macDisplayScan = () => `echo "STUDIOS $(pgrep -x ${shQuote(MAC_PROCESS)} | wc -l | tr -d ' ')"; d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${MACHINES_DISPLAY_LOGS_TO_SCAN} | while IFS= read -r f; do `
+  + `echo "LOG $f"; grep -E ${shQuote(DISPLAY_EVENTS)} "$f" | tail -1 | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
+
+/** MACHINES_DISPLAY_KEEP_AWAKE: caffeinate -d until this command's input ends. */
+export const macDisplayHold = () => `caffeinate -d & p=$!; echo '${MARK}{"ok":true}'; cat >/dev/null; kill $p 2>/dev/null`;
 
 /**
  * The account Studio's newest logs name (the newest log with a match), and
@@ -265,6 +273,13 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
     },
 
     async scanSignIn() { return sh(macSignInScan()); },
+
+    async scanDisplay() { return sh(macDisplayScan()); },
+
+    async holdDisplay(signal) {
+      const [command, args] = shCall(macDisplayHold());
+      return heldResult(await cmd.held(command, args, signal));
+    },
 
     async readStudioAccount() {
       if (ssh) return parseAccountScan(await sh(macStudioAccount()));
