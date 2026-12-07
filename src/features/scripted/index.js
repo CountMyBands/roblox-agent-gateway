@@ -118,6 +118,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string} [intent]
  * @property {Record<string, *>} [rawArgs]
  * @property {string} [session]
+ * @property {string} [runId]  the run's id: the line's decisions name it, so their order can be followed run by run
  * @property {(text: string) => void} [progress]  the run's progress line (the caller's keep-alive while anyone waits on it)
  * @property {() => boolean} [started]  the run has a copy (it no longer ends for an update)
  * @property {() => void} [placed]      a copy's share is queued or opening: an async call may answer now
@@ -345,7 +346,7 @@ export function createFeature(ctx) {
       running += 1;
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS', action: 'other',
-        summary: `${next.label} takes a free copy slot ahead of ${head.label}, which waits for all ${head.weight} of its own (${head.backfilled} of at most ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS} runs let ahead of it)`,
+        summary: `${next.label} ran ahead of the multi-client run ${head.label} while it waited for ${head.weight} slots, in a slot that would have sat free (${head.backfilled} of at most ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS} runs let ahead of it)`,
         detail: { label: next.label, ahead: head.label, backfilled: head.backfilled, running },
       });
       next.resolve(null);
@@ -899,7 +900,10 @@ export function createFeature(ctx) {
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
     let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 && weight === 1 ? takeWarm(project.id, setup) : null;
-    if (!reuse) reuse = await takeSlot(label, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
+    // In line, the run is named with its id: many runs of one game wait at once, and the line's decisions (holds,
+    // runs let ahead, hand-offs) must say which one moved.
+    const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
+    if (!reuse) reuse = await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
     const slotAt = now();
     /** @type {string|null} */
     let target = null;
@@ -1448,7 +1452,7 @@ export function createFeature(ctx) {
       for (const sink of [...entry.sinks]) { try { sink(`${record.id}: ${text}${tail}`); } catch { /* a caller gone */ } }
     };
     progress('starting');
-    const runCtx = { ...callCtx, progress, started: () => record.copies.length > 0, placed, groups: entry.groups };
+    const runCtx = { ...callCtx, runId: record.id, progress, started: () => record.copies.length > 0, placed, groups: entry.groups };
     activity.event({ type: 'run-playtest', message: `${record.label} started${record.intent ? ` (${record.intent})` : ''}` });
     const onOpened = (/** @type {string} */ target) => { record.copies.push(target); };
     const go = async () => {

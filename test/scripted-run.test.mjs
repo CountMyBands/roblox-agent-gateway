@@ -1350,7 +1350,10 @@ test('while a multi-client run at the front waits for all its slots, PLAYTESTS_S
   await until(() => s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES' && e.action === 'hold').length >= 1);
   const backfills = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS');
   assert.equal(backfills.length, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
-  assert.match(backfills[0].summary, /takes a free copy slot ahead of run_playtest Game, which waits for all 3 of its own \(1 of at most 2 runs let ahead of it\)/);
+  // Each names both runs by id, so the order can be followed in Activity (orchestrator, 2026-12-07).
+  assert.deepEqual(backfills.map((e) => e.summary), [b, c].map((run, i) => `run_playtest Game (${run.run}) ran ahead of the multi-client run run_playtest Game (${duel.run}) while it waited for 3 slots, in a slot that would have sat free (${i + 1} of at most 2 runs let ahead of it)`));
+  // Holds name the run too.
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' && e.summary.startsWith(`run_playtest Game (${duel.run}) waits in line for 3 copy slots`)));
   assert.equal(s.feature.summary().running, 3, 'the free slots are used');
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(opened(), 3, 'no fourth copy: the line drains for the multi-client run');
