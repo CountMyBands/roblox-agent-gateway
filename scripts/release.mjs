@@ -25,6 +25,7 @@
 //   npm run release -- --mac <id>      the Mac to build on (machines.json id; default agent)
 //   npm run release -- --force         a new version even when nothing shippable changed
 //   npm run release -- --ref <commit>  another commit than HEAD
+//   npm run release -- --plan          only say what it would do (version, what it would build), then stop
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -124,6 +125,10 @@ let stagedManifest = null;
 try { stagedManifest = JSON.parse(fs.readFileSync(path.join(staged, "latest.json"), "utf8")); } catch {}
 const todo = DRY ? WANT : missingPlatforms(WANT, stagedManifest);
 say(`${plan.action === "new" ? "new version" : "this commit's version"} ${V} for ${sha.slice(0, 7)}${todo.length ? `; building ${todo.join(" + ")}` : "; already staged"}`);
+// The tag decides, not latest.json's commit: after a history rewrite (2026-12-07) the tag moved to the new commit
+// while the staged and archived latest.json still name the old one, the same files.
+if (stagedManifest?.commit && stagedManifest.commit !== sha) say(`(its latest.json names ${String(stagedManifest.commit).slice(0, 7)}, the commit it was built from before the history was rewritten)`);
+if (flag("--plan")) process.exit(0);
 
 // ------------------------------------------------------------------ the builds
 

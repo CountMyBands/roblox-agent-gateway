@@ -223,9 +223,9 @@ try {
   const wanted = JSON.parse(fs.readFileSync(path.join(ROOT, "node_modules", "electron", "package.json"), "utf8")).version;
   localElectron = fs.readFileSync(path.join(electronDist, "version"), "utf8").trim() === wanted && fs.existsSync(path.join(electronDist, "electron.exe"));
 } catch {}
-// The version: the newest release tag CI made at or before HEAD (release.yml tags v3.0.<run number>), so the hub
-// says the same number as the Mac and paired devices. package.json's own version (3.0.0) is only the base CI
-// stamps from. Ahead of the tag, buildCommit still says exactly what runs. Only shown on the hub: its app never
+// The version: the newest release tag at or before HEAD (`npm run release`, run just before this, tags v3.0.<n>), so
+// the hub says the same number as the Mac and paired devices, and offers them that release. package.json's own
+// version (3.0.0) is only the base the release counts from. Ahead of the tag, buildCommit still says exactly what runs. Only shown on the hub: its app never
 // self-updates (app/updater.js runs on paired devices).
 spawnSync("git", ["fetch", "--quiet", "--tags"], { cwd: ROOT, windowsHide: true, timeout: 20_000 });
 const releaseTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD").stdout.trim();
