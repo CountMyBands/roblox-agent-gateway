@@ -127,13 +127,25 @@ test('Split inspector words: how long a window has synced, a place of a game as 
 
 test('Split inspector layout: a table per machine (Project, Syncing to, Branch, State) and a docked inspector with the drawer extras folded in', () => {
   const js = fs.readFileSync(new URL('../dashboard/views/projects.js', import.meta.url), 'utf8');
+  const panel = fs.readFileSync(new URL('../dashboard/views/projectPanel.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
   for (const col of ['Project', 'Syncing to', 'Branch', 'State']) assert.ok(js.includes(`'${col}')`), col);
-  assert.match(js, /h\('aside', \{ class: 'pj-ins', 'data-project': p\.id/, 'the inspector');
-  for (const word of ["'Window ›'", "'Sync ›'", "'Open folder'", "'Log'", "'Remove'", "'Places'", "'Recent log'", "'Full log ›'", "'Technical ▸'", "'Open in Studio'"]) assert.ok(js.includes(word), word);
-  assert.doesNotMatch(js, /'Not syncing'/, 'an idle project never says Not syncing');
+  assert.match(panel, /h\('div', \{ class: 'pj-ins', 'data-project': p\.id, role: 'complementary'/, 'the inspector');
+  for (const word of ["'Window ›'", "'Open folder'", "'Log'", "'Remove'", "'Synced window'", "'Move here'", "'Disconnect'", "'Places'", "'Recent log'", "'Full log ›'", "'Technical ▸'", "'Open in Studio'"]) assert.ok(panel.includes(word), word);
+  assert.doesNotMatch(panel, /'Not syncing'|'Sync ›'/, 'an idle project never says Not syncing; the windows are in the inspector, no jump to Devices');
   assert.match(css, /\.pj-item\.open \.pj-row \{ background: var\(--raised\); box-shadow: inset 3px 0 0 var\(--accent\); \}/, 'the picked row: raised, a green edge');
   assert.match(css, /@container pj \(max-width: 1080px\)/, 'a narrow window: the inspector lies over the list');
+});
+
+test('one project inspector for Projects and Devices (the user 2026-12-07: "make it so the side bar is the same")', () => {
+  const js = fs.readFileSync(new URL('../dashboard/views/projects.js', import.meta.url), 'utf8');
+  const dv = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../dashboard/views/projects.css', import.meta.url), 'utf8');
+  for (const src of [js, dv]) assert.match(src, /import \{ projectPanel[^}]*\} from '\.\/projectPanel\.js';/);
+  assert.match(js, /const ins = panel\.view\(now\);/, 'Projects docks it beside the table');
+  assert.match(dv, /render\(panelEl, projPanel\.view\(Date\.now\(\)\)\);/, "Devices shows it in its 384 px panel");
+  assert.doesNotMatch(dv, /View in Projects|runRojoSync|runRojoServer|loadPicker/, "Devices' own project panel is gone");
+  assert.match(css, /\.dv-panel \.pj-ins \{/);
 });
 
 // ------------------------------------------------------------ in a browser, on a real gateway
