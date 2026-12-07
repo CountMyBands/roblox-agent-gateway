@@ -93,27 +93,32 @@ export function rojoMark(size = 14) {
 export const SYNC_RETRY_WARN_TRIES = 3;
 
 /**
- * How loud a dropped Rojo sync is (the user 2026-12-06: "why are these warnings tho what if i just dont want to sync right
- * now"): quiet (null: grey "Not syncing", no banner, border or header alert) unless the gateway really is reconnecting
- * it and has failed SYNC_RETRY_WARN_TRIES times, or an agent's run needs it (needed). Never red.
- * @param {{retrying?: boolean, tries?: number, needed?: boolean}|null|undefined} sd @returns {'warn'|null}
+ * How loud a dropped Rojo sync is: amber only when the user has to do something (the user 2026-12-06: "what if i just dont
+ * want to sync right now"; 2026-12-07: "Why does it say it needs to sync if its already syncing"). null (grey, no
+ * banner, border or header alert) while the gateway reconnects it by itself, waiting for Play to end (waitingPlay)
+ * included, however many runs need it. 'warn' when its reconnects keep failing (SYNC_RETRY_WARN_TRIES), or when the
+ * gateway won't reconnect it and a test copy was made since it dropped (needed). Never red.
+ * @param {{retrying?: boolean, tries?: number, needed?: boolean, waitingPlay?: boolean}|null|undefined} sd @returns {'warn'|null}
  */
 export function syncDownLoud(sd) {
   if (!sd) return null;
-  return sd.needed || (sd.retrying && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES) ? 'warn' : null;
+  if (sd.retrying) return !sd.waitingPlay && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES ? 'warn' : null;
+  return sd.needed ? 'warn' : null;
 }
 
 /**
- * A dropped sync's status word, tip and tone. "Reconnecting" only while the gateway really reconnects (retrying).
- * @param {{retrying?: boolean, tries?: number, needed?: boolean}} sd @param {string} other the project, or the window it synced into
+ * A dropped sync's status word, tip and tone. "Reconnecting" only while the gateway really reconnects (retrying);
+ * "Resumes after Play" while that waits for its window to leave Play (waitingPlay). An amber tip says what to do.
+ * @param {{retrying?: boolean, tries?: number, needed?: boolean, waitingPlay?: boolean}} sd @param {string} other the project, or the window it synced into
  * @returns {{word: string, tip: string, tone: 'warn'|'idle'}}
  */
 export function syncDownStatus(sd, other) {
   if (syncDownLoud(sd)) {
-    return sd.retrying && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES
-      ? { word: 'Sync retrying', tip: `Reconnecting ${other} keeps failing (${sd.tries} tries)`, tone: 'warn' }
-      : { word: 'Sync needed', tip: `An agent's run needs the sync with ${other}`, tone: 'warn' };
+    return sd.retrying
+      ? { word: 'Sync retrying', tip: `Reconnecting ${other} keeps failing (${sd.tries} tries). Reconnect it by hand, or check its Rojo server`, tone: 'warn' }
+      : { word: 'Sync needed', tip: `Test copies made since it dropped may have old code. Reconnect the sync with ${other}`, tone: 'warn' };
   }
+  if (sd.retrying && sd.waitingPlay) return { word: 'Resumes after Play', tip: `The sync with ${other} is paused while the window is in Play; it reconnects by itself in Edit`, tone: 'idle' };
   return sd.retrying
     ? { word: 'Reconnecting', tip: `The sync with ${other} dropped; the gateway is reconnecting it`, tone: 'idle' }
     : { word: 'Not syncing', tip: `Not syncing with ${other}`, tone: 'idle' };

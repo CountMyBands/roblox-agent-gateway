@@ -199,6 +199,7 @@ test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in
   assert.equal(waits.length, 1, 'said once, not per report');
   assert.match(waits[0].summary, /^Jungle Base is in Play: reconnecting Jungle Base waits until it is back in Edit \(its lease is kept\)$/);
   assert.equal(w.entry().syncDown.retrying, true, 'still down, and still being reconnected');
+  assert.equal(w.entry().syncDown.waitingPlay, true, 'Devices shows "Resumes after Play" in grey, nothing for the user to do');
 
   // the user stops Play: the next look reconnects it, with every try still left.
   w.win.mode = 'Edit';

@@ -437,13 +437,15 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * A project's sync that is down now (ROJO_SYNC_DOWN_ALERT_MS passed), for Devices and Projects (syncDown), or null.
    * retrying: the gateway is reconnecting it now (reconnects); false is a quiet drop, unless needed: a test copy of the
-   * project was opened since it dropped.
-   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number, needed: boolean}|null}
+   * project was opened since it dropped. waitingPlay: its window is in Play, and the reconnect waits until it is back in
+   * Edit (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT): nothing for the user to do.
+   * @param {string} projectId @returns {{studioId: string, label: string|null, machine: string, since: string, retrying: boolean, tries: number, needed: boolean, waitingPlay: boolean}|null}
    */
   function downOf(projectId) {
     const d = downs.get(projectId);
     if (!d || now() - d.since < ROJO_SYNC_DOWN_ALERT_MS) return null;
-    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying: reconnects(d), tries: d.tries, needed: d.needed };
+    const retrying = reconnects(d);
+    return { studioId: d.studioId, label: d.label, machine: d.machine, since: new Date(d.since).toISOString(), retrying, tries: d.tries, needed: d.needed, waitingPlay: retrying && d.waitingPlay === true };
   }
 
   /**

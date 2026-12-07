@@ -351,7 +351,7 @@ export function projectPanel({ ctx, hub, lib: libIn, onChange, onClose, onMutate
       const loud = syncDownLoud(sd);
       const where = sd.label || sd.studioId || 'its window';
       top = h('div', { class: 'pj-sb-top' },
-        h('div', { class: 'pj-sb-meta' }, h('b', { class: loud ? 'warn' : null }, sd.retrying ? `Reconnecting to ${where}…` : `Last in ${where}`), loud ? h('span', null, syncDownStatus(sd, where).tip) : null),
+        h('div', { class: 'pj-sb-meta' }, h('b', { class: loud ? 'warn' : null }, sd.waitingPlay ? `Resumes after Play in ${where}` : sd.retrying ? `Reconnecting to ${where}…` : `Last in ${where}`), loud ? h('span', null, syncDownStatus(sd, where).tip) : null),
         sd.retrying || sd.gone || !hub ? null : h('button', {
           class: 'btn small', type: 'button', disabled: busy === 'sync' || p.state !== 'running',
           onclick: () => void runSync(p, { action: 'move', target_studio_id: sd.studioId }),

@@ -32,6 +32,9 @@
 //                 while its Studios are listed through MCP.
 //   --stale-state  the "Wave 3 check" copy stops answering; with --machines 6, Build PC's link drops after its
 //                 windows were listed (what Devices may still claim once a machine went away).
+//   --sync-paused  hollow-game's sync into the hub's Hollow Game dropped while that window is in Play (a deploy cut its
+//                 socket), so the gateway reconnects it once the window is back in Edit; a run_playtest copy of it was
+//                 made since (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT; grey "Resumes after Play").
 //   --stale-link  MacBook's Studio updated under its link ("Client proxy is out of date"), which waits for a
 //                 playtest there to end before it restarts by itself (MACHINES_STALE_LINK_RESTART).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
@@ -65,6 +68,7 @@ const OBSERVE = args.includes('--observe');
 const STALE_STATE = args.includes('--stale-state');
 const STALE = SIX && args.includes('--stale-sign-in');
 const STALE_LINK = args.includes('--stale-link');
+const SYNC_PAUSED = args.includes('--sync-paused');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -399,6 +403,14 @@ try {
   // Rojo: hollow-game syncs into the hub's Hollow Game (the user's move, through the picker); diamond-dig serves, idle.
   await waitFor(() => gw.features.rojo.api.list().every((p) => p.state === 'running'), 10000, 'Rojo projects to run').catch(() => {});
   await api('POST', '/rojo/projects/hollow-game/sync', { action: 'move', target_studio_id: 'win:harbor' });
+  if (SYNC_PAUSED) {
+    // What the Rojo feature reports while that reconnect waits for Edit (sync.downOf), shown on the map as it is.
+    const map = gw.features.rojo.api.map;
+    const since = new Date(Date.now() - 4 * MINUTE).toISOString();
+    gw.features.rojo.api.map = (...a) => map(...a).map((/** @type {*} */ e) => (e.project === 'hollow-game'
+      ? { ...e, syncing: e.syncing ? { ...e.syncing, connected: false } : e.syncing, syncDown: { studioId: 'win:harbor', label: 'Hollow Game', machine: 'win', since, retrying: true, tries: 0, needed: true, waitingPlay: true } }
+      : e));
+  }
 
   // Agents at work, and a few refusals (gateway decisions) on the way.
   await call('execute_luau', { target_studio_id: 'win:dig', datamodel_type: 'Edit', code: 'return #workspace.Loot:GetChildren()', intent: 'Count the loot tables in Diamond Dig' });

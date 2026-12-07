@@ -701,7 +701,8 @@ export function buildModel(map, now = Date.now()) {
       laptop: /macbook|laptop/i.test(m.label || ''),
     };
   });
-  const syncs = rojo.filter((r) => r.host && holderOf(r)).map((r) => ({ project: r.project, from: r.project, to: holderOf(r), host: r.host, link: syncLink(r, now) }));
+  // A dropped sync is never drawn live, even while its lease is kept: 'paused' while it waits for Play to end, else 'down'.
+  const syncs = rojo.filter((r) => r.host && holderOf(r)).map((r) => ({ project: r.project, from: r.project, to: holderOf(r), host: r.host, link: r.syncDown ? (r.syncDown.waitingPlay ? 'paused' : 'down') : syncLink(r, now) }));
   return { columns, syncs, gateway: map.gateway ?? {}, hub: map.hub };
 }
 
@@ -1537,7 +1538,7 @@ export async function mount(ctx) {
 
     if (r.kind === 'rojo') {
       const btn = h('button', {
-        class: `dv-row pj ${tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : r.holder ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
+        class: `dv-row pj ${tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : r.holder && !r.syncDown ? 'use' : 'idle'}${isSel ? ' sel' : ''}`,
         'data-row': `rojo:${r.id}`,
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', r.id); },
       }, icon('folder'), h('span', { class: 'nm' }, r.name), badge ? h('span', { class: 'r' }, badge) : null);
@@ -1548,7 +1549,7 @@ export async function mount(ctx) {
         }, icon('arrowUpRight')));
     }
 
-    const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length ? 'sync' : tone === 'idle' ? 'idle' : '';
+    const cls = tone === 'crit' ? 'crit' : tone === 'warn' ? 'warn' : tone === 'use' ? 'use' : r.holds?.length && !r.syncDown ? 'sync' : tone === 'idle' ? 'idle' : '';
     const kindKey = r.kind === 'copy' ? 'copy' : 'studio';
     const fromText = r.from ? (r.sessionNote?.text ? `${r.from} · ${r.sessionNote.text}` : r.from) : (r.sessionNote?.text ?? '');
     const rightIcon = badge;
@@ -1649,7 +1650,7 @@ export async function mount(ctx) {
       // Its chip: a round grey R on its own arrow ("Syncing" in its tooltip), small enough for the gap between cards.
       const el = h('button', {
         class: `dv-lk rojo dot${hi ? ' hi' : ''}`, style: { left: `${mx}px`, top: `${my}px` },
-        'data-tip': live ? 'Syncing · click to manage' : s.link === 'connecting' ? 'Connecting · click to manage' : 'Not syncing · click to manage', 'aria-label': live ? 'Syncing' : 'Not syncing',
+        'data-tip': live ? 'Syncing · click to manage' : s.link === 'connecting' ? 'Connecting · click to manage' : s.link === 'paused' ? 'Resumes after Play · click to manage' : 'Not syncing · click to manage', 'aria-label': live ? 'Syncing' : s.link === 'paused' ? 'Paused for Play' : 'Not syncing',
         onclick: (e) => { e.stopPropagation(); selectThing('rojo', s.project); },
       }, rojoMark(12));
       pills.append(el);
@@ -1687,7 +1688,7 @@ export async function mount(ctx) {
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText))
             : h('span', { class: 'nm' }, r.name),
-          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
+          h('span', { class: 'r' }, r.kind === 'rojo' && r.holder && !r.syncDown ? h('span', { 'data-tip': 'Syncing', 'aria-label': 'Syncing' }, rojoMark(12)) : statusBadge(r.status))));
         }))) : null);
       // health first (one plain line + its fix), then alerts health doesn't cover; the gateway's longer sentences go under Technical.
       const issues = machineIssues(m);
@@ -1888,6 +1889,8 @@ export async function mount(ctx) {
       if (stateBits.length) stateBits.push(h('span', { class: 'muted' }, '·'));
       // The R in the facts' grey, drawn like Settings' Rojo icon (Rojo red stays on the map's Syncing pill).
       stateBits.push(rojoMark(11), h('button', { class: 'tcard-link', onclick: () => selectThing('rojo', syncedRojo.project, { prev: { kind: sel.kind, id: sel.id } }) }, syncedRojo.name || syncedRojo.project));
+      // Its sync dropped (the lease is kept while the gateway reconnects it): never shown as if it syncs.
+      if (syncedRojo.syncDown?.studioId === studioId) stateBits.push(h('span', { class: 'muted' }, syncedRojo.syncDown.waitingPlay ? ' · paused for Play' : ' · not syncing'));
     }
 
     render(panelEl,
@@ -1935,7 +1938,7 @@ export async function mount(ctx) {
           }
           // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
           return h('div', { class: 'dv-sync-off' },
-            h('span', null, rojoMark(11), sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
+            h('span', null, rojoMark(11), sd.waitingPlay ? ` ${proj} resumes after Play` : sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
             sd.retrying || !hub ? null : h('button', {
               class: 'btn small', disabled: busy,
               onclick: () => void reconnectSync(droppedRojo.project, studioId),
