@@ -113,11 +113,11 @@ test('Split inspector words: how long a window has synced, a place of a game as 
   assert.equal(P.syncedFor(null, now), '');
   assert.deepEqual(P.placeTitle("[Game] Dart Fishin'"), { title: "Dart Fishin'", place: 'Game' });
   assert.deepEqual(P.placeTitle('Jungle Base'), { title: 'Jungle Base', place: null });
-  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', level: 'fine', tip: null });
-  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', level: 'fine', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'syncing' }), { word: 'Syncing', tone: '', key: null, level: 'fine', tip: null });
+  assert.deepEqual(P.stateWord({ state: 'stopped' }), { word: 'Stopped', tone: '', key: null, level: 'fine', tip: null });
   // The same four levels as Devices (the user 2026-12-07): amber Needs you, never red.
-  assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).tone], ['needs', 'warn'], 'a failed start needs the user, amber');
-  assert.deepEqual([P.stateWord({ state: 'missing' }).word, P.stateWord({ state: 'missing' }).level], ['Folder missing', 'needs']);
+  assert.deepEqual([P.stateWord({ state: 'error', detail: 'Port in use' }).level, P.stateWord({ state: 'error' }).key], ['critical', 'rojoFailed'], 'a failed start: red, its own icon');
+  assert.deepEqual([P.stateWord({ state: 'missing' }).word, P.stateWord({ state: 'missing' }).level, P.stateWord({ state: 'missing' }).key], ['Folder missing', 'critical', 'folderMissing']);
   assert.equal(P.stateWord({ state: 'running', connecting: true }).word, 'Connecting…');
   assert.deepEqual([P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).tone, P.stateWord({ state: 'running', syncDown: { retrying: false, label: 'Hollow Game' } }).level], ['', 'fine'], 'a dropped sync stays grey');
   assert.equal(P.stateWord({ state: 'running', syncDown: { retrying: true, waitingPlay: true, tries: 1, label: 'Hollow Game' } }).level, 'fixing', 'paused for Play: grey Fixing itself');

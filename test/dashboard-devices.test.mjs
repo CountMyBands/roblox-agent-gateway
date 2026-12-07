@@ -111,13 +111,13 @@ test('status words: In use beats everything calm; copies count down; every other
   for (const s of [D.windowStatus({ inUse: true }, { now: NOW }), closing, broken]) assert.ok(s.tip, 'every status word has a tooltip');
 });
 
-test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing itself, Needs you or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
+test('machine levels (the user 2026-12-07: "many of them overlap"; "for signed out thats a critical error so it should be red"): Fine, Fixing itself, Needs you, Critical or Offline; one top problem per machine with a short line and one button, the rest under Technical; when fine no counts', () => {
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   const c0 = { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW };
   const levelOf = (/** @type {*} */ m) => D.machineState(m, c0).level;
   const out = D.machineState({ ...base, signIn: 'signed_out' }, { ...c0, studios: 1 });
-  assert.equal(out.level, 'needs');
-  assert.deepEqual(out.problems.map((p) => [p.line, p.button]), [['Sign in to Studio there', 'recheckSignIn']]);
+  assert.equal(out.level, 'critical', 'signed out stops the machine working: red');
+  assert.deepEqual(out.problems.map((p) => [p.key, p.line, p.button]), [['signedOut', 'Sign in to Studio there', 'recheckSignIn']]);
   const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, c0);
   assert.equal(down.level, 'offline');
   assert.equal(down.error.word, 'Not connected · 4 min');
@@ -134,19 +134,28 @@ test('machine levels (the user 2026-12-07: "many of them overlap"): Fine, Fixing
   assert.equal(levelOf({ ...base, state: 'connecting' }), 'fixing', 'a first connect fixes itself');
   // Two problems: the panel's banner shows the first, the other goes under Technical.
   const two = D.machineState({ ...base, signIn: 'signed_out', linkRefresh: { card: 'Restarts after runs', since: null, waitingFor: [] } }, c0);
-  assert.deepEqual(two.problems.map((p) => p.level), ['needs', 'fixing']);
+  assert.deepEqual(two.problems.map((p) => p.level), ['critical', 'fixing']);
+  // Worst first: an old plugin (amber) after Studio MCP off (red), whatever order the gateway sends them in.
+  const mixed = D.machineProblems({ ...base, health: { reason: 'pluginOld', text: 'old' }, alerts: [{ id: 'studioMcpOff', text: 'off' }] });
+  assert.deepEqual(mixed.map((p) => [p.key, p.level]), [['studioMcpOff', 'critical'], ['pluginOld', 'needs']]);
   for (const p of [...two.problems, ...timedOut.problems, ...asleep.problems]) assert.ok(p.line.split(' ').length <= 6, `"${p.line}": six words at most`);
-  // Map rows: an amber icon for what the user must do, a grey one for what fixes itself, nothing extra when fine.
-  assert.equal(D.rowLevel({ word: 'Old plugin', tone: 'crit' }), 'needs');
-  assert.equal(D.rowLevel({ word: 'Sync needed', tone: 'warn' }), 'needs');
-  assert.equal(D.rowLevel({ word: 'Resumes after Play', tone: 'idle' }), 'fixing', 'a sync paused for Play comes back by itself');
-  assert.equal(D.rowLevel({ word: 'Reconnecting', tone: 'idle' }), 'fixing');
+  // Map rows: red when the window doesn't work, amber when the user must do something, grey when it fixes itself, nothing
+  // extra when fine; each problem by its own key (ui.js PROBLEMS).
+  assert.deepEqual(D.rowProblem(D.windowStatus({ pluginProblem: { text: 'old' } }, { now: NOW })), { key: 'pluginOld', level: 'needs' });
+  assert.deepEqual(D.rowProblem(D.windowStatus({ status: 'quarantined' }, { now: NOW })), { key: 'notAnswering', level: 'critical' });
+  assert.deepEqual(D.rowProblem(D.windowStatus({ status: 'quarantined', testCopy: true }, { now: NOW })), { key: 'copyNotAnswering', level: 'fixing' }, "a copy the gateway closes: grey");
+  assert.deepEqual(D.rowProblem(D.windowStatus({ health: { reason: 'mcpDisconnected', text: 'x' } }, { now: NOW })), { key: 'mcpDisconnected', level: 'critical' });
+  assert.deepEqual(D.rowProblem(D.restartingRow({ id: 'w:1', machine: 'w', name: 'A', error: 'gone' }).status), { key: 'didntReopen', level: 'critical' });
+  assert.equal(D.rowLevel({ word: 'Sync needed', key: 'syncNeeded', tone: 'warn' }), 'needs');
+  assert.equal(D.rowLevel({ word: 'Resumes after Play', key: 'resumesAfterPlay', tone: 'idle' }), 'fixing', 'a sync paused for Play comes back by itself');
+  assert.equal(D.rowLevel({ word: 'Reconnecting', key: 'reconnecting', tone: 'idle' }), 'fixing');
+  assert.equal(D.rowLevel({ word: 'Not syncing', tone: 'idle' }), 'fine');
   assert.equal(D.rowLevel({ word: 'In use', tone: 'use' }), 'fine');
   assert.equal(down.offline, true);
   assert.ok(!down.pairAgain);
   const rejected = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, reason: 'pairingRejected', reasonSince: new Date(Date.now() - 3 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.equal(rejected.error.word, 'Pair again');
-  assert.deepEqual([rejected.level, rejected.problems[0].button], ['needs', 'pair'], 'a refused pairing needs the user, its button Pair again');
+  assert.deepEqual([rejected.level, rejected.problems[0].button], ['critical', 'pair'], 'a refused pairing stops the machine working, its button Pair again');
   assert.match(rejected.error.tip, /refused/i);
   assert.equal(rejected.offline, true);
   assert.equal(rejected.pairAgain, true);
@@ -1113,4 +1122,20 @@ test('no hover-only buttons anywhere (the user 2026-12-07: "remove all buttons o
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
   assert.doesNotMatch(js, /dv-qbtn/, 'no quick buttons beside map rows');
   assert.doesNotMatch(js, /class: 'from', title: fromText/, 'no tooltip repeating a row\'s own words');
+});
+
+test('each problem has its own icon (the user 2026-12-07: "the error icons on everything should describe the error a bit and be unique to each error"), red only when it stops working', async () => {
+  const U = await import('../dashboard/ui.js');
+  // Same problem, different words: Studio MCP off (machine alert or health), a dropped sync (needed or retrying), and the
+  // grey "the gateway is on it" spinner share; everything else is unique.
+  const shared = new Set(['studioMcpOff', 'syncRetrying', 'copyNotAnswering', 'connecting', 'linkRefresh']);
+  const icons = Object.entries(U.PROBLEMS).filter(([k]) => !shared.has(k)).map(([, p]) => p.icon);
+  assert.equal(new Set(icons).size, icons.length, `one icon per problem: ${icons.join(', ')}`);
+  assert.ok(!icons.includes('warn'), 'no generic warning sign');
+  assert.equal(U.PROBLEMS.signedOut.level, 'critical');
+  assert.equal(U.PROBLEMS.pluginOld.level, 'needs', 'an old plugin still works: amber');
+  assert.equal(U.PROBLEMS.offline.level, 'offline', 'a machine that is away stays grey: the gateway keeps retrying');
+  const css = fs.readFileSync(new URL('../dashboard/views/devices.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dv-col\.lv-critical \{[^}]*--critical\b/, "a critical card's stroke is red");
+  assert.match(css, /\.dv-banner\.lv-critical \.dv-bic \{[^}]*--critical\b/);
 });
