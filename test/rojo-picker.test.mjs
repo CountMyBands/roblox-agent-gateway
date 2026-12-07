@@ -110,7 +110,7 @@ test('git links: https, ssh and git@ only, never one carrying a password or toke
   const script = scripts.clone('https://github.com/someone/Hollow-Game.git', 'Hollow-Game');
   assert.match(script, /git clone --quiet -- 'https:\/\/github\.com\/alex\/Hollow-Game\.git' "\$d"/, 'the link after --, quoted');
   assert.match(script, /GIT_TERMINAL_PROMPT=0/, 'never waits on a prompt');
-  assert.match(scripts.list("/Users/tester/it's here", false), /d='\/Users\/alex\/it'\\''s here'/, 'paths are sh-quoted');
+  assert.match(scripts.list("/Users/tester/it's here", false), /d='\/Users\/tester\/it'\\''s here'/, 'paths are sh-quoted');
   assert.throws(() => scripts.list('relative', false), /absolute/);
 });
 

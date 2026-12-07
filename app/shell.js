@@ -167,7 +167,7 @@ const CERT = Object.freeze({ trust: 0, refuse: -2, chromium: -3 }); // not-a-rul
  * @param {string} platform @returns {import('../src/core/gateway.js').Machine|null}
  */
 export function thisPc(platform = process.platform) {
-  if (platform === 'win32') return { id: 'win', label: 'This PC', enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } };
+  if (platform === 'win32') return { id: 'win', label: 'This PC', enabled: true, transport: { kind: 'local', command: 'cmd.exe', args: ['/c', 'cd /d %LOCALAPPDATA%\\Roblox && .\\mcp.bat'], env: {} } }; // not-personal: seed id until machine ids come from the machine's name (machine-id-rename)
   if (platform === 'darwin') return { id: 'mac', label: 'This Mac', enabled: true, transport: { kind: 'local', command: MACHINES_SSH_REMOTE_MAC, args: [], env: {} } };
   return null;
 }

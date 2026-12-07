@@ -165,14 +165,12 @@ export function localDateTime(t) {
 }
 
 /**
- * A machine's name as people say it: the config label without a trailing
- * connection word ("Windows PC (local)", "Second PC (SSH)" → "Windows PC",
- * "Second PC"). the user, 2026-12-06: how a machine is reached is not news.
+ * A machine's name: its label exactly as the user typed it, else its id
+ * (2026-12-07: labels are what the user typed; nothing is added or cut).
  * @param {string|null|undefined} label @param {string} [id]
  */
 export function machineName(label, id = '') {
-  const plain = String(label ?? '').replace(/\s*\((?:local|ssh|lan|tailscale|app|this pc|remote|paired)\)\s*$/i, '').trim();
-  return plain || String(id ?? '');
+  return String(label ?? '').trim() || String(id ?? '');
 }
 
 const RAW_ID_PREFIX =/^(?:[a-z0-9_-]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\s*/i;
@@ -216,7 +214,7 @@ export function describeError(e, fallback = 'That did not work.') {
     };
   }
 
-  // Unwrap embedded JSON error payloads (e.g. `win:uuid: RAG (...) request failed: Unknown HTTP error: 401: {"error":"..."}`).
+  // Unwrap embedded JSON error payloads (e.g. `<machine>:uuid: RAG (...) request failed: Unknown HTTP error: 401: {"error":"..."}`).
   const jsonStart = text.indexOf('{');
   if (jsonStart >= 0) {
     try {

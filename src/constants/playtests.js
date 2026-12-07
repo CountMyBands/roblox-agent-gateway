@@ -533,20 +533,31 @@ export const PLAYTESTS_SCRIPTED_WIRE_LINE = '^\\s*--\\s*wire\\s*=\\s*true\\s*$';
  * Workspace attribute the wire meter cuts its samples on: the suite's server half sets it to the phase's name; each
  * change closes one row and opens the next ("Start" until it is first set).
  *
- * The harness contract, kept as Jungle Base's NetTest names it (Docs/TwoClient.md).
+ * The harness contract, in the gateway's own words like PLAYTESTS_SCRIPTED_WIRE_STATE_ATTRIBUTE; a suite written for the
+ * first sampler's name (PLAYTESTS_SCRIPTED_WIRE_OLD_ATTRIBUTES) still works.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE = 'BenchPhase';
+export const PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE = 'GatewayWirePhase';
 
 /**
  * Workspace attribute a suite bumps (any new value) when it moves or spawns something: the wire meter counts the
  * PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS after each bump (and after the meter starts) as a burst, apart from the
  * steady rate.
  *
- * The harness contract, kept as Jungle Base's NetTest names it (Docs/TwoClient.md).
+ * The harness contract, in the gateway's own words; the first sampler's name still works (PLAYTESTS_SCRIPTED_WIRE_OLD_ATTRIBUTES).
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE = 'BenchMoved';
+export const PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE = 'GatewayWireMoved';
+
+/**
+ * The phase and moved attributes' first names, read when the new ones are not set, so suites written before the
+ * rename keep working.
+ *
+ * Why: the wire meter began as one game's sampler and kept its attribute names; the kit's names are its own now
+ * (2026-12-07, no game's names in the gateway), and nothing a suite already sets may stop counting.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_WIRE_OLD_ATTRIBUTES = Object.freeze({ phase: 'BenchPhase', moved: 'BenchMoved' });
 
 /**
  * How long after a move or spawn (PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE) the wire meter's samples count as a burst (s).

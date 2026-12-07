@@ -28,6 +28,9 @@ const opt = (/** @type {string} */ n, /** @type {string|undefined} */ d) => { co
 const V2 = opt('--v2', 'http://127.0.0.1:4747');
 const V3 = opt('--v3', 'http://127.0.0.1:5747');
 const OUT = opt('--out');
+/** The hub's machine id (--hub), for its Studio ids; without it the first listed Studio is the target. */
+const HUB = opt('--hub');
+const HUB_PREFIX = `${HUB ?? 'hub'}:`;
 const CALLS = !args.includes('--no-calls');
 const TIMEOUT = 20_000;
 
@@ -39,9 +42,9 @@ const PROBES = [
   ['gateway_restart', { backend: '__parity_missing_backend__' }],
   ['open_place', { machine: '__parity_missing_machine__', place_id: 1 }],
   ['open_place', {}],
-  ['close_studio', { target_studio_id: 'win:__parity_missing_studio__' }],
+  ['close_studio', { target_studio_id: `${HUB_PREFIX}__parity_missing_studio__` }],
   ['close_studio', {}],
-  ['execute_luau', { target_studio_id: 'win:__parity_missing_studio__', code: 'return 1', datamodel_type: 'Edit' }],
+  ['execute_luau', { target_studio_id: `${HUB_PREFIX}__parity_missing_studio__`, code: 'return 1', datamodel_type: 'Edit' }],
   ['execute_luau', { code: 'return 1' }],
   ['execute_luau', { target_studio_id: '__parity_no_colon__', code: 'return 1' }],
   ['execute_luau', { target_studio_id: '{target}', code: "return 'parity-ok'", datamodel_type: 'Edit' }],
@@ -111,7 +114,7 @@ async function pickTarget(client) {
   const r = await call(client, 'list_roblox_studios', {});
   try {
     const studios = JSON.parse(r.text).studios ?? [];
-    const hub = studios.find((s) => String(s.target_studio_id ?? s[0]).startsWith('win:'));
+    const hub = HUB ? studios.find((s) => String(s.target_studio_id ?? s[0]).startsWith(HUB_PREFIX)) : studios[0];
     return hub ? String(hub.target_studio_id ?? hub[0]) : null;
   } catch { return null; }
 }
@@ -153,7 +156,7 @@ try {
     const target2 = opt('--v2-target') ?? await pickTarget(v2);
     const target3 = opt('--v3-target') ?? await pickTarget(v3);
     for (const [name, a] of PROBES) {
-      const fill = (/** @type {string|null} */ t) => JSON.parse(JSON.stringify(a).replaceAll('{target}', t ?? 'win:__parity_no_target__'));
+      const fill = (/** @type {string|null} */ t) => JSON.parse(JSON.stringify(a).replaceAll('{target}', t ?? `${HUB_PREFIX}__parity_no_target__`));
       const r2 = t2.has(name) ? await call(v2, name, fill(target2)) : { absent: true };
       const r3 = t3.has(name) ? await call(v3, name, fill(target3)) : { absent: true };
       const same = !('absent' in r2) && !('absent' in r3) && r2.isError === r3.isError && normalise(r2.text) === normalise(r3.text);

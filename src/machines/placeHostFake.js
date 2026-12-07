@@ -380,7 +380,7 @@ export class FakePlaceHost {
  * Studio windows, one FakePlaceHost per machine and a scratch data folder.
  * @param {{machines?: {id: string, os?: 'windows'|'mac', remote?: boolean, state?: string, enabled?: boolean, tools?: {name: string}[]}[], values?: import('../rules/registry.js').Values, plan?: LaunchPlan}} [o]
  */
-export async function createFakeWorld({ machines = [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }], values = {}, plan = {} } = {}) {
+export async function createFakeWorld({ machines = [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }], values = {}, plan = {} } = {}) { // not-personal: the test world's ids
   const [{ createRegistry }, { Activity }, { Router }, os, path] = await Promise.all([
     import('../rules/catalog/index.js'), import('../core/activity.js'), import('../core/router.js'), import('node:os'), import('node:path'),
   ]);

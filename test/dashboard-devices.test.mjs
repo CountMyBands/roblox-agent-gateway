@@ -889,19 +889,18 @@ test('QA 2026-12-06: a Rojo sync change asks first when it pulls the sync from a
   assert.deepEqual(D.syncAsk(busy, null), { kind: 'move', target: busy, from: null, why: 'This window is in use.' }, 'moving into a working window asks, as before');
 });
 
-test('no redundant words (the user, 2026-12-06): machine names without (local)/(SSH); the picker never says who opened a window; a missing plugin is one line plus Install', async () => {
+test('no redundant words: machine names exactly as typed (2026-12-07); the picker never says who opened a window; a missing plugin is one line plus Install', async () => {
   const { machineName, describeError } = await import('../dashboard/ui.js');
-  assert.equal(machineName('Windows PC (local)', 'win'), 'Windows PC');
-  assert.equal(machineName("Second PC (SSH)", 'igloo'), "Second PC");
-  assert.equal(machineName('Studio (Office)', 'x'), 'Studio (Office)', 'a name that only ends in brackets keeps them');
-  assert.equal(machineName('', 'win'), 'win');
+  assert.equal(machineName('Desk PC (SSH)', 'desk'), 'Desk PC (SSH)', 'nothing cut from what the user typed');
+  assert.equal(machineName('  Studio (Office) ', 'x'), 'Studio (Office)');
+  assert.equal(machineName('', 'desk'), 'desk');
 
   const picker = { windows: [
     { target_studio_id: 'win:harbor', machine: 'win', name: 'Hollow Game', holds: true, allowed: true },
     { target_studio_id: 'win:late', machine: 'win', name: 'its too soon for that', kind: 'opened', holds: false, allowed: true, compatible: true },
     { target_studio_id: 'igloo:late', machine: 'igloo', name: 'its too soon for that', kind: 'user', holds: false, allowed: true, compatible: true, pickOnly: true },
   ] };
-  const { choices } = D.syncChoices(picker, { studios: [], machines: [] }, (id) => machineName(id === 'win' ? 'Windows PC (local)' : "Second PC (SSH)", id));
+  const { choices } = D.syncChoices(picker, { studios: [], machines: [] }, (id) => machineName(id === 'win' ? 'Windows PC' : "Second PC", id));
   assert.deepEqual(choices.map((ch) => [ch.title, D.choiceSub(ch)]), [
     ['Windows PC · Hollow Game', ''],
     ['Windows PC · its too soon for that', ''],

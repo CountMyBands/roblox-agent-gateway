@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "check:rules": "node scripts/check-hidden-rules.mjs",
+    "check:rules": "node scripts/check-hidden-rules.mjs && node scripts/check-personal-literals.mjs",
     "build:plugin": "node scripts/build-plugin.mjs",
     "check": "npm run check:rules && npm test",
     "dev": "node bin/dev.mjs",

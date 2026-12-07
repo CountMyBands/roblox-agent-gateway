@@ -414,7 +414,7 @@ export async function createRojoWorld(o = {}) {
     import('../../rules/catalog/index.js'), import('../../core/activity.js'), import('../../core/router.js'), import('./index.js'), import('../../secrets/memory.js'),
     import('node:fs'), import('node:os'), import('node:path'),
   ]);
-  const machines = o.machines ?? [{ id: 'win' }, { id: 'agent', remote: true }];
+  const machines = o.machines ?? [{ id: 'win' }, { id: 'agent', remote: true }]; // not-personal: the test world's ids
   const rules = createRegistry();
   rules.useValues(o.values ?? {});
   const activity = new Activity(rules);
