@@ -1,53 +1,55 @@
-// MACHINES_DISPLAY_ASLEEP_SKIPS: a playtest machine whose display Studio logged as off takes no new test copies (a
-// Decision), and Devices shows a grey note, until Studio logs it on again. Fake hosts only: never a real machine.
+// MACHINES_DISPLAY_ASLEEP_SKIPS: a Windows playtest machine whose display Studio logged as off takes no new test
+// copies (a Decision), and Devices shows a grey note, until Studio logs it on again. Fail closed
+// (MACHINES_DISPLAY_UNREAD_TAKES_NONE): one not read yet, or whose read failed, takes none either. Fake hosts only:
+// never a real machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Displays, displayStateFrom, parseDisplayScan } from '../src/machines/display.js';
 import { pickPlaytestMachines } from '../src/core/playtestPick.js';
-import { MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS, MACHINES_DISPLAY_OFF_HOLDS_MS } from '../src/constants/machines.js';
+import { MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_RETRY_MS, MACHINES_DISPLAY_SCAN_TIMEOUT_MS, MACHINES_DISPLAY_UNREAD_NOTE } from '../src/constants/machines.js';
+import { psDisplayScan } from '../src/machines/hosts/windows.js';
 import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { mockMachine, startGateway, waitFor } from './helpers.mjs';
-import { macDisplayScan } from '../src/machines/hosts/mac.js';
-import { psDisplayScan } from '../src/machines/hosts/windows.js';
 
 const OFF = '[FLog::StudioHardwareSleepListenerLog] onMonitorOff';
 const ON = '[FLog::StudioHardwareSleepListenerLog] onMonitorOn';
 const T0 = Date.parse('2030-01-01T10:00:00.000Z');
+const HOUR = 60 * 60_000;
 /** @param {number} ms @param {string} what */
 const line = (ms, what) => `${new Date(T0 + ms).toISOString()},12.5,1a2b,6 ${what}`;
+const settle = () => new Promise((r) => setImmediate(r));
 
 test('parseDisplayScan: the newest display line across every log wins, with the Studio count', () => {
-  const scan = parseDisplayScan(['STUDIOS 2', 'LOG a_last.log', line(5_000, OFF), 'LOG b_last.log', line(1_000, ON), 'LOG c_last.log', `${'MARK'}true`].join('\r\n'));
+  const scan = parseDisplayScan(['STUDIOS 2', 'LOG a_last.log', line(5_000, OFF), 'LOG b_last.log', line(1_000, ON), 'LOG c_last.log', 'GATEWAY_JSON:true'].join('\r\n'));
   assert.equal(scan.studios, 2);
   assert.deepEqual(scan.last, { at: T0 + 5_000, on: false });
   assert.deepEqual(parseDisplayScan('STUDIOS 0\nLOG a_last.log\n'), { studios: 0, last: null });
 });
 
-test('displayStateFrom: off while a Studio runs; with none running, off only for MACHINES_DISPLAY_OFF_HOLDS_MS', () => {
-  const off = { at: T0, on: false };
-  assert.equal(displayStateFrom({ studios: 1, last: off }, T0 + 10 * MACHINES_DISPLAY_OFF_HOLDS_MS).state, 'asleep');
-  assert.equal(displayStateFrom({ studios: 0, last: off }, T0 + MACHINES_DISPLAY_OFF_HOLDS_MS - 1).state, 'asleep');
-  assert.equal(displayStateFrom({ studios: 0, last: off }, T0 + MACHINES_DISPLAY_OFF_HOLDS_MS + 1).state, 'unknown');
-  assert.equal(displayStateFrom({ studios: 1, last: { at: T0, on: true } }, T0).state, 'awake');
-  assert.equal(displayStateFrom({ studios: 3, last: null }, T0).state, 'unknown');
+test('displayStateFrom: the newest line stands, even hours later with no Studio running (nothing could have seen it wake)', () => {
+  assert.equal(displayStateFrom({ studios: 0, last: { at: T0, on: false } }).state, 'asleep');
+  assert.equal(displayStateFrom({ studios: 3, last: { at: T0, on: true } }).state, 'awake');
+  assert.equal(displayStateFrom({ studios: 3, last: null }).state, 'unknown', 'no Studio there ever logged it');
 });
 
-function world() {
+/** @param {{os?: string}} [o] */
+function world({ os = 'windows' } = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
-  /** @type {Record<string, string>} */
+  /** @type {Record<string, string|Error|null>} null: never answers */
   const scans = { home: '', edu: '' };
   let t = T0 + 60_000;
   let changed = 0;
-  const hostFor = (/** @type {string} */ m) => ({ host: /** @type {*} */ ({ os: 'windows', scanDisplay: async () => scans[m] ?? '' }) });
+  let reads = 0;
+  const hostFor = (/** @type {string} */ m) => ({ host: /** @type {*} */ ({ os, scanDisplay: () => { reads += 1; const s = scans[m]; return s === null ? new Promise(() => {}) : s instanceof Error ? Promise.reject(s) : Promise.resolve(s ?? ''); } }) });
   const displays = new Displays({ hostFor, machines: () => ['home', 'edu'], activity, now: () => t, changed: () => { changed += 1; }, timers: false });
-  return { activity, scans, displays, advance: (/** @type {number} */ ms) => { t += ms; }, changes: () => changed };
+  return { activity, scans, displays, advance: (/** @type {number} */ ms) => { t += ms; }, changes: () => changed, reads: () => reads };
 }
 
-/** @param {Activity} activity */
-const asleepDecisions = (activity) => activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).constant === 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS');
+/** @param {Activity} activity @param {string} constant */
+const decisions = (activity, constant) => activity.list().filter((e) => e.kind === 'decision' && /** @type {*} */ (e).constant === constant);
 
 test('MACHINES_DISPLAY_ASLEEP_SKIPS: a logged "display off" marks the machine once (a Decision and a grey note); "on" clears it', async () => {
   const w = world();
@@ -57,137 +59,145 @@ test('MACHINES_DISPLAY_ASLEEP_SKIPS: a logged "display off" marks the machine on
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), true);
   assert.equal(w.displays.isAsleep('edu'), false);
-  const decided = asleepDecisions(w.activity);
-  assert.equal(decided.length, 1, 'one Decision per fall asleep, not one per check');
-  assert.equal(/** @type {*} */ (decided[0]).action, 'skip');
+  const decided = decisions(w.activity, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS');
+  assert.equal(decided.length, 1, 'one Decision per fall asleep, not one per read');
   assert.match(/** @type {*} */ (decided[0]).summary, /^'home''s display is asleep .*new test copies go to other machines until it wakes$/);
-  const note = w.displays.noteOf('home');
-  assert.equal(note?.card, MACHINES_DISPLAY_ASLEEP_NOTE.card);
-  assert.equal(note?.since, new Date(T0).toISOString());
+  assert.equal(w.displays.noteOf('home')?.card, MACHINES_DISPLAY_ASLEEP_NOTE.card);
+  assert.equal(w.displays.noteOf('home')?.since, new Date(T0).toISOString());
   assert.equal(w.displays.noteOf('edu'), null);
-  assert.equal(w.changes(), 2, 'the playtest line looks again when a machine falls asleep, and on each first scan');
+  assert.equal(w.changes(), 2, 'the line looks again when a machine falls asleep, and on each first read');
   w.scans.home = ['STUDIOS 3', 'LOG x_last.log', line(30_000, ON)].join('\n');
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), false);
   assert.equal(w.changes(), 3, 'and when it wakes');
   assert.ok(w.activity.list().some((e) => /** @type {*} */ (e).message === "'home''s display is on again: it takes test copies again"));
-  assert.deepEqual(w.displays.summary().home.display, 'awake');
 });
 
-test('MACHINES_DISPLAY_ASLEEP_SKIPS: with no Studio left there to log a wake, the mark lifts after MACHINES_DISPLAY_OFF_HOLDS_MS', async () => {
+test('MACHINES_DISPLAY_UNREAD_TAKES_NONE: an old "off" with no Studio left stays asleep (3.0.194 let it fade and home took copies)', async () => {
   const w = world();
   w.scans.home = ['STUDIOS 0', 'LOG x_last.log', line(0, OFF)].join('\n');
+  w.advance(5 * HOUR);
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), true);
-  w.advance(MACHINES_DISPLAY_OFF_HOLDS_MS);
+  assert.equal(w.displays.pending('home'), false);
+});
+
+test('MACHINES_DISPLAY_UNREAD_TAKES_NONE: a machine not read yet is held and its read starts; a failed or timed-out read keeps it held, says why once, and retries', async () => {
+  const w = world();
+  w.scans.home = new Error('ssh: connect timed out');
+  assert.equal(w.displays.pending('home'), true, 'never read: held');
+  assert.equal(w.displays.pending('home'), true);
+  assert.equal(w.reads(), 1, 'one read on its way, not one per look');
+  await settle();
+  assert.equal(w.displays.pending('home'), true, 'a failed read keeps it held');
+  assert.equal(w.displays.noteOf('home')?.card, MACHINES_DISPLAY_UNREAD_NOTE.card, 'Devices says why');
+  const failed = decisions(w.activity, 'machines.MACHINES_DISPLAY_UNREAD_TAKES_NONE');
+  assert.equal(failed.length, 1);
+  assert.match(/** @type {*} */ (failed[0]).summary, /^Could not read 'home''s display \(ssh: connect timed out\): it takes no new test copies until a read says it is awake/);
+  assert.equal(w.reads(), 1, 'not read again before MACHINES_DISPLAY_RETRY_MS');
+  w.advance(MACHINES_DISPLAY_RETRY_MS);
+  w.scans.home = ['STUDIOS 1', 'LOG x_last.log', line(0, ON)].join('\n');
+  assert.equal(w.displays.pending('home'), true);
+  await settle();
+  assert.equal(w.reads(), 2);
+  assert.equal(w.displays.pending('home'), false, 'read as awake: it takes copies again');
+  assert.equal(decisions(w.activity, 'machines.MACHINES_DISPLAY_UNREAD_TAKES_NONE').length, 1, 'said once per spell, not per failed read');
+});
+
+test('MACHINES_DISPLAY_SCAN_TIMEOUT_MS: a read that never answers counts as failed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = world();
+  w.scans.home = null;
+  const read = w.displays.check('home');
+  t.mock.timers.tick(MACHINES_DISPLAY_SCAN_TIMEOUT_MS);
+  const s = await read;
+  assert.equal(s?.state, 'unread');
+  assert.match(s?.error ?? '', /no answer in \d+ s/);
+  assert.equal(w.displays.pending('home'), true);
+});
+
+test('MACHINES_DISPLAY_UNREAD_TAKES_NONE: a Mac (no display lines in its Studio logs) is never held or marked', async () => {
+  const w = world({ os: 'mac' });
+  w.scans.home = '';
+  assert.equal(w.displays.pending('home'), false);
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), false);
-  assert.equal(w.displays.summary().home.display, 'unknown');
+  assert.equal(w.reads(), 0, 'nothing read on a Mac');
 });
 
-test('MACHINES_DISPLAY_ASLEEP_SKIPS: a failed scan keeps the last state; a machine no longer watched drops it', async () => {
+test('MACHINES_DISPLAY_PICK_WAIT_MS: ready() waits for the read; a read machine answers at once; the pick passes a held machine over with a Decision', async () => {
+  const w = world();
+  w.scans.home = `STUDIOS 1\n${line(0, OFF)}`;
+  await w.displays.ready('home', 5_000);
+  assert.equal(w.displays.isAsleep('home'), true, 'read before the pick');
+  await w.displays.ready('home', 5_000);
+  assert.equal(w.reads(), 1);
+
   const rules = createRegistry();
-  const activity = new Activity(rules);
-  let fail = false;
-  let watched = ['home'];
-  const host = { scanDisplay: async () => { if (fail) throw new Error('ssh down'); return `STUDIOS 1\n${line(0, OFF)}`; } };
-  const displays = new Displays({ hostFor: () => ({ host: /** @type {*} */ (host) }), machines: () => watched, activity, now: () => T0, timers: false });
-  await displays.tick();
-  fail = true;
-  await displays.tick();
-  assert.equal(displays.isAsleep('home'), true);
-  watched = [];
-  await displays.tick();
-  assert.equal(displays.isAsleep('home'), false);
-  assert.equal(displays.noteOf('home'), null);
-});
-
-test('MACHINES_DISPLAY_ASLEEP_SKIPS: the test copy pick passes a sleeping machine over, with a Decision naming the constant', () => {
-  const rules = createRegistry();
-  rules.useValues({ machines: { edu: { 'playtests.allowed': true }, home: { 'playtests.allowed': true } } });
-  const machines = [
-    { id: 'edu', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true, displayAsleep: true },
-    { id: 'home', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true },
-  ];
-  const pick = pickPlaytestMachines({ rules, machines, hub: 'win' });
-  assert.deepEqual(pick.candidates, ['home']);
-  const skipped = pick.skipped.find((s) => s.machine === 'edu');
-  assert.equal(/** @type {*} */ (skipped?.decision).constant, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS');
-  assert.equal(skipped?.reason, "'edu''s display is asleep");
-});
-
-test('MACHINES_DISPLAY_ASLEEP_SKIPS: the hosts\' scans read only, print the Studio count first, and end with the mark', () => {
-  for (const script of [psDisplayScan(), macDisplayScan()]) {
-    assert.match(script, /STUDIOS/);
-    assert.match(script, /onMonitorO\(ff\|n\)/);
-    assert.doesNotMatch(script, /Add-Type|Set-Content|Remove-Item|New-Item|powercfg|\brm\b|caffeinate/);
-  }
-});
-
-test('MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS: a machine not scanned yet is pending and its scan starts; the line looks again once it lands; a scan that never answers stops holding it', async () => {
-  const rules = createRegistry();
-  const activity = new Activity(rules);
-  let t = T0 + 60_000;
-  let changed = 0;
-  /** @type {(v: string) => void} */
-  let answer = () => {};
-  let scans = 0;
-  const host = { scanDisplay: () => { scans += 1; return new Promise((resolve) => { answer = resolve; }); } };
-  const displays = new Displays({ hostFor: () => ({ host: /** @type {*} */ (host) }), machines: () => ['home'], activity, now: () => t, changed: () => { changed += 1; }, timers: false });
-  assert.equal(displays.pending('win'), false, 'only the watched playtest machines');
-  assert.equal(displays.pending('home'), true);
-  assert.equal(displays.pending('home'), true);
-  assert.equal(scans, 1, 'one scan on its way, not one per look');
-  answer(`STUDIOS 2\n${line(0, ON)}`);
-  await new Promise((r) => setImmediate(r));
-  assert.equal(displays.pending('home'), false);
-  assert.equal(displays.isAsleep('home'), false);
-  assert.equal(changed, 1, 'its first scan wakes the line even when awake');
-
-  const stuck = new Displays({ hostFor: () => ({ host: /** @type {*} */ ({ scanDisplay: () => new Promise(() => {}) }) }), machines: () => ['home'], activity, now: () => t, timers: false });
-  assert.equal(stuck.pending('home'), true);
-  t += MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS;
-  assert.equal(stuck.pending('home'), false, 'never held past MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS');
-});
-
-test('MACHINES_DISPLAY_PICK_WAIT_MS: ready() waits for the first scan; a scanned machine answers at once; the pick passes a pending machine over', async () => {
-  const rules = createRegistry();
-  const activity = new Activity(rules);
-  const displays = new Displays({ hostFor: () => ({ host: /** @type {*} */ ({ scanDisplay: async () => `STUDIOS 1\n${line(0, OFF)}` }) }), machines: () => ['home'], activity, now: () => T0 + 60_000, timers: false });
-  await displays.ready('home', 5_000);
-  assert.equal(displays.isAsleep('home'), true, 'read before the pick');
-  await displays.ready('home', 5_000);
-
   rules.useValues({ machines: { edu: { 'playtests.allowed': true }, home: { 'playtests.allowed': true } } });
   const pick = pickPlaytestMachines({ rules, machines: [
     { id: 'edu', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true, displayPending: true },
     { id: 'home', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true },
   ], hub: 'win' });
   assert.deepEqual(pick.candidates, ['home']);
-  assert.equal(/** @type {*} */ (pick.skipped.find((s) => s.machine === 'edu')?.decision).constant, 'machines.MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS');
+  const skipped = pick.skipped.find((s) => s.machine === 'edu');
+  assert.equal(/** @type {*} */ (skipped?.decision).constant, 'machines.MACHINES_DISPLAY_UNREAD_TAKES_NONE');
+  assert.match(skipped?.reason ?? '', /waiting for its display read/);
+
+  const asleep = pickPlaytestMachines({ rules, machines: [
+    { id: 'edu', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true, displayAsleep: true },
+    { id: 'home', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true },
+  ], hub: 'win' });
+  assert.equal(/** @type {*} */ (asleep.skipped.find((s) => s.machine === 'edu')?.decision).constant, 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS');
 });
 
-test('MACHINES_DISPLAY_ASLEEP_SKIPS end to end: right after a gateway start, a machine whose display is asleep is never picked, before any interval passes', async (t) => {
+test("the Windows read only reads: the Studio count first, each log's last display line, then the mark", () => {
+  const script = psDisplayScan();
+  assert.match(script, /STUDIOS/);
+  assert.match(script, /onMonitorO\(ff\|n\)/);
+  assert.doesNotMatch(script, /Add-Type|Set-Content|Remove-Item|New-Item|powercfg/);
+});
+
+/** A gateway whose home logged its display off hours ago and has no Studio open now (21:44Z, 2026-12-07). @param {*} t @param {(m: string) => FakePlaceHost} [made] */
+async function restarted(t, made) {
   const hosts = new Map();
   const g = await startGateway([mockMachine('win'), mockMachine('home')], {
     mode: 'full',
     values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'home', value: true }, { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: true }],
     deps: { placeHost: (/** @type {string} */ machine) => {
       if (!hosts.has(machine)) {
-        const host = new FakePlaceHost({ machine, clock: new FakeClock() });
-        host.displayScan = machine === 'home' ? `STUDIOS 2\nLOG a_last.log\n${line(0, OFF)}` : `STUDIOS 1\nLOG b_last.log\n${line(0, ON)}`;
+        const host = made?.(machine) ?? new FakePlaceHost({ machine, clock: new FakeClock() });
+        if (!made) host.displayScan = machine === 'home' ? `STUDIOS 0\nLOG a_last.log\n${line(-5 * HOUR, OFF)}` : `STUDIOS 1\nLOG b_last.log\n${line(0, ON)}`;
         hosts.set(machine, host);
       }
       return hosts.get(machine);
     } },
   });
   t.after(() => g.close());
+  return { g, hosts };
+}
+
+test('MACHINES_DISPLAY_UNREAD_TAKES_NONE end to end: right after a gateway start, a sleeping home with no Studio open is never offered, before or after its read', async (t) => {
+  const { g } = await restarted(t);
   const router = g.gw.router;
-  // The very first look, with no scan yet: home is passed over while its scan runs, never picked.
   const first = router.pickPlaytestMachines({});
   assert.ok(!first.candidates.includes('home'), `home was offered before its display was read: ${JSON.stringify(first.candidates)}`);
-  await waitFor(() => g.gw.features.displays.states.has('home'), 5000, 'home\'s first display scan');
+  await waitFor(() => g.gw.features.displays.states.has('home'), 5000, "home's first display read");
   const later = router.pickPlaytestMachines({});
-  assert.ok(!later.candidates.includes('home'), 'asleep once read');
+  assert.ok(!later.candidates.includes('home'), 'an old "off" with no Studio running still holds it');
   assert.ok(later.candidates.includes('win'), 'an awake machine is offered');
+});
+
+test('MACHINES_DISPLAY_UNREAD_TAKES_NONE end to end: a home whose read keeps failing is never offered', async (t) => {
+  const { g } = await restarted(t, (machine) => {
+    const host = new FakePlaceHost({ machine, clock: new FakeClock() });
+    if (machine === 'home') host.failures.scanDisplay = new Error('ssh: connect timed out');
+    else host.displayScan = `STUDIOS 1\nLOG b_last.log\n${line(0, ON)}`;
+    return host;
+  });
+  assert.ok(!g.gw.router.pickPlaytestMachines({}).candidates.includes('home'), 'held before its read');
+  await waitFor(() => g.gw.features.displays.states.get('home')?.state === 'unread', 5000, "home's failed read");
+  const pick = g.gw.router.pickPlaytestMachines({});
+  assert.ok(!pick.candidates.includes('home'));
+  assert.ok(pick.candidates.includes('win'));
 });

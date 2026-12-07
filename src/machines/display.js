@@ -1,15 +1,18 @@
 // @ts-check
-// Each playtest machine's display: asleep or awake, from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS). A
-// machine whose display is asleep takes no new test copies, and Devices shows a grey note.
+// Each Windows playtest machine's display: asleep or awake, from Studio's own log lines (MACHINES_DISPLAY_ASLEEP_SKIPS).
+// A machine whose display is asleep takes no new test copies, and Devices shows a grey note.
 //
 // A sleeping display slows Studio's Play (home: about 65 Hz instead of 240-300 Hz, characters that never moved,
-// screen_capture timeouts that restarted the machine). Every Studio logs "onMonitorOff" / "onMonitorOn" when the
-// display changes, and the state when it starts, so the newest such line across the machine's newest logs says how it
-// is now. While no Studio runs there nothing logs a change, so an "off" counts only for MACHINES_DISPLAY_OFF_HOLDS_MS
-// after it: a machine is never passed over for good because nothing saw it wake.
+// screen_capture timeouts that restarted the machine). Every Studio on Windows logs "onMonitorOff" / "onMonitorOn" when
+// the display changes, and the state when it starts, so the newest such line across the machine's newest logs says
+// how it is now. With no Studio running nothing logs a change, so the last line stands.
+//
+// Fail closed (MACHINES_DISPLAY_UNREAD_TAKES_NONE): a Windows playtest machine not read yet (the gateway just started,
+// its link just came back), or whose read failed or timed out, takes no new copies until a read says. A Mac's Studio
+// logs no display lines, so a Mac is never held here.
 import {
-  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS, MACHINES_DISPLAY_OFF_HOLDS_MS,
-  MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
+  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
+  MACHINES_DISPLAY_RETRY_MS, MACHINES_DISPLAY_SCAN_TIMEOUT_MS, MACHINES_DISPLAY_UNREAD_NOTE, MACHINES_DISPLAY_UNREAD_TAKES_NONE,
 } from '../constants/machines.js';
 import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
 
@@ -17,7 +20,8 @@ import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
  * @typedef {import('../core/activity.js').Activity} Activity
  * @typedef {import('./placeHost.js').PlaceHost & {scanDisplay?: () => Promise<string>}} DisplayHost
  * @typedef {{studios: number|null, last: {at: number, on: boolean}|null}} DisplayScan
- * @typedef {{state: 'asleep'|'awake'|'unknown', at: number|null, since: number, checkedAt: number}} DisplayState
+ * @typedef {'asleep'|'awake'|'unknown'|'unread'} DisplayWord  unknown: read, but no Studio there ever logged it; unread: the read failed
+ * @typedef {{state: DisplayWord, at: number|null, since: number, checkedAt: number, error?: string}} DisplayState
  */
 
 const OFF = new RegExp(MACHINES_DISPLAY_PATTERN_OFF);
@@ -47,15 +51,13 @@ export function parseDisplayScan(stdout) {
 }
 
 /**
- * What a scan says now: the newest line, an "off" only while a Studio runs or for MACHINES_DISPLAY_OFF_HOLDS_MS after it.
- * @param {DisplayScan} scan @param {number} now @returns {{state: 'asleep'|'awake'|'unknown', at: number|null}}
+ * What a scan says: the newest line stands, whether or not a Studio still runs (nothing else could have seen it wake).
+ * unknown: no Studio there logged the display at all.
+ * @param {DisplayScan} scan @returns {{state: 'asleep'|'awake'|'unknown', at: number|null}}
  */
-export function displayStateFrom(scan, now) {
+export function displayStateFrom(scan) {
   if (!scan.last) return { state: 'unknown', at: null };
-  if (scan.last.on) return { state: 'awake', at: scan.last.at };
-  const running = (scan.studios ?? 0) > 0;
-  if (!running && now - scan.last.at > MACHINES_DISPLAY_OFF_HOLDS_MS) return { state: 'unknown', at: scan.last.at };
-  return { state: 'asleep', at: scan.last.at };
+  return { state: scan.last.on ? 'awake' : 'asleep', at: scan.last.at };
 }
 
 export class Displays {
@@ -65,7 +67,7 @@ export class Displays {
    * @param {() => string[]} o.machines        playtest machines to watch now (connected ones)
    * @param {Activity} o.activity
    * @param {() => number} [o.now]
-   * @param {() => void} [o.changed]           a machine fell asleep or woke (test copy lines may move)
+   * @param {() => void} [o.changed]           a machine was held or let go (test copy lines may move)
    * @param {boolean} [o.timers]               false: tests call tick() themselves
    */
   constructor({ hostFor, machines, activity, now = Date.now, changed = () => {}, timers = true }) {
@@ -77,10 +79,10 @@ export class Displays {
     this.timers = timers;
     /** @type {Map<string, DisplayState>} */
     this.states = new Map();
-    /** @type {Map<string, Promise<DisplayState|null>>} scans on their way */
+    /** @type {Map<string, Promise<DisplayState|null>>} reads on their way */
     this.checking = new Map();
-    /** @type {Map<string, number>} machine → when it was first asked about with no scan yet (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS) */
-    this.firstAsked = new Map();
+    /** @type {Map<string, number>} machine → when its last read started (MACHINES_DISPLAY_RETRY_MS) */
+    this.triedAt = new Map();
     /** @type {NodeJS.Timeout|null} */
     this.interval = null;
     this.stopped = false;
@@ -96,19 +98,31 @@ export class Displays {
     }
   }
 
-  /** Reads one machine's display state now. @param {string} machine @returns {Promise<DisplayState|null>} */
+  /** Whether this machine's display is watched: a connected Windows playtest machine whose host can be read. @param {string} machine */
+  applies(machine) {
+    if (!MACHINES_DISPLAY_ASLEEP_SKIPS || this.stopped || !this.machines().includes(machine)) return false;
+    const host = this.#host(machine);
+    return Boolean(host?.scanDisplay) && host?.os === 'windows';
+  }
+
+  /** Reads one machine's display state now (one read at a time per machine). @param {string} machine @returns {Promise<DisplayState|null>} */
   check(machine) {
     const host = this.#host(machine);
     if (!host?.scanDisplay) return Promise.resolve(this.states.get(machine) ?? null);
     const running = this.checking.get(machine);
     if (running) return running;
+    this.triedAt.set(machine, this.now());
     const scan = (async () => {
+      /** @type {NodeJS.Timeout|undefined} */
+      let timer;
       try {
-        const found = displayStateFrom(parseDisplayScan(await /** @type {() => Promise<string>} */ (host.scanDisplay)()), this.now());
-        return this.#record(machine, found);
-      } catch {
-        return this.states.get(machine) ?? null;
+        const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${Math.round(MACHINES_DISPLAY_SCAN_TIMEOUT_MS / 1000)} s`)), MACHINES_DISPLAY_SCAN_TIMEOUT_MS); }); // not-a-rule: ms to s
+        const stdout = await Promise.race([/** @type {() => Promise<string>} */ (host.scanDisplay)(), late]);
+        return this.#record(machine, displayStateFrom(parseDisplayScan(/** @type {string} */ (stdout))));
+      } catch (e) {
+        return this.#failed(machine, e instanceof Error ? e.message : String(e));
       } finally {
+        clearTimeout(timer);
         this.checking.delete(machine);
       }
     })();
@@ -117,30 +131,48 @@ export class Displays {
   }
 
   /**
-   * MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS: a playtest machine not scanned yet (the gateway just started, or its link just
-   * came back) whose host can be scanned; its first scan is started. True for at most that long after it is first asked.
-   * @param {string} machine
+   * MACHINES_DISPLAY_UNREAD_TAKES_NONE: true while a watched machine's display is not read (never yet, or the last read
+   * failed): it takes no new copies. A new read starts when none is on its way and the last began
+   * MACHINES_DISPLAY_RETRY_MS ago. @param {string} machine
    */
   pending(machine) {
-    if (!MACHINES_DISPLAY_ASLEEP_SKIPS || this.stopped || this.states.has(machine)) return false;
-    if (!this.machines().includes(machine) || !this.#host(machine)?.scanDisplay) return false;
-    const t = this.now();
-    if (!this.firstAsked.has(machine)) this.firstAsked.set(machine, t);
-    if (t - /** @type {number} */ (this.firstAsked.get(machine)) >= MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS) return false;
-    void this.check(machine);
+    if (!MACHINES_DISPLAY_UNREAD_TAKES_NONE || !this.applies(machine)) return false;
+    const s = this.states.get(machine);
+    if (s && s.state !== 'unread') return false;
+    if (!this.checking.has(machine) && this.now() - (this.triedAt.get(machine) ?? 0) >= MACHINES_DISPLAY_RETRY_MS) void this.check(machine);
     return true;
   }
 
   /**
-   * Waits for the machine's first scan, at most waitMs (open_test_copy's pick, before it chooses): a machine already
-   * scanned answers at once. @param {string} machine @param {number} waitMs @returns {Promise<void>}
+   * Waits for a read of a machine not read yet, at most waitMs (open_test_copy's pick, before it chooses): a machine
+   * already read answers at once. @param {string} machine @param {number} waitMs @returns {Promise<void>}
    */
   async ready(machine, waitMs) {
-    if (this.states.has(machine) || !this.pending(machine)) return;
+    if (!this.pending(machine)) return;
     /** @type {NodeJS.Timeout|undefined} */
     let timer;
     const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs); });
     await Promise.race([this.check(machine), late]).finally(() => clearTimeout(timer));
+  }
+
+  /** A read that failed or timed out: an asleep machine stays asleep, any other is unread (held). @param {string} machine @param {string} error */
+  #failed(machine, error) {
+    if (this.stopped) return this.states.get(machine) ?? null;
+    const previous = this.states.get(machine) ?? null;
+    if (previous?.state === 'asleep') return previous;
+    const now = this.now();
+    /** @type {DisplayState} */
+    const next = { state: 'unread', at: null, since: previous?.state === 'unread' ? previous.since : now, checkedAt: now, error };
+    this.states.set(machine, next);
+    if (previous?.state !== 'unread') {
+      this.activity.decide({
+        constant: 'machines.MACHINES_DISPLAY_UNREAD_TAKES_NONE', action: 'skip', machine,
+        summary: `Could not read '${machine}''s display (${error}): it takes no new test copies until a read says it is awake; trying again every ${Math.round(MACHINES_DISPLAY_RETRY_MS / 1000)} s`, // not-a-rule: ms to s
+        detail: { machine, error },
+      });
+      if (previous) this.changed();
+    }
+    return next;
   }
 
   /** @param {string} machine @param {{state: 'asleep'|'awake'|'unknown', at: number|null}} found */
@@ -151,7 +183,6 @@ export class Displays {
     /** @type {DisplayState} */
     const next = { state: found.state, at: found.at, since: previous?.state === found.state ? previous.since : (found.at ?? now), checkedAt: now };
     this.states.set(machine, next);
-    this.firstAsked.delete(machine);
     const was = previous?.state === 'asleep';
     const is = next.state === 'asleep';
     if (is && !was && MACHINES_DISPLAY_ASLEEP_SKIPS) {
@@ -162,10 +193,10 @@ export class Displays {
       });
       this.changed();
     } else if (was && !is) {
-      this.activity.event({ type: 'machine', machine, message: next.state === 'awake' ? `'${machine}''s display is on again: it takes test copies again` : `'${machine}''s display state is unknown now (no Studio runs there to see it): it takes test copies again` });
+      this.activity.event({ type: 'machine', machine, message: `'${machine}''s display is on again: it takes test copies again` });
       this.changed();
-    } else if (!previous) {
-      // Its first scan: a run waiting in line while it was pending looks again.
+    } else if (!previous || previous.state === 'unread') {
+      // Read at last: a run waiting in line while it was held looks again.
       this.changed();
     }
     return next;
@@ -173,35 +204,35 @@ export class Displays {
 
   /** True while the machine's display is known to be asleep (MACHINES_DISPLAY_ASLEEP_SKIPS). @param {string} machine */
   isAsleep(machine) {
-    return MACHINES_DISPLAY_ASLEEP_SKIPS && this.states.get(machine)?.state === 'asleep';
+    return this.applies(machine) && this.states.get(machine)?.state === 'asleep';
   }
 
-  /** Devices' grey note while it is passed over, or null. @param {string} machine */
+  /** Devices' grey note while it is passed over (asleep, or its read keeps failing), or null. @param {string} machine */
   noteOf(machine) {
-    if (!this.isAsleep(machine)) return null;
-    const s = /** @type {DisplayState} */ (this.states.get(machine));
-    return { ...MACHINES_DISPLAY_ASLEEP_NOTE, since: new Date(s.since).toISOString() };
+    if (!this.applies(machine)) return null;
+    const s = this.states.get(machine);
+    if (s?.state === 'asleep') return { ...MACHINES_DISPLAY_ASLEEP_NOTE, since: new Date(s.since).toISOString() };
+    if (s?.state === 'unread' && MACHINES_DISPLAY_UNREAD_TAKES_NONE) return { ...MACHINES_DISPLAY_UNREAD_NOTE, since: new Date(s.since).toISOString() };
+    return null;
   }
 
-  /** One round of display checks; a machine no longer watched drops its state. */
+  /** One round of reads; a machine no longer watched drops its state (it is read afresh when it is back). */
   async tick() {
     if (this.stopped) return;
     const watched = this.machines();
     for (const m of [...this.states.keys()]) {
       if (watched.includes(m)) continue;
-      const wasAsleep = this.isAsleep(m);
       this.states.delete(m);
-      this.firstAsked.delete(m);
-      if (wasAsleep) this.changed();
+      this.triedAt.delete(m);
     }
-    await Promise.all(watched.map((m) => this.check(m)));
+    await Promise.all(watched.filter((m) => this.applies(m)).map((m) => this.check(m)));
   }
 
   start() {
     if (!this.timers || this.stopped || this.interval) return;
     this.interval = setInterval(() => { void this.tick(); }, MACHINES_DISPLAY_CHECK_EVERY_MS);
     this.interval.unref?.();
-    // At once too: a restart must not hand out copies on a sleeping display for the first interval.
+    // At once too: nothing waits a whole interval for its first read.
     void this.tick();
   }
 

@@ -463,7 +463,8 @@ export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after ru
  * A playtest machine whose display is asleep takes no new test copies (a Decision), and Devices shows a grey note
  * (MACHINES_DISPLAY_ASLEEP_NOTE). The state comes from Studio's own log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON),
  * read every MACHINES_DISPLAY_CHECK_EVERY_MS from the machine's newest Studio logs: the newest line says. While no
- * Studio runs there, nothing logs a change, so an "off" counts only for MACHINES_DISPLAY_OFF_HOLDS_MS after it.
+ * Studio runs there nothing logs a change, so the last line stands. Windows machines only: a Mac's Studio logs no
+ * display lines.
  *
  * Why: with its display asleep, Windows throttles Studio's Play: home's play server fell from 240-300 Hz to about
  *   65 Hz, characters stopped moving, face sheets timed out, screen_capture got no answer for 90 s and set off
@@ -502,29 +503,29 @@ export const MACHINES_DISPLAY_CHECK_EVERY_MS = 60_000;
 export const MACHINES_DISPLAY_LOGS_TO_SCAN = 8;
 
 /**
- * How long (ms) a logged "display off" holds once no Studio runs on the machine (MACHINES_DISPLAY_ASLEEP_SKIPS):
- * nothing logs the display waking then, so after this the state is unknown and the next copy may go there.
+ * Fail closed: a Windows playtest machine whose display is not read (the gateway just started, its link just came back,
+ * or its read failed or timed out) takes no new test copies until a read says (MACHINES_DISPLAY_ASLEEP_SKIPS); each
+ * pass over is a Decision. A read starts at once, and again every MACHINES_DISPLAY_RETRY_MS while it fails; a read that
+ * keeps failing shows MACHINES_DISPLAY_UNREAD_NOTE on Devices. A machine read as asleep stays asleep while nothing
+ * logs it awake, even with no Studio running there.
  *
- * Why: a machine must never stay passed over for good just because no Studio was left to see its display wake.
- * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ * Why: 3.0.193 read displays only every minute and 3.0.194 let an old "off" fade after 20 min with no Studio running,
+ *   so after each restart a sleeping home took new copies (21:00:56Z, 21:01:07Z, 21:44:34Z, 21:44:59Z on 2026-12-07),
+ *   just as the runs an update held back came in.
+ * Applies to: the test copy pick (open_test_copy, run_playtest), Devices
+ * Learned from: REBUILD and the orchestrator, 2026-12-07 ("make it fail closed")
  */
-export const MACHINES_DISPLAY_OFF_HOLDS_MS = 20 * 60_000;
+export const MACHINES_DISPLAY_UNREAD_TAKES_NONE = true;
+
+/** How long (ms) one display read may take before it counts as failed (MACHINES_DISPLAY_UNREAD_TAKES_NONE). Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS */
+export const MACHINES_DISPLAY_SCAN_TIMEOUT_MS = 30_000;
+
+/** How soon (ms) a machine not read yet is read again when a pick asks (MACHINES_DISPLAY_UNREAD_TAKES_NONE). Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS */
+export const MACHINES_DISPLAY_RETRY_MS = 15_000;
 
 /**
- * How long (ms) a playtest machine not scanned yet counts as asleep for MACHINES_DISPLAY_ASLEEP_SKIPS: right after a
- * gateway restart, or once its link is back, its first scan starts at once and run_playtest's line passes it over
- * until that scan says. A scan that never answers stops holding it after this.
- *
- * Why: 3.0.193 scanned only every MACHINES_DISPLAY_CHECK_EVERY_MS, so for the first minute after a restart a sleeping
- *   home took new copies (21:00:56Z and 21:01:07Z, 2026-12-07), just when the runs an update held back came in.
- * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
- * Learned from: REBUILD, 2026-12-07
- */
-export const MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS = 30_000;
-
-/**
- * How long (ms) open_test_copy's pick waits for a machine's first display scan (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS)
- * before choosing; a machine already scanned is not waited for.
+ * How long (ms) open_test_copy's pick waits for a machine's display read (MACHINES_DISPLAY_UNREAD_TAKES_NONE) before
+ * choosing; a machine already read is not waited for.
  *
  * Why: one display scan over ssh takes a few seconds; open_test_copy picks once, so it waits rather than skip.
  * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
@@ -538,3 +539,6 @@ export const MACHINES_DISPLAY_PICK_WAIT_MS = 8_000;
  * Applies to: Devices (machine card and panel)
  */
 export const MACHINES_DISPLAY_ASLEEP_NOTE = Object.freeze({ card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.' });
+
+/** Devices' grey note while a machine's display read keeps failing (MACHINES_DISPLAY_UNREAD_TAKES_NONE). Applies to: Devices (machine card and panel) */
+export const MACHINES_DISPLAY_UNREAD_NOTE = Object.freeze({ card: 'Display not read', word: 'Display not read', rest: 'Test copies go to other machines until the gateway can read it.' });

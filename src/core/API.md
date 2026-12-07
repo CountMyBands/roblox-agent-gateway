@@ -116,7 +116,8 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                linkRefresh,      // {card, word, rest, since, waitingFor: [string]}|null: Studio updated under its link ("Client proxy is out of date"), which restarts by
                                  // itself once nothing runs there (MACHINES_STALE_LINK_RESTART); grey, nothing for the user to do. null while fine or down
                displayAsleep,    // {card, word, rest, since}|null: Studio there logged its display off, so new test copies go to other machines until it
-                                 // logs it on (MACHINES_DISPLAY_ASLEEP_SKIPS); grey, nothing for the user to do. null while awake, unknown or down
+                                 // logs it on (MACHINES_DISPLAY_ASLEEP_SKIPS), or "Display not read" while its read keeps failing (MACHINES_DISPLAY_UNREAD_TAKES_NONE, which
+                                 // holds it too); grey, nothing for the user to do. null while awake, unknown, on a Mac or down
                health,           // Health|null (features/deviceHealth): its worst problem. reason 'mcpDisconnected' (the gateway can't reach it) | 'relayMisconfigured'
                                  // (the hub refused its app's device protocol; fix 'updateApp') | 'mcpOff' (Studio's MCP server off for the signed-in account; fix 'turnOnMcp') | 'copiesNotConnecting'
                projects: [{ key, name, rojo: [project], studios: [target_studio_id], testCopies: [{ target, purpose, state }] }] }],

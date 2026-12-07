@@ -35,8 +35,7 @@ import {
   MARK, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, parseAccountScan, parseElapsed, placeFromCommandLine,
   protocolLaunch, readLocalAccount, saidTrue, shQuote, sshVia, writeLocalSettings, writtenPlace,
 } from './common.js';
-import { DISPLAY_EVENTS, SIGN_IN_EVENTS } from './windows.js';
-import { MACHINES_DISPLAY_LOGS_TO_SCAN } from '../../constants/machines.js';
+import { SIGN_IN_EVENTS } from './windows.js';
 import { isTestCopyFile } from '../placeHost.js';
 
 /**
@@ -117,10 +116,6 @@ export function macStopAll(pids) {
 /** Studio's newest logs' login lines, as `LOG <name>`, `PLACE <path>` and the matching lines, newest log first. */
 export const macSignInScan = () => `d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${SIGN_IN_LOGS_TO_SCAN} | while IFS= read -r f; do `
   + `echo "LOG $f"; grep -m1 -o -E -- ${shQuote(STUDIO_HOST_SIGN_IN_PLACE_GREP)} "$f" | head -1 | sed 's/^/PLACE /'; grep -E ${shQuote(SIGN_IN_EVENTS)} "$f" | tail -${STUDIO_HOST_SIGN_IN_LINES} | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
-
-/** MACHINES_DISPLAY_ASLEEP_SKIPS: as windows.js psDisplayScan, `STUDIOS <n>`, then `LOG <name>` and its last display line. */
-export const macDisplayScan = () => `echo "STUDIOS $(pgrep -x ${shQuote(MAC_PROCESS)} | wc -l | tr -d ' ')"; d="$HOME"/${LOGS_BELOW}; cd "$d" 2>/dev/null && ls -t | grep -E ${shQuote(STUDIO_HOST_SIGN_IN_LOG_NAME)} | head -${MACHINES_DISPLAY_LOGS_TO_SCAN} | while IFS= read -r f; do `
-  + `echo "LOG $f"; grep -E ${shQuote(DISPLAY_EVENTS)} "$f" | tail -1 | cut -c1-${STUDIO_HOST_SIGN_IN_LINE_CHARS}; done; echo ${MARK}true`;
 
 /**
  * The account Studio's newest logs name (the newest log with a match), and
@@ -270,8 +265,6 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
     },
 
     async scanSignIn() { return sh(macSignInScan()); },
-
-    async scanDisplay() { return sh(macDisplayScan()); },
 
     async readStudioAccount() {
       if (ssh) return parseAccountScan(await sh(macStudioAccount()));

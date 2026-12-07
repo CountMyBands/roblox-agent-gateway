@@ -92,7 +92,7 @@ import {
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (MACHINES_STALE_LINK_RESTART)
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (MACHINES_STALE_LINK_RESTART)
  * @property {(machine: string) => boolean} [displayAsleep]  Studio logged the machine's display off: test copies pass it over (MACHINES_DISPLAY_ASLEEP_SKIPS)
- * @property {(machine: string) => boolean} [displayPending]  its display is not scanned yet: passed over until it is (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS)
+ * @property {(machine: string) => boolean} [displayPending]  its display is not read: passed over until a read says (MACHINES_DISPLAY_UNREAD_TAKES_NONE)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
