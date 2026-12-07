@@ -29,7 +29,7 @@ import {
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS,
+  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS, PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -2298,6 +2298,38 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: asset errors that fail on every
   await few.run({ project: 'Game', suites: ['Round'], unit: false });
   await few.run({ project: 'Game', suites: ['Round'], unit: false });
   assert.deepEqual(few.feature.assetFaults('edu'), []);
+});
+
+// 2026-12-07: edu's JB Cars copies logged only "Failed to fetch TexturePack" (run_466ab816, run_d9b85833), which the
+// animation-only pattern missed; the runs that had already finished there read as passes.
+test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: TexturePack, SurfaceAppearance, package and InsertService failures count; runs already finished on the machine gain the asset_warning', async () => {
+  const pattern = new RegExp(PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, 'i');
+  for (const line of [
+    'Client: Failed to fetch TexturePack in Workspace.Pedestrians.Pedestrian28.Head.FaceGrillLineup. (0)',
+    'Failed to load SurfaceAppearance rbxassetid://12',
+    'Failed to load package rbxassetid://34',
+    'InsertService:LoadAsset() failed: User is not authorized to access Asset 56',
+    'Failed to load animation with sanitized ID rbxassetid://9: Animation failed to load',
+  ]) assert.match(line, pattern, line);
+  for (const line of ['Server.Round:12: attempt to index nil', 'HttpService is not allowed to access ROBLOX resources']) assert.doesNotMatch(line, pattern, line);
+
+  const { projects } = oneProject(tmp());
+  const TEX = { t: 1, k: 'E', m: 'Failed to fetch TexturePack in Workspace.Pedestrians.Pedestrian29.RightShoe.Sneaker_WhiteGum. (0)' };
+  let here = ['edu'];
+  const s = setup({ projects, machines: () => here, studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(target.startsWith('edu:') && dm === 'Client' ? [TEX, TEX, TEX] : []) : undefined) });
+  // edu first, alone: nothing loaded them elsewhere yet, so its run reads as passed.
+  const first = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(first.asset_warning, undefined);
+  assert.equal(first.copies[0].target_studio_id.split(':')[0], 'edu');
+  // agent loads them: edu becomes faulted, and its finished run is stamped void in its answer and its record.
+  here = ['agent'];
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(s.feature.assetFaults('edu').length, 1);
+  const stamped = (await s.run({ project: 'Game', result_of: first.run })).value;
+  assert.match(stamped.asset_warning, /^'edu' failed to load 3 of Game's assets that load on other machines/);
+  const record = s.feature.runs.list().find((r) => r.id === first.run);
+  assert.match(record.games[0].asset_warning, /^'edu' failed to load 3/);
+  assert.equal(s.feature.runs.list().find((r) => r.id !== first.run).games[0].asset_warning, undefined, 'the run on agent is not stamped');
 });
 
 test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (the user 2026-12-07)", async () => {

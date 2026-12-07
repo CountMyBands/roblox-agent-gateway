@@ -99,6 +99,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {{passed: number, failed: number}|null} suites
  * @property {string[]} failures   failing case lines
  * @property {string} [error]
+ * @property {string} [asset_warning]  its copy ran on a machine failing the game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS): void
  *
  * @typedef {{module: string, path: string[], overrides: import('./overrides.js').Override[]}} OverridePlan  run_playtest overrides: the
  *   overrides_module as given, its path from game, and the keys to set (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
@@ -447,13 +448,34 @@ export function createFeature(ctx) {
         summary: `${label}: '${m}' failed to load ${r.failed} of ${project.name}'s assets that loaded on ${loadedOn} (${r.example.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): its runs of ${project.name} go to other machines for ${minutes} min, or until a run there loads them`,
         detail: { project: project.name, machine: m, failed: r.failed, example: r.example, loadedOn },
       });
+      stampFinishedRuns(project, m, faultText(m, r.failed, project.name, minutes));
     }
     for (const m of before) {
       if (after.has(m)) continue;
       activity.decide({ constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m, summary: `'${m}' loads ${project.name}'s assets again: its runs may go there`, detail: { project: project.name, machine: m } });
     }
     if (!after.has(machine)) return null;
-    return `'${machine}' failed to load ${rec.failed} of ${project.name}'s assets that load on other machines (Studio there may be signed in as another account, or stale): this copy's results may be wrong; ${project.name}'s runs go to other machines for ${minutes} min`;
+    return faultText(machine, rec.failed, project.name, minutes);
+  }
+  /** The asset_warning of a run whose copy ran on a machine failing the game's assets. @param {string} machine @param {number} failed @param {string} name @param {number} minutes */
+  const faultText = (machine, failed, name, minutes) => `'${machine}' failed to load ${failed} of ${name}'s assets that load on other machines (Studio there may be signed in as another account, or stale): this copy's results may be wrong; ${name}'s runs go to other machines for ${minutes} min`;
+  /**
+   * Runs of the game that already finished on a machine just found failing its assets, within
+   * PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: their answers (result_of) and records gain the asset_warning, so they read as void.
+   * @param {Project} project @param {string} machine @param {string} text
+   */
+  function stampFinishedRuns(project, machine, text) {
+    let stamped = 0;
+    for (const record of recent) {
+      if (record.state === 'running' || record.project !== project.name || !record.finishedAt) continue;
+      if (now() - Date.parse(record.finishedAt) >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) continue;
+      if (!record.copies.some((target) => machineOf(target) === machine)) continue;
+      const answer = answers.get(record.id);
+      if (answer && !answer.asset_warning) answer.asset_warning = text;
+      for (const g of record.games) if (!g.asset_warning) g.asset_warning = text;
+      stamped++;
+    }
+    if (stamped) void saveRuns();
   }
   /** Each machine's slots in use, for texts: "agent 3 of 3, home-pc 1 of 2". */
   const slotsText = () => machinesNow().map((m) => `${m.id ? `${m.id} ` : ''}${busyOn(m.id)} of ${m.slots}`).join(', ');
@@ -1833,6 +1855,7 @@ export function createFeature(ctx) {
     suites: r.suites ? { passed: r.suites.passed, failed: r.suites.failed } : null,
     failures: [...(r.units?.failures ?? []), ...(r.suites?.failures ?? [])].map((f) => f.line),
     ...(r.error ? { error: String(r.error) } : {}),
+    ...(r.asset_warning ? { asset_warning: String(r.asset_warning) } : {}),
   });
 
   /** @type {Map<string, Live>} runs still going, by id */

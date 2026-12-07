@@ -1732,10 +1732,12 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
  *
  * Why: JB copies on edu logged "Failed to load animation … serverplaceid=0" for 15 animations the same runs loaded on
  *   agent and home (2026-12-07, run_772788bd, edu:f9d1db33): Studio there was not authorised as its panel showed, and
- *   every run of the game that landed there tested without its animations.
+ *   every run of the game that landed there tested without its animations. Its Cars runs then logged only "Failed to
+ *   fetch TexturePack in Workspace.Pedestrians…" (run_466ab816, run_d9b85833), which the animation-only pattern missed:
+ *   textures, SurfaceAppearances, packages, models, images and InsertService/LoadAsset refusals count too.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|Animation failed to load|Failed to load sound|Failed to load mesh|Failed to load texture|assetdelivery\\.roblox\\.com/v1/asset\\?id=';
+export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|Animation failed to load|Failed to load sound|Failed to load mesh|Failed to load texture|Failed to fetch TexturePack|Failed to load SurfaceAppearance|Failed to load package|Failed to load model|Failed to load image|not authorized to access asset|(InsertService|LoadAsset)[^\\n]*(not authorized|denied|permission|failed)|assetdelivery\\.roblox\\.com/v1/asset\\?id=';
 
 /**
  * How many asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) one copy must log before its machine counts as
