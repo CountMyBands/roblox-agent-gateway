@@ -229,16 +229,6 @@ export const APP_UPDATE_LETS_COLLECTS_THROUGH = true;
  */
 export const APP_UPDATE_LETS_CANCELS_THROUGH = true;
 
-/**
- * While an update waits, runs still going with a copy on a machine whose display is asleep (MACHINES_DISPLAY_ASLEEP_SKIPS)
- * are named in its notes, which npm run update prints: their results may be void. Notes only, never waited for.
- *
- * Why: during the 2026-12-07 drains, home's display slept mid-run (Play at ~65 Hz) and those runs' results were void
- *   without the deployer or the runs' owners knowing.
- * Applies to: npm run update
- */
-export const APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS = true;
-
 /** The most runs a turned-away call names (APP_UPDATE_HOLDS_TOOLS_TEXT); the rest are counted. */
 export const APP_UPDATE_HOLDS_LIST_MAX = 3;
 

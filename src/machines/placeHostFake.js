@@ -211,8 +211,6 @@ export class FakePlaceHost {
     this.windowPids = new Map();
     /** @type {{log: string, place?: string, lines: string[]}[]} newest first */
     this.logs = [];
-    /** @type {string} what scanDisplay answers (`STUDIOS <n>`, then `LOG <name>` and display lines); '' = nothing logged */
-    this.displayScan = '';
     /** @type {{spec: PlaceSpec, background: boolean, at: number}[]} */
     this.launches = [];
     /** @type {{pid: number, file: string|null}[]} */
@@ -368,11 +366,6 @@ export class FakePlaceHost {
     this.#maybeFail('writeAssistantSettings');
     this.settingsWrites.push({ userId, text });
     if (this.account) this.account.settings[userId] = text;
-  }
-
-  async scanDisplay() {
-    this.#maybeFail('scanDisplay');
-    return this.displayScan;
   }
 
   async scanSignIn() {

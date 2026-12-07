@@ -42,7 +42,6 @@ import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
 import { StaleLinks } from '../machines/staleLinks.js';
-import { Displays } from '../machines/display.js';
 import { createAgentEndpoint } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { createRulesApplier } from './rulesApplied.js';
@@ -66,9 +65,9 @@ import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
-import { MACHINES_DISPLAY_PICK_WAIT_MS, MACHINES_NAME_PATTERN } from '../constants/machines.js';
+import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
-import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS, APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS } from '../constants/app.js';
+import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
 /**
  * @typedef {import('../machines/backend.js').Machine} Machine
@@ -96,20 +95,6 @@ import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS, APP_
 
 const PKG = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
 export const VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(PKG, 'utf8')).version); } catch { return 'dev'; } })();
-
-/**
- * A pending update's notes on runs still going with a copy on a machine whose display is asleep: their results may be
- * void (APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS).
- * @param {{id: string, label: string, copies: string[]}[]} runs @param {(machine: string) => boolean} isAsleep @returns {string[]}
- */
-export function runsOnAsleepDisplays(runs, isAsleep) {
-  return runs.flatMap((r) => {
-    const asleep = r.copies.filter((target) => isAsleep(target.slice(0, Math.max(0, target.indexOf(':')))));
-    if (!asleep.length) return [];
-    const machines = [...new Set(asleep.map((target) => target.slice(0, target.indexOf(':'))))].map((m) => `'${m}'`).join(', ');
-    return [`${r.label} (${r.id}) has ${asleep.length === 1 ? 'a copy' : `${asleep.length} copies`} on ${machines}, whose display is asleep: its results may be void (${asleep.join(', ')})`];
-  });
-}
 
 /**
  * Reads a machines file: a JSON list of machines (or {machines: [...]}) in
@@ -363,8 +348,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // The pre-copy hub save asks only idle or busy Studios (TEST_COPIES_SAVE_ONLY_STATUSES).
       studioStatus: (/** @type {string} */ fullId) => S.status(fullId),
       // TEST_COPIES_WARN_STALE_CODE: the project's Rojo sync, asked of the hub Studios saved before the copy.
-      // MACHINES_DISPLAY_PICK_WAIT_MS: open_test_copy's pick waits for a machine's first display scan (displays is made below).
-      displayReady: (/** @type {string} */ machine) => displays.ready(machine, MACHINES_DISPLAY_PICK_WAIT_MS),
       syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
       // ROJO_SYNC_PREFER_HUB_WINDOW: a sync on another machine (the hub has the game closed) is saved before a copy too.
       syncHolder: (/** @type {string} */ projectId) => rojo.leases?.holderOf(projectId)?.studioId ?? null,
@@ -477,7 +460,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   // APP_UPDATE_NAMES_SYNCS_IN_PLAY: while an update waits, which synced windows are in Play (read in the background; the
   // hold answers the last reading at once).
   const syncNotes = { at: 0, list: /** @type {string[]} */ ([]), loading: false };
-  const updateNotes = () => [...syncsInPlayNotes(), ...asleepRunNotes()];
+  const updateNotes = () => syncsInPlayNotes();
   const syncsInPlayNotes = () => {
     if (!APP_UPDATE_NAMES_SYNCS_IN_PLAY) return [];
     if (!syncNotes.loading && Date.now() - syncNotes.at >= APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS) {
@@ -486,8 +469,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     }
     return syncNotes.list;
   };
-  // APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS: runs going with a copy on a machine whose display is asleep may be void.
-  const asleepRunNotes = () => (APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS ? runsOnAsleepDisplays(scripted.runningCopies(), (m) => displays.isAsleep(m)) : []);
   router.use({ hooks: { updateNotes } });
   router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({
@@ -540,14 +521,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     changed: () => scripted.machinesChanged(),
   });
 
-  // MACHINES_DISPLAY_ASLEEP_SKIPS: a connected playtest machine whose display Studio logged as off takes no new test
-  // copies (Play slows to a crawl there) until it logs on again.
-  const displays = new Displays({
-    hostFor: (machine) => L.hostFor(machine), activity, ...(deps.now ? { now: deps.now } : {}),
-    machines: () => router.enabled().filter((b) => b.state === 'connected' && router.playtestsHere(b.id)).map((b) => b.id),
-    changed: () => scripted.machinesChanged(),
-  });
-
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status, deviceHealth];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
@@ -559,8 +532,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       recordings: images.recordings,
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
-      displayAsleep: (machine) => displays.isAsleep(machine),
-      displayPending: (machine) => displays.pending(machine),
     },
   });
 
@@ -582,7 +553,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, displays },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -599,7 +570,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   for (const f of features) {
     try { await /** @type {*} */ (f).start?.(); } catch (e) { failed(f, e); }
   }
-  displays.start();
   let server;
   try {
     server = await startServer({ rules, router, activity, version: VERSION, port, api, auth });
@@ -617,7 +587,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   async function stopAll({ quitting = false } = {}) {
     unsubscribe();
     staleLinks.stop();
-    displays.stop();
     // Each step has a time limit (HEALTH_STOP_STEP_TIMEOUT_MS): one stop that never settles must not hang an update.
     await stopStep('the device link', () => devices.close({ quitting }), { activity });
     for (const f of [...features].reverse()) {
@@ -631,7 +600,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks, displays },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

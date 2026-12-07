@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
-import { runsOnAsleepDisplays } from '../src/core/gateway.js';
 import { APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAIT_MAX_MS } from '../src/constants/app.js';
 import { updateHoldFlag } from '../app/shell.js';
 import { mockMachine, startGateway, textOf } from './helpers.mjs';
@@ -121,19 +120,6 @@ test('cancelling a run (run_playtest cancel) is never turned away by an update, 
   assert.deepEqual(router.updateHold()?.waitingFor, [], 'a cancel in flight is not waited for');
   release();
   await inFlight;
-});
-
-test('APP_UPDATE_NAMES_RUNS_ON_ASLEEP_DISPLAYS: runs going with a copy on a machine whose display is asleep are named in the notes', () => {
-  const runs = [
-    { id: 'run_1', label: 'run_playtest Jungle Base', copies: ['home:aa', 'agent:bb'] },
-    { id: 'run_2', label: 'run_playtest Hollow Game', copies: ['agent:cc'] },
-    { id: 'run_3', label: 'run_playtest Jungle Base', copies: ['home:dd', 'home:ee'] },
-  ];
-  assert.deepEqual(runsOnAsleepDisplays(runs, (m) => m === 'home'), [
-    "run_playtest Jungle Base (run_1) has a copy on 'home', whose display is asleep: its results may be void (home:aa)",
-    "run_playtest Jungle Base (run_3) has 2 copies on 'home', whose display is asleep: its results may be void (home:dd, home:ee)",
-  ]);
-  assert.deepEqual(runsOnAsleepDisplays(runs, () => false), []);
 });
 
 test('npm run update reaches the running app with --hold-for-update and --release-update-hold', () => {

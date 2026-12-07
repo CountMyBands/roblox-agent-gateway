@@ -38,7 +38,6 @@ import {
   SIGN_IN_LOGS_TO_SCAN, SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS,
 } from '../../constants/signIn.js';
 import { TEST_COPIES_DELIVER_STALL_MS, TEST_COPIES_DELIVER_TIMEOUT_MS, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MACHINE_FOLDER_WINDOWS } from '../../constants/testCopies.js';
-import { MACHINES_DISPLAY_LOGS_TO_SCAN, MACHINES_DISPLAY_MONITOR_IDS, MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON } from '../../constants/machines.js';
 import {
   MARK, base64Lines, below, captureSegments, checkLaunchFile, checkPid, checkPlaceName, checkUserId, commands, encodePowerShell, extractResult,
   placeFromCommandLine, protocolLaunch, psDecode, readLocalAccount, saidTrue, sshVia, userIdIn, writeLocalSettings, writtenPlace,
@@ -78,8 +77,6 @@ export function eitherPattern(a, b) {
   return `${a.slice(0, n)}(${a.slice(n)}|${b.slice(n)})`;
 }
 export const SIGN_IN_EVENTS = eitherPattern(SIGN_IN_PATTERNS_DIALOG, SIGN_IN_PATTERNS_SUCCESS);
-/** Studio's display off/on lines (MACHINES_DISPLAY_ASLEEP_SKIPS), as one pattern. */
-export const DISPLAY_EVENTS = eitherPattern(MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON);
 
 // ------------------------------------------------------------ scripts
 
@@ -289,21 +286,6 @@ Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(SIGN_IN_EVENTS)}'|S
 '${MARK}true'`;
 
 /**
- * MACHINES_DISPLAY_ASLEEP_SKIPS: how many Studios run (`STUDIOS <n>`), each real monitor's power state as Windows
- * reports it (`MONITOR <Win32_DesktopMonitor.Availability> <PNPDeviceID>`, MACHINES_DISPLAY_FROM_WINDOWS; a read-only
- * CIM query), then each newest log's last display line, as `LOG <name>` and the line (features read it with
- * machines/display.js parseDisplayScan).
- */
-export const psDisplayScan = () => `$ErrorActionPreference='SilentlyContinue'
-'STUDIOS '+@(Get-Process ${STUDIO_PROCESS}).Count
-Get-CimInstance Win32_DesktopMonitor|?{$_.PNPDeviceID -like '${psLiteral(MACHINES_DISPLAY_MONITOR_IDS)}'}|%{'MONITOR '+$_.Availability+' '+$_.PNPDeviceID}
-$d=Join-Path $env:LOCALAPPDATA '${psLiteral(LOGS_BELOW)}'
-Get-ChildItem -LiteralPath $d -File|?{$_.Name -match '${psLiteral(STUDIO_HOST_SIGN_IN_LOG_NAME)}'}|Sort-Object LastWriteTime -Descending|Select-Object -First ${MACHINES_DISPLAY_LOGS_TO_SCAN}|%{
-'LOG '+$_.Name
-Select-String -LiteralPath $_.FullName -Pattern '${psLiteral(DISPLAY_EVENTS)}'|Select-Object -Last 1|%{$l=$_.Line;$l.Substring(0,[Math]::Min(${STUDIO_HOST_SIGN_IN_LINE_CHARS},$l.Length))}}
-'${MARK}true'`;
-
-/**
  * A test copy's bytes come in on stdin as base64 lines (base64Lines).
  * Copies older than a few days go first.
  * @param {string} name
@@ -460,8 +442,6 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
     },
 
     async scanSignIn() { return powershell(psSignInScan()); },
-
-    async scanDisplay() { return powershell(psDisplayScan()); },
 
     // On this PC from its files; on a remote PC over ssh (STUDIO_MCP_SETTING per account, 64a004e: a PC that signs
     // into a new Roblox account gets Studio's MCP server switched on there too).
