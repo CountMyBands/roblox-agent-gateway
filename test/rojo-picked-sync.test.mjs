@@ -117,18 +117,22 @@ test('agents and a second user\'s own plugin never sync into a second user\'s St
   assert.equal(w.feature.leases.holderOf(w.harbor.id).studioId, 'igloo:pc');
 });
 
-test('a sync on a second user\'s PC that drops is not reconnected by the gateway: the lease goes and nothing runs in his Studio', async () => {
+test('a sync the user picked on a second user\'s PC that drops is reconnected over its SSH tunnel, his pick kept (ROJO_SYNC_REATTACH_USER_PICKS, the user 2026-12-07); an agent lease there never is (test/rojo-sync-down.test.mjs)', async () => {
   const w = await world({ managerPort: 0 });
   assert.equal((await w.feature.api.pick(w.harbor.id, { action: 'move', target_studio_id: 'igloo:pc' })).ok, true);
-  const before = w.studios.scripts.length;
+  assert.equal(w.feature.leases.holderOf(w.harbor.id).by, 'user');
+  const connects = () => w.studios.scripts.filter((x) => x.fullId === 'igloo:pc' && x.action === 'connect').length;
+  const before = connects();
   w.clock.advance(ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS * 1000 + 1);
   const out = w.feature.api.plugin.report({ machine: 'igloo', studioId: 'igloo:pc', connected: null });
   assert.equal(out.action, 'keep');
-  assert.equal(w.feature.leases.holderOf(w.harbor.id), null, 'released at once, no reconnect tries');
+  await new Promise((r) => setTimeout(r, 20)); // not-a-rule: lets the reconnect try finish
+  const holder = w.feature.leases.holderOf(w.harbor.id);
+  assert.deepEqual([holder?.studioId, holder?.by, holder?.link], ['igloo:pc', 'user', 'sshTunnel'], 'the lease stays the user\'s, over the tunnel');
+  assert.equal(connects(), before + 1, 'one reconnect sent to his window');
+  assert.ok(w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_USER_PICKS'));
   w.clock.advance(ROJO_SYNC_DOWN_ALERT_MS);
-  await new Promise((r) => setImmediate(r));
-  assert.equal(w.studios.scripts.length, before, 'the gateway ran nothing in a second user\'s Studio');
-  assert.ok(!w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH'));
+  assert.ok(!w.decisions().some((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH'), 'not given up');
 });
 
 test('rojo.maySync no on a second user\'s PC: the picker refuses his windows too', async () => {

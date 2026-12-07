@@ -234,3 +234,77 @@ test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the ho
   await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.jb.id, status: 'Connected' }, secret);
   assert.equal(syncing().connected, true);
 });
+
+/** Jungle Base synced into a window on a pick-only machine ('agent' here: off the hub, rojo.maySync auto), by `by`. @param {*} t @param {string} by */
+async function pickOnlyWorld(t, by) {
+  const w = await createRojoWorld({ managerPort: 0 });
+  w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
+  const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
+  await w.feature.start();
+  t.after(() => w.feature.stop());
+  assert.equal(w.feature.sync.pickOnly('agent'), true);
+  const own = w.feature.servers.find(jb.id).project;
+  const target = { fullId: 'agent:igloo', machine: 'agent' };
+  if (by === 'user') {
+    const r = await w.feature.sync.connect({ target, project: own, by: 'user', picked: true, timeoutSeconds: 5 });
+    assert.equal(r.error, undefined, r.error);
+  } else {
+    // An agent never gets a lease there through rojo_connect; one restored from disk (an older gateway) is the only way.
+    w.feature.leases.acquire(jb.id, { id: 'agent:igloo', machine: 'agent' }, { by, now: w.clock.now() });
+  }
+  w.clock.advance((ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS + 1) * 1000);
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('agent');
+  const win = /** @type {*} */ (w.studios.windows.get('agent:igloo'));
+  /** @param {boolean} syncing */
+  const report = async (syncing) => {
+    const out = await postPlugin(port, 'report', { session: 's-igloo', machine: 'agent', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: syncing ? jb.id : null }, secret);
+    await settle();
+    return out.body;
+  };
+  const connects = () => w.studios.scripts.filter((s) => s.fullId === 'agent:igloo' && s.action === 'connect').length;
+  return { ...w, jb, win, report, connects };
+}
+
+test("ROJO_SYNC_REATTACH_USER_PICKS: on a pick-only machine, a sync the user picked himself that drops (a gateway restart cut it) keeps its lease and is reconnected, waiting out Play first (the user, 2026-12-07: Hollow on Second PC)", async (t) => {
+  const w = await pickOnlyWorld(t, 'user');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, 'user');
+  await w.report(true);
+  const before = w.connects();
+  w.win.mode = 'Play';
+  w.win.connected = null;
+  assert.equal((await w.report(false)).action, 'keep');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'agent:igloo', 'the lease is kept');
+  assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own; reconnecting it$/.test(e.message ?? '')));
+  const restores = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_USER_PICKS');
+  assert.equal(restores.length, 1);
+  assert.match(restores[0].summary, /on 'agent' stopped syncing Jungle Base, which was picked there on the dashboard: the gateway reconnects it/);
+  for (let i = 0; i < ROJO_SYNC_REATTACH_TRIES * 3; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
+  assert.equal(w.connects(), before, 'nothing is sent while the window is in Play');
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_WAIT_FOR_EDIT').length, 1);
+
+  w.win.mode = 'Edit';
+  w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
+  await w.report(false);
+  assert.equal(w.connects(), before + 1, 'reconnected once back in Edit');
+  assert.equal(w.win.connected, w.jb.id);
+  assert.ok(w.activity.list().some((e) => /reconnected Jungle Base in .* \(try 1\)/.test(e.message ?? '')));
+  await w.report(true);
+  assert.equal(w.feature.sync.downOf(w.jb.id), null, 'back');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, 'user', 'still the user\'s pick');
+});
+
+test('ROJO_SYNC_REATTACH_USER_PICKS: an agent\'s lease on a pick-only machine is never reconnected: it goes at once, nothing is sent', async (t) => {
+  for (const by of ['agent', 'plugin', 'session-123']) {
+    const w = await pickOnlyWorld(t, by);
+    assert.equal(w.feature.leases.holderOf(w.jb.id)?.by, by);
+    const before = w.connects();
+    w.win.connected = null;
+    await w.report(false);
+    for (let i = 0; i < ROJO_SYNC_REATTACH_TRIES + 1; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
+    assert.equal(w.connects(), before, `no connect for a lease by '${by}'`);
+    assert.equal(w.feature.leases.holderOf(w.jb.id), null, 'its lease goes');
+    assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_USER_PICKS').length, 0);
+    assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
+  }
+});

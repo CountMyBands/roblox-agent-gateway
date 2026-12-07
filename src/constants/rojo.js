@@ -509,6 +509,21 @@ export const ROJO_SYNC_REATTACH_TRIES = 4;
  */
 export const ROJO_SYNC_REATTACH_WAIT_FOR_EDIT = true;
 
+/**
+ * On a machine whose Studios sync only what the user picks (rojo.maySync: a dashboard-only machine such as Second PC), a
+ * dropped sync is reconnected like any other (ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT) when its lease is one
+ * the user made himself (by 'user': the dashboard's picker or Connect). An agent's lease there is never reconnected: agents
+ * still cannot pick or connect a window on such a machine.
+ *
+ * Why: Every gateway restart cuts each plugin's Rojo socket, and a pick-only machine's sync then stayed down: Hollow
+ * Game's sync into a second user's window dropped two seconds after the 04:03Z update and its lease went, so it was down until
+ * someone picked it again.
+ * v2: none: new in v3
+ * Applies to: Map, the Studio plugin
+ * Learned from: the user, 2026-12-07 (yes to reconnecting his own picks on Second PC after a restart or a link reset)
+ */
+export const ROJO_SYNC_REATTACH_USER_PICKS = true;
+
 /** How often the gateway looks whether a window in Play is back in Edit, to reconnect its dropped sync (ms; ROJO_SYNC_REATTACH_WAIT_FOR_EDIT). */
 export const ROJO_SYNC_REATTACH_PLAY_CHECK_MS = 5_000;
 
