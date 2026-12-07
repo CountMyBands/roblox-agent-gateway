@@ -7,7 +7,8 @@
 // real processes and real ports; the tests drive shell.js with fakes and
 // never load this file.
 //
-//   electron app/main.js [--hidden] [--restart|--stop|--quit] [--pair <hub address> --code <code>]
+//   electron app/main.js [--hidden] [--restart|--stop|--quit] [--hub] [--pair <hub address> --code <code>]
+//   (--hub: a first start becomes the hub; without it, and with no v2 hub config to import, it shows the pairing window)
 //
 // v2: electron/main.cjs (the same app; v3's shell starts v3's gateway in this process).
 import { spawn } from 'node:child_process';
@@ -57,6 +58,8 @@ const shell = createShell({
     createReleases, createUpdater, startDevice, createPlaceHost, mac,
     // A machine paired with v2: its pairing (v2's device.json) is kept on the first start (src/devices/v2Pairing.js).
     adoptV2Pairing,
+    // A first start is the hub only when v2's hub config is here to import, or with --hub; else it shows the pairing window.
+    v2Dir: defaultV2Folder(),
     // Before ready, on a fresh data folder: v2's safeStorage key into v3's Local State (src/import/unseal.js),
     // so this app's own safeStorage opens v2's sealed Open Cloud keys, in this process.
     seedV2Key: ({ dataDir }) => seedV2SafeStorageKey({ dataDir, v2Dir: defaultV2Folder() }),

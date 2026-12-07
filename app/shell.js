@@ -16,7 +16,11 @@
 // On a paired machine (no machines file, a pairing in the secret store, or --pair <hub> --code <code>):
 //   startDevice() (src/devices/index.js), the window on the hub's dashboard at <hub>/#device=<token>,
 //   the device tray, the self-updater (updater.js) and, on a Mac, signing and permissions (macSigning.js,
-//   macAccess.js). The hub runs the first-run import hook (deps.firstRunImport, src/import/firstRun.js) before
+//   macAccess.js).
+// On a first start with nothing to go on (DEVICES_APP_FIRST_START_PAIRS): a device with no pairing yet, which shows the
+//   pairing window (pairing.html, pairingPreload.cjs): the hub address and the code from Add a machine > Code, Pair, or
+//   "Make this PC the hub" (the first run below, then a restart). --hub, or v2's hub config to import, makes it the hub.
+// The hub runs the first-run import hook (deps.firstRunImport, src/import/firstRun.js) before
 //   the gateway on every start (it acts only on a fresh folder), then seeds the machines file with this PC
 //   when there is still none (APP_FIRST_RUN_SEED_CONFIG).
 //
@@ -32,6 +36,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { pickBadge, plural, tooltip, trayState } from './badge.js';
 import { doorwayPorts } from './doorwayControl.js';
 import { createDoorwayWatchdog } from './doorwayWatchdog.js';
@@ -52,8 +57,8 @@ import { DATA_FOLDER, DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/consta
 import { NETWORK_DOORWAY_WATCHDOG_CHECK_MS, NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
 import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
-  DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
-  DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
+  DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
+  DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_PORT, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
   DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
@@ -112,6 +117,42 @@ export const consoleErrorLine = (event, ...rest) => {
 /** @param {string[]} argv @param {string} name */
 const argOf =(argv, name) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null; };
 
+/**
+ * The hub address typed into the pairing window, as the device client dials it: a bare host gets http:// and, without
+ * a port, the device port (DEVICES_PORT), so "work-pc" and "work-pc.tailnet.ts.net" both work. Null when it is no address.
+ * @param {*} input @returns {string|null}
+ */
+export function pairingHubUrl(input) {
+  const s = String(input ?? '').trim();
+  if (!s || /\s/.test(s)) return null;
+  try {
+    const schemed = /^[a-z]+:\/\//i.test(s);
+    const u = new URL(schemed ? s : `http://${s}`);
+    if (!u.hostname) return null;
+    if (!schemed && !u.port) u.port = String(DEVICES_PORT);
+    return hubBase(u.href);
+  } catch { return null; }
+}
+
+/** The pairing code as typed, digits only (spaces and dashes dropped), or null when it is not DEVICES_PAIR_CODE_DIGITS digits. @param {*} input */
+export function pairingCode(input) {
+  const code = String(input ?? '').replace(/[\s-]/g, '');
+  return new RegExp(`^\\d{${DEVICES_PAIR_CODE_DIGITS}}$`).test(code) ? code : null;
+}
+
+/**
+ * The pairing window's one line for a failed pair(): the hub's own sentence when it answered, else that no hub answered.
+ * @param {*} e @param {string} hub
+ */
+export function pairingFailure(e, hub) {
+  let host = hub;
+  try { host = new URL(hub).host; } catch { /* as typed */ }
+  if (Number.isInteger(e?.status) && e.status > 0) return /^pairing failed \(HTTP/.test(String(e.message)) ? `No hub answered at ${host}.` : String(e.message);
+  return `Can't reach the hub at ${host}.`;
+}
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
 const STATE_COLOURS = { good: '#0ca30c', warning: '#fab219', critical: '#d03b3b', off: '#898781' }; // the tray's fallback dots, v2's colours
 const WINDOW_BACKGROUND = '#18191e'; // the dashboard's dark background, so the window does not flash white
 const CHROMIUM_CONSOLE_ERROR = 3; // not-a-rule: Chromium's numeric console level for errors (older Electron)
@@ -139,6 +180,7 @@ export function thisPc(platform = process.platform) {
  *   startDevice(o) (src/devices/index.js), createPlaceHost(o), createUpdater(o), fetch,
  *   adoptV2Pairing?({secrets, log}) → {adopted, machine?, why}: src/devices/v2Pairing.js (v2's device.json, before the mode is picked),
  *   firstRunImport?({dataDir, secrets}) → {ran, why, announce(activity)}: src/import/firstRun.js migrateFromV2OnFirstRun (P3's v2 import),
+ *   v2Dir?: v2's data folder (defaultV2Folder()): a first start with its config.json there is the hub, to import it (DEVICES_APP_FIRST_START_PAIRS),
  *   mac?: {signing: macSigning.js, access: macAccess.js} on a Mac
  * @param {{electron: *, deps: *, argv?: string[], platform?: string, assetsDir: string, version: string, env?: NodeJS.ProcessEnv,
  *   timers?: {setInterval: typeof setInterval, clearInterval: typeof clearInterval, setTimeout: typeof setTimeout},
@@ -181,6 +223,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   };
   /** @type {*} */ let macAccess = null;
   let pairingLocked = false; // paired, but the pairing can't be read (the keychain): waitForPairing
+  // A first start with no pairing (DEVICES_APP_FIRST_START_PAIRS): the pairing window, until it pairs or makes this PC the hub.
+  let pairingWanted = false;
+  let pairingBusy = false;
+  /** @type {*} */ let pairWindow = null;
+  /** @type {{hub: string, error: string|null}} what the pairing window starts with (a failed --pair start) */
+  let pairingPrefill = { hub: '', error: null };
+  /** @type {((paired: boolean) => void)|null} */ let pairingDone = null;
   /** @type {{state: string, route?: string, reason?: string, machine?: string}} */ let link = { state: 'starting' };
   // The tray's last answer
   let approvalsWaiting = 0;
@@ -349,7 +398,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
       mode = await pickMode();
-      log(`starting as ${mode === 'hub' ? 'the hub' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
+      log(`starting as ${mode === 'hub' ? 'the hub' : pairingWanted ? 'a device waiting to be paired' : 'a paired device'} (${APP_PRODUCT_NAME} ${version})`);
       if (mode === 'hub') await startHub();
       else await startDevice();
     } catch (e) {
@@ -424,7 +473,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /**
    * Hub or paired device. A machine that holds a pairing is a device, always (DEVICES_APP_NEVER_HUB_WHEN_PAIRED): a machines
    * file next to it (a hub start that should never have happened) is ignored. Else the machines file means the hub; else a
-   * pairing (kept, carried over from v2, or asked for with --pair); else the hub (a first start).
+   * pairing (kept, carried over from v2, or asked for with --pair) means a device. A first start with none of these is the
+   * hub only with --hub or v2's hub config to import; else a device that shows the pairing window (DEVICES_APP_FIRST_START_PAIRS).
    */
   async function pickMode() {
     if (DEVICES_APP_NEVER_HUB_WHEN_PAIRED && await holdsPairing()) {
@@ -445,7 +495,12 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       }
     }
     if (await readPairing() || (argOf(argv, '--pair') && argOf(argv, '--code'))) return 'device';
-    return 'hub';
+    if (!DEVICES_APP_FIRST_START_PAIRS || argv.includes('--hub') || !thisPc(platform)) return 'hub';
+    const v2Config = deps.v2Dir ? path.join(deps.v2Dir, 'config.json') : null;
+    if (v2Config && fs.existsSync(v2Config)) { log(`First start: v2's hub config is at ${v2Config}, so this PC is the hub and imports it.`); return 'hub'; }
+    log('First start with no pairing and no hub config: showing the pairing window (start with --hub to make this PC the hub).');
+    pairingWanted = true;
+    return 'device';
   }
 
   /** The pairing, or why it can't be read now (the keychain locked or refused). */
@@ -657,8 +712,20 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const pairHub = argOf(argv, '--pair');
     const pairCode = argOf(argv, '--code');
     if (pairHub && pairCode && !(await readPairing())) {
-      const paired = await device.client.pair({ hubUrl: pairHub, code: pairCode });
-      log(`Paired with ${hubBase(pairHub)} as '${paired.machine}'.`);
+      // A --pair start that fails opens the pairing window with the address filled in and why (never the code).
+      const hub = pairingHubUrl(pairHub) ?? pairHub;
+      try {
+        const paired = await device.client.pair({ hubUrl: hub, code: pairCode });
+        log(`Paired with ${hubBase(hub)} as '${paired.machine}'.`);
+      } catch (e) {
+        pairingPrefill = { hub: String(pairHub), error: pairingFailure(e, hub) };
+        log(`--pair with ${hub} failed: ${/** @type {Error} */ (e).message}`);
+      }
+    }
+    // No pairing yet: the pairing window, until it pairs (then on as a device) or makes this PC the hub (a restart).
+    if (!(await readPairing())) {
+      pairingWanted = true;
+      if (!(await askForPairing())) return;
     }
     pinWindowToHub();
     windowOrigin = gatewayOrigin = await pickHubOrigin();
@@ -666,6 +733,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     // A window left open by the wait for the keychain moves to the hub's dashboard; a tray from it stays.
     if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url));
     else if (!hiddenAtLaunch) createWindow();
+    // Paired in the pairing window: the dashboard has taken its place.
+    if (pairWindow && !pairWindow.isDestroyed()) pairWindow.close();
     if (tray) { buildTrayMenu(); void refreshTray(); } else createTray();
     if (macAccess) void macAccess.checkAtStart().catch((/** @type {Error} */ e) => log(`[mac] permissions check failed: ${e.message}`));
     intervals.push(timers.setInterval(() => void refreshTray(), APP_TRAY_POLL_MS));
@@ -744,6 +813,112 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     void syncLaunchAtLogin();
   }
 
+  // ------------------------------------------------------------ the pairing window (DEVICES_APP_FIRST_START_PAIRS)
+
+  /**
+   * Shows the pairing window and waits: true once this machine is paired (the device goes on to the hub's dashboard),
+   * false when the app quits first (Make this PC the hub restarts it). The tray stays, so a closed window comes back.
+   * @returns {Promise<boolean>}
+   */
+  function askForPairing() {
+    if (isQuitting) return Promise.resolve(false);
+    link = { state: 'unpaired' };
+    hiddenAtLaunch = false; // once paired, the dashboard opens: the person is in the middle of setting up
+    if (!tray) createTray(); else buildTrayMenu();
+    const done = new Promise((resolve) => { pairingDone = (/** @type {boolean} */ paired) => { pairingDone = null; resolve(paired); }; });
+    openPairingWindow();
+    return /** @type {Promise<boolean>} */ (done);
+  }
+
+  function openPairingWindow() {
+    if (isQuitting || !pairingWanted) return;
+    if (pairWindow && !pairWindow.isDestroyed()) {
+      if (pairWindow.isMinimized?.()) pairWindow.restore();
+      pairWindow.show();
+      pairWindow.focus();
+      return;
+    }
+    if (!registerPairingIpc()) return;
+    const window = new BrowserWindow({
+      width: DEVICES_APP_PAIRING_WINDOW_WIDTH, height: DEVICES_APP_PAIRING_WINDOW_HEIGHT, useContentSize: true,
+      resizable: false, maximizable: false, fullscreenable: false, autoHideMenuBar: true, show: false,
+      title: APP_PRODUCT_NAME, backgroundColor: WINDOW_BACKGROUND, icon: assetPath(platform === 'win32' ? 'icon.ico' : 'icon.png'),
+      webPreferences: { preload: path.join(HERE, 'pairingPreload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    });
+    pairWindow = window;
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (/** @type {*} */ event) => event.preventDefault());
+    window.once('ready-to-show', () => { if (pairWindow === window) { window.show(); window.focus(); } });
+    window.on('closed', () => { if (pairWindow === window) pairWindow = null; });
+    void window.loadFile(path.join(HERE, 'pairing.html'));
+  }
+
+  let pairingIpc = false;
+  /** The pairing window's calls (pairingPreload.cjs), answered only for that window. False when this Electron has no IPC. */
+  function registerPairingIpc() {
+    if (pairingIpc) return true;
+    const ipc = electron.ipcMain;
+    if (!ipc?.handle) { logError('The pairing window cannot open: no ipcMain in this Electron.'); return false; }
+    pairingIpc = true;
+    const mine = (/** @type {*} */ event) => Boolean(pairWindow && !pairWindow.isDestroyed() && event?.sender === pairWindow.webContents);
+    ipc.handle('rag-pairing:info', (/** @type {*} */ event) => {
+      if (!mine(event)) return null;
+      return { hub: pairingPrefill.hub, error: pairingPrefill.error, digits: DEVICES_PAIR_CODE_DIGITS, version, host: os.hostname(), icon: iconDataUrl() };
+    });
+    ipc.handle('rag-pairing:pair', (/** @type {*} */ event, /** @type {*} */ o) => (mine(event) ? pairWith(o?.hub, o?.code) : { ok: false, error: 'Not this window.' }));
+    ipc.handle('rag-pairing:make-hub', (/** @type {*} */ event) => (mine(event) ? makeThisPcTheHub() : { ok: false, error: 'Not this window.' }));
+    return true;
+  }
+
+  function iconDataUrl() {
+    const svg = lockedIcon();
+    return svg ? `data:image/svg+xml;base64,${svg}` : null;
+  }
+
+  /**
+   * Pair from the window: the address and the code from the hub's Add a machine > Code. The code is never logged.
+   * @param {*} hubInput @param {*} codeInput @returns {Promise<{ok: boolean, machine?: string, error?: string, field?: 'hub'|'code'}>}
+   */
+  async function pairWith(hubInput, codeInput) {
+    if (!pairingWanted || isQuitting) return { ok: false, error: 'This machine is not waiting to pair.' };
+    if (pairingBusy) return { ok: false, error: 'Still working on the last try.' };
+    const hub = pairingHubUrl(hubInput);
+    if (!hub) return { ok: false, field: 'hub', error: 'Enter the hub address.' };
+    const code = pairingCode(codeInput);
+    if (!code) return { ok: false, field: 'code', error: `Enter the ${DEVICES_PAIR_CODE_DIGITS}-digit code.` };
+    if (!device?.client?.pair) return { ok: false, error: 'The device side is not running yet; try again in a moment.' };
+    pairingBusy = true;
+    try {
+      const paired = await device.client.pair({ hubUrl: hub, code });
+      log(`Paired with ${hub} as '${paired.machine}' (pairing window).`);
+      pairingWanted = false;
+      pairingPrefill = { hub: '', error: null };
+      pairingDone?.(true);
+      return { ok: true, machine: paired.machine };
+    } catch (e) {
+      const line = pairingFailure(e, hub);
+      log(`Pairing with ${hub} failed: ${/** @type {Error} */ (e).message}`);
+      return { ok: false, field: Number.isInteger(/** @type {*} */ (e)?.status) && /** @type {*} */ (e).status > 0 ? 'code' : 'hub', error: line };
+    } finally { pairingBusy = false; }
+  }
+
+  /** "Make this PC the hub": the hub's first run (the v2 import, this PC in the machines file), then a restart as the hub. */
+  async function makeThisPcTheHub() {
+    if (!pairingWanted || isQuitting || pairingBusy) return { ok: false, error: 'Busy.' };
+    if (await holdsPairing()) return { ok: false, error: 'This machine is paired already.' };
+    pairingBusy = true;
+    try {
+      await firstRun();
+    } catch (e) {
+      pairingBusy = false;
+      logError(`Make this PC the hub failed: ${/** @type {Error} */ (e).message}`);
+      return { ok: false, error: `Couldn't set up the hub: ${/** @type {Error} */ (e).message}` };
+    }
+    log('Make this PC the hub (pairing window): restarting as the hub.');
+    void quitApp('restart');
+    return { ok: true };
+  }
+
   // ------------------------------------------------------------ the window
 
   /** The dashboard's address with this app's token in the fragment (never sent over HTTP; dashboard/api.js moves it to sessionStorage). */
@@ -758,6 +933,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   const assetPath = (name) => path.join(assetsDir, name);
 
   function showWindow() {
+    if (pairingWanted && !isQuitting) { openPairingWindow(); return; }
     if (!windowAllowed || isQuitting) return;
     if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -890,6 +1066,11 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
 
   async function refreshTray() {
     if (!tray || isQuitting) return;
+    if (mode === 'device' && pairingWanted) {
+      tray.setImage(trayIcon('off'));
+      tray.setToolTip(tooltip({ badge: null, machines: [], extra: 'not paired with a hub yet' }));
+      return;
+    }
     if (mode === 'device' && pairingLocked) {
       tray.setImage(trayIcon('critical'));
       tray.setToolTip(tooltip({ badge: null, machines: [], extra: DEVICES_APP_PAIRING_LOCKED_TEXT }));
@@ -940,6 +1121,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     if (link.state === 'refused') return `${name}: refused by the hub (${link.reason})`;
     if (link.state === 'connecting') return `${name}: connecting to the hub${via}…`;
     if (link.state === 'locked') return `${name}: can't read its pairing (allow keychain access)`;
+    if (pairingWanted || link.state === 'unpaired') return `${name}: not paired with a hub yet`;
     return `${name}: not connected to the hub`;
   }
 
@@ -1038,10 +1220,12 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
     isQuitting = true;
     log(`${how} requested`);
     // Stopping for an update or restart with the window open: the next app shows it again (APP_REOPEN_WINDOW_WITHIN_MS).
-    if (how !== 'quit' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible?.() && !mainWindow.isMinimized?.()) {
+    const open = (/** @type {*} */ w) => Boolean(w && !w.isDestroyed() && w.isVisible?.() && !w.isMinimized?.());
+    if (how !== 'quit' && (open(mainWindow) || open(pairWindow))) {
       try { fs.writeFileSync(path.join(dataDir, APP_REOPEN_WINDOW_FILE), JSON.stringify({ at: Date.now() })); } catch (e) { log(`could not note the open window: ${/** @type {Error} */ (e).message}`); }
     }
     for (const t of intervals) timers.clearInterval(t);
+    pairingDone?.(false);
     tray?.setToolTip(`${APP_PRODUCT_NAME} - ${how === 'quit' ? 'quitting' : 'restarting'}, finishing calls in progress...`);
     updater?.stop();
     releases?.stop();
@@ -1070,6 +1254,7 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       return {
         mode, dataDir, isQuitting, shutdownComplete, doorwayActive, gatewayOrigin, windowOrigin, badge, approvalsWaiting, signedOut,
         doorwayDown, wantLogin, loginItem, gateway: gw, device, window: mainWindow, tray, desktop: desktopAlert(), link,
+        pairingWanted, pairWindow,
       };
     },
   };

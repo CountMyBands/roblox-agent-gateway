@@ -839,6 +839,27 @@ export const DEVICES_APP_PAIRING_LOCKED_RETRY_MS = 30_000;
  */
 export const DEVICES_APP_PAIRING_LOCKED_TEXT = "Can't read this machine's pairing. Allow keychain access for Roblox Agent Gateway (Always Allow), then it reconnects by itself.";
 
+/**
+ * A first start with nothing to go on (no machines file, no pairing, no --pair) opens the pairing window instead of making this machine a hub. It becomes the hub only when started with --hub, when v2's hub config is there to import, or when the person picks "Make this PC the hub" in that window.
+ *
+ * Why: On 2026-12-07 a freshly unzipped app started by a double-click fell through to the hub and seeded its own machines file, so a new PC meant for Add a machine > Code became a second hub (the failure class of the 2026-12-05 Mac rogue-hub outage), and it had no window to type the code into.
+ * v2: none (v2's app asked hub or device in its setup)
+ * Applies to: Devices
+ */
+export const DEVICES_APP_FIRST_START_PAIRS = true;
+
+/**
+ * The pairing window's content size (px): the hub address, the code, one line, two buttons.
+ *
+ * Why: Small and fixed, like the Mac Permissions window: nothing in it scrolls or grows.
+ * v2: none
+ * Applies to: Devices
+ */
+export const DEVICES_APP_PAIRING_WINDOW_WIDTH = 440;
+
+/** The pairing window's content height (px), DEVICES_APP_PAIRING_WINDOW_WIDTH. */
+export const DEVICES_APP_PAIRING_WINDOW_HEIGHT = 380;
+
 // ---------------------------------------------------------------- app updates on devices
 
 /**

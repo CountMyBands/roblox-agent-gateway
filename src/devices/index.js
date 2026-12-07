@@ -4,7 +4,7 @@
 // bin/demo.mjs for the demo's "Studio-iMac").
 //
 //   const device = await startDevice({ secrets, studioMcp, placeHost, version });
-//   await device.client.pair({ hubUrl, code });   // once, from the app's pairing window
+//   await device.client.pair({ hubUrl, code });   // once, from the app's pairing window (app/pairing.html)
 //   device.agentMcp?.url                          // what its Connect window shows
 //   await device.stop();                          // the app quits
 //

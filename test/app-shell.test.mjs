@@ -11,7 +11,7 @@ import os from 'node:os';
 import https from 'node:https';
 import path from 'node:path';
 import tls from 'node:tls';
-import { createShell, thisPc, lifecycleFlag, refusedForProtocol } from '../app/shell.js';
+import { createShell, thisPc, lifecycleFlag, refusedForProtocol, pairingHubUrl, pairingCode, pairingFailure } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
 import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
@@ -31,6 +31,8 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
   const notes = [];
   const windows = [];
   const appEvents = new EventEmitter();
+  // ipcMain.handle, as Electron: one handler per channel, called with (event, ...args).
+  const ipcMain = { handlers: new Map(), handle(name, fn) { assert.ok(!this.handlers.has(name), `a second handler for ${name}`); this.handlers.set(name, fn); } };
   const appData = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-v3-shell-'));
   tempDirs.push(appData);
   const app = {
@@ -56,7 +58,9 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
     on(e, fn) { this.events.on(e, fn); }
     once(e, fn) { this.events.once(e, fn); }
     loadURL(url) { this.urls.push(url); return Promise.resolve(); }
-    isDestroyed() { return false; }
+    loadFile(file) { this.files = [...(this.files ?? []), file]; return Promise.resolve(); }
+    close() { this.destroyed = true; this.events.emit('closed'); }
+    isDestroyed() { return Boolean(this.destroyed); }
     isMinimized() { return false; }
     // launchedHidden: like Windows for a process started with windowsHide, the first show() leaves the window hidden.
     isVisible() { return launchedHidden ? Boolean(this.visible) : true; }
@@ -80,7 +84,7 @@ function fakeElectron({ isPackaged = false, lock = true, launchedHidden = false 
   }
   const image = { isEmpty: () => false, resize() { return this; } };
   const electron = {
-    app, BrowserWindow, Notification, Tray,
+    app, BrowserWindow, Notification, Tray, ipcMain,
     Menu: { setApplicationMenu: () => {}, buildFromTemplate: (t) => t },
     nativeImage: { createFromPath: () => image, createFromDataURL: () => image },
     shell: { openExternal: () => {} },
@@ -140,11 +144,20 @@ function fakeDoorway({ active = true } = {}) {
   return d;
 }
 
-function hubDeps({ gw, doorway, firstRun = null }) {
+/** A v2 data folder holding v2's hub config (config.json): a first start with it is the hub, to import it. */
+function v2HubFolder() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-v2-hub-'));
+  tempDirs.push(dir);
+  fs.writeFileSync(path.join(dir, 'config.json'), '{}');
+  return dir;
+}
+
+function hubDeps({ gw, doorway, firstRun = null, v2Dir = v2HubFolder() }) {
   const seen = { gatewayOptions: null, firstRun: [], releases: [] };
   return {
     seen,
     deps: {
+      v2Dir,
       createSecretStore: () => ({ get: async () => null }),
       createRegistry: () => ({ get: (id) => (id === 'network.port' ? 4747 : undefined) }),
       RuleStore: class {},
@@ -166,12 +179,12 @@ function hubDeps({ gw, doorway, firstRun = null }) {
   };
 }
 
-async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [], proc = null, dialog = null } = {}) {
+async function startHub({ active = true, platform = 'win32', isPackaged = false, launchAtLogin = false, argv = [], proc = null, dialog = null, v2 = true } = {}) {
   const e = fakeElectron({ isPackaged });
   if (dialog) e.electron.dialog = dialog;
   const gw = fakeGateway({ launchAtLogin });
   const doorway = fakeDoorway({ active });
-  const { deps, seen } = hubDeps({ gw, doorway });
+  const { deps, seen } = hubDeps({ gw, doorway, ...(v2 ? {} : { v2Dir: null }) });
   const timers = fakeTimers();
   const shell = createShell({ electron: e.electron, deps, argv, platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers, proc });
   assert.equal(shell.prepare(), true);
@@ -743,4 +756,185 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
   assert.equal(refusedForProtocol({ state: 'refused', reason: 'pairing rejected' }), false);
   assert.equal(refusedForProtocol({ state: 'connected', constant: 'devices.DEVICES_PROTOCOL_VERSION' }), false);
   await shell.quit('quit');
+});
+
+// ---------------------------------------------------------------- a first start: the pairing window (DEVICES_APP_FIRST_START_PAIRS)
+
+/**
+ * A freshly unzipped app: no machines file, no pairing, no v2. Its device client's pair() keeps the pairing in the
+ * store like the real one; pairResult makes it refuse instead. Starting a hub fails the test.
+ */
+function freshDeps({ pairResult = null, firstRun = null } = {}) {
+  const store = new Map();
+  const started = [];
+  const pairs = [];
+  const deps = {
+    v2Dir: null,
+    createSecretStore: () => ({
+      has: async (name) => store.has(name),
+      get: async (name) => store.get(name) ?? null,
+      set: async (name, value) => { store.set(name, value); },
+    }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => {
+      started.push(o);
+      return {
+        client: {
+          pair: async ({ hubUrl, code }) => {
+            pairs.push({ hubUrl, code });
+            if (pairResult) throw pairResult;
+            store.set(DEVICES_CLIENT_PAIRING_SECRET_NAME, JSON.stringify({ hubUrl, machine: 'laptop', token: 'fake-device-token', routes: [] }));
+            return { machine: 'laptop', label: 'LAPTOP', os: 'windows' };
+          },
+        },
+        stop: async () => started.push('stopped'),
+      };
+    },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => started.push('updater'), stop: () => {}, check: async () => {} }),
+    fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
+    createGateway: async () => { throw new Error('a fresh machine started as a hub'); },
+    firstRunImport: firstRun ?? (async () => { throw new Error('a fresh machine ran the hub first-run'); }),
+  };
+  return { deps, store, started, pairs };
+}
+
+/** Calls the pairing window's IPC as that window would (or as another window, with from). */
+const ipcCall = (e, channel, args, from) => e.electron.ipcMain.handlers.get(channel)({ sender: from ?? e.windows[0].webContents }, args);
+
+test('pairing helpers: a bare host gets the device port, the code is digits only, a failure is one plain line', () => {
+  assert.equal(pairingHubUrl('work-pc'), 'http://work-pc:4760');
+  assert.equal(pairingHubUrl(' work-pc.tail0a1b2c.ts.net:4760 '), 'http://work-pc.tail0a1b2c.ts.net:4760');
+  assert.equal(pairingHubUrl('100.90.10.20'), 'http://100.90.10.20:4760');
+  assert.equal(pairingHubUrl('http://hub.test'), 'http://hub.test', 'a typed scheme keeps its own port');
+  assert.equal(pairingHubUrl('https://hub.test:9000/x'), 'https://hub.test:9000');
+  assert.equal(pairingHubUrl(''), null);
+  assert.equal(pairingHubUrl('two words'), null);
+  assert.equal(pairingCode('123 456'), '123456');
+  assert.equal(pairingCode('123-456'), '123456');
+  assert.equal(pairingCode('12345'), null);
+  assert.equal(pairingCode('12345a'), null);
+  assert.equal(pairingFailure(Object.assign(new Error('That code has expired. Make a new one on the hub.'), { status: 403 }), 'http://hub.test:4760'), 'That code has expired. Make a new one on the hub.');
+  assert.equal(pairingFailure(Object.assign(new Error('pairing failed (HTTP 404)'), { status: 404 }), 'http://hub.test:4760'), 'No hub answered at hub.test:4760.');
+  assert.equal(pairingFailure(new TypeError('fetch failed'), 'http://hub.test:4760'), "Can't reach the hub at hub.test:4760.");
+});
+
+test('a first start with no pairing and no v2 hub config shows the pairing window, never a second hub; pairing there opens the dashboard at #device=', async () => {
+  const e = fakeElectron();
+  const { deps, started, pairs } = freshDeps();
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  assert.equal(shell.prepare(), true);
+  const running = shell.start();
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.mode, 'device');
+  assert.equal(shell.state.pairingWanted, true);
+  assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'no machines file is seeded');
+  assert.equal(started.length, 1, 'the device side runs, unpaired');
+  const win = e.windows[0];
+  assert.equal(e.windows.length, 1, 'only the pairing window');
+  assert.match(win.files[0], /pairing\.html$/);
+  assert.match(win.options.webPreferences.preload, /pairingPreload\.cjs$/);
+  assert.equal(win.options.webPreferences.sandbox, true);
+  assert.equal(win.options.webPreferences.nodeIntegration, false);
+  win.events.emit('ready-to-show');
+  assert.equal(win.visible, true);
+  assert.match(shell.state.tray.tips.at(-1), /not paired with a hub yet/);
+  assert.match(logOf(e), /starting as a device waiting to be paired/);
+
+  // Another window (the hub's dashboard has no preload, but still) gets nothing.
+  assert.equal(await ipcCall(e, 'rag-pairing:info', undefined, {}), null);
+  assert.equal((await ipcCall(e, 'rag-pairing:pair', { hub: 'work-pc', code: '123456' }, {})).ok, false);
+  assert.equal(pairs.length, 0);
+  const info = await ipcCall(e, 'rag-pairing:info');
+  assert.equal(info.digits, 6);
+  assert.equal(info.hub, '');
+  // A short code never reaches the hub (a wrong code costs an attempt there).
+  assert.deepEqual(await ipcCall(e, 'rag-pairing:pair', { hub: 'work-pc', code: '12345' }), { ok: false, field: 'code', error: 'Enter the 6-digit code.' });
+  assert.equal((await ipcCall(e, 'rag-pairing:pair', { hub: '', code: '123456' })).field, 'hub');
+  assert.equal(pairs.length, 0);
+
+  const r = await ipcCall(e, 'rag-pairing:pair', { hub: 'work-pc', code: '123 456' });
+  assert.deepEqual(r, { ok: true, machine: 'laptop' });
+  assert.deepEqual(pairs, [{ hubUrl: 'http://work-pc:4760', code: '123456' }], 'the short address dials the device port');
+  await running;
+  await tick();
+  assert.equal(shell.state.pairingWanted, false);
+  assert.equal(win.isDestroyed(), true, 'the pairing window closes');
+  assert.equal(e.windows.length, 2);
+  assert.equal(e.windows[1].urls[0], `http://work-pc:4760/#device=${encodeURIComponent('fake-device-token')}`, 'the dashboard at #device=');
+  assert.ok(started.includes('updater'));
+  assert.ok(!fs.existsSync(path.join(e.dataDir, DATA_MACHINES_FILE)), 'still no hub config');
+  const log = logOf(e);
+  assert.match(log, /Paired with http:\/\/work-pc:4760 as 'laptop' \(pairing window\)/);
+  assert.ok(!log.includes('123456') && !log.includes('123 456'), 'the code is never logged');
+  assert.ok(!log.includes('fake-device-token'));
+  await shell.quit('quit');
+});
+
+test('the pairing window: a refused code is one line and the window stays; a tray click brings it back', async () => {
+  const e = fakeElectron();
+  const { deps, pairs } = freshDeps({ pairResult: Object.assign(new Error('That code has expired. Make a new one on the hub.'), { status: 403 }) });
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  void shell.start();
+  await tick(); await tick(); await tick();
+  const r = await ipcCall(e, 'rag-pairing:pair', { hub: 'hub.test:4760', code: '654321' });
+  assert.deepEqual(r, { ok: false, field: 'code', error: 'That code has expired. Make a new one on the hub.' });
+  assert.equal(pairs.length, 1);
+  assert.equal(shell.state.pairingWanted, true);
+  assert.equal(e.windows[0].isDestroyed(), false);
+  e.windows[0].close();
+  e.appEvents.emit('second-instance', {}, ['app']);
+  assert.equal(e.windows.length, 2, 'starting the app again opens the pairing window again');
+  assert.match(e.windows[1].files[0], /pairing\.html$/);
+  assert.ok(!logOf(e).includes('654321'), 'the code is never logged');
+  await shell.quit('quit');
+});
+
+test('a --pair start that fails opens the pairing window with the address and why, never the code', async () => {
+  const e = fakeElectron();
+  const { deps } = freshDeps({ pairResult: new TypeError('fetch failed') });
+  const shell = createShell({ electron: e.electron, deps, argv: ['app', '--pair', 'work-pc', '--code', '111222'], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  void shell.start();
+  await tick(); await tick(); await tick();
+  assert.equal(shell.state.mode, 'device');
+  assert.equal(shell.state.pairingWanted, true);
+  const info = await ipcCall(e, 'rag-pairing:info');
+  assert.equal(info.hub, 'work-pc');
+  assert.equal(info.error, "Can't reach the hub at work-pc:4760.");
+  assert.ok(!logOf(e).includes('111222'), 'the code is never logged');
+  await shell.quit('quit');
+});
+
+test('"Make this PC the hub" in the pairing window: the hub first run seeds this PC, then the app restarts as the hub', async () => {
+  const e = fakeElectron();
+  const imports = [];
+  const { deps } = freshDeps({ firstRun: async (o) => { imports.push(o); return { ran: false, why: 'test' }; } });
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  const running = shell.start();
+  await tick(); await tick(); await tick();
+  e.windows[0].events.emit('ready-to-show');
+  assert.deepEqual(await ipcCall(e, 'rag-pairing:make-hub'), { ok: true });
+  await running;
+  await tick();
+  assert.equal(imports.length, 1, 'the v2 import hook ran');
+  const machines = JSON.parse(fs.readFileSync(path.join(e.dataDir, DATA_MACHINES_FILE), 'utf8')).machines;
+  assert.deepEqual(machines.map((m) => m.id), ['win']);
+  assert.ok(e.calls.some((c) => c[0] === 'relaunch'), 'restarted');
+  assert.ok(fs.existsSync(path.join(e.dataDir, APP_REOPEN_WINDOW_FILE)), 'the hub opens its window after the restart');
+  assert.match(logOf(e), /Make this PC the hub \(pairing window\): restarting as the hub/);
+});
+
+test('a first start becomes the hub with --hub, or with v2\'s hub config there to import', async () => {
+  const flagged = await startHub({ argv: ['app', '--hub'], v2: false });
+  assert.equal(flagged.shell.state.mode, 'hub');
+  assert.ok(fs.existsSync(path.join(flagged.e.dataDir, DATA_MACHINES_FILE)), '--hub seeds this PC');
+  assert.equal(flagged.e.windows[0].urls[0].includes('#admin='), true);
+
+  const imported = await startHub();
+  assert.equal(imported.shell.state.mode, 'hub');
+  assert.equal(imported.seen.firstRun.length, 1, 'the v2 import runs');
+  assert.match(logOf(imported.e), /v2's hub config is at .*config\.json, so this PC is the hub and imports it/);
 });

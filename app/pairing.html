@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Roblox Agent Gateway</title>
+<!-- The pairing window (app/shell.js, DEVICES_APP_FIRST_START_PAIRS): a first start with no pairing.
+     The hub address and the code from the hub's Add a machine > Code, Pair; or Make this PC the hub. -->
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #18191e;
+    --panel: #1e2025;
+    --raised: #26282d;
+    --surface-3: #2e3036;
+    --line: #26282d;
+    --line-2: #35373b;
+    --ink: #f1f1f2;
+    --ink-2: #c9c9cb;
+    --muted: #8b8c90;
+    --faint: #6b6c70;
+    --accent: #34d399;
+    --bad: #f07a6a;
+    --radius: 8px;
+    --radius-sm: 6px;
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--page); color: var(--ink-2);
+    font: 14px/1.4 var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  body { display: flex; flex-direction: column; overflow: hidden; -webkit-user-select: none; user-select: none; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .head { flex: none; display: flex; align-items: center; gap: 12px; padding: 20px 24px 0; }
+  .app-icon { width: 36px; height: 36px; flex: none; display: block; }
+  .app-icon[hidden] { display: none; }
+  .head h1 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.25; color: var(--ink); letter-spacing: -0.01em; }
+  .head p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+  form { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; }
+  .body { flex: 1; padding: 18px 24px 8px; display: flex; flex-direction: column; gap: 14px; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  input {
+    height: 36px; padding: 0 12px;
+    border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+    background: var(--panel); color: var(--ink);
+    -webkit-user-select: text; user-select: text;
+  }
+  input::placeholder { color: var(--faint); }
+  input:focus { outline: none; border-color: var(--muted); }
+  input.bad { border-color: var(--bad); }
+  input:disabled { opacity: 0.6; }
+  .mono { font-family: var(--mono); font-size: 13px; }
+  #code { height: 44px; font-family: var(--mono); font-size: 22px; letter-spacing: 0.35em; text-align: center; }
+
+  .line { min-height: 20px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); }
+  .line .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: none; }
+  .line.bad { color: var(--ink-2); }
+  .line.bad .dot { display: block; background: var(--bad); }
+  .line.ok .dot { display: block; background: var(--accent); }
+  .line .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .foot {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 13px 24px; border-top: 1px solid var(--line);
+  }
+  .left { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--ink-2); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 30px; padding: 0 12px; border-radius: var(--radius-sm);
+    border: 1px solid var(--line-2); background: var(--raised); color: var(--ink);
+    font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-3); }
+  .btn.primary { background: var(--ink); color: var(--page); border-color: var(--ink); font-weight: 600; min-width: 88px; }
+  .btn.primary:hover:not(:disabled) { background: #ffffff; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 0 6px; }
+  .btn.ghost:hover:not(:disabled) { background: var(--raised); color: var(--ink); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <header class="head">
+    <img class="app-icon" id="app-icon" alt="" hidden>
+    <div>
+      <h1>Pair with your hub</h1>
+      <p>On the hub: Add a machine › Code</p>
+    </div>
+  </header>
+
+  <form id="form" autocomplete="off" novalidate>
+    <main class="body">
+      <label>Hub address
+        <input id="hub" class="mono" type="text" spellcheck="false" placeholder="hub-pc.your-tailnet.ts.net:4760">
+      </label>
+      <label>Code
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="––––––">
+      </label>
+      <div class="line" id="line" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span class="t" id="line-text"></span></div>
+    </main>
+
+    <footer class="foot">
+      <div class="left" id="hub-ask">
+        <button class="btn ghost" type="button" id="make-hub" title="This PC runs the gateway; other machines pair with it">Make this PC the hub</button>
+      </div>
+      <div class="left" id="hub-sure" hidden>
+        <span>Make this PC the hub?</span>
+        <button class="btn" type="button" id="hub-yes">Yes</button>
+        <button class="btn ghost" type="button" id="hub-no">No</button>
+      </div>
+      <button class="btn primary" type="submit" id="pair">Pair</button>
+    </footer>
+  </form>
+
+<script>
+  const api = window.ragPairing;
+  const $ = (id) => document.getElementById(id);
+  const hubIn = $("hub");
+  const codeIn = $("code");
+  const pairBtn = $("pair");
+  const line = $("line");
+  const lineText = $("line-text");
+  let digits = 6;
+  let busy = false;
+
+  function say(text, kind = "") {
+    line.className = `line${kind ? ` ${kind}` : ""}`;
+    lineText.textContent = text || "";
+    lineText.title = text || "";
+  }
+  function mark(field) {
+    hubIn.classList.toggle("bad", field === "hub");
+    codeIn.classList.toggle("bad", field === "code");
+  }
+  function setBusy(on) {
+    busy = on;
+    for (const el of [hubIn, codeIn, pairBtn, $("make-hub"), $("hub-yes"), $("hub-no")]) el.disabled = on;
+  }
+  const codeDigits = () => codeIn.value.replace(/\D/g, "");
+
+  codeIn.addEventListener("input", () => {
+    const d = codeDigits().slice(0, digits);
+    if (codeIn.value !== d) codeIn.value = d;
+    if (codeIn.classList.contains("bad")) mark(null);
+  });
+  hubIn.addEventListener("input", () => { if (hubIn.classList.contains("bad")) mark(null); });
+
+  $("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy || !api?.pair) return;
+    if (!hubIn.value.trim()) { mark("hub"); say("Enter the hub address.", "bad"); hubIn.focus(); return; }
+    if (codeDigits().length !== digits) { mark("code"); say(`Enter the ${digits}-digit code.`, "bad"); codeIn.focus(); return; }
+    mark(null);
+    setBusy(true);
+    say("Pairing…");
+    let r;
+    try { r = await api.pair(hubIn.value, codeDigits()); } catch { r = { ok: false, error: "Something went wrong; the app's log has it." }; }
+    if (r?.ok) { say(`Paired as ${r.machine}. Opening the dashboard…`, "ok"); return; }
+    setBusy(false);
+    mark(r?.field ?? null);
+    say(r?.error || "Pairing failed.", "bad");
+    if (r?.field === "hub") hubIn.focus(); else { codeIn.select(); codeIn.focus(); }
+  });
+
+  $("make-hub").addEventListener("click", () => { $("hub-ask").hidden = true; $("hub-sure").hidden = false; $("hub-no").focus(); });
+  $("hub-no").addEventListener("click", () => { $("hub-sure").hidden = true; $("hub-ask").hidden = false; });
+  $("hub-yes").addEventListener("click", async () => {
+    if (busy || !api?.makeHub) return;
+    setBusy(true);
+    say("Setting up this PC as the hub…");
+    let r;
+    try { r = await api.makeHub(); } catch { r = { ok: false, error: "Something went wrong; the app's log has it." }; }
+    if (r?.ok) { say("Restarting as the hub…", "ok"); return; }
+    setBusy(false);
+    say(r?.error || "Couldn't set up the hub.", "bad");
+  });
+
+  (async () => {
+    let info = null;
+    try { info = await api?.info?.(); } catch { info = null; }
+    if (info?.digits) { digits = Number(info.digits); codeIn.placeholder = "–".repeat(digits); }
+    if (info?.icon) { const img = $("app-icon"); img.src = info.icon; img.hidden = false; }
+    if (info?.hub) hubIn.value = info.hub;
+    if (info?.error) { say(info.error, "bad"); mark("code"); }
+    (hubIn.value ? codeIn : hubIn).focus();
+  })();
+</script>
+</body>
+</html>

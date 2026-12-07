@@ -3,7 +3,8 @@
 // once and watches GET /api/devices/pairing until the other machine's app
 // pairs with it, or the code expires. Beside step 2 sits the hub address the
 // app dials (the tailnet first, then the LAN), grey; none while the device
-// port is open on this PC only. SSH: user@host and an optional name; a
+// port is open on this PC only. The other machine's app shows its pairing
+// window on a first start (app/pairing.html): that address and the code. SSH: user@host and an optional name; a
 // dry check of the input (POST /api/machines/ssh/check), then the test and
 // add (POST /api/machines/ssh), which reaches the machine and so is refused
 // while the gateway only watches. Every result is one line; a new machine's
@@ -15,13 +16,9 @@ import { h, render, icon, poll, humanError } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 
 export const TABS = [{ id: 'code', label: 'Code' }, { id: 'ssh', label: 'SSH' }];
-const SOON = 'Coming soon';
 const WATCH_MS = 2000;
 const MINUTE = 60_000;
 const KEY_SHOWN = 8;
-
-/** A disabled button with a hover tip (the tip sits on a wrapper: disabled buttons get no hover). @param {string} label @param {string} [cls] */
-const soonBtn = (label, cls = 'btn') => h('span', { 'data-tip': SOON }, h('button', { type: 'button', class: cls, disabled: true }, label));
 
 /** "9 min left" for an ISO time, or ''. @param {string|null} at @param {number} [now] */
 export function minutesLeft(at, now = Date.now()) {
@@ -144,8 +141,8 @@ export function mount(ctx) {
           shown.slice(0, half).map(cell), h('span', { class: 'gap' }), shown.slice(half).map(cell),
           h('button', { type: 'button', class: 'btn', disabled: !digits, onclick: copy, 'data-tip': code.copied ? 'Copied' : null }, code.copied ? 'Copied' : 'Copy')),
         h('ol', { class: 'steps' },
-          h('li', null, h('span', { class: 'num' }, '1'), 'Install the app on the other machine', soonBtn('Get link')),
-          h('li', null, h('span', { class: 'num' }, '2'), 'Open it and enter this code',
+          h('li', null, h('span', { class: 'num' }, '1'), 'Install the app on the other machine'),
+          h('li', null, h('span', { class: 'num' }, '2'), code.hub ? 'Open it, enter this address and the code' : 'Open it and enter this code',
             code.hub ? h('span', { class: 'addr mono', 'data-tip': code.hub.kind === 'tailscale' ? 'The hub on your tailnet' : 'The hub on this network' }, hubShown(code.hub)) : null))),
       h('div', { class: 'wdlg-f' }, codeFoot()),
     ];
