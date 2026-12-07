@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf } from '../../core/text.js';
 import {
+  PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, PLAYTESTS_SCRIPTED_CANCEL_TEXT,
   PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
@@ -264,6 +265,12 @@ export function createFeature(ctx) {
   const holds = [];
 
   const roomWaiting = () => /** @type {number} */ (deps.testCopies?.copies?.waitingForRoom?.() ?? 0);
+  /** Runs their owner cancelled (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY), by run id: each copy's share ends at its next step. @type {Set<string>} */
+  const cancelled = new Set();
+  /** Why this run's share must stop now (its owner cancelled it), or null. @param {RunCallCtx} callCtx */
+  const cancelledWhy = (callCtx) => (callCtx.runId && cancelled.has(callCtx.runId) ? PLAYTESTS_SCRIPTED_CANCEL_TEXT : null);
+  /** Throws once the run is cancelled. @param {RunCallCtx} callCtx */
+  const halt = (callCtx) => { const why = cancelledWhy(callCtx); if (why) throw new Error(why); };
   /** The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). */
   const endsQueued = () => Boolean(deps.updateEndsQueued ? deps.updateEndsQueued() : deps.updatePending?.());
   /** A queued group's place in the whole line (1 = next), or null when it is not waiting. @param {Group} group */
@@ -451,6 +458,8 @@ export function createFeature(ctx) {
     const run = openChain.then(async () => {
       openQueue.splice(openQueue.indexOf(waiter), 1);
       moved();
+      // Cancelled while it waited for its turn to launch: it never opens a copy.
+      halt(callCtx);
       phase('opening');
       const wait = lastOpenAt + PLAYTESTS_SCRIPTED_OPEN_GAP_MS - now();
       if (lastOpenAt && wait > 0) {
@@ -467,7 +476,7 @@ export function createFeature(ctx) {
       /** @type {import('../testCopies/copies.js').Room} */
       const room = {
         ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
-        giveUp: () => (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
+        giveUp: () => cancelledWhy(callCtx) ?? (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
         onWait: (at) => {
           const was = group.room;
           group.room = at.position;
@@ -485,7 +494,7 @@ export function createFeature(ctx) {
       );
       group.room = null;
       const value = valueOf(reply);
-      if (value?.ended) endForUpdate(label);
+      if (value?.ended) { halt(callCtx); endForUpdate(label); }
       const target = value?.opened?.target_studio_id;
       // A run_playtest copy is a playtest by making (TEST_COPIES_FLAG_UNPLAYED).
       if (target) need('testCopies').copies.notePlaytest?.(String(target));
@@ -923,6 +932,8 @@ export function createFeature(ctx) {
       if (opened.copy.warning) out.warning = opened.copy.warning;
     };
     try {
+      // Cancelled while it waited in line (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY): the slot goes straight back.
+      halt(callCtx);
       if (reuse) {
         phase('opening');
         say(`checking that the warm copy ${reuse.target} still holds ${project.name}'s latest place`);
@@ -963,6 +974,7 @@ export function createFeature(ctx) {
       if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
       lap('inject');
 
+      halt(callCtx);
       if (unit) {
         say(`running the unit tests in ${target}`);
         const ran = await luau(target, unitLuau(filter), 'Edit', PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS);
@@ -980,6 +992,8 @@ export function createFeature(ctx) {
       const wireLines = [];
       const playable = sessions.filter((x) => x.length);
       for (const [n, session] of playable.entries()) {
+        // A cancelled run starts no further Play session (an all-suites run may have many).
+        halt(callCtx);
         const of = playable.length > 1 ? ` (Play session ${n + 1} of ${playable.length})` : '';
         if (clients > 1) {
           const wire = session.some((name) => wired.includes(name));
@@ -1011,11 +1025,12 @@ export function createFeature(ctx) {
         try {
           let ready = '';
           const bootDeadline = now() + PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS;
-          while (now() < bootDeadline) {
+          while (now() < bootDeadline && !cancelledWhy(callCtx)) {
             ready = (await luau(target, readyLuau(), 'Server', PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS)).text;
             if (ready === 'READY') break;
           }
           lap('boot');
+          halt(callCtx);
           if (ready !== 'READY') {
             const d = activity.decide({
               constant: 'playtests.PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS', action: 'skip', machine: machineOf(target), studio: target,
@@ -1032,7 +1047,8 @@ export function createFeature(ctx) {
             if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
             let raw = 'PENDING';
             const deadline = now() + suiteTimeoutMs;
-            while (raw === 'PENDING' && now() < deadline) raw = (await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+            while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) raw = (await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+            halt(callCtx);
             let response = null;
             try { response = JSON.parse(raw); } catch { /* not JSON */ }
             if (raw === 'PENDING') {
@@ -1377,6 +1393,57 @@ export function createFeature(ctx) {
     const value = answers.get(run.id) ?? { ok: run.state !== 'failed', games: run.games };
     return { value: { ...value, run: run.id, state: run.state }, isError: !value.ok };
   }
+  /**
+   * cancel: ends a run for the agent session that started it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). Its shares still in
+   * line leave it now; a copy it is using has Play stopped (and a multi-client test's Studios ended) and closes. Each
+   * share stops at its next step, and the run answers PLAYTESTS_SCRIPTED_CANCEL_TEXT to whoever collects it.
+   * @param {string} id @param {RunCallCtx} callCtx @returns {{value: Record<string, *>, isError: boolean}}
+   */
+  function cancelRun(id, callCtx) {
+    const run = recent.find((r) => r.id === id);
+    if (!run) return { value: { ok: false, error: `No run_playtest ${id} is kept: it ran before the gateway restarted at ${bootAt}, or it is older than the last ${PLAYTESTS_SCRIPTED_RECENT_RUNS} runs.` }, isError: true };
+    if (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY && (!callCtx.session || sessions.get(id) !== callCtx.session)) {
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: 'refuse',
+        summary: `Refused to cancel ${run.label} (${id}): only the agent session that started it may cancel it`, detail: { run: id, project: run.project },
+      });
+      return { value: { ok: false, run: id, error: `Only the session that started ${id} may cancel it.` }, isError: true };
+    }
+    const entry = live.get(id);
+    if (run.state !== 'running' || !entry) return { value: { ok: false, run: id, state: run.state, error: `${id} already ended (${run.state}).` }, isError: true };
+    cancelled.add(id);
+    // Its shares still waiting for a slot leave the line; those waiting for room or their launch turn end at their next look.
+    let dropped = 0;
+    for (const w of [...slotQueue]) {
+      if (!entry.groups.includes(w.group)) continue;
+      slotQueue.splice(slotQueue.indexOf(w), 1);
+      w.reject(new Error(PLAYTESTS_SCRIPTED_CANCEL_TEXT));
+      dropped += 1;
+    }
+    deps.testCopies?.copies?.wakeWaiters?.();
+    // The copies it is using: taken from the run now (it closes none of them again), Play stopped, then closed.
+    const targets = run.copies.filter((t) => openCopies.has(t));
+    for (const t of targets) openCopies.delete(t);
+    const why = 'its run was cancelled by the session that started it';
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY', action: targets.length ? 'close' : 'other',
+      summary: targets.length
+        ? `${run.label} (${id}) cancelled by the session that started it: Play stops and ${targets.join(', ')} ${targets.length === 1 ? 'closes' : 'close'}${dropped ? `; ${dropped} of its copies still in line left it` : ''}`
+        : `${run.label} (${id}) cancelled by the session that started it: it left the line before it had a copy`,
+      detail: { run: id, project: run.project, copies: targets.join(', '), dropped },
+    });
+    for (const t of targets) {
+      void (async () => {
+        await callPlay('start_stop_play', { target_studio_id: t, is_start: false }).catch(() => null);
+        await deps.testCopies?.copies?.stopPlayChildren?.(t).catch(() => null);
+        await closeCopy(t, run.label, why).catch(() => {});
+      })();
+    }
+    admit();
+    moved();
+    return { value: { ok: true, run: id, cancelled: targets.length ? 'running' : 'queued', ...(targets.length ? { closing: targets } : {}), next: `It ends at its next step; result_of: '${id}' gives its answer.` }, isError: false };
+  }
+
   /** @param {Record<string, *>} r @returns {RunGame} */
   const gameOf = (r) => ({
     project: String(r.project?.name ?? r.project ?? ''), ok: Boolean(r.ok), ...(r.untested ? { untested: String(r.untested) } : {}),
@@ -1396,6 +1463,7 @@ export function createFeature(ctx) {
   async function toolRun(args, callCtx) {
     const query = String(args.project ?? '').trim();
     if (!query) return { value: { ok: false, error: "Name the project (see rojo_projects), or 'all'." }, isError: true };
+    if (typeof args.cancel === 'string' && args.cancel.trim()) return cancelRun(args.cancel.trim(), callCtx);
     if (typeof args.result_of === 'string' && args.result_of.trim()) return resultOf(args.result_of.trim(), query, callCtx);
     /** @type {Project[]} */
     let projects;
@@ -1486,6 +1554,7 @@ export function createFeature(ctx) {
         if (base) { try { value.report = writeReport(results, base); } catch { /* the error answer still goes back */ } }
       }
       value.run = record.id;
+      if (cancelled.delete(record.id)) { value.ok = false; value.cancelled = true; value.error = value.error ?? PLAYTESTS_SCRIPTED_CANCEL_TEXT; }
       answers.set(record.id, value);
       record.games = results.map(gameOf);
       record.finishedAt = new Date(now()).toISOString();
@@ -1519,6 +1588,7 @@ export function createFeature(ctx) {
         clip: { type: 'boolean', description: 'Record one clip of the suite run.' },
         report: { type: 'boolean', description: 'Also write a release-check report (.md and .json).' },
         verbose: { type: 'boolean', description: 'Every case line, not only failures.' },
+        cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id (queued: leaves the line; running: Play stops and its copies close).' },
         result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s, else answers its state.` },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
       },

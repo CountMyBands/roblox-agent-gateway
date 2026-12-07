@@ -1560,6 +1560,23 @@ export const PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE = true;
 export const PLAYTESTS_SCRIPTED_UPDATE_TEXT = 'The gateway is updating; nothing ran. Re-run in a few minutes.';
 
 /**
+ * run_playtest's cancel: <run id> ends a run, and only the agent session that started it may: a run still queued
+ * leaves the line at once, and a running one has Play stopped and its copies closed. Each cancel, and each refused one,
+ * is a Decision in History.
+ *
+ * Why: run_playtest had no way to stop a run. An accidental all-suites run (seven Play sessions) held a copy for over
+ * half an hour while an update drained behind it, and its owner could only close its copies by hand as they appeared.
+ * Only the owner: one agent must never end another's run.
+ * v2: none: new in v3
+ * Applies to: run_playtest
+ * Learned from: Jungle Base's orchestrator, 2026-12-07 (run_8b24923c)
+ */
+export const PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY = true;
+
+/** What a run ended by run_playtest's cancel answers to anyone collecting it (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY). */
+export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that started it (run_playtest cancel).';
+
+/**
  * Label of a scripted run: its playtest-queue label and its test copies' purpose; {project} is the game's name.
  *
  * Why: Agents behind a run in the queue and the Devices map both see what the copy is for.

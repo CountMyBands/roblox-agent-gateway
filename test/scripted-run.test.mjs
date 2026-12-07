@@ -1688,3 +1688,70 @@ test('run_playtest: a unit answer cut short names its failing case and says why,
   assert.equal(failures[1], `FAIL (units) > (run) (?s): the unit report could not be read: its ${cut.length}-character answer was cut short (execute_luau cuts long answers) or is not JSON; the cases that did not pass, as far as it got, are listed`);
   assert.equal(failures.length, 2);
 });
+
+test('run_playtest cancel: only the session that started a run may cancel it; a queued run leaves the line at once and never opens a copy (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY, run_8b24923c 2026-12-07)', async () => {
+  const { projects } = oneProject(tmp());
+  const gates = [];
+  let free = false;
+  const s = setup({ projects, turn: async () => { if (!free) await new Promise((r) => gates.push(r)); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, session: `s${i}` }));
+  await until(() => gates.length === 3);
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const queued = (await call({ project: 'Game' }, { intent: 'accidental all-suites run', session: 'owner' })).value;
+  assert.equal(queued.state, 'queued');
+  assert.equal(s.feature.summary().inLine, 1);
+
+  // Another agent, or a call with no session, may not.
+  for (const ctx of [{ session: 'someone-else' }, {}]) {
+    const refused = await call({ project: 'Game', cancel: queued.run }, ctx);
+    assert.equal(refused.isError, true);
+    assert.equal(refused.value.error, `Only the session that started ${queued.run} may cancel it.`);
+  }
+  assert.equal(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'refuse').length, 2, 'each refusal is a Decision');
+  assert.equal(s.feature.summary().inLine, 1, 'still in line');
+
+  const done = await call({ project: 'Game', cancel: queued.run }, { session: 'owner' });
+  assert.equal(done.isError, false);
+  assert.equal(done.value.cancelled, 'queued');
+  assert.equal(s.feature.summary().inLine, 0, 'it left the line at once');
+  const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'other');
+  assert.equal(decision.summary, `run_playtest Game (${queued.run}) cancelled by the session that started it: it left the line before it had a copy`);
+  const answer = await call({ project: 'Game', result_of: queued.run }, { session: 'owner' });
+  assert.deepEqual([answer.isError, answer.value.state, answer.value.cancelled, answer.value.error], [true, 'failed', true, 'Cancelled by the session that started it (run_playtest cancel).']);
+  const again = await call({ project: 'Game', cancel: queued.run }, { session: 'owner' });
+  assert.equal(again.value.error, `${queued.run} already ended (failed).`);
+
+  free = true;
+  for (const g of gates.splice(0)) g();
+  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true, 'the other runs are untouched');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 3, 'the cancelled run never opened a copy');
+  assert.equal(s.feature.summary().running, 0);
+});
+
+test('run_playtest cancel: a running run has Play stopped and its copy closed once, starts no further Play session, and answers cancelled', async () => {
+  const { projects } = oneProject(tmp(), { serverSuites: ['Round', 'Shop', 'Bank'], clientSuites: [] });
+  let polls = 0;
+  // The suites never answer: only the cancel ends the run (each poll yields to timers, as a real call does).
+  const s = setup({ projects, studio: (kind) => (kind === 'poll' ? new Promise((r) => { polls += 1; setTimeout(() => r('PENDING'), 2); }) : undefined) });
+  const call = async (args, callCtx) => { const r = await s.feature.tools[0].handler(args, callCtx); return { isError: r.isError, value: JSON.parse(textOf(r)) }; };
+  const started = (await call({ project: 'Game', copies: 1 }, { intent: 'all suites by mistake', session: 'owner' })).value;
+  await until(() => polls > 0);
+  const out = await call({ project: 'Game', cancel: started.run }, { session: 'owner' });
+  assert.deepEqual([out.isError, out.value.cancelled, out.value.closing], [false, 'running', ['agent:copy1']]);
+
+  await until(() => s.feature.runs.list()[0].state !== 'running');
+  const answer = await call({ project: 'Game', result_of: started.run }, { session: 'owner' });
+  assert.equal(answer.value.cancelled, true);
+  assert.equal(answer.value.state, 'failed');
+  assert.match(answer.value.error, /Cancelled by the session that started it/);
+  await until(() => s.closed.includes('agent:copy1'));
+  await new Promise((r) => setTimeout(r, 20)); // not-a-rule: anything still closing has its chance
+  assert.equal(s.calls.filter((c) => c.tool === 'close_studio').length, 1, 'closed once, by the cancel');
+  assert.ok(s.calls.some((c) => c.tool === 'start_stop_play' && c.args.is_start === false), 'Play stopped');
+  assert.equal(s.calls.filter((c) => c.tool === 'start_stop_play' && c.args.is_start === true).length, 1, 'no further Play session started');
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS'), 'not reported as a suite timeout');
+  const decision = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY' && e.action === 'close');
+  assert.match(decision.summary, /cancelled by the session that started it: Play stops and agent:copy1 closes$/);
+  assert.equal(s.feature.summary().running, 0, 'its slot is free');
+  assert.equal(s.feature.warm().length, 0, 'never kept warm');
+});
