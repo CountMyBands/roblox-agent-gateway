@@ -17,8 +17,9 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
+  omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, OVERRIDES_HEAD, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
+import { parseOverrides, resolveModule } from '../src/features/scripted/overrides.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
   PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS,
@@ -28,6 +29,7 @@ import {
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
+  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -105,6 +107,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   const forward = async (name, args, o) => {
     const { target_studio_id: target, code = '', datamodel_type: dm } = args;
     const kind = name !== 'execute_luau' ? name
+      : code.includes('OVERRIDES_ERROR') ? 'overrides'
       : code.includes('ExecuteMultiplayerTestAsync') ? 'multiStart'
       : code.includes('ServerStatsItem') ? 'wireSample'
       : code.includes('"NONE"') ? 'wireRead'
@@ -141,6 +144,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     if (kind === 'multiPoll' && (own === undefined || (typeof own === 'string' ? own : textOf(own)) !== 'WAITING')) playing.delete(target);
     if (own !== undefined) return typeof own === 'string' ? text(own) : own;
     switch (kind) {
+      // Each key was false before (the wrapped module's Edit require answers the old values).
+      case 'overrides': return text(`OVERRIDES ${JSON.stringify([...code.matchAll(/"Key":"([^"]+)"/g)].map((m) => ({ Key: m[1], Old: false })))}`);
       case 'inject': return text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
       case 'ready': return text('READY');
       case 'request': {
@@ -2314,4 +2319,118 @@ test("several machines: one cap for every copy (testCopies.maxPerMachine): a mac
   g.release();
   await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
   for (const run of runs) assert.equal((await answerOf(s, run)).ok, true);
+});
+
+// ------------------------------------------------------------ overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
+// 2026-12-07: Jungle Base's "dry flips" (one unfinished switch on for a full pass) staged on disk tainted other runs.
+
+test('overrides: checked before any copy opens (keys, values, overrides_module, one game)', () => {
+  assert.equal(parseOverrides(undefined, undefined), null);
+  assert.deepEqual(parseOverrides({ 'Body.Machine': true, Speed: 12, 'Npc.Parts': ['A', 'B'], Look: { Hair: 'swap' } }, 'src/Shared/Settings'), {
+    overrides: [
+      { key: 'Body.Machine', path: ['Body', 'Machine'], value: true },
+      { key: 'Speed', path: ['Speed'], value: 12 },
+      { key: 'Npc.Parts', path: ['Npc', 'Parts'], value: ['A', 'B'] },
+      { key: 'Look', path: ['Look'], value: { Hair: 'swap' } },
+    ],
+  });
+  assert.match(parseOverrides({ 'Body.Machine': true }, undefined).error, /needs overrides_module/);
+  assert.match(parseOverrides(undefined, 'src/Shared/Settings').error, /without overrides/);
+  assert.match(parseOverrides({}, 'M').error, /empty/);
+  assert.match(parseOverrides([true], 'M').error, /must be an object/);
+  assert.match(parseOverrides({ 'Body..Machine': true }, 'M').error, /not a dotted path/);
+  assert.match(parseOverrides({ 'Body.Machine': null }, 'M').error, /no null/);
+  assert.match(parseOverrides({ Parts: ['A', null] }, 'M').error, /no null/);
+  const many = Object.fromEntries(Array.from({ length: PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS + 1 }, (_, i) => [`K${i}`, i]));
+  assert.match(parseOverrides(many, 'M').error, new RegExp(`at most ${PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS}`));
+});
+
+test('overrides_module: a repo path is found through the Rojo tree; a DataModel path is taken as given', () => {
+  const root = tmp();
+  const projectPath = path.join(root, 'default.project.json');
+  fs.writeFileSync(projectPath, JSON.stringify({ name: 'G', tree: { $className: 'DataModel', ReplicatedStorage: { Common: { $path: 'src/Common' } }, ServerScriptService: { $path: 'src/Server' } } }));
+  assert.deepEqual(resolveModule(projectPath, 'src/Common/Shared/Settings'), { path: ['ReplicatedStorage', 'Common', 'Shared', 'Settings'] });
+  assert.deepEqual(resolveModule(projectPath, 'src/Common/Shared/Settings.lua'), { path: ['ReplicatedStorage', 'Common', 'Shared', 'Settings'] });
+  assert.deepEqual(resolveModule(projectPath, 'src\\Common\\Shared\\Settings.luau'), { path: ['ReplicatedStorage', 'Common', 'Shared', 'Settings'] });
+  assert.deepEqual(resolveModule(projectPath, 'src/Common/Shared/Settings/init.lua'), { path: ['ReplicatedStorage', 'Common', 'Shared', 'Settings'] });
+  assert.deepEqual(resolveModule(projectPath, 'src/Server/Config.lua'), { path: ['ServerScriptService', 'Config'] });
+  assert.match(resolveModule(projectPath, 'lib/Other/Settings.lua').error, /under no \$path/);
+  assert.deepEqual(resolveModule(projectPath, 'ReplicatedStorage.Common.Shared.Settings'), { path: ['ReplicatedStorage', 'Common', 'Shared', 'Settings'] });
+  assert.deepEqual(resolveModule(projectPath, 'game.ServerStorage.Settings'), { path: ['ServerStorage', 'Settings'] });
+  assert.match(resolveModule(projectPath, 'ReplicatedStorage..Settings').error, /not a DataModel path/);
+  fs.writeFileSync(projectPath, '{}');
+  assert.match(resolveModule(projectPath, 'src/Common/Shared/Settings').error, /no Rojo tree/);
+});
+
+test('overrides: the Luau wraps the module once and leaves nothing unfilled', () => {
+  const code = overridesLuau(['ReplicatedStorage', 'Common', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Note', path: ['Note'], value: 'ends ]]' }]);
+  assert.doesNotMatch(code, /__[A-Z_]+__/);
+  assert.match(code, /local path = \{"ReplicatedStorage", "Common", "Settings"\}/);
+  assert.match(code, /node:GetAttribute\("__RAGOverrides"\) == nil/, 'a resend wraps it only once');
+  assert.ok(code.includes(OVERRIDES_HEAD.split('\n')[1]), 'the head opens the function the module code runs in');
+  assert.match(code, /\nend\)\(\.\.\.\)\n/);
+  assert.ok(code.includes('"Key":"Body.Machine","Path":["Body","Machine"],"Value":true'));
+  assert.ok(code.includes('"Value":"ends ]]"'), 'a value that closes a long string stays inside');
+  assert.match(code, /table\.isfrozen\(holder\)/);
+  assert.match(code, /does not resolve/);
+});
+
+test('overrides: set in the copy before the harness, echoed (key, old, new) in the answer, the run record and a Decision; the copy is never kept warm', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, place: () => ({ sha256: 'aaa' }) });
+  // A plain run first leaves a warm copy: the overrides run must not take it.
+  assert.deepEqual((await s.run({ project: 'Game', suites: [] })).value.kept_warm, ['agent:copy1']);
+  const { value } = await s.run({ project: 'Game', overrides: { 'Body.Machine': true, Speed: 12 }, overrides_module: 'ReplicatedStorage.Common.Shared.Settings' });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(value.overrides, [{ key: 'Body.Machine', old: false, new: true }, { key: 'Speed', old: false, new: 12 }]);
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy2', 'a fresh copy, not the warm one');
+  assert.equal(value.copies[0].warm, undefined);
+  assert.equal(value.kept_warm, undefined);
+  assert.ok(s.closed.includes('agent:copy2'), 'closed after the run');
+  const mine = s.calls.filter((c) => c.target === 'agent:copy2').map((c) => c.tool);
+  assert.deepEqual(mine.slice(0, 3), ['overrides', 'inject', 'units'], 'before the harness and Units');
+  assert.equal(s.calls.find((c) => c.tool === 'overrides').datamodel, 'Edit');
+  assert.match(s.calls.find((c) => c.tool === 'overrides').args.code, /local path = \{"ReplicatedStorage", "Common", "Shared", "Settings"\}/);
+  const d = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY');
+  assert.match(d.summary, /ReplicatedStorage\.Common\.Shared\.Settings set in agent:copy2 for this run only: Body\.Machine false -> true, Speed false -> 12$/);
+  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: its settings carry the overrides/.test(e.summary)));
+  const record = s.feature.runs.list()[0];
+  assert.deepEqual(record.overrides, value.overrides);
+  // The next plain run still has the first warm copy, never the overridden one.
+  const next = (await s.run({ project: 'Game', suites: [] })).value;
+  assert.equal(next.copies[0].target_studio_id, 'agent:copy1');
+  assert.equal(next.copies[0].warm, 'reused');
+});
+
+test('overrides: a key that does not resolve fails the run before Units and Play; a bad request answers before any copy opens', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, studio: (kind) => (kind === 'overrides' ? 'OVERRIDES_ERROR Body.Machin does not resolve: Body has no Machin' : undefined) });
+  const { value } = await s.run({ project: 'Game', overrides: { 'Body.Machin': true }, overrides_module: 'ReplicatedStorage.Settings' });
+  assert.equal(value.ok, false);
+  assert.match(value.error, /the overrides could not be set in ReplicatedStorage\.Settings: Body\.Machin does not resolve: Body has no Machin/);
+  for (const tool of ['inject', 'units', 'start_stop_play']) assert.ok(!s.calls.some((c) => c.tool === tool), tool);
+  assert.deepEqual(s.closed, ['agent:copy1']);
+
+  const t = setup({ projects });
+  for (const [args, why] of [
+    [{ project: 'Game', overrides: { 'Body.Machine': true } }, /needs overrides_module/],
+    [{ project: 'all', overrides: { 'Body.Machine': true }, overrides_module: 'ReplicatedStorage.Settings' }, /not 'all'/],
+    [{ project: 'Game', overrides: { 'Body.Machine': true }, overrides_module: 'src/Common/Settings' }, /no Rojo tree/],
+  ]) {
+    const r = await t.run(args);
+    assert.equal(r.value.ok, false);
+    assert.match(r.value.error, why);
+  }
+  assert.ok(!t.calls.some((c) => c.tool === 'open_test_copy'));
+});
+
+test('overrides: a transient Studio error sends them again (the module is wrapped only once)', async () => {
+  const { projects } = oneProject(tmp());
+  let tries = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'overrides' && ++tries === 1 ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [], overrides: { Speed: 3 }, overrides_module: 'ServerStorage.Settings' });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(tries, 2);
+  assert.deepEqual(value.overrides, [{ key: 'Speed', old: false, new: 3 }]);
+  assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES' && /did not answer the overrides/.test(e.summary)));
 });

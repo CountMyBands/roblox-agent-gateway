@@ -41,7 +41,7 @@ import {
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_FAULT_MS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
-  PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
+  PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
@@ -54,9 +54,10 @@ import {
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
-  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, overridesLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
+import { parseOverrides, resolveModule } from './overrides.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { parseStopResult } from '../images/recordings.js';
@@ -99,6 +100,9 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string[]} failures   failing case lines
  * @property {string} [error]
  *
+ * @typedef {{module: string, path: string[], overrides: import('./overrides.js').Override[]}} OverridePlan  run_playtest overrides: the
+ *   overrides_module as given, its path from game, and the keys to set (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
+ *
  * @typedef {object} TestRun  GET /api/playtests testRuns[]
  * @property {string} id
  * @property {string} label            the run's label (its copies' purpose)
@@ -111,6 +115,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {string[]} copies         target_studio_ids of the copies it opened
  * @property {RunGame[]} games
  * @property {{markdown: string, json: string}|null} report
+ * @property {{key: string, old?: *, new: *}[]} [overrides]  run_playtest overrides, set in its copies only (old once a copy applied them)
  *
  * @typedef {object} Group  one copy's share of a running run, as result_of shows it
  * @property {'queued'|'opening'|'running'|'done'} phase
@@ -222,6 +227,43 @@ export function createFeature(ctx) {
   };
   /** @param {string} target */
   const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
+  /**
+   * Sets the run's overrides in this copy's settings module (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY) and answers each
+   * key's old and new value, a Decision; throws when one does not resolve. A transient Studio error sends it again (it
+   * wraps the module only once), as runUnits does.
+   * @param {string} target @param {OverridePlan} plan @param {string} label @param {RunCallCtx} callCtx
+   * @returns {Promise<{key: string, old: *, new: *}[]>}
+   */
+  async function applyOverrides(target, plan, label, callCtx) {
+    for (let hiccups = 0; ; hiccups++) {
+      halt(callCtx);
+      const ran = await luau(target, overridesLuau(plan.path, plan.overrides), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+      if (ran.isError && TRANSIENT_ERROR.test(ran.text) && hiccups < PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) {
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
+          summary: `${label}: the Edit datamodel did not answer the overrides (${ran.text.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); sending them again in ${Math.round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups + 1} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+          detail: { step: 'overrides', hiccups: hiccups + 1 },
+        });
+        await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
+        continue;
+      }
+      /** @type {{Key: string, Old?: *, OldText?: string}[]|null} */
+      let rows = null;
+      if (!ran.isError && ran.text.startsWith('OVERRIDES ')) { try { rows = JSON.parse(ran.text.slice('OVERRIDES '.length)); } catch { /* not an answer */ } }
+      if (!Array.isArray(rows)) throw new Error(`the overrides could not be set in ${plan.module}: ${ran.text.replace(/^OVERRIDES_ERROR /, '').slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
+      const applied = plan.overrides.map((o) => {
+        const row = /** @type {{Key: string, Old?: *, OldText?: string}[]} */ (rows).find((r) => r.Key === o.key);
+        return { key: o.key, old: row && 'Old' in row ? row.Old : (row?.OldText ?? null), new: o.value };
+      });
+      const shown = (/** @type {*} */ v) => JSON.stringify(v).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY', action: 'other', machine: machineOf(target), studio: target,
+        summary: `${label}: ${plan.module} set in ${target} for this run only: ${applied.map((a) => `${a.key} ${shown(a.old)} -> ${shown(a.new)}`).join(', ')}`,
+        detail: { module: plan.module, path: plan.path.join('.'), applied },
+      });
+      return applied;
+    }
+  }
   /**
    * Runs the unit modules in Edit and answers their report (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX): one short call starts
    * them in a thread of their own, then polls read the report, within PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS. A start or
@@ -912,6 +954,7 @@ export function createFeature(ctx) {
     if (stopping) return 'the gateway is stopping';
     if (out.error) return 'the run broke';
     if (out.playNotStopped) return 'Play could not be stopped in it';
+    if (out.overrides && PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY) return 'its settings carry the overrides of the run that used it';
     if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
     if (!sha256) return 'what it was made from is unknown';
     if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
@@ -1143,12 +1186,13 @@ export function createFeature(ctx) {
   /**
    * A copy (warm, or fresh), inject, units (when asked), suites (when any), clip, then close or keep warm.
    * @param {Project} project @param {Tests} tests @param {string} label @param {RunCallCtx} callCtx
-   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[]}} o
+   * @param {{unit: boolean, filter?: string, suites: string[], sessions: string[][], suiteTimeoutMs: number, device?: string, orientation?: string, clip: boolean, onOpened: (target: string) => void, clients?: number, wired?: string[], front?: boolean, avoid?: Set<string>, overrides?: OverridePlan|null}} o
    *   sessions: the suites in Play sessions of their own, one after another (a packed copy has one per copy it stands for)
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
+   *   overrides: set in the copy's settings before the harness, Units and Play (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined, overrides = null }) {
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS : 1;
@@ -1176,7 +1220,9 @@ export function createFeature(ctx) {
     // In line: each move is a progress line with the place and the wait (positionOf, estimateSeconds).
     const inLine = () => { if (group.phase !== 'queued') phase('queued'); say(lineText(group)); };
     const onMove = () => { if (group.phase === 'queued') say(lineText(group)); };
-    const setup = setupOf(device, orientation);
+    // A copy with overrides is this run's only (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): its own setup, which no warm
+    // copy has and none is ever kept with, so it takes no warm copy and none is handed to it.
+    const setup = `${setupOf(device, orientation)}${overrides ? '|overrides' : ''}`;
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
@@ -1236,6 +1282,13 @@ export function createFeature(ctx) {
       if (inLineMs > 0) timing.queue = round(inLineMs / SECOND);
       mark += inLineMs;
       lap('open');
+
+      // Before the harness, Units and Play, so whatever reads the settings at boot sees the overrides.
+      if (overrides) {
+        say(`setting ${overrides.module} in ${target} for this run only`);
+        out.overrides = await applyOverrides(/** @type {string} */ (target), overrides, label, callCtx);
+        lap('overrides');
+      }
 
       say(`writing the tests into ${target}`);
       let injected = await luau(/** @type {string} */ (target), injectLuau(tests), 'Edit', PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS);
@@ -1511,7 +1564,7 @@ export function createFeature(ctx) {
     const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
     const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
-      unit: wantUnits && first(i), filter: args.filter, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
+      unit: wantUnits && first(i), filter: args.filter, overrides: args.overridePlan ?? null, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.
       ...(share.clients > 1 ? { clients: share.clients, clip: false, wired: share.sessions.flat().filter((name) => suiteWire(tests, name)) } : { device: args.device, orientation: args.orientation, clip: args.clip === true && first(i) }), onOpened,
@@ -1532,6 +1585,7 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: a copy whose machine failed the game's assets that load elsewhere: rerun those results.
       ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
+      ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
       copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}) })),
@@ -1801,6 +1855,15 @@ export function createFeature(ctx) {
       if ('error' in found) return { value: { ok: false, error: found.error }, isError: true };
       projects = [found.project];
     }
+    // overrides (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY): checked and found now, so a bad one answers before any copy opens.
+    const asked = parseOverrides(args.overrides, args.overrides_module);
+    if (asked && 'error' in asked) return { value: { ok: false, error: asked.error }, isError: true };
+    if (asked) {
+      if (query.toLowerCase() === 'all' || projects.length !== 1) return { value: { ok: false, error: "overrides name one game's settings: run one project, not 'all'." }, isError: true };
+      const where = resolveModule(projects[0].projectPath, String(args.overrides_module), files);
+      if ('error' in where) return { value: { ok: false, error: where.error }, isError: true };
+      args = { ...args, overridePlan: { module: String(args.overrides_module).trim(), path: where.path, overrides: asked.overrides } };
+    }
     const background = typeof args.async === 'boolean' ? args.async : PLAYTESTS_SCRIPTED_ASYNC_DEFAULT;
     /** @type {() => void} */
     let placed = () => {};
@@ -1827,6 +1890,7 @@ export function createFeature(ctx) {
       id: `run_${randomId()}`, label: projects.length === 1 ? fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: projects[0].name }) : fill(PLAYTESTS_SCRIPTED_RUN_LABEL, { project: 'all' }),
       project: projects.length === 1 ? projects[0].name : 'all', state: 'running', startedAt: new Date(startedAt).toISOString(), finishedAt: null, seconds: null,
       intent: callCtx.intent ?? null, copies: [], games: [], report: null,
+      ...(args.overridePlan ? { overrides: args.overridePlan.overrides.map((/** @type {*} */ o) => ({ key: o.key, new: o.value })) } : {}),
     };
     // The report's name is fixed now, so the run can say where it will be while it runs.
     const base = args.report === true ? reportBase(record.project, startedAt, record.id) : null;
@@ -1888,6 +1952,7 @@ export function createFeature(ctx) {
       record.finishedAt = new Date(now()).toISOString();
       record.seconds = round((now() - startedAt) / SECOND);
       record.report = value.report ?? null;
+      if (value.overrides) record.overrides = value.overrides;
       record.state = !value.ok ? 'failed' : results.length && results.every((r) => r.untested) ? 'untested' : 'passed';
       entry.finished = true;
       live.delete(record.id);
@@ -1919,6 +1984,8 @@ export function createFeature(ctx) {
         cancel: { type: 'string', description: 'Instead of running: end one of your own runs by its run id (queued: leaves the line; running: Play stops and its copies close).' },
         result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s, else answers its state.` },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
+        overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
+        overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change: a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
       },
       required: ['project'],
       additionalProperties: false,

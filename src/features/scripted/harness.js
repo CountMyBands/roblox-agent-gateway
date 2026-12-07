@@ -20,6 +20,7 @@ import {
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
   PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE, PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX,
+  PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE, PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE,
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
@@ -221,7 +222,7 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
-  inject: load('inject'), units: load('units'), unitsPoll: load('units-poll'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  inject: load('inject'), overrides: load('overrides'), overridesTail: load('overrides-tail'), units: load('units'), unitsPoll: load('units-poll'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'),
 });
@@ -277,6 +278,21 @@ export const unitLuau = (id, filter) => fillLuau(SCRIPTS.units, {
 });
 /** Edit-mode Luau answering the unit run's report, UNITS_ERROR <message>, UNITS_NOT_STARTED or UNITS_PENDING. @param {string} id */
 export const unitPollLuau = (id) => fillLuau(SCRIPTS.unitsPoll, { ...UNITS_BOX, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
+
+const OVERRIDE_ATTRIBUTES = {
+  MARK_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE), APPLIED_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE), ERROR_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE),
+};
+/** The first line of a wrapped settings module; its own code follows inside a function. */
+export const OVERRIDES_HEAD = "-- run_playtest overrides, in this test copy only: the module's own code runs unchanged inside, then the keys are set.\nlocal __RAG_value = (function(...)";
+/**
+ * Edit Luau that wraps the settings ModuleScript at modulePath (names from game) with these overrides and requires it
+ * once: answers OVERRIDES <[{Key, Old}|{Key, OldText}]> or OVERRIDES_ERROR <why> (PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY).
+ * @param {string[]} modulePath @param {{key: string, path: string[], value: *}[]} overrides
+ */
+export function overridesLuau(modulePath, overrides) {
+  const tail = fillLuau(SCRIPTS.overridesTail, { ...OVERRIDE_ATTRIBUTES, OVERRIDES: luauLongString(JSON.stringify(overrides.map((o) => ({ Key: o.key, Path: o.path, Value: o.value })))) });
+  return fillLuau(SCRIPTS.overrides, { ...OVERRIDE_ATTRIBUTES, PATH: `{${modulePath.map(str).join(', ')}}`, HEAD: luauLongString(OVERRIDES_HEAD), TAIL: luauLongString(`\nend)(...)\n${tail}`) });
+}
 
 /** Server Luau answering READY once the harness and its test player are ready. */
 export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });

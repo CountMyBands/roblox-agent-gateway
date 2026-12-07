@@ -791,6 +791,33 @@ export const PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE = 'ServerStorage';
 export const PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX = '__RAGUnits_';
 
 /**
+ * run_playtest overrides ({"Body.Machine": true}, with overrides_module) change settings in the run's own copies only:
+ * in each copy, in Edit, before the harness, Units and Play, the settings ModuleScript's source is wrapped so its own
+ * code runs unchanged and the keys are then set on the table it returns (frozen tables along a key's path are copied
+ * and frozen again). A key that does not resolve fails the run before Units and Play. Nothing on disk changes, and
+ * such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the run.
+ *
+ * Why: Jungle Base runs "dry flips", a full pass with one unfinished switch on (2026-12-07). Staging the switch on disk
+ *   tainted every other run in that window three times that day; setting it from a test is too late for bodies built
+ *   at boot, and the suite kit resets non-default switches between suites.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY = true;
+/** Attribute the wrapped settings module carries once wrapped, so a resent apply wraps it only once. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_OVERRIDES_MARK_ATTRIBUTE = '__RAGOverrides';
+/** Attribute where the wrapped module, required in Edit, leaves each key's old value (JSON) for the run's answer. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_OVERRIDES_APPLIED_ATTRIBUTE = '__RAGOverridesApplied';
+/** Attribute where the wrapped module, required in Edit, leaves why a key could not be set. Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_OVERRIDES_ERROR_ATTRIBUTE = '__RAGOverridesError';
+/**
+ * Most keys one run's overrides may set.
+ *
+ * Why: a dry flip sets one switch or a handful; hundreds would be a settings file of their own.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS = 50;
+
+/**
  * Reading console errors, time limit (ms).
  *
  * Why: Bounds the execute_luau call that collects console errors after a run.
