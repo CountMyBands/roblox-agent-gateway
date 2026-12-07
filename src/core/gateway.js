@@ -66,7 +66,7 @@ import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
-import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
+import { MACHINES_DISPLAY_PICK_WAIT_MS, MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
 import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
@@ -349,6 +349,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // The pre-copy hub save asks only idle or busy Studios (TEST_COPIES_SAVE_ONLY_STATUSES).
       studioStatus: (/** @type {string} */ fullId) => S.status(fullId),
       // TEST_COPIES_WARN_STALE_CODE: the project's Rojo sync, asked of the hub Studios saved before the copy.
+      // MACHINES_DISPLAY_PICK_WAIT_MS: open_test_copy's pick waits for a machine's first display scan (displays is made below).
+      displayReady: (/** @type {string} */ machine) => displays.ready(machine, MACHINES_DISPLAY_PICK_WAIT_MS),
       syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
@@ -535,6 +537,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       callFailed: (o) => { staleLinks.note(o); },
       linkStale: (machine) => staleLinks.isStale(machine),
       displayAsleep: (machine) => displays.isAsleep(machine),
+      displayPending: (machine) => displays.pending(machine),
     },
   });
 

@@ -511,6 +511,27 @@ export const MACHINES_DISPLAY_LOGS_TO_SCAN = 8;
 export const MACHINES_DISPLAY_OFF_HOLDS_MS = 20 * 60_000;
 
 /**
+ * How long (ms) a playtest machine not scanned yet counts as asleep for MACHINES_DISPLAY_ASLEEP_SKIPS: right after a
+ * gateway restart, or once its link is back, its first scan starts at once and run_playtest's line passes it over
+ * until that scan says. A scan that never answers stops holding it after this.
+ *
+ * Why: 3.0.193 scanned only every MACHINES_DISPLAY_CHECK_EVERY_MS, so for the first minute after a restart a sleeping
+ *   home took new copies (21:00:56Z and 21:01:07Z, 2026-12-07), just when the runs an update held back came in.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ * Learned from: REBUILD, 2026-12-07
+ */
+export const MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS = 30_000;
+
+/**
+ * How long (ms) open_test_copy's pick waits for a machine's first display scan (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS)
+ * before choosing; a machine already scanned is not waited for.
+ *
+ * Why: one display scan over ssh takes a few seconds; open_test_copy picks once, so it waits rather than skip.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_PICK_WAIT_MS = 8_000;
+
+/**
  * Devices' grey note while MACHINES_DISPLAY_ASLEEP_SKIPS passes a machine over: the card's line and the panel's line.
  *
  * Why: the user 2026-12-05 wants grey when nothing needs him and short captions; other machines take the copies.

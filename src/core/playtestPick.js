@@ -41,6 +41,7 @@ const COPY_TOOL = 'open_test_copy';
  * @property {boolean} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: connected, but its Studio tools are not listed)
  * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (MACHINES_STALE_LINK_RESTART)
  * @property {boolean} [displayAsleep]  Studio logged its display off (MACHINES_DISPLAY_ASLEEP_SKIPS)
+ * @property {boolean} [displayPending]  its display is not scanned yet (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS)
  *
  * @typedef {object} Skipped
  * @property {string} machine
@@ -138,6 +139,7 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (checks.connected && m.linkStale) return skip({ constant: 'machines.MACHINES_STALE_LINK_RESTART' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
     // MACHINES_DISPLAY_ASLEEP_SKIPS: with its display asleep, Play there slows to a crawl.
     if (checks.connected && m.displayAsleep) return skip({ constant: 'machines.MACHINES_DISPLAY_ASLEEP_SKIPS' }, `'${m.id}''s display is asleep`, {});
+    if (checks.connected && m.displayPending) return skip({ constant: 'machines.MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS' }, `'${m.id}''s display is not read yet`, {});
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;

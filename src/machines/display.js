@@ -8,7 +8,7 @@
 // is now. While no Studio runs there nothing logs a change, so an "off" counts only for MACHINES_DISPLAY_OFF_HOLDS_MS
 // after it: a machine is never passed over for good because nothing saw it wake.
 import {
-  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_OFF_HOLDS_MS,
+  MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_ASLEEP_SKIPS, MACHINES_DISPLAY_CHECK_EVERY_MS, MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS, MACHINES_DISPLAY_OFF_HOLDS_MS,
   MACHINES_DISPLAY_PATTERN_OFF, MACHINES_DISPLAY_PATTERN_ON,
 } from '../constants/machines.js';
 import { SIGN_IN_PATTERNS_LINE_TIME } from '../constants/signIn.js';
@@ -77,8 +77,10 @@ export class Displays {
     this.timers = timers;
     /** @type {Map<string, DisplayState>} */
     this.states = new Map();
-    /** @type {Set<string>} */
-    this.checking = new Set();
+    /** @type {Map<string, Promise<DisplayState|null>>} scans on their way */
+    this.checking = new Map();
+    /** @type {Map<string, number>} machine → when it was first asked about with no scan yet (MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS) */
+    this.firstAsked = new Map();
     /** @type {NodeJS.Timeout|null} */
     this.interval = null;
     this.stopped = false;
@@ -95,18 +97,50 @@ export class Displays {
   }
 
   /** Reads one machine's display state now. @param {string} machine @returns {Promise<DisplayState|null>} */
-  async check(machine) {
+  check(machine) {
     const host = this.#host(machine);
-    if (!host?.scanDisplay || this.checking.has(machine)) return this.states.get(machine) ?? null;
-    this.checking.add(machine);
-    try {
-      const found = displayStateFrom(parseDisplayScan(await host.scanDisplay()), this.now());
-      return this.#record(machine, found);
-    } catch {
-      return this.states.get(machine) ?? null;
-    } finally {
-      this.checking.delete(machine);
-    }
+    if (!host?.scanDisplay) return Promise.resolve(this.states.get(machine) ?? null);
+    const running = this.checking.get(machine);
+    if (running) return running;
+    const scan = (async () => {
+      try {
+        const found = displayStateFrom(parseDisplayScan(await /** @type {() => Promise<string>} */ (host.scanDisplay)()), this.now());
+        return this.#record(machine, found);
+      } catch {
+        return this.states.get(machine) ?? null;
+      } finally {
+        this.checking.delete(machine);
+      }
+    })();
+    this.checking.set(machine, scan);
+    return scan;
+  }
+
+  /**
+   * MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS: a playtest machine not scanned yet (the gateway just started, or its link just
+   * came back) whose host can be scanned; its first scan is started. True for at most that long after it is first asked.
+   * @param {string} machine
+   */
+  pending(machine) {
+    if (!MACHINES_DISPLAY_ASLEEP_SKIPS || this.stopped || this.states.has(machine)) return false;
+    if (!this.machines().includes(machine) || !this.#host(machine)?.scanDisplay) return false;
+    const t = this.now();
+    if (!this.firstAsked.has(machine)) this.firstAsked.set(machine, t);
+    if (t - /** @type {number} */ (this.firstAsked.get(machine)) >= MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS) return false;
+    void this.check(machine);
+    return true;
+  }
+
+  /**
+   * Waits for the machine's first scan, at most waitMs (open_test_copy's pick, before it chooses): a machine already
+   * scanned answers at once. @param {string} machine @param {number} waitMs @returns {Promise<void>}
+   */
+  async ready(machine, waitMs) {
+    if (this.states.has(machine) || !this.pending(machine)) return;
+    /** @type {NodeJS.Timeout|undefined} */
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, waitMs); });
+    await Promise.race([this.check(machine), late]).finally(() => clearTimeout(timer));
   }
 
   /** @param {string} machine @param {{state: 'asleep'|'awake'|'unknown', at: number|null}} found */
@@ -117,6 +151,7 @@ export class Displays {
     /** @type {DisplayState} */
     const next = { state: found.state, at: found.at, since: previous?.state === found.state ? previous.since : (found.at ?? now), checkedAt: now };
     this.states.set(machine, next);
+    this.firstAsked.delete(machine);
     const was = previous?.state === 'asleep';
     const is = next.state === 'asleep';
     if (is && !was && MACHINES_DISPLAY_ASLEEP_SKIPS) {
@@ -128,6 +163,9 @@ export class Displays {
       this.changed();
     } else if (was && !is) {
       this.activity.event({ type: 'machine', machine, message: next.state === 'awake' ? `'${machine}''s display is on again: it takes test copies again` : `'${machine}''s display state is unknown now (no Studio runs there to see it): it takes test copies again` });
+      this.changed();
+    } else if (!previous) {
+      // Its first scan: a run waiting in line while it was pending looks again.
       this.changed();
     }
     return next;
@@ -153,6 +191,7 @@ export class Displays {
       if (watched.includes(m)) continue;
       const wasAsleep = this.isAsleep(m);
       this.states.delete(m);
+      this.firstAsked.delete(m);
       if (wasAsleep) this.changed();
     }
     await Promise.all(watched.map((m) => this.check(m)));
@@ -162,6 +201,8 @@ export class Displays {
     if (!this.timers || this.stopped || this.interval) return;
     this.interval = setInterval(() => { void this.tick(); }, MACHINES_DISPLAY_CHECK_EVERY_MS);
     this.interval.unref?.();
+    // At once too: a restart must not hand out copies on a sleeping display for the first interval.
+    void this.tick();
   }
 
   stop() {

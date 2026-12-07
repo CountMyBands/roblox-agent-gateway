@@ -78,6 +78,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {() => {targetStudioId: string, since: string, quarantined: boolean}[]} [unresponsive]  the health feature's quarantined Studios
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
  * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
+ * @property {(machine: string) => Promise<void>} [displayReady]  waits (briefly) for the machine's first display scan (MACHINES_DISPLAY_PICK_WAIT_MS)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
@@ -495,6 +496,8 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const state = {};
     await Promise.all(ids.map(async (/** @type {string} */ id) => {
       const out = state[id] = { copies: openOn(id), queue: deps.queueLength?.(id) ?? 0 };
+      // MACHINES_DISPLAY_PICK_WAIT_MS: a machine whose display is not read yet is read before the pick.
+      await deps.displayReady?.(id).catch(() => {});
       if (signIn) {
         // One slow machine must not hold every pick (TEST_COPIES_PICK_SIGN_IN_WAIT_MS): past the wait, what is known so far.
         const slow = Symbol('slow');

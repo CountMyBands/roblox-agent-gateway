@@ -6,7 +6,9 @@ import { createRegistry } from '../src/rules/catalog/index.js';
 import { Activity } from '../src/core/activity.js';
 import { Displays, displayStateFrom, parseDisplayScan } from '../src/machines/display.js';
 import { pickPlaytestMachines } from '../src/core/playtestPick.js';
-import { MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_OFF_HOLDS_MS } from '../src/constants/machines.js';
+import { MACHINES_DISPLAY_ASLEEP_NOTE, MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS, MACHINES_DISPLAY_OFF_HOLDS_MS } from '../src/constants/machines.js';
+import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
+import { mockMachine, startGateway, waitFor } from './helpers.mjs';
 import { macDisplayScan } from '../src/machines/hosts/mac.js';
 import { psDisplayScan } from '../src/machines/hosts/windows.js';
 
@@ -63,11 +65,11 @@ test('MACHINES_DISPLAY_ASLEEP_SKIPS: a logged "display off" marks the machine on
   assert.equal(note?.card, MACHINES_DISPLAY_ASLEEP_NOTE.card);
   assert.equal(note?.since, new Date(T0).toISOString());
   assert.equal(w.displays.noteOf('edu'), null);
-  assert.equal(w.changes(), 1, 'the playtest line looks again when a machine falls asleep');
+  assert.equal(w.changes(), 2, 'the playtest line looks again when a machine falls asleep, and on each first scan');
   w.scans.home = ['STUDIOS 3', 'LOG x_last.log', line(30_000, ON)].join('\n');
   await w.displays.tick();
   assert.equal(w.displays.isAsleep('home'), false);
-  assert.equal(w.changes(), 2, 'and when it wakes');
+  assert.equal(w.changes(), 3, 'and when it wakes');
   assert.ok(w.activity.list().some((e) => /** @type {*} */ (e).message === "'home''s display is on again: it takes test copies again"));
   assert.deepEqual(w.displays.summary().home.display, 'awake');
 });
@@ -120,4 +122,72 @@ test('MACHINES_DISPLAY_ASLEEP_SKIPS: the hosts\' scans read only, print the Stud
     assert.match(script, /onMonitorO\(ff\|n\)/);
     assert.doesNotMatch(script, /Add-Type|Set-Content|Remove-Item|New-Item|powercfg|\brm\b|caffeinate/);
   }
+});
+
+test('MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS: a machine not scanned yet is pending and its scan starts; the line looks again once it lands; a scan that never answers stops holding it', async () => {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  let t = T0 + 60_000;
+  let changed = 0;
+  /** @type {(v: string) => void} */
+  let answer = () => {};
+  let scans = 0;
+  const host = { scanDisplay: () => { scans += 1; return new Promise((resolve) => { answer = resolve; }); } };
+  const displays = new Displays({ hostFor: () => ({ host: /** @type {*} */ (host) }), machines: () => ['home'], activity, now: () => t, changed: () => { changed += 1; }, timers: false });
+  assert.equal(displays.pending('win'), false, 'only the watched playtest machines');
+  assert.equal(displays.pending('home'), true);
+  assert.equal(displays.pending('home'), true);
+  assert.equal(scans, 1, 'one scan on its way, not one per look');
+  answer(`STUDIOS 2\n${line(0, ON)}`);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(displays.pending('home'), false);
+  assert.equal(displays.isAsleep('home'), false);
+  assert.equal(changed, 1, 'its first scan wakes the line even when awake');
+
+  const stuck = new Displays({ hostFor: () => ({ host: /** @type {*} */ ({ scanDisplay: () => new Promise(() => {}) }) }), machines: () => ['home'], activity, now: () => t, timers: false });
+  assert.equal(stuck.pending('home'), true);
+  t += MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS;
+  assert.equal(stuck.pending('home'), false, 'never held past MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS');
+});
+
+test('MACHINES_DISPLAY_PICK_WAIT_MS: ready() waits for the first scan; a scanned machine answers at once; the pick passes a pending machine over', async () => {
+  const rules = createRegistry();
+  const activity = new Activity(rules);
+  const displays = new Displays({ hostFor: () => ({ host: /** @type {*} */ ({ scanDisplay: async () => `STUDIOS 1\n${line(0, OFF)}` }) }), machines: () => ['home'], activity, now: () => T0 + 60_000, timers: false });
+  await displays.ready('home', 5_000);
+  assert.equal(displays.isAsleep('home'), true, 'read before the pick');
+  await displays.ready('home', 5_000);
+
+  rules.useValues({ machines: { edu: { 'playtests.allowed': true }, home: { 'playtests.allowed': true } } });
+  const pick = pickPlaytestMachines({ rules, machines: [
+    { id: 'edu', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true, displayPending: true },
+    { id: 'home', enabled: true, state: /** @type {const} */ ('connected'), studioTools: true },
+  ], hub: 'win' });
+  assert.deepEqual(pick.candidates, ['home']);
+  assert.equal(/** @type {*} */ (pick.skipped.find((s) => s.machine === 'edu')?.decision).constant, 'machines.MACHINES_DISPLAY_FIRST_SCAN_WAIT_MS');
+});
+
+test('MACHINES_DISPLAY_ASLEEP_SKIPS end to end: right after a gateway start, a machine whose display is asleep is never picked, before any interval passes', async (t) => {
+  const hosts = new Map();
+  const g = await startGateway([mockMachine('win'), mockMachine('home')], {
+    mode: 'full',
+    values: [{ rule: 'playtests.allowed', scope: 'machine', target: 'home', value: true }, { rule: 'playtests.allowed', scope: 'machine', target: 'win', value: true }],
+    deps: { placeHost: (/** @type {string} */ machine) => {
+      if (!hosts.has(machine)) {
+        const host = new FakePlaceHost({ machine, clock: new FakeClock() });
+        host.displayScan = machine === 'home' ? `STUDIOS 2\nLOG a_last.log\n${line(0, OFF)}` : `STUDIOS 1\nLOG b_last.log\n${line(0, ON)}`;
+        hosts.set(machine, host);
+      }
+      return hosts.get(machine);
+    } },
+  });
+  t.after(() => g.close());
+  const router = g.gw.router;
+  // The very first look, with no scan yet: home is passed over while its scan runs, never picked.
+  const first = router.pickPlaytestMachines({});
+  assert.ok(!first.candidates.includes('home'), `home was offered before its display was read: ${JSON.stringify(first.candidates)}`);
+  await waitFor(() => g.gw.features.displays.states.has('home'), 5000, 'home\'s first display scan');
+  const later = router.pickPlaytestMachines({});
+  assert.ok(!later.candidates.includes('home'), 'asleep once read');
+  assert.ok(later.candidates.includes('win'), 'an awake machine is offered');
 });
