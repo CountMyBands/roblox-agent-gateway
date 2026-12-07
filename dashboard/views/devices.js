@@ -355,8 +355,8 @@ export function machineProblems(m, now = Date.now()) {
   }
   // MACHINES_STALE_LINK_RESTART: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: 'fixing', line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
-  // The display there is asleep: test copies go to other machines until it wakes; nothing is waiting on the user.
-  if (m.displayAsleep) out.push({ key: 'displayAsleep', level: 'fixing', line: m.displayAsleep.card || 'Display asleep', button: null, since: m.displayAsleep.since ?? null, tech: [m.displayAsleep.rest].filter(Boolean) });
+  // A sleeping display is never shown (the user 2026-12-07: "remove the display sleep warning"): test copies quietly go
+  // to other machines meanwhile (MACHINES_DISPLAY_ASLEEP_SKIPS), and the machine looks normal.
   return out;
 }
 
@@ -406,8 +406,6 @@ function machineStateWords(m, { studios, copies, rojo, hidden = 0, hub, now }) {
   void studios; void copies;
   // MACHINES_STALE_LINK_RESTART: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
   if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
-  // MACHINES_DISPLAY_ASLEEP_SKIPS: other machines take its test copies until its display wakes; nothing is waiting on the user.
-  if (m.displayAsleep) return { error: null, sub: `${m.displayAsleep.card || 'Display asleep'}${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO with no Studio open: nothing to do, so the card stays plain (its panel lists it as a fact).
   if (m.signIn === 'notSignedIn') return { error: null, sub: more.replace(/^ · /, ''), offline: false };
