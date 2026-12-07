@@ -8,7 +8,7 @@
 // "Gateway restarting… reconnecting" and mounts again by itself when the
 // gateway answers. A page that throws shows "This page hit an error" with Retry
 // (the error goes to the console), and the sidebar keeps working.
-import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName } from './ui.js';
+import { h, render, navIcon, icon, poll, onPollError, clearToast, humanError, machineName, syncDownLoud, syncDownStatus } from './ui.js';
 import { get, signedIn, reachable, isHub } from './api.js';
 import { settingsJumpRows } from './jump.js';
 
@@ -158,10 +158,11 @@ function needsYouItems() {
   for (const r of shellData.map?.rojo ?? []) {
     if (r.state === 'error') {
       items.push({ sev: 'crit', label: `${r.name || r.project} failed`, sub: 'Projects', hash: `#/projects`, icon: 'folder' });
-    } else if (r.syncDown) {
+    } else if (syncDownLoud(r.syncDown)) {
+      // A dropped sync is quiet unless the gateway's reconnects keep failing or a run needs it (the user 2026-12-06).
       items.push({
-        sev: r.syncDown.retrying ? 'warn' : 'crit',
-        label: `${r.name || r.project} ${r.syncDown.retrying ? 'sync retrying' : 'sync down'}`,
+        sev: 'warn',
+        label: `${r.name || r.project} ${syncDownStatus(r.syncDown, r.syncDown.label || r.syncDown.studioId).word.toLowerCase()}`,
         sub: `Devices · ${r.syncDown.label || r.syncDown.studioId}`,
         hash: `#/devices/rojo/${encodeURIComponent(r.project)}`,
         icon: 'folder',
@@ -571,7 +572,7 @@ async function refreshShell() {
       uploadsWaiting = Array.isArray(uploads?.pending) ? uploads.pending.length : (uploads?.waiting ?? 0);
       devicesBroken = (map?.machines ?? []).filter((m) => (m.enabled && m.state !== 'connected') || m.signIn === 'signed_out' || Boolean(m.health?.reason) || (Array.isArray(m.alerts) && m.alerts.length > 0)).length
         + (map?.studios ?? []).filter((s) => Boolean(s.pluginProblem || s.health?.reason)).length
-        + (map?.rojo ?? []).filter((r) => r.state === 'error' || (r.syncDown && !r.syncDown.retrying)).length;
+        + (map?.rojo ?? []).filter((r) => r.state === 'error').length;
       if (currentTab === 'keys') markHoldsSeen(keys?.keys);
       const seen = readSeenHolds();
       const unseenHeld = (keys?.keys ?? []).filter((k) => isModeratedHold(k) && !seen.has(holdToken(k)));

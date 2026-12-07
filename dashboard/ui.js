@@ -89,6 +89,36 @@ export function rojoMark(size = 14) {
   return h('span', { class: 'rojo-r', 'aria-hidden': 'true', style: { width: `${size}px`, height: `${size}px` } });
 }
 
+/** A dropped sync turns yellow after this many failed reconnect tries (syncDownLoud). */
+export const SYNC_RETRY_WARN_TRIES = 3;
+
+/**
+ * How loud a dropped Rojo sync is (the user 2026-12-06: "why are these warnings tho what if i just dont want to sync right
+ * now"): quiet (null: grey "Not syncing", no banner, border or header alert) unless the gateway really is reconnecting
+ * it and has failed SYNC_RETRY_WARN_TRIES times, or an agent's run needs it (needed). Never red.
+ * @param {{retrying?: boolean, tries?: number, needed?: boolean}|null|undefined} sd @returns {'warn'|null}
+ */
+export function syncDownLoud(sd) {
+  if (!sd) return null;
+  return sd.needed || (sd.retrying && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES) ? 'warn' : null;
+}
+
+/**
+ * A dropped sync's status word, tip and tone. "Reconnecting" only while the gateway really reconnects (retrying).
+ * @param {{retrying?: boolean, tries?: number, needed?: boolean}} sd @param {string} other the project, or the window it synced into
+ * @returns {{word: string, tip: string, tone: 'warn'|'idle'}}
+ */
+export function syncDownStatus(sd, other) {
+  if (syncDownLoud(sd)) {
+    return sd.retrying && Number(sd.tries) >= SYNC_RETRY_WARN_TRIES
+      ? { word: 'Sync retrying', tip: `Reconnecting ${other} keeps failing (${sd.tries} tries)`, tone: 'warn' }
+      : { word: 'Sync needed', tip: `An agent's run needs the sync with ${other}`, tone: 'warn' };
+  }
+  return sd.retrying
+    ? { word: 'Reconnecting', tip: `The sync with ${other} dropped; the gateway is reconnecting it`, tone: 'idle' }
+    : { word: 'Not syncing', tip: `Not syncing with ${other}`, tone: 'idle' };
+}
+
 /** "3 min ago" style relative time. @param {string|number|Date} t */
 export function ago(t) {
   const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));

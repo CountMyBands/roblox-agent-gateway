@@ -9,7 +9,7 @@
 // basics (PID, uptime, place, state, file).
 // Data: GET /api/devices-map every 3 s (paused while the page is hidden); a
 // window's panel asks GET /api/studio-process once when it opens (PID, age).
-import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS } from '../ui.js';
+import { h, render, icon, rojoMark, poll, svg, ago, localTime, describeError, humanError, showToast, notifyShell, machineName, STATUS, syncDownLoud, syncDownStatus } from '../ui.js';
 import { get, post, isHub } from '../api.js';
 
 const POLL_MS = 3000;
@@ -494,9 +494,8 @@ export function buildModel(map, now = Date.now()) {
         const sessionNote = playSessionNote(sessionsFor(id, null, s));
         const sd = syncDownByStudio.get(id) ?? null;
         const baseStatus = windowStatus(s, { now });
-        const status = sd && baseStatus.tone !== 'crit'
-          ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Rojo sync to ${sd.projectName} dropped; reconnecting` : `Rojo sync to ${sd.projectName} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
-          : baseStatus;
+        // A dropped sync is quiet (grey Not syncing on an idle window) unless syncDownLoud (the user 2026-12-06).
+        const status = sd && baseStatus.tone !== 'crit' && (syncDownLoud(sd) || baseStatus.tone === 'idle') ? syncDownStatus(sd, sd.projectName) : baseStatus;
         placed.add(id);
         studioCount += 1;
         return { kind: 'studio', id, name: readableStudioName(s, id), status, holds, syncDown: sd, sessionNote, studio: s ?? null, reference: s?.kind === 'reference' };
@@ -506,7 +505,7 @@ export function buildModel(map, now = Date.now()) {
         const running = r.state === 'running';
         const sd = r.syncDown ?? null;
         const status = r.state === 'error' ? { word: 'Failed', tip: 'This Rojo server stopped with an error', tone: 'crit' }
-          : sd ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Sync to ${sd.label || sd.studioId} dropped; reconnecting` : `Sync to ${sd.label || sd.studioId} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
+          : sd ? syncDownStatus(sd, sd.label || sd.studioId)
             : !running ? { word: r.state === 'starting' ? 'Starting' : 'Stopped', tip: r.state === 'starting' ? 'The Rojo server is starting' : 'The Rojo server is not running', tone: 'idle' }
               : holder ? { word: '', tip: '', tone: 'use' } : { ...STATUS.idle, tip: 'Serving, no window syncs it', tone: 'idle' };
         g.rows.push({ kind: 'rojo', id: r.project, name: r.name || r.project, port: r.port, state: r.state, status, holder, syncDown: sd, holderLabel: holder ? `${labelOf(holder.slice(0, holder.indexOf(':')))} · ${studioName({ target_studio_id: holder, name: r.syncing?.name }, studios.get(holder), map)}` : null });
@@ -527,9 +526,7 @@ export function buildModel(map, now = Date.now()) {
         const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
         const sd = target ? (syncDownByStudio.get(target) ?? null) : null;
         const baseStatus = windowStatus(studioForStatus, { copy: c, now });
-        const status = sd && baseStatus.tone !== 'crit'
-          ? { word: sd.retrying ? 'Sync retrying' : 'Sync down', tip: sd.retrying ? `Rojo sync to ${sd.projectName} dropped; reconnecting` : `Rojo sync to ${sd.projectName} stopped`, tone: sd.retrying ? 'warn' : 'crit' }
-          : baseStatus;
+        const status = sd && baseStatus.tone !== 'crit' && (syncDownLoud(sd) || baseStatus.tone === 'idle') ? syncDownStatus(sd, sd.projectName) : baseStatus;
         let id = copyId(c, m.id, copyCount);
         if (usedCopyIds.has(id)) id = `${id}#${copyCount}`;
         usedCopyIds.add(id);
@@ -1348,6 +1345,21 @@ export async function mount(ctx) {
     void refresh();
   }
 
+  /** Reconnect a dropped sync from its window's panel: one click, where the user looks (2026-12-06). @param {string} projectId @param {string} studioId */
+  async function reconnectSync(projectId, studioId) {
+    if (!sel) return;
+    sel.busy = 'reconnect'; sel.said = null; lastSig = ''; draw();
+    try {
+      await post(`/rojo/projects/${encodeURIComponent(projectId)}/sync`, { action: 'move', target_studio_id: studioId });
+      showToast('Syncing');
+      notifyShell();
+    } catch (e) {
+      if (sel) sel.said = { ok: false, calm: true, text: humanError(e, 'Could not reconnect the sync.') };
+    }
+    if (sel) { sel.busy = null; lastSig = ''; draw(); }
+    await refresh();
+  }
+
   async function runRojoSync(id, body) {
     if (!sel || sel.kind !== 'rojo' || sel.id !== id) return;
     sel.busy = 'sync'; sel.said = null; sel.ask = null; lastSig = ''; draw();
@@ -1731,11 +1743,23 @@ export async function mount(ctx) {
               h('button', { class: 'btn small', onclick: () => ctx.jumpTo(`#/projects/${encodeURIComponent(sel.id)}`, { fromLabel: `${entry?.name ?? sel.id} · Devices`, fromHash: hashFor(sel) }) }, 'View in Projects ↗'))),
           h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
         h('div', { class: 'dv-pbody' },
-          entry?.syncDown ? h('div', { class: `dv-alert${entry.syncDown.retrying ? ' warn' : ''}` },
-            h('span', { class: `dot ${entry.syncDown.retrying ? 'warn' : 'bad'}` }),
-            h('div', null,
-              h('b', null, entry.syncDown.retrying ? `Sync to ${entry.syncDown.label || entry.syncDown.studioId} dropped · retrying` : `Sync to ${entry.syncDown.label || entry.syncDown.studioId} stopped`),
-              h('div', null, `${entry.syncDown.since ? `Down since ${localTime(entry.syncDown.since)}` : 'Down 30s+'}${Number.isFinite(entry.syncDown.tries) ? ` · ${entry.syncDown.tries} ${entry.syncDown.tries === 1 ? 'try' : 'tries'}` : ''}.`))) : null,
+          // A dropped sync: one yellow line only when syncDownLoud; else one grey line with Reconnect (the user 2026-12-06).
+          entry?.syncDown ? (() => {
+            const sd = entry.syncDown;
+            const where = sd.label || sd.studioId;
+            const st = syncDownStatus(sd, where);
+            if (syncDownLoud(sd)) {
+              return h('div', { class: 'dv-alert warn' }, h('span', { class: 'dot warn' }),
+                h('div', null, h('b', null, st.word), h('div', null, `${st.tip}${sd.since ? ` · since ${localTime(sd.since)}` : ''}.`)));
+            }
+            const ch = choices.find((c) => c.id === sd.studioId) ?? null;
+            return h('div', { class: 'dv-sync-off' },
+              h('span', null, sd.retrying ? `Reconnecting to ${where}…` : `Not syncing · last in ${where}`),
+              sd.retrying || !hub ? null : h('button', {
+                class: 'btn small', disabled: busy || !running,
+                onclick: () => { if (ch) tryMove(ch); else void runRojoSync(sel.id, { action: 'move', target_studio_id: sd.studioId }); },
+              }, sel.busy === 'sync' ? 'Reconnecting…' : 'Reconnect'));
+          })() : null,
           sel.ask?.kind === 'stop-rojo' ? h('div', { class: 'inline-ask' },
             h('p', null, h('b', null, `Stop ${entry?.name ?? sel.id}?`), ' Active sync will disconnect.'),
             h('div', { class: 'inline-ask-b' },
@@ -1933,11 +1957,21 @@ export async function mount(ctx) {
             // the user's own window confirms first, as the header's Restart does (unsaved edits are thrown away).
             onclick: () => { if (wa && !wa.copy && studioId === sel.id) { sel.ask = { kind: 'restart' }; sel.said = null; lastSig = ''; draw(); } else void runStudioAction(studioId, 'restart', { displayName }); },
           }, sel.busy === 'restart' ? 'Restarting…' : 'Restart') : null) : null,
-        droppedRojo ? h('div', { class: `dv-alert${droppedRojo.syncDown.retrying ? ' warn' : ''}` },
-          h('span', { class: `dot ${droppedRojo.syncDown.retrying ? 'warn' : 'bad'}` }),
-          h('div', null,
-            h('b', null, droppedRojo.syncDown.retrying ? `${droppedRojo.name || droppedRojo.project} sync retrying` : `${droppedRojo.name || droppedRojo.project} sync down`),
-            h('div', null, droppedRojo.syncDown.retrying ? 'Reconnecting automatically.' : 'Reconnect from the project.'))) : null,
+        droppedRojo ? (() => {
+          const sd = droppedRojo.syncDown;
+          const proj = droppedRojo.name || droppedRojo.project;
+          const st = syncDownStatus(sd, proj);
+          if (syncDownLoud(sd)) {
+            return h('div', { class: 'dv-alert warn' }, h('span', { class: 'dot warn' }), h('div', null, h('b', null, `${proj}: ${st.word.toLowerCase()}`), h('div', null, `${st.tip}.`)));
+          }
+          // Quiet (the user 2026-12-06: "what if i just dont want to sync right now"): one grey line, Reconnect beside it.
+          return h('div', { class: 'dv-sync-off' },
+            h('span', null, rojoMark(11), sd.retrying ? ` Reconnecting ${proj}…` : ` Not syncing ${proj}`),
+            sd.retrying || !hub ? null : h('button', {
+              class: 'btn small', disabled: busy,
+              onclick: () => void reconnectSync(droppedRojo.project, studioId),
+            }, sel.busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
+        })() : null,
         machineSignedOut ? h('div', { class: 'dv-alert' },
           h('span', { class: 'dot bad' }),
           h('div', null, h('b', null, `${machineLabel} is signed out`), h('div', null, 'Publishing and restarting wait until Studio signs back in.'))) : null,

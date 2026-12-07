@@ -3,7 +3,7 @@
 // game has multiple places (single-place games stay plain rows with no group
 // container). Collapsed rows show a small grey "Syncing" only when actively
 // syncing (red only when broken). Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 import { hostAction, linkText, studioName } from './devices.js';
 
@@ -261,6 +261,24 @@ export async function mount(ctx) {
     }
   }
 
+  /** Reconnect a dropped sync into the window it was in (the user 2026-12-06: one click, no warning). @param {*} p @param {string} studioId */
+  async function reconnect(p, studioId) {
+    busyById.set(p.id, 'reconnect');
+    rowErrors.delete(p.id);
+    lastSig = ''; draw();
+    try {
+      await post(`/rojo/projects/${encodeURIComponent(p.id)}/sync`, { action: 'move', target_studio_id: studioId });
+      showToast(`Syncing ${p.name}`);
+      notifyShell();
+    } catch (e) {
+      rowErrors.set(p.id, rowError(e));
+    } finally {
+      busyById.delete(p.id);
+      lastSig = '';
+      await refresh();
+    }
+  }
+
   async function removeProject(p) {
     busyById.set(p.id, 'remove');
     ask = null;
@@ -309,7 +327,7 @@ export async function mount(ctx) {
     const model = projectsModel({ list, map, hub });
     const sig = JSON.stringify([
       filter, openId, model.stats,
-      model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.syncDown?.retrying, p.places.map((pl) => [pl.placeId, pl.name, pl.open, pl.openOnHub, pl.starting, pl.windows?.[0]?.target_studio_id])])]),
+      model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed, p.places.map((pl) => [pl.placeId, pl.name, pl.open, pl.openOnHub, pl.starting, pl.windows?.[0]?.target_studio_id])])]),
       [...busyById], [...openingPlaces], ask, [...rowErrors],
     ]);
     if (sig === lastSig) return;
@@ -362,8 +380,10 @@ export async function mount(ctx) {
     const sd = p.syncDown;
     const isOpen = openId === p.id;
     const rowErr = rowErrors.get(p.id) ?? null;
-    const isCrit = p.state === 'error' || Boolean(sd && !sd.retrying);
-    const isWarn = !isCrit && Boolean(sd?.retrying);
+    // A dropped sync is quiet (grey Not syncing) unless syncDownLoud: never red (the user 2026-12-06).
+    const isCrit = p.state === 'error';
+    const isWarn = !isCrit && Boolean(syncDownLoud(sd));
+    const sdWhere = sd ? sd.label || sd.studioId || 'its window' : '';
     const isSyncing = !isCrit && !isWarn && p.state === 'syncing';
 
     const isAsking = ask && ask.id === p.id;
@@ -384,9 +404,13 @@ export async function mount(ctx) {
       if (p.state === 'error' && p.detail) {
         return h('span', { class: 'pj-state crit' }, p.detail);
       }
+      if (sd && isWarn) return h('span', { class: 'pj-state warn' }, syncDownStatus(sd, sdWhere).tip);
       if (sd) {
-        return h('span', { class: `pj-state ${sd.retrying ? 'warn' : 'crit'}` },
-          sd.label || sd.studioId || '');
+        return h('span', { class: 'pj-state pj-sync-off' }, sd.retrying ? `Reconnecting to ${sdWhere}…` : `Last in ${sdWhere}`,
+          sd.retrying || !hub ? null : h('button', {
+            class: 'btn small', type: 'button', disabled: busy === 'reconnect' || p.state !== 'running',
+            onclick: () => void reconnect(p, sd.studioId),
+          }, busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
       }
       // Syncing into a window this drawer already lists as an open place: that row says Syncing instead.
       if (p.holder && !p.places.some((pl) => pl.windows?.[0]?.target_studio_id === p.holder.id)) {
@@ -457,9 +481,10 @@ export async function mount(ctx) {
         rowErr.technical ? h('details', { class: 'tech-fold' }, h('summary', null, 'Technical ▸'), h('p', { class: 'mono' }, rowErr.technical)) : null) : null) : null;
 
     const rowBadge = isCrit
-      ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), p.state === 'error' ? 'Failed' : 'Sync down')
+      ? h('span', { class: 'pj-row-st crit' }, h('span', { class: 'dot bad' }), 'Failed')
       : isWarn
-        ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), 'Retrying')
+        ? h('span', { class: 'pj-row-st warn' }, h('span', { class: 'dot warn' }), syncDownStatus(sd, sdWhere).word)
+        : sd && p.state !== 'syncing' ? h('span', { class: 'pj-row-st', 'data-tip': syncDownStatus(sd, sdWhere).tip }, syncDownStatus(sd, sdWhere).word)
         // Every row says its state on the title bar, grey (the user: Anvil Game and a Lobby showed nothing while others said "Stopped").
         : h('span', { class: 'pj-row-st' }, isSyncing ? 'Syncing' : p.state === 'starting' ? 'Starting' : p.state === 'running' ? 'Running' : p.state === 'missing' ? 'Folder missing' : 'Stopped');
 
