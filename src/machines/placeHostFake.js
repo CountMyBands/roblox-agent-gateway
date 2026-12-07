@@ -374,7 +374,7 @@ export class FakePlaceHost {
  * A whole pretend setup for feature tests: the rules, the activity feed, a
  * router over pretend machines (no processes), a virtual clock, the listed
  * Studio windows, one FakePlaceHost per machine and a scratch data folder.
- * @param {{machines?: {id: string, os?: 'windows'|'mac', remote?: boolean, state?: string, enabled?: boolean}[], values?: import('../rules/registry.js').Values, plan?: LaunchPlan}} [o]
+ * @param {{machines?: {id: string, os?: 'windows'|'mac', remote?: boolean, state?: string, enabled?: boolean, tools?: {name: string}[]}[], values?: import('../rules/registry.js').Values, plan?: LaunchPlan}} [o]
  */
 export async function createFakeWorld({ machines = [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }], values = {}, plan = {} } = {}) {
   const [{ createRegistry }, { Activity }, { Router }, os, path] = await Promise.all([
@@ -386,7 +386,7 @@ export async function createFakeWorld({ machines = [{ id: 'win' }, { id: 'agent'
   const clock = new FakeClock();
   const studios = new FakeStudios();
   const backends = machines.map((m) => ({
-    id: m.id, label: `${m.id} label`, enabled: m.enabled !== false, state: m.state ?? 'connected', remote: Boolean(m.remote), tools: [],
+    id: m.id, label: `${m.id} label`, enabled: m.enabled !== false, state: m.state ?? 'connected', remote: Boolean(m.remote), tools: m.tools ?? [{ name: 'execute_luau' }],
     machine: { id: m.id, transport: { kind: m.remote ? 'ssh' : 'local', command: m.remote ? 'ssh' : 'StudioMCP', args: [] } },
     summary() { return { name: m.id }; },
   }));

@@ -37,6 +37,7 @@ import {
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
+  PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -188,6 +189,8 @@ export function createFeature(ctx) {
   const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError) });
   /** Studio's own "still starting or settling" errors (PLAYTESTS_TRANSIENT_ERROR_PATTERN). */
   const TRANSIENT_ERROR = new RegExp(PLAYTESTS_TRANSIENT_ERROR_PATTERN, 'i');
+  /** The copy's machine could not run a playtest at all (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN). */
+  const MACHINE_FAULT = new RegExp(PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, 'i');
   /** @param {string} name @param {Record<string, *>} args */
   const callPlay = async (name, args) => answer(await playtestTool(name, args));
   /** @param {string} name @param {Record<string, *>} args */
@@ -368,9 +371,10 @@ export function createFeature(ctx) {
    * @param {string} label @param {() => boolean} queued the run has no copy yet (it may end for an update) @param {Group} group @param {() => void} onMove
    * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
    * @param {number} [weight] slots needed at once on one machine (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
+   * @param {boolean} [front] it waited its turn once already (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES): it goes first in line
    * @returns {Promise<Slot>}
    */
-  async function takeSlot(label, queued, group, onMove, project, setup, weight = 1) {
+  async function takeSlot(label, queued, group, onMove, project, setup, weight = 1, front = false) {
     if (!slotQueue.length) {
       const machines = machinesNow();
       // Playtests here off everywhere: straight on to open(), which refuses and says so.
@@ -384,12 +388,13 @@ export function createFeature(ctx) {
     const taken = slotsText();
     activity.decide({
       constant: weight > 1 ? 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' : 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
-      summary: `${label} waits in line for ${needs}: ${taken ? `${taken} scripted copy slots are taken` : 'no machine with Playtests here on can take a copy now'}, and ${slotQueue.length} ${slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead`,
-      detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: slotQueue.length, weight },
+      summary: `${label} waits in line for ${needs}: ${taken ? `${taken} scripted copy slots are taken` : 'no machine with Playtests here on can take a copy now'}, and ${front ? 0 : slotQueue.length} ${!front && slotQueue.length === 1 ? 'run waits' : 'runs wait'} ahead${front ? ' (it goes first: its last copy was on a machine that could not run it)' : ''}`,
+      detail: { running: runningNow(), slots: Object.fromEntries(busy), label, ahead: front ? 0 : slotQueue.length, weight },
     });
     return new Promise((resolve, reject) => {
       if (!slotQueue.length) noMachineSince = null;
-      slotQueue.push({ group, label, project, setup, weight, passed: 0, backfilled: 0, queued, resolve, reject, moved: onMove });
+      const waiter = { group, label, project, setup, weight, passed: 0, backfilled: 0, queued, resolve, reject, moved: onMove };
+      if (front) slotQueue.unshift(waiter); else slotQueue.push(waiter);
       onMove();
       // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
       // a machine may have room the line has not looked at yet; warm copies give up their slots for it.
@@ -995,7 +1000,7 @@ export function createFeature(ctx) {
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [] }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false }) {
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS : 1;
@@ -1033,7 +1038,7 @@ export function createFeature(ctx) {
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     // Where this copy's slots are: a warm copy's own machine (it is reused only there), else the line's pick.
     /** @type {Slot} */
-    const slot = reuse ? { machine: reuse.machine, warm: reuse, weight: 1 } : await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight);
+    const slot = reuse ? { machine: reuse.machine, warm: reuse, weight: 1 } : await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight, front);
     reuse = slot.warm;
     const slotAt = now();
     /** @type {string|null} */
@@ -1041,6 +1046,8 @@ export function createFeature(ctx) {
     /** @type {string|null} the snapshot the copy in use was made from */
     let sha256 = null;
     let runs = 1;
+    // No test ran yet: a failure now that is the machine's (MACHINE_FAULT) sends the share back in line (runShare).
+    let testsBegan = false;
     /** A fresh copy: open it, mark it the run's. */
     const openFresh = async () => {
       say(`opening a test copy of ${project.name}`);
@@ -1097,6 +1104,7 @@ export function createFeature(ctx) {
       }
       if (injected.isError || !/^OK /.test(injected.text)) throw new Error(`writing the tests into the copy failed: ${injected.text.slice(0, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS)}`);
       lap('inject');
+      testsBegan = true;
 
       halt(callCtx);
       if (unit) {
@@ -1232,6 +1240,7 @@ export function createFeature(ctx) {
     } catch (e) {
       out.error = e instanceof Error ? e.message : String(e);
       out.timing = timing;
+      if (!testsBegan && !cancelledWhy(callCtx) && MACHINE_FAULT.test(out.error)) out.machineFault = (target ? machineOf(target) : slot.machine) || '?';
       return out;
     } finally {
       // How long a copy holds its slot, for the wait estimate (only copies that opened: a failed open says nothing about it).
@@ -1260,6 +1269,26 @@ export function createFeature(ctx) {
         giveSlot(slot.machine, Math.min(1, slot.weight));
       }
       group.phase = 'done';
+    }
+  }
+
+  /**
+   * One copy's share of a run (runInCopy). A copy whose machine could not run a playtest before any test ran (its Studio
+   * tools missing or not listed, or Playtests here turned off meanwhile: PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN) is not
+   * a test failure: the share goes back to the front of the line for another machine, at most
+   * PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES times, each a Decision.
+   * @param {Project} project @param {*} tests @param {string} label @param {RunCallCtx} callCtx @param {*} opts runInCopy's options
+   * @returns {Promise<Record<string, *>>}
+   */
+  async function runShare(project, tests, label, callCtx, opts) {
+    for (let tries = 0; ; tries++) {
+      const { machineFault, ...r } = await runInCopy(project, tests, label, callCtx, { ...opts, front: tries > 0 });
+      if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES || cancelledWhy(callCtx) || stopping) return r;
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES', action: 'other', machine: machineFault,
+        summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: '${machineFault}' could not run it before any test ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to the front of the line for another machine (${tries + 1} of at most ${PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES})`,
+        detail: { label, run: callCtx.runId ?? null, machine: machineFault, error: r.error },
+      });
     }
   }
 
@@ -1325,7 +1354,7 @@ export function createFeature(ctx) {
     /** @type {{sessions: string[][], clients: number}[]} */
     const shares = [...buckets.map((sessions) => ({ sessions, clients: 1 })), ...[...multi].map(([clients, names]) => ({ sessions: names.map((name) => [name]), clients }))];
     const first = (/** @type {number} */ i) => i === 0 || !PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY;
-    const runs = await Promise.all(shares.map((share, i) => runInCopy(project, tests, label, callCtx, {
+    const runs = await Promise.all(shares.map((share, i) => runShare(project, tests, label, callCtx, {
       unit: wantUnits && first(i), filter: args.filter, suites: share.sessions.flat(), sessions: share.sessions, suiteTimeoutMs: PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS,
       // Emulated devices and clips are the copy's own Play client's; a multi-client test's clients are Studios of their own.
       // `-- wire = true` meters a multi-client suite's clients (PLAYTESTS_SCRIPTED_WIRE_LINE); a suite without clients has no meter.

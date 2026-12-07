@@ -1266,6 +1266,18 @@ export const PLAYTESTS_TRANSITION_TIMEOUT_MS = 300000;
 export const PLAYTESTS_HUB_WHEN_NONE_ALLOWED = false;
 
 /**
+ * The Studio tool a machine must list before it takes a playtest: a connected machine whose tool list lacks it is
+ * passed over (a Decision says why), as a machine that is down is.
+ *
+ * Why: home joined with "Playtests here" on while the gateway still listed 0 of its tools (the list is read when the
+ *   machine connects, before Studio there was open); every copy there connected and then had execute_luau refused,
+ *   failing three Jungle Base runs within a minute (2026-12-07 11:57Z).
+ * Learned from: home-pc's first playtests, 2026-12-07
+ * Applies to: open_test_copy, run_playtest
+ */
+export const PLAYTESTS_MACHINE_NEEDS_TOOL = 'execute_luau';
+
+/**
  * What agents are told when PLAYTESTS_HUB_WHEN_NONE_ALLOWED acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule playtests.hubWhenNoneAllowed.
  */
@@ -1631,3 +1643,29 @@ export const PLAYTESTS_SCRIPTED_CANCEL_TEXT = 'Cancelled by the session that sta
  * Applies to: run_playtest, wait_for_playtest, Devices
  */
 export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
+
+/**
+ * Error texts meaning "this machine can't run a playtest", not "the test failed" (a regular expression, case-insensitive):
+ * Studio tools missing on the copy's machine (agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE), the machine's tools
+ * not listed yet (PLAYTESTS_MACHINE_NEEDS_TOOL), or Playtests here turned off between the run's turn and its copy.
+ * A run_playtest copy that fails with one before any test ran goes back to the front of the line for another machine
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES).
+ *
+ * Why: home's 0-tools state failed six Jungle Base runs in two minutes (2026-12-07 11:57-11:59Z, run_75eb62ef,
+ *   run_c2b869b6, run_fd0ccf88, run_3790c746, run_3cea7c36, run_1b4368a6); each reported a failure though no test ran,
+ *   and each agent had to notice and send its run again (the user: "make sure all the tests rerun").
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '";
+
+/**
+ * How many times one run_playtest copy goes back in line after its machine could not run it
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, before any test ran), each a Decision, before the run reports the error.
+ * It goes to the front of the line, since it already waited its turn.
+ *
+ * Why: home's 0-tools state failed six Jungle Base runs at once (2026-12-07 11:57Z); the machine was at fault, not the
+ *   game, so the run is tried on another machine instead of reported as a test failure. Two bounds a machine that keeps
+ *   failing after it was passed over.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;

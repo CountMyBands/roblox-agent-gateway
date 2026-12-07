@@ -490,6 +490,15 @@ test('several machines: a copy asked for one machine waits only behind copies th
     values: { machines: { agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 }, home: { 'playtests.allowed': true } } },
   });
   assert.deepEqual(s.tc.copies.playtestMachines(), ['agent', 'home'], 'the hub and machines without Playtests here never take run_playtest slots');
+  // home connected before its Studio tools were listed (2026-12-07 11:57Z): it takes no copies until they are.
+  const home = s.backends.find((b) => b.id === 'home');
+  const listed = home.tools;
+  home.tools = [];
+  assert.deepEqual(s.tc.copies.playtestMachines(), ['agent']);
+  const refused = await s.tc.copies.open({ project: 'harbor', machine: 'home' });
+  assert.equal(refused.ok, false);
+  assert.match(String(refused.error), /'home' lists no execute_luau yet/);
+  home.tools = listed;
   const mac = s.hosts.get('agent');
   const holder = mac.addProcess({ file: '/Users/tester/.rag/places/other-20261207-110000.v3.rbxl' }, 60);
   const places = [];

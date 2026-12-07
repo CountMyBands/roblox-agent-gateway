@@ -96,6 +96,19 @@ test('the hub never steps in for unavailable allowed machines (PLAYTESTS_HUB_WHE
   assert.equal(pick(r, { machines, asked: 'win' }).refusal.rule, 'playtests.allowed');
 });
 
+test('a connected machine whose Studio tools are not listed yet is passed over, never sent copies (PLAYTESTS_MACHINE_NEEDS_TOOL, home 2026-12-07)', () => {
+  const r = rules({ machines: allow('agent', 'home') });
+  const p = pick(r, { machines: [up('win'), up('agent', { studioTools: true, copies: 2 }), up('home', { studioTools: false })] });
+  assert.deepEqual(p.candidates, ['agent']);
+  assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.constant, s.reason]), [['home', 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL', "'home' lists no execute_luau yet (its Studio tools are not listed)"]]);
+  assert.doesNotThrow(() => new Decision(r, p.skipped[0].decision));
+  const named = pick(r, { machines: [up('win'), up('home', { studioTools: false })], asked: 'home' });
+  assert.equal(named.refusal.constant, 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL');
+  assert.match(said(r, named.refusal), /'home' lists no execute_luau yet/);
+  // Unknown (a caller that does not say) is not held against a machine.
+  assert.deepEqual(pick(r, { machines: [up('win'), up('home')] }).candidates, ['home']);
+});
+
 test('a named machine that does not exist or is off is refused naming machines.enabled', () => {
   const r = rules({ machines: allow('agent') });
   assert.equal(pick(r, { asked: 'ghost' }).refusal.rule, 'machines.enabled');

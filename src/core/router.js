@@ -31,7 +31,7 @@ import {
   HEALTH_FORWARD_TIMEOUT_MAX_MS, HEALTH_LIST_TIMEOUT_MS, HEALTH_LONG_CALL_TIMEOUT_MS, HEALTH_LONG_RUNNING_TOOLS, HEALTH_NEVER_RETRY_TIMED_OUT_CALLS, HEALTH_PING_TIMEOUT_MS, HEALTH_PROBE_TOOLS,
   HEALTH_RETRY_AFTER_TRANSPORT_FAILURE,
 } from '../constants/health.js';
-import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
+import { PLAYTESTS_HUB_WHEN_NONE_ALLOWED, PLAYTESTS_MACHINE_NEEDS_TOOL, PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
   APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
 } from '../constants/app.js';
@@ -185,7 +185,7 @@ export class Router {
    * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
    */
   pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, ...state[b.id] }));
+    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 

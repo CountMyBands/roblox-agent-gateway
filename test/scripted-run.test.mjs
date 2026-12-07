@@ -1971,3 +1971,63 @@ test('a play server that stays unreachable fails the suites after PLAYTESTS_SCRI
   assert.equal(other, 1, 'not a transient error: no retry');
   assert.ok(!t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES'));
 });
+
+test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without execute_luau goes back to the front of the line for another machine, not reported as a test failure (home, 2026-12-07)', async () => {
+  const { projects } = oneProject(tmp());
+  let homeHasTools = true;
+  const s = setup({
+    projects,
+    // The guard (PLAYTESTS_MACHINE_NEEDS_TOOL) passes home over once its missing tools are known.
+    machines: () => (homeHasTools ? ['home', 'agent'] : ['agent']),
+    studio: (kind, target) => {
+      if (kind === 'inject' && target.startsWith('home:')) { homeHasTools = false; return { content: [{ type: 'text', text: "Tool 'execute_luau' is not provided by machine 'home' (home). Choose a target_studio_id on a machine that provides it." }], isError: true }; }
+      return undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.error, undefined);
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['home', 'agent']);
+  assert.equal(value.copies.length, 1);
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy2');
+  assert.ok(s.closed.includes('home:copy1'), 'the copy on home is closed');
+  const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES');
+  assert.equal(back.length, 1);
+  assert.equal(back[0].machine, 'home');
+  assert.match(back[0].summary, /'home' could not run it before any test ran \(writing the tests into the copy failed: Tool 'execute_luau' is not provided by machine 'home'.*back to the front of the line for another machine \(1 of at most 2\)/);
+  assert.equal(s.feature.summary().running, 0);
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
+});
+
+test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: Playtests here turned off between the turn and the copy sends it to another machine; a machine that keeps failing ends the run after two tries; a test that fails is never sent again', async () => {
+  const { projects } = oneProject(tmp());
+  let homeOn = true;
+  const off = setup({
+    projects,
+    machines: () => (homeOn ? ['home', 'agent'] : ['agent']),
+    open: async (args) => { if (args.machine === 'home') { homeOn = false; return { ok: false, error: "Playtests are not allowed on 'home'. They go to 'agent'." }; } return undefined; },
+  });
+  const moved = (await off.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(moved.ok, true, JSON.stringify(moved));
+  assert.deepEqual(opens(off).map((c) => c.args.machine), ['home', 'agent']);
+
+  // Still listed, still failing: two more tries, then the error is reported.
+  const stuck = setup({
+    projects,
+    machines: () => ['home'],
+    studio: (kind) => (kind === 'inject' ? { content: [{ type: 'text', text: "Tool 'execute_luau' is not provided by machine 'home' (home)." }], isError: true } : undefined),
+  });
+  const failed = (await stuck.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /is not provided by machine 'home'/);
+  assert.equal(opens(stuck).length, 1 + 2);
+  assert.equal(stuck.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 2);
+  assert.equal(stuck.feature.summary().running, 0);
+
+  // Any other failure, or one after the tests were written in, is the run's answer at once.
+  const broken = setup({ projects, machines: () => ['home', 'agent'], studio: (kind) => (kind === 'inject' ? { content: [{ type: 'text', text: 'Edit datamodel crashed' }], isError: true } : undefined) });
+  const once = (await broken.run({ project: 'Game', suites: ['Round'] })).value;
+  assert.equal(once.ok, false);
+  assert.equal(opens(broken).length, 1);
+  assert.equal(broken.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 0);
+});
