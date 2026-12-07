@@ -22,21 +22,22 @@
 .pj-mhead .m-acts { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
 .pj-list { list-style: none; margin: 0; padding: 0; }
+/* A multi-place game (the user 2026-12-06: "make the dark background go to the extents of the window and make sure the
+   items inside are the same size as the other projects"): its darker band runs edge to edge across the machine card
+   (out through the card's 16px side padding and back in), and its Game / Lobby rows are plain project rows, same
+   height, padding, icon and name and state edges as every other row. */
 .pj-group {
-  margin: 6px 0; border: 1px solid var(--line); border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--page) 58%, var(--panel)); overflow: hidden;
+  margin: 0 -16px; padding: 0 16px 2px; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page) 58%, var(--panel));
 }
+.pj-list > .pj-group:first-child { border-top: 0; }
+.pj-list > .pj-group:last-child { border-bottom: 0; margin-bottom: -10px; padding-bottom: 10px; border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
 .pj-group + .pj-item { border-top: 0; }
 .pj-ghead {
-  display: flex; align-items: center; gap: 10px; padding: 8px 7px 5px;
+  display: flex; align-items: center; gap: 10px; padding: 10px 8px 2px;
   font-size: 12px; font-weight: 600; color: var(--muted);
 }
-.pj-glist { list-style: none; margin: 0; padding: 0 4px 4px; }
-.pj-item.nested { border-top: 1px solid var(--hair); }
-.pj-item.nested:first-child { border-top: 0; }
-.pj-item.nested .pj-row { padding: 6px 3px; min-height: 36px; }
-.pj-item.nested .pj-drawer { padding: 4px 10px 12px 28px; }
-.pj-item.nested.open { margin: 2px 0; padding: 0; }
+.pj-glist { list-style: none; margin: 0; padding: 0; }
 
 .pj-item { border-top: 1px solid var(--hair); }
 .pj-item:first-child { border-top: 0; }

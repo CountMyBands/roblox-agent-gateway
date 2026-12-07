@@ -15,7 +15,7 @@ test("Settings' Rojo icon is the R mark as a mask in currentColor, not the red i
   assert.match(css, /\.set-nav-i \.set-rojo \{ color: var\(--muted\); \}/);
 });
 
-test("rojoMark is Rojo's red R everywhere (sync chips, panels, picker, Host project): the image, never a grey mask", () => {
+test("rojoMark is Rojo's red R everywhere (sync chips, panels, picker): the image, never a grey mask", () => {
   const theme = read('../dashboard/theme.css');
   const rule = theme.match(/\.rojo-r \{[^}]*\}/)?.[0] ?? '';
   assert.match(rule, /background: url\(rojo-r\.png\)/, 'draws the red image');

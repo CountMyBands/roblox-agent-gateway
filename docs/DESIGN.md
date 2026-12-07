@@ -58,7 +58,7 @@ This guide defines the visual rules, interaction model, and backend contracts fo
 1. **Return chip** (`← <Origin>`), shown after any cross-tab jump (also `Alt+←`), restoring exact prior tab and selection.
 2. **Page title** (`h1`, `17px`).
 3. **Topbar Triage Pill:** shown only when something needs the user (`● Second PC signed out +2`); clicking goes straight to that item (no `Ctrl+K` chip on the pill).
-4. **Right page actions** (`.right`): strictly view-specific controls (`+ Add machine` on Devices; `All | Active` + `Serve a project` on Projects; History's search on Uploads; `+ Add key` on Keys). Never duplicate sidebar links.
+4. **Right page actions** (`.right`): strictly view-specific controls (`+ Add machine` on Devices; `All | Active` on Projects, with `+ Add project` on each machine card that may host one (the user 2026-12-06; the same words in the machine panel and its window); History's search on Uploads; `+ Add key` on Keys). Never duplicate sidebar links.
 
 ### Unified `384px` Right Side Panels
 Devices (map selection), Uploads Waiting (selected image), and Uploads History (selected item) all use the same `384px` right side panel rhythm (`--panel` surface, `--line-2` left border, crisp `×` / `Esc` dismiss):
@@ -91,8 +91,8 @@ Devices (map selection), Uploads Waiting (selected image), and Uploads History (
 
 ### Projects
 - Per-machine cards sorted strictly alphabetically (no `"N machines not hosting"` or `"N windows can't sync"` lines).
-- **Grouped by game, recently synced first (the user 2026-12-06):** syncing now on top, then the newest `lastSyncedAt`, then never-synced ones alphabetically; a group sits by its most recently synced place and orders its places the same way. Multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together under one calm game heading (text only, no icon) as `Game` / `Lobby` rows, each with the folder icon like any project row (the user 2026-12-06); single-place games stay plain flat rows with no group container or heading.
-- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey state word before the chevron on every row (`Syncing`, `Running`, `Starting`, `Stopped` or `Not syncing`; red `Failed` only when broken, amber `Sync retrying`/`Sync needed` only when syncDownLoud), and a right chevron.
+- **Grouped by game, recently synced first (the user 2026-12-06):** syncing now on top, then the newest `lastSyncedAt`, then never-synced ones alphabetically; a group sits by its most recently synced place and orders its places the same way. Multi-place games (e.g. `[Game] Dart Fishin'` + `[Lobby] Dart Fishin'`, or multiple project files in one repo) sit together in a darker band that runs edge to edge across the machine card under one calm game heading (text only, no icon), as `Game` / `Lobby` rows that are plain project rows (same height, padding, folder icon, name and state edges; the user 2026-12-06); single-place games stay plain flat rows with no group container or heading.
+- **Collapsed by default:** every row starts collapsed (never remembering which was open) showing the project/place name (dimmed when stopped), a small grey state word before the chevron on every row (`Syncing` only while a window really is connected, not when its window is gone or the sync is down, `Running`, `Starting`, `Stopped` or `Not syncing`; red `Failed` only when broken, amber `Sync retrying`/`Sync needed` only when syncDownLoud), and a right chevron.
 - **Accordion drawer:** clicking any row opens it in place (closing any other open row) to show sync status (clickable `→ Window` pill or `"Not syncing"` / `"Stopped · not syncing"` / error + `:port`) and controls (`Start`/`Restart`/`Stop`, `Sync ›`, and `Remove` with inline confirms).
 
 ### Uploads

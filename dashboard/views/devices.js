@@ -919,7 +919,7 @@ export function closeErrorText(e) {
 }
 
 /**
- * The "Host a Rojo project here" row in a machine's side panel. Only the hub
+ * The "Add project" button in a machine's side panel (and on its Projects card). Only the hub
  * adds projects, so a paired device sees nothing; a machine that may host
  * (rojo.mayHost: the map's 'rojoHost' role) gets the button; any other a quiet
  * disabled row whose tooltip says where to allow it.
@@ -1697,7 +1697,7 @@ export async function mount(ctx) {
             factLines(machineFacts, acct?.mcpServer ? `MCP server: ${acct.mcpServer}${acct.why ? ` · ${acct.why}` : ''}` : (acct?.why || null)),
             h('div', { class: 'dv-phead-acts' },
               m.signIn === 'signed_out' && hub ? h('button', { class: 'btn primary small', disabled: sel.busy === 'sign-in', onclick: () => void recheckSignIn(c.id) }, sel.busy === 'sign-in' ? 'Checking…' : 'Re-check sign-in') : null,
-              host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, rojoMark(12), 'Host Rojo project') : null,
+              host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(host.href) }, icon('plus'), 'Add project') : null,
               h('button', { class: 'btn small', onclick: () => ctx.navigate(`#/settings/machine/${encodeURIComponent(c.id)}`) }, 'Settings'))),
           h('button', { class: 'btn small dv-pclose', 'aria-label': 'Close', onclick: dismissSel }, icon('close'))),
         h('div', { class: 'dv-pbody' },

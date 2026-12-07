@@ -60,7 +60,7 @@ test('the model: hub first; syncing, running, starting, failed, then stopped; th
   assert.equal(win.host.href, '#/host-rojo/win');
   assert.equal(P.projectsModel({ list, map: MAP, hub: false }).machines[0].host, null, 'a paired device never gets Host');
   assert.equal(P.machineSummary({ syncing: 0, running: 0, starting: 0, error: 0, stopped: 3 }), '3 stopped');
-  // A machine that may host but has none still shows (with Host project).
+  // A machine that may host but has none still shows (with Add project).
   assert.deepEqual(P.projectsModel({ list: [], map: MAP, hub: true }).machines.map((x) => [x.id, x.projects.length]), [['win', 0], ['agent', 0]]);
 });
 
@@ -210,4 +210,23 @@ test('groupProjects: recently synced first: syncing now, then newest lastSyncedA
   assert.equal(P.syncTime({ state: 'syncing' }), Infinity);
   assert.equal(P.syncTime({ state: 'stopped', lastSyncedAt: null }), 0);
   assert.equal(P.syncTime({ state: 'stopped', lastSyncedAt: 'not a date' }), 0);
+});
+
+test('Syncing only while a window really is connected: a gone holder or a down sync reads as a quiet drop', () => {
+  const list = [proj('hollow-game', 'win', 'running'), proj('dig', 'win', 'running'), proj('box', 'win', 'running')];
+  const map = {
+    ...MAP,
+    rojo: [
+      { project: 'hollow-game', host: 'win', holder: { studioId: 'igloo:late', goneAt: 1 }, syncing: { target_studio_id: 'igloo:late', name: 'its too soon for that', gone: true } },
+      { project: 'dig', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game' }, syncDown: { studioId: 'win:harbor', label: 'Hollow Game', retrying: false, tries: 0, needed: false } },
+      { project: 'box', host: 'win', syncing: { target_studio_id: 'win:harbor', name: 'Hollow Game', gone: false } },
+    ],
+  };
+  const by = Object.fromEntries(P.projectsModel({ list, map, hub: true }).machines[0].projects.map((p) => [p.id, p]));
+  assert.equal(by['hollow-game'].state, 'running', 'its window is gone: not syncing');
+  assert.equal(by['hollow-game'].holder, null);
+  assert.equal(by['hollow-game'].syncDown.gone, true, 'a quiet drop with no Reconnect (nothing to reconnect into)');
+  assert.equal(by['hollow-game'].syncDown.label, 'its too soon for that');
+  assert.equal(by.dig.state, 'running', 'marked down: not syncing');
+  assert.equal(by.box.state, 'syncing', 'a live window is');
 });

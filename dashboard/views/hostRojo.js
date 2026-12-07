@@ -1,4 +1,4 @@
-// Host a Rojo project here (#/host-rojo/<machine>): the window behind the
+// Add project (#/host-rojo/<machine>; once "Host a Rojo project here"): the window behind the
 // button in a machine's side panel on Devices. Shaped like T3 Code's "Add
 // project" picker (its command palette's add-project browse and clone flows):
 // one box that is a search, a path or a git link, and a list under it.
@@ -395,7 +395,7 @@ export async function mount(ctx) {
 
   render(root, h('div', { class: 'scrim', onclick: (/** @type {*} */ e) => { if (e.target === e.currentTarget) ctx.closeOverlay(); } },
     h('div', { class: 'window dlg wdlg hr', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'hr-t' },
-      h('div', { class: 'wdlg-h' }, h('h2', { id: 'hr-t', class: 'hr-title' }, rojoMark(16), 'Host a Rojo project', h('span', { class: 'hr-on' }, label)),
+      h('div', { class: 'wdlg-h' }, h('h2', { id: 'hr-t', class: 'hr-title' }, rojoMark(16), 'Add project', h('span', { class: 'hr-on' }, label)),
         h('button', { type: 'button', class: 'wdlg-x', 'aria-label': 'Close', onclick: () => ctx.closeOverlay() }, icon('close'))),
       h('div', { class: 'wdlg-b' }, h('div', { class: 'hr-box' }, icon('search'), input), list),
       footer)));

@@ -32,7 +32,11 @@ export function projectsModel({ list, map, hub }) {
   const copies = new Map((map?.testCopies ?? []).map((/** @type {*} */ c) => [c.target, c]));
   const projects = (list ?? []).map((/** @type {*} */ p) => {
     const entry = (map?.rojo ?? []).find((/** @type {*} */ r) => r.project === p.id);
-    const holderId = entry?.syncing?.target_studio_id ?? entry?.holder?.studioId ?? entry?.holder?.target_studio_id ?? null;
+    const leaseId = entry?.syncing?.target_studio_id ?? entry?.holder?.studioId ?? entry?.holder?.target_studio_id ?? null;
+    // "Syncing" only while a window really is connected (the user 2026-12-06: Hollow read Syncing with no window): not when
+    // the holding window is gone, nor while the sync is marked down; those read grey Not syncing.
+    const holderGone = Boolean(entry?.syncing?.gone || (entry?.holder && entry.holder.goneAt != null));
+    const holderId = leaseId && !holderGone && !entry?.syncDown ? leaseId : null;
     const live = p.state === 'running';
     // missing: its project file on the hub is gone (QA 2026-12-06: ui-lab-sync kept Sync); a server still running keeps its state.
     const state = p.missing && !live && p.state !== 'starting' ? 'missing'
@@ -50,7 +54,8 @@ export function projectsModel({ list, map, hub }) {
       pid: p.pid ?? null, version: p.server?.serverVersion ?? null, holder, host: p.host || 'localhost',
       universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,
       places: Array.isArray(p.places) ? p.places : [],
-      syncDown: entry?.syncDown ?? null,
+      // A lease whose window is gone reads as a quiet drop too (grey Not syncing), with no Reconnect: nothing to reconnect into.
+      syncDown: entry?.syncDown ?? (leaseId && holderGone ? { studioId: leaseId, label: entry?.syncing?.name ?? entry?.holder?.label ?? null, retrying: false, tries: 0, needed: false, gone: true } : null),
       lastSyncedAt: p.lastSyncedAt ?? entry?.lastSyncedAt ?? null,
     };
   });
@@ -354,7 +359,8 @@ export async function mount(ctx) {
             h('h2', null, m.label),
             m.hub ? h('span', { class: 'tag' }, 'Hub') : null,
             h('div', { class: 'm-acts' },
-              m.host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(m.host.href) }, rojoMark(12), 'Host project') : null)),
+              // "Add project" with a plus (the user 2026-12-06: "make this button add project"), the same words everywhere it shows.
+              m.host?.enabled ? h('button', { class: 'btn small', onclick: () => ctx.navigate(m.host.href) }, icon('plus'), 'Add project') : null)),
           entries.length
             ? h('ul', { class: 'pj-list' }, entries.map((entry) => (entry.kind === 'group'
               ? h('li', { class: 'pj-group', 'data-game': entry.game },
@@ -407,7 +413,7 @@ export async function mount(ctx) {
       if (sd && isWarn) return h('span', { class: 'pj-state warn' }, syncDownStatus(sd, sdWhere).tip);
       if (sd) {
         return h('span', { class: 'pj-state pj-sync-off' }, sd.retrying ? `Reconnecting to ${sdWhere}…` : `Last in ${sdWhere}`,
-          sd.retrying || !hub ? null : h('button', {
+          sd.retrying || sd.gone || !hub ? null : h('button', {
             class: 'btn small', type: 'button', disabled: busy === 'reconnect' || p.state !== 'running',
             onclick: () => void reconnect(p, sd.studioId),
           }, busy === 'reconnect' ? 'Reconnecting…' : 'Reconnect'));
