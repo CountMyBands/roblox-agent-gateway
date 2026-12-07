@@ -212,8 +212,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   function machineAlerts(machine) {
     /** @type {{id: string, sev: 'crit', text: string, cause: string|null, since: string|null}[]} */
     const out = [];
-    const mcp = signIn.studioMcp?.states.get(machine);
-    if (mcp?.problem) out.push({ id: 'studioMcpOff', sev: 'crit', text: mcp.problem, cause: mcp.why, since: mcp.since ? new Date(mcp.since).toISOString() : null });
+    const mcp = signIn.studioMcp?.alertOf?.(machine) ?? null;
+    if (mcp) out.push({ id: 'studioMcpOff', sev: 'crit', text: mcp.text, cause: mcp.why, since: mcp.since ? new Date(mcp.since).toISOString() : null });
     const copies = features.launch?.copyStreaks?.alertOf(machine);
     if (copies) out.push(copies);
     return out;

@@ -27,7 +27,9 @@
 //   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
 //   --observe     switches to observe mode once seeded (dev only; the dashboard never shows it).
 //   --stale-sign-in  with --machines 6: the Mac mini was signed out before its link dropped (its sign-in file says
-//                 so), and the Laptop's last Studio closed on the login dialog (no Studio open there now).
+//                 so), the Laptop's last Studio closed on the login dialog (no Studio open there now), and the
+//                 Build PC's Studio account (read from an old log) has Studio's MCP server off in its settings file
+//                 while its Studios are listed through MCP.
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -344,6 +346,11 @@ try {
   // Sign-in, read from each machine's (fake) Studio logs: Second PC shows the login dialog.
   for (const id of connected) hosts.get(id)?.logSignIn(id === 'igloo' || (STALE && id === 'laptop') ? 'dialog' : 'success', Date.now() - (id === 'igloo' ? 12 : 90) * MINUTE);
   await Promise.all(connected.map((id) => gw.features.signIn.watch.check(id, { maxAgeMs: 0 })));
+  if (STALE) {
+    const build = hosts.get('build');
+    if (build) build.account = { userId: '10000000009', settings: { 10000000009: '{\n    "integrations": {\n        "integrations": []\n    }\n}' } };
+    await gw.features.signIn.studioMcp.check('build', { maxAgeMs: 0 });
+  }
 
   // Every Studio listed, with its place read.
   await call('list_roblox_studios', { intent: 'See which Studios are open' });

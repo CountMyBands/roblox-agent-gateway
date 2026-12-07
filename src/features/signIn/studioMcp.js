@@ -20,6 +20,7 @@ import {
   SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
+  SIGN_IN_STUDIO_MCP_WORKING_WINS,
 } from '../../constants/signIn.js';
 
 /**
@@ -84,8 +85,10 @@ export class StudioMcpWatch {
    * @param {string|null} [o.file]                  <data>/studio-mcp.json: each machine's last account, so a change while the app was off is still logged
    * @param {() => number} [o.now]
    * @param {typeof fetch|null} [o.fetch]           the name lookup (null: accounts are named by id)
+   * @param {(machine: string) => boolean} [o.mcpWorks]  the machine's live link lists Studio's tools now, which Studio
+   *   MCP does only while a Studio is connected to it (SIGN_IN_STUDIO_MCP_WORKING_WINS)
    */
-  constructor({ hostFor, machines, playtestMachine, activity, file = null, now = Date.now, fetch: fetchImpl = null }) {
+  constructor({ hostFor, machines, playtestMachine, activity, file = null, now = Date.now, fetch: fetchImpl = null, mcpWorks = () => false }) {
     this.hostFor = hostFor;
     this.machines = machines;
     this.playtestMachine = playtestMachine;
@@ -93,6 +96,7 @@ export class StudioMcpWatch {
     this.file = file;
     this.now = now;
     this.fetch = fetchImpl;
+    this.mcpWorks = mcpWorks;
     /** @type {Map<string, McpState>} */
     this.states = new Map();
     /** @type {Map<string, Promise<McpState|null>>} */
@@ -175,6 +179,9 @@ export class StudioMcpWatch {
     /** @type {string|null} */
     let why = null;
     try { enabled = mcpServerOn(found.settings); } catch { why = `its settings file (${userId}.json) is not readable JSON`; }
+    // A Studio there is connected to Studio MCP right now, so its switch is on, whatever this account's file says: the
+    // account read may be an old log's (edu, 2026-12-07), and its file is never written then.
+    if (enabled !== true && this.#working(machine)) { enabled = true; why = null; }
     if (enabled === false) {
       const turned = await this.#turnOn(machine, label, host, userId, account, found.settings);
       if (turned === true) enabled = true;
@@ -266,16 +273,37 @@ export class StudioMcpWatch {
     };
   }
 
-  /** The alert's sentence while Studio's MCP server is off there, else null. @param {string} machine */
+  /** SIGN_IN_STUDIO_MCP_WORKING_WINS and the machine's live link lists Studio's tools. @param {string} machine */
+  #working(machine) {
+    if (!SIGN_IN_STUDIO_MCP_WORKING_WINS) return false;
+    try { return this.mcpWorks(machine) === true; } catch { return false; }
+  }
+
+  /**
+   * The alert's sentence while Studio's MCP server is off there, else null. Clears at once when the machine's live link
+   * lists Studio's tools (SIGN_IN_STUDIO_MCP_WORKING_WINS), and reads the machine again then, so its state and Activity follow.
+   * @param {string} machine
+   */
   problem(machine) {
-    return this.states.get(machine)?.problem ?? null;
+    const problem = this.states.get(machine)?.problem ?? null;
+    if (!problem || !this.#working(machine)) return problem;
+    if (!this.running.has(machine)) void this.check(machine, { maxAgeMs: 0 });
+    return null;
+  }
+
+  /** The red alert for Devices, or null: {text, why, since}. @param {string} machine */
+  alertOf(machine) {
+    const text = this.problem(machine);
+    const s = this.states.get(machine);
+    return text && s ? { text, why: s.why, since: s.since } : null;
   }
 
   /** Per machine, for gateway_status and Devices. @param {string} machine */
   summaryOf(machine) {
     const s = this.states.get(machine);
     if (!s) return null;
-    return { userId: s.userId, account: s.account, mcpServer: s.enabled === true ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
+    const on = s.enabled === true || this.#working(machine);
+    return { userId: s.userId, account: s.account, mcpServer: on ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
   }
 
   async tick() {

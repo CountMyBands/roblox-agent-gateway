@@ -44,6 +44,22 @@ export const SIGN_IN_DIALOG_MEANS_SIGNED_OUT = true;
 export const SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO = true;
 
 /**
+ * A machine whose live link lists Studio's tools has Studio's MCP server on, whatever the settings file says: the
+ * "Studio MCP is off" alert clears at once (and the machine is read again), and the gateway never turns the switch on
+ * in a settings file then. Studio MCP lists its tools only while a Studio is connected to it.
+ *
+ * Why: the account is read from the newest Studio log that names one. After edu rebooted, its new Studio named no
+ * account until 14:29:44Z, so the check read a log from months before, whose account's settings file has no
+ * "mcp-server" key (off), and the alert stayed red for up to SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS while that Studio
+ * was listed and its 41 tools answered.
+ * Same for everyone: what Devices says.
+ * v2: none
+ * Learned from: the user, 2026-12-07 ("mcp off shouldnt be an error if its able to see what place is open", edu)
+ * Applies to: GET /api/devices-map (alerts, health, studioAccount), the Studio MCP check (SIGN_IN_STUDIO_MCP_TURN_ON)
+ */
+export const SIGN_IN_STUDIO_MCP_WORKING_WINS = true;
+
+/**
  * Sign-in beats a dialog logged at the same moment.
  *
  * Why: When a login success and a dialog share a timestamp, the machine counts as signed in.

@@ -19,15 +19,38 @@ import { ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_SECRET_HEADER } from '../sr
 const OFF = '{\n    "integrations": {\n        "integrations": []\n    },\n    "AssistantSkillsCloudMigrated": true\n}';
 const ON = '{\n    "mcp-server": {\n        "enabled": true\n    }\n}';
 
-async function watchWorld({ playtest = ['agent'], fetch = null } = {}) {
+async function watchWorld({ playtest = ['agent'], fetch = null, working = new Set() } = {}) {
   const w = await createFakeWorld();
   const watch = new StudioMcpWatch({
     hostFor: (machine) => ({ host: /** @type {*} */ (w.hosts.get(machine)), label: `${machine} label` }),
     machines: () => ['win', 'agent'], playtestMachine: (m) => playtest.includes(m), activity: w.activity,
-    file: path.join(w.dataDir, 'studio-mcp.json'), now: w.clock.now, fetch,
+    file: path.join(w.dataDir, 'studio-mcp.json'), now: w.clock.now, fetch, mcpWorks: (m) => working.has(m),
   });
   return { ...w, watch, mac: w.hosts.get('agent'), events: () => w.activity.list().filter((e) => e.kind !== 'decision') };
 }
+
+test('SIGN_IN_STUDIO_MCP_WORKING_WINS: a machine whose live link lists Studio tools is never "MCP off", and the old account settings file is left alone (edu, 2026-12-07)', async () => {
+  const working = new Set();
+  const s = await watchWorld({ playtest: [], working });
+  // The newest log naming an account is months old: its settings file has no mcp-server key.
+  s.hosts.get('win').account = { userId: '10000000005', settings: { 10000000005: OFF } };
+  await s.watch.check('win', { maxAgeMs: 0 });
+  assert.match(String(s.watch.problem('win')), /off/, 'no Studio connected to Studio MCP: the file is all there is');
+  // A Studio connects and the link lists its tools: the alert clears on the next read, and the machine is read again.
+  working.add('win');
+  assert.equal(s.watch.problem('win'), null);
+  assert.equal(s.watch.alertOf('win'), null);
+  assert.equal(s.watch.summaryOf('win')?.mcpServer, 'on');
+  await s.watch.running.get('win');
+  assert.equal(s.watch.states.get('win')?.problem, null, 'the read it started agrees');
+  assert.ok(s.events().some((e) => /MCP server is on for .* on win label again/.test(e.message ?? '')));
+  // On a playtest machine the working switch is never "turned on" in that old account's file.
+  const p = await watchWorld({ working: new Set(['agent']) });
+  p.mac.account = { userId: '10000000006', settings: { 10000000006: OFF } };
+  await p.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(p.mac.settingsWrites.length, 0);
+  assert.equal(p.watch.problem('agent'), null);
+});
 
 test('settings text: a missing key or file is off; turning it on keeps the other keys and adds prompt sharing off', () => {
   assert.equal(mcpServerOn(null), false);

@@ -33,6 +33,11 @@ export function createFeature(ctx) {
     hostFor, machines: watchedMachines(router), activity, file: path.join(dataDir, 'studio-mcp.json'), now: ctx.now,
     playtestMachine: (machine) => (router.playtestMachines?.() ?? []).includes(machine),
     fetch: deps.fetch !== undefined ? deps.fetch : fetch,
+    // Studio MCP lists its tools only while a Studio is connected to it: a live list with tools means the switch is on.
+    mcpWorks: (machine) => {
+      const b = router.backends.get(machine);
+      return Boolean(b && b.state === 'connected' && b.toolsFrom === 'live' && b.tools.length > 0);
+    },
   });
   return {
     name: 'signIn',
