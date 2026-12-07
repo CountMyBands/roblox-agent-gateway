@@ -1136,6 +1136,22 @@ function statusIconName(status) {
   return 'timer';
 }
 
+/**
+ * A window in Play (the user 2026-12-07: "add a play icon to show what studios are playing"): by the gateway's own
+ * playtest turn (heldBy playing), its folded play windows (a server and players), a play-session row, or the mode the
+ * gateway last saw (playMode). Its tooltip: "In Play (Server + 1 player)". @param {*} studio @returns {{tip: string}|null}
+ */
+export function playInfo(studio) {
+  if (!studio) return null;
+  const sessions = Array.isArray(studio.playSessions) ? studio.playSessions : [];
+  const playing = studio.heldBy?.state === 'playing' || sessions.length > 0 || Boolean(studio.playSession) || studio.playMode === 'Play' || studio.playMode === 'Run';
+  if (!playing) return null;
+  const servers = sessions.filter((/** @type {*} */ p) => p.role === 'server').length;
+  const players = sessions.filter((/** @type {*} */ p) => p.role === 'client').length;
+  const parts = [servers ? 'Server' : null, players ? plural(players, 'player') : null].filter(Boolean);
+  return { tip: parts.length ? `In Play (${parts.join(' + ')})` : studio.playMode === 'Run' ? 'Running' : 'In Play' };
+}
+
 /** Small grey (or coloured when broken/needs-you) status icon/flag for map and list rows; full wording in tooltip. */
 function statusBadge(status) {
   const w = visibleWord(status?.word);
@@ -1559,7 +1575,8 @@ export async function mount(ctx) {
       'data-row': rowTarget ? `studio:${rowTarget}` : `copy:${r.id}`,
       onclick: (e) => { e.stopPropagation(); if (!r.restarting) selectThing(kindKey, r.id); },
     },
-    r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
+    // In Play: the row's own icon becomes a still grey play mark (its status icon stays on the right).
+    playInfo(r.studio) ? h('span', { class: 'ic play', 'data-tip': playInfo(r.studio)?.tip, 'aria-label': playInfo(r.studio)?.tip }, icon('play')) : r.kind === 'copy' && !r.reference ? h('span', { class: 'ic' }, icon('flask')) : icon('studio'),
     fromText ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText)) : h('span', { class: 'nm' }, r.name),
     rightIcon ? h('span', { class: 'r' }, rightIcon) : null);
 
@@ -1684,7 +1701,7 @@ export async function mount(ctx) {
             class: `dv-open-b${fromText ? ' two' : ''}`,
             onclick: () => selectThing(k, r.id, { prev: { kind: 'machine', id: c.id } }),
           },
-          r.kind === 'rojo' ? icon('folder') : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
+          r.kind === 'rojo' ? icon('folder') : playInfo(r.studio) ? h('span', { class: 'ic play', 'data-tip': playInfo(r.studio)?.tip, 'aria-label': playInfo(r.studio)?.tip }, icon('play')) : r.kind === 'copy' && !r.reference ? icon('flask') : icon('studio'),
           fromText
             ? h('span', { class: 'nm2' }, h('span', { class: 'nm' }, r.name), h('span', { class: 'from', title: fromText }, fromText))
             : h('span', { class: 'nm' }, r.name),

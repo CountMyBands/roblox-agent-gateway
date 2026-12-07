@@ -75,6 +75,8 @@ const ICONS = {
   chip: 'M4.8 4.8h6.4v6.4H4.8zM6.6 2.5v2.3M9.4 2.5v2.3M6.6 11.2v2.3M9.4 11.2v2.3M2.5 6.6h2.3M2.5 9.4h2.3M11.2 6.6h2.3M11.2 9.4h2.3',
   pin: 'M8 14s4.6-4.3 4.6-7.7a4.6 4.6 0 0 0-9.2 0C3.4 9.7 8 14 8 14zM8 4.8a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
   stop: 'M4.8 4.8h6.4v6.4H4.8z',
+  // A window in Play (Devices rows).
+  play: 'M5.2 3.6v8.8L12 8z',
 };
 
 /** @param {keyof typeof ICONS} name @param {string} [cls] */

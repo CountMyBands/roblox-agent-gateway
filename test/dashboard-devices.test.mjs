@@ -83,6 +83,18 @@ test('line labels (the user 2026-12-07): how each machine is reached on its Gate
   assert.match(js, /h\('span', \{ class: 'addr' \}, `localhost:\$\{gwPort\}`\)/, 'localhost:<port> under Gateway');
 });
 
+test('a window in Play shows a still grey play mark (the user 2026-12-07: "add a play icon to show what studios are playing")', () => {
+  assert.equal(D.playInfo({ status: 'ok' }), null, 'not playing: no mark');
+  assert.equal(D.playInfo(null), null);
+  assert.deepEqual(D.playInfo({ heldBy: { state: 'playing' } }), { tip: 'In Play' }, "an agent's playtest turn");
+  assert.equal(D.playInfo({ heldBy: { state: 'waiting' } }), null, 'only while it plays');
+  assert.deepEqual(D.playInfo({ playSessions: [{ role: 'server' }, { role: 'client', playerNumber: 1 }] }), { tip: 'In Play (Server + 1 player)' });
+  assert.deepEqual(D.playInfo({ playMode: 'Play' }), { tip: 'In Play' }, 'the mode the gateway last saw');
+  const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
+  assert.match(js, /playInfo\(r\.studio\) \? h\('span', \{ class: 'ic play'/, 'on the map row and in the side panel, in place of the row icon');
+  assert.doesNotMatch(js, /ic play[^\n]*animation/, 'no animation');
+});
+
 test('status words: Agent working beats everything calm; copies count down; untouched windows are Yours; broken ones are red', () => {
   assert.equal(D.windowStatus({ inUse: true, status: 'busy' }, { now: NOW }).word, 'Agent working');
   assert.equal(D.windowStatus({ inUse: false, status: 'idle', lastAgentCallAt: null }, { now: NOW }).word, 'Yours');
