@@ -17,7 +17,7 @@ import { createFeature } from '../src/features/scripted/index.js';
 import { createRecordings } from '../src/features/images/recordings.js';
 import {
   caseLine, discoverTests, injectLuau, logLuau, luauLongString, multiCleanLuau, multiPollLuau, multiStartLuau, partition, pollLuau, readyLuau, requestLuau,
-  omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
+  omittedLine, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from '../src/features/scripted/harness.js';
 import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_MAX_COPIES,
@@ -27,6 +27,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
+  PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -66,6 +67,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
   let copyN = 0;
   const sent = new Map(); // target -> {id, names}
   const multi = new Map(); // target -> the multi-client test's request {Id, Names, Clients, BootSeconds, SuiteSeconds}
+  const unitRuns = new Map(); // unit run id -> the answer its polls read (studio('units') or the default report)
   // place: () => {sha256, unsure?}: what a fresh copy would be made from (warm copies); without it, copies carry no hash and are never kept.
   const testCopies = {
     copies: {
@@ -110,6 +112,7 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       : code.includes('"WAITING"') ? 'multiPoll'
       : code.includes('"CLEAN "') ? 'multiClean'
       : code.includes('Instance.new("ModuleScript")') ? 'inject'
+      : code.includes('UNITS_NOT_STARTED') ? 'unitsPoll'
       : code.includes('RunUnits') ? 'units'
       : code.includes('"READY"') ? 'ready'
       : code.includes('SetAttribute("Request"') ? 'request'
@@ -119,12 +122,26 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     // studio may also answer later (a promise); undefined, now or later, is the default answer.
     let own = studio?.(kind, target, code, dm);
     if (own instanceof Promise) own = await own;
+    // A unit start keeps studio('units')'s answer (or the default report) under its id for the polls and answers
+    // STARTED; an error answer is the start's own (its answer lost, or it never arrived). A poll reads the kept answer.
+    const unitId = /__RAGUnits_" \.\. "([^"]+)"/.exec(code)?.[1];
+    if (kind === 'units') {
+      if (own !== undefined && typeof own !== 'string' && own.isError) return own;
+      unitRuns.set(unitId, own ?? text(JSON.stringify({ Ok: true, Seconds: 0.4, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', Seconds: 0.01, Side: 'Edit' }, { Suite: 'Beta', Case: 'subtracts', Status: 'pass', Seconds: 0.02, Side: 'Edit' }] })));
+      return text('STARTED');
+    }
+    if (kind === 'unitsPoll' && own === undefined) {
+      if (!unitRuns.has(unitId)) return text('UNITS_NOT_STARTED');
+      const kept = unitRuns.get(unitId);
+      unitRuns.delete(unitId);
+      if (typeof kept === 'string') return text(kept);
+      return kept.isError ? text(`UNITS_ERROR ${textOf(kept)}`) : kept;
+    }
     // A test that answered has ended: its Studios close by themselves.
     if (kind === 'multiPoll' && (own === undefined || (typeof own === 'string' ? own : textOf(own)) !== 'WAITING')) playing.delete(target);
     if (own !== undefined) return typeof own === 'string' ? text(own) : own;
     switch (kind) {
       case 'inject': return text(`OK ${(code.match(/ModuleScript/g) || []).length} Game.PlayTest Game.PlayTest`);
-      case 'units': return text(JSON.stringify({ Ok: true, Seconds: 0.4, Cases: [{ Suite: 'Alpha', Case: 'adds', Status: 'pass', Seconds: 0.01, Side: 'Edit' }, { Suite: 'Beta', Case: 'subtracts', Status: 'pass', Seconds: 0.02, Side: 'Edit' }] }));
       case 'ready': return text('READY');
       case 'request': {
         const id = /Id = "([^"]+)"/.exec(code)?.[1];
@@ -207,7 +224,7 @@ test('run_playtest: units in Edit, then suites in Play, in a fresh copy that is 
   for (const k of ['open', 'inject', 'units', 'boot', 'suites', 'stop']) assert.equal(typeof value.copies[0].timing[k], 'number', k);
 
   const order = s.calls.map((c) => c.tool);
-  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
+  assert.deepEqual(order, ['open_test_copy', 'inject', 'units', 'unitsPoll', 'wait_for_playtest', 'start_stop_play', 'ready', 'request', 'poll', 'log', 'log', 'start_stop_play', 'close_studio']);
   const open = s.calls[0];
   // The copy is named with the agent's intent (the user, 2026-12-05), never "run_playtest Game".
   assert.deepEqual(open.args, { project: 'p1', purpose: 'Check the round flow', wait_seconds: PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS });
@@ -1623,13 +1640,13 @@ test('harness: multi-client Luau is filled with nothing left open; a suite asks 
 
 test('harness: Luau is filled from the constants with nothing left open', () => {
   const tests = discoverTests(makeRepo(tmp()).projectPath.replace(/[\\/]default\.project\.json$/, ''));
-  for (const code of [injectLuau(tests), unitLuau('Al'), unitLuau(null), readyLuau(), requestLuau('rp_1', ['A']), requestLuau('rp_1', null), pollLuau('rp_1'), logLuau(12.5)]) {
+  for (const code of [injectLuau(tests), unitLuau('ru_1', 'Al'), unitLuau('ru_1', null), unitPollLuau('ru_1'), readyLuau(), requestLuau('rp_1', ['A']), requestLuau('rp_1', null), pollLuau('rp_1'), logLuau(12.5)]) {
     assert.doesNotMatch(code, /__[A-Z_]+__/, code.slice(0, 80));
     assert.doesNotMatch(code, /--@include/);
   }
   assert.match(injectLuau(tests), /local function findFolders\(\)/);
-  assert.match(unitLuau('Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
-  assert.match(unitLuau(null), /FindFirstChild\("Units"\), nil\)\n/);
+  assert.match(unitLuau('ru_1', 'Al'), /RunUnits\(roots\.Server:FindFirstChild\("Units"\), "Al"\)/);
+  assert.match(unitLuau('ru_1', null), /FindFirstChild\("Units"\), nil\)\n/);
   assert.match(readyLuau(), /GetAttribute\("PlayTestReady"\)/);
   assert.match(readyLuau(), /game:GetService\("ReplicatedStorage"\)/);
   assert.match(logLuau(12.5), /entry\.timestamp >= 12\.5/);
@@ -1655,7 +1672,7 @@ test('harness: long strings, partition, case lines and summaries', () => {
 // ------------------------------------------------------------ long unit reports (PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS)
 
 test('a unit report too long to send whole keeps its failures and counts the rest: units.luau is filled with the caps', () => {
-  const code = unitLuau(null);
+  const code = unitLuau('ru_1', null);
   assert.match(code, new RegExp(`#text <= ${PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS} `));
   assert.match(code, new RegExp(`> ${PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS} then`));
   assert.match(code, /report\.PassedOmitted = omitted/);
@@ -2029,6 +2046,113 @@ test('a play server that stays unreachable fails the suites after PLAYTESTS_SCRI
   assert.equal(r.ok, false);
   assert.equal(other, 1, 'not a transient error: no retry');
   assert.ok(!t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES'));
+});
+
+// 2026-12-07: Jungle Base's full runs failed 5-8 s into the units on edu (4 of 4) and home (1 of 3) with "Target is
+// not reachable" from the Edit datamodel: one long call that ran every unit lost its answer. Units now start in a
+// thread of their own and polls read the report, each tried again on a transient error, never run twice.
+const EDIT_UNREACHABLE = 'Network action ExecuteLuau.runCode sent to DMN_ID_EDIT failed - Target is not reachable (ExecuteLuau.runCode, DMN_ID_EDIT). No OnInvoke handler responded for this action. Sender: DMN_ID_STANDALONE.';
+const unitTries = (s) => s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES').map((e) => e.summary.replace(/^.*?: /, ''));
+const quoted = EDIT_UNREACHABLE.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS);
+
+test('units: a short start, then polls read the report under the run id (start and poll each with their own limit)', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.units.passed, 2);
+  const start = s.calls.find((c) => c.tool === 'units');
+  const poll = s.calls.find((c) => c.tool === 'unitsPoll');
+  assert.equal(start.timeoutMs, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
+  assert.equal(poll.timeoutMs, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+  assert.deepEqual([start.datamodel, poll.datamodel], ['Edit', 'Edit']);
+  const ids = [start, poll].map((c) => /"__RAGUnits_" \.\. "([^"]+)"/.exec(c.args.code)?.[1]);
+  assert.ok(ids[0] && ids[0] === ids[1], 'the poll reads the run the start began');
+  assert.deepEqual(unitTries(s), []);
+});
+
+test('units: a start whose answer was lost is not sent again when the poll finds it running (never run twice)', async () => {
+  const { projects } = oneProject(tmp());
+  let starts = 0;
+  let polls = 0;
+  const report = JSON.stringify({ Ok: true, Seconds: 9, Cases: [{ Suite: 'Npc', Case: 'spins', Status: 'pass', Seconds: 9, Side: 'Edit' }] });
+  const s = setup({
+    projects,
+    studio: (kind) => {
+      if (kind === 'units') { starts++; return text(EDIT_UNREACHABLE, true); } // it ran; only its answer was lost
+      if (kind === 'unitsPoll') return ++polls === 1 ? 'UNITS_PENDING' : report;
+      return undefined;
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(starts, 1, 'the units started once');
+  assert.equal(polls, 2);
+  assert.deepEqual(unitTries(s), [`the Edit datamodel did not answer the unit start (${quoted}); checking whether they started in ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / 1000} s (1 of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`]);
+  assert.equal(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS).length, 1);
+});
+
+test('units: a start that never arrived is sent again once a poll finds no run under its id', async () => {
+  const { projects } = oneProject(tmp());
+  let starts = 0;
+  // The fake keeps no run for a start that answers an error: the poll after it says UNITS_NOT_STARTED.
+  const s = setup({ projects, studio: (kind) => (kind === 'units' && ++starts === 1 ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(starts, 2);
+  assert.deepEqual(s.calls.filter((c) => c.tool === 'units' || c.tool === 'unitsPoll').map((c) => c.tool), ['units', 'unitsPoll', 'units', 'unitsPoll']);
+  const ids = s.calls.filter((c) => c.tool === 'units').map((c) => /"__RAGUnits_" \.\. "([^"]+)"/.exec(c.args.code)?.[1]);
+  assert.equal(ids[0], ids[1], 'sent again under the same id, so a late first start cannot run them twice');
+  assert.deepEqual(unitTries(s), [
+    `the Edit datamodel did not answer the unit start (${quoted}); checking whether they started in 3 s (1 of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+    `the unit tests had not started; starting them again in 3 s (2 of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+  ]);
+});
+
+test('units: a poll the Edit datamodel fails with a transient error is asked again; one that keeps failing fails the units with its message', async () => {
+  const { projects } = oneProject(tmp());
+  let polls = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'unitsPoll' && ++polls <= 2 ? text(EDIT_UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(polls, 3);
+  assert.equal(s.calls.filter((c) => c.tool === 'units').length, 1);
+  assert.deepEqual(unitTries(s), [1, 2].map((n) => `the Edit datamodel did not answer the unit poll (${quoted}); asking again in 3 s (${n} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`));
+
+  let stuck = 0;
+  const t = setup({ projects, studio: (kind) => (kind === 'unitsPoll' ? (stuck++, text(EDIT_UNREACHABLE, true)) : undefined) });
+  const r = (await t.run({ project: 'Game', suites: [] })).value;
+  assert.equal(r.ok, false);
+  assert.equal(stuck, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1);
+  assert.equal(t.calls.filter((c) => c.tool === 'units').length, 1, 'never started twice');
+  assert.match(r.units.failures[0].line, /^FAIL \(units\) > \(run\) .*Target is not reachable/);
+});
+
+test('units: a run that threw (UNITS_ERROR) or another error fails the units at once, with no retry', async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({ projects, studio: (kind) => (kind === 'units' ? text('Units.Npc:4: attempt to call a nil value', true) : undefined) });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, false);
+  assert.equal(s.calls.filter((c) => c.tool === 'units').length, 1);
+  assert.equal(s.calls.filter((c) => c.tool === 'unitsPoll').length, 0);
+  assert.deepEqual(unitTries(s), []);
+  assert.match(value.units.failures[0].line, /attempt to call a nil value/);
+
+  const t = setup({ projects, studio: (kind) => (kind === 'unitsPoll' ? 'UNITS_ERROR Runner:88: boom' : undefined) });
+  const r = (await t.run({ project: 'Game', suites: [] })).value;
+  assert.equal(r.ok, false);
+  assert.match(r.units.failures[0].line, /: Runner:88: boom$/);
+  assert.deepEqual(unitTries(t), []);
+});
+
+test('units: polls that stay UNITS_PENDING stop at PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS', async () => {
+  const { projects } = oneProject(tmp());
+  let clock = 1_000_000;
+  const s = setup({ projects, now: () => clock, studio: (kind) => { if (kind === 'unitsPoll') { clock += PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / 4; return 'UNITS_PENDING'; } return undefined; } });
+  const { value } = await s.run({ project: 'Game', suites: [] });
+  assert.equal(value.ok, false);
+  assert.ok(s.calls.filter((c) => c.tool === 'unitsPoll').length <= 4);
+  assert.match(value.units.failures[0].line, new RegExp(`the unit tests gave no report within ${PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / 1000} s`));
 });
 
 test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: a copy on a machine without execute_luau goes back to the front of the line for another machine, not reported as a test failure (home, 2026-12-07)', async () => {

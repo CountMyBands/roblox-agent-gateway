@@ -54,7 +54,7 @@ import {
 } from '../../constants/playtests.js';
 import {
   codeInfo, discoverTests, hasHarness, injectLuau, logLuau, multiCleanLuau, multiPollLuau, multiStartLuau, nodeFiles, nodeGit, partition, pollLuau, readyLuau,
-  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
+  reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, unitPollLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
 import { pickedText, playtestOrder } from '../../core/playtestPick.js';
@@ -222,6 +222,55 @@ export function createFeature(ctx) {
   };
   /** @param {string} target */
   const machineOf = (target) => target.slice(0, Math.max(0, target.indexOf(':')));
+  /**
+   * Runs the unit modules in Edit and answers their report (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX): one short call starts
+   * them in a thread of their own, then polls read the report, within PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS. A start or
+   * poll that fails with a transient Studio error is tried again after PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, up to
+   * PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES in a row, each a Decision. A start whose answer was lost is followed by a
+   * poll, and sent again only when the poll finds no run under its id: the units never run twice.
+   * @param {string} target @param {string|null|undefined} filter @param {string} label @param {RunCallCtx} callCtx
+   * @returns {Promise<Record<string, *>>}
+   */
+  async function runUnits(target, filter, label, callCtx) {
+    const id = `ru_${randomId()}`;
+    const deadline = now() + PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS;
+    /** @type {'start'|'poll'} */
+    let step = 'start';
+    let hiccups = 0;
+    for (;;) {
+      halt(callCtx);
+      if (now() >= deadline) return unreadableUnits(`the unit tests gave no report within ${Math.round(PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS / SECOND)} s`);
+      const ran = step === 'start'
+        ? await luau(target, unitLuau(id, filter), 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS)
+        : await luau(target, unitPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+      const text = ran.text;
+      // Studio lost the call's answer, or the Edit datamodel was briefly unreachable: ask again, never run twice.
+      const lost = ran.isError && TRANSIENT_ERROR.test(text);
+      const restart = !ran.isError && step === 'poll' && text === 'UNITS_NOT_STARTED';
+      if (lost || restart) {
+        if (hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) return unreadableUnits(lost ? text : 'the unit tests did not start in the copy');
+        hiccups++;
+        const why = lost ? `the Edit datamodel did not answer the unit ${step === 'start' ? 'start' : 'poll'} (${text.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)})` : 'the unit tests had not started';
+        // A lost start may have started them: a poll finds out. No run under the id: start it (again).
+        const next = lost && step === 'start' ? 'checking whether they started' : restart ? 'starting them again' : 'asking again';
+        activity.decide({
+          constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
+          summary: `${label}: ${why}; ${next} in ${Math.round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+          detail: { step, hiccups, id },
+        });
+        step = restart ? 'start' : 'poll';
+        await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
+        continue;
+      }
+      if (ran.isError) return unreadableUnits(text);
+      if (step === 'start') { if (text !== 'STARTED') return unreadableUnits(text); step = 'poll'; hiccups = 0; continue; }
+      if (text === 'UNITS_PENDING') { hiccups = 0; continue; }
+      if (text.startsWith('UNITS_ERROR ')) return unreadableUnits(text.slice('UNITS_ERROR '.length));
+      let report = null;
+      try { report = JSON.parse(text); } catch { /* not a report */ }
+      return report || unreadableUnits(text);
+    }
+  }
   /**
    * Waits for promise, at most ms. deps.sleep (tests' clock) when given, else a timer that never holds the process open.
    * @template T @param {Promise<T>} promise @param {number} ms @returns {Promise<T|undefined>}
@@ -1208,10 +1257,7 @@ export function createFeature(ctx) {
       halt(callCtx);
       if (unit) {
         say(`running the unit tests in ${target}`);
-        const ran = await luau(target, unitLuau(filter), 'Edit', PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS);
-        let report = null;
-        try { report = JSON.parse(ran.text); } catch { /* not a report */ }
-        out.unitReport = report || unreadableUnits(ran.text);
+        out.unitReport = await runUnits(/** @type {string} */ (target), filter, label, callCtx);
         lap('units');
       }
 

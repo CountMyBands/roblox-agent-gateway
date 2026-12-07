@@ -19,7 +19,7 @@ import {
   PLAYTESTS_SCRIPTED_LAYOUT_FILES, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_DEPTH, PLAYTESTS_SCRIPTED_LAYOUT_SEARCH_ROOT, PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS, PLAYTESTS_SCRIPTED_MAX_ERRORS,
   PLAYTESTS_SCRIPTED_PROTOCOL_FOLDER, PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE, PLAYTESTS_SCRIPTED_READY_POLL_SECONDS, PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS, PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, PLAYTESTS_SCRIPTED_UNCOMMITTED_IGNORE,
-  PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
+  PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE, PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX,
   PLAYTESTS_SCRIPTED_CLIENTS_LINE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_ARGS_KEY, PLAYTESTS_SCRIPTED_CLIENT_NUMBER_ATTRIBUTE, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SCRIPT,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_LOG_WAIT_SECONDS, PLAYTESTS_SCRIPTED_PROTOCOL_CLIENT_API, PLAYTESTS_SCRIPTED_MANUAL_LINE, PLAYTESTS_SCRIPTED_WIRE_LINE,
   PLAYTESTS_SCRIPTED_WIRE_PHASE_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_MOVED_ATTRIBUTE, PLAYTESTS_SCRIPTED_WIRE_BURST_SECONDS, PLAYTESTS_SCRIPTED_WIRE_SAMPLE_SECONDS,
@@ -221,7 +221,7 @@ const INCLUDE = /^--@include ([\w-]+)[ \t]*$/gm;
 const load = (name) => fs.readFileSync(path.join(LUAU_DIR, `${name}.luau`), 'utf8').replace(/\r\n/g, '\n')
   .replace(INCLUDE, (_m, inner) => load(inner).replace(/\n$/, ''));
 const SCRIPTS = Object.freeze({
-  inject: load('inject'), units: load('units'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
+  inject: load('inject'), units: load('units'), unitsPoll: load('units-poll'), ready: load('ready'), request: load('request'), poll: load('poll'), log: load('log'),
   multiServer: load('multi-server'), multiClient: load('multi-client'), multiStart: load('multi-start'), multiPoll: load('multi-poll'), multiClean: load('multi-clean'),
   wireSample: load('wire-sample'), wireRead: load('wire-read'), wireState: load('wire-state'),
 });
@@ -265,11 +265,18 @@ export function injectLuau(tests) {
   return fillLuau(SCRIPTS.inject, { ...LAYOUT, ENTRIES: `{${entries.join(',\n')}}`, TEST_FOLDERS: `{${PLAYTESTS_SCRIPTED_LAYOUT_TEST_FOLDERS.map(str).join(', ')}}` });
 }
 
-/** Edit-mode Luau that runs the unit modules (optionally only names containing filter). @param {string|null|undefined} filter */
-export const unitLuau = (filter) => fillLuau(SCRIPTS.units, {
-  ...LAYOUT, UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil',
+const UNITS_BOX = { BOX_SERVICE: str(PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE), BOX_PREFIX: str(PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX) };
+/**
+ * Edit-mode Luau that starts the unit modules (optionally only names containing filter) in a thread of their own under
+ * this id and answers STARTED at once; the same id again starts nothing new (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX).
+ * @param {string} id @param {string|null|undefined} filter
+ */
+export const unitLuau = (id, filter) => fillLuau(SCRIPTS.units, {
+  ...LAYOUT, ...UNITS_BOX, ID: str(id), UNITS_FOLDER: str(UNITS_FOLDER), FILTER: filter ? str(filter) : 'nil',
   MAX_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, MESSAGE_CHARS: PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
 });
+/** Edit-mode Luau answering the unit run's report, UNITS_ERROR <message>, UNITS_NOT_STARTED or UNITS_PENDING. @param {string} id */
+export const unitPollLuau = (id) => fillLuau(SCRIPTS.unitsPoll, { ...UNITS_BOX, ID: str(id), WAIT_SECONDS: PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_RESULT_POLL_SECONDS });
 
 /** Server Luau answering READY once the harness and its test player are ready. */
 export const readyLuau = () => fillLuau(SCRIPTS.ready, { ...PROTOCOL, READY_ATTRIBUTE: str(PLAYTESTS_SCRIPTED_PROTOCOL_READY_ATTRIBUTE), WAIT_SECONDS: PLAYTESTS_SCRIPTED_READY_WAIT_SECONDS, POLL_SECONDS: PLAYTESTS_SCRIPTED_READY_POLL_SECONDS });

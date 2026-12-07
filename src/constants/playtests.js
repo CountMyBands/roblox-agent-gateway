@@ -679,7 +679,8 @@ export const PLAYTESTS_SCRIPTED_WARM_HANDOFF = true;
 export const PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED = 2;
 
 /**
- * Unit test run time limit (ms).
+ * Unit test run time limit (ms): from the start of the units (PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX) until a poll reads
+ * their report.
  *
  * Why: Unit tests run in Edit and should be quick; a hang must end.
  * v2: lib/scripted-playtests.js:33
@@ -748,13 +749,16 @@ export const PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS = 30_000;
 export const PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS = 40_000;
 
 /**
- * How many times in a row a suite poll that fails with a transient Studio error (PLAYTESTS_TRANSIENT_ERROR_PATTERN:
- * "Target is not reachable", a datamodel not available) is tried again before the suites fail with it. Any answer in
- * between resets the count; the suite time limit still holds.
+ * How many times in a row a suite poll, a unit start or a unit poll that fails with a transient Studio error
+ * (PLAYTESTS_TRANSIENT_ERROR_PATTERN: "Target is not reachable", a datamodel not available) is tried again before the
+ * suites or units fail with it. Any answer in between resets the count; the suite and unit time limits still hold. A
+ * unit start whose answer was lost is followed by a poll, and sent again only when no run has its id.
  *
  * Why: two Jungle Base NpcHeadSpin runs (run_92acd447, run_2237809e, 2026-12-07) failed at 50 s of suites with
  *   "ExecuteLuau.runCode sent to DMN_ID_PLAYSERVER failed - Target is not reachable", while the gateway's own hint said
  *   the Server datamodel was available again and to retry; one hiccup of the play server ended the whole run.
+ *   Jungle Base's full runs then failed 5-8 s into the units on edu (4 of 4) and home (1 of 3, 2026-12-07) with the
+ *   same error from DMN_ID_EDIT: the one long call that ran every unit lost its answer.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES = 3;
@@ -766,6 +770,25 @@ export const PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES = 3;
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS = 3_000;
+
+/**
+ * Where a unit run started in the background keeps its state and report until it is read (the service), and the name
+ * its box starts with (the run's id follows). The units start in a thread of their own (units.luau, one short call)
+ * and are read by polls (units-poll.luau), each waiting up to PLAYTESTS_SCRIPTED_RESULT_WAIT_SECONDS inside Studio, all
+ * within PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS. A start or poll that fails with a transient Studio error
+ * (PLAYTESTS_TRANSIENT_ERROR_PATTERN) is tried again after PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, up to
+ * PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES in a row, each a Decision; a start whose answer was lost is sent again only
+ * once a poll says no run has its id, so the units never run twice.
+ *
+ * Why: whole PlayTest/Units runs failed 5-8 s in with "ExecuteLuau.runCode sent to DMN_ID_EDIT failed - Target is not
+ *   reachable … No OnInvoke handler responded" on edu (4 of 4) and home (1 of 3), never on the Mac, while the Edit
+ *   datamodel answered again at once (run_cccf30f6, run_98df66e4, run_255324e3, run_ca1a99c5; JB 2026-12-07). One long
+ *   call lost its answer; short calls that can be sent again do not lose the run.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE = 'ServerStorage';
+/** The name a background unit run's box starts with, its id after it (PLAYTESTS_SCRIPTED_UNITS_BOX_SERVICE). Applies to: run_playtest */
+export const PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX = '__RAGUnits_';
 
 /**
  * Reading console errors, time limit (ms).

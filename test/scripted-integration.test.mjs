@@ -50,7 +50,8 @@ function harnessBackend(id) {
       const code = String(args.code);
       if (args.datamodel_type === 'Server' && s.mode !== 'Play') return text('Target is not reachable (the Server datamodel is not available)', true);
       if (code.includes('Instance.new("ModuleScript")')) return text('OK 5 ServerScriptService.PlayTest ReplicatedStorage.PlayTest');
-      if (code.includes('RunUnits')) return text(JSON.stringify({ Ok: true, Seconds: 0.1, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Seconds: 0.01 }] }));
+      if (code.includes('RunUnits')) return text('STARTED');
+      if (code.includes('UNITS_NOT_STARTED')) return text(JSON.stringify({ Ok: true, Seconds: 0.1, Cases: [{ Suite: 'Math', Case: 'adds', Status: 'pass', Seconds: 0.01 }] }));
       if (code.includes('"READY"')) return text('READY');
       if (code.includes('SetAttribute("Request"')) { s.request = /Id = "([^"]+)"/.exec(code)?.[1]; return text('SENT'); }
       if (code.includes('"PENDING"')) return text(JSON.stringify({ Id: s.request, Ok: true, Result: { Ok: true, Seconds: 2, Cases: [{ Suite: 'Round', Case: 'runs', Status: 'pass', Seconds: 2 }] } }));
