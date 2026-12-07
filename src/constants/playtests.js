@@ -794,7 +794,7 @@ export const PLAYTESTS_SCRIPTED_UNITS_BOX_PREFIX = '__RAGUnits_';
  * run_playtest overrides ({"Body.Machine": true}, with overrides_module) change settings in the run's own copies only:
  * in each copy, in Edit, before the harness, Units and Play, the settings ModuleScript's source is wrapped so its own
  * code runs unchanged and the keys are then set on the table it returns (frozen tables along a key's path are copied
- * and frozen again). A key that does not resolve fails the run before Units and Play. Nothing on disk changes, and
+ * and frozen again). A Folder of settings modules works too: a key's first name is the child module. A key that does not resolve fails the run before Units and Play. Nothing on disk changes, and
  * such a copy is never reused: it takes no warm copy, is never handed on or kept warm, and closes after the run.
  *
  * Why: Jungle Base runs "dry flips", a full pass with one unfinished switch on (2026-12-07). Staging the switch on disk

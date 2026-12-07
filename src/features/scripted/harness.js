@@ -291,7 +291,10 @@ export const OVERRIDES_HEAD = "-- run_playtest overrides, in this test copy only
  */
 export function overridesLuau(modulePath, overrides) {
   const tail = fillLuau(SCRIPTS.overridesTail, { ...OVERRIDE_ATTRIBUTES, OVERRIDES: luauLongString(JSON.stringify(overrides.map((o) => ({ Key: o.key, Path: o.path, Value: o.value })))) });
-  return fillLuau(SCRIPTS.overrides, { ...OVERRIDE_ATTRIBUTES, PATH: `{${modulePath.map(str).join(', ')}}`, HEAD: luauLongString(OVERRIDES_HEAD), TAIL: luauLongString(`\nend)(...)\n${tail}`) });
+  return fillLuau(SCRIPTS.overrides, {
+    ...OVERRIDE_ATTRIBUTES, PATH: `{${modulePath.map(str).join(', ')}}`, KEYS: `{${overrides.map((o) => str(o.key)).join(', ')}}`,
+    HEAD: luauLongString(OVERRIDES_HEAD), TAIL: luauLongString(tail),
+  });
 }
 
 /** Server Luau answering READY once the harness and its test player are ready. */

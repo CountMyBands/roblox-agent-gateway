@@ -1985,7 +1985,7 @@ export function createFeature(ctx) {
         result_of: { type: 'string', description: `Instead of running: a run's answer by its run id, or 'last' for your newest run of project. Waits up to ${Math.round(PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS / SECOND)} s, else answers its state.` },
         async: { type: 'boolean', description: 'Default true. false: wait for the whole run in this call.' },
         overrides: { type: 'object', description: 'This run only: settings to change in its own copies before Units and Play, as dotted keys into the table overrides_module returns, e.g. {"Body.Machine": true}. Values: JSON, no null. A key that does not resolve fails the run before Play. Nothing on disk or in other runs changes.', additionalProperties: true },
-        overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change: a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
+        overrides_module: { type: 'string', description: 'The settings ModuleScript overrides change, or a Folder of them (each key starting with its child module): a repo path (src/Common/Shared/Settings) or a DataModel path (ReplicatedStorage.Common.Shared.Settings).' },
       },
       required: ['project'],
       additionalProperties: false,

@@ -2366,9 +2366,12 @@ test('overrides: the Luau wraps the module once and leaves nothing unfilled', ()
   const code = overridesLuau(['ReplicatedStorage', 'Common', 'Settings'], [{ key: 'Body.Machine', path: ['Body', 'Machine'], value: true }, { key: 'Note', path: ['Note'], value: 'ends ]]' }]);
   assert.doesNotMatch(code, /__[A-Z_]+__/);
   assert.match(code, /local path = \{"ReplicatedStorage", "Common", "Settings"\}/);
-  assert.match(code, /node:GetAttribute\("__RAGOverrides"\) == nil/, 'a resend wraps it only once');
+  assert.match(code, /module:GetAttribute\("__RAGOverrides"\) == nil/, 'a resend wraps it only once');
   assert.ok(code.includes(OVERRIDES_HEAD.split('\n')[1]), 'the head opens the function the module code runs in');
-  assert.match(code, /\nend\)\(\.\.\.\)\n/);
+  assert.ok(code.includes('"\\nend)(...)\\nlocal __RAG_only = "'), 'the function closes after the module code; __RAG_only picks a folder child');
+  assert.match(code, /local keys = \{"Body\.Machine", "Note"\}/, 'a settings Folder: each key\'s first name is its child module');
+  assert.match(code, /elseif node:IsA\("Folder"\) then/);
+  assert.match(code, /if p\[1\] ~= __RAG_only then continue end/);
   assert.ok(code.includes('"Key":"Body.Machine","Path":["Body","Machine"],"Value":true'));
   assert.ok(code.includes('"Value":"ends ]]"'), 'a value that closes a long string stays inside');
   assert.match(code, /table\.isfrozen\(holder\)/);

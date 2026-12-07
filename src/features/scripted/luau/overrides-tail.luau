@@ -1,5 +1,5 @@
--- The end of a settings module wrapped with run_playtest overrides (overrides.luau puts the module's own code above
--- this): sets each key on the table the module returned, copying frozen tables along its path and freezing the copies.
+-- The end of a settings module wrapped with run_playtest overrides (overrides.luau puts the module's own code and
+-- __RAG_only above this): sets each key on the table the module returned, copying frozen tables along its path and freezing the copies.
 -- A key that does not resolve is an error, never skipped. Required in Edit, it also leaves each key's old value (or
 -- why it failed) in attributes for the run's answer.
 local __RAG_HttpService = game:GetService("HttpService")
@@ -11,10 +11,16 @@ local function __RAG_apply(root)
 	end
 	local applied = {}
 	for _, o in __RAG_overrides do
+		-- One module of a settings folder (__RAG_only, set above): only its keys, without the module's name.
+		local p = o.Path
+		if __RAG_only ~= nil then
+			if p[1] ~= __RAG_only then continue end
+			p = table.move(p, 2, #p, 1, {})
+		end
 		local holders, keys = {}, {}
 		local t = root
-		for i, seg in o.Path do
-			local above = if i == 1 then "the module's table" else table.concat(o.Path, ".", 1, i - 1)
+		for i, seg in p do
+			local above = if i == 1 then "the module's table" else table.concat(p, ".", 1, i - 1)
 			if type(t) ~= "table" then
 				error(o.Key .. " does not resolve: " .. above .. " is a " .. typeof(t) .. ", not a table", 0)
 			end
@@ -57,7 +63,7 @@ if __RAG_edit then
 		local kind = type(a.Old)
 		local plain = (kind == "string" or kind == "number" or kind == "boolean" or kind == "table")
 			and pcall(__RAG_HttpService.JSONEncode, __RAG_HttpService, { a.Old })
-		table.insert(rows, if plain then { Key = a.Key, Old = a.Old } else { Key = a.Key, OldText = typeof(a.Old) .. " " .. tostring(a.Old) })
+		table.insert(rows, if plain then { Key = a.Key, Old = a.Old } else { Key = a.Key, OldText = if kind == "function" then tostring(a.Old) else typeof(a.Old) .. " " .. tostring(a.Old) })
 	end
 	script:SetAttribute(__APPLIED_ATTRIBUTE__, __RAG_HttpService:JSONEncode(rows))
 end
