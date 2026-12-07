@@ -96,6 +96,7 @@ import {
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
  * @property {() => string[]} [playtestsRunning]  the playtests going now, for a pending update (updateHold)
+ * @property {() => string[]} [updateNotes]  what a restart now would cut, never waited for (APP_UPDATE_NAMES_SYNCS_IN_PLAY)
  * @property {() => void} [updateHeld]  an update started waiting (holdForUpdate): run_playtest ends runs still queued for a copy
  */
 
@@ -222,7 +223,8 @@ export class Router {
   /**
    * The update waiting now, with what it waits for (playtest calls in flight and playtests going, queued ones too; empty:
    * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: queued runs still run (APP_UPDATE_DRAIN).
-   * @returns {{by: string, since: string, drain: boolean, waitingFor: string[]}|null}
+   * notes: what the restart would cut but the update does not wait for (APP_UPDATE_NAMES_SYNCS_IN_PLAY).
+   * @returns {{by: string, since: string, drain: boolean, waitingFor: string[], notes: string[]}|null}
    */
   updateHold({ excluding = null } = /** @type {{excluding?: {tool: string, intent?: string}|null}} */ ({})) {
     const p = this.pendingUpdate;
@@ -238,7 +240,7 @@ export class Router {
       return `${c.tool}${intent}${c.startedAt ? ` (started ${clock(c.startedAt)})` : ''}`;
     });
     const waitingFor = [...calls, ...(this.hooks.playtestsRunning?.() ?? [])];
-    return { by: p.by, since: new Date(p.since).toISOString(), drain: p.drain === true, waitingFor };
+    return { by: p.by, since: new Date(p.since).toISOString(), drain: p.drain === true, waitingFor, notes: this.hooks.updateNotes?.() ?? [] };
   }
 
   /** What a call turned away by a pending update is told: since when, and what it waits for. @param {string} tool @param {{since: string, waitingFor: string[]}} hold */

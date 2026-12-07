@@ -1277,6 +1277,8 @@ export function createFeature(ctx) {
       openCopies.add(target);
       onOpened(target);
       if (opened.copy.warning) out.warning = opened.copy.warning;
+      // TEST_COPIES_STALE_SOURCE_TEXT: the copy may lack code changed since its saved place (its Rojo sync is down or paused).
+      if (opened.copy.stale_source) out.stale_source = true;
     };
     try {
       // Cancelled while it waited in line (PLAYTESTS_SCRIPTED_CANCEL_OWNER_ONLY): the slot goes straight back.
@@ -1607,10 +1609,12 @@ export function createFeature(ctx) {
       ...(runs.some((r) => r.error) ? { error: runs.filter((r) => r.error).map((r) => r.error).join('; ') } : {}),
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: a copy whose machine failed the game's assets that load elsewhere: rerun those results.
       ...(runs.some((r) => r.asset_warning) ? { asset_warning: runs.filter((r) => r.asset_warning).map((r) => r.asset_warning).join('; ') } : {}),
+      // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
+      ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
       ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),

@@ -133,3 +133,15 @@ test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs
   router.use({ hooks: { playtestsRunning: () => ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'] } });
   assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'], 'a queued run is waited for');
 });
+
+test('APP_UPDATE_NAMES_SYNCS_IN_PLAY: a pending update names the Rojo syncs in Play as notes, never as something it waits for', () => {
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-05T12:00:00Z') });
+  const line = "Hollow Game's Rojo sync into Hollow on 'igloo': that Studio is in Play, so a restart now pauses the sync until it is back in Edit";
+  router.use({ hooks: { updateNotes: () => [line] } });
+  assert.equal(router.updateHold(), null, 'no update, no notes');
+  router.holdForUpdate('npm run update');
+  const hold = router.updateHold();
+  assert.deepEqual(hold?.notes, [line]);
+  assert.deepEqual(hold?.waitingFor, [], 'a synced window in Play never holds the update');
+});

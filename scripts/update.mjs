@@ -170,6 +170,13 @@ async function waitForPlaytests(exe) {
   let until = Date.now() + (draining ? DRAIN_MS : APP_UPDATE_WAIT_MAX_MS);
   let quiet = 0;
   let said = "";
+  let noted = "";
+  // APP_UPDATE_NAMES_SYNCS_IN_PLAY: syncs the restart pauses until their window leaves Play; said, never waited for.
+  const note = (hold) => {
+    const now = (hold?.notes ?? []).join("; ");
+    if (now && now !== noted) say(`note: ${now}`);
+    noted = now;
+  };
   while (Date.now() < until || draining) {
     await sleep(APP_UPDATE_WAIT_POLL_MS);
     if (draining && Date.now() >= drainUntil) {
@@ -183,6 +190,7 @@ async function waitForPlaytests(exe) {
     const hold = (await json(`${origin}/api/status`))?.updatePending;
     if (hold === undefined) continue; // no answer this time
     if (hold === null) { tell(holdFlag()); continue; } // the app forgot it (APP_UPDATE_PENDING_TTL_MS, or it restarted)
+    note(hold);
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
     const now = hold.waitingFor.join(", ");

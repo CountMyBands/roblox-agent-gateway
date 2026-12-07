@@ -160,9 +160,16 @@ test("a copy whose project's Rojo sync is down says it may have old code (TEST_C
   assert.deepEqual(asked, [{ project: 'harbor', windows: ['win:main'] }], 'asked about the hub Studios just saved');
   assert.match(down.warning, /has been down since 12:00:00Z, so this copy may have old code\./);
   assert.ok(s.activity.list().some((e) => e.constant === 'testCopies.TEST_COPIES_WARN_STALE_CODE'));
+  assert.equal(down.stale_source, true, 'a flag an agent can check, not only words');
+  // TEST_COPIES_STALE_SOURCE_TEXT: which saved place it is, by when these bytes were first downloaded.
+  assert.match(down.warning, new RegExp(`It is built from place ${PLACE} as last saved on Roblox: every download since \\d\\d:\\d\\d:\\d\\dZ has been this same file\\.`));
+  const again = await s.open({ project: 'harbor', open: false, reuse_snapshot_seconds: 0 });
+  const since = (/** @type {string} */ text) => /since (\d\d:\d\d:\d\dZ) has been/.exec(text)?.[1];
+  assert.equal(since(again.warning), since(down.warning), 'the same bytes downloaded again keep their first time');
   answer = null;
   const fine = await s.open({ project: 'harbor', open: false });
   assert.ok(!fine.warning, 'a synced project: no warning');
+  assert.equal(fine.stale_source, undefined);
 });
 
 test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {

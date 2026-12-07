@@ -547,9 +547,14 @@ export const ROJO_SYNC_DOWN_ALERT_MS = 30_000;
 /** How long the gateway waits for one hub window's Rojo status when checking a test copy's code (s; TEST_COPIES_WARN_STALE_CODE). */
 export const ROJO_SYNC_CHECK_SECONDS = 5;
 
-/** What a test copy's answer says when its code may be old (TEST_COPIES_WARN_STALE_CODE); {project}, {window}, {since}, {windows}. */
+/**
+ * What a test copy's answer says when its code may be old (TEST_COPIES_WARN_STALE_CODE); {project}, {window}, {since},
+ * {windows}. paused: the sync dropped while its window was in Play (a gateway restart cuts every plugin's Rojo socket),
+ * and it reconnects only once that window is back in Edit (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
+ */
 export const ROJO_SYNC_STALE_COPY_TEXT = Object.freeze({
   down: "{project}'s Rojo sync into {window} has been down since {since}, so this copy may have old code.",
+  paused: "{project}'s Rojo sync into {window} is paused since {since}: that Studio is in Play, and the sync comes back by itself once it is in Edit. Until then this copy may have old code.",
   notSynced: 'No Studio on the hub is syncing {project} right now ({windows}), so this copy may have old code.',
   noWindow: "No Studio on the hub has {project}'s place open, so this copy is the place as it was last saved, which may be old code.",
 });

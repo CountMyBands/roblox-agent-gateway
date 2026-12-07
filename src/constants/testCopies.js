@@ -650,6 +650,19 @@ export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT = 'The hub Studio could not
 export const TEST_COPIES_WARN_STALE_CODE = true;
 
 /**
+ * With TEST_COPIES_WARN_STALE_CODE's warning, a copy of a published place also says which saved place it is: the time
+ * the gateway first downloaded these exact bytes (a sidecar beside the hub's snapshot remembers it across downloads), so
+ * "unchanged since" shows how old its code may be. The answer gains stale_source: true, and so does run_playtest's.
+ * {placeId}, {since}.
+ *
+ * Why: another game's copies were the same saved place for hours while its sync into a second user's Studio waited for Play to end;
+ *   the warning named the drop but not that every copy since was the very same file.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: orchestrator, 2026-12-07 (another game, sync paused after a deploy)
+ */
+export const TEST_COPIES_STALE_SOURCE_TEXT = 'It is built from place {placeId} as last saved on Roblox: every download since {since} has been this same file.';
+
+/**
  * Which hub Studios the pre-copy save asks: only those the status reports idle or busy.
  *
  * Why: A save waits up to TEST_COPIES_HUB_SAVE_TIMEOUT_MS; asking a quarantined or unresponsive Studio held every open_test_copy (and run_playtest) for minutes per window and nearly always failed anyway. Those are skipped, so the copy comes from Roblox's last save and TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT warns when none was saved. A window the status has not listed yet ('gone' there) was just listed by the save's own list, so it counts as idle.

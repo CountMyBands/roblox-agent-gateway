@@ -245,6 +245,23 @@ export const APP_UPDATE_DRAIN = true;
 /** How long npm run update --drain lets queued runs drain before the hold becomes the normal one, which ends the runs still queued (ms; APP_UPDATE_DRAIN; --drain-minutes overrides it). */
 export const APP_UPDATE_DRAIN_WAIT_MAX_MS = 5_400_000;
 
+/**
+ * While an update waits (APP_UPDATE_WAITS_FOR_PLAYTESTS), /api/status's updatePending.notes names each Rojo sync whose
+ * window is in Play, and npm run update prints them: the restart cuts that sync, and it comes back only once the window
+ * is in Edit (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT), so every test copy of that project meanwhile is its last saved place.
+ * They are notes, never something the update waits for: a person may stay in Play for hours.
+ *
+ * Why: twice on 2026-12-07 (15:21Z, 20:19Z) a deploy paused Hollow Game's sync into a second user's Studio, which was in Play, and
+ *   another game's copies ran the same stale place for hours.
+ * v2: none: new in v3
+ * Applies to: npm run update
+ * Learned from: orchestrator, 2026-12-07 (a second user's another game orchestrator)
+ */
+export const APP_UPDATE_NAMES_SYNCS_IN_PLAY = true;
+
+/** How often (ms) a pending update reads again which synced windows are in Play (APP_UPDATE_NAMES_SYNCS_IN_PLAY): one state read per synced window. */
+export const APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS = 15_000;
+
 /** How often npm run update asks whether playtests are still running (ms). */
 export const APP_UPDATE_WAIT_POLL_MS = 5000;
 

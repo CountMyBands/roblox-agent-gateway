@@ -30,7 +30,7 @@ import { signedOutMessage } from '../signIn/scan.js';
 import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
-  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE,
+  TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
@@ -99,6 +99,8 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
 const SECOND = 1000;
+/** @param {number} ms */
+const clockTime = (ms) => `${new Date(ms).toISOString().slice(11, 19)}Z`; // not-a-rule: the time part of an ISO string
 const TENTHS = 10; // not-a-rule: seconds shown to one decimal
 const slug = (/** @type {string} */ text) => String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, TEST_COPIES_FILE_SLUG_MAX_CHARS) || 'place'; // not-a-rule: regex character class
 const STAMP_CHARS = 15; // not-a-rule: 'yyyymmdd-hhmmss' is 15 characters
@@ -304,6 +306,27 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const stale = files.map((name) => ({ name, mtime: mtime(name) })).sort((a, b) => b.mtime - a.mtime).slice(TEST_COPIES_KEEP_ON_HUB);
     // Deleting a 28 MB copy can wait on antivirus: in the background, never holding the gateway up.
     for (const { name } of stale) fs.promises.rm(path.join(copyDir, name), { force: true }).catch(() => {});
+  }
+
+  /**
+   * TEST_COPIES_STALE_SOURCE_TEXT: since when every download of this place has been the snapshot's exact bytes. A
+   * sidecar beside the snapshot keeps {sha256, since}; new bytes start a new "since". null when it can't tell.
+   * @param {number} placeId @param {string} file @returns {Promise<number|null>}
+   */
+  async function sameSince(placeId, file) {
+    const side = path.join(snapshotDir, `${placeId}.json`);
+    try {
+      const sha256 = await hashOf(file);
+      /** @type {{sha256?: string, since?: number}} */
+      let known = {};
+      try { known = JSON.parse(await fs.promises.readFile(side, 'utf8')); } catch { /* none yet */ }
+      if (known.sha256 === sha256 && Number.isFinite(known.since)) return /** @type {number} */ (known.since);
+      const since = (await fs.promises.stat(file)).mtimeMs;
+      await fs.promises.writeFile(side, JSON.stringify({ sha256, since }), 'utf8');
+      return since;
+    } catch {
+      return null;
+    }
   }
 
   // The snapshot, copied to its own file on the hub: that is the test copy.
@@ -746,6 +769,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     try { copy = await build(project, { placeId, placeFile, reuseSeconds, reference }); } catch (e) {
       return { ok: false, stage: 'build', error: errText(e), project: project.name };
     }
+    // TEST_COPIES_STALE_SOURCE_TEXT: which saved place this stale copy is, by when its bytes were first downloaded.
+    if (staleCode && placeId) {
+      const since = await sameSince(placeId, copy.source.file);
+      if (since !== null) staleCode = `${staleCode} ${fill(TEST_COPIES_STALE_SOURCE_TEXT, { placeId, since: clockTime(since) })}`;
+    }
     const git = project.projectPath ? await gitState(path.dirname(project.projectPath)) : null;
 
     let file = copy.file;
@@ -784,6 +812,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       code: 'the saved place as is: the code Rojo had synced into it when it was saved',
       ...(saved ? { saved } : {}),
       ...(warnings.length ? { warning: warnings.join(' ') } : {}),
+      ...(staleCode ? { stale_source: true } : {}),
       seconds: Math.round((now() - started) / SECOND * TENTHS) / TENTHS,
     };
     if (args.open !== false) {

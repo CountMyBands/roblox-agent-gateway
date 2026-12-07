@@ -68,6 +68,7 @@ import { createFeature as createDeviceTools } from '../features/devices/index.js
 import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
 import { SECRETS_STORE } from '../constants/accounts.js';
+import { APP_UPDATE_NAMES_SYNCS_IN_PLAY, APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS } from '../constants/app.js';
 
 /**
  * @typedef {import('../machines/backend.js').Machine} Machine
@@ -451,6 +452,18 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rojoProjectsOf: (fullId) => rojo.rojoProjectsOf(fullId),
   });
   // A pending update (APP_UPDATE_WAITS_FOR_PLAYTESTS) waits for every playtest going, not only run_playtest's.
+  // APP_UPDATE_NAMES_SYNCS_IN_PLAY: while an update waits, which synced windows are in Play (read in the background; the
+  // hold answers the last reading at once).
+  const syncNotes = { at: 0, list: /** @type {string[]} */ ([]), loading: false };
+  const updateNotes = () => {
+    if (!APP_UPDATE_NAMES_SYNCS_IN_PLAY) return [];
+    if (!syncNotes.loading && Date.now() - syncNotes.at >= APP_UPDATE_SYNCS_IN_PLAY_EVERY_MS) {
+      syncNotes.loading = true;
+      void rojo.sync.syncsInPlay().then((list) => { syncNotes.list = list; }, () => {}).finally(() => { syncNotes.at = Date.now(); syncNotes.loading = false; });
+    }
+    return syncNotes.list;
+  };
+  router.use({ hooks: { updateNotes } });
   router.use({ hooks: { playtestsRunning: () => [...Object.entries(playtests.playtests.summary() ?? {}).filter(([, q]) => q?.holder).map(([fullId, q]) => `${q.holder.label ?? 'a playtest'} in ${fullId}${q.holder.since ? ` (since ${String(q.holder.since).slice(11, 16)}Z)` : ''}`), ...scripted.detached()] } }); // not-a-rule: the time part of an ISO string
   playtests.playtests.setHooks({
     testCopyOf,

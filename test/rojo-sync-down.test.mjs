@@ -336,3 +336,32 @@ test('ROJO_SYNC_REATTACH_USER_PICKS: an agent\'s lease on a pick-only machine is
     assert.ok(w.activity.list().some((e) => /stopped syncing Jungle Base on its own$/.test(e.message ?? '')), 'no "reconnecting it"');
   }
 });
+
+test('a sync paused for Play: a copy made meanwhile says it is paused, a pending update names it, and its return is said (another game, 2026-12-07)', async (t) => {
+  const w = await world(t);
+  assert.equal((await w.report(true)).action, 'keep');
+  // Live and in Play: an update now would pause it (APP_UPDATE_NAMES_SYNCS_IN_PLAY).
+  w.win.mode = 'Play';
+  const live = await w.feature.sync.syncsInPlay();
+  assert.equal(live.length, 1);
+  assert.match(live[0], /^Jungle Base's Rojo sync into .+ on 'win': that Studio is in Play, so a restart now pauses the sync until it is back in Edit$/);
+  w.win.mode = 'Edit';
+  assert.deepEqual(await w.feature.sync.syncsInPlay(), [], 'a window in Edit is not named');
+
+  // The restart cuts it while the window is in Play.
+  w.win.mode = 'Play';
+  w.win.connected = null;
+  await w.report(false);
+  const warning = await w.feature.sync.codeWarning(w.jb.id, []);
+  assert.match(warning ?? '', /^Jungle Base's Rojo sync into .+ is paused since \d\d:\d\d:\d\dZ: that Studio is in Play, and the sync comes back by itself once it is in Edit\. Until then this copy may have old code\.$/);
+  const paused = await w.feature.sync.syncsInPlay();
+  assert.equal(paused.length, 1, 'named once, as already paused');
+  assert.match(paused[0], /is already paused while that Studio is in Play/);
+
+  w.win.mode = 'Edit';
+  w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
+  await w.report(false);
+  await w.report(true);
+  assert.equal(w.entry().syncDown, null);
+  assert.ok(w.activity.list().some((e) => /Jungle Base's Rojo sync into .+ is back, after \d+ s; test copies made from now on have its code/.test(e.message ?? '')), 'its return is in Activity');
+});

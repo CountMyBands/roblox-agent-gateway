@@ -367,6 +367,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     if (await inPlay(target.fullId)) {
       d.tries -= 1;
       d.nextAt = now() + ROJO_SYNC_REATTACH_PLAY_CHECK_MS;
+      d.waitedPlay = true;
       if (!d.waitingPlay) {
         d.waitingPlay = true;
         activity.decide({
@@ -437,11 +438,38 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const d = downs.get(projectId);
     if (!d) return;
     downs.delete(projectId);
-    if (d.alerted) activity.event({ type: 'rojo', machine: d.machine, studio: d.studioId, message: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} is back, after ${Math.round((now() - d.since) / SECOND)} s` });
+    // Said whenever anyone may be waiting for it: an alert went out, a test copy was made meanwhile, or it waited for Play.
+    if (d.alerted || d.needed || d.waitedPlay) activity.event({ type: 'rojo', machine: d.machine, studio: d.studioId, message: `${d.name}'s Rojo sync into ${d.label ?? d.studioId} is back, after ${Math.round((now() - d.since) / SECOND)} s; test copies made from now on have its code` });
   }
 
   /** Someone disconnected it on purpose, or its window is gone: not a drop to report or reconnect. @param {string} projectId */
   function forgetDown(projectId) { downs.delete(projectId); }
+
+  /**
+   * APP_UPDATE_NAMES_SYNCS_IN_PLAY: each Rojo sync whose window is in Play now, as a line for a pending update. A gateway
+   * restart cuts every plugin's Rojo socket, and one in Play comes back only once that window is in Edit
+   * (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT); syncs already waiting for Play are named too. Read-only: Studio's state is asked.
+   * @returns {Promise<string[]>}
+   */
+  async function syncsInPlay() {
+    /** @type {string[]} */
+    const out = [];
+    const seen = new Set();
+    for (const d of downs.values()) {
+      if (!d.waitingPlay) continue;
+      seen.add(d.studioId);
+      out.push(`${d.name}'s Rojo sync into ${d.label ?? d.studioId} on '${d.machine}' is already paused while that Studio is in Play (since ${clockTime(d.since)})`);
+    }
+    for (const { project: id, holder } of leases.list()) {
+      if (!holder || holder.goneAt !== null || seen.has(holder.studioId)) continue;
+      if (!(await inPlay(holder.studioId))) continue;
+      seen.add(holder.studioId);
+      const found = projects.find(id);
+      const name = 'project' in found && found.project ? found.project.name : id;
+      out.push(`${name}'s Rojo sync into ${windowName(rowOf(holder.studioId)) ?? holder.label ?? holder.studioId} on '${holder.machine}': that Studio is in Play, so a restart now pauses the sync until it is back in Edit`);
+    }
+    return out;
+  }
 
   /**
    * A project's sync that is down now (ROJO_SYNC_DOWN_ALERT_MS passed), for Devices and Projects (syncDown), or null.
@@ -472,7 +500,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     if (d) {
       // A test copy made while it is down needs the sync: no longer a quiet drop (syncDown.needed, ROJO_SYNC_DOWN_ALERT_MS).
       if (!d.needed) { d.needed = true; alertIfLong(d); }
-      return fill(ROJO_SYNC_STALE_COPY_TEXT.down, { project: project.name, window: d.label ?? d.studioId, since: clockTime(d.since) });
+      return fill(d.waitingPlay ? ROJO_SYNC_STALE_COPY_TEXT.paused : ROJO_SYNC_STALE_COPY_TEXT.down, { project: project.name, window: d.label ?? d.studioId, since: clockTime(d.since) });
     }
     if (!windows.length) return fill(ROJO_SYNC_STALE_COPY_TEXT.noWindow, { project: project.name });
     for (const id of windows) {
@@ -781,7 +809,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   return {
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep,
     windowName, windowPlaceId, pickOnly,
-    dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow,
+    dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */
