@@ -416,8 +416,6 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       testCopies,
       playtests,
       closeStudio: (args) => L.closer.close(args),
-      // PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS: the account read from a Studio open there now; null: unknown.
-      studioAccount: (machine) => signIn.studioMcp?.summaryOf(machine) ?? null,
       projects,
       studios: S,
       forward: (name, args, o) => router.forward(name, args, o),

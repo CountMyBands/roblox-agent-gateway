@@ -147,7 +147,6 @@ function needsYouItems() {
     } else if (m.signIn === 'signed_out') what = 'sign in to Studio';
     else if (m.health?.reason) what = HEALTH_TRIAGE[m.health.reason] ?? 'needs you';
     else if (Array.isArray(m.alerts) && m.alerts.length) what = HEALTH_TRIAGE[m.alerts[0].id] ?? 'needs you';
-    else if (Array.isArray(m.assetFaults) && m.assetFaults.length) what = `can’t load ${m.assetFaults[0].project} assets`;
     if (what) { mine.add(m.id); items.push({ sev: 'warn', label: `${name}: ${what}`, sub: 'Devices', hash: at, icon: 'monitor' }); }
   }
   // A window's own problem (old plugin, Studio not answering), on a machine with none of its own: one per machine.

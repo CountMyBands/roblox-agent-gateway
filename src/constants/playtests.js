@@ -1727,8 +1727,9 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
 /**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
  * case-insensitive): an animation, sound, mesh or image Roblox refused to that Studio's account.
- * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS of them in one copy, for a game whose assets loaded in a copy on another
- * machine, mark that machine faulted for the game (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS).
+ * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS different ones in one copy give its run an asset_warning (sounds: an
+ * audio_warning) saying what didn't load. They never stop the machine taking copies (the user 2026-12-07: "Remove A game's
+ * assets won't load there"; the per-game machine fault and the account blocks are gone).
  *
  * Why: JB copies on edu logged "Failed to load animation … serverplaceid=0" for 15 animations the same runs loaded on
  *   agent and home (2026-12-07, run_772788bd, edu:f9d1db33): Studio there was not authorised as its panel showed, and
@@ -1741,8 +1742,8 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|
 
 /**
  * Asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) that are a sound's (a regular expression,
- * case-insensitive): they never fault a machine; PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS sounds in one copy give the
- * run an audio_warning only.
+ * case-insensitive): PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS sounds in one copy give the run an audio_warning, apart
+ * from the asset_warning of other assets.
  *
  * Why: the Mac was faulted for Jungle Base twice on "Failed to load sound … User is not authorized to access Asset"
  *   (run_6221f7e9, 2026-12-07) while its cars drove fine: the sounds belong to another group (Patio Games), and private
@@ -1753,46 +1754,11 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|
 export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\baudio\\b|SoundId';
 
 /**
- * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds aside) one copy
- * must fail, that a copy on another machine did not fail, before its machine counts as failing the game's assets.
+ * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds counted apart)
+ * one copy must fail before its run carries an asset_warning (or an audio_warning).
  *
  * Why: one missing asset is usually the game's own (a deleted or private id) and fails on every machine alike; edu
- *   failed 15 at once (2026-12-07). Three keeps a single bad id from moving every run.
+ *   failed 15 at once (2026-12-07). Three keeps a single bad id from warning on every run.
  * Applies to: run_playtest
  */
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
-
-/**
- * How long a machine stays faulted for a game after its copy failed the game's assets while a copy on another machine
- * loaded them (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN), in ms. Meanwhile run_playtest sends that game's runs to other
- * machines (unless it is the only one taking playtests), its card says so, and a run there that loads them clears it.
- *
- * Why: edu failed every JB run's animations for an hour (2026-12-07) until someone noticed; half an hour covers a
- *   restart or sign-in there, after which it is tried again.
- * Applies to: run_playtest, Devices
- */
-export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MS = 1_800_000;
-
-/**
- * A machine faulted for a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) is also blocked for that game by the Roblox
- * account its Studio runs as, with no time limit and failing closed. It takes no copies of the game while its Studio
- * runs as that account, or as an account the gateway can't read (no Studio open there, or none in its logs). Unlike
- * the fault, there is no fallback when every other machine is busy or avoided. The block lifts when a run there loads
- * the game's assets cleanly while Studio runs as another account. Each skip is a Decision, once per run and machine.
- * Blocks are kept in PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE across restarts.
- *
- * Why: edu's Studio ran as another Roblox user than its panel showed and voided Jungle Base runs again once its
- *   half-hour fault ran out, or whenever no other machine was free (2026-12-07).
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS = true;
-
-/**
- * The file in the gateway's data folder that holds the account blocks (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS):
- * {blocks: [{project, machine, userId, account, since, failed, example}]}. A block with userId null takes the first
- * account read there afterwards as the blocked one, so it fails closed.
- *
- * Why: a gateway restart (every update) would otherwise drop a block and send the game back to the machine.
- * Applies to: run_playtest
- */
-export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE = 'asset-account-blocks.json';

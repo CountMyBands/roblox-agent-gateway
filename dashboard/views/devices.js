@@ -23,10 +23,6 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** What to do when a machine fails a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS): one short line. */
-export const ASSET_FAULT_FIX = 'Its playtests go to other machines. Restart Studio there and check its account.';
-/** A machine card's note for a game whose assets fail there: "Can't load Jungle Base's assets". @param {{project: string}} f */
-export const assetFaultTitle = (f) => `Can't load ${f.project}'s assets`;
 
 /**
  * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
@@ -357,7 +353,6 @@ export function machineProblems(m, now = Date.now()) {
   for (const it of machineIssues(m)) {
     out.push({ key: it.key, level: 'needs', line: NEEDS_LINE[it.key] ?? it.title, button: it.fix === 'restart' ? null : it.fix ?? (it.key === 'studioMcpOff' || it.key === 'mcpOff' ? 'turnOnMcp' : null), since: it.since, tech: [it.line, ...it.tech].filter((t) => t && t !== NEEDS_LINE[it.key]) });
   }
-  for (const f of m.assetFaults ?? []) out.push({ key: `assets:${f.project}`, level: 'needs', line: assetFaultTitle(f), button: 'activity', since: f.since ?? null, tech: [ASSET_FAULT_FIX, f.example].filter(Boolean) });
   // MACHINES_STALE_LINK_RESTART: Studio updated under its link, which restarts by itself once its runs end.
   if (m.linkRefresh) out.push({ key: 'linkRefresh', level: 'fixing', line: m.linkRefresh.card || 'Restarts after runs', button: null, since: m.linkRefresh.since ?? null, tech: [m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : ''].filter(Boolean) });
   // The display there is asleep: test copies go to other machines until it wakes; nothing is waiting on the user.
