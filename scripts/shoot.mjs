@@ -48,7 +48,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'rag-shoot-'));
 const chrome = spawn(o.chrome, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars',
   '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--window-size=${o.width},${o.height}`, '--force-device-scale-factor=1', 'about:blank',
-], { stdio: 'ignore' });
+], { stdio: 'ignore', windowsHide: true });
 
 async function cleanup() {
   try { chrome.kill(); } catch { /* gone */ }

@@ -50,23 +50,23 @@ const urlFile = path.join(stateDir, 'demo-urls.json');
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const git = (/** @type {string} */ cwd, /** @type {string[]} */ a) => {
-  const r = spawnSync('git', a, { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${(r.stderr || r.stdout || '').trim()}`);
   return r.stdout.trim();
 };
 const alive = (/** @type {number} */ pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const readPid = () => { try { return Number(fs.readFileSync(pidFile, 'utf8')) || null; } catch { return null; } };
 const killTree = (/** @type {number} */ pid) => {
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
   else { try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } } }
 };
 const tailnetAddress = () => {
-  const r = spawnSync('tailscale', ['ip', '-4'], { encoding: 'utf8' });
+  const r = spawnSync('tailscale', ['ip', '-4'], { encoding: 'utf8', windowsHide: true });
   const ip = r.status === 0 ? r.stdout.trim().split(/\s+/)[0] : '';
   return /^100\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
 };
 const tailnetName = () => {
-  const r = spawnSync('tailscale', ['status', '--json'], { encoding: 'utf8' });
+  const r = spawnSync('tailscale', ['status', '--json'], { encoding: 'utf8', windowsHide: true });
   try { return String(JSON.parse(r.stdout).Self.DNSName || '').replace(/\.$/, '') || null; } catch { return null; }
 };
 

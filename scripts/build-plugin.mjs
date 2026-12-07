@@ -11,10 +11,10 @@ import path from 'node:path';
 import { PLUGIN_BUILD, PLUGIN_BUILD_INFO, PLUGIN_PROJECT, configSpan, modelHash, sourceHash } from '../src/features/rojo/plugin/model.js';
 
 const rojo = process.env.ROJO || 'rojo';
-const version = execFileSync(rojo, ['--version'], { encoding: 'utf8' }).trim();
+const version = execFileSync(rojo, ['--version'], { encoding: 'utf8', windowsHide: true }).trim();
 fs.mkdirSync(path.dirname(PLUGIN_BUILD), { recursive: true });
 const temp = `${PLUGIN_BUILD}.part.rbxmx`;
-execFileSync(rojo, ['build', PLUGIN_PROJECT, '-o', temp], { stdio: 'inherit' });
+execFileSync(rojo, ['build', PLUGIN_PROJECT, '-o', temp], { stdio: 'inherit', windowsHide: true });
 const xml = fs.readFileSync(temp, 'utf8');
 configSpan(xml); // the install must find the one GatewayConfig module to write
 fs.renameSync(temp, PLUGIN_BUILD);

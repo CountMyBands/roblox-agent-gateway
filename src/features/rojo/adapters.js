@@ -132,7 +132,7 @@ export function isRojoProcess(pid) {
         resolve(!error && /^"rojo(-[0-9a-f]+)?(\.exe)?"/im.test(String(stdout).trim()));
       });
     } else {
-      execFile('ps', ['-p', String(pid), '-o', 'comm='], (error, stdout) => resolve(!error && /(^|\/)rojo(-[0-9a-f]+)?$/m.test(String(stdout).trim())));
+      execFile('ps', ['-p', String(pid), '-o', 'comm='], { windowsHide: true }, (error, stdout) => resolve(!error && /(^|\/)rojo(-[0-9a-f]+)?$/m.test(String(stdout).trim())));
     }
   });
 }
