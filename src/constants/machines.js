@@ -17,6 +17,20 @@
 export const MACHINES_NAME_PATTERN = '^[A-Za-z0-9-]+$';
 
 /**
+ * How often (ms) the gateway asks a connected machine's Studio MCP for its tools again while the list it gave is empty.
+ * It also re-reads the list whenever Studio MCP says it changed (its tools.listChanged notification).
+ *
+ * Why: Studio MCP lists its tools only once a Studio has connected to it. Right after a gateway restart a machine's
+ * link can come up before its Studio reconnects: the list is empty, and the gateway kept that until the next reconnect.
+ * On 2026-12-07 'home' sat at 0 tools for hours while Studio MCP there offered 41: no place could be read from its
+ * window, so Devices hid Restart and greyed Publish ("The gateway doesn't know which place this window has open").
+ * v2: none (v2 read the list once per connect)
+ * Learned from: the user, 2026-12-07 ("how come theres no restart button", "wtf does this mean")
+ * Applies to: tools, Devices
+ */
+export const MACHINES_EMPTY_TOOLS_RELIST_MS = 15_000;
+
+/**
  * Accept malformed Studio tool schemas.
  *
  * Why: Some Studio MCP builds put junk keys such as __hidden_json_table into tool schemas, which strict MCP validation would reject.

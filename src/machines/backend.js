@@ -13,13 +13,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
-import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
+import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 import { createStudioMcpResolver } from './studioMcpPath.js';
@@ -253,6 +253,10 @@ export class Backend {
         this.backoff = null;
         this.announcedDown = false;
         this.activity.event({ type: 'machine', machine: this.id, message: `connected (${this.tools.length} tools)` });
+        // Studio MCP lists its tools only once a Studio has connected to it, and says when that changes
+        // (tools.listChanged): re-read the list then, and while it is empty (MACHINES_EMPTY_TOOLS_RELIST_MS).
+        client.setNotificationHandler(ToolListChangedNotificationSchema, () => { void this.#relistTools(client, generation, 'Studio MCP said its tools changed'); });
+        if (!this.tools.length) this.#relistWhileEmpty(client, generation);
         return true;
       } catch (e) {
         const closing = discard(); // retires the link at once; the process may take a moment to end
@@ -290,6 +294,34 @@ export class Backend {
       });
     }
     return command;
+  }
+
+  /**
+   * Reads the tool list again on the same link (a Studio connected to Studio MCP after the gateway did); Activity says
+   * when the count changes. Nothing happens once the link was replaced or the machine went down.
+   * @param {Client} client @param {number} generation @param {string} why @returns {Promise<boolean>} true once it has tools
+   */
+  async #relistTools(client, generation, why) {
+    if (generation !== this.generation || this.client !== client || this.state !== 'connected') return false;
+    let tools;
+    try { tools = await this.#listTools(client); } catch { return false; }
+    if (generation !== this.generation || this.client !== client) return false;
+    if (tools.length !== this.tools.length) {
+      this.activity.event({ type: 'machine', machine: this.id, message: `tool list now ${tools.length} tools (was ${this.tools.length}): ${why}` });
+    }
+    this.tools = tools;
+    this.#writeCache();
+    return tools.length > 0;
+  }
+
+  /** A link that came up with no tools is asked again every MACHINES_EMPTY_TOOLS_RELIST_MS until it has some. @param {Client} client @param {number} generation */
+  #relistWhileEmpty(client, generation) {
+    const timer = setTimeout(async () => {
+      if (generation !== this.generation || this.client !== client) return;
+      if (this.tools.length || await this.#relistTools(client, generation, 'it had none at connect')) return;
+      this.#relistWhileEmpty(client, generation);
+    }, MACHINES_EMPTY_TOOLS_RELIST_MS);
+    timer.unref?.();
   }
 
   /** @param {Client} client @returns {Promise<Tool[]>} */
