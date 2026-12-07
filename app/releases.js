@@ -24,7 +24,7 @@ import path from 'node:path';
 import express from 'express';
 import { compareVersions, sha256File } from './updater.js';
 import {
-  UPDATES_CHANNEL, UPDATES_CHECK_MINUTES, UPDATES_DEVICES_MATCH_HUB, UPDATES_ENABLED, UPDATES_FETCH_TIMEOUT_MS, UPDATES_KEEP_VERSIONS, UPDATES_RENAME_DELAY_MS, UPDATES_RENAME_TRIES, UPDATES_REPO, UPDATES_SOURCE,
+  UPDATES_CHANNEL, UPDATES_CHECK_MINUTES, UPDATES_DEVICES_MATCH_HUB, UPDATES_FETCH_TIMEOUT_MS, UPDATES_KEEP_VERSIONS, UPDATES_RENAME_DELAY_MS, UPDATES_RENAME_TRIES, UPDATES_REPO, UPDATES_SOURCE,
 } from '../src/constants/app.js';
 import { DEVICES_UPDATES_ASSET_NAME_PATTERN, DEVICES_UPDATES_GH_PATH } from '../src/constants/devices.js';
 
@@ -103,11 +103,11 @@ export async function renameWhenFree(from, to, { tries = UPDATES_RENAME_TRIES, d
  *   log?: (entry: {type: string, message: string, level?: string}) => void,
  * }} o
  *   releases: a ghReleases-like source (tests); default: ghReleases(UPDATES_REPO, run) when a runner is given;
- *   enabled: default UPDATES_ENABLED (and a source to fetch from)
+ *   enabled: the updates.enabled setting (and a source to fetch from); repo: the updates.repo setting
  */
-export function createReleases({ dataDir, run = null, releases = null, enabled = UPDATES_ENABLED, log = () => {}, hubVersion = null }) {
+export function createReleases({ dataDir, run = null, releases = null, enabled = true, repo = UPDATES_REPO, log = () => {}, hubVersion = null }) {
   if (UPDATES_SOURCE !== 'ghCli') throw new Error(`releases come from '${UPDATES_SOURCE}', which the hub does not know`);
-  const source = releases ?? (run ? ghReleases(UPDATES_REPO, run) : null);
+  const source = releases ?? (run ? ghReleases(repo, run) : null);
   const on = Boolean(enabled && source);
   const root = path.join(dataDir, 'updates');
   /** @type {{dir: string, manifest: *}|null} the newest release that is fully downloaded and checked */
@@ -163,7 +163,7 @@ export function createReleases({ dataDir, run = null, releases = null, enabled =
   function summary() {
     return {
       enabled: on,
-      repo: UPDATES_REPO,
+      repo,
       channel: UPDATES_CHANNEL,
       latest: ready ? {
         version: ready.manifest.version, commit: ready.manifest.commit ?? null, publishedAt: ready.manifest.publishedAt ?? null,

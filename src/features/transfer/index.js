@@ -31,7 +31,7 @@ import { insertFolders, readInsertFile } from './insert.js';
 import { SCRIPTS, fillLuau, luauString, luauStringList } from './luau.js';
 import { NETWORK_RELAY_INTERNAL_PORT } from '../../constants/network.js';
 import { besidePort } from '../../core/beside.js';
-import { DEVICES_TAILSCALE_PUBLISH, DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
+import { DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY } from '../../constants/devices.js';
 import {
   TRANSFER_CHECK_FORGET_GONE_STUDIOS, TRANSFER_CHECK_KEEP_WORKING, TRANSFER_CHECK_RECHECK_MS, TRANSFER_CHECK_RETRY_MS, TRANSFER_CHECK_SKIP_TEST_COPIES,
   TRANSFER_CHECK_WAIT_FOR_FORWARD, TRANSFER_INLINE_ALLOWED, TRANSFER_INLINE_COPY_CHUNK_CHARS, TRANSFER_INLINE_PASTE_CHUNK_CHARS,
@@ -695,7 +695,7 @@ export function createFeature(ctx) {
   /**
    * Learns this PC's tailnet address (MagicDNS name, else its 100.x IP) and
    * publishes the relay port to the tailnet with tailscale serve
-   * (DEVICES_TAILSCALE_PUBLISH). Never while v3 is built beside the live
+   * (devices.tailscalePublish). Never while v3 is built beside the live
    * gateway (TRANSFER_RELAY_V3_DEV_PORT), since that changes this PC's Tailscale settings.
    */
   async function initNetwork() {
@@ -712,7 +712,7 @@ export function createFeature(ctx) {
       if (host) discoveredPublicUrl = `http://${host}:${advertisedPort}`;
       else activity.event({ type: 'transfer', message: 'no Tailscale address found; remote machines reach the relay only through their SSH forward' });
     }
-    if (!DEVICES_TAILSCALE_PUBLISH) { tailscaleState = 'disabled'; return; }
+    if (rules.get('devices.tailscalePublish') !== true) { tailscaleState = 'disabled'; return; }
     if (advertisedPort === TRANSFER_RELAY_V3_DEV_PORT) {
       tailscaleState = 'skipped: built beside the live gateway';
       activity.decide({ constant: 'transfer.TRANSFER_RELAY_V3_DEV_PORT', action: 'skip', summary: 'Did not publish the relay on the tailnet: v3 runs beside the live gateway', detail: { port: advertisedPort } });

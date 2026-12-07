@@ -602,7 +602,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     const ports = doorwayPorts(registry.get('network.port'));
     doorway = deps.doorwayControl({ dataDir, ports, log });
     doorwayActive = await doorway.ensure();
-    releases = deps.createReleases({ dataDir, run: deps.run, hubVersion: version, log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
+    releases = deps.createReleases({ dataDir, run: deps.run, hubVersion: version, enabled: registry.get('updates.enabled') === true, repo: String(registry.get('updates.repo') ?? ''), log: (/** @type {*} */ entry) => { if (gw) gw.activity.event(entry); else log(entry.message); } });
     const started = deps.createGateway({
       machines: deps.loadMachines(machinesFile()),
       machinesFile: machinesFile(),

@@ -40,7 +40,7 @@
 // devices.canApprove. GET /api/connect tells a device's Connect window its
 // own agent address.
 //
-// Tailscale (DEVICES_TAILSCALE_PUBLISH): once the port is open on this PC the
+// Tailscale (devices.tailscalePublish): once the port is open on this PC the
 // hub runs `tailscale serve --bg --http=<port> http://127.0.0.1:<port>`
 // through the injected process runner, so apps reach it from anywhere on the
 // tailnet; it is unpublished only when the app quits
@@ -96,7 +96,7 @@ import { besidePort } from '../core/beside.js';
 import { Decision } from '../rules/decision.js';
 import { serverOptions } from '../tls/hubCert.js';
 import {
-  DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER, DEVICES_TAILSCALE_PUBLISH,
+  DEVICES_AGENT_MCP_PORT, DEVICES_AGENT_MCP_V3_DEV_PORT, DEVICES_HUB_URL_PREFER, DEVICES_ROUTE_ORDER,
   DEVICES_TAILSCALE_UNPUBLISH_ON_QUIT_ONLY, DEVICES_HEARTBEAT_MS, DEVICES_HELLO_TIMEOUT_MS, DEVICES_HUB_DRIVEN_ONLY_TEXT, DEVICES_INFO_TIMEOUT_MS, DEVICES_LAN_PREFER_ADAPTERS,
   DEVICES_LAN_PRIVATE_RANGES, DEVICES_LAN_SKIP_ADAPTERS, DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_CHUNK_BYTES, DEVICES_LINK_NEEDS_TOKEN_TEXT,
   DEVICES_LINK_PATH, DEVICES_LINK_TLS, DEVICES_LISTEN_RETRY_MS, DEVICES_MAX_MESSAGE_MB, DEVICES_MAX_MESSAGE_MB_TEXT, DEVICES_MISSED_HEARTBEATS, DEVICES_PORT,
@@ -1038,13 +1038,13 @@ export function createDeviceLink({ machines, activity, rules, authorize, pairing
   };
 
   /**
-   * Publishes the device port on the tailnet (DEVICES_TAILSCALE_PUBLISH), as
+   * Publishes the device port on the tailnet (the devices.tailscalePublish setting), as
    * v2 did: this PC's MagicDNS name (tailscale serve answers only for it,
    * never the raw 100.x address), then `tailscale serve --bg`. Connected apps
    * are told the new route at once.
    */
   async function publish() {
-    if (!DEVICES_TAILSCALE_PUBLISH) { tailnet.state = 'disabled'; return; }
+    if (rules.get('devices.tailscalePublish') !== true) { tailnet.state = 'disabled'; return; }
     if (tailscale.skip) {
       tailnet.state = 'skipped';
       activity.decide({ constant: tailscale.skip.constant, action: 'skip', summary: `Did not publish the device port on the tailnet: ${tailscale.skip.why}`, detail: { port: listening.port } });

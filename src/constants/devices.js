@@ -1089,19 +1089,6 @@ export const DEVICES_UPDATES_ASSET_NAME_PATTERN = '^[A-Za-z0-9._-]+$';
 export const DEVICES_PORT = 4760;
 
 /**
- * Publish on your tailnet.
- *
- * Why: Runs 'tailscale serve' at start so devices can reach the hub away from home and remote Studios can reach the copy relay; it changes this PC's Tailscale settings.
- * Same for everyone: fundamental to how the app works: devices and remote Studios reach the hub over the tailnet.
- * v2: lib/devices.js:705-718, 749; server.js:757,1093-1096, 2938, 2944, 2953-2966 (devices.tailscale / transfer.tailscale; was also transfer.tailscale.publish)
- * Learned from: 3c6e053
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
- * Applies to: Devices, list_devices, dashboard, copy_instance, paste_instance, insert_instance
- * Was the rule devices.tailscale.publish (a setting until 2026-12-04).
- */
-export const DEVICES_TAILSCALE_PUBLISH = true;
-
-/**
  * Devices report system info.
  *
  * Why: Host name, user name, CPU, memory and uptime are sent to the hub for list_devices.

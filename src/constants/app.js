@@ -527,27 +527,11 @@ export const APP_NOTIFY_SIGN_IN = true;
 export const APP_NOTIFY_UPDATING = true;
 
 /**
- * Fetch app updates.
+ * The app's own release repository: the default of the updates.repo setting, and where npm run release publishes.
  *
- * Why: The hub fetches new releases so every paired device can update from it.
- * Same for everyone: the hub always fetches releases so every device can update from it.
- * v2: server.js:2965-2977 (updates.enabled)
- * Learned from: 3c6e053
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
- * Applies to: Updates
- * Was the rule updates.enabled (a setting until 2026-12-04).
- */
-export const UPDATES_ENABLED = true;
-
-/**
- * Release repository.
- *
- * Why: Where the hub looks for new app releases, through its own GitHub CLI login; it is a private GitHub repository.
- * Same for everyone: where releases come from is the app's own, not a preference.
+ * Why: Releases of this app are published there; a hub fetches from the updates.repo setting, which starts here.
  * v2: lib/updates.js:17 (updates.repo)
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
- * Applies to: Updates
- * Was the rule updates.repo (a setting until 2026-12-04).
+ * Applies to: Updates, npm run release
  */
 export const UPDATES_REPO = 'CountMyBands/roblox-agent-gateway';
 

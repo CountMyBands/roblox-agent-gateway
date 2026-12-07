@@ -30,8 +30,9 @@ export const PAGES = {
     ],
   },
   rojo: { title: 'Rojo', group: 'Rules', icon: 'rojo', sections: [{ title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] }] },
-  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan'] }] },
+  network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan', 'devices.tailscalePublish'] }] },
   storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
+  updates: { title: 'Updates', group: 'System', icon: 'refresh', sections: [{ title: 'App updates for devices', rows: ['updates.enabled', 'updates.repo'] }] },
   // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
   // starts from, in the machine page's own order; each machine page can set its own (grey = the same as here).
   all: {
@@ -133,6 +134,9 @@ const LINE = {
   'health.callTimeoutMs': 'How long one call to Studio may take.',
   'health.probeTimeoutMs': 'A slow answer to a short check means Studio is stuck.',
   'devices.allowLan': 'Fastest at home. Off keeps devices on your tailnet.',
+  'devices.tailscalePublish': 'Reach the hub away from home. Changes Tailscale here.',
+  'updates.enabled': 'Paired machines update from the hub.',
+  'updates.repo': 'Where releases come from, as owner/name.',
   'data.recordings.keepDays': 'Playtest videos on the hub. 0 keeps them forever.',
   'data.images.keepDays': 'Screenshots and other images tools return.',
   'transfer.insert.allowedFolders': 'Agents load model files from the hub\'s disk only from these.',
@@ -1057,7 +1061,7 @@ export async function mount(ctx) {
       !shows.machines ? null : ms.map((m) => item(`#/settings/machine/${encodeURIComponent(m.id)}`, icon(machineIcon(m)), m.name, !q && routeMachine()?.id === m.id,
         m.signedOut ? h('span', { class: 'dot bad', title: 'Signed out of Roblox Studio' }) : m.hub ? h('span', { class: 'tag set-hub' }, 'Hub') : !m.enabled ? h('span', { class: 'set-off' }, 'off') : null)),
       shows.add ? item('#/add-machine', icon('plus'), 'Add a machine', false, null) : null,
-      h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'),
+      h('div', { class: 'set-nav-h' }, 'System'), page('network'), page('storage'), page('updates'),
       // Recent changes (with Undo) lives here; the user removed the "N changed from default" footer (2026-12-04).
       item('#/settings/changes', icon('activity'), 'Recent changes', !q && r.page === 'changes', null));
   }

@@ -161,8 +161,8 @@ const ROJO = {
 // "updates" (lib/updates.js DEFAULT_UPDATES_CONFIG; enabled at server.js:2979)
 /** @type {Table} */
 const UPDATES = {
-  enabled: { rules: 'app.UPDATES_ENABLED', convert: on },
-  repo: 'app.UPDATES_REPO',
+  enabled: { rules: 'updates.enabled', convert: on },
+  repo: 'updates.repo',
   checkMinutes: 'app.UPDATES_CHECK_MINUTES',
   keepVersions: 'app.UPDATES_KEEP_VERSIONS',
 };
@@ -177,7 +177,7 @@ const DEVICES_BLOCK = {
   restartMaxMs: 'devices.DEVICES_LOCAL_CLIENT_RESTART_MAX_MS',
   maxLogLines: 'devices.DEVICES_MAX_LOG_LINES',
   allowLan: { special: true }, // devices.json's allowLan wins over it
-  tailscale: { special: true }, // with transfer.tailscale: one rule, DEVICES_TAILSCALE_PUBLISH
+  tailscale: { special: true }, // with transfer.tailscale: one rule, devices.tailscalePublish
 };
 
 // "doorway" (electron/main.cjs:124-133)
@@ -195,7 +195,7 @@ const TRANSFER = {
   port: 'transfer.TRANSFER_RELAY_PORT',
   token: { secret: 'Transfer relay token', name: TRANSFER_RELAY_TOKEN_SECRET_NAME },
   publicUrl: 'transfer.TRANSFER_PUBLIC_URL',
-  tailscale: { special: true }, // with devices.tailscale: one rule, DEVICES_TAILSCALE_PUBLISH
+  tailscale: { special: true }, // with devices.tailscale: one rule, devices.tailscalePublish
 };
 
 // "insertInstance" (server.js:1415-1419)
@@ -443,10 +443,10 @@ export function importV2(dir, registry) {
 
   // v2 settings merged into one v3 rule or constant. Carried when nothing is
   // lost; a combination v3 can't hold goes to unmapped, saying what changes.
-  // devices.tailscale + transfer.tailscale → DEVICES_TAILSCALE_PUBLISH (always
-  // on in v3). v2 published the device port unless either was false, the
+  // devices.tailscale + transfer.tailscale → devices.tailscalePublish (one
+  // switch in v3). v2 published the device port unless either was false, the
   // relay unless transfer.tailscale was false; any false goes to unmapped.
-  const PUBLISH = 'devices.DEVICES_TAILSCALE_PUBLISH';
+  const PUBLISH = 'devices.tailscalePublish';
   const devTs = isObject(cfg.devices) && 'tailscale' in cfg.devices ? on(cfg.devices.tailscale) : null;
   const relayTs = isObject(cfg.transfer) && 'tailscale' in cfg.transfer ? on(cfg.transfer.tailscale) : null;
   if (devTs !== null || relayTs !== null) {

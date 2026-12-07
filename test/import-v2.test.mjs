@@ -258,18 +258,20 @@ test('a value fixed in code: a v2 value equal to the constant is reported, any o
   assert.deepEqual(Object.keys(r.values.global).filter((k) => k.startsWith('studio.')), [], 'nothing carried for the constants');
 });
 
-test('devices.tailscale and transfer.tailscale: v3 always publishes on the tailnet, so any off goes to unmapped', () => {
+test('devices.tailscale and transfer.tailscale: one switch in v3 (devices.tailscalePublish), off when either was off', () => {
   const publish = (devices, transfer) => {
     const r = run(tmpFolder({ ...BASE, ...(devices === undefined ? {} : { devices: { tailscale: devices } }), ...(transfer === undefined ? {} : { transfer: { tailscale: transfer } }) }));
-    return { line: line(r, 'devices.DEVICES_TAILSCALE_PUBLISH'), unmapped: r.unmapped.filter((u) => /tailscale/.test(u.key)).map((u) => [u.key, u.reason]) };
+    return { line: line(r, 'devices.tailscalePublish'), value: r.values.global?.['devices.tailscalePublish'], unmapped: r.unmapped.filter((u) => /tailscale/.test(u.key)).map((u) => [u.key, u.reason]) };
   };
-  assert.deepEqual(publish(), { line: undefined, unmapped: [] }, 'unset: the constant');
+  assert.deepEqual(publish(), { line: undefined, value: undefined, unmapped: [] }, 'unset: the default');
   assert.deepEqual(publish(true, true).unmapped, []);
   assert.equal(publish(true, true).line.changed, false);
-  const fixed = 'fixed in code (constants/devices.js DEVICES_TAILSCALE_PUBLISH)';
-  assert.deepEqual(publish(undefined, false).unmapped, [['transfer.tailscale', fixed]]);
-  assert.deepEqual(publish(false, false).unmapped, [['devices.tailscale + transfer.tailscale', fixed]]);
-  assert.deepEqual(publish(false, undefined).unmapped, [['devices.tailscale', fixed]]);
+  for (const [devices, transfer] of [[undefined, false], [false, false], [false, undefined]]) {
+    const out = publish(devices, transfer);
+    assert.deepEqual(out.unmapped, [], `${devices}/${transfer}: carried, nothing left behind`);
+    assert.equal(out.line.value, false, `${devices}/${transfer}: off`);
+  }
+  assert.match(publish(undefined, false).line.note, /transfer\.tailscale: false also stopped publishing the device port/);
 });
 
 test("v2's approval switches land on the per-type rules; every combination carries exactly", () => {
