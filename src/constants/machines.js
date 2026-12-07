@@ -458,3 +458,62 @@ export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
  * Applies to: Devices (machine card and panel)
  */
 export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after runs', word: 'Studio updated', rest: 'Its link restarts by itself when its runs end.' });
+
+/**
+ * A playtest machine whose display is asleep takes no new test copies (a Decision), and Devices shows a grey note
+ * (MACHINES_DISPLAY_ASLEEP_NOTE). The state comes from Studio's own log lines (MACHINES_DISPLAY_PATTERN_OFF and _ON),
+ * read every MACHINES_DISPLAY_CHECK_EVERY_MS from the machine's newest Studio logs: the newest line says. While no
+ * Studio runs there, nothing logs a change, so an "off" counts only for MACHINES_DISPLAY_OFF_HOLDS_MS after it.
+ *
+ * Why: with its display asleep, Windows throttles Studio's Play: home's play server fell from 240-300 Hz to about
+ *   65 Hz, characters stopped moving, face sheets timed out, screen_capture got no answer for 90 s and set off
+ *   "every Studio stopped responding" restarts, and copies were closed before they connected.
+ * Learned from: 2026-12-07 (home from 19:20Z, its display off after 5 min idle; edu from 18:12Z, after 10 min)
+ * Applies to: the test copy pick (open_test_copy, run_playtest), Devices
+ */
+export const MACHINES_DISPLAY_ASLEEP_SKIPS = true;
+
+/**
+ * Studio's log line when the display turns off, and when it turns on (regular expressions), for
+ * MACHINES_DISPLAY_ASLEEP_SKIPS. Studio logs the state when it starts too.
+ *
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_PATTERN_OFF = 'StudioHardwareSleepListenerLog\\] onMonitorOff';
+
+/** The "display on" line, for MACHINES_DISPLAY_PATTERN_OFF. Platform fact (Studio, Roblox or the OS). Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS */
+export const MACHINES_DISPLAY_PATTERN_ON = 'StudioHardwareSleepListenerLog\\] onMonitorOn';
+
+/**
+ * How often (ms) each playtest machine's display state is read, for MACHINES_DISPLAY_ASLEEP_SKIPS.
+ *
+ * Why: one short log read per machine a minute is cheap, and a minute of copies on a sleeping display costs more.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_CHECK_EVERY_MS = 60_000;
+
+/**
+ * Newest Studio logs read for the display state (MACHINES_DISPLAY_ASLEEP_SKIPS): each running Studio writes its own.
+ *
+ * Why: a playtest machine runs up to four copies, each with a server and clients in Play.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_LOGS_TO_SCAN = 8;
+
+/**
+ * How long (ms) a logged "display off" holds once no Studio runs on the machine (MACHINES_DISPLAY_ASLEEP_SKIPS):
+ * nothing logs the display waking then, so after this the state is unknown and the next copy may go there.
+ *
+ * Why: a machine must never stay passed over for good just because no Studio was left to see its display wake.
+ * Applies to: MACHINES_DISPLAY_ASLEEP_SKIPS
+ */
+export const MACHINES_DISPLAY_OFF_HOLDS_MS = 20 * 60_000;
+
+/**
+ * Devices' grey note while MACHINES_DISPLAY_ASLEEP_SKIPS passes a machine over: the card's line and the panel's line.
+ *
+ * Why: the user 2026-12-05 wants grey when nothing needs him and short captions; other machines take the copies.
+ * Applies to: Devices (machine card and panel)
+ */
+export const MACHINES_DISPLAY_ASLEEP_NOTE = Object.freeze({ card: 'Display asleep', word: 'Display asleep', rest: 'Test copies go to other machines until it wakes.' });

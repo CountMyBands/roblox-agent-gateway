@@ -91,6 +91,7 @@ import {
  * @property {(machine: string, studios: {id: string, name: string|null}[]) => void} [noteListed]  every Studio list, to the studios feature
  * @property {(o: {machine: string, studio: string, tool: string, error: string}) => void} [callFailed]  a Studio call's error (MACHINES_STALE_LINK_RESTART)
  * @property {(machine: string) => boolean} [linkStale]  the machine waits for its link to restart: test copies pass it over (MACHINES_STALE_LINK_RESTART)
+ * @property {(machine: string) => boolean} [displayAsleep]  Studio logged the machine's display off: test copies pass it over (MACHINES_DISPLAY_ASLEEP_SKIPS)
  * @property {(targetStudioId: string, tool?: string, args?: Record<string, *>) => void} [touch]  test copies' idle clock; after the call, the tool and its arguments (TEST_COPIES_FLAG_UNPLAYED)
  * @property {(tool: string, result: ToolResult, args: Record<string, *>) => ToolResult} [saveImages]  saves every returned image on the hub
  * @property {{started: (t: StudioRef) => void, collect: (t: StudioRef, r: ToolResult) => Promise<ToolResult>, takeStoppedByPlay: (fullId: string) => ToolResult|null, beforeStart?: (t: StudioRef) => Promise<void>, startFailed?: (t: StudioRef) => void}} [recordings]
@@ -188,7 +189,7 @@ export class Router {
    * @param {{asked?: string|null, state?: Record<string, Partial<Pick<PickMachine, 'copies'|'queue'|'signIn'>>>}} [o]
    */
   pickPlaytestMachines({ asked, state = {} } = {}) {
-    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, ...state[b.id] }));
+    const machines = [...this.backends.values()].map((b) => ({ id: b.id, label: b.label, enabled: b.enabled, state: b.state, studioTools: (b.tools ?? []).some((/** @type {{name: string}} */ t) => t.name === PLAYTESTS_MACHINE_NEEDS_TOOL), linkStale: this.hooks.linkStale?.(b.id) === true, displayAsleep: this.hooks.displayAsleep?.(b.id) === true, ...state[b.id] }));
     return pickPlaytestMachines({ rules: this.rules, machines, hub: this.hub(), asked });
   }
 
