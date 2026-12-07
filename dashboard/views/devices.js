@@ -367,6 +367,8 @@ export function machineState(m, { studios, copies, rojo, hidden = 0, hub, now })
   }
   // Fine: the card's own lists say what is open, so no counts here; the Test copies box says "N of max" itself.
   void studios; void copies;
+  // MACHINES_STALE_LINK_RESTART: Studio updated under the link, which restarts by itself; nothing is waiting on the user.
+  if (m.linkRefresh) return { error: null, sub: `${m.linkRefresh.card || 'Restarts after runs'}${more}`, offline: false };
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: the last Studio there closed on its login dialog; nothing is waiting on the user.
   if (m.signIn === 'notSignedIn') return { error: null, sub: `Not signed in${more}`, offline: false };
   return { error: null, sub: more.replace(/^ · /, ''), offline: false };
@@ -1712,6 +1714,8 @@ export async function mount(ctx) {
             h('div', null, h('b', null, 'Studio signed out', m.signInSince ? h('span', { class: 'dv-alert-since' }, ` · ${ago(m.signInSince)}`) : null), h('div', null, 'Sign in to Roblox Studio there.'))) : null,
           m.signIn === 'notSignedIn' ? h('div', { class: 'dv-quiet-line' },
             h('b', null, 'Not signed in'), h('span', { class: 'muted' }, ' · Open Studio there and sign in.')) : null,
+          m.linkRefresh ? h('div', { class: 'dv-quiet-line', 'data-tip': m.linkRefresh.waitingFor?.length ? `Waiting for: ${m.linkRefresh.waitingFor.join('; ')}` : null },
+            h('b', null, m.linkRefresh.word || 'Studio updated'), h('span', { class: 'muted' }, ` · ${m.linkRefresh.rest || 'Its link restarts by itself when its runs end.'}`)) : null,
           // An app refused for its protocol has its own issue below ("Update app"), not this generic one.
           c.state.offline && c.state.error && m.health?.reason !== 'relayMisconfigured' ? h('div', { class: 'dv-alert' },
             h('span', { class: 'dot bad' }),

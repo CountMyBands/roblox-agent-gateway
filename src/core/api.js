@@ -362,6 +362,9 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         studioAccount: signIn.studioMcp?.summaryOf(b.id) ?? null,
         // Red alerts for this machine (Devices and the topbar): Studio's MCP server off, copies not connecting.
         alerts: machineAlerts(b.id),
+        // MACHINES_STALE_LINK_RESTART: its Studio updated under its link, which restarts by itself when its runs end
+        // (a grey note: {card, word, rest, since, waitingFor}), or null.
+        linkRefresh: b.state === 'connected' ? features.staleLinks?.noteOf?.(b.id) ?? null : null,
         // Its worst problem and the fix (features/deviceHealth): {reason, text, fix, since, also}, or null.
         health: health?.machineOf(b.id) ?? null,
         projects: [...groups.values()],

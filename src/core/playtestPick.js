@@ -39,6 +39,7 @@ const COPY_TOOL = 'open_test_copy';
  * @property {number} [copies]  test copies open there now
  * @property {number} [queue]   agents waiting in its playtest queues
  * @property {boolean} [studioTools]  it lists PLAYTESTS_MACHINE_NEEDS_TOOL (false: connected, but its Studio tools are not listed)
+ * @property {boolean} [linkStale]  its Studio link is older than its Studio and restarts once its runs end (MACHINES_STALE_LINK_RESTART)
  *
  * @typedef {object} Skipped
  * @property {string} machine
@@ -132,6 +133,8 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     if (checks.connected && m.state !== 'connected') return skip({ constant: 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN' }, `'${m.id}' is not connected`, { state: m.state });
     // PLAYTESTS_MACHINE_NEEDS_TOOL: connected, but with no Studio tools listed every call in a copy there is refused.
     if (checks.connected && m.studioTools === false) return skip({ constant: 'playtests.PLAYTESTS_MACHINE_NEEDS_TOOL' }, `'${m.id}' lists no ${PLAYTESTS_MACHINE_NEEDS_TOOL} yet (its Studio tools are not listed)`, { tool: PLAYTESTS_MACHINE_NEEDS_TOOL });
+    // MACHINES_STALE_LINK_RESTART: every call there answers "Client proxy is out of date" until its link restarts.
+    if (checks.connected && m.linkStale) return skip({ constant: 'machines.MACHINES_STALE_LINK_RESTART' }, `'${m.id}' waits for its Studio link to restart (its Studio updated)`, {});
     if (m.signIn === 'signed_out') return skip({ constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES' }, `'${m.id}' is signed out of Studio`, { signedOut: fill(SIGN_IN_ONLY_USER_CLEARS_TEXT, { machine: m.id }) });
     const limit = rules.get('testCopies.maxPerMachine', ctx);
     const open = m.copies ?? 0;

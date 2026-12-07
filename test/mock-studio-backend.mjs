@@ -23,9 +23,13 @@
 //   MOCK_LIST_CHANGED_SILENT=1 with MOCK_TOOLS_AFTER_MS: never says so (the gateway must ask again by itself)
 //   MOCK_ROJO=1        execute_luau answers rojo_connect's plugin script as the Rojo Multiplex
 //                      plugin (automation version 2) would, keeping each Studio's connected project
+//   MOCK_STALE_PROXY_FILE a path: once a file there is newer than this process (Studio updated under
+//                      this link), every Studio call fails with Studio MCP's "Client proxy is out of
+//                      date" error; a link started after it (a restart) answers again
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
+import fs from 'node:fs';
 
 const NAME = process.env.MOCK_NAME || 'mock';
 const STUDIOS = JSON.parse(process.env.MOCK_STUDIOS || '[{"id":"alpha","name":"Alpha"},{"id":"beta","name":"Beta"}]');
@@ -39,6 +43,12 @@ const states = new Map();
 const stateOf = (id) => states.get(id) || { mode: 'Edit', available: ['Edit'] };
 const requests = new Map();
 const rojo = new Map();
+const STARTED = Date.now();
+/** MOCK_STALE_PROXY_FILE: Studio updated after this link started. */
+const staleProxy = () => {
+  const f = process.env.MOCK_STALE_PROXY_FILE;
+  try { return Boolean(f) && fs.statSync(f).mtimeMs > STARTED; } catch { return false; }
+};
 
 /** rojo_connect's plugin script (MOCK_ROJO=1), or null for any other script. */
 function rojoPlugin(args) {
@@ -111,6 +121,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     return text({ studios: STUDIOS.map((s) => ({ id: s.id, ...(s.name !== undefined ? { name: s.name } : {}) })) });
   }
   if (params.name === 'set_active_studio') return text('legacy pointer moved', false);
+  if (staleProxy()) throw new McpError(ErrorCode.InternalError, 'Client proxy is out of date, restart to update');
   const target = STUDIOS.find((s) => s.id === args.studio_id);
   if (!target) return text(`Studio ${args.studio_id} not found`, true);
   while (target.stuck) await sleep(1000);

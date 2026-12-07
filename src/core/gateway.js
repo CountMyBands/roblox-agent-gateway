@@ -41,6 +41,7 @@ import { createMachineRegistry } from '../machines/registry.js';
 import { createSshAdd } from '../machines/sshAdd.js';
 import { createPairing } from '../machines/pairing.js';
 import { createDeviceLink } from '../machines/deviceLink.js';
+import { StaleLinks } from '../machines/staleLinks.js';
 import { createAgentEndpoint } from './agentEndpoint.js';
 import { ownerOf } from './clients.js';
 import { createRulesApplier } from './rulesApplied.js';
@@ -479,6 +480,22 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     }),
   });
 
+  // MACHINES_STALE_LINK_RESTART: a machine whose Studio updated under its link ("Client proxy is out of date") takes no
+  // new test copies, and its link restarts by itself once no copy is in Play, no run_playtest copy and no Studio opening there.
+  const staleLinks = new StaleLinks({
+    backends: router.backends, activity, ...(deps.now ? { now: deps.now } : {}),
+    busy: (machine) => {
+      const on = `${machine}:`;
+      const plays = Object.entries(playtests.playtests.summary() ?? {})
+        .filter(([fullId, q]) => fullId.startsWith(on) && (q?.holder || q?.waiting?.length))
+        .map(([fullId, q]) => `${q?.holder?.label ?? 'a playtest waiting'} in ${fullId}`);
+      const runs = scripted.summary().machines.find((x) => x.machine === machine)?.running ?? 0;
+      const opening = (L.launcher.summary?.().active ?? []).filter((l) => String(l.key ?? '').startsWith(`${machine}|`)).length;
+      return [...plays, ...(runs ? [`run_playtest copies: ${runs}`] : []), ...(opening ? [`Studios opening: ${opening}`] : [])];
+    },
+    changed: () => scripted.machinesChanged(),
+  });
+
   const features = [studios, playtests, signIn, L, rojo, testCopies, U, transfer, images, deviceTools, scripted, status, deviceHealth];
   router.use({
     tools: features.flatMap((f) => /** @type {*} */ (f.tools)),
@@ -488,6 +505,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       touch: (id, tool, args) => testCopies.copies.touch(id, tool, args),
       saveImages: images.save,
       recordings: images.recordings,
+      callFailed: (o) => { staleLinks.note(o); },
+      linkStale: (machine) => staleLinks.isStale(machine),
     },
   });
 
@@ -509,7 +528,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.
@@ -542,6 +561,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   /** @param {{quitting?: boolean}} [o] */
   async function stopAll({ quitting = false } = {}) {
     unsubscribe();
+    staleLinks.stop();
     // Each step has a time limit (HEALTH_STOP_STEP_TIMEOUT_MS): one stop that never settles must not hang an update.
     await stopStep('the device link', () => devices.close({ quitting }), { activity });
     for (const f of [...features].reverse()) {
@@ -555,7 +575,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     rules, store, activity, router, server, secrets, leases, auth, adding,
     /** The device link (machines/deviceLink.js): machines paired by code, through their app. */
     devices,
-    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth },
+    features: { studios, playtests, signIn, launch: L, rojo, testCopies, uploads: U, transfer, images, devices: deviceTools, scripted, status, keys, deviceHealth, staleLinks },
     /** The per-install admin token, for the app shell and its dashboard window only. */
     adminToken: () => adminToken,
     /** @type {Map<string, Backend>} */

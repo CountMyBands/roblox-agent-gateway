@@ -107,6 +107,9 @@ test('machine headers: Signed out and Unreachable are errors (red border, dot, w
   // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is quiet.
   const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
   assert.deepEqual([quiet.error, quiet.sub], [null, 'Not signed in']);
+  // MACHINES_STALE_LINK_RESTART: Studio updated under the link, which restarts by itself: a grey line, never an error.
+  const updating = D.machineState({ ...base, linkRefresh: { card: 'Restarts after runs', word: 'Studio updated', rest: 'x', since: null, waitingFor: [] } }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.deepEqual([updating.error, updating.sub, updating.offline], [null, 'Restarts after runs', false]);
   assert.equal(down.offline, true);
   assert.ok(!down.pairAgain);
   const rejected = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, reason: 'pairingRejected', reasonSince: new Date(Date.now() - 3 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });

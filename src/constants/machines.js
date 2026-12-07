@@ -401,3 +401,60 @@ export const MACHINES_SSH_FAILURES_TEXT = 'SSH failed. Run ssh {user}@{host} her
  * Applies to: Devices, Settings, gateway_status
  */
 export const MACHINES_DEVICE_LINK_WAITING_MESSAGE = "machine '{machine}' is reached through its gateway app, which is not connected to the hub";
+
+/**
+ * A machine whose Studio link is older than its Studio is fixed by restarting that link, by itself, once nothing runs
+ * there. Studio updates itself under a running link, and from then on Studio MCP answers every call "Client proxy is out
+ * of date, restart to update" (MACHINES_STALE_LINK_PATTERN). The first such answer marks the machine (a Decision): new
+ * test copies pass it over, Devices shows a grey note (MACHINES_STALE_LINK_NOTE), and once it has no copy in Play, no
+ * run_playtest copy, no Studio opening and no call in flight, its link restarts (another Decision). Only that machine's
+ * link restarts; other machines and the gateway keep running. A link restarted another way clears the mark.
+ * false: the answer is passed on as it is and the link waits for someone to restart it.
+ *
+ * Why: edu's Studio updated under a running link; for an hour every run_playtest copy there failed before any test ran
+ * (edu:a30cbb17 and others), and its link waited for a person to notice and restart it between runs.
+ * v2: none
+ * Learned from: the playtest queue worker and the user's orchestrator, 2026-12-07 ("the gateway restarts that machine's
+ *   link by itself as soon as its runs drain")
+ * Applies to: every Studio tool call, the test copy pick (open_test_copy, run_playtest), Devices
+ */
+export const MACHINES_STALE_LINK_RESTART = true;
+
+/**
+ * What Studio MCP answers while a machine's link is older than its Studio (a regular expression, case-insensitive),
+ * for MACHINES_STALE_LINK_RESTART. Matched against the call's error text.
+ *
+ * Why: Studio MCP's own words, seen on edu ("MCP error -32603: Client proxy is out of date, restart to update").
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: every Studio tool call
+ */
+export const MACHINES_STALE_LINK_PATTERN = 'Client proxy is out of date';
+
+/**
+ * How often (ms) a machine marked by MACHINES_STALE_LINK_RESTART is looked at to see whether its runs have ended.
+ *
+ * Why: a run_playtest copy ends within seconds of its last test; waiting longer only keeps the machine out of the line.
+ * v2: none
+ * Applies to: MACHINES_STALE_LINK_RESTART
+ */
+export const MACHINES_STALE_LINK_CHECK_MS = 5_000;
+
+/**
+ * The shortest time (ms) between two restarts of the same machine's link for MACHINES_STALE_LINK_RESTART. A link that
+ * still answers "out of date" right after its restart waits this long before the next one, still kept out of the line.
+ *
+ * Why: a restart that does not help (Studio still updating, the link program itself old) must not loop every few seconds.
+ * v2: none
+ * Applies to: MACHINES_STALE_LINK_RESTART
+ */
+export const MACHINES_STALE_LINK_RESTART_GAP_MS = 10 * 60_000;
+
+/**
+ * Devices' grey note while a machine waits for MACHINES_STALE_LINK_RESTART: the card's line and the panel's line
+ * (word, then the rest). Nothing for the user to do, so grey.
+ *
+ * Why: the user 2026-12-05 wants grey when nothing needs him and short captions.
+ * v2: none
+ * Applies to: Devices (machine card and panel)
+ */
+export const MACHINES_STALE_LINK_NOTE = Object.freeze({ card: 'Restarts after runs', word: 'Studio updated', rest: 'Its link restarts by itself when its runs end.' });
