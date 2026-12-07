@@ -310,6 +310,8 @@ test('/api/devices-map gives the Devices view what it reads: how SSH machines ar
   assert.deepEqual(by.build.reach, { kind: 'ssh', via: 'lan', port: 2222 }, 'or the -o Port= its ssh command gives');
   assert.ok(!JSON.stringify(body).includes('tail1234') && !JSON.stringify(body).includes('192.168'), 'never the host or address');
   assert.equal(by.agent.testCopiesMax, 3);
+  assert.equal(by.agent.scriptedCopies, 3, "the scripted slots where Playtests here is on (playtests.scriptedCopies' default)");
+  assert.equal(by.build.scriptedCopies, null, 'scripted slots only where Playtests here is on');
   assert.equal(by.win.downSince, null);
   const harbor = body.studios.find((s) => s.id === 'win:harbor');
   assert.ok(harbor.lastAgentCallAt, 'an agent\'s call is recorded');
@@ -904,6 +906,13 @@ test('a copy from a place file with no place id ("Pyramid reference captures" la
   const withPlace = box.rows.find((r) => r.target === 'agent:pyr');
   assert.equal(withPlace.from, 'Chrono Game', 'a copy of the game\'s own place is a test copy with its game line');
   assert.equal(box.count, `${box.rows.length} of ${map.machines.find((m) => m.id === 'agent').testCopiesMax}`, 'the box header says N of max');
+  // No copy limit there (the user 2026-12-07: "why doesnt home show x / x copies"): "N open", grey, the scripted slots in its tooltip.
+  const agentM = map.machines.find((m) => m.id === 'agent');
+  agentM.testCopiesMax = null; agentM.scriptedCopies = 3;
+  const open = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent').groups.find((g) => g.name === 'Test copies');
+  assert.equal(open.count, `${open.rows.length} open`);
+  assert.equal(open.full, false, 'never amber without a limit');
+  assert.equal(open.countTip, 'No copy limit on this machine; scripted runs use up to 3 at once');
   const win = mac.groups.find((g) => g.name === 'Studio windows').rows.find((r) => r.id === 'agent:ref');
   assert.equal(win.kind, 'studio', 'an open_place window stays a Studio window');
   assert.ok(!mac.groups.find((g) => g.name === 'Test copies').rows.some((r) => r.id === 'agent:ref'));
