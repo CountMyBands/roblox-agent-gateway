@@ -358,6 +358,35 @@ export const SIGN_IN_ACCOUNT_CHANGED = true;
 export const SIGN_IN_ACCOUNT_CHANGED_TEXT = 'Studio on {machine} is now signed in as {account}';
 
 /**
+ * A machine's Studio account counts only when it comes from a Studio running there now: the log that names it started
+ * after the oldest Studio open on that machine (the time in its name, against each process's age). With no Studio open,
+ * or when only an older log names an account (a Studio that just started logs it a little later), Devices shows no
+ * account, the "MCP server is off" alert stays quiet, no account change is logged and the switch is not turned on.
+ * A machine whose Studios' ages or log time can't be read keeps the newest log's account, as before.
+ *
+ * Why: the check takes the newest of SIGN_IN_LOGS_TO_SCAN logs that names an account. After edu rebooted, its new
+ * Studio had not logged one yet, so a log from months before named "the user (@altaccount)"; Devices showed that account while
+ * edu's Studio really ran as another one, which could not load Jungle Base's private assets.
+ * Same for everyone: what Devices says.
+ * v2: none
+ * Learned from: 2026-12-07 (edu's panel said @altaccount; its copies' test player was another account)
+ * Applies to: GET /api/devices-map (studioAccount, alerts, health), Activity (SIGN_IN_ACCOUNT_CHANGED), SIGN_IN_STUDIO_MCP_TURN_ON
+ */
+export const SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO = true;
+
+/**
+ * How much earlier than the oldest open Studio's start an account's log may begin and still count as that Studio's (ms),
+ * for SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO.
+ *
+ * Why: the start is the hub's clock minus the process's age (whole seconds, read in a separate call), and the log time
+ * is the machine's own clock; five minutes covers the drift between them, while the old logs this rule is for are hours
+ * or months older. (A log begins after its process: edu's came 26 s later.)
+ * Learned from: 2026-12-07 (edu)
+ * Applies to: SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO
+ */
+export const SIGN_IN_ACCOUNT_LOG_SLACK_MS = 300_000;
+
+/**
  * How often each connected machine's account and MCP setting are read (ms).
  *
  * Why: One small file read and a few log heads per machine; often enough that a new account is fixed before the next test copy, which also checks right away when a copy fails.

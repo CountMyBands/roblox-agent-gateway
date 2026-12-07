@@ -9,18 +9,20 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createFakeWorld } from '../src/machines/placeHostFake.js';
-import { StudioMcpWatch, mcpServerOn, withMcpServerOn } from '../src/features/signIn/studioMcp.js';
+import { StudioMcpWatch, accountIsLive, logStartedAt, mcpServerOn, withMcpServerOn } from '../src/features/signIn/studioMcp.js';
 import { parseAccountScan, readLocalAccount, writeLocalSettings } from '../src/machines/hosts/common.js';
 import { macAssistantSettingsWrite, macStudioAccount } from '../src/machines/hosts/mac.js';
-import { SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
+import { SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 
 const OFF = '{\n    "integrations": {\n        "integrations": []\n    },\n    "AssistantSkillsCloudMigrated": true\n}';
 const ON = '{\n    "mcp-server": {\n        "enabled": true\n    }\n}';
 
-async function watchWorld({ playtest = ['agent'], fetch = null, working = new Set() } = {}) {
+async function watchWorld({ playtest = ['agent'], fetch = null, working = new Set(), studioOpen = true } = {}) {
   const w = await createFakeWorld();
+  // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an account counts while a Studio is open there.
+  if (studioOpen) for (const m of ['win', 'agent']) w.hosts.get(m).addProcess({ placeId: 5 }, 60);
   const watch = new StudioMcpWatch({
     hostFor: (machine) => ({ host: /** @type {*} */ (w.hosts.get(machine)), label: `${machine} label` }),
     machines: () => ['win', 'agent'], playtestMachine: (m) => playtest.includes(m), activity: w.activity,
@@ -50,6 +52,59 @@ test('SIGN_IN_STUDIO_MCP_WORKING_WINS: a machine whose live link lists Studio to
   await p.watch.check('agent', { maxAgeMs: 0 });
   assert.equal(p.mac.settingsWrites.length, 0);
   assert.equal(p.watch.problem('agent'), null);
+});
+
+/** A Studio log name for a time, as Studio writes it (the machine's UTC clock). @param {number} at */
+const logAt = (at) => `0.749.0.1_${new Date(at).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')}_Studio_ABC12_last.log`;
+
+test('logStartedAt and accountIsLive: a log counts when it began no earlier than the oldest open Studio (less the slack); unknown stays as before', () => {
+  assert.equal(logStartedAt('0.749.0.7491426_20261207T185759Z_Studio_27AB0_last.log'), Date.parse('2026-12-07T18:57:59Z'));
+  assert.equal(logStartedAt('fake_Studio_last.log'), null);
+  const now = Date.parse('2026-12-07T19:00:00Z');
+  const open = [{ age: 120 }, { age: 30 }]; // the oldest began 18:58:00
+  assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: open, now }), true, 'a log from an open Studio');
+  assert.equal(accountIsLive({ name: logAt(now - 120_000 - SIGN_IN_ACCOUNT_LOG_SLACK_MS + 1000), processes: open, now }), true, 'within the slack');
+  assert.equal(accountIsLive({ name: logAt(Date.parse('2026-09-01T10:00:00Z')), processes: open, now }), false, 'a months-old log');
+  assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: [], now }), false, 'no Studio open');
+  assert.equal(accountIsLive({ name: logAt(now - 60_000), processes: null, now }), true, 'processes unknown: as before');
+  assert.equal(accountIsLive({ name: logAt(0), processes: [{ age: null }], now }), true, 'ages unknown: as before');
+  assert.equal(accountIsLive({ name: 'fake_Studio_last.log', processes: open, now }), true, 'a log name without a time: as before');
+});
+
+test('SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an old log\'s account is never shown, alerted, logged or turned on; the open Studio\'s own log is (edu, 2026-12-07)', async () => {
+  const s = await watchWorld({ studioOpen: false, playtest: ['agent'] });
+  const fetch = /** @type {*} */ (async (url) => ({ ok: true, json: async () => (String(url).endsWith('/10000000008') ? { name: 'owner_acct', displayName: 'Owner' } : { name: 'copy_acct' }) }));
+  s.watch.fetch = fetch;
+  // A playtest machine whose Studio runs as the copy account: it shows (the first account read is not a change).
+  s.mac.addProcess({ placeId: 5 }, 60);
+  s.mac.account = { userId: '10000000009', settings: { 10000000009: ON }, log: logAt(s.clock.now() - 50_000) };
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summaryOf('agent')?.account, '@copy_acct');
+  // It reboots: no Studio open, and the newest log naming an account is a months-old one, the owner's, switch off.
+  s.mac.processes.clear();
+  s.mac.account = { userId: '10000000008', settings: { 10000000008: OFF, 10000000009: ON }, log: logAt(Date.parse('2026-09-01T10:00:00Z')) };
+  assert.equal((await s.watch.check('agent', { maxAgeMs: 0 }))?.live, false);
+  assert.equal(s.watch.summaryOf('agent'), null, 'no Studio open: nothing rather than a guess');
+  assert.equal(s.watch.problem('agent'), null);
+  assert.equal(s.watch.alertOf('agent'), null);
+  // A Studio opens but has not logged its account yet, so that old log is still the newest naming one.
+  s.mac.addProcess({ placeId: 5 }, 20);
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summaryOf('agent'), null, 'the open Studio is newer than that log');
+  assert.equal(s.watch.problem('agent'), null, 'no "MCP off" for an account no open Studio runs as');
+  assert.equal(s.mac.settingsWrites.length, 0, "the old account's settings are left alone");
+  assert.ok(!s.events().some((e) => /now signed in as/.test(e.message ?? '')), 'no account change from a guess');
+  // The open Studio logs its account: the copy account again, so no change line either.
+  s.mac.account = { userId: '10000000009', settings: { 10000000008: OFF, 10000000009: ON }, log: logAt(s.clock.now() - 10_000) };
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summaryOf('agent')?.account, '@copy_acct');
+  assert.ok(!s.events().some((e) => /now signed in as/.test(e.message ?? '')));
+  // Signed into the owner's account for real: that shows, is logged once, and its switch is turned on.
+  s.mac.account = { ...s.mac.account, userId: '10000000008', log: logAt(s.clock.now()) };
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summaryOf('agent')?.account, 'Owner (@owner_acct)');
+  assert.equal(s.events().filter((e) => e.message === 'Studio on agent label is now signed in as Owner (@owner_acct)').length, 1);
+  assert.deepEqual(s.mac.settingsWrites.map((w) => w.userId), ['10000000008']);
 });
 
 test('settings text: a missing key or file is off; turning it on keeps the other keys and adds prompt sharing off', () => {

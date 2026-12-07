@@ -19,6 +19,7 @@ async function gateway(t) {
 test("Turn on MCP (health fix turnOnMcp): win, not a playtest machine, gets Studio's MCP server turned on for its account", async (t) => {
   const { m, host } = await gateway(t);
   host.account = { userId: '10000003', settings: { 10000003: OFF } };
+  host.addProcess({ placeId: 5 }, 60); // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: the account shows while a Studio is open
   const done = await m.api('POST', '/machines/win/studio-mcp', { on: true });
   assert.equal(done.status, 200, JSON.stringify(done.body));
   assert.equal(done.body.ok, true);

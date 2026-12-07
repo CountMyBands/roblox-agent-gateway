@@ -9,6 +9,8 @@
 // The watch reads, for each connected machine, the account its newest Studio
 // log names and that account's settings file, through the machine's place
 // host (file reads and one file write: never Studio's UI, input or screen).
+// That account counts only while a Studio open there began no later than its
+// log (SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO); else nothing is shown or done.
 // A new account is logged (SIGN_IN_ACCOUNT_CHANGED). On a playtest machine a
 // setting that is off is turned on (SIGN_IN_STUDIO_MCP_TURN_ON: backed up,
 // replaced in one move); anywhere it stays off, Devices shows a red alert
@@ -17,7 +19,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fill } from '../../core/text.js';
 import {
-  SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
+  SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO,
+  SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
   SIGN_IN_STUDIO_MCP_WORKING_WINS,
@@ -37,10 +40,40 @@ import {
  * @property {number} checkedAt
  * @property {number|null} since       when the problem started
  * @property {string|null} error       the last check's failure
+ * @property {boolean} [live]          the account came from a Studio open there now (SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO);
+ *   false: no Studio is open, or only an older log named an account, so nothing about it is shown
  */
 
 const HOUR = 3_600_000; // not-a-rule: ms per hour
+const SECOND_MS = 1000; // not-a-rule: ms per second
 const NAME_TIMEOUT_MS = 5000; // not-a-rule: one name lookup's patience; the id stands in when it is slow
+
+/**
+ * When a Studio log began, from its name (..._20261207T185759Z_Studio_..., the machine's UTC clock), or null.
+ * @param {string|null|undefined} name @returns {number|null}
+ */
+export function logStartedAt(name) {
+  const m = /_(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z_/.exec(String(name ?? '')); // not-a-rule: the yyyyMMddTHHmmss in Studio's log names
+  if (!m) return null;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  const at = Date.UTC(y, mo - 1, d, h, mi, s); // not-a-rule: months count from 0
+  return Number.isFinite(at) ? at : null;
+}
+
+/**
+ * SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: whether the account in this log is the one a Studio open now runs as. No
+ * Studio open: false. Unknown (no process list, no ages, a log name without a time): true, as before the rule.
+ * @param {{name: string|null, processes: {age: number|null}[]|null, now: number}} o @returns {boolean}
+ */
+export function accountIsLive({ name, processes, now }) {
+  if (!SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO || processes === null) return true;
+  if (!processes.length) return false;
+  const ages = processes.map((p) => p.age).filter((a) => typeof a === 'number' && Number.isFinite(a));
+  const began = logStartedAt(name);
+  if (!ages.length || began === null) return true;
+  const oldestStart = now - Math.max(...ages) * SECOND_MS;
+  return began >= oldestStart - SIGN_IN_ACCOUNT_LOG_SLACK_MS;
+}
 
 /** Is Studio's MCP server on in this settings file's text? A missing file or key is off. @param {string|null} text */
 export function mcpServerOn(text) {
@@ -161,10 +194,21 @@ export class StudioMcpWatch {
     const { host } = reach;
     const label = reach.label || machine;
     const found = await host.readStudioAccount();
-    if (!found?.userId) return null;
+    const previous = this.states.get(machine) ?? null;
+    // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an account from no open Studio, or from a log older than every open one,
+    // is a guess (edu, 2026-12-07): nothing is shown, logged or turned on for it, and what was known is kept for later.
+    const processes = SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO && typeof host.listStudioProcesses === 'function'
+      ? await host.listStudioProcesses().catch(() => null)
+      : null;
+    if (!found?.userId || !accountIsLive({ name: found.log, processes, now: this.now() })) {
+      if (!previous && !found?.userId) return null;
+      /** @type {McpState} */
+      const quiet = { ...(previous ?? { userId: null, account: null, enabled: null, problem: null, why: null, since: null }), checkedAt: this.now(), error: null, live: false };
+      this.states.set(machine, quiet);
+      return quiet;
+    }
     const { userId } = found;
     const account = await this.#name(userId);
-    const previous = this.states.get(machine) ?? null;
     const before = previous?.userId ?? this.saved[machine]?.userId ?? null;
     if (before !== userId) {
       if (before && SIGN_IN_ACCOUNT_CHANGED) {
@@ -195,7 +239,7 @@ export class StudioMcpWatch {
       this.activity.event({ type: 'sign-in', machine, message: `Studio's MCP server is on for ${account} on ${label} again` });
     }
     /** @type {McpState} */
-    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null };
+    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null, live: true };
     this.states.set(machine, state);
     return state;
   }
@@ -285,7 +329,9 @@ export class StudioMcpWatch {
    * @param {string} machine
    */
   problem(machine) {
-    const problem = this.states.get(machine)?.problem ?? null;
+    const s = this.states.get(machine);
+    // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an alert about an account no open Studio runs as stays quiet.
+    const problem = s?.live === false ? null : s?.problem ?? null;
     if (!problem || !this.#working(machine)) return problem;
     if (!this.running.has(machine)) void this.check(machine, { maxAgeMs: 0 });
     return null;
@@ -298,10 +344,14 @@ export class StudioMcpWatch {
     return text && s ? { text, why: s.why, since: s.since } : null;
   }
 
-  /** Per machine, for gateway_status and Devices. @param {string} machine */
+  /**
+   * Per machine, for gateway_status and Devices: null while no Studio open there names its account
+   * (SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO), so Devices shows nothing rather than an old log's account.
+   * @param {string} machine
+   */
   summaryOf(machine) {
     const s = this.states.get(machine);
-    if (!s) return null;
+    if (!s || s.live === false || !s.userId) return null;
     const on = s.enabled === true || this.#working(machine);
     return { userId: s.userId, account: s.account, mcpServer: on ? 'on' : s.enabled === false ? 'off' : 'unknown', checkedAt: new Date(s.checkedAt).toISOString(), ...(s.why ? { why: s.why } : {}), ...(s.error ? { error: s.error } : {}) };
   }
