@@ -41,7 +41,7 @@ import {
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_FAULT_MS,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
-  PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
+  PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
   PLAYTESTS_SCRIPTED_ASYNC_DEFAULT, PLAYTESTS_SCRIPTED_COLLECT_TEXT, PLAYTESTS_SCRIPTED_RESULT_OF_WAIT_MS,
   PLAYTESTS_SCRIPTED_ESTIMATE_DEFAULT_SECONDS, PLAYTESTS_SCRIPTED_ESTIMATE_SAMPLES, PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM,
   PLAYTESTS_SCRIPTED_KEEP_WARM_MS, PLAYTESTS_SCRIPTED_WARM_MAX_RUNS, PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY,
@@ -405,15 +405,34 @@ export function createFeature(ctx) {
   // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: a copy that logs the game's assets failing to load on a machine, while a copy on
   // another machine loaded them, marks that machine faulted for the game: its runs go elsewhere for a while.
   const ASSET_FAULT = new RegExp(PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, 'i');
-  /** @typedef {{failedAt: number, failed: number, example: string, cleanAt: number}} AssetLoads */
+  const ASSET_AUDIO = new RegExp(PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, 'i');
+  /**
+   * Which asset a failure line is about: its asset id, else the instance it names (TexturePack lines), else the line
+   * without its side. The same key failing on every machine alike is the game's own asset, never a machine's fault.
+   * @param {string} line
+   */
+  const assetKey = (line) => /(?:rbxassetid:\/\/|[?&]id=|Asset\s+)(\d+)/i.exec(line)?.[1]
+    ?? /\bin\s+(\S+?)\.?\s*(?:\(\d+\))?$/.exec(line)?.[1]
+    ?? line.replace(/^(Server|Client[^:]*):\s*/, '');
+  /** @typedef {{failedAt: number, failed: number, example: string, cleanAt: number, ranAt: number, keys: Set<string>, lastKeys: Set<string>}} AssetLoads */
   /** @type {Map<string, {name: string, machines: Map<string, AssetLoads>}>} project id → what its copies loaded on each machine */
   const assetLoads = new Map();
-  /** Whether a machine fails this game's assets now: it failed them last, recently, and another machine loaded them recently. @param {string} projectId @param {string} machine */
+  /**
+   * Other machines that ran the game recently and did not fail the assets this machine failed: where they loaded.
+   * @param {{machines: Map<string, AssetLoads>}} game @param {string} machine @param {AssetLoads} rec
+   */
+  const loadedElsewhere = (game, machine, rec) => [...game.machines].filter(([m, r]) => m !== machine && r.ranAt > 0 && now() - r.ranAt < PLAYTESTS_SCRIPTED_ASSET_FAULT_MS
+    && [...rec.keys].filter((k) => !r.lastKeys.has(k)).length >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS).map(([m]) => m);
+  /**
+   * Whether a machine fails this game's assets now: it failed them last, recently, and another machine ran the game
+   * recently without failing those same assets. Nobody else to compare with: never faulted.
+   * @param {string} projectId @param {string} machine
+   */
   function assetFaulted(projectId, machine) {
     const game = assetLoads.get(projectId);
     const rec = game?.machines.get(machine);
     if (!game || !rec || !rec.failedAt || rec.cleanAt > rec.failedAt || now() - rec.failedAt >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) return false;
-    return [...game.machines].some(([m, r]) => m !== machine && r.cleanAt > 0 && now() - r.cleanAt < PLAYTESTS_SCRIPTED_ASSET_FAULT_MS);
+    return loadedElsewhere(game, machine, rec).length > 0;
   }
   /** Machines faulted for this game now. @param {string} projectId */
   const faultedFor = (projectId) => [...(assetLoads.get(projectId)?.machines.keys() ?? [])].filter((m) => assetFaulted(projectId, m));
@@ -424,25 +443,35 @@ export function createFeature(ctx) {
   }
   /**
    * Notes what a copy of this game loaded on its machine (its logged errors), with a Decision for each machine that
-   * becomes faulted for the game or is cleared. Answers a warning for the run when its machine is faulted now.
-   * @param {Project} project @param {string|null} machine @param {string[]} errors @param {string} label @returns {string|null}
+   * becomes faulted for the game or is cleared. Answers the run's asset_warning when its machine is faulted now, and an
+   * audio_warning when sounds failed: sounds never fault a machine (PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN).
+   * @param {Project} project @param {string|null} machine @param {string[]} errors @param {string} label
+   * @returns {{fault: string|null, audio: string|null}}
    */
   function noteAssetLoads(project, machine, errors, label) {
-    if (!machine) return null;
-    const failed = errors.filter((e) => ASSET_FAULT.test(e));
+    const matched = errors.filter((e) => ASSET_FAULT.test(e));
+    const sounds = [...new Set(matched.filter((e) => ASSET_AUDIO.test(e)).map(assetKey))];
+    const audio = sounds.length >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS
+      ? `${sounds.length} of ${project.name}'s sounds did not load in this copy (${matched.find((e) => ASSET_AUDIO.test(e))?.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): checks that need them may be off; private audio fails in an unpublished copy on every machine, so no machine is avoided for it`
+      : null;
+    if (!machine) return { fault: null, audio };
+    const failed = matched.filter((e) => !ASSET_AUDIO.test(e));
+    const keys = new Set(failed.map(assetKey));
     const game = assetLoads.get(project.id) ?? { name: project.name, machines: new Map() };
     assetLoads.set(project.id, game);
     const before = new Set(faultedFor(project.id));
-    const rec = game.machines.get(machine) ?? { failedAt: 0, failed: 0, example: '', cleanAt: 0 };
+    const rec = game.machines.get(machine) ?? { failedAt: 0, failed: 0, example: '', cleanAt: 0, ranAt: 0, keys: new Set(), lastKeys: new Set() };
     game.machines.set(machine, rec);
-    if (failed.length >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS) Object.assign(rec, { failedAt: now(), failed: failed.length, example: failed[0] });
-    else if (!failed.length) rec.cleanAt = now();
+    rec.ranAt = now();
+    rec.lastKeys = keys;
+    if (keys.size >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS) Object.assign(rec, { failedAt: now(), failed: keys.size, example: failed[0], keys });
+    else if (!keys.size) rec.cleanAt = now();
     const after = new Set(faultedFor(project.id));
     const minutes = Math.round(PLAYTESTS_SCRIPTED_ASSET_FAULT_MS / MINUTE);
     for (const m of after) {
       if (before.has(m)) continue;
       const r = /** @type {AssetLoads} */ (game.machines.get(m));
-      const loadedOn = [...game.machines].filter(([o, x]) => o !== m && x.cleanAt > 0).map(([o]) => `'${o}'`).join(', ');
+      const loadedOn = loadedElsewhere(game, m, r).map((o) => `'${o}'`).join(', ');
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m,
         summary: `${label}: '${m}' failed to load ${r.failed} of ${project.name}'s assets that loaded on ${loadedOn} (${r.example.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}): its runs of ${project.name} go to other machines for ${minutes} min, or until a run there loads them`,
@@ -454,8 +483,7 @@ export function createFeature(ctx) {
       if (after.has(m)) continue;
       activity.decide({ constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m, summary: `'${m}' loads ${project.name}'s assets again: its runs may go there`, detail: { project: project.name, machine: m } });
     }
-    if (!after.has(machine)) return null;
-    return faultText(machine, rec.failed, project.name, minutes);
+    return { fault: after.has(machine) ? faultText(machine, rec.failed, project.name, minutes) : null, audio };
   }
   /** The asset_warning of a run whose copy ran on a machine failing the game's assets. @param {string} machine @param {number} failed @param {string} name @param {number} minutes */
   const faultText = (machine, failed, name, minutes) => `'${machine}' failed to load ${failed} of ${name}'s assets that load on other machines (Studio there may be signed in as another account, or stale): this copy's results may be wrong; ${name}'s runs go to other machines for ${minutes} min`;
@@ -1462,7 +1490,11 @@ export function createFeature(ctx) {
       if (reports.length) out.suiteReport = reports.length === 1 ? reports[0] : { Ok: reports.every((r) => r.Ok), Seconds: reports.reduce((t, r) => t + (Number(r.Seconds) || 0), 0), Cases: reports.flatMap((r) => r.Cases ?? []) };
       if (logged.length) out.errors = logged.slice(-PLAYTESTS_SCRIPTED_MAX_ERRORS);
       // PLAYTESTS_SCRIPTED_ASSET_FAULT_*: what this game's assets did in Play on this machine.
-      if (playErrors) { const warn = noteAssetLoads(project, target ? machineOf(target) : slot.machine, playErrors, who); if (warn) out.asset_warning = warn; }
+      if (playErrors) {
+        const noted = noteAssetLoads(project, target ? machineOf(target) : slot.machine, playErrors, who);
+        if (noted.fault) out.asset_warning = noted.fault;
+        if (noted.audio) out.audio_warning = noted.audio;
+      }
       out.timing = timing;
       return out;
     } catch (e) {
@@ -1612,9 +1644,10 @@ export function createFeature(ctx) {
       // TEST_COPIES_STALE_SOURCE_TEXT: a copy built while the project's sync was down: its results may test old code.
       ...(runs.some((r) => r.stale_source) ? { stale_source: true } : {}),
       ...(runs.some((r) => r.overrides) ? { overrides: /** @type {*} */ (runs.find((r) => r.overrides)).overrides } : {}),
+      ...(runs.some((r) => r.audio_warning) ? { audio_warning: /** @type {*} */ (runs.find((r) => r.audio_warning)).audio_warning } : {}),
       ...(runs.some((r) => r.kept_warm) ? { kept_warm: runs.filter((r) => r.kept_warm).map((r) => r.target_studio_id) } : {}),
       ...(runs.some((r) => r.handed_on) ? { handed_on: runs.filter((r) => r.handed_on).map((r) => r.target_studio_id) } : {}),
-      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}) })),
+      copies: runs.map((r) => ({ target_studio_id: r.target_studio_id, ...(r.clients ? { clients: r.clients } : {}), ...(r.warm ? { warm: 'reused' } : {}), timing: r.timing, ...(r.warning ? { warning: r.warning } : {}), ...(r.stale_source ? { stale_source: true } : {}), ...(r.deviceError ? { device_error: r.deviceError } : {}), ...(r.clipError ? { clip_error: r.clipError } : {}), ...(r.clipWarning ? { clip_warning: r.clipWarning } : {}), ...(r.asset_warning ? { asset_warning: r.asset_warning } : {}), ...(r.audio_warning ? { audio_warning: r.audio_warning } : {}) })),
       ...(runs.find((r) => r.clip) ? { clip: runs.find((r) => r.clip)?.clip } : {}),
       ...(packed ? { packed: true, packed_note: packed } : {}),
       seconds: round((now() - started) / SECOND),

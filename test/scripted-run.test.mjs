@@ -2314,9 +2314,9 @@ test('PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN: TexturePack, SurfaceAppearance, pa
   for (const line of ['Server.Round:12: attempt to index nil', 'HttpService is not allowed to access ROBLOX resources']) assert.doesNotMatch(line, pattern, line);
 
   const { projects } = oneProject(tmp());
-  const TEX = { t: 1, k: 'E', m: 'Failed to fetch TexturePack in Workspace.Pedestrians.Pedestrian29.RightShoe.Sneaker_WhiteGum. (0)' };
+  const TEX = (n) => ({ t: 1, k: 'E', m: `Failed to fetch TexturePack in Workspace.Pedestrians.Pedestrian${n}.RightShoe.Sneaker_WhiteGum. (0)` });
   let here = ['edu'];
-  const s = setup({ projects, machines: () => here, studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(target.startsWith('edu:') && dm === 'Client' ? [TEX, TEX, TEX] : []) : undefined) });
+  const s = setup({ projects, machines: () => here, studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(target.startsWith('edu:') && dm === 'Client' ? [TEX(28), TEX(29), TEX(30)] : []) : undefined) });
   // edu first, alone: nothing loaded them elsewhere yet, so its run reads as passed.
   const first = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
   assert.equal(first.asset_warning, undefined);
@@ -2468,4 +2468,34 @@ test('overrides: a transient Studio error sends them again (the module is wrappe
   assert.equal(tries, 2);
   assert.deepEqual(value.overrides, [{ key: 'Speed', old: false, new: 3 }]);
   assert.ok(s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES' && /did not answer the overrides/.test(e.summary)));
+});
+
+// 2026-12-07: the Mac was faulted for Jungle Base on 3 sounds of another group (Patio Games) that fail in any
+// unpublished copy, while a home copy that never played those cars counted as having loaded them.
+test('PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN: sounds never fault a machine, only warn; a fault needs the same assets to load on another machine', async () => {
+  const { projects } = oneProject(tmp());
+  const SOUND = (id) => ({ t: 1, k: 'E', m: `Failed to load sound rbxassetid://${id}: User is not authorized to access Asset.` });
+  const ANIM = (id) => ({ t: 1, k: 'E', m: `Failed to load animation with sanitized ID rbxassetid://${id}: Animation failed to load` });
+  let here = ['home'];
+  // Sounds fail on agent only; home logged nothing: still no fault, only an audio_warning on agent's run.
+  const s = setup({ projects, machines: () => here, studio: (kind, target, code, dm) => (kind === 'log' && dm === 'Client' && target.startsWith('agent:') ? JSON.stringify([SOUND(1), SOUND(2), SOUND(3)]) : kind === 'log' ? '[]' : undefined) });
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  here = ['agent'];
+  const r = (await s.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(r.asset_warning, undefined);
+  assert.match(r.audio_warning, /^3 of Game's sounds did not load in this copy \(Client: Failed to load sound rbxassetid:\/\/1: User is not authorized/);
+  assert.match(r.copies[0].audio_warning, /no machine is avoided/);
+  assert.deepEqual(s.feature.assetFaults('agent'), []);
+
+  // Animations that failed on both machines alike (the same ids) fault neither; ones only agent failed fault agent.
+  let agentIds = [7, 8, 9];
+  here = ['home'];
+  const t = setup({ projects, machines: () => here, studio: (kind, target, code, dm) => (kind !== 'log' ? undefined : dm !== 'Client' ? '[]' : JSON.stringify((target.startsWith('agent:') ? agentIds : [7, 8, 9]).map(ANIM))) });
+  await t.run({ project: 'Game', suites: ['Round'], unit: false });
+  here = ['agent'];
+  await t.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.deepEqual(t.feature.assetFaults('agent'), [], 'the same three failed on home too');
+  agentIds = [7, 8, 9, 10, 11, 12];
+  await t.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(t.feature.assetFaults('agent').length, 1, 'three that home did not fail');
 });

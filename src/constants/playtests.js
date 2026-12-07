@@ -1740,8 +1740,21 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN = 'Failed to load animation|Animation failed to load|Failed to load sound|Failed to load mesh|Failed to load texture|Failed to fetch TexturePack|Failed to load SurfaceAppearance|Failed to load package|Failed to load model|Failed to load image|not authorized to access asset|(InsertService|LoadAsset)[^\\n]*(not authorized|denied|permission|failed)|assetdelivery\\.roblox\\.com/v1/asset\\?id=';
 
 /**
- * How many asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) one copy must log before its machine counts as
- * failing the game's assets.
+ * Asset-load errors (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN) that are a sound's (a regular expression,
+ * case-insensitive): they never fault a machine; PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS sounds in one copy give the
+ * run an audio_warning only.
+ *
+ * Why: the Mac was faulted for Jungle Base twice on "Failed to load sound … User is not authorized to access Asset"
+ *   (run_6221f7e9, 2026-12-07) while its cars drove fine: the sounds belong to another group (Patio Games), and private
+ *   audio fails in an unpublished copy for any account outside it, on every machine alike. With edu and home out too,
+ *   Jungle Base had no machine for half an hour at a time.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN = 'Failed to load sound|\\baudio\\b|SoundId';
+
+/**
+ * How many different assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, by asset id or instance; sounds aside) one copy
+ * must fail, that a copy on another machine did not fail, before its machine counts as failing the game's assets.
  *
  * Why: one missing asset is usually the game's own (a deleted or private id) and fails on every machine alike; edu
  *   failed 15 at once (2026-12-07). Three keeps a single bad id from moving every run.
