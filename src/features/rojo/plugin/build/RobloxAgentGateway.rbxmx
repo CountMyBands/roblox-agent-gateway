@@ -114389,7 +114389,7 @@ return VirtualScroller
 	Rojo's "View changes" window and its string and table diff windows, opened
 	from the panel's sync tick. Before 2026-12-07 the tick (and a Details button)
 	swapped the whole panel to Rojo's stock Connected page, a second view of the
-	same sync in another style (the user: "why is it like the same thing as this
+	same sync in another style (the owner: "why is it like the same thing as this
 	view"). Now the panel stays one view and the changes float in Rojo's own
 	window, as stock Rojo opens them from its connected page.
 
@@ -114489,7 +114489,7 @@ return ChangeWindows
             <Properties>
               <string name="Name">ProjectButton</string>
               <string name="Source"><![CDATA[--[[
-	One project in the gateway panel, in stock Rojo's look (the user 2026-12-07: "i like
+	One project in the gateway panel, in stock Rojo's look (the owner, 2026-12-07: "i like
 	the default rojo layout and look"): Rojo's own connected card (ConnectionDetails
 	in StatusPages/Connected: a BorderedContainer 70 high, the name in bold Large,
 	the address in Code under it), made a button with Rojo's hover fill.
@@ -114644,7 +114644,7 @@ return ProjectButton
             <Properties>
               <string name="Name">ProjectsPage</string>
               <string name="Source"><![CDATA[--[[
-	The gateway panel's one page, in stock Rojo 7.7.1's look and layout (the user
+	The gateway panel's one page, in stock Rojo 7.7.1's look and layout (the owner,
 	2026-12-07: "i like the default rojo layout and look ... copy the default
 	rojo look but adapt it for projects"). It is Rojo's connected page with a
 	list where Rojo has its one card, the same on every window and in every

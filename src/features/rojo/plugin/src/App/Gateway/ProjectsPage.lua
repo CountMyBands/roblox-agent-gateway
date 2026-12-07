@@ -1,5 +1,5 @@
 --[[
-	The gateway panel's one page, in stock Rojo 7.7.1's look and layout (the user
+	The gateway panel's one page, in stock Rojo 7.7.1's look and layout (the owner,
 	2026-12-07: "i like the default rojo layout and look ... copy the default
 	rojo look but adapt it for projects"). It is Rojo's connected page with a
 	list where Rojo has its one card, the same on every window and in every

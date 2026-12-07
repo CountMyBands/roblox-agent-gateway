@@ -1,5 +1,5 @@
 --[[
-	One project in the gateway panel, in stock Rojo's look (the user 2026-12-07: "i like
+	One project in the gateway panel, in stock Rojo's look (the owner, 2026-12-07: "i like
 	the default rojo layout and look"): Rojo's own connected card (ConnectionDetails
 	in StatusPages/Connected: a BorderedContainer 70 high, the name in bold Large,
 	the address in Code under it), made a button with Rojo's hover fill.

@@ -2,7 +2,7 @@
 	Rojo's "View changes" window and its string and table diff windows, opened
 	from the panel's sync tick. Before 2026-12-07 the tick (and a Details button)
 	swapped the whole panel to Rojo's stock Connected page, a second view of the
-	same sync in another style (the user: "why is it like the same thing as this
+	same sync in another style (the owner: "why is it like the same thing as this
 	view"). Now the panel stays one view and the changes float in Rojo's own
 	window, as stock Rojo opens them from its connected page.
 
