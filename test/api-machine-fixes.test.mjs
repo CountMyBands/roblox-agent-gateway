@@ -51,10 +51,17 @@ test('Turn on MCP refuses plainly: no {on: true}, an unknown machine, no account
 test("Re-check sign-in (QA 2026-12-06): POST /machines/:id/sign-in/check reads Studio's logs now, not the watch's last answer", async (t) => {
   const { m, host } = await gateway(t);
   host.logSignIn('dialog');
+  // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: with no Studio running there, the map says it quietly.
+  const idle = await m.api('POST', '/machines/win/sign-in/check', {});
+  assert.deepEqual([idle.body.state, idle.body.text], ['signed_out', "win label isn't signed in. Open Studio there and sign in."]);
+  assert.equal((await m.api('GET', '/devices-map')).body.machines.find((x) => x.id === 'win').signIn, 'notSignedIn');
+  const pid = host.addProcess({ placeId: 5 }, 60);
   const out = await m.api('POST', '/machines/win/sign-in/check', {});
   assert.equal(out.status, 200, JSON.stringify(out.body));
   assert.equal(out.body.state, 'signed_out');
   assert.match(out.body.text, /still signed out/);
+  assert.equal((await m.api('GET', '/devices-map')).body.machines.find((x) => x.id === 'win').signIn, 'signed_out', 'a Studio sitting signed out there is red');
+  host.processes.delete(pid);
   host.logSignIn('success', host.clock.now() + 1000);
   const again = await m.api('POST', '/machines/win/sign-in/check', {});
   assert.deepEqual([again.body.state, again.body.text], ['signed_in', 'win label is signed in.'], 'a sign-in seconds ago shows at once');

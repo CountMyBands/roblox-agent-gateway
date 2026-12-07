@@ -20,6 +20,7 @@ import { placeFromListedName, stripPlaceIdSuffix } from '../features/studios/ide
 import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_SHADOWED, GATEWAY_READ_ONLY_TOOLS } from '../constants/tools.js';
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
+import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -77,6 +78,17 @@ function statusOf(e) {
  *   desktop: its alert, shown in GET /status and /tray; releases: the release relay mounted at /updates (absent without the app)
  * @returns {import('express').Router}
  */
+/**
+ * What Devices says about a machine's sign-in (SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO): the watch's state while its link
+ * is up, 'notSignedIn' for a sign-out with no Studio running there, 'unknown' while the link is down.
+ * @param {string} linkState @param {{state?: string, studioOpen?: boolean}|undefined} s @returns {string}
+ */
+export function signInShown(linkState, s) {
+  if (linkState !== 'connected' || !s?.state) return 'unknown';
+  if (s.state === 'signed_out' && SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO && s.studioOpen === false) return 'notSignedIn';
+  return s.state;
+}
+
 export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
@@ -321,8 +333,10 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
       return {
         id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
-        signIn: signedIn[b.id]?.state ?? 'unknown',
-        signInSince: signedIn[b.id]?.since ?? null,
+        // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing about sign-in while the link is down (that check is from before
+        // it dropped), and 'notSignedIn' (quiet) for a sign-out read from a Studio that is no longer running.
+        signIn: signInShown(b.state, signedIn[b.id]),
+        signInSince: b.state === 'connected' ? signedIn[b.id]?.since ?? null : null,
         // port: the link's port for the map line's tooltip (SSH's, or the hub's device port the app connects to).
         reach: (() => {
           const kind = b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC';
@@ -330,6 +344,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
           return { kind, ...(via ? { via } : {}), ...(port ? { port } : {}) };
         })(),
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
+        // A few words on why the link is down ("SSH timed out"), or null (MACHINES_LINK_DOWN_WORDS).
+        downReason: b.state === 'connected' ? null : b.downReason?.() ?? null,
         ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
@@ -453,7 +469,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     const { id, label } = knownMachine(req);
     const s = await signIn.watch.check(id, { maxAgeMs: 0 });
     if (!s) throw refuse(`Could not read Studio's sign-in on ${label} right now. Try again in a moment.`);
-    const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? `${label} is still signed out. Sign in to Studio there.` : `Could not tell whether Studio on ${label} is signed in.`;
+    const text = s.state === 'signed_in' ? `${label} is signed in.` : s.state === 'signed_out' ? (s.studioOpen === false ? `${label} isn't signed in. Open Studio there and sign in.` : `${label} is still signed out. Sign in to Studio there.`) : `Could not tell whether Studio on ${label} is signed in.`;
     return { ok: true, state: s.state, since: s.since ? new Date(s.since).toISOString() : null, text };
   }));
   // Every machine as a device (list_devices). v2's app on a paired machine asks this with its token to pick the hub address

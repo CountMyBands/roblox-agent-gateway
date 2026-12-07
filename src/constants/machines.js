@@ -31,6 +31,27 @@ export const MACHINES_NAME_PATTERN = '^[A-Za-z0-9-]+$';
 export const MACHINES_EMPTY_TOOLS_RELIST_MS = 15_000;
 
 /**
+ * A down link's error (and its link process's last stderr line) → the few words Devices shows after "Not connected",
+ * first match wins, case-insensitive; "SSH " goes first on an SSH machine. No match: no reason shown (the full error
+ * stays in Activity).
+ *
+ * Why: Devices showed a stale "Studio signed out" on a machine whose SSH link had timed out while it rebooted; the user
+ * wants the link's own state with a short reason, not the error text.
+ * Same for everyone: what Devices says.
+ * v2: none
+ * Learned from: the user, 2026-12-07 ("shouldnt this say not connected ot the hub or something", edu rebooting)
+ * Applies to: GET /api/devices-map (machines[].downReason), Devices
+ */
+export const MACHINES_LINK_DOWN_WORDS = Object.freeze([
+  ['timed? ?out', 'timed out'],
+  ['connection refused', 'refused the connection'],
+  ['could not resolve hostname|name or service not known|no such host', "can't find the machine"],
+  ['permission denied|publickey|host key verification failed', 'login refused'],
+  ['network is unreachable|no route to host', "can't reach the machine"],
+  ['connection (?:closed|reset)|closed by remote', 'connection closed'],
+]);
+
+/**
  * Accept malformed Studio tool schemas.
  *
  * Why: Some Studio MCP builds put junk keys such as __hidden_json_table into tool schemas, which strict MCP validation would reject.

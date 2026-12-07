@@ -327,7 +327,7 @@ export const STATUS = {
   idle: { word: 'Idle', tip: 'Open, nobody is using it' },
   closesIn: (min) => ({ word: `Closes in ${min} min`, tip: `Unused playtest copy · closes by itself in ${min} min` }),
   signedOut: { word: 'Signed out', tip: 'Studio on this machine is signed out: launches wait until someone signs in' },
-  unreachable: (since) => ({ word: `Unreachable · ${since}`, tip: 'The gateway cannot reach this machine' }),
+  unreachable: (since) => ({ word: `Not connected · ${since}`, tip: 'The gateway can’t reach this machine and keeps trying' }),
   pairAgain: (reason, since = null) => ({
     word: 'Pair again',
     tip: reason === 'pairingRejected'

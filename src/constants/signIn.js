@@ -29,6 +29,21 @@ export const SIGN_IN_CHECK_BEFORE_LAUNCH = true;
 export const SIGN_IN_DIALOG_MEANS_SIGNED_OUT = true;
 
 /**
+ * Devices says "signed out" only while a Studio is open on that machine. A sign-out read from the log of a Studio that
+ * has since closed (or from before the machine restarted) shows as a quiet "Not signed in" instead, and nothing shows
+ * about sign-in while the machine's link is down. Launches there are refused either way (SIGN_IN_REFUSE_LAUNCHES):
+ * the next Studio would open on the login dialog.
+ *
+ * Why: the watch reads the newest Studio log, so the login dialog of a Studio that closed hours ago read as a red
+ * "Studio signed out · 2 h" with a Re-check button, on a machine that had just rebooted with no Studio running.
+ * Same for everyone: what Devices says.
+ * v2: none
+ * Learned from: the user, 2026-12-07 ("shouldnt this say not connected ot the hub or something seems like the wrong error", edu)
+ * Applies to: GET /api/devices-map (machines[].signIn), Devices, the topbar
+ */
+export const SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO = true;
+
+/**
  * Sign-in beats a dialog logged at the same moment.
  *
  * Why: When a login success and a dialog share a timestamp, the machine counts as signed in.

@@ -216,6 +216,9 @@
 .dv-ghead { display: flex; justify-content: space-between; gap: 8px; }
 .dv-gcount { font-weight: 500; color: var(--faint); font-variant-numeric: tabular-nums; }
 .dv-gcount.full { color: var(--warn); }
+/* Something true but nothing to do now (Not signed in with no Studio open): one grey line, no box, no colour. */
+.dv-quiet-line { padding: 2px 2px 4px; color: var(--muted); font-size: 13px; }
+.dv-quiet-line b { color: var(--ink-2, var(--ink)); font-weight: 600; }
 .dv-alert .dv-alert-since { color: var(--muted); font-weight: 400; white-space: nowrap; }
 
 /* Agent ("Claude Code") card on Test Copy / Studio window panel */

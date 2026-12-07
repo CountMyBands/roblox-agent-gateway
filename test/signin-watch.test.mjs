@@ -55,6 +55,18 @@ test('a login dialog marks the machine signed out, records an event and calls th
   assert.ok(s.activity.list().some((e) => e.type === 'sign-in' && /signed in again/.test(e.message)));
 });
 
+test('SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out says whether a Studio is running there; launches are refused either way (edu, 2026-12-07)', async () => {
+  const s = await setup();
+  const host = s.hosts.get('agent');
+  host.logSignIn('dialog');
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summary().agent.studioOpen, false, 'the login dialog was in the log of a Studio that has closed');
+  assert.equal(await s.watch.problemNow('agent'), 'Studio on agent is signed out: sign in', 'the next Studio would open on the login dialog');
+  host.addProcess({ placeId: 5 }, 60);
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(s.watch.summary().agent.studioOpen, true);
+});
+
 test('a check that finds no sign-in events keeps a known state; a failed scan keeps it too', async () => {
   const s = await setup();
   s.hosts.get('agent').logSignIn('dialog');

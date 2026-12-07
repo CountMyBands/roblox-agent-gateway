@@ -101,7 +101,12 @@ test('machine headers: Signed out and Unreachable are errors (red border, dot, w
   const base = { enabled: true, state: 'connected', signIn: 'signed_in', roles: [] };
   assert.equal(D.machineState({ ...base, signIn: 'signed_out' }, { studios: 1, copies: 0, rojo: 0, hub: false, now: NOW }).error.word, 'Signed out');
   const down = D.machineState({ ...base, state: 'down', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.equal(down.error.word, 'Unreachable · 4 min');
+  assert.equal(down.error.word, 'Not connected · 4 min');
+  const timedOut = D.machineState({ ...base, state: 'down', downReason: 'SSH timed out', downSince: new Date(Date.now() - 4 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.equal(timedOut.error.tip, 'SSH timed out · retrying', 'its short reason (MACHINES_LINK_DOWN_WORDS)');
+  // SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: a sign-out read from a Studio that has closed is quiet.
+  const quiet = D.machineState({ ...base, signIn: 'notSignedIn' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
+  assert.deepEqual([quiet.error, quiet.sub], [null, 'Not signed in']);
   assert.equal(down.offline, true);
   assert.ok(!down.pairAgain);
   const rejected = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, reason: 'pairingRejected', reasonSince: new Date(Date.now() - 3 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
@@ -115,7 +120,7 @@ test('machine headers: Signed out and Unreachable are errors (red border, dot, w
   assert.equal(missing.offline, true);
   assert.equal(missing.pairAgain, true);
   const pairedOff = D.machineState({ ...base, state: 'down', reach: { kind: 'device' }, downSince: new Date(Date.now() - 5 * 60000).toISOString() }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW });
-  assert.equal(pairedOff.error.word, 'Unreachable · 5 min', 'a code-paired machine without reason still reads Unreachable');
+  assert.equal(pairedOff.error.word, 'Not connected · 5 min', 'a code-paired machine without reason still reads Not connected');
   assert.ok(!pairedOff.pairAgain);
   assert.equal(D.machineState({ ...base, state: 'connecting' }, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error, null, 'a first connect is not an error');
   // the user 2026-12-06: no counts the card's own lists already show.
@@ -162,7 +167,7 @@ test('the model: hub first; each machine\'s Rojo projects, Studio windows and te
   assert.ok(!JSON.stringify(m).includes('"Test copy"'), 'a copy is named by its purpose, never "Test copy"');
 
   assert.equal(m.columns[2].state.error.word, 'Signed out');
-  assert.match(m.columns[3].state.error.word, /^Unreachable · /);
+  assert.match(m.columns[3].state.error.word, /^Not connected · /);
   assert.deepEqual(m.syncs, [{ project: 'hollow-game', from: 'hollow-game', to: 'win:harbor', host: 'win', link: 'connected' }], 'one exclusive wire, none for the idle project');
 });
 
@@ -807,8 +812,10 @@ test('device health (the user: "status for not having the right plugin / mcp dis
   assert.deepEqual(D.machineIssues({ id: 'imac', enabled: true, state: 'disconnected', health: { reason: 'mcpDisconnected', text: "Studio-iMac isn't connected to the gateway." } }), []);
   const issues = D.machineIssues(mcp);
   assert.deepEqual(issues.map((i) => i.key), ['mcpOff', 'copiesNotConnecting'], 'health first; the alert health covers is not repeated');
-  assert.equal(issues[0].line, "Studio's MCP server is off for @altaccount.");
-  assert.deepEqual(issues[0].tech, ['keeps turning off'], 'the cause goes under Technical');
+  assert.equal(issues[0].line, 'Agents can’t use Studio there until it’s on.', 'one short line beside Turn on MCP (the user 2026-12-07)');
+  assert.deepEqual(issues[0].tech, ["Studio's MCP server is off for @altaccount.", 'keeps turning off'], 'the gateway\'s sentence and the cause go under Technical');
+  // A down machine shows none of what it said before the link dropped (the user 2026-12-07, edu).
+  assert.deepEqual(D.machineIssues({ ...mcp, state: 'down' }), []);
   assert.equal(issues[1].fix, 'activity', 'copies not connecting: See what failed');
   assert.equal(D.machineIssues({ ...mcp, health: { ...mcp.health, fix: 'turnOnMcp' } })[0].fix, 'turnOnMcp', 'health.fix (1fdff27): Turn on MCP');
   // A machine whose app speaks another protocol: "Update app", not "Unreachable".
@@ -816,7 +823,7 @@ test('device health (the user: "status for not having the right plugin / mcp dis
   assert.equal(D.machineState(old, { studios: 0, copies: 0, rojo: 0, hub: false, now: NOW }).error?.word, 'Update app');
   // Without health (before the back end sends it) the alerts still say one plain line each.
   assert.deepEqual(D.machineIssues({ ...base, alerts: mcp.alerts }).map((i) => [i.key, i.line, i.fix]), [
-    ['studioMcpOff', 'Turn it on here, or in Studio’s Assistant settings there.', 'turnOnMcp'],
+    ['studioMcpOff', 'Agents can’t use Studio there until it’s on.', 'turnOnMcp'],
     ['copiesNotConnecting', "Studio's MCP server is off", 'activity'],
   ]);
 });

@@ -34,3 +34,22 @@ test('MACHINES_EMPTY_TOOLS_RELIST_MS: a Studio MCP that never says its tools cha
   await waitFor(() => b.tools.length > 0, 30000, 'the tool list after asking again');
   assert.ok(activity.list().some((e) => /^tool list now \d+ tools \(was 0\): it had none at connect$/.test(e.message ?? '')));
 });
+
+test('MACHINES_LINK_DOWN_WORDS: a down link says a few words on why ("SSH timed out"); a connected one says nothing', () => {
+  const rules = createRegistry();
+  const ssh = new Backend({ id: 'edu', label: 'edu', enabled: true, transport: { kind: 'ssh', command: 'ssh', args: ['edu'] } }, { rules, activity: new Activity(rules), studioMcp: null });
+  ssh.state = 'down';
+  ssh.lastError = 'MCP error -32000: Connection closed';
+  ssh.lastStderr = 'ssh: connect to host edu port 22: Connection timed out';
+  assert.equal(ssh.downReason(), 'SSH timed out', 'the link process\'s own line wins over the generic close');
+  ssh.lastStderr = null;
+  assert.equal(ssh.downReason(), 'SSH connection closed');
+  ssh.lastError = 'something new';
+  assert.equal(ssh.downReason(), null, 'nothing known: no reason shown');
+  const app = new Backend({ id: 'lap', label: 'lap', enabled: true, transport: { kind: 'device' } }, { rules, activity: new Activity(rules), studioMcp: null });
+  app.state = 'down';
+  app.lastError = 'Request timed out';
+  assert.equal(app.downReason(), 'Timed out');
+  app.state = 'connected';
+  assert.equal(app.downReason(), null);
+});

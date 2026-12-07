@@ -16,7 +16,7 @@ import path from 'node:path';
 import { parseSignInScan, signInStateFrom, signedOutMessage } from './scan.js';
 import {
   SIGN_IN_CHECK_BEFORE_LAUNCH, SIGN_IN_CHECK_EVERY_MS, SIGN_IN_CONNECTED_MACHINES_ONLY, SIGN_IN_PERSIST_STATE, SIGN_IN_REUSE_MS,
-  SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_UNKNOWN_KEEPS_STATE,
+  SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS, SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_UNKNOWN_KEEPS_STATE,
 } from '../../constants/signIn.js';
 
 /**
@@ -34,6 +34,8 @@ import {
  * @property {string|null} place
  * @property {string} label
  * @property {string|null} error     the last check's failure, if it failed
+ * @property {boolean|null} [studioOpen] signed out: whether any Studio was running there at the check (null: not asked
+ *   or could not tell); SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO
  *
  * @typedef {{machine: string, state: MachineState, previous: MachineState|null}} Change
  */
@@ -99,22 +101,28 @@ export class SignInWatch {
     }
   }
 
-  /** @param {string} machine @returns {Promise<(FoundState & {label: string})|null>} */
+  /** @param {string} machine @returns {Promise<(FoundState & {label: string, studioOpen: boolean|null})|null>} */
   async #scan(machine) {
     const reach = this.hostFor(machine);
     if ('problem' in reach) return null;
     const logs = parseSignInScan(await reach.host.scanSignIn());
-    return { ...signInStateFrom(logs), label: reach.label || machine };
+    const found = signInStateFrom(logs);
+    // A sign-out read from the newest log may be a Studio that has closed since: is one running there now?
+    let studioOpen = null;
+    if (found.state === 'signed_out' && SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO) {
+      studioOpen = await reach.host.listStudioProcesses().then((procs) => procs.length > 0, () => null);
+    }
+    return { ...found, label: reach.label || machine, studioOpen };
   }
 
-  /** @param {string} machine @param {FoundState & {label: string}} found */
+  /** @param {string} machine @param {FoundState & {label: string, studioOpen?: boolean|null}} found */
   #record(machine, found) {
     const previous = this.states.get(machine) ?? null;
     const now = this.now();
     /** @type {MachineState} */
     const next = found.state === 'unknown' && previous && SIGN_IN_UNKNOWN_KEEPS_STATE
       ? { ...previous, checkedAt: now, error: null }
-      : { state: found.state, at: found.at, log: found.log, place: found.place, label: found.label, checkedAt: now, error: null, since: previous?.state === found.state ? previous.since : (found.at ?? now) };
+      : { state: found.state, at: found.at, log: found.log, place: found.place, label: found.label, checkedAt: now, error: null, since: previous?.state === found.state ? previous.since : (found.at ?? now), studioOpen: found.studioOpen ?? null };
     this.states.set(machine, next);
     if ((previous?.state ?? 'unknown') !== next.state) {
       this.#save();
@@ -212,6 +220,7 @@ export class SignInWatch {
       ...(s.state === 'signed_out' ? { message: signedOutMessage(machine), fix: `Open Roblox Studio on ${s.label || machine} and sign in. The gateway checks again every ${Math.round(SIGN_IN_SIGNED_OUT_CHECK_EVERY_MS / SECOND)} s and clears this once Studio has signed in.` } : {}),
       since: s.since ? new Date(s.since).toISOString() : null,
       checkedAt: new Date(s.checkedAt).toISOString(),
+      ...(s.state === 'signed_out' && s.studioOpen != null ? { studioOpen: s.studioOpen } : {}),
       ...(s.log ? { log: s.log } : {}),
       ...(s.error ? { error: s.error } : {}),
     }]));

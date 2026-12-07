@@ -26,6 +26,8 @@
 //
 //   --machines 6  adds "Mac mini" (unreachable), "Build PC" and "Laptop".
 //   --observe     switches to observe mode once seeded (dev only; the dashboard never shows it).
+//   --stale-sign-in  with --machines 6: the Mac mini was signed out before its link dropped (its sign-in file says
+//                 so), and the Laptop's last Studio closed on the login dialog (no Studio open there now).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -54,6 +56,7 @@ const args = process.argv.slice(2);
 const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const SIX = Number(opt('--machines') ?? 3) >= 6;
 const OBSERVE = args.includes('--observe');
+const STALE = SIX && args.includes('--stale-sign-in');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
 /** Ports the demo must never take: the live gateway's, v2's Rojo manager and the v3 dev ports. */
@@ -109,7 +112,7 @@ const machines = [
     // Unreachable: its Studio MCP command does not exist, so it never connects (nothing is started).
     machine('mini', 'Mac mini', { host: 'mac-mini.your-tailnet.ts.net', command: path.join(dataDir, 'missing-studio-mcp') }),
     machine('build', 'Build PC', { host: '192.168.1.40', studios: [{ id: 'arena', name: 'Arena Test', place: 'arena' }, { id: 'shop', name: 'Shop Systems', place: 'shop' }, { id: 'perf', name: 'Perf Bench', place: 'perf' }] }),
-    machine('laptop', 'Laptop', { host: 'laptop.your-tailnet.ts.net', studios: [{ id: 'obby', name: 'Obby Rush', place: 'obby' }] }),
+    machine('laptop', 'Laptop', { host: 'laptop.your-tailnet.ts.net', studios: STALE ? [] : [{ id: 'obby', name: 'Obby Rush', place: 'obby' }] }),
   ] : []),
 ];
 
@@ -217,7 +220,7 @@ const clock = new FakeClock(Date.now());
 const windows = new FakeStudios();
 const hosts = new Map(machines.map((m) => [m.id, new FakePlaceHost({ machine: m.id, os: m.id === 'agent' || m.id === 'mini' ? 'mac' : 'windows', remote: m.id !== 'win', clock, studios: windows, disk: m.id === 'win' })]));
 // The user's own windows are running Studio processes (a PID and uptime in their Devices panel); test copies get theirs when launched.
-for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ['laptop', 'obby', 3356, 27]])) {
+for (const [m, place, pid, minutes] of /** @type {[string, keyof typeof PLACES, number, number][]} */ ([['win', 'harbor', 18244, 143], ['win', 'dig', 22916, 51], ['agent', 'harbor', 4183, 212], ['igloo', 'orchard', 9730, 38], ['build', 'arena', 6120, 95], ['build', 'shop', 6388, 94], ['build', 'perf', 11204, 12], ...(STALE ? [] : [['laptop', 'obby', 3356, 27]])])) {
   hosts.get(m)?.addProcess({ pid, placeId: PLACES[place].placeId, title: `${PLACES[place].name} - Roblox Studio` }, minutes * 60);
 }
 
@@ -235,6 +238,12 @@ const fakeTailscale = async (/** @type {string} */ _command, /** @type {string[]
   : { code: 0, stdout: '', stderr: '' });
 /** The iMac's app reaches the made-up name on this PC. @param {string} url */
 const onThisPc = (url) => String(url).replace(TAILNET, '127.0.0.1');
+
+// --stale-sign-in: the Mac mini's sign-in, saved while its link was still up (it is down now).
+if (STALE) {
+  const at = Date.now() - 2 * 60 * MINUTE;
+  fs.writeFileSync(path.join(dataDir, 'sign-in.json'), JSON.stringify({ machines: { mini: { state: 'signed_out', at, since: at, log: 'Studio_old_last.log', place: null, label: 'Mac mini' } } }));
+}
 
 const gw = await createGateway({
   machines, dataDir, port: PORT, mode: 'full',
@@ -333,7 +342,7 @@ try {
   gw.store.set({ by: 'demo', rule: 'uploads.autoUpload.images', value: true });
 
   // Sign-in, read from each machine's (fake) Studio logs: Second PC shows the login dialog.
-  for (const id of connected) hosts.get(id)?.logSignIn(id === 'igloo' ? 'dialog' : 'success', Date.now() - (id === 'igloo' ? 12 : 90) * MINUTE);
+  for (const id of connected) hosts.get(id)?.logSignIn(id === 'igloo' || (STALE && id === 'laptop') ? 'dialog' : 'success', Date.now() - (id === 'igloo' ? 12 : 90) * MINUTE);
   await Promise.all(connected.map((id) => gw.features.signIn.watch.check(id, { maxAgeMs: 0 })));
 
   // Every Studio listed, with its place read.

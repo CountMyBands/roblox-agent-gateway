@@ -19,7 +19,7 @@ import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
   HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
-import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
+import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LINK_DOWN_WORDS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill } from '../core/text.js';
 import { TOOLS_LEGACY_HIDDEN } from '../constants/tools.js';
 import { createStudioMcpResolver } from './studioMcpPath.js';
@@ -150,6 +150,8 @@ export class Backend {
     this.connectedAt = null;
     /** @type {string|null} */
     this.lastError = null;
+    /** @type {string|null} the link process's last stderr line (ssh's own "Connection timed out"), for downReason() */
+    this.lastStderr = null;
     /** @type {NodeJS.Timeout|null} */
     this.reconnectTimer = null;
     /** @type {number|null} next reconnect delay; null = start again from the rule's first delay */
@@ -224,12 +226,14 @@ export class Backend {
           const stdio = studioMcpTransport(command === t.command ? t : { ...t, command });
           link = transport = stdio;
           const stderr = stdio.stderr;
-          if (stderr && DATA_LOGS_BACKEND_STDERR) {
+          if (stderr) {
             stderr.setEncoding('utf8');
             stderr.on('data', (chunk) => {
-              for (const line of String(chunk).split(/\r?\n/).filter(Boolean)) this.activity.event({ type: 'stderr', machine: this.id, message: line });
+              const lines = String(chunk).split(/\r?\n/).filter(Boolean);
+              if (lines.length && generation === this.generation) this.lastStderr = lines.at(-1) ?? null;
+              if (DATA_LOGS_BACKEND_STDERR) for (const line of lines) this.activity.event({ type: 'stderr', machine: this.id, message: line });
             });
-          } else stderr?.resume();
+          }
         }
         client = new Client({ name: `agent-gateway-${this.id}`, version: this.clientVersion });
         link.onerror = (e) => { if (!this.#retired.has(link)) this.markDown(e, generation); };
@@ -250,6 +254,7 @@ export class Backend {
         this.state = 'connected';
         this.connectedAt = Date.now();
         this.lastError = null;
+        this.lastStderr = null;
         this.backoff = null;
         this.announcedDown = false;
         this.activity.event({ type: 'machine', machine: this.id, message: `connected (${this.tools.length} tools)` });
@@ -457,6 +462,19 @@ export class Backend {
   }
 
   /** For status views: never the command, arguments or environment. */
+  /**
+   * A few words on why the link is down, for Devices (MACHINES_LINK_DOWN_WORDS): "SSH timed out", or null when the
+   * error says nothing known (the full text stays in lastError and Activity).
+   * @returns {string|null}
+   */
+  downReason() {
+    if (this.state === 'connected') return null;
+    const text = `${this.lastError ?? ''} ${this.lastStderr ?? ''}`;
+    const hit = MACHINES_LINK_DOWN_WORDS.find(([pattern]) => new RegExp(pattern, 'i').test(text));
+    if (!hit) return null;
+    return this.remote && this.machine?.transport?.kind !== 'device' ? `SSH ${hit[1]}` : hit[1].charAt(0).toUpperCase() + hit[1].slice(1);
+  }
+
   summary() {
     return {
       name: this.id, label: this.label, state: this.state, remote: this.remote, tools: this.tools.length, toolsFrom: this.toolsFrom,

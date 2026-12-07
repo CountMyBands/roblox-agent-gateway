@@ -448,7 +448,8 @@ export async function mount(ctx) {
       return {
         id, name: machineName(label || s?.label || mm?.label, id), hub: id === hubId(), os, reach: mm?.reach?.kind ?? (s?.remote ? 'ssh' : 'thisPC'),
         configLabel: s?.label || mm?.label || '', state: s?.state ?? mm?.state ?? 'unknown',
-        signedOut: mm?.signIn === 'signed_out' || s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || mm?.robloxAuth === 'signed_out' || Boolean(mm?.signedOut || s?.signedOut),
+        // The Devices map's word wins (SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO: nothing while the link is down, quiet with no Studio open).
+        signedOut: mm ? mm.signIn === 'signed_out' : s?.signIn === 'signed_out' || s?.robloxAuth === 'signed_out' || Boolean(s?.signedOut),
         reason: mm?.reason ?? null, reasonSince: mm?.reasonSince ?? null,
         enabled: R.get('machines.enabled')?.machines?.[id]?.value !== false, connectedAt: s?.connectedAt ?? null,
       };
@@ -842,7 +843,7 @@ export async function mount(ctx) {
     const pairBroken = m.state !== 'connected' && (m.reason === 'pairingRejected' || m.reason === 'pairingMissing');
     // Signed out has its own banner above; the Connection header says only how the link is.
     const state = !m.enabled ? h('span', { class: 'muted' }, 'Turned off') : m.hub ? h('span', { class: 'muted' }, 'This PC')
-      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Unreachable');
+      : m.state === 'connected' ? h('span', { class: 'muted' }, 'Connected') : pairBroken ? h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Pair again') : h('span', { class: 'set-state-bad' }, h('span', { class: 'dot bad' }), 'Not connected');
     const out = [];
     if (m.signedOut) {
       out.push(h('div', { class: 'set-alert-banner', role: 'alert' },

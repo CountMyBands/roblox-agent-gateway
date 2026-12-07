@@ -134,7 +134,7 @@ function needsYouItems() {
       const pairAgain = m.reason === 'pairingRejected' || m.reason === 'pairingMissing';
       items.push({
         sev: 'crit',
-        label: pairAgain ? `${machineName(m.label, m.id)} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${machineName(m.label, m.id)}: update the app` : `${machineName(m.label, m.id)} unreachable`,
+        label: pairAgain ? `${machineName(m.label, m.id)} needs pairing` : m.health?.reason === 'relayMisconfigured' ? `${machineName(m.label, m.id)}: update the app` : `${machineName(m.label, m.id)} not connected`,
         sub: 'Devices',
         hash: `#/devices/machine/${encodeURIComponent(m.id)}`,
         icon: 'monitor',
