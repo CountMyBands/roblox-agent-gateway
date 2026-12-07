@@ -105,38 +105,29 @@ export const AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE = "Open Studio only through open
 /**
  * Playtests go only to machines that allow them.
  *
- * Why: Sent when some machine allows playtests and the hub does not; open_test_copy enforces it.
+ * Why: Sent when two or more machines have Playtests here on (playtests.allowed, the only thing that decides where
+ * playtests go, the hub like any machine); open_test_copy enforces it.
  * v2: server.js:2700-2717 (instructions())
  * Applies to: MCP instructions
  * Was the fixed rule agentText.instructions.playtestsWhere.
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to {playtestMachines}, never {hub} or any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE = 'Playtests go to the machines with Playtests here on, {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
  * Playtests go only to the one machine that allows them.
  *
- * Why: Sent instead of AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE when exactly one machine, not the hub, allows playtests: v2's own sentence (v2 had one playtest machine), with that machine's name filled in at runtime.
+ * Why: Sent instead of AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE when exactly one machine has Playtests here on: v2's own sentence (v2 had one playtest machine), with that machine's name filled in at runtime.
  * v2: server.js:2711 (instructions(), config.playtestMachine)
  * Learned from: parity gate P20 (2026-12-04)
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {playtestMachines} only, never {hub} or any other machine: leave out machine and open_test_copy picks it. If {playtestMachines} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
-
-/**
- * Playtests go only to machines that allow them, the hub among them.
- *
- * Why: Sent instead of the sentence above when the hub itself allows playtests.
- * v2: server.js:2700-2717 (instructions()) (v2 had one playtest machine; the hub among several is new in v3)
- * Applies to: MCP instructions
- * Was the fixed rule agentText.instructions.playtestsWhereWithHub.
- */
-export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB = 'Playtests go to {playtestMachines}, never any other machine: leave out machine and open_test_copy picks one. If none of them can take a copy, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
+export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE = 'Playtests go to {playtestMachines} only, the one machine with Playtests here on, never any other machine: leave out machine and open_test_copy picks it. If {playtestMachines} is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine.';
 
 /**
  * No machine takes playtests.
  *
- * Why: Sent instead of the sentences above when no machine has Playtests here on: no test copy opens anywhere, the
- * hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07), so agents report tests as untested at once.
+ * Why: Sent instead of the sentences above when no machine has Playtests here on: no test copy opens anywhere
+ * (PLAYTESTS_NONE_ALLOWED_TEXT), so agents report tests as untested at once.
  * Applies to: MCP instructions
  */
 export const AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE = 'No machine takes playtests now (Playtests here is off everywhere): open_test_copy and run_playtest refuse, so report tests as untested and tell the user.';
@@ -225,7 +216,7 @@ export const AGENT_TEXT_INSTRUCTIONS_OCCUPIED_BY_OWNERS = 'those machines have {
  * Learned from: parity gate P20 (2026-12-04)
  * Applies to: MCP instructions
  */
-export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'noOsInput', 'cancelNotDecline', 'noShellBase64']);
+export const AGENT_TEXT_INSTRUCTIONS_SAME_LINE = Object.freeze(['playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'noOsInput', 'cancelNotDecline', 'noShellBase64']);
 
 /**
  * Use the gateway's tools over hand-made Luau.
@@ -418,7 +409,7 @@ export const AGENT_TEXT_REFUSALS_INVALID_TARGET = "Tool '{tool}' needs a target_
  * Applies to: open_test_copy, run_playtest
  * Was the fixed rule agentText.refusals.noPlaytestMachineFree.
  */
-export const AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE = 'No machine that allows playtests can take a test copy right now: {reasons}. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on {hub} or any other machine.';
+export const AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE = 'No machine that allows playtests can take a test copy right now: {reasons}. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on any other machine.';
 
 /**
  * A call could not run.
@@ -560,7 +551,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
 
 /**
  * What the hub is.
@@ -624,7 +615,6 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   openClose: AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE,
   playtestsWhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE,
   playtestsWhereOne: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_ONE,
-  playtestsWhereWithHub: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_WHERE_WITH_HUB,
   playtestsNowhere: AGENT_TEXT_INSTRUCTIONS_PLAYTESTS_NOWHERE,
   autoPickOff: AGENT_TEXT_INSTRUCTIONS_AUTO_PICK_OFF,
   parallelTests: AGENT_TEXT_INSTRUCTIONS_PARALLEL_TESTS,

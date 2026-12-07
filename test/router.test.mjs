@@ -47,7 +47,7 @@ test('list_roblox_studios merges every enabled machine, machine-prefixed, and co
   assert.deepEqual(full.machines.map((m) => [m.name, m.state, m.hub ?? false]), [['main-pc', 'connected', true], ['test-mac', 'connected', false]]);
   assert.equal(full.problems, undefined);
   const compact = JSON.parse(textOf(await g.call('list_roblox_studios', { compact: true })));
-  // Playtests are off everywhere, so nothing is picked, the hub included (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off; "Playtests here" merged autoPick).
+  // Playtests are off everywhere, so nothing is picked, the hub included (Playtests here alone decides; it merged autoPick).
   assert.deepEqual(compact.machines, ['main-pc:connected,hub,noAutoPick', 'test-mac:connected,noAutoPick']);
   assert.deepEqual(compact.studios[0], ['main-pc:alpha', 'Alpha', null, 'noAutoPick,userStudio']);
 });
@@ -166,7 +166,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   await fresh.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const changed = fresh.getInstructions();
   await fresh.close();
-  assert.match(changed, / Playtests go to 'test-mac' only, never 'main-pc' or any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
+  assert.match(changed, / Playtests go to 'test-mac' only, the one machine with Playtests here on, never any other machine: leave out machine and open_test_copy picks it\. If 'test-mac' is down/, "turned-off machines are left out; one playtest machine gets v2's sentence");
   assert.match(changed, /- Playtest in your own test copy \(open_test_copy\), not in the user's Studio/);
   assert.match(changed, /says where\. Copy it where you need it with save_image/, "fixed sentences keep their place in the order, on v2's lines");
 
@@ -176,7 +176,7 @@ test('instructions are assembled from the fixed sentences with machine names fil
   await third.connect(new StreamableHTTPClientTransport(new URL(g.gw.url)));
   const both = third.getInstructions();
   await third.close();
-  assert.match(both, / Playtests go to 'main-pc', 'test-mac', never any other machine:/);
+  assert.match(both, / Playtests go to the machines with Playtests here on, 'main-pc', 'test-mac', never any other machine:/);
   assert.doesNotMatch(both, /never 'main-pc'/);
   assert.deepEqual(g.gw.router.playtestMachines(), ['main-pc', 'test-mac']);
   const pick = g.gw.router.pickPlaytestMachines({ state: { 'main-pc': { copies: 2 }, 'test-mac': { copies: 1 } } });

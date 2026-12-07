@@ -21,24 +21,29 @@ const allow = (...ids) => Object.fromEntries(ids.map((id) => [id, { 'playtests.a
 const pick = (r, o = {}) => pickPlaytestMachines({ rules: r, machines: MACHINES, hub: 'win', ...o });
 const said = (r, init) => new Decision(r, init).forAgent();
 
-test('with no machine allowed, nothing plays, the hub included, and a named machine is refused too (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off, the user 2026-12-07)', () => {
+test("with no machine allowed, nothing plays and a named machine is refused too; Playtests here alone decides, the hub like any machine (the user 2026-12-07: \"It's win or Second PC\" is not a separate rule)", () => {
   const r = rules();
   for (const asked of [undefined, 'win', 'igloo']) {
     const p = pick(r, { asked });
-    assert.equal(p.mode, 'hub');
+    assert.equal(p.mode, undefined, 'no hub mode any more');
     assert.deepEqual(p.candidates, []);
-    assert.equal(p.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
+    assert.equal(p.refusal.rule, 'playtests.allowed');
     assert.equal(p.refusal.action, 'refuse');
-    assert.equal(said(r, p.refusal), 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested. (fixed in code: playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED)');
+    assert.equal(said(r, p.refusal), 'No machine has Playtests here on, so no test copy was opened. Tell the user to turn on Playtests here for a machine (Settings > Devices), or report the test as untested. (rule: Playtests here)');
   }
-  assert.equal(pick(r, { hub: null }).refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
-  // The hub plays when the user turns Playtests here on for it, as for any machine.
+  assert.equal(pick(r, { hub: null }).refusal.rule, 'playtests.allowed');
+  // The hub and Second PC play when Playtests here is on for them, as for any machine; a named one too.
   assert.deepEqual(pick(rules({ machines: allow('win') })).candidates, ['win']);
+  assert.deepEqual(pick(rules({ machines: allow('win', 'igloo') }), { asked: 'igloo' }).candidates, ['igloo']);
+  assert.deepEqual(pick(rules({ machines: allow('igloo', 'agent') })).candidates, ['agent', 'igloo']);
+  // The hub is checked as any machine is: down, it is passed over with the same reason.
+  const hubDown = pick(rules({ machines: allow('win') }), { machines: [up('win', { state: 'down' })] });
+  assert.match(said(rules(), hubDown.refusal), /^'win' allows playtests but is not connected right now\. .*Do not playtest on any other machine\./);
 });
 
 test("the user's import (agent allowed) sends every copy to agent and refuses the hub and other PCs", () => {
   const r = rules({ machines: allow('agent') });
-  assert.deepEqual(pick(r), { mode: 'allowed', candidates: ['agent'], skipped: [] });
+  assert.deepEqual(pick(r), { candidates: ['agent'], skipped: [] });
   for (const other of ['win', 'igloo']) {
     const p = pick(r, { asked: other });
     assert.equal(p.refusal.rule, 'playtests.allowed');
@@ -48,12 +53,13 @@ test("the user's import (agent allowed) sends every copy to agent and refuses th
   // agent down: no fallback to the hub, and v2's wording
   const down = pick(r, { machines: [up('win'), up('agent', { state: 'down' })] });
   assert.deepEqual(down.candidates, []);
-  assert.equal(down.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_ALLOWED_DOWN');
-  assert.match(said(r, down.refusal), /^'agent' allows playtests but is not connected right now\. .*Do not playtest on 'win' or any other machine\./);
-  // allowed but turned off: none allowed, and the hub never steps in (PLAYTESTS_HUB_WHEN_NONE_ALLOWED off)
+  assert.equal(down.refusal.rule, 'playtests.allowed');
+  assert.match(said(r, down.refusal), /^'agent' allows playtests but is not connected right now\. .*Do not playtest on any other machine\./);
+  // allowed but turned off: none allowed, and the hub never steps in
   const off = pick(r, { machines: [up('win'), up('agent', { enabled: false, state: 'disabled' })] });
   assert.deepEqual(off.candidates, []);
-  assert.equal(off.refusal.constant, 'playtests.PLAYTESTS_HUB_WHEN_NONE_ALLOWED');
+  assert.equal(off.refusal.rule, 'playtests.allowed');
+  assert.match(said(r, off.refusal), /^No machine has Playtests here on/);
 });
 
 test('several allowed machines: only usable ones are candidates, fewest copies then shortest queue first', () => {
@@ -96,19 +102,18 @@ test('each machine passed over gets a Decision naming its rule; none left refuse
   assert.deepEqual(p.skipped.map((s) => [s.machine, s.decision.rule ?? s.decision.constant]), [['agent', 'signIn.SIGN_IN_REFUSE_LAUNCHES'], ['mac2', 'testCopies.maxPerMachine']]);
   for (const s of p.skipped) assert.doesNotThrow(() => new Decision(r, s.decision));
   assert.equal(p.refusal.rule, 'playtests.allowed');
-  assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on 'win' or any other machine. (rule: Playtests here)");
+  assert.equal(said(r, p.refusal), "No machine that allows playtests can take a test copy right now: 'agent' is signed out of Studio; 'mac2' has 1 of 1 test copies open. Wait a minute and try again; if it stays this way, tell the user. Do not playtest on any other machine. (rule: Playtests here)");
   assert.match(said(r, p.skipped[0].decision), /^Studio on agent is signed out: sign in\. Nothing was launched/);
 });
 
-test('the hub never steps in for unavailable allowed machines (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN)', () => {
+test('the hub never steps in for unavailable allowed machines (PLAYTESTS_MACHINE_DOWN_TEXT)', () => {
   const machines = [up('win'), up('agent', { state: 'down' }), up('mac2', { state: 'connecting' })];
   const r = rules({ machines: allow('agent', 'mac2') });
   const p = pick(r, { machines });
-  assert.equal(p.mode, 'allowed');
   assert.deepEqual(p.candidates, []);
   assert.equal(p.skipped.length, 2);
   assert.equal(p.refusal.rule, 'playtests.allowed');
-  assert.match(said(r, p.refusal), /Do not playtest on 'win' or any other machine/);
+  assert.match(said(r, p.refusal), /Do not playtest on any other machine/);
   // a named machine that is not allowed is still refused
   assert.equal(pick(r, { machines, asked: 'win' }).refusal.rule, 'playtests.allowed');
 });
