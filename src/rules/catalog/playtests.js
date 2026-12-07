@@ -33,6 +33,13 @@ export default [
     appliesTo: [...copies, ...queue, 'instructions'],
     v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',
   }),
+  defineRule({
+    id: 'playtests.order', title: 'Playtest order', group,
+    type: t.machines(), default: [], safetyRail: false, level: 'essential',
+    why: "Which machine new test copies fill first. Empty: they spread evenly, each to the machine with the most room. A list: the first machine with Playtests here on and room under its Test copies at once takes the copy, and only a full one sends it to the next (a 2-player test the same way). Machines left off the list come after it. Keeps a machine someone is using free until the others are full.",
+    learnedFrom: { date: '2026-12-07', ref: 'the user: "Can you add playtest priority settings … like i can pick where playtests go?" (machine order: home, then the Mac, then edu)' },
+    appliesTo: copies, v2: 'new in v3',
+  }),
   // run_playtest's own cap, playtests.scriptedCopies ("Scripted test copies at once"), was merged into
   // testCopies.maxPerMachine ("Test copies at once") 2026-12-07 (the user: one cap for every copy); store.js schema 8.
 

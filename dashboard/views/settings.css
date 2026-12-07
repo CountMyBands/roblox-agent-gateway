@@ -91,6 +91,13 @@
 .set-x { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--raised); color: var(--muted); cursor: pointer; }
 .set-x:hover { color: var(--ink); background: var(--surface-3); }
 .set-x svg { width: 12px; height: 12px; }
+.set-x:disabled { opacity: .35; cursor: default; background: var(--raised); color: var(--muted); }
+
+/* Playtest order (playtests.order): place, machine, arrows */
+.set-ord { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.set-ord-name { flex: 1; font-size: 13px; color: var(--ink); }
+.set-ord-note { font-size: 12px; }
+.set-ord-row.off .set-ord-name { color: var(--muted); }
 
 /* Tools grid */
 .set-filter { display: flex; align-items: center; gap: 7px; width: 190px; height: 30px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--page); color: var(--muted); }

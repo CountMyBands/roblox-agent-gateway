@@ -1805,6 +1805,63 @@ test('several machines: each copy goes to the machine with the most scripted slo
   assert.ok(s.feature.summary().machines.every((m) => m.running === 0));
 });
 
+test('playtests.order (the user 2026-12-07: "like i can pick where playtests go?"): copies fill the first machine in the order before the next, overflow to the next only when it is full, and each pick is a Decision', async () => {
+  const { projects } = oneProject(tmp());
+  const g = gated();
+  const values = { global: { 'playtests.order': ['home', 'agent', 'edu'] }, ...perMachine({ home: 2, edu: 2 }) };
+  const s = setup({ projects, machines: () => ['agent', 'home', 'edu'], values, studio: g.studio });
+  const runs = [];
+  for (let i = 0; i < 8; i++) runs.push(await startRun(s, { suites: ['Round'] }, `run ${i}`));
+  await until(() => opens(s).length === 7 && s.calls.filter((c) => c.tool === 'poll').length === 7);
+  // home (2) first, then the Mac (3), then edu (2): not spread by room.
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['home', 'home', 'agent', 'agent', 'agent', 'edu', 'edu']);
+  const picks = s.activity.list().filter((e) => e.rule === 'playtests.order').map((e) => e.summary.replace(/^.*: picked/, 'picked'));
+  assert.deepEqual(picks, [
+    'picked home (priority 1, 2 of 2 free)', 'picked home (priority 1, 1 of 2 free)',
+    'picked agent (priority 2, 3 of 3 free)', 'picked agent (priority 2, 2 of 3 free)', 'picked agent (priority 2, 1 of 3 free)',
+    'picked edu (priority 3, 2 of 2 free)', 'picked edu (priority 3, 1 of 2 free)',
+  ]);
+  // The run waiting takes the first slot that frees (the Mac's), first come first served.
+  g.release('agent:copy3');
+  await until(() => opens(s).length === 8);
+  assert.equal(opens(s)[7].args.machine, 'agent');
+  // A slot free on the Mac and on home alike: the next run goes to home, first in the order (spread evenly, a tie
+  // would go to the Mac, listed first).
+  g.release('agent:copy4');
+  g.release('home:copy1');
+  await until(() => s.feature.summary().machines.find((m) => m.machine === 'home').running === 1 && s.feature.summary().machines.find((m) => m.machine === 'agent').running === 2);
+  runs.push(await startRun(s, { suites: ['Round'] }, 'run 8'));
+  await until(() => opens(s).length === 9);
+  assert.equal(opens(s)[8].args.machine, 'home');
+  g.release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of runs) assert.equal((await answerOf(s, run)).ok, true);
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0));
+});
+
+test('playtests.order: a two-player test goes to the first machine in the order with 3 slots free; one left off the list comes last; empty, copies spread as before', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({ projects, machines: () => ['agent', 'home', 'edu'], values: { global: { 'playtests.order': ['edu', 'agent'] }, ...perMachine({ edu: 2 }) } });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  // edu has only 2: the Mac, next in the order, takes all 3 (home is off the list: last).
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent']);
+
+  const solo = oneProject(tmp()).projects;
+  const g = gated();
+  const t = setup({ projects: solo, machines: () => ['agent', 'home', 'edu'], values: { global: { 'playtests.order': ['edu'] }, ...perMachine({ edu: 1 }) }, studio: g.studio });
+  for (let i = 0; i < 3; i++) await startRun(t, { suites: ['Round'] }, `solo ${i}`);
+  await until(() => opens(t).length === 3);
+  // edu first, then the rest in machine order (agent before home: neither is listed).
+  assert.deepEqual(opens(t).map((c) => c.args.machine), ['edu', 'agent', 'agent']);
+  assert.equal(t.activity.list().find((e) => e.rule === 'playtests.order' && e.machine === 'agent').summary.replace(/^.*: picked/, 'picked'), 'picked agent (not in Playtest order, 3 of 3 free)');
+  g.release();
+
+  const even = setup({ projects: solo, machines: () => ['agent', 'home'] });
+  await even.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.equal(even.activity.list().filter((e) => e.rule === 'playtests.order').length, 0, 'no order: no pick Decisions');
+});
+
 test('several machines: a multi-client copy takes all its slots on one machine, waits while no single machine has them free, and never splits', async () => {
   const { projects } = duelProject(tmp());
   const g = gated();

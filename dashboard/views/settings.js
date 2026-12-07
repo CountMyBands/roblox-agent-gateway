@@ -38,11 +38,26 @@ export const PAGES = {
     title: 'All machines', group: 'Machines', icon: 'devices', sections: [
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
+      // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
+      { title: 'Playtests', rows: ['playtests.order'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
     ],
   },
 };
+
+/**
+ * Playtest order's list (playtests.order): the saved order (machines still known), then every other machine with
+ * Playtests here on, in machine order. Each says whether Playtests here is on there.
+ * @param {string[]} order @param {{id: string, enabled: boolean}[]} all machines in machine order @param {(id: string) => boolean} allowed
+ * @returns {{id: string, on: boolean}[]}
+ */
+export function playtestOrderList(order, all, allowed) {
+  const known = new Set(all.map((m) => m.id));
+  const listed = order.filter((id) => known.has(id));
+  const rest = all.filter((m) => m.enabled && allowed(m.id) && !listed.includes(m.id)).map((m) => m.id);
+  return [...listed, ...rest].map((id) => ({ id, on: allowed(id) && all.some((m) => m.id === id && m.enabled) }));
+}
 
 /**
  * The asset types on Approval's two lists (the user, 2026-12-05: "Goes up on its
@@ -357,6 +372,7 @@ export function recentChanges(history, settings, n = RECENT_CHANGES) {
 export function changeWords(rule, v, scope) {
   if (v === undefined) return scope === 'machine' && rule?.scopes?.includes('global') ? 'same as every machine' : 'default';
   if (!rule) return JSON.stringify(v);
+  if (rule.id === 'playtests.order') return Array.isArray(v) && v.length ? v.join(', ') : 'spread evenly';
   if (rule.type?.kind === 'text') return v === '' ? (EMPTY_MEANS[rule.id] ?? 'empty').toLowerCase() : String(v);
   return words(rule.type, v);
 }
@@ -382,6 +398,7 @@ const PATHS = {
   edit: 'M2.7 13.3h2.6l7.7-7.6-2.7-2.7-7.6 7.7zM9 4.3l2.7 2.7',
   flag: 'M3.3 14V2.7h8L9.7 5.3l1.6 2.7h-8',
   up: 'M8 12.7V3.3M4 7.3l4-4 4 4',
+  down: 'M8 3.3v9.4M4 8.7l4 4 4-4',
   wait: 'M8 2a6 6 0 1 1 0 12A6 6 0 0 1 8 2zM6.7 6v4M9.3 6v4',
   x: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
 };
@@ -607,6 +624,7 @@ export async function mount(ctx) {
     const reset = () => write(rule.id, { scope, target, reset: true });
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
+    if (rule.id === 'playtests.order') return orderRows(rule, eff, set, fk);
     if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk);
 
     let line = lineOf(rule.id, m, rule);
@@ -631,6 +649,39 @@ export async function mount(ctx) {
         h('div', { class: 'set-txt' }, h('div', { class: 'set-name', title: rule.why }, k.title, k.id !== 'thisPC' && rule.safetyRail ? h('span', { class: 'set-mark', 'data-tip': 'Safety rail: shares your source code further' }, sicon('shield')) : null), k.line ? h('div', { class: 'set-desc' }, k.line) : null),
         h('div', { class: 'set-ctl' }, k.fixed ? null : sw(on.has(k.id), (v) => set(v ? [...(eff.value ?? []), k.id] : (eff.value ?? []).filter((x) => x !== k.id)), k.title, `${fk}${k.id}`)))),
       reset || st.errors.has(fk) ? h('div', { class: 'set-row set-row-foot' }, h('div', { class: 'set-txt' }, errLine(fk)), h('div', { class: 'set-ctl' }, reset ? resetBtn(reset, `${fk}:reset`) : null)) : null,
+    ];
+  }
+
+  /**
+   * Playtest order (playtests.order): Spread evenly or In order; in order, one row per machine with its place and
+   * up/down arrows. Moving a machine saves the whole list shown (playtestOrderList).
+   */
+  function orderRows(rule, eff, set, fk) {
+    const saved = /** @type {string[]} */ (eff.value ?? []);
+    const R = rules();
+    const allowed = (/** @type {string} */ id) => R.get('playtests.allowed')?.machines?.[id]?.value === true;
+    const list = playtestOrderList(saved, machines(), allowed);
+    const inOrder = saved.length > 0;
+    const ids = list.map((x) => x.id);
+    const move = (/** @type {number} */ i, /** @type {number} */ by) => { const next = [...ids]; [next[i], next[i + by]] = [next[i + by], next[i]]; set(next); };
+    const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
+      [['Spread evenly', false], ['In order', true]].map(([label, on]) => h('button', {
+        type: 'button', role: 'radio', 'aria-checked': on === inOrder ? 'true' : 'false', class: on === inOrder ? 'on' : null, disabled: ro || (on && !ids.length), 'data-fk': `${fk}:${on ? 'order' : 'spread'}`,
+        onclick: () => { if (on !== inOrder) set(on ? ids : []); },
+      }, label)));
+    return [
+      h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
+        h('div', { class: 'set-txt' },
+          h('div', { class: 'set-name', title: rule.why }, titleBits(rule)),
+          h('div', { class: 'set-desc' }, inOrder ? 'The first fills up before the next.' : 'Each copy goes where there is most room.'),
+          errLine(fk)),
+        h('div', { class: 'set-ctl' }, seg)),
+      inOrder ? list.map((x, i) => h('div', { class: `set-item set-ord-row${x.on ? '' : ' off'}`, 'data-fk': `${fk}:item:${x.id}` },
+        h('span', { class: 'set-ord' }, String(i + 1)),
+        h('span', { class: 'set-ord-name' }, nameOf(x.id)),
+        x.on ? null : h('span', { class: 'muted set-ord-note' }, 'Playtests off'),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} up`, 'data-tip': 'Up', disabled: ro || i === 0, 'data-fk': `${fk}:up:${x.id}`, onclick: () => move(i, -1) }, sicon('up')),
+        h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} down`, 'data-tip': 'Down', disabled: ro || i === list.length - 1, 'data-fk': `${fk}:down:${x.id}`, onclick: () => move(i, 1) }, sicon('down')))) : null,
     ];
   }
 

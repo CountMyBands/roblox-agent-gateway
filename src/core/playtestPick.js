@@ -8,7 +8,8 @@
 //   Some machine allows playtests (playtests.allowed, per machine):
 //     a named machine must be one of them; with none named, every allowed
 //     machine that is connected, is signed in and has room
-//     under testCopies.maxPerMachine is a candidate, fewest open copies first,
+//     under testCopies.maxPerMachine is a candidate: in playtests.order when
+//     one is set (fill in order), then fewest open copies first,
 //     then shortest playtest queue. If none can take it, the copy is refused:
 //     it never falls back to the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
 //   No machine allows playtests: no copy opens anywhere, the hub included
@@ -52,6 +53,25 @@ const COPY_TOOL = 'open_test_copy';
  * @property {Skipped[]} skipped
  * @property {DecisionInit} [refusal]  set when candidates is empty
  */
+
+/**
+ * A machine's place in playtests.order (0 = fills first); machines left off the list come after it, all at one
+ * place. With no order set, every machine is at 0 (spread evenly). @param {Registry} rules
+ * @returns {(machine: string) => number}
+ */
+export function playtestOrder(rules) {
+  const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
+  return (machine) => { const i = order.indexOf(machine); return i < 0 ? order.length : i; };
+}
+
+/**
+ * A pick's Decision summary under playtests.order: "picked home (priority 1, 2 of 4 free)"; a machine off the list
+ * says so. @param {string} machine @param {string[]} order @param {number} free @param {number} limit
+ */
+export function pickedText(machine, order, free, limit) {
+  const i = order.indexOf(machine);
+  return `picked ${machine} (${i < 0 ? 'not in Playtest order' : `priority ${i + 1}`}, ${free} of ${limit} free)`;
+}
 
 /**
  * @param {{rules: Registry, machines: PickMachine[], hub: string|null, asked?: string|null}} o
@@ -128,7 +148,10 @@ export function pickPlaytestMachines({ rules, machines, hub, asked }) {
     const s = unavailable(m, checks);
     if (s) skipped.push(s); else ok.push(m);
   }
-  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
+  // playtests.order: with an order set, the first listed machine that can take the copy comes first (fill in order);
+  // empty, the fewest open copies first (spread evenly).
+  const at = playtestOrder(rules);
+  const rank = (/** @type {PickMachine} */ a, /** @type {PickMachine} */ b) => at(a.id) - at(b.id) || (a.copies ?? 0) - (b.copies ?? 0) || (a.queue ?? 0) - (b.queue ?? 0);
   if (ok.length) return { mode, candidates: ok.sort(rank).map((m) => m.id), skipped };
   // No allowed machine can take it: never the hub (PLAYTESTS_HUB_WHEN_ALLOWED_DOWN).
 

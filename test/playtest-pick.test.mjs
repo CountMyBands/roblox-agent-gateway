@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../src/rules/catalog/index.js';
 import { Decision } from '../src/rules/decision.js';
-import { pickPlaytestMachines } from '../src/core/playtestPick.js';
+import { pickPlaytestMachines, pickedText } from '../src/core/playtestPick.js';
 import { purposeFrom } from '../src/core/testCopy.js';
 import { TEST_COPIES_PURPOSE_MAX_CHARS } from '../src/constants/testCopies.js';
 
@@ -69,6 +69,23 @@ test('several allowed machines: only usable ones are candidates, fewest copies t
   // A named allowed machine is still checked: igloo's open_test_copy is off
   assert.equal(pick(r, { machines, asked: 'igloo' }).refusal.rule, 'tools.disabled');
   assert.deepEqual(pick(r, { machines, asked: 'mac2' }).candidates, ['mac2']);
+});
+
+test('playtests.order (the user 2026-12-07): the first machine in the order comes first however many copies it has; a full one drops out, so the next takes the copy; unlisted machines come last', () => {
+  const machines = [up('win'), up('agent', { copies: 0 }), up('home', { copies: 2 }), up('edu', { copies: 0 })];
+  const allowed = { ...allow('agent', 'edu'), home: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 3 } };
+  const ordered = rules({ global: { 'playtests.order': ['home', 'agent', 'edu'] }, machines: allowed });
+  assert.deepEqual(pick(ordered, { machines }).candidates, ['home', 'agent', 'edu']);
+  // home full: the Mac, next in the order.
+  const full = pick(ordered, { machines: machines.map((m) => (m.id === 'home' ? { ...m, copies: 3 } : m)) });
+  assert.deepEqual(full.candidates, ['agent', 'edu']);
+  assert.deepEqual(full.skipped.map((s) => [s.machine, s.decision.rule]), [['home', 'testCopies.maxPerMachine']]);
+  // Only edu listed: edu, then the rest by fewest copies (spread), as before.
+  assert.deepEqual(pick(rules({ global: { 'playtests.order': ['edu'] }, machines: allowed }), { machines }).candidates, ['edu', 'agent', 'home']);
+  // No order: fewest copies first, as before.
+  assert.deepEqual(pick(rules({ machines: allowed }), { machines }).candidates, ['agent', 'edu', 'home']);
+  assert.equal(pickedText('home', ['home', 'agent'], 2, 4), 'picked home (priority 1, 2 of 4 free)');
+  assert.equal(pickedText('edu', ['home'], 1, 2), 'picked edu (not in Playtest order, 1 of 2 free)');
 });
 
 test('each machine passed over gets a Decision naming its rule; none left refuses with every reason', () => {

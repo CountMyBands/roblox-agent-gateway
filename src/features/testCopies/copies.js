@@ -21,6 +21,7 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pickedText } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { fill } from '../../core/text.js';
 import { baseName, isPlaceFile, isTestCopyFile, sameFile, withLogPlaces } from '../../machines/placeHost.js';
@@ -524,7 +525,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         reasons.push(`could not check the Studios open on '${machine}'`);
         continue;
       }
-      if (open + weight <= limit) return { machine, reach };
+      if (open + weight <= limit) {
+        // playtests.order: with an order set, each pick says where the machine stands in it and how much room it had.
+        const order = /** @type {string[]} */ (rules.get('playtests.order') ?? []);
+        if (record && order.length && !asked) activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: pickedText(machine, order, limit - open, limit), detail: { machine, order, free: limit - open, limit } });
+        return { machine, reach };
+      }
       full.push({ machine, open, limit });
       reasons.push(`'${machine}' has ${open} of ${limit} test copies open`);
       if (record && pick.candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} open`, detail: { machine, open, limit } });

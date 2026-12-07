@@ -581,6 +581,18 @@ test('with two machines allowed, the one with fewer copies takes it', async () =
   assert.deepEqual([a.machine, b.machine], ['agent', 'mac2']);
 });
 
+test('playtests.order (the user 2026-12-07): open_test_copy fills the first machine in the order, then the next once it is full, each pick a Decision', async () => {
+  const s = await setup({
+    machines: [{ id: 'win' }, { id: 'agent', os: 'mac', remote: true }, { id: 'mac2', os: 'mac', remote: true }],
+    values: { global: { 'playtests.order': ['mac2', 'agent'] }, machines: { agent: { 'playtests.allowed': true }, mac2: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 2 } } },
+  });
+  const got = [];
+  for (let i = 0; i < 3; i++) { got.push((await s.open({ project: 'harbor' })).machine); s.clock.advance(1000); }
+  assert.deepEqual(got, ['mac2', 'mac2', 'agent'], 'mac2 first however many copies it has; the Mac once it is full');
+  const picks = s.activity.list().filter((e) => e.rule === 'playtests.order').map((e) => e.summary);
+  assert.deepEqual(picks, ['picked mac2 (priority 1, 2 of 2 free)', 'picked mac2 (priority 1, 1 of 2 free)', 'picked agent (priority 2, 3 of 3 free)']);
+});
+
 test('a copy closed with close_studio is ended, its file deleted, and it leaves the list', async () => {
   const s = await setup();
   const r = await s.open({ project: 'harbor' });

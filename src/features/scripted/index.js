@@ -56,6 +56,7 @@ import {
   reportMarkdown, requestLuau, round, salvageCases, suiteClients, suiteNames, summarize, unitLuau, SERVER_MODULE, CLIENT_MODULE, RUNNER_MODULE, UNITS_FOLDER, SUITES_FOLDER,
   manualSkippedText, suiteManual, suiteWire, wireLine, wireReadLuau, wireSampleLuau, wireStateLuau,
 } from './harness.js';
+import { pickedText, playtestOrder } from '../../core/playtestPick.js';
 import { purposeFrom } from '../../core/testCopy.js';
 import { parseStopResult } from '../images/recordings.js';
 
@@ -268,17 +269,35 @@ export function createFeature(ctx) {
   /** Warm copies kept on a machine (their slots free up for someone waiting there). @param {string} machine */
   const warmOn = (machine) => warm.filter((w) => w.machine === machine).length;
   /**
-   * Where a copy needing weight slots goes now: the machine with the most slots free that has that many, or null.
+   * Where a copy needing weight slots goes now, or null: with a Playtest order set (playtests.order), the first machine
+   * in it with that many slots free (fill in order: the next one only once it is full); without one, the machine with
+   * the most slots free (spread evenly).
    * @param {number} weight @param {{id: string, slots: number}[]} machines
    */
   function pickFor(weight, machines) {
+    const order = /** @type {string[]} */ (ctx.rules.get('playtests.order') ?? []);
+    const at = playtestOrder(ctx.rules);
     let best = null;
-    let bestFree = -1;
+    let bestKey = Infinity;
     for (const m of machines) {
       const free = m.slots - busyOn(m.id);
-      if (free >= weight && free > bestFree) { best = m.id; bestFree = free; }
+      if (free < weight) continue;
+      // Lower is better: the place in the order, else fewer free slots loses.
+      const key = order.length ? at(m.id) : -free;
+      if (key < bestKey) { best = m.id; bestKey = key; }
     }
     return best;
+  }
+  /**
+   * With a Playtest order set, each pick is a Decision: "picked home (priority 1, 2 of 4 free)" (before it takes them).
+   * @param {string} label @param {string} machine @param {{id: string, slots: number}[]} machines
+   */
+  function pickedDecision(label, machine, machines) {
+    const order = /** @type {string[]} */ (ctx.rules.get('playtests.order') ?? []);
+    const m = machines.find((x) => x.id === machine);
+    if (!order.length || !m) return;
+    const free = m.slots - busyOn(machine);
+    activity.decide({ rule: 'playtests.order', action: 'other', machine, summary: `${label}: ${pickedText(machine, order, free, m.slots)}`, detail: { label, machine, order, free, slots: m.slots } });
   }
   /**
    * A share may go to this machine: not one that already failed it (runShare's avoid), unless every machine there is
@@ -395,7 +414,7 @@ export function createFeature(ctx) {
       if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
       const m = machines.length ? pickFor(w, usableFor(avoid, machines)) : null;
-      if (m !== null) { take(m, w); return { machine: m, warm: null, weight: w }; }
+      if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
     const needs = weight > 1 ? `${weight} copy slots on one machine (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
@@ -458,6 +477,7 @@ export function createFeature(ctx) {
       const m = pickFor(w, usableFor(slotQueue[0].avoid, machines));
       if (m === null) break;
       const next = /** @type {SlotWaiter} */ (slotQueue.shift());
+      pickedDecision(next.label, m, machines);
       take(m, w);
       next.resolve({ machine: m, warm: null, weight: w });
       any = true;
@@ -475,6 +495,7 @@ export function createFeature(ctx) {
       const m = never ?? bounded;
       if (!m) break;
       const [next] = slotQueue.splice(i, 1);
+      pickedDecision(next.label, m.id, machines);
       take(m.id, 1);
       if (!never) {
         head.backfilled++;

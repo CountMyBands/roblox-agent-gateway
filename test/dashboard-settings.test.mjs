@@ -53,12 +53,27 @@ test('the layout names only real rules, and each in a scope it has', () => {
     assert.ok(ids.has(r), `${r} is a rule`);
     assert.ok(defs.find((d) => d.id === r).scopes.includes('machine'), `${r} has a per-machine value`);
   }
-  assert.equal(defs.length, 36, 'the window is built for the 36 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07)');
+  assert.equal(defs.length, 37, 'the window is built for the 37 editable settings (no Video: videos are uploaded by hand, 2026-12-06; one Test copies at once per machine, 2026-12-07; Playtest order, 2026-12-07)');
+});
+
+test('Playtest order (the user 2026-12-07): All machines > Playtests lists the saved order, then every other machine with Playtests here on; a machine turned off since stays, marked off; Recent changes say "spread evenly" for none', () => {
+  const all = [{ id: 'win', enabled: true }, { id: 'agent', enabled: true }, { id: 'home', enabled: true }, { id: 'edu', enabled: true }, { id: 'old', enabled: false }];
+  const on = new Set(['agent', 'home', 'edu']);
+  const allowed = (id) => on.has(id);
+  assert.deepEqual(S.playtestOrderList([], all, allowed), [{ id: 'agent', on: true }, { id: 'home', on: true }, { id: 'edu', on: true }], 'spread evenly: the machines in machine order, for In order to start from');
+  assert.deepEqual(S.playtestOrderList(['home', 'gone', 'edu'], all, allowed).map((x) => x.id), ['home', 'edu', 'agent'], 'a machine no longer known drops out; unlisted ones come after');
+  on.delete('edu');
+  assert.deepEqual(S.playtestOrderList(['home', 'edu'], all, allowed), [{ id: 'home', on: true }, { id: 'edu', on: false }, { id: 'agent', on: true }]);
+  const rule = defs.find((d) => d.id === 'playtests.order');
+  assert.deepEqual([...rule.scopes], ['global']);
+  assert.equal(S.changeWords(rule, [], 'global'), 'spread evenly');
+  assert.equal(S.changeWords(rule, ['home', 'agent'], 'global'), 'home, agent');
+  assert.equal(S.PAGES.all.sections[0].rows[0], 'playtests.order');
 });
 
 test("the user's annotation (2026-12-04): All machines holds Tools and the timings, machine pages go Permissions, Playtests, Rojo, Tools, Studio timings; Screening above an Approval table by asset type", () => {
   assert.deepEqual(Object.keys(S.PAGES), ['general', 'agents', 'uploads', 'rojo', 'network', 'storage', 'all'], 'no Studio page: its timings are on All machines');
-  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Tools', 'Studio timings'], 'Agents may start Play is the start_stop_play switch under Tools (the user, Q1: remove it)');
+  assert.deepEqual(S.PAGES.all.sections.map((s) => s.title), ['Playtests', 'Tools', 'Studio timings'], 'Agents may start Play is the start_stop_play switch under Tools (the user, Q1: remove it)');
   assert.ok(!S.PAGES.agents.sections.some((s) => s.rows.includes('@tools') || s.rows.includes('playtests.agentPlay')), 'Agents no longer holds Tools or Agents may start Play');
   assert.deepEqual(S.MACHINE_SECTIONS.map((s) => s.title), ['Connection', 'Permissions', 'Playtests', 'Rojo', 'Tools', 'Studio timings']);
   assert.deepEqual(S.PAGES.uploads.sections.map((s) => s.title), ['Screening', 'Approval']);
@@ -231,7 +246,7 @@ test('GET /api/tools lists each machine\'s tools and the gateway\'s own; the hub
     assert.equal((await g.api('GET', '/tools', undefined, { as: device })).status, 200, 'a paired device may read it');
 
     const settings = (await g.api('GET', '/settings')).body;
-    assert.equal(settings.rules.length, 36);
+    assert.equal(settings.rules.length, 37);
     const hubRule = settings.rules.find((r) => r.id === 'machines.hub');
     assert.ok(hubRule.lockedBy, 'the hub rule is locked');
 
