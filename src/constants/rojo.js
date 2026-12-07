@@ -995,6 +995,20 @@ export const ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT = 'This window runs an old plug
 export const ROJO_PLUGIN_API_OTHER_MACHINES_PANEL_ONLY = true;
 
 /**
+ * A synced project counts as connected (syncing.connected on /api/devices-map) only while its window's plugin said, at
+ * most this long ago (ms), that Rojo is Connected to it; the connect script's own answer counts as one such report.
+ *
+ * Why: a lease is the gateway's record, not proof: a deploy cuts every plugin's Rojo socket, and a lease kept across
+ * the restart, or one whose window's plugin stopped reporting, read "Syncing" on Projects and Devices while nothing
+ * synced. The plugin reports every ROJO_GATEWAY_PLUGIN_REPORT_SECONDS, so a few missed reports end it.
+ * v2: none
+ * Applies to: GET /api/devices-map (rojo[].syncing.connected), Projects, Devices
+ * Learned from: the user via the UX thread, 2026-12-07 (Projects said Hollow Game was Syncing after the 00:27Z deploy cut its
+ * sync into a second user's "its too soon for that")
+ */
+export const ROJO_SYNC_CONNECTED_REPORT_MS = 15_000;
+
+/**
  * How often the gateway's plugin reports to the gateway (s).
  *
  * Why: A window whose lease was taken over or released disconnects within seconds, and a sync started by hand is checked against the leases as quickly; one small loopback request every few seconds is light.

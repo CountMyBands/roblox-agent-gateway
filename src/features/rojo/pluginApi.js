@@ -335,6 +335,7 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     }
     const target = { fullId: who.fullId, machine: who.machine };
     sync.onStudioSeen(target.fullId);
+    sync.noteSyncing?.(target.fullId, connected, live);
     const held = sync.projectsOf(target.fullId)[0] ?? null;
     let action = 'keep';
     /** @type {string|undefined} */

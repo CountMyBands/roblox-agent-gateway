@@ -25,7 +25,7 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { connectScript, readReport } from './luau.js';
 import {
   ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
-  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -97,7 +97,20 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
    * The window's plugin says it is connected to the project (Rojo's Connected, not just connecting).
    * @param {string} fullId @param {string} projectId @returns {boolean} true the first time for that lease (it was still connecting)
    */
-  const confirmSync = (fullId, projectId) => unconfirmed.delete(syncKey(projectId, fullId));
+  const confirmSync = (fullId, projectId) => { noteSyncing(fullId, projectId, true); return unconfirmed.delete(syncKey(projectId, fullId)); };
+  /**
+   * What each window's plugin last said it syncs, and when (ROJO_SYNC_CONNECTED_REPORT_MS): its reports, and the
+   * connect script's own answer. In memory only: after a gateway restart no lease reads connected until its plugin says so.
+   * @type {Map<string, {at: number, project: string|null, live: boolean}>}
+   */
+  const lastSyncing = new Map();
+  /** A plugin's report (or a connect's answer): the project it syncs (null: none), live once Rojo says Connected. @param {string} fullId @param {string|null} projectId @param {boolean} live */
+  function noteSyncing(fullId, projectId, live) { lastSyncing.set(fullId, { at: now(), project: projectId, live: Boolean(projectId) && live }); }
+  /** The window's plugin said lately that it syncs the project (Connected). @param {string} projectId @param {string} fullId */
+  function syncingNow(projectId, fullId) {
+    const r = lastSyncing.get(fullId);
+    return Boolean(r && r.live && r.project === projectId && now() - r.at <= ROJO_SYNC_CONNECTED_REPORT_MS);
+  }
 
   /** Studios on this machine sync only a window the user picks on the dashboard (rojo.maySync). @param {string} machine */
   const pickOnly = (machine) => syncAccess(rules, machine, router.hub()) === 'picked';
@@ -695,16 +708,19 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const known = projects.list();
     const ids = new Set(known.map((p) => p.id));
     /** @param {Lease|null} l @param {number|null} port */
-    const syncing = (l, port) => {
+    // connected: the holder's plugin said lately it syncs this project (ROJO_SYNC_CONNECTED_REPORT_MS); a lease whose
+    // window never confirmed it (a restart cut it, its plugin stopped reporting) is held but not syncing.
+    const syncing = (l, port, projectId) => {
       const view = holderView(l);
-      const tunnel = view && l?.link === 'sshTunnel' && port !== null ? deps.links?.tunnelState(l.machine, port) ?? null : null;
-      return view && tunnel ? { ...view, tunnel } : view;
+      if (!view) return view;
+      const tunnel = l?.link === 'sshTunnel' && port !== null ? deps.links?.tunnelState(l.machine, port) ?? null : null;
+      return { ...view, connected: syncingNow(projectId, l.studioId), ...(tunnel ? { tunnel } : {}) };
     };
     const entries = known.map((p) => {
       const l = leases.holderOf(p.id);
       return {
         project: p.id, name: p.name, label: p.label, host: p.machine, port: p.port, state: p.state, link: l?.link ?? 'thisPC',
-        holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port), syncDown: downOf(p.id),
+        holder: l ? { ...l } : null, also: [], syncing: syncing(l, p.port, p.id), syncDown: downOf(p.id),
         // ROJO_CONNECT_SAME_GAME_ONLY: every window it could sync into, compatible false for another game's.
         candidates: compatibility(p.id),
         // The last time a window held its sync (projects.js; the feature's map() reads now while one does).
@@ -713,7 +729,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     });
     // Leases on projects no longer configured (removed while synced).
     for (const e of leases.list()) {
-      if (!ids.has(e.project)) entries.push({ project: e.project, name: e.project, label: e.project, host: null, port: null, state: 'removed', link: e.holder?.link ?? 'thisPC', holder: e.holder, also: e.also, syncing: syncing(e.holder, null) });
+      if (!ids.has(e.project)) entries.push({ project: e.project, name: e.project, label: e.project, host: null, port: null, state: 'removed', link: e.holder?.link ?? 'thisPC', holder: e.holder, also: e.also, syncing: syncing(e.holder, null, e.project) });
     }
     return entries;
   }
@@ -721,7 +737,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   return {
     connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep,
     windowName, windowPlaceId, pickOnly,
-    dropped, back, forgetDown, downOf, codeWarning, confirmSync,
+    dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */
     snapshot,
     /** Refreshes one machine's Studio list when a plugin reports a window not yet in snapshot(). @param {string} machine */

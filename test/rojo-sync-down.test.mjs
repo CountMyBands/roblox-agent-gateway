@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import {
-  ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_DOWN_ALERT_MS,
+  ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_DOWN_ALERT_MS,
   ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES,
 } from '../src/constants/rojo.js';
 
@@ -211,4 +211,26 @@ test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in
   await w.report(true);
   assert.equal(w.entry().syncDown, null, 'back');
   assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
+});
+
+test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the holder\'s plugin lately said Rojo is Connected; a held lease whose plugin went quiet reads false (the user 2026-12-07: Hollow "Syncing" after a deploy cut it)', async (t) => {
+  const w = await world(t);
+  const syncing = () => w.entry().syncing;
+  // The connect script's own answer said it syncs; once that is older than ROJO_SYNC_CONNECTED_REPORT_MS with no report, it is not confirmed.
+  w.clock.advance(ROJO_SYNC_CONNECTED_REPORT_MS + 1);
+  assert.equal(syncing().connected, false, 'nothing said so within ROJO_SYNC_CONNECTED_REPORT_MS');
+  await w.report(true);
+  assert.equal(syncing().connected, true);
+  assert.equal(syncing().target_studio_id, 'win:jb');
+  // The plugin goes quiet (a restart cut its socket, its report link is gone): still held, no longer confirmed.
+  w.clock.advance(ROJO_SYNC_CONNECTED_REPORT_MS + 1);
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'the lease is kept');
+  assert.equal(syncing().connected, false);
+  // Rojo still connecting is not syncing.
+  const port = w.feature.manager.port();
+  const secret = await w.feature.pluginSecrets.issue('win');
+  await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.jb.id, status: 'Connecting' }, secret);
+  assert.equal(syncing().connected, false);
+  await postPlugin(port, 'report', { session: 's-jb', machine: 'win', placeId: JB_PLACE, place: 'Jungle Base', pluginVersion: ROJO_GATEWAY_PLUGIN_VERSION, connected: w.jb.id, status: 'Connected' }, secret);
+  assert.equal(syncing().connected, true);
 });
