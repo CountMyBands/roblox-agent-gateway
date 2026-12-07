@@ -39,6 +39,7 @@ import {
   PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES,
   PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS, PLAYTESTS_SCRIPTED_ASSET_FAULT_MS,
+  PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_OVERRIDES_THIS_RUN_ONLY, PLAYTESTS_SCRIPTED_ASSET_AUDIO_PATTERN, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -79,6 +80,7 @@ import { parseStopResult } from '../images/recordings.js';
  *   the playtests feature: its wait_for_playtest and start_stop_play (required to run), and the holds before a Play it does not start (guardedStart)
  * @property {{list: () => Promise<{studios: {target_studio_id: string, playSessions?: {target_studio_id: string, role: string, playerNumber?: number|null}[]}[]}>}} [studios]
  *   the gateway's Studio list: a metered multi-client test's server and client Studios (the wire meter)
+ * @property {(machine: string) => {userId: string, account?: string|null}|null} [studioAccount]  the Roblox account Studio on the machine runs as now, read from a Studio open there (signIn.studioMcp.summaryOf); null: unknown (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS)
  * @property {(args: {target_studio_id: string}) => Promise<*>} [closeStudio]  close_studio's work (the launch feature's closer.close); answers v2's {ok, ...} or a tool result
  * @property {{find: (q: string) => {project: Project}|{error: string}, list?: () => {id: string}[]}} [projects]  the Rojo projects (required to run)
  * @property {Forward} [forward]   execute_luau and video_capture as the router forwards Studio tools; o.timeoutMs is the call's own limit. Default: ctx.router.forward
@@ -395,10 +397,11 @@ export function createFeature(ctx) {
   }
   /**
    * A share may go to this machine: not one that already failed it (runShare's avoid), unless every machine there is
-   * now did (then any, as before). @param {Set<string>|undefined} avoid @param {string} id @param {{id: string}[]} machines
+   * now did (then any, as before); never one blocked for its game by account (avoid.hard, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS).
+   * @param {Avoid|undefined} avoid @param {string} id @param {{id: string}[]} machines
    */
-  const allows = (avoid, id, machines) => !avoid?.size || !avoid.has(id) || machines.every((m) => avoid.has(m.id));
-  /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number}[]} machines */
+  const allows = (avoid, id, machines) => !avoid?.size || (!avoid.hard?.has(id) && (!avoid.has(id) || machines.every((m) => avoid.has(m.id))));
+  /** The machines a share may go to (allows). @param {Avoid|undefined} avoid @param {{id: string, slots: number}[]} machines */
   const usableFor = (avoid, machines) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines)) : machines);
 
   // ------------------------------------------------------------ machines that fail a game's assets
@@ -436,10 +439,138 @@ export function createFeature(ctx) {
   }
   /** Machines faulted for this game now. @param {string} projectId */
   const faultedFor = (projectId) => [...(assetLoads.get(projectId)?.machines.keys() ?? [])].filter((m) => assetFaulted(projectId, m));
-  /** A share's avoid set with the machines failing its game's assets added. @param {Set<string>|undefined} avoid @param {string} projectId */
-  function avoidFor(avoid, projectId) {
+  // PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS: a machine faulted for a game is also blocked for it by the account its
+  // Studio runs as. The block has no time limit, fails closed (an unknown account counts as the blocked one) and has no
+  // fallback; it is kept in PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE.
+  /** @typedef {{project: string, name: string, machine: string, userId: string|null, account: string|null, since: string, failed: number, example: string}} AccountBlock */
+  /** @type {Map<string, AccountBlock>} `${projectId}|${machine}` → its block */
+  const accountBlocks = new Map();
+  const blocksFile = ctx.dataDir ? path.join(ctx.dataDir, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE) : null;
+  if (blocksFile) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(blocksFile, 'utf8'));
+      for (const b of Array.isArray(saved?.blocks) ? saved.blocks : []) {
+        if (typeof b?.project !== 'string' || !b.project || typeof b.machine !== 'string' || !b.machine) continue;
+        accountBlocks.set(`${b.project}|${b.machine}`, {
+          project: b.project, name: typeof b.name === 'string' && b.name ? b.name : b.project, machine: b.machine,
+          userId: typeof b.userId === 'string' && b.userId ? b.userId : null, account: typeof b.account === 'string' && b.account ? b.account : null,
+          since: typeof b.since === 'string' && b.since ? b.since : new Date(now()).toISOString(), failed: Number(b.failed) || 0, example: typeof b.example === 'string' ? b.example : '',
+        });
+      }
+    } catch { /* none kept yet */ }
+  }
+  /** Writes the blocks to their file (small: one line per blocked machine and game). */
+  function saveBlocks() {
+    if (!blocksFile) return;
+    try {
+      fs.mkdirSync(path.dirname(blocksFile), { recursive: true });
+      fs.writeFileSync(`${blocksFile}.tmp`, `${JSON.stringify({ blocks: [...accountBlocks.values()] })}\n`, 'utf8');
+      fs.renameSync(`${blocksFile}.tmp`, blocksFile);
+    } catch (e) {
+      activity.event({ type: 'run-playtest', message: `could not save ${PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  }
+  /** The account Studio on the machine runs as now, or null: unknown. @param {string} machine @returns {{userId: string, account: string|null}|null} */
+  function accountOn(machine) {
+    try {
+      const a = deps.studioAccount?.(machine);
+      return a?.userId ? { userId: String(a.userId), account: a.account ?? null } : null;
+    } catch { return null; }
+  }
+  /** @param {{userId: string|null, account: string|null}} a */
+  const accountText = (a) => a.account ?? (a.userId ? `user ${a.userId}` : 'an unknown account');
+  /**
+   * Whether the machine is blocked for the game now: Studio there runs as the blocked account, or as one that can't be
+   * read (fails closed). A block kept without an account takes the first one read there as the blocked one.
+   * @param {AccountBlock} b
+   */
+  function blocksNow(b) {
+    const a = accountOn(b.machine);
+    if (!a) return true;
+    if (b.userId === null) { Object.assign(b, { userId: a.userId, account: a.account }); saveBlocks(); return true; }
+    return a.userId === b.userId;
+  }
+  /** @type {Map<string, number>} `${label}|${machine}` → when that run was told it skips the machine (one Decision each) */
+  const skipsTold = new Map();
+  /**
+   * The machines blocked for the game now, with a Decision for each one taking playtests that a run skips.
+   * @param {string} projectId @param {string} [label] the run (no Decision without one)
+   */
+  function blockedFor(projectId, label) {
+    if (!PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS || !accountBlocks.size) return [];
+    const out = [];
+    /** @type {Set<string>|null} */
+    let here = null;
+    for (const b of accountBlocks.values()) {
+      if (b.project !== projectId || !blocksNow(b)) continue;
+      out.push(b.machine);
+      if (!label || skipsTold.has(`${label}|${b.machine}`)) continue;
+      here ??= new Set(machinesNow().map((m) => m.id));
+      if (!here.has(b.machine)) continue;
+      for (const [k, at] of skipsTold) if (now() - at >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) skipsTold.delete(k);
+      skipsTold.set(`${label}|${b.machine}`, now());
+      const a = accountOn(b.machine);
+      const why = a ? `Studio there runs as ${accountText(a)}, which failed to load ${b.name}'s assets` : `Studio's account there can't be read now, so it counts as ${accountText(b)}, which failed to load ${b.name}'s assets`;
+      activity.decide({
+        constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS', action: 'skip', machine: b.machine,
+        summary: `${label}: skipped '${b.machine}': ${why} (blocked since ${b.since}); it takes no ${b.name} copies until Studio there runs as another account and a run there loads them`,
+        detail: { project: b.name, machine: b.machine, blockedUserId: b.userId, blockedAccount: b.account, userId: a?.userId ?? null, since: b.since },
+      });
+    }
+    return out;
+  }
+  /**
+   * Blocks the machine for the game by the account Studio there runs as now (unknown: the first read later), unless a
+   * block on that account is there already. A Decision says so.
+   * @param {Project} project @param {string} machine @param {AssetLoads} r @returns {boolean} it blocked anew
+   */
+  function blockAccount(project, machine, r) {
+    if (!PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS) return false;
+    const key = `${project.id}|${machine}`;
+    const old = accountBlocks.get(key);
+    const a = accountOn(machine);
+    if (old && (old.userId === null || !a || a.userId === old.userId)) return false;
+    const b = { project: project.id, name: project.name, machine, userId: a?.userId ?? null, account: a?.account ?? null, since: new Date(now()).toISOString(), failed: r.failed, example: r.example };
+    accountBlocks.set(key, b);
+    saveBlocks();
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS', action: 'other', machine,
+      summary: `'${machine}' takes no ${project.name} copies while its Studio runs as ${a ? accountText(a) : 'its current account (unknown now: the first one read there counts)'}: it failed to load ${r.failed} of ${project.name}'s assets (${r.example.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}). Lifts when a run there loads them with Studio signed in as another account`,
+      detail: { project: project.name, machine, userId: b.userId, account: b.account, failed: r.failed, example: r.example },
+    });
+    return true;
+  }
+  /**
+   * Lifts the machine's block for the game after a run there loaded its assets cleanly while Studio ran as another
+   * account than the blocked one. @param {Project} project @param {string} machine
+   */
+  function liftAccount(project, machine) {
+    const key = `${project.id}|${machine}`;
+    const b = accountBlocks.get(key);
+    const a = accountOn(machine);
+    if (!b || !a || b.userId === null || a.userId === b.userId) return;
+    accountBlocks.delete(key);
+    saveBlocks();
+    activity.decide({
+      constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS', action: 'other', machine,
+      summary: `'${machine}' loaded ${project.name}'s assets as ${accountText(a)}: its block on ${accountText(b)} is lifted, so its runs may go there`,
+      detail: { project: project.name, machine, userId: a.userId, account: a.account, blockedUserId: b.userId, blockedAccount: b.account },
+    });
+  }
+  /** @typedef {Set<string> & {hard?: Set<string>}} Avoid  machines a share avoids; hard: blocked ones, never a fallback */
+  /**
+   * A share's avoid set with the machines failing its game's assets added, and those blocked for it by account
+   * (hard). @param {Avoid|undefined} avoid @param {string} projectId @param {string} [label] the run (skip Decisions)
+   * @returns {Avoid|undefined}
+   */
+  function avoidFor(avoid, projectId, label) {
     const bad = faultedFor(projectId);
-    return bad.length ? new Set([...(avoid ?? []), ...bad]) : avoid;
+    const hard = blockedFor(projectId, label);
+    if (!bad.length && !hard.length) return avoid;
+    /** @type {Avoid} */
+    const set = new Set([...(avoid ?? []), ...bad, ...hard]);
+    if (hard.length) set.hard = new Set(hard);
+    return set;
   }
   /**
    * Notes what a copy of this game loaded on its machine (its logged errors), with a Decision for each machine that
@@ -465,9 +596,15 @@ export function createFeature(ctx) {
     rec.ranAt = now();
     rec.lastKeys = keys;
     if (keys.size >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS) Object.assign(rec, { failedAt: now(), failed: keys.size, example: failed[0], keys });
-    else if (!keys.size) rec.cleanAt = now();
+    else if (!keys.size) { rec.cleanAt = now(); liftAccount(project, machine); }
     const after = new Set(faultedFor(project.id));
     const minutes = Math.round(PLAYTESTS_SCRIPTED_ASSET_FAULT_MS / MINUTE);
+    // PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS: each machine faulted now, or failing them again, is blocked by its
+    // account; a machine already blocked that fails them again (under another account) is blocked by that one too,
+    // compared or not. One that just loaded them cleanly is not blocked again.
+    for (const m of after) if (!before.has(m) || (m === machine && keys.size)) blockAccount(project, m, /** @type {AssetLoads} */ (game.machines.get(m)));
+    const reblocked = !after.has(machine) && keys.size >= PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS
+      && accountBlocks.has(`${project.id}|${machine}`) && blockAccount(project, machine, rec);
     for (const m of after) {
       if (before.has(m)) continue;
       const r = /** @type {AssetLoads} */ (game.machines.get(m));
@@ -483,7 +620,7 @@ export function createFeature(ctx) {
       if (after.has(m)) continue;
       activity.decide({ constant: 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS', action: 'other', machine: m, summary: `'${m}' loads ${project.name}'s assets again: its runs may go there`, detail: { project: project.name, machine: m } });
     }
-    return { fault: after.has(machine) ? faultText(machine, rec.failed, project.name, minutes) : null, audio };
+    return { fault: after.has(machine) || reblocked ? faultText(machine, rec.failed, project.name, minutes) : null, audio };
   }
   /** The asset_warning of a run whose copy ran on a machine failing the game's assets. @param {string} machine @param {number} failed @param {string} name @param {number} minutes */
   const faultText = (machine, failed, name, minutes) => `'${machine}' failed to load ${failed} of ${name}'s assets that load on other machines (Studio there may be signed in as another account, or stale): this copy's results may be wrong; ${name}'s runs go to other machines for ${minutes} min`;
@@ -612,7 +749,7 @@ export function createFeature(ctx) {
       // Playtests here off everywhere: straight on to open(), which refuses and says so.
       if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
-      const m = machines.length ? pickFor(w, usableFor(avoidFor(avoid, project), machines)) : null;
+      const m = machines.length ? pickFor(w, usableFor(avoidFor(avoid, project, label), machines)) : null;
       if (m !== null) { pickedDecision(label, m, machines); take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
@@ -673,7 +810,7 @@ export function createFeature(ctx) {
     const most = Math.max(...machines.map((m) => m.slots));
     while (slotQueue.length) {
       const w = Math.min(slotQueue[0].weight, most);
-      const m = pickFor(w, usableFor(avoidFor(slotQueue[0].avoid, slotQueue[0].project), machines));
+      const m = pickFor(w, usableFor(avoidFor(slotQueue[0].avoid, slotQueue[0].project, slotQueue[0].label), machines));
       if (m === null) break;
       const next = /** @type {SlotWaiter} */ (slotQueue.shift());
       pickedDecision(next.label, m, machines);
@@ -688,7 +825,7 @@ export function createFeature(ctx) {
     while (w > 1) {
       const i = slotQueue.findIndex((x) => x.weight === 1);
       if (i < 0) break;
-      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(avoidFor(slotQueue[i].avoid, slotQueue[i].project), m.id, machines));
+      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(avoidFor(slotQueue[i].avoid, slotQueue[i].project, slotQueue[i].label), m.id, machines));
       const never = open.find((m) => m.slots < w);
       const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) - warmOn(m.id) + w > m.slots) : undefined;
       const m = never ?? bounded;
@@ -725,7 +862,7 @@ export function createFeature(ctx) {
     for (let i = 0; i < slotQueue.length; i++) {
       const w = slotQueue[i];
       // A multi-client copy needs more slots than a handed-on copy brings; a run that machine failed goes elsewhere.
-      if (w.weight === 1 && w.project === project && w.setup === setup && allows(avoidFor(w.avoid, w.project), machine, machines)) return i;
+      if (w.weight === 1 && w.project === project && w.setup === setup && allows(avoidFor(w.avoid, w.project, w.label), machine, machines)) return i;
       if (w.passed >= PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED) return -1;
     }
     return -1;

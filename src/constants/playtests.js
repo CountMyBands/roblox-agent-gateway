@@ -1772,3 +1772,27 @@ export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS = 3;
  * Applies to: run_playtest, Devices
  */
 export const PLAYTESTS_SCRIPTED_ASSET_FAULT_MS = 1_800_000;
+
+/**
+ * A machine faulted for a game's assets (PLAYTESTS_SCRIPTED_ASSET_FAULT_MS) is also blocked for that game by the Roblox
+ * account its Studio runs as, with no time limit and failing closed. It takes no copies of the game while its Studio
+ * runs as that account, or as an account the gateway can't read (no Studio open there, or none in its logs). Unlike
+ * the fault, there is no fallback when every other machine is busy or avoided. The block lifts when a run there loads
+ * the game's assets cleanly while Studio runs as another account. Each skip is a Decision, once per run and machine.
+ * Blocks are kept in PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE across restarts.
+ *
+ * Why: edu's Studio ran as another Roblox user than its panel showed and voided Jungle Base runs again once its
+ *   half-hour fault ran out, or whenever no other machine was free (2026-12-07).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS = true;
+
+/**
+ * The file in the gateway's data folder that holds the account blocks (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS):
+ * {blocks: [{project, machine, userId, account, since, failed, example}]}. A block with userId null takes the first
+ * account read there afterwards as the blocked one, so it fails closed.
+ *
+ * Why: a gateway restart (every update) would otherwise drop a block and send the game back to the machine.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE = 'asset-account-blocks.json';

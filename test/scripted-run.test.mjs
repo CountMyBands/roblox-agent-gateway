@@ -29,7 +29,7 @@ import {
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
   PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
   PLAYTESTS_SCRIPTED_QUOTE_CHARS, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS,
-  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS, PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN,
+  PLAYTESTS_SCRIPTED_OVERRIDES_MAX_KEYS, PLAYTESTS_SCRIPTED_ASSET_FAULT_PATTERN, PLAYTESTS_SCRIPTED_ASSET_FAULT_MS, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -58,7 +58,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed, others } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed, others, account } = {}) {
   const rules = createRegistry();
   // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
@@ -190,6 +190,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     rules, activity, router: { forward: () => { throw new Error('the fake forward should be used'); }, ...(allowed ? { playtestMachines: () => allowed() } : {}) }, ...(now ? { now } : {}), ...(dataDir ? { dataDir } : {}),
     deps: {
       testCopies, playtests, forward, closeStudio, projects, reportDir,
+      // account(machine): the Roblox account Studio there runs as (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS); null: unknown.
+      ...(account ? { studioAccount: (m) => account(m) } : {}),
       // sessions(target): the play sessions the Studio list shows beside a copy (the wire meter finds its test's Studios there).
       ...(sessions ? { studios: { list: async () => ({ studios: ['agent:copy1', 'agent:copy2', 'agent:copy3'].map((id) => ({ target_studio_id: id, playSessions: sessions(id) })) }) } } : {}),
       sleep: async (ms) => { sleeps.push(ms); },
@@ -2242,9 +2244,10 @@ test("PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: a machine whose copy fails the game's a
   const g = gated();
   let here = ['edu', 'agent'];
   let eduFails = true;
+  let eduAccount = { userId: '1', account: 'RemovedPart' };
   const ANIM = (id) => ({ t: 1, k: 'E', m: `Failed to load animation with sanitized ID rbxassetid://${id}: Animation failed to load, assetId: https://assetdelivery.roblox.com/v1/asset?id=${id}&serverplaceid=0` });
   const s = setup({
-    projects, machines: () => here,
+    projects, machines: () => here, account: (m) => (m === 'edu' ? eduAccount : { userId: '9', account: 'MisalignedAgent' }),
     studio: (kind, target, code, dm) => {
       if (kind === 'log') return JSON.stringify(dm === 'Client' && target.startsWith('edu:') && eduFails ? [101, 102, 103, 104].map(ANIM) : []);
       return g.studio(kind, target);
@@ -2276,13 +2279,103 @@ test("PLAYTESTS_SCRIPTED_ASSET_FAULT_MS: a machine whose copy fails the game's a
   assert.equal(next.ok, true);
   assert.equal(opens(s).at(-1).args.machine, 'agent');
 
-  // Only edu left taking playtests: the run still goes there (never stuck); it loads them now, which clears edu.
+  // Only edu left taking playtests, its Studio still as RemovedPart: blocked by that account
+  // (PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS), so the run waits rather than fall back to it.
   here = ['edu'];
   eduFails = false;
-  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  const opened = opens(s).length;
+  const waiting = s.run({ project: 'Game', suites: ['Round'], unit: false });
+  await until(() => s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS' && e.action === 'skip'));
+  assert.equal(opens(s).length, opened);
+  // edu's Studio signs in as another account: the run goes there and loads them, which clears the fault and the block.
+  eduAccount = { userId: '2', account: 'altaccount' };
+  s.feature.machinesChanged();
+  await waiting;
   assert.equal(opens(s).at(-1).args.machine, 'edu');
   assert.deepEqual(s.feature.assetFaults('edu'), []);
   assert.match(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_FAULT_MS').at(-1).summary, /^'edu' loads Game's assets again: its runs may go there$/);
+  assert.match(s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS').at(-1).summary, /^'edu' loaded Game's assets as altaccount: its block on RemovedPart is lifted/);
+});
+
+// 2026-12-07: edu's Studio ran as RemovedPart, not @altaccount, and took Jungle Base runs again once its half-hour fault ran
+// out (run_3b1502d2, run_edc7f0c9). The block is by account, has no time limit, fails closed and survives a restart.
+test('PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS: a machine faulted for a game takes none of its copies while its Studio runs as that account or an unknown one, with no fallback and no time limit; each skip is one Decision; it lifts only on another account with a clean run there, and is kept across restarts', async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  let clock = Date.parse('2026-12-07T22:00:00Z');
+  let here = ['edu', 'agent'];
+  let eduFails = true;
+  /** @type {{userId: string, account: string}|null} */
+  let eduAccount = { userId: '1', account: 'RemovedPart' };
+  const ANIM = (id) => ({ t: 1, k: 'E', m: `Failed to load animation with sanitized ID rbxassetid://${id}: Animation failed to load` });
+  const make = () => setup({
+    projects, dataDir, now: () => clock, machines: () => here,
+    account: (m) => (m === 'edu' ? eduAccount : { userId: '9', account: 'MisalignedAgent' }),
+    studio: (kind, target, code, dm) => (kind === 'log' ? JSON.stringify(dm === 'Client' && target.startsWith('edu:') && eduFails ? [101, 102, 103].map(ANIM) : []) : undefined),
+  });
+  const s = make();
+  // agent loads the game, then edu fails three of its animations: faulted, and blocked as RemovedPart.
+  here = ['agent'];
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  here = ['edu'];
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  const blocked = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS');
+  assert.equal(blocked.length, 1);
+  assert.match(blocked[0].summary, /^'edu' takes no Game copies while its Studio runs as RemovedPart: it failed to load 3 of Game's assets .*Lifts when a run there loads them with Studio signed in as another account$/);
+  const kept = JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE), 'utf8'));
+  assert.deepEqual(kept.blocks.map((b) => [b.project, b.machine, b.userId, b.account]), [['p1', 'edu', '1', 'RemovedPart']]);
+
+  // Hours later (the fault long gone), after a restart: edu, idle, still takes no Game run even with agent full.
+  clock += 3 * PLAYTESTS_SCRIPTED_ASSET_FAULT_MS;
+  const t = make();
+  here = ['edu', 'agent'];
+  const r = (await t.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(r.ok, true);
+  assert.deepEqual(opens(t).map((c) => c.args.machine), ['agent']);
+  // Studio's account on edu can't be read (no Studio open there): still blocked, failing closed. One Decision per run.
+  eduAccount = null;
+  here = ['edu'];
+  const waiting = t.run({ project: 'Game', suites: ['Round'], unit: false });
+  await until(() => t.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS' && e.action === 'skip').length === 2);
+  t.feature.machinesChanged();
+  t.feature.machinesChanged();
+  const skips = t.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS' && e.action === 'skip');
+  assert.equal(skips.length, 2, 'one skip Decision for each run, however often the line is looked at');
+  assert.match(skips[0].summary, /: skipped 'edu': Studio there runs as RemovedPart, which failed to load Game's assets \(blocked since 2026-12-07T22:00:00\.000Z\); it takes no Game copies until Studio there runs as another account and a run there loads them$/);
+  assert.match(skips[1].summary, /: skipped 'edu': Studio's account there can't be read now, so it counts as RemovedPart/);
+  assert.equal(opens(t).length, 1);
+  // Another account there, but its copy fails them too: blocked again, by that account, and the run reads as void.
+  eduAccount = { userId: '3', account: 'SomeoneElse' };
+  t.feature.machinesChanged();
+  const again = (await waiting).value;
+  assert.match(again.asset_warning, /^'edu' failed to load 3 of Game's assets/);
+  assert.match(t.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS').at(-1).summary, /^'edu' takes no Game copies while its Studio runs as SomeoneElse/);
+  // @altaccount there, and its run loads them: the block lifts, and the file forgets it.
+  eduAccount = { userId: '2', account: 'altaccount' };
+  eduFails = false;
+  clock += PLAYTESTS_SCRIPTED_ASSET_FAULT_MS / 2;
+  const clean = (await t.run({ project: 'Game', suites: ['Round'], unit: false })).value;
+  assert.equal(clean.asset_warning, undefined);
+  assert.equal(opens(t).at(-1).args.machine, 'edu');
+  assert.match(t.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS').at(-1).summary, /^'edu' loaded Game's assets as altaccount: its block on SomeoneElse is lifted/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE), 'utf8')).blocks, []);
+});
+
+test('PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE: a block kept without an account (userId null) takes the first account read there as the blocked one', async () => {
+  const { projects } = oneProject(tmp());
+  const dataDir = tmp();
+  const id = projects.list()[0].id;
+  fs.writeFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE), `${JSON.stringify({ blocks: [{ project: id, name: 'Game', machine: 'edu', userId: null, account: 'RemovedPart' }] })}\n`);
+  const eduAccount = { userId: '1', account: 'RemovedPart' };
+  const here = ['edu', 'agent'];
+  const s = setup({ projects, dataDir, machines: () => here, account: (m) => (m === 'edu' ? eduAccount : null) });
+  await s.run({ project: 'Game', suites: ['Round'], unit: false });
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['agent']);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, PLAYTESTS_SCRIPTED_ASSET_ACCOUNT_BLOCKS_FILE), 'utf8')).blocks[0].userId, '1');
+  // Another game is never blocked there.
+  const other = setup({ projects: { find: () => ({ project: { ...projects.find('Game').project, id: 'other', name: 'Other' } }), list: () => [{ id: 'other' }] }, dataDir, machines: () => ['edu'], account: () => eduAccount });
+  await other.run({ project: 'Other', suites: ['Round'], unit: false });
+  assert.deepEqual(opens(other).map((c) => c.args.machine), ['edu']);
 });
 
 test('PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS: asset errors that fail on every machine alike, or fewer than the minimum, fault no machine', async () => {
