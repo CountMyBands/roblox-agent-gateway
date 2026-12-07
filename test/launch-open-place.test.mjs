@@ -125,6 +125,41 @@ test('a launch that never showed a process fails, and is not relaunched until th
   assert.equal(ok.status, 'connected');
 });
 
+test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a file launch whose window Studio MCP lists by its id alone connects by its process; an untitled window of another process is never taken (home, 2026-12-07)', async () => {
+  /** @type {*} */
+  let world = null;
+  const asked = [];
+  const processOf = async (/** @type {string} */ fullId) => {
+    asked.push(fullId);
+    const [machine, id] = fullId.split(':');
+    const pid = world.hosts.get(machine).windowPids.get(id);
+    return pid ? { pid } : id === 'theirs' ? { pid: 4242 } : { problem: 'no Studio process matches it' };
+  };
+  const s = await setup({ plan: { connectAfterMs: 5000, untitled: true, windowId: 'ours' }, deps: { processOf } });
+  world = s;
+  s.hosts.get('win').files.set(FILE, Buffer.from('x'));
+  // Someone else's Studio, also listed with no title yet.
+  s.studios.add('win', { id: 'theirs', name: 'theirs' });
+  const r = await s.open({ machine: 'win', file: FILE });
+  assert.equal(r.status, 'connected', r.message);
+  assert.equal(r.target_studio_id, 'win:ours');
+  const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID');
+  assert.ok(d, 'the match is a decision naming the constant');
+  assert.equal(d.studio, 'win:ours');
+  assert.equal(asked.filter((id) => id === 'win:theirs').length, 1, 'a window shown to be another process is asked about once');
+  assert.equal(s.launch.launcher.openedAs('win:ours')?.launched, true);
+});
+
+test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: an untitled window whose process is not the launch\'s never connects it', async () => {
+  const s = await setup({ plan: { connectAfterMs: 5000, untitled: true }, deps: { processOf: async () => ({ pid: 4242 }) } });
+  s.hosts.get('win').files.set(FILE, Buffer.from('x'));
+  const r = await s.open({ machine: 'win', file: FILE, wait_seconds: 30 });
+  assert.equal(r.status, 'starting');
+  s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS);
+  const later = await s.open({ machine: 'win', file: FILE });
+  assert.notEqual(later.status, 'connected');
+});
+
 test('a window that closes before connecting fails; a window close_studio ended may reopen at once', async () => {
   const s = await setup({ plan: { connectAfterMs: null, exitAfterMs: 5000 } });
   const r = await s.open({ machine: 'win', place_id: 9 });

@@ -32,6 +32,7 @@ import {
   STUDIO_LAUNCH_UNIVERSE_LOOKUP_TIMEOUT_MS, STUDIO_LAUNCH_UNIVERSE_LOOKUP_URL, STUDIO_LAUNCH_WAIT_MS, STUDIO_LAUNCH_YOUNGEST_PROCESS_GUESS,
   STUDIO_LAUNCH_NEVER_OPEN_TWICE_TEXT, STUDIO_LAUNCH_RELAUNCH_COOLDOWN_MS, STUDIO_LAUNCH_RESUME_AFTER_RESTART,
   STUDIO_LAUNCH_START_PAGE_CHECK_EVERY_MS, STUDIO_LAUNCH_START_PAGE_CLOSE_WITHIN_MS, STUDIO_LAUNCH_START_PAGE_FAIL_MS, STUDIO_LAUNCH_ADOPT_REOPENED_COPIES, STUDIO_LAUNCH_START_PAGE_FAIL_MS_TEXT,
+  STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID, STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS,
 } from '../../constants/launches.js';
 import { TEST_COPIES_CLOSE_ABANDONED } from '../../constants/testCopies.js';
 import {
@@ -118,8 +119,10 @@ export const realSleep = (ms, signal) => new Promise((resolve) => {
  * @param {(machine: string, since: number) => Promise<string|null>} [o.startPageOf]  a window on that machine, first listed after `since`, sitting on Studio's Start Page (its id), else null
  * @param {(record: LaunchRecord) => void} [o.onSettled]  every launch that settled (the copies-not-connecting alert, the MCP-setting check)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is launched or closed unless the gateway is in full mode
+ * @param {((fullId: string) => Promise<{pid: number}|{problem: string}>)|null} [o.processOf]  the Studio process behind a listed
+ *   window (the studios feature's): finds a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID)
  */
-export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine' }) {
+export function createLauncher({ rules, activity, hostFor, studios, guard, signIn = null, dataDir, now = Date.now, sleep = realSleep, findUniverse = universeLookup(fetch), onConnected = () => {}, startPageOf = async () => null, onSettled = () => {}, exampleMachine = () => 'machine', processOf = null }) {
   const file = path.join(dataDir, 'launches.json');
   /** @type {LaunchRecord[]} */
   let records = [];
@@ -235,6 +238,25 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       return entries.find((e) => e.name.toLowerCase() === wanted) ?? null;
     }
     for (const e of entries) if ((await studios.placeIdOf(e.target_studio_id, e.name)) === spec.placeId) return e;
+    return null;
+  }
+
+  /**
+   * STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: the launch's own window among those Studio MCP lists with no title (by id
+   * alone), told by its Studio process; null when none is. Windows shown to be another process go into notOurs.
+   * @param {Spec} spec @param {LaunchRecord} record @param {Set<string>} notOurs
+   */
+  async function untitledOwn(spec, record, notOurs) {
+    if (!STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID || !processOf || !spec.file || !record.pid) return null;
+    const held = new Set(records.filter((r) => r !== record && r.targetStudioId).map((r) => r.targetStudioId));
+    const untitled = (/** @type {import('./studios.js').Listed} */ e) => { const name = e.name.trim(); return !name || name === e.target_studio_id.slice(e.target_studio_id.indexOf(':') + 1); };
+    const entries = (await studios.listOn(spec.machine)).filter((e) => untitled(e) && !isClosed(e.target_studio_id) && !held.has(e.target_studio_id) && !notOurs.has(e.target_studio_id));
+    for (const e of entries) {
+      const found = await processOf(e.target_studio_id).catch(() => null);
+      if (!found || !('pid' in found)) continue;
+      if (found.pid === record.pid) return e;
+      notOurs.add(e.target_studio_id);
+    }
     return null;
   }
 
@@ -410,9 +432,21 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     const promise = (async () => {
       let signInCheckAt = startedAt + SIGN_IN_AFTER_LAUNCH_CHECK_MS;
       let startPageCheckAt = startedAt + STUDIO_LAUNCH_START_PAGE_FAIL_MS;
+      let untitledCheckAt = 0;
+      /** @type {Set<string>} untitled windows shown to be another Studio process */
+      const notOurs = new Set();
       while (!stopped()) {
         const listed = await findOpen(spec).catch(() => null);
         if (listed) return settle(record, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
+        // Listed by its id alone (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID); looked for once more before giving up.
+        if (now() >= untitledCheckAt || now() - startedAt >= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
+          untitledCheckAt = now() + STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS;
+          const own = await untitledOwn(spec, record, notOurs).catch(() => null);
+          if (own) {
+            activity.decide({ constant: 'launches.STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID', action: 'other', machine: spec.machine, studio: own.target_studio_id, summary: `${key}: connected as ${own.target_studio_id}, which Studio MCP lists with no title; its Studio process is this launch's (pid ${record.pid})`, detail: { pid: record.pid, target: own.target_studio_id } });
+            return settle(record, 'connected', null, { targetStudioId: own.target_studio_id, name: own.name });
+          }
+        }
         const procs = await host.listStudioProcesses().catch(() => null);
         if (procs && record.pid && !procs.some((p) => p.pid === record.pid)) {
           const late = await findOpen(spec).catch(() => null);

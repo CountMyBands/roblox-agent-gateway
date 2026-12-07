@@ -234,7 +234,12 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
       // Restart's last resort: the place or file the window's own Studio process shows (command line, or its Studio
       // log for one opened from the Start Page), when Studio can't be asked (no execute_luau) or the name says nothing.
-      processOf: (fullId) => S.processOf(fullId),
+      // Also a launch's untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID), which the launcher may list before the
+      // studios feature has: its machine's list is read first then.
+      processOf: async (fullId) => {
+        if (!S.isListed(fullId)) await S.refreshMachine(fullId.slice(0, fullId.indexOf(':'))).catch(() => false);
+        return S.processOf(fullId);
+      },
       processPlaceOf: async (fullId) => {
         const p = await S.processOf(fullId).catch(() => null);
         return p && 'pid' in p && (p.placeId || p.file) ? { placeId: p.placeId, file: p.file } : null;

@@ -180,6 +180,7 @@ function split(fullId) {
  * @property {boolean} [loginDialog]           Studio shows its login dialog (logged in the sign-in lines)
  * @property {string} [windowId]               the listed window's id (default: a counter)
  * @property {boolean} [reportPid]             launch answers the new pid (Windows WMI); default true
+ * @property {boolean} [untitled]              the window is listed by its id alone, as Studio MCP lists a Studio that joined mid-load
  */
 
 /**
@@ -206,6 +207,8 @@ export class FakePlaceHost {
     this.processes = new Map();
     /** @type {Map<string, Buffer>} path → bytes */
     this.files = new Map();
+    /** @type {Map<string, number>} listed window id → the pid of the launch that made it */
+    this.windowPids = new Map();
     /** @type {{log: string, place?: string, lines: string[]}[]} newest first */
     this.logs = [];
     /** @type {{spec: PlaceSpec, background: boolean, at: number}[]} */
@@ -303,7 +306,8 @@ export class FakePlaceHost {
     const windowId = plan.windowId ?? `w${this.nextWindow++}`;
     if (plan.connectAfterMs != null && !plan.loginDialog && this.studios) {
       const studios = this.studios;
-      const name = spec.file ? baseName(spec.file) : `Place ${spec.placeId} (placeId: ${spec.placeId})`;
+      const name = plan.untitled ? windowId : spec.file ? baseName(spec.file) : `Place ${spec.placeId} (placeId: ${spec.placeId})`;
+      this.windowPids.set(windowId, pid);
       void this.clock.sleep(plan.connectAfterMs).then(() => {
         if (this.processes.has(pid)) studios.add(this.machine, { id: windowId, name, placeId: spec.placeId ?? null });
       });

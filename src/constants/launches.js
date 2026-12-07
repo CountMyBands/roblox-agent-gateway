@@ -118,6 +118,27 @@ export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS = 180_000;
 export const STUDIO_LAUNCH_CONNECT_TIMEOUT_MS_TEXT = "{place} is open in Roblox Studio on '{machine}', but it is not connected to Studio MCP. Only the user can fix this: ask them to look at that Studio window and turn MCP on. Do not call open_place for this place again and do not open Studio any other way.";
 
 /**
+ * A file launch whose window Studio MCP lists with no title (its id stands in for the name) is that launch's window
+ * when the window's Studio process is the one the launch started: the launch connects instead of waiting for a name
+ * that never comes. Only untitled windows no other launch holds are checked, each once it shows a process.
+ *
+ * Why: a Studio that joins Studio MCP while its place is still loading stays listed by its id, so a launch matched
+ *   by file name alone timed out on a working copy and the gateway closed it ("not listed in MCP 181s").
+ * Learned from: 2026-12-07 (five Hollow Game and Jungle Base test copies on 'home' between 19:20Z and 19:44Z; each
+ *   joined Studio MCP four to six seconds after launch, mid-load)
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID = true;
+
+/**
+ * Look for the launch's own untitled window (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID) at most every (ms).
+ *
+ * Why: each look may list the machine's Studio processes over SSH; the window polls every STUDIO_LAUNCH_POLL_MS.
+ * Applies to: open_place, open_test_copy
+ */
+export const STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS = 10_000;
+
+/**
  * Fail a launch whose Studio sits on the Start Page (ms after it started).
  *
  * Why: A Studio that came up on its Start Page with no place loaded never lists the place, so waiting out STUDIO_LAUNCH_CONNECT_TIMEOUT_MS only delays the answer; a window first listed after the launch that still answers "Place is not open" this long after the start is that launch.
