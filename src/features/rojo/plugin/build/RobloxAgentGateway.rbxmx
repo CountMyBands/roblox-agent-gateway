@@ -114733,7 +114733,8 @@ end
 
 local ProjectsPage = Roact.Component:extend("GatewayProjectsPage")
 
--- Under this width (Studio's default dock is 281) the header leaves out Rojo's version.
+-- Under this width (Studio's default dock is 281) the header leaves out Rojo's version
+-- and says the last sync short ("42s ago"), so it never runs into "RAG + Rojo".
 local NARROW = 360
 -- How often "20 seconds ago" is redrawn, in seconds.
 local TICK = 5
@@ -114830,6 +114831,7 @@ function ProjectsPage:render()
 		end
 
 		-- Header, as Rojo's connected page: brand on the left, the last sync on the right.
+		local narrow = self.state.width > 0 and self.state.width < NARROW
 		local right
 		if mode == "syncing" and props.patchData and props.patchData.timestamp then
 			local warning = not syncingFine
@@ -114852,7 +114854,9 @@ function ProjectsPage:render()
 					Padding = UDim.new(0, 5),
 				}),
 				Ago = e("TextLabel", {
-					Text = timeUtil.elapsedToText(math.max(0, DateTime.now().UnixTimestamp - props.patchData.timestamp)),
+					Text = (if narrow then timeUtil.elapsedToShortText else timeUtil.elapsedToText)(
+						math.max(0, DateTime.now().UnixTimestamp - props.patchData.timestamp)
+					),
 					FontFace = theme.Font.Thin,
 					TextSize = theme.TextSize.Body,
 					TextColor3 = color,
@@ -114890,7 +114894,7 @@ function ProjectsPage:render()
 			Size = UDim2.new(1, 0, 0, 32),
 			LayoutOrder = order + 1,
 		}, {
-			Header = e(Header, { transparency = props.transparency, compact = self.state.width > 0 and self.state.width < NARROW }),
+			Header = e(Header, { transparency = props.transparency, compact = narrow }),
 			Status = right,
 		}))
 
@@ -122372,6 +122376,30 @@ function timeUtil.elapsedToText(elapsed: number): string
 	end
 
 	return ageText
+end
+
+-- The short form for a narrow panel (the header at Studio's 281 px default
+-- dock): "42s ago", "3m ago", "2h ago", "5d ago", "3w ago", "2mo ago", "1y ago".
+timeUtil.SHORT_UNITS = table.freeze({
+	year = "y",
+	month = "mo",
+	week = "w",
+	day = "d",
+	hour = "h",
+	minute = "m",
+})
+
+function timeUtil.elapsedToShortText(elapsed: number): string
+	if elapsed < 3 then
+		return "just now"
+	end
+	for _, UnitData in timeUtil.AGE_UNITS do
+		local UnitSeconds, UnitName = UnitData[1], UnitData[2]
+		if elapsed > UnitSeconds then
+			return string.format("%d%s ago", math.floor(elapsed / UnitSeconds), timeUtil.SHORT_UNITS[UnitName])
+		end
+	end
+	return string.format("%ds ago", elapsed)
 end
 
 return timeUtil
