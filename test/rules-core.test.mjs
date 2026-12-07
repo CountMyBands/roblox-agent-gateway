@@ -96,7 +96,7 @@ test('schema 2: "Agents may start Play" and "Agents may record video here" (reti
   assert.deepEqual(v.machines.win, { 'tools.disabled': ['video_capture'] }, 'recording off on a machine: video_capture off there; an "on" is just dropped');
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'start_stop_play', 'upload_videos', 'video_capture'] });
   assert.deepEqual(v.machines.pc, {}, 'the default leaves nothing behind');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
   assert.ok(fs.existsSync(path.join(dir, 'rules.json.v1.bak')), 'backed up first');
   const r = s.registry;
   assert.equal(r.list().some((x) => x.id === 'playtests.agentPlay'), false, 'the rule is gone from the catalog');
@@ -117,7 +117,7 @@ test('schema 3: "Agents may open places" (retired) becomes open_place and open_t
   assert.deepEqual(v.machines.mac, { 'tools.disabled': ['execute_luau', 'open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.pc, { 'tools.disabled': ['open_place', 'open_test_copy'] });
   assert.deepEqual(v.machines.win, {}, 'an "on" is just dropped');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4], [4, 5], [5, 6], [6, 7]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
   assert.equal(s.registry.list().some((x) => x.id === 'machines.allowOpenPlace'), false, 'the rule is gone from the catalog');
 });
 
@@ -134,12 +134,40 @@ test('schema 4: "Gateway may pick this machine" (autoPick) merges into "Playtest
   const s = new RuleStore(dir, createRegistry());
   const v = s.data.values;
   assert.deepEqual(v.machines.win, {}, 'off and not allowed: nothing left');
-  assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 }, 'untouched');
+  assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 3 }, 'untouched by schema 4; schema 8 keeps the smaller of 4 and the scripted cap of 3');
   assert.deepEqual(v.machines.lap, { 'playtests.allowed': false }, 'allowed but kept out of picks: playtests off');
   assert.deepEqual(v.machines.pc, {});
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4], [4, 5], [5, 6], [6, 7]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[3, 4], [4, 5], [5, 6], [6, 7], [7, 8]]);
   assert.equal(s.registry.list().some((x) => x.id === 'playtests.autoPick'), false, 'the rule is gone from the catalog');
   assert.equal(s.registry.def('playtests.allowed').title, 'Playtests here');
+});
+
+test('schema 8: "Scripted test copies at once" merges into "Test copies at once", each machine keeping the smaller of the two as they applied (the user, 2026-12-07)', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'rules.json'), JSON.stringify({ schemaVersion: 7, migrations: [], values: {
+    global: { 'playtests.scriptedCopies': 5 },
+    machines: {
+      agent: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 },
+      home: { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4, 'playtests.scriptedCopies': 4 },
+      lap: { 'playtests.allowed': true, 'playtests.scriptedCopies': 1 },
+      open: { 'testCopies.maxPerMachine': null, 'playtests.scriptedCopies': 6 },
+      big: { 'testCopies.maxPerMachine': 30, 'playtests.scriptedCopies': 20 },
+      win: { 'machines.label': 'Windows PC' },
+    },
+  } }));
+  const s = new RuleStore(dir, createRegistry());
+  const v = s.data.values;
+  assert.deepEqual(v.machines.agent, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 3 }, '4 copies, scripted unset (3): 3');
+  assert.deepEqual(v.machines.home, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 4 }, 'both 4: 4');
+  assert.deepEqual(v.machines.lap, { 'playtests.allowed': true, 'testCopies.maxPerMachine': 1 }, 'no copy limit, scripted 1: 1');
+  assert.deepEqual(v.machines.open, { 'testCopies.maxPerMachine': 6 }, 'empty was no limit: the scripted cap');
+  assert.deepEqual(v.machines.big, { 'testCopies.maxPerMachine': 12 }, "within the rule's range");
+  assert.deepEqual(v.machines.win, { 'machines.label': 'Windows PC' }, 'a machine with neither is untouched');
+  assert.deepEqual(v.global, {}, 'neither ever applied globally');
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[7, 8]]);
+  assert.equal(s.registry.list().some((x) => x.id === 'playtests.scriptedCopies'), false, 'the rule is gone from the catalog');
+  assert.equal(s.registry.get('testCopies.maxPerMachine', { machine: 'home' }), 4);
+  assert.equal(s.registry.get('testCopies.maxPerMachine', { machine: 'win' }), 3, 'the default');
 });
 
 test('schema 5: the three approval switches split into one per asset type, so nothing behaves differently', () => {
@@ -160,7 +188,7 @@ test('schema 5: the three approval switches split into one per asset type, so no
     'uploads.autoUpload.audio': false, 'uploads.autoUpload.meshes': false,
     'uploads.autoUpload.models': false, 'uploads.autoUpload.passEdits': false,
   }, 'every type the no-image switch covered');
-  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[4, 5], [5, 6], [6, 7]]);
+  assert.deepEqual(s.data.migrations.map((m) => [m.from, m.to]), [[4, 5], [5, 6], [6, 7], [7, 8]]);
   const ids = s.registry.list().map((x) => x.id);
   for (const gone of ['uploads.autoDecide.approveClear', 'uploads.autoDecide.approveWithoutImages', 'uploads.animations.requireApproval']) assert.ok(!ids.includes(gone), `${gone} is gone from the catalog`);
   assert.equal(s.registry.get('uploads.autoUpload.animations'), false);

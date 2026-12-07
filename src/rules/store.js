@@ -12,7 +12,7 @@ import { TOOLS_OFF_BY_DEFAULT } from '../constants/tools.js';
 import path from 'node:path';
 import { constant } from '../constants/index.js';
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /**
  * @typedef {import('./registry.js').Values} Values
@@ -101,6 +101,14 @@ export const SPLIT_TO_UPLOAD_TYPES = Object.freeze({
   'uploads.animations.requireApproval': { to: ['uploads.autoUpload.animations'], invert: true },
 });
 
+/**
+ * Schema 8: "Scripted test copies at once" (playtests.scriptedCopies, default 3) merged into "Test copies at once"
+ * (testCopies.maxPerMachine), one cap for every copy on a machine (the user, 2026-12-07: "merge them into one"). Where either
+ * was set, the machine keeps the smaller of the two as they applied (an empty "Test copies at once" was no limit, an
+ * unset scripted cap was 3), within the rule's 1 to 12: a Mac set to 4 copies with no scripted cap ends at 3.
+ */
+export const MERGED_SCRIPTED_COPIES = Object.freeze({ from: 'playtests.scriptedCopies', to: 'testCopies.maxPerMachine', fromDefault: 3, min: 1, max: 12 });
+
 const MIGRATIONS = [
   // 0 → 1: files written before schemaVersion existed.
   (f) => ({ schemaVersion: 1, values: f.values ?? {}, migrations: f.migrations ?? [] }),
@@ -149,6 +157,22 @@ const MIGRATIONS = [
     const values = f.values ?? {};
     for (const map of [values.global, ...Object.values(values.machines ?? {}), ...Object.values(values.places ?? {})]) if (map) delete map['uploads.autoUpload.video'];
     return { ...f, schemaVersion: 7, values };
+  },
+  // 7 → 8: playtests.scriptedCopies merged into testCopies.maxPerMachine (MERGED_SCRIPTED_COPIES): the smaller of the two as they applied.
+  (f) => {
+    const values = f.values ?? {};
+    const { from, to, fromDefault, min, max } = MERGED_SCRIPTED_COPIES;
+    for (const [scope, map] of [['global', values.global], ...Object.values(values.machines ?? {}).map((m) => ['machine', m]), ...Object.values(values.places ?? {}).map((m) => ['place', m])]) {
+      if (!map || !(from in map || to in map)) continue;
+      // Only a machine's values count: neither rule ever applied globally or to a place.
+      if (scope === 'machine') {
+        const capped = typeof map[to] === 'number' ? map[to] : Infinity;
+        const scripted = typeof map[from] === 'number' ? map[from] : fromDefault;
+        map[to] = Math.max(min, Math.min(max, capped, scripted));
+      } else delete map[to];
+      delete map[from];
+    }
+    return { ...f, schemaVersion: 8, values };
   },
 ];
 

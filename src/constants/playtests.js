@@ -431,7 +431,7 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS = 2;
  * How often runs waiting in line for a scripted copy slot look again for a machine (ms), besides whenever a slot
  * frees: a machine may join, reconnect, sign back in, or get Playtests here or more slots turned on.
  *
- * Why: slots are per machine (playtests.scriptedCopies) and only a freed slot moved the line, so a machine that came
+ * Why: slots are per machine (testCopies.maxPerMachine) and only a freed slot moved the line, so a machine that came
  *   back while every run waited went unused until some other copy closed (multi-machine playtests, 2026-12-07).
  * Applies to: run_playtest
  */
@@ -626,7 +626,7 @@ export const PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS = 150;
  * Why: opening and loading a copy was most of every run (Daily Usage, 2026-12-06: 75% of 1,400 runs' time went to
  *   waiting for, opening and closing copies), and agents re-run the same game minutes apart while they fix it.
  *   A warm copy is reused only when it is the place a fresh copy would be made from (PLAYTESTS_SCRIPTED_WARM_SAME_SNAPSHOT_ONLY).
- *   It holds its scripted slot and its place under the Mac's cap (testCopies.maxPerMachine) like any copy, and it is
+ *   It holds its scripted slot and its place under its machine's cap (testCopies.maxPerMachine) like any copy, and it is
  *   closed at once when any run or copy is waiting in line (unless handed on, PLAYTESTS_SCRIPTED_WARM_HANDOFF), when
  *   an update is waiting, or after this long unused.
  * v2: lib/scripted-playtests.js kept warm copies until 9effae8 (2026-12-03) dropped them: it could not tell a stale copy.
@@ -1317,12 +1317,13 @@ export const PLAYTESTS_HUB_WHEN_ALLOWED_DOWN_TEXT = "'{machine}' allows playtest
 export const PLAYTESTS_QUEUE_ENFORCED = false;
 
 /**
- * Scripted test copies at once, the default for each machine and the most copies one run spreads over.
+ * Scripted test copies at once without a machine list (one pool), a machine's slots when its cap can't be read, and the
+ * most copies one run spreads over.
  *
  * Why: Suites spread over parallel copies finish sooner, but each copy is a full Studio on the playtest machine.
- * Each machine with Playtests here on has its own slots, the rule playtests.scriptedCopies ("Scripted test copies at
- * once", default this); this value is its fallback and the most copies one run asks for (the copies argument).
- * Same for everyone: the scripted runner's own spread; how many copies a machine takes is playtests.scriptedCopies.
+ * Each machine with Playtests here on has its own slots: its "Test copies at once" (testCopies.maxPerMachine, the one
+ * cap for every copy there since 2026-12-07) less the copies agents opened there; this value is the fallback and the
+ * most copies one run asks for (the copies argument). Same for everyone: the scripted runner's own spread.
  * v2: lib/scripted-playtests.js:29,524 (scriptedPlaytests.maxCopies; schema maximum 3)
  * Learned from: 1a76bfc
  * Applies to: run_playtest

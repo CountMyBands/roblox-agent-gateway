@@ -82,7 +82,7 @@ export function approvalLists(R) {
 export const MACHINE_SECTIONS = [
   { title: 'Connection', rows: ['machines.label', '@reach', 'machines.enabled', 'app.launchAtLogin'] },
   { title: 'Permissions', rows: ['devices.canApprove'] },
-  { title: 'Playtests', rows: ['playtests.allowed', 'playtests.scriptedCopies', 'testCopies.maxPerMachine'] },
+  { title: 'Playtests', rows: ['playtests.allowed', 'testCopies.maxPerMachine'] },
   { title: 'Rojo', rows: ['rojo.mayHost', 'rojo.maySync'] },
   { title: 'Tools', rows: ['@tools'] },
   { title: 'Studio timings', note: 'Grey = same as All machines', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
@@ -106,7 +106,7 @@ const LINE = {
   'app.launchAtLogin': 'Agents reach it only while the app is running.',
   'devices.canApprove': 'Off: its window can only watch.',
   'playtests.allowed': "Agents' test copies and playtests go here.",
-  'playtests.scriptedCopies': 'Scripted test copies here at once. A 2-player test counts as 3.',
+  'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
@@ -125,7 +125,7 @@ const LINE = {
   'rojo.maySync': (m) => (m?.hub ? 'Auto: yes, where projects are hosted.' : 'Auto: only a window you pick in Move here. Never agents.'),
   'network.port': (_m, rule) => h('span', null, 'Agents connect to ', h('span', { class: 'mono ink' }, `http://127.0.0.1:${rule?.global?.value}/mcp`)),
   // Title-only rows on a machine page.
-  'machines.label': null, 'machines.os': null, 'machines.enabled': null, 'testCopies.maxPerMachine': null,
+  'machines.label': null, 'machines.os': null, 'machines.enabled': null,
   'screening.model': null, 'screening.fallbackModel': null, // the greyed box says what empty means
 };
 

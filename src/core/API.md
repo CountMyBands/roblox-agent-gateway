@@ -101,7 +101,7 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                downSince,        // ISO time it was last reported down (null while connected)
                reason?, reasonSince?,   // a machine paired by code that is down because of its pairing, so Devices says "Pair again" (absent otherwise):
                                  // 'pairingRejected' = the hub refused its app's token (reasonSince: when, ISO); 'pairingMissing' = the hub keeps no token for it (reasonSince: null)
-               testCopiesMax,    // testCopies.maxPerMachine here (null = no limit)
+               testCopiesMax,    // testCopies.maxPerMachine here ("Test copies at once": agents' and run_playtest's copies together)
                testCopiesOpen,   // test copies open or being made there (never one built with open: false, nor a reference copy): the card's "N of max"
                referenceCopiesOpen,   // reference copies open there (TEST_COPIES_REFERENCE_COPIES): not in testCopiesOpen, but the limit counts them too
                studioAccount,    // {userId, account, mcpServer: 'on'|'off'|'unknown', checkedAt, why?, error?}: the Roblox account Studio there runs as and its MCP server switch

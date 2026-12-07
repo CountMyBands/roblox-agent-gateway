@@ -82,7 +82,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
  *
  * @typedef {import('../../core/testCopy.js').TestCopy & {state: 'built'|'starting'|'open'}} ListedCopy
- * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null}} CopyRecord
+ * @typedef {{machine: string, file: string, target: string|null, pid: number|null, placeId: string|null, project: string|null, purpose: string|null, openedAt: string, opened: boolean, kind?: 'test'|'reference', reference?: string|null, scripted?: boolean}} CopyRecord
  *
  * @typedef {object} Room  how a caller inside the gateway waits for room (run_playtest); open_test_copy uses the defaults
  * @property {number} [waitMs]  how long to wait (default TEST_COPIES_ROOM_WAIT_MS; Infinity: until room frees)
@@ -91,6 +91,8 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {() => void} [onClaimed]  room was found: the copy is being made
  * @property {() => void} [onLaunched]  the copy's Studio was launched (or nothing was): what is left is the wait for its connection
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on that full machine (run_playtest's warm copies)
+ * @property {number} [weight]  Studios the copy runs at once on its machine (a multi-client test's copy, server and players:
+ *   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS); it waits until that many fit, and holds them until reserve(target, 0) or it closes
  */
 
 const MINUTE = 60 * 1000;
@@ -411,8 +413,25 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   // couple of minutes, and a check that only counted Studio processes let
   // every agent asking in that time through (11 copies on a 4-copy budget,
   // 2026-12-04). Picks run one at a time, so two can't take the last slot.
-  /** @type {Set<{machine: string, file: string|null}>} copies picked but not yet launched; file once delivered */
+  /** @type {Set<{machine: string, file: string|null, extra?: number, scripted?: boolean}>} copies picked but not yet launched; file once delivered; extra: its server and players to come (Room.weight - 1); scripted: run_playtest's */
   const starting = new Set();
+  /** @type {Map<string, {machine: string, extra: number}>} open copies holding room for the server and players their test will start (Room.weight) */
+  const reserved = new Map();
+  /**
+   * Room held on a copy's machine for the Studios its multi-client test starts (a server and players), beyond the copy
+   * itself; 0 lets it go. A copy that closed holds nothing. @param {string} target @param {number} extra
+   */
+  const reserve = (target, extra) => {
+    if (extra > 0) reserved.set(target, { machine: target.slice(0, Math.max(0, target.indexOf(':'))), extra });
+    else if (reserved.delete(target)) wake();
+  };
+  /** Room held on a machine for multi-client tests' Studios not counted yet: open copies' (reserve) and those being made. @param {string} machine */
+  const heldFor = (machine) => {
+    const live = new Set(list().map((c) => c.target));
+    let n = 0;
+    for (const [target, r] of reserved) { if (!live.has(target)) reserved.delete(target); else if (r.machine === machine) n += r.extra; }
+    return n + startingOn(machine).reduce((a, x) => a + (x.extra ?? 0), 0);
+  };
   /** @type {Promise<unknown>} */
   let pickChain = Promise.resolve();
   /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
@@ -443,10 +462,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * The machine for a copy; {full} when the only obstacle is
    * testCopies.maxPerMachine (the caller waits for room); or the refusal.
    * With record, records a Decision for every machine passed over.
-   * @param {string|null} asked @param {boolean} record
+   * @param {string|null} asked @param {boolean} record @param {number} [weight] Studios the copy will run there at once (Room.weight)
    * @returns {Promise<{machine: string, reach: Reach}|{refusal: Record<string, *>}|{full: {machine: string, open: number, limit: number}[]}>}
    */
-  async function pickMachine(asked, record) {
+  async function pickMachine(asked, record, weight = 1) {
     const ids = router.enabled().map((/** @type {*} */ b) => b.id);
     /** @type {Record<string, {copies: number, queue: number, signIn?: 'signed_in'|'signed_out'|'unknown'}>} */
     const state = {};
@@ -497,14 +516,15 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       try {
         const procs = await reach.host.listStudioProcesses();
         open = procs.filter((p) => isTestCopyFile(p.file) && !mine.some((s) => s.file && sameFile(s.file, /** @type {string} */ (p.file)))).length + mine.length;
-        // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do.
-        if (TEST_COPIES_COUNT_PLAY_PROCESSES) open += procs.filter((p) => { const { role } = parseProcessRole(p); return role === 'server' || role === 'client'; }).length;
+        // TEST_COPIES_COUNT_PLAY_PROCESSES: a multi-client test's server and clients take room as copies do, from the
+        // moment its copy is picked (held room), not only once they run.
+        if (TEST_COPIES_COUNT_PLAY_PROCESSES) open += Math.max(heldFor(machine), procs.filter((p) => { const { role } = parseProcessRole(p); return role === 'server' || role === 'client'; }).length);
       } catch (e) {
         last = { rule: 'testCopies.maxPerMachine', machine, summary: `Could not check the Studios open on '${machine}'`, agentText: `Could not check the Studios open on '${machine}': ${errText(e)}`, detail: { machine } };
         reasons.push(`could not check the Studios open on '${machine}'`);
         continue;
       }
-      if (open < limit) return { machine, reach };
+      if (open + weight <= limit) return { machine, reach };
       full.push({ machine, open, limit });
       reasons.push(`'${machine}' has ${open} of ${limit} test copies open`);
       if (record && pick.candidates.length > 1) activity.decide({ rule: 'testCopies.maxPerMachine', action: 'skip', machine, summary: `Passed over '${machine}' for a test copy: ${open} of ${limit} open`, detail: { machine, open, limit } });
@@ -549,10 +569,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
    * queues behind anyone waiting. room.giveUp ends the wait with its reason
    * (an update); room.onWait hears the place in line after each look.
    * The caller must release the slot (starting.delete) when done.
-   * @param {string|null} asked @param {Room} [room]
+   * @param {string|null} asked @param {Room} [room] @param {boolean} [scripted] run_playtest's copy (it came with a room)
    * @returns {Promise<{machine: string, reach: Reach, slot: {machine: string, file: string|null}, waited: number}|{refusal: Record<string, *>}>}
    */
-  async function claim(asked, room = {}) {
+  async function claim(asked, room = {}, scripted = false) {
     const started = now();
     const waitMs = room.waitMs ?? TEST_COPIES_ROOM_WAIT_MS;
     /** @type {{asked: string|null}|null} this call's place in roomQueue once it waits */
@@ -562,9 +582,9 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         // Someone came first: room that frees is theirs, so a newcomer does not even look.
         const behind = TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED && behindSomeone(asked, ticket);
         const got = behind ? null : await oneAtATime(async () => {
-          const picked = await pickMachine(asked, attempt === 0);
+          const picked = await pickMachine(asked, attempt === 0, Math.max(1, room.weight ?? 1));
           if (!('machine' in picked)) return picked;
-          const slot = { machine: picked.machine, file: null };
+          const slot = { machine: picked.machine, file: null, extra: Math.max(0, (room.weight ?? 1) - 1), scripted };
           starting.add(slot);
           return { ...picked, slot };
         });
@@ -636,11 +656,17 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if ('problem' in r) return refuse(r.problem);
       reach = r;
     } else {
-      const picked = await claim(asked, callCtx.room);
+      const picked = await claim(asked, callCtx.room, Boolean(callCtx.room));
       if ('refusal' in picked) return picked.refusal;
       callCtx.room?.onClaimed?.();
       const { slot } = picked;
-      try { return await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched }); } finally {
+      try {
+        const made = await make({ args, purpose, hub, project, machine: picked.machine, reach: picked.reach, slot, waited: picked.waited, onLaunched: callCtx.room?.onLaunched, scripted: Boolean(callCtx.room) });
+        // Its server and players keep their room once the copy is open (reserve), with no moment between where a pick could take it.
+        const target = made?.opened?.target_studio_id;
+        if (slot.extra && typeof target === 'string' && target) reserve(target, slot.extra);
+        return made;
+      } finally {
         starting.delete(slot);
         wake();
       }
@@ -650,9 +676,10 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   /**
    * Builds, delivers and (unless open: false) opens the copy on the chosen machine.
-   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void}} o
+   * @param {{args: Record<string, *>, purpose: string|null, hub: string, project: Project, machine: string, reach: Reach, slot: {machine: string, file: string|null}|null, waited: number, onLaunched?: () => void, scripted?: boolean}} o
+   *   scripted: run_playtest's copy (it came with a room), which run_playtest counts in its own slots (openCount others)
    */
-  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched }) {
+  async function make({ args, purpose, hub, project, machine, reach, slot, waited, onLaunched, scripted = false }) {
 
     /** @type {string|null} */
     let placeFile = null;
@@ -725,7 +752,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     const bytes = (await fs.promises.stat(copy.file)).size;
     activity.event({ type: 'test-copy', machine, message: `${reference ? `Reference copy for ${project.name}` : project.name}${git ? ` at ${git.commit}` : ''} on ${placeFile ? baseName(placeFile) : `place ${placeId}`} -> ${machine}:${file}${purpose ? ` (${purpose})` : ''}` });
     /** @type {CopyRecord} */
-    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference };
+    const record = { machine, file, target: null, pid: null, placeId: placeId ? String(placeId) : null, project: project.name, purpose, openedAt: new Date(started).toISOString(), opened: args.open !== false, kind: reference ? 'reference' : 'test', reference, ...(scripted ? { scripted: true } : {}) };
     registry.set(keyOf(machine, file), record);
     saveRegistry();
 
@@ -1106,9 +1133,14 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   /**
    * Copies open or being made on a machine, as testCopies.maxPerMachine counts them. With kind, only that kind: the
    * Devices card's "N of M" counts 'test' (TEST_COPIES_REFERENCE_COPIES); a copy still being made counts as a test copy.
-   * @param {string} machine @param {{kind?: 'test'|'reference'}} [o]
+   * With others, only those run_playtest did not open (it counts its own in its slots), with their held room.
+   * @param {string} machine @param {{kind?: 'test'|'reference', others?: boolean}} [o]
    */
-  const openCount = (machine, { kind } = {}) => {
+  const openCount = (machine, { kind, others = false } = {}) => {
+    if (others) {
+      const theirs = list().filter((c) => c.machine === machine && c.state !== 'built' && !registry.get(keyOf(c.machine, c.file))?.scripted);
+      return theirs.length + theirs.reduce((a, c) => a + (reserved.get(c.target)?.extra ?? 0), 0) + startingOn(machine).filter((x) => !x.file && !x.scripted).reduce((a, x) => a + 1 + (x.extra ?? 0), 0);
+    }
     if (!kind) return openOn(machine);
     const listed = list().filter((c) => c.machine === machine && c.state !== 'built' && c.kind === kind).length;
     return listed + (kind === 'test' ? startingOn(machine).filter((s) => !s.file).length : 0);
@@ -1161,7 +1193,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
 
   return {
     open, build, saveLatest, placeState, testCopyOf, closeCopy, windowGone, touch, notePlaytest, closeIdle, sweep, list, byTarget, openCount, downloadPlace: download,
-    playChildren, stopPlayChildren, playtestMachines,
+    playChildren, stopPlayChildren, playtestMachines, reserve,
     /** Everyone waiting for room looks again now (an update started: run_playtest's waits may end). */
     wakeWaiters: wake,
     /** Copies waiting for room now, across machines (TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED). */

@@ -55,9 +55,9 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay, machines, values, allowed, others } = {}) {
   const rules = createRegistry();
-  // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (playtests.scriptedCopies).
+  // machines(): the machines a copy may go to now (testCopies' playtestMachines); values: rule values (testCopies.maxPerMachine).
   if (values) rules.useValues(values);
   const activity = new Activity(rules);
   const calls = [];
@@ -83,6 +83,8 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
       playChildren: async (target) => { calls.push({ tool: 'playChildren', target }); return { ok: true, pids: children ? children(target) : (playing.get(target) ?? []) }; },
       stopPlayChildren: async (target) => { const pids = children ? children(target) : (playing.get(target) ?? []); playing.delete(target); calls.push({ tool: 'stopPlayChildren', target, pids }); return { ok: true, stopped: pids }; },
       ...(machines ? { playtestMachines: () => machines() } : {}),
+      // others(machine): copies agents opened there (openCount others), which run_playtest's slots leave room for.
+      ...(others ? { openCount: (m, o) => (o?.others ? others(m) : 0) } : {}),
     },
   };
   const playtests = {
@@ -1763,8 +1765,8 @@ test('run_playtest cancel: a running run has Play stopped and its copy closed on
 // ------------------------------------------------------------ several playtest machines
 // the user 2026-12-07: "im gonna use the home pc for playtests too i got another windows laptop coming. make sure theres no
 // bugs with assigning playtests across multiple machines". Each machine with Playtests here on has its own scripted
-// slots (playtests.scriptedCopies); a copy, and all of a multi-client copy's slots, stay on one machine.
-const perMachine = (slots) => ({ machines: Object.fromEntries(Object.entries(slots).map(([m, n]) => [m, { 'playtests.scriptedCopies': n }])) });
+// slots (testCopies.maxPerMachine); a copy, and all of a multi-client copy's slots, stay on one machine.
+const perMachine = (slots) => ({ machines: Object.fromEntries(Object.entries(slots).map(([m, n]) => [m, { 'testCopies.maxPerMachine': n }])) });
 /** Solo copies that play until their target's gate opens (release(target), or release() for all). */
 function gated() {
   const gates = new Map();
@@ -1779,7 +1781,7 @@ const opens = (s) => s.calls.filter((c) => c.tool === 'open_test_copy');
 const startRun = (s, args, intent) => s.feature.tools[0].handler({ project: 'Game', unit: false, ...args }, { intent }).then((r) => JSON.parse(textOf(r)));
 const answerOf = (s, run) => s.feature.tools[0].handler({ project: 'Game', result_of: run.run }, {}).then((r) => JSON.parse(textOf(r)));
 
-test('several machines: each copy goes to the machine with the most scripted slots free, none past its own playtests.scriptedCopies, and the line holds the rest', async () => {
+test('several machines: each copy goes to the machine with the most scripted slots free, none past its own testCopies.maxPerMachine, and the line holds the rest', async () => {
   const { projects } = oneProject(tmp());
   const g = gated();
   const s = setup({ projects, machines: () => ['agent', 'home', 'edu'], values: perMachine({ home: 2, edu: 2 }), studio: g.studio });
@@ -2030,4 +2032,25 @@ test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: Playtests here turned off betwe
   assert.equal(once.ok, false);
   assert.equal(opens(broken).length, 1);
   assert.equal(broken.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 0);
+});
+
+test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (the user 2026-12-07)", async () => {
+  const { projects } = oneProject(tmp());
+  const g = gated();
+  let agentCopies = 2;
+  const s = setup({ projects, machines: () => ['agent', 'home'], values: perMachine({ home: 2 }), others: (m) => (m === 'agent' ? agentCopies : 0), studio: g.studio });
+  const runs = [];
+  for (let i = 0; i < 4; i++) runs.push(await startRun(s, { suites: ['Round'] }, `run ${i}`));
+  await until(() => opens(s).length === 3);
+  // agent: 3 less the agents' 2 = 1; home: 2.
+  assert.deepEqual(s.feature.summary().machines, [{ machine: 'agent', running: 1, slots: 1 }, { machine: 'home', running: 2, slots: 2 }]);
+  assert.deepEqual(opens(s).map((c) => c.args.machine).sort(), ['agent', 'home', 'home']);
+  // An agent closes theirs: the run waiting gets the room on agent.
+  agentCopies = 1;
+  s.feature.machinesChanged();
+  await until(() => opens(s).length === 4);
+  assert.equal(opens(s)[3].args.machine, 'agent');
+  g.release();
+  await until(() => s.feature.runs.list().every((r) => r.state !== 'running'));
+  for (const run of runs) assert.equal((await answerOf(s, run)).ok, true);
 });

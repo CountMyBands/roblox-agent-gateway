@@ -52,7 +52,7 @@ test('settings that only exist on a machine have no global value', () => {
   const machineOnly = r.list().filter((x) => !x.scopes.includes('global')).map((x) => x.id).sort();
   assert.deepEqual(machineOnly, [
     'app.launchAtLogin', 'devices.canApprove', 'machines.enabled', 'machines.label', 'machines.os',
-    'playtests.allowed', 'playtests.scriptedCopies', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
+    'playtests.allowed', 'rojo.mayHost', 'rojo.maySync', 'testCopies.maxPerMachine',
   ]);
   assert.throws(() => r.useValues({ global: { 'machines.label': 'PC' } }), /per global/);
 });
@@ -73,8 +73,9 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // "Agents may start Play" and "Agents may record video here" became their tool switches (the user, Q1). 33 since
   // "Agents may open places" became open_place and open_test_copy's switches per machine. 32 since
   // "Gateway may pick this machine" (autoPick) merged into "Playtests here" (the user, Q2 B). 37 since
-  // the three approval switches became one per asset type (the user, 2026-12-05: the two lists).
-  assert.ok(list.length <= 37, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // the three approval switches became one per asset type (the user, 2026-12-05: the two lists). 36 since
+  // "Scripted test copies at once" merged into "Test copies at once" (the user, 2026-12-07).
+  assert.ok(list.length <= 36, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

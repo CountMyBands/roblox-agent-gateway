@@ -529,7 +529,9 @@ export function importV2(dir, registry) {
     if ('maxTestCopies' in b) {
       const n = Number(b.maxTestCopies); // lib/test-copies.js testCopyLimit: a positive whole number, else no limit
       const limit = b.maxTestCopies != null && b.maxTestCopies !== '' && Number.isInteger(n) && n > 0 ? n : null;
-      put('testCopies.maxPerMachine', limit, { ...m, from: from('maxTestCopies'), note: limit === null && b.maxTestCopies != null ? 'v2 reads this value as no limit' : undefined });
+      // v3 always caps a machine's test copies ("Test copies at once", one cap for agents' and run_playtest's since 2026-12-07).
+      if (limit === null) unmapped(from('maxTestCopies'), b.maxTestCopies, 'v2 reads this as no limit; v3 always caps a machine\'s test copies (Test copies at once, its default)');
+      else put('testCopies.maxPerMachine', limit, { ...m, from: from('maxTestCopies') });
     }
     if ('relayForward' in b) {
       if (b.relayForward === false) put('transfer.TRANSFER_FORWARD_ENABLED', false, { ...m, from: from('relayForward') });

@@ -33,13 +33,8 @@ export default [
     appliesTo: [...copies, ...queue, 'instructions'],
     v2: 'server.js:1023-1027 (config.playtestMachine, one machine; unset, unknown or disabled = the hub); lib/test-copies.js:256-262 (the last sentence: lib/test-copies.js:260, parity P26); server.js:2383-2385,2393 (backend autoPick)',
   }),
-  defineRule({
-    id: 'playtests.scriptedCopies', title: 'Scripted test copies at once', group,
-    type: t.number({ min: 1, max: 12 }), default: 3, scopes: ['machine'], safetyRail: true, level: 'essential',
-    why: "How many of run_playtest's copies one machine runs at once (a 2-player test counts as 3: a server and its players). Each machine with Playtests here on has its own; a run's copies, and all of a multi-client test's, stay on one machine. More than the machine's memory holds makes every copy crawl.",
-    learnedFrom: { date: '2026-12-07', ref: 'v2 maxCopies 3 on the 24 GB Mac (11 copies swap-saturated it 2026-12-04); per machine for home-pc and the laptops' },
-    appliesTo: ['run_playtest'], v2: 'lib/scripted-playtests.js (MAX_COPIES 3, one machine)',
-  }),
+  // run_playtest's own cap, playtests.scriptedCopies ("Scripted test copies at once"), was merged into
+  // testCopies.maxPerMachine ("Test copies at once") 2026-12-07 (the user: one cap for every copy); store.js schema 8.
 
   // ---------------------------------------------------------------- who may play where
   // Whether agents may start Play is the start_stop_play tool switch (tools.disabled,

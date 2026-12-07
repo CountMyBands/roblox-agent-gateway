@@ -835,3 +835,30 @@ test('place files are never read, written, copied or hashed whole on the gateway
   for (const call of ['copyFileSync(', 'writeFileSync(`${file}', 'readFileSync(copy.file', 'readFileSync(file)', 'rmSync(']) assert.ok(!source.includes(call), call);
   assert.match(source, /fs\.createReadStream\(file\)/, 'the hash is streamed');
 });
+
+test("one cap for every copy (Test copies at once, the user 2026-12-07): a 2-player run_playtest copy holds room for its server and player from the moment it is picked, until reserve(target, 0); openCount others leaves run_playtest's own out", async () => {
+  const s = await setup(CAP(3));
+  // An agent's copy is open: a 2-player copy (3 Studios) does not fit beside it.
+  const mine = await s.open({ project: 'harbor', purpose: 'agent copy' });
+  assert.equal(mine.ok, true, JSON.stringify(mine));
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
+  const squeezed = await s.tc.copies.open({ project: 'harbor', purpose: 'duel' }, { room: { weight: 3, waitMs: 1000 } });
+  assert.equal(squeezed.ok, false);
+  assert.match(squeezed.error, /'agent' already has 1 test copies open/);
+  assert.equal(s.hosts.get('agent').launches.length, 1, 'never launched');
+  await s.close(mine.opened.target_studio_id);
+  // Alone, it fits; its server and player keep their room before they start.
+  const duel = await s.tc.copies.open({ project: 'harbor', purpose: 'duel' }, { room: { weight: 3, waitMs: 1000 } });
+  assert.equal(duel.ok, true, JSON.stringify(duel));
+  const target = duel.opened.target_studio_id;
+  assert.equal(s.tc.copies.openCount('agent'), 1);
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 0, "run_playtest's own copy is counted in its slots, not here");
+  const late = await s.open({ project: 'harbor', purpose: 'agent copy 2' });
+  assert.equal(late.ok, false);
+  assert.match(late.error, /'agent' already has 3 test copies open, its limit/);
+  // The test is done: the copy goes on with one Studio, and an agent's copy fits.
+  s.tc.copies.reserve(target, 0);
+  const fits = await s.open({ project: 'harbor', purpose: 'agent copy 3' });
+  assert.equal(fits.ok, true, JSON.stringify(fits));
+  assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
+});

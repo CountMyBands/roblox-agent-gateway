@@ -615,14 +615,9 @@ export function buildModel(map, now = Date.now()) {
         countTip: refsOpen ? `${refsOpen} reference ${refsOpen === 1 ? 'copy' : 'copies'} open too; the limit counts ${refsOpen === 1 ? 'it' : 'them'}` : null,
       });
     } else {
-      // No copy limit on this machine (the user 2026-12-07: "why doesnt home show x / x copies"): how many are open, grey,
-      // never amber; the scripted runs' own slots there in the tooltip.
-      const slots = Number.isFinite(m.scriptedCopies) && m.scriptedCopies > 0 ? m.scriptedCopies : null;
-      Object.assign(testCopies, {
-        count: `${usedCopies} open`,
-        full: false,
-        countTip: `No copy limit on this machine${slots ? `; scripted runs use up to ${slots} at once` : ''}`,
-      });
+      // Every machine has a limit ("Test copies at once", one cap for agents' and run_playtest's copies since
+      // 2026-12-07); a hub that sends none: how many are open, grey, never amber.
+      Object.assign(testCopies, { count: `${usedCopies} open`, full: false, countTip: null });
     }
     if (testCopies.rows.length) groups.push(testCopies); // always last, in one place
     // Every project running Rojo (serving now), syncing, or broken shows on the

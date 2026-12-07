@@ -81,7 +81,7 @@ test('gateway_status: machines as v2 showed them, never how they are reached', a
   assert.deepEqual(win.relay, { ok: true });
   assert.equal(win.agentPlay, true);
   assert.equal(win.autoPick, false, 'playtests are on for mac only ("Playtests here" merged autoPick)');
-  assert.equal(win.maxTestCopies, null);
+  assert.equal(win.maxTestCopies, 3, 'Test copies at once: 3 unless set (one cap for every copy since 2026-12-07)');
   assert.equal(mac.state, 'down');
   assert.equal(mac.lastError, 'spawn failed');
   assert.equal(mac.uptimeMs, null);

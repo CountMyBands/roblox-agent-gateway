@@ -332,8 +332,6 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         downSince: b.state === 'connected' ? null : downAt.get(b.id) ?? null,
         ...(pairing.get(b.id) ?? {}),
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
-        // Scripted copy slots there (playtests.scriptedCopies), on a machine with Playtests here on; else null.
-        scriptedCopies: rules.get('playtests.allowed', { machine: b.id }) === true ? rules.get('playtests.scriptedCopies', { machine: b.id }) ?? null : null,
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
         testCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'test' }) ?? null,
         // Reference copies open there: not in the "N of M" above, but they take room under testCopiesMax.

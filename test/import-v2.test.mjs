@@ -155,7 +155,7 @@ test('a multi-machine setup keeps every machine-specific choice', () => {
   assert.ok(m.igloo['tools.disabled'].includes('start_stop_play'));
   assert.ok(!(m.agent['tools.disabled'] ?? []).includes('start_stop_play'));
   assert.equal(Object.values(m).some((x) => 'playtests.agentPlay' in x), false, 'never the retired rule');
-  assert.equal(m.agent['testCopies.maxPerMachine'], 3);
+  assert.equal(m.agent['testCopies.maxPerMachine'], undefined, "v2's 3 is v3's default (Test copies at once): nothing to carry");
   assert.deepEqual(Object.keys(m).filter((x) => m[x]['playtests.allowed']), ['agent'], 'playtests allowed on agent only');
   assert.equal(m.win['devices.canApprove'], undefined, 'the hub PC always approves; nothing to carry');
   assert.equal(m.agent['devices.canApprove'], undefined, 'saved as false: the default');
