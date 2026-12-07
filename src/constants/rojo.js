@@ -496,6 +496,22 @@ export const ROJO_SYNC_REATTACH = true;
 /** How many times the gateway reconnects a dropped sync before it lets the lease go (ROJO_SYNC_REATTACH). */
 export const ROJO_SYNC_REATTACH_TRIES = 4;
 
+/**
+ * A dropped sync whose window is in Play is not reconnected until the window is back in Edit, and waiting spends no
+ * try (ROJO_SYNC_REATTACH_TRIES): the gateway looks again every ROJO_SYNC_REATTACH_PLAY_CHECK_MS and keeps the lease.
+ *
+ * Why: A connect sent to a window in Play runs in the Play session and fails, so every try failed, and after the last
+ * one the lease went: Jungle Base's sync dropped in the 00:27Z update while the user was in Play (00:12-00:37Z) and was
+ * gone when he stopped, so test copies ran old code until someone reconnected it by hand. The update itself drops the
+ * plugin's Rojo socket (Studio logs "Failed ws recv" on the project's port seconds after every gateway restart).
+ * Applies to: the Studio plugin, rojo_connect, Map
+ * Learned from: orchestrator, 2026-12-07 ("Jungle Base sync down" at 00:36Z, after the 00:27Z update)
+ */
+export const ROJO_SYNC_REATTACH_WAIT_FOR_EDIT = true;
+
+/** How often the gateway looks whether a window in Play is back in Edit, to reconnect its dropped sync (ms; ROJO_SYNC_REATTACH_WAIT_FOR_EDIT). */
+export const ROJO_SYNC_REATTACH_PLAY_CHECK_MS = 5_000;
+
 /** How long the gateway waits between reconnect tries of a dropped sync (ms; ROJO_SYNC_REATTACH): a crashed Rojo server is restarted within this. */
 export const ROJO_SYNC_REATTACH_EVERY_MS = 15_000;
 

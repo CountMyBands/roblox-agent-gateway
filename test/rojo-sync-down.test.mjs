@@ -3,7 +3,8 @@
 //     up to ROJO_SYNC_REATTACH_TRIES tries, then lets the lease go;
 //   - down past ROJO_SYNC_DOWN_ALERT_MS: one Decision for the user, and /api/devices-map's entry carries syncDown
 //     (what Devices and Projects colour a row by);
-//   - codeWarning: why a test copy of the place may hold old code (down, not synced anywhere, no window).
+//   - codeWarning: why a test copy of the place may hold old code (down, not synced anywhere, no window);
+//   - a window in Play is not reconnected until it is back in Edit, and waiting spends no try (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
 // Fakes only: never touches a real Studio or machine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ import http from 'node:http';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import {
   ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_GATEWAY_PLUGIN_VERSION, ROJO_PLUGIN_SECRET_HEADER, ROJO_SYNC_DOWN_ALERT_MS,
-  ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES,
+  ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES,
 } from '../src/constants/rojo.js';
 
 const JB_PLACE = 100000000000002;
@@ -180,4 +181,34 @@ test('a drop the gateway will not reconnect (a pick-only machine) is quiet: sync
   assert.match(alerts()[0].summary, /dropped \d+ s ago and is not back; a test copy of it was opened since\./);
   await w.feature.sync.codeWarning(jb.id, ['agent:igloo']);
   assert.equal(alerts().length, 1, 'one Decision, not one per copy');
+});
+
+test("ROJO_SYNC_REATTACH_WAIT_FOR_EDIT: a sync that drops while its window is in Play keeps its lease, spends no try, and is reconnected once the window is back in Edit (Jungle Base, 00:27Z update, 2026-12-07)", async (t) => {
+  const w = await world(t);
+  assert.equal((await w.report(true)).action, 'keep');
+  const before = w.connects();
+  w.win.mode = 'Play';
+  w.win.connected = null; // the update cut Rojo's socket while the user was in Play
+  assert.equal((await w.report(false)).action, 'keep');
+  // Far longer than every try would take: none is spent and the lease stays.
+  for (let i = 0; i < (ROJO_SYNC_REATTACH_TRIES + 2) * 4; i += 1) { w.clock.advance(ROJO_SYNC_REATTACH_EVERY_MS); await w.report(false); }
+  assert.equal(w.connects(), before, 'no connect is sent to a window in Play');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb', 'the lease is kept while the window is in Play');
+  assert.equal(w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH').length, 0, 'never gave up');
+  const waits = w.decisions().filter((d) => d.constant === 'rojo.ROJO_SYNC_REATTACH_WAIT_FOR_EDIT');
+  assert.equal(waits.length, 1, 'said once, not per report');
+  assert.match(waits[0].summary, /^Jungle Base is in Play: reconnecting Jungle Base waits until it is back in Edit \(its lease is kept\)$/);
+  assert.equal(w.entry().syncDown.retrying, true, 'still down, and still being reconnected');
+
+  // the user stops Play: the next look reconnects it, with every try still left.
+  w.win.mode = 'Edit';
+  w.clock.advance(ROJO_SYNC_REATTACH_PLAY_CHECK_MS);
+  await w.report(false);
+  assert.equal(w.connects(), before + 1, 'reconnected once back in Edit');
+  assert.equal(w.win.connected, w.jb.id);
+  assert.ok(w.activity.list().some((e) => /Jungle Base is back in Edit: reconnecting Jungle Base/.test(e.message ?? '')));
+  assert.ok(w.activity.list().some((e) => /reconnected Jungle Base in Jungle Base \(try 1\)/.test(e.message ?? '')), 'the first try, none spent while in Play');
+  await w.report(true);
+  assert.equal(w.entry().syncDown, null, 'back');
+  assert.equal(w.feature.leases.holderOf(w.jb.id)?.studioId, 'win:jb');
 });

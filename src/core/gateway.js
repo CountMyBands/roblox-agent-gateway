@@ -28,6 +28,8 @@ import { createRegistry } from '../rules/catalog/index.js';
 import { RuleStore } from '../rules/store.js';
 import { Activity } from './activity.js';
 import { createCallHistory } from './history.js';
+import { createActivityLog, isRojoEntry } from './activityLog.js';
+import { DATA_LOGS_ROJO_SYNC_FILE, DATA_LOGS_ROJO_SYNC_MAX_BYTES } from '../constants/data.js';
 import { Backend } from '../machines/backend.js';
 import { createStudioMcpResolver } from '../machines/studioMcpPath.js';
 import { Router } from './router.js';
@@ -125,7 +127,9 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const rules = registry ?? createRegistry();
   const store = new RuleStore(dataDir, rules);
   // Agent calls are saved in <data>/history.jsonl, so History survives a restart (DATA_HISTORY_LIMIT).
-  const activity = new Activity(rules, { history: createCallHistory({ dataDir }) });
+  // Rojo sync activity (every 'rojo' line and rojo.* Decision) is also kept in <data>/logs/rojo-sync.jsonl (DATA_LOGS_ROJO_SYNC_FILE).
+  const rojoSyncLog = createActivityLog({ dataDir, file: DATA_LOGS_ROJO_SYNC_FILE, match: isRojoEntry, maxBytes: DATA_LOGS_ROJO_SYNC_MAX_BYTES });
+  const activity = new Activity(rules, { history: createCallHistory({ dataDir }), logs: [rojoSyncLog] });
   const cacheDir = path.join(dataDir, 'cache');
 
   // The device link: a machine paired by code is reached through its app

@@ -4,6 +4,8 @@
 // Newest last, trimmed to DATA_LOGS_ACTIVITY_ENTRIES. Read-only from outside:
 // GET /api/activity. With a saved History (history.js), agent calls are also
 // kept on disk, and the feed starts with the newest of them after a restart.
+// Each log in `logs` (activityLog.js) also gets every entry it matches, such
+// as the Rojo sync log.
 import { Decision } from '../rules/decision.js';
 import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
 
@@ -15,10 +17,14 @@ import { DATA_LOGS_ACTIVITY_ENTRIES } from '../constants/data.js';
  */
 
 export class Activity {
-  /** @param {Registry} rules @param {{history?: import('./history.js').CallHistory|null}} [o] */
-  constructor(rules, { history = null } = {}) {
+  /**
+   * @param {Registry} rules
+   * @param {{history?: import('./history.js').CallHistory|null, logs?: import('./activityLog.js').ActivityLog[]}} [o]
+   */
+  constructor(rules, { history = null, logs = [] } = {}) {
     this.rules = rules;
     this.history = history;
+    this.logs = logs;
     /** @type {(EventEntry|DecisionEntry)[]} */
     this.entries = history ? /** @type {EventEntry[]} */ (history.list().slice(-DATA_LOGS_ACTIVITY_ENTRIES)) : [];
   }
@@ -53,6 +59,7 @@ export class Activity {
   #push(entry) {
     this.entries.push(entry);
     this.history?.record(entry);
+    for (const log of this.logs) log.record(entry);
     const keep = DATA_LOGS_ACTIVITY_ENTRIES;
     if (this.entries.length > keep) this.entries.splice(0, this.entries.length - keep);
   }

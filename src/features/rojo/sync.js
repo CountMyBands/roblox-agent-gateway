@@ -25,7 +25,7 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { connectScript, readReport } from './luau.js';
 import {
   ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
-  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_STALE_COPY_TEXT,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -56,7 +56,8 @@ const syncs = (report, projectId) => Boolean(report) && (report.status === 'Conn
  * @property {boolean} [testCopy]
  *
  * @typedef {object} SyncDeps
- * @property {{snapshot: () => StudioRow[], refreshMachine?: (machine: string) => Promise<boolean>}} [studios]  the studios feature's state (window names, the picker's windows)
+ * @property {{snapshot: () => StudioRow[], refreshMachine?: (machine: string) => Promise<boolean>, studioState?: (fullId: string) => Promise<{mode: string}|null>}} [studios]
+ *   the studios feature's state (window names, the picker's windows); studioState: a window's mode now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT)
  * @property {(fullId: string) => boolean} [isGatewayWindow] the gateway opened this window (test copy or open_place launch); unset: only test copies in the snapshot count
  * @property {ReturnType<typeof import('./links.js').createLinks>} [links]  the links between machines; unset: only Studios on the host sync
  * @property {() => void} [onChange]  a lease was granted, moved or freed
@@ -77,7 +78,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const rowOf = (fullId) => snapshot().find((s) => s.target_studio_id === fullId) ?? null;
   /**
    * Syncs that dropped on their own, by project (ROJO_SYNC_REATTACH): the window, since when, the reconnect tries.
-   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean, needed: boolean}>}
+   * waitingPlay: its window was in Play at the last look (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT).
+   * @type {Map<string, {project: string, name: string, studioId: string, machine: string, label: string|null, since: number, tries: number, nextAt: number, alerted: boolean, gaveUp: boolean, needed: boolean, waitingPlay?: boolean}>}
    */
   const downs = new Map();
   /** Windows a reconnect runs in now. @type {Set<string>} */
@@ -313,9 +315,37 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     return { release: false };
   }
 
-  /** One reconnect try: the same connect script rojo_connect runs, to the address the project is served on. @param {Target} target @param {Project} project @param {*} d */
+  /** Whether the window is in Play now (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT); a window that can't say counts as not. @param {string} fullId */
+  async function inPlay(fullId) {
+    if (!ROJO_SYNC_REATTACH_WAIT_FOR_EDIT || !deps.studios?.studioState) return false;
+    try { return (await deps.studios.studioState(fullId))?.mode === 'Play'; } catch { return false; }
+  }
+
+  /**
+   * One reconnect try: the same connect script rojo_connect runs, to the address the project is served on. A window in
+   * Play is not tried (the connect would run in the Play session and fail): the try is given back and the gateway looks
+   * again shortly (ROJO_SYNC_REATTACH_WAIT_FOR_EDIT). @param {Target} target @param {Project} project @param {*} d
+   */
   async function reattach(target, project, d) {
     reattaching.add(target.fullId);
+    if (await inPlay(target.fullId)) {
+      d.tries -= 1;
+      d.nextAt = now() + ROJO_SYNC_REATTACH_PLAY_CHECK_MS;
+      if (!d.waitingPlay) {
+        d.waitingPlay = true;
+        activity.decide({
+          constant: 'rojo.ROJO_SYNC_REATTACH_WAIT_FOR_EDIT', action: 'other', machine: target.machine, studio: target.fullId,
+          summary: `${d.label ?? target.fullId} is in Play: reconnecting ${project.name} waits until it is back in Edit (its lease is kept)`,
+          detail: { project: project.id, studio: target.fullId },
+        });
+      }
+      reattaching.delete(target.fullId);
+      return;
+    }
+    if (d.waitingPlay) {
+      d.waitingPlay = false;
+      activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${d.label ?? target.fullId} is back in Edit: reconnecting ${project.name}` });
+    }
     expectSync(target.fullId);
     try {
       const pub = projects.publicProject(project);

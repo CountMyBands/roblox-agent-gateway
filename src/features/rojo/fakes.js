@@ -319,7 +319,7 @@ export class FakeRemoteHost {
  */
 export class FakePluginStudios {
   constructor() {
-    /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean}>} fullId → window */
+    /** @type {Map<string, {connected: string|null, plugin: 'ok'|'missing'|'old', fail?: string, name: string|null, placeId: number|null, testCopy: boolean, mode?: 'Edit'|'Play'}>} fullId → window (mode: Edit unless set) */
     this.windows = new Map();
     /** @type {{fullId: string, action: string, project: string, accept: string|null, host: string|null, port: number|null, code: string}[]} */
     this.scripts = [];
@@ -329,6 +329,12 @@ export class FakePluginStudios {
   add(fullId, { plugin = 'ok', connected = null, name = null, placeId = null, testCopy = false } = {}) {
     this.windows.set(fullId, { connected, plugin, name, placeId, testCopy });
     return this;
+  }
+
+  /** The studios feature's studioState(): the window's mode (Edit unless a test sets mode), or null for no window. @param {string} fullId */
+  async studioState(fullId) {
+    const w = this.windows.get(fullId);
+    return w ? { mode: w.mode ?? 'Edit', available: [] } : null;
   }
 
   /** What the studios feature's snapshot() gives (the fields the Rojo feature reads). */

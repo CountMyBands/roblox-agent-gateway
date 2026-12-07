@@ -60,6 +60,25 @@ export const DATA_LOGS_ACTIVITY_ENTRIES = 500;
  */
 export const DATA_LOGS_BACKEND_STDERR = true;
 
+/**
+ * The Rojo sync log, under the data folder's logs: every Rojo Activity line (a sync granted, claimed, dropped, reconnected, refused, released) and every rojo.* Decision, one JSON object per line, kept across restarts.
+ *
+ * Why: Sync activity lived only in the in-memory feed and History keeps agent calls only, so after Jungle Base's sync dropped across the 00:27Z update nothing on disk said which path let it go.
+ * v2: none: new in v3
+ * Learned from: orchestrator, 2026-12-07 ("Put the reason in the log (sync activity isn't in history.jsonl; the app should log it)")
+ * Applies to: Rojo syncs, activity
+ */
+export const DATA_LOGS_ROJO_SYNC_FILE = 'rojo-sync.jsonl';
+
+/**
+ * Move the Rojo sync log to one .old copy past (bytes).
+ *
+ * Why: Checked when the log opens and on every append, so the log never grows without bound and the newest lines stay in the live file.
+ * v2: none: new in v3
+ * Applies to: Rojo syncs
+ */
+export const DATA_LOGS_ROJO_SYNC_MAX_BYTES = 2_097_152;
+
 // ------------------------------------------------------------ recordings and images
 
 /**
