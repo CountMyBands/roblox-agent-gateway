@@ -2034,6 +2034,23 @@ test('PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES: Playtests here turned off betwe
   assert.equal(broken.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES').length, 0);
 });
 
+test("PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN: a machine whose Studio link is out of date (edu, 2026-12-07) still listed: the share goes to another machine, never back to the one that failed it", async () => {
+  const { projects } = oneProject(tmp());
+  const s = setup({
+    projects,
+    // edu stays listed, with the most room: without the avoid set the line would pick it again.
+    machines: () => ['edu', 'agent'],
+    studio: (kind, target) => (kind === 'inject' && target.startsWith('edu:') ? { content: [{ type: 'text', text: 'MCP error -32603: Client proxy is out of date, restart to update' }], isError: true } : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Round'] });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.deepEqual(opens(s).map((c) => c.args.machine), ['edu', 'agent']);
+  const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES');
+  assert.equal(back.length, 1);
+  assert.equal(back[0].machine, 'edu');
+  assert.ok(s.feature.summary().machines.every((m) => m.running === 0), 'every slot is given back');
+});
+
 test("several machines: one cap for every copy (testCopies.maxPerMachine): a machine's run_playtest slots are its Test copies at once less the copies agents opened there (the user 2026-12-07)", async () => {
   const { projects } = oneProject(tmp());
   const g = gated();

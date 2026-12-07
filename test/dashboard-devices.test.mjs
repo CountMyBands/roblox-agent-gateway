@@ -1036,3 +1036,22 @@ test('syncing.connected (13ee61e): Syncing only when the plugin confirms it; Con
   assert.equal(D.syncLink(entry({ connected: false, since: iso(D.SYNC_CONNECT_GRACE_MS + 1000) }), NOW), 'unconfirmed');
   assert.equal(D.syncLink(entry({ connected: true, gone: true }), NOW), 'gone');
 });
+
+test("a copy still starting is its own Studio window: shown under Test copies with its purpose, never as a bare \"Test copy\" window; a full machine's count stays grey (edu, the user 2026-12-07: \"why does this say 2/2\")", () => {
+  const map = sampleMap();
+  const file = String.raw`C:\Users\tester\AppData\Local\RAG\places\jungle-base-20261207-143254.v3.rbxl`;
+  map.studios.push({ id: 'agent:w1a', machine: 'agent', name: 'jungle-base-20261207-143254.v3.rbxl', place: null, project: null, kind: 'testCopy', testCopy: true, status: 'idle', inUse: false, heldBy: null, rojo: [], openedAt: null, lastCallAt: null, lastAgentCallAt: null });
+  const agent = map.machines.find((m) => m.id === 'agent');
+  agent.projects.push({ key: null, name: null, rojo: [], studios: ['agent:w1a'], testCopies: [{ target: '', file, purpose: 'W1a checkers A12-A14', state: 'starting' }] });
+  map.testCopies.push({ machine: 'agent', target: '', file, purpose: 'W1a checkers A12-A14', project: 'Jungle Base', state: 'starting', openedAt: '2026-12-04T11:59:00Z' });
+  const col = D.buildModel(map, NOW).columns.find((c) => c.id === 'agent');
+  const rows = col.groups.flatMap((g) => g.rows.map((r) => ({ group: g.name, ...r })));
+  assert.equal(rows.filter((r) => r.kind === 'studio' && r.id === 'agent:w1a').length, 0, 'no bare window row for it');
+  const copy = rows.find((r) => r.kind === 'copy' && r.name === 'W1a checkers A12-A14');
+  assert.ok(copy, 'the copy row, with its purpose');
+  assert.equal(copy.group, 'Test copies');
+  assert.equal(copy.target, 'agent:w1a', 'it is that window');
+  const box = col.groups.find((g) => g.name === 'Test copies');
+  assert.equal(box.full, true, `${box.count}: at its limit`);
+  assert.equal(box.countTip, null, 'the tooltip is the view\'s ("the next copy waits its turn"); the count is drawn grey');
+});

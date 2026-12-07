@@ -524,6 +524,26 @@ export function buildModel(map, now = Date.now()) {
       return pick((x) => x.machine === m.id && !x.target && sameProject(x) && x.purpose === entry.purpose && x.state === entry.state)
         ?? pick((x) => x.machine === m.id && !x.target && sameProject(x) && x.purpose === entry.purpose);
     };
+    // A copy still starting has no window id in its record yet, though its Studio may already be listed (named after
+    // its file): that window is the copy, shown under Test copies with its purpose, never as a bare "Test copy" window
+    // (edu 2026-12-07).
+    /** @type {Map<string, string>} copy file (its plain name) -> the starting copy's Studio window on this machine */
+    const startingWindows = new Map();
+    /** A place file's plain name: no folder, no .rbxl(x), lower case. @param {*} v */
+    const plain = (v) => String(v ?? '').split(/[\\/]/).pop()?.toLowerCase().replace(/\.rbxlx?$/, '') ?? '';
+    {
+      const listed = new Set(allMapCopies.map((/** @type {*} */ x) => x.target).filter(Boolean));
+      for (const c of allMapCopies) {
+        if (c?.machine !== m.id || c.target || !c.file) continue;
+        const want = plain(c.file);
+        for (const st of studios.values()) {
+          if (st.machine !== m.id || listed.has(st.id) || [...startingWindows.values()].includes(st.id)) continue;
+          if (plain(st.name) === want || plain(st.place?.name) === want) { startingWindows.set(want, st.id); break; }
+        }
+      }
+    }
+    const startingWindowOf = (/** @type {*} */ c) => (c?.file ? startingWindows.get(plain(c.file)) ?? null : null);
+    const startingIds = new Set(startingWindows.values());
     const testCopies = { key: '__copies', name: 'Test copies', source: { studios: [], testCopies: [] }, rows: /** @type {*[]} */ ([]), active: false };
     for (const g of groups) {
       const placed = new Set();
@@ -561,7 +581,7 @@ export function buildModel(map, now = Date.now()) {
         // closesAt, file, machine, openedAt come with the full copy record in map.testCopies.
         const full = claimFullCopy(entry, g.key);
         const c = { ...(full ?? {}), ...entry };
-        const target = c.target || null;
+        const target = c.target || startingWindowOf(c) || null;
         const s = target ? studios.get(target) : undefined;
         const sessions = target ? sessionsFor(target, c, s) : (c.playSessions ?? []);
         const studioForStatus = s && sessions.some((x) => x.inUse) && !s.inUse ? { ...s, inUse: true } : s;
@@ -582,7 +602,7 @@ export function buildModel(map, now = Date.now()) {
         const copyName = reference ? referenceName(c, s) : purpose ?? (AGENT_COPY_NAME.exec(String(s?.name ?? ''))?.[2]?.trim() || 'Test copy');
         return { kind: 'copy', id, target, copy: c, name: copyName, game, status, syncDown: sd, sessionNote: playSessionNote(sessions), studio: s ?? null, reference };
       });
-      for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id)) g.rows.push(studioRow(id));
+      for (const id of g.source.studios ?? []) if (!placed.has(id) && !folded.has(id) && !startingIds.has(id)) g.rows.push(studioRow(id));
       // Every test copy goes in the machine's one "Test copies" group (the user,
       // 2026-12-04), saying which place it was copied from and where that
       // place is open: this machine first, else wherever it is.
@@ -1483,7 +1503,8 @@ export async function mount(ctx) {
           }, icon('settings'))),
       h('div', { class: 'dv-mbody' },
         c.groups.length ? c.groups.map((g) => h('div', { class: 'dv-group' },
-          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: `dv-gcount${g.full ? ' full' : ''}`, title: g.countTip || null }, g.count) : null),
+          // At its limit the count stays grey: nothing for the user to do, the next copy waits its turn (calm UI, the user 2026-12-07 "why does this say 2/2").
+          h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount', title: g.countTip || (g.full ? 'At its limit: the next copy waits its turn' : null) }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
           : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
   }

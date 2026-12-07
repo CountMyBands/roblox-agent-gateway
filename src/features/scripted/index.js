@@ -280,6 +280,13 @@ export function createFeature(ctx) {
     }
     return best;
   }
+  /**
+   * A share may go to this machine: not one that already failed it (runShare's avoid), unless every machine there is
+   * now did (then any, as before). @param {Set<string>|undefined} avoid @param {string} id @param {{id: string}[]} machines
+   */
+  const allows = (avoid, id, machines) => !avoid?.size || !avoid.has(id) || machines.every((m) => avoid.has(m.id));
+  /** The machines a share may go to (allows). @param {Set<string>|undefined} avoid @param {{id: string, slots: number}[]} machines */
+  const usableFor = (avoid, machines) => (avoid?.size ? machines.filter((m) => allows(avoid, m.id, machines)) : machines);
   /** Each machine's slots in use, for texts: "agent 3 of 3, home-pc 1 of 2". */
   const slotsText = () => machinesNow().map((m) => `${m.id ? `${m.id} ` : ''}${busyOn(m.id)} of ${m.slots}`).join(', ');
   /** @type {number|null} since when no machine could take a scripted copy (PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS) */
@@ -309,6 +316,7 @@ export function createFeature(ctx) {
    * @property {number} weight    slots it needs at once (PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS for a multi-client copy, else 1)
    * @property {number} passed    hand-offs that went to someone behind it (PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED)
    * @property {number} backfilled  runs let ahead of it into free slots while it waits for its weight (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS)
+   * @property {Set<string>} [avoid]  machines that could not run it before (runShare, PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES)
    * @property {() => boolean} queued
    * @property {(got: Slot) => void} resolve
    * @property {(e: Error) => void} reject
@@ -377,15 +385,16 @@ export function createFeature(ctx) {
    * @param {string} project the game's project id @param {string} setup its emulated device (setupOf)
    * @param {number} [weight] slots needed at once on one machine (a multi-client copy: PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)
    * @param {boolean} [front] it waited its turn once already (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES): it goes first in line
+   * @param {Set<string>} [avoid] machines that could not run it before (runShare): another one takes it while there is one
    * @returns {Promise<Slot>}
    */
-  async function takeSlot(label, queued, group, onMove, project, setup, weight = 1, front = false) {
+  async function takeSlot(label, queued, group, onMove, project, setup, weight = 1, front = false, avoid = undefined) {
     if (!slotQueue.length) {
       const machines = machinesNow();
       // Playtests here off everywhere: straight on to open(), which refuses and says so.
       if (!machines.length && !anyAllowed()) return { machine: null, warm: null, weight: 0 };
       const w = Math.min(weight, Math.max(0, ...machines.map((m) => m.slots)));
-      const m = machines.length ? pickFor(w, machines) : null;
+      const m = machines.length ? pickFor(w, usableFor(avoid, machines)) : null;
       if (m !== null) { take(m, w); return { machine: m, warm: null, weight: w }; }
     }
     if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
@@ -398,7 +407,7 @@ export function createFeature(ctx) {
     });
     return new Promise((resolve, reject) => {
       if (!slotQueue.length) noMachineSince = null;
-      const waiter = { group, label, project, setup, weight, passed: 0, backfilled: 0, queued, resolve, reject, moved: onMove };
+      const waiter = { group, label, project, setup, weight, passed: 0, backfilled: 0, avoid, queued, resolve, reject, moved: onMove };
       if (front) slotQueue.unshift(waiter); else slotQueue.push(waiter);
       onMove();
       // A multi-client run at the front may let this one into a free slot (PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS);
@@ -446,7 +455,7 @@ export function createFeature(ctx) {
     const most = Math.max(...machines.map((m) => m.slots));
     while (slotQueue.length) {
       const w = Math.min(slotQueue[0].weight, most);
-      const m = pickFor(w, machines);
+      const m = pickFor(w, usableFor(slotQueue[0].avoid, machines));
       if (m === null) break;
       const next = /** @type {SlotWaiter} */ (slotQueue.shift());
       take(m, w);
@@ -460,7 +469,7 @@ export function createFeature(ctx) {
     while (w > 1) {
       const i = slotQueue.findIndex((x) => x.weight === 1);
       if (i < 0) break;
-      const open = machines.filter((m) => busyOn(m.id) < m.slots);
+      const open = machines.filter((m) => busyOn(m.id) < m.slots && allows(slotQueue[i].avoid, m.id, machines));
       const never = open.find((m) => m.slots < w);
       const bounded = head.backfilled < PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS ? open.find((m) => busyOn(m.id) - warmOn(m.id) + w > m.slots) : undefined;
       const m = never ?? bounded;
@@ -488,14 +497,15 @@ export function createFeature(ctx) {
   /**
    * Where in slotQueue a copy of this game on this setup may go (PLAYTESTS_SCRIPTED_WARM_HANDOFF): the first run of
    * the same game and setup, unless someone ahead of it was passed over too often already. -1: nobody.
-   * @param {string} project @param {string} setup
+   * @param {string} project @param {string} setup @param {string} machine the copy's machine
    */
-  function handOnTo(project, setup) {
+  function handOnTo(project, setup, machine) {
     if (!PLAYTESTS_SCRIPTED_WARM_HANDOFF) return -1;
+    const machines = machinesNow();
     for (let i = 0; i < slotQueue.length; i++) {
       const w = slotQueue[i];
-      // A multi-client copy needs more slots than a handed-on copy brings.
-      if (w.weight === 1 && w.project === project && w.setup === setup) return i;
+      // A multi-client copy needs more slots than a handed-on copy brings; a run that machine failed goes elsewhere.
+      if (w.weight === 1 && w.project === project && w.setup === setup && allows(w.avoid, machine, machines)) return i;
       if (w.passed >= PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED) return -1;
     }
     return -1;
@@ -734,11 +744,14 @@ export function createFeature(ctx) {
     const entry = warm.find((w) => !machine || w.machine === machine || machineOf(w.target) === machine);
     if (entry) await closeWarm(entry, 'a run or copy is waiting in line, so the warm copy gives up its place');
   };
-  /** The newest warm copy of the project left on the same setup, taken out of the pool (its slot goes with it). @param {string} projectId @param {string} setup */
-  function takeWarm(projectId, setup) {
+  /**
+   * The newest warm copy of the project left on the same setup, taken out of the pool (its slot goes with it).
+   * @param {string} projectId @param {string} setup @param {Set<string>} [avoid] machines that could not run this share (runShare)
+   */
+  function takeWarm(projectId, setup, avoid) {
     // Only on a machine that may still take playtests (Playtests here still on, connected, signed in): one that left
     // keeps its warm copy until the copy's timer closes it.
-    const here = new Set(machinesNow().map((m) => m.id));
+    const here = new Set(usableFor(avoid, machinesNow()).map((m) => m.id));
     for (let i = warm.length - 1; i >= 0; i--) {
       const entry = warm[i];
       if (entry.project !== projectId || entry.setup !== setup || !here.has(entry.machine)) continue;
@@ -1007,7 +1020,7 @@ export function createFeature(ctx) {
    *   clients: more than 1: each session is a Studio multiplayer test with a server and this many clients (multiSession)
    *   wired: suites whose multi-client test is metered (`-- wire = true`)
    */
-  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false }) {
+  async function runInCopy(project, tests, label, callCtx, { unit, filter, suites, sessions, suiteTimeoutMs, device, orientation, clip, onOpened, clients = 1, wired = [], front = false, avoid = undefined }) {
     // PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS: a copy whose sessions start a server and clients holds that many slots while they run.
     // All of them on one machine, at most as many as the machine with the most slots has (takeSlot).
     const weight = clients > 1 ? PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS : 1;
@@ -1039,13 +1052,13 @@ export function createFeature(ctx) {
     // A warm copy of this game brings its slot along; otherwise the run waits in line for one.
     // A run of the same game may hand its copy over while this one waits (PLAYTESTS_SCRIPTED_WARM_HANDOFF).
     // A multi-client copy needs all its slots at once, more than a warm copy brings: it takes a fresh one.
-    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 && weight === 1 ? takeWarm(project.id, setup) : null;
+    let reuse = PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0 && weight === 1 ? takeWarm(project.id, setup, avoid) : null;
     // In line, the run is named with its id: many runs of one game wait at once, and the line's decisions (holds,
     // runs let ahead, hand-offs) must say which one moved.
     const who = callCtx.runId ? `${label} (${callCtx.runId})` : label;
     // Where this copy's slots are: a warm copy's own machine (it is reused only there), else the line's pick.
     /** @type {Slot} */
-    const slot = reuse ? { machine: reuse.machine, warm: reuse, weight: 1 } : await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight, front);
+    const slot = reuse ? { machine: reuse.machine, warm: reuse, weight: 1 } : await takeSlot(who, () => !callCtx.started?.(), group, inLine, project.id, setup, weight, front, avoid);
     reuse = slot.warm;
     const slotAt = now();
     /** @type {string|null} */
@@ -1262,7 +1275,7 @@ export function createFeature(ctx) {
       const left = slot.machine !== null && slot.machine !== '' && !machinesNow().some((m) => m.id === slot.machine);
       const notKept = !open ? null : left ? `'${slot.machine}' no longer takes playtests` : warmRefusal({ sha256, runs, out });
       // With runs waiting in line, the copy goes on to one of the same game (handOn), else closes for them.
-      const taker = open && !notKept ? handOnTo(project.id, setup) : -1;
+      const taker = open && !notKept ? handOnTo(project.id, setup, /** @type {string} */ (slot.machine)) : -1;
       const reusable = { project: project.id, name: project.name, target: /** @type {string} */ (target), machine: /** @type {string} */ (slot.machine), sha256: /** @type {string} */ (sha256), setup, runs };
       if (taker >= 0) {
         say(`handing ${target} to the next run of ${project.name} in line`);
@@ -1284,15 +1297,18 @@ export function createFeature(ctx) {
   /**
    * One copy's share of a run (runInCopy). A copy whose machine could not run a playtest before any test ran (its Studio
    * tools missing or not listed, or Playtests here turned off meanwhile: PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN) is not
-   * a test failure: the share goes back to the front of the line for another machine, at most
-   * PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES times, each a Decision.
+   * a test failure: the share goes back to the front of the line for another machine (never one that failed it, while
+   * another can take playtests), at most PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES times, each a Decision.
    * @param {Project} project @param {*} tests @param {string} label @param {RunCallCtx} callCtx @param {*} opts runInCopy's options
    * @returns {Promise<Record<string, *>>}
    */
   async function runShare(project, tests, label, callCtx, opts) {
+    /** @type {Set<string>} machines that could not run this share */
+    const avoid = new Set();
     for (let tries = 0; ; tries++) {
-      const { machineFault, ...r } = await runInCopy(project, tests, label, callCtx, { ...opts, front: tries > 0 });
+      const { machineFault, ...r } = await runInCopy(project, tests, label, callCtx, { ...opts, front: tries > 0, avoid });
       if (!machineFault || tries >= PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES || cancelledWhy(callCtx) || stopping) return r;
+      avoid.add(machineFault);
       activity.decide({
         constant: 'playtests.PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES', action: 'other', machine: machineFault,
         summary: `${callCtx.runId ? `${label} (${callCtx.runId})` : label}: '${machineFault}' could not run it before any test ran (${String(r.error).slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); back to the front of the line for another machine (${tries + 1} of at most ${PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES})`,

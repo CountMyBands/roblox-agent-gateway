@@ -1648,16 +1648,19 @@ export const PLAYTESTS_SCRIPTED_RUN_LABEL = 'run_playtest {project}';
 /**
  * Error texts meaning "this machine can't run a playtest", not "the test failed" (a regular expression, case-insensitive):
  * Studio tools missing on the copy's machine (agentText.AGENT_TEXT_REFUSALS_TOOL_NOT_ON_MACHINE), the machine's tools
- * not listed yet (PLAYTESTS_MACHINE_NEEDS_TOOL), or Playtests here turned off between the run's turn and its copy.
+ * not listed yet (PLAYTESTS_MACHINE_NEEDS_TOOL), Playtests here turned off between the run's turn and its copy, or the
+ * machine's Studio link older than its Studio ("Client proxy is out of date, restart to update").
  * A run_playtest copy that fails with one before any test ran goes back to the front of the line for another machine
- * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES).
+ * (PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES), never again to one that failed it while another can take playtests.
  *
  * Why: home's 0-tools state failed six Jungle Base runs in two minutes (2026-12-07 11:57-11:59Z, run_75eb62ef,
  *   run_c2b869b6, run_fd0ccf88, run_3790c746, run_3cea7c36, run_1b4368a6); each reported a failure though no test ran,
- *   and each agent had to notice and send its run again (the user: "make sure all the tests rerun").
+ *   and each agent had to notice and send its run again (the user: "make sure all the tests rerun"). On edu (2026-12-07
+ *   14:33Z, edu:a30cbb17) every execute_luau answered "Client proxy is out of date" after Studio updated under a running
+ *   link, and the run was reported as a test failure.
  * Applies to: run_playtest
  */
-export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '";
+export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by machine '|lists no execute_luau yet|Playtests are not allowed on '|Client proxy is out of date";
 
 /**
  * How many times one run_playtest copy goes back in line after its machine could not run it
