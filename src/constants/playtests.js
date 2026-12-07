@@ -385,7 +385,9 @@ export const PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS = 2_000;
 /**
  * How long a multi-client test's server and every client get to be running as Studios beside the copy after the test
  * starts (seconds); a test whose players never joined by then is ended, tried again up to
- * PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES times in all, then fails with "the test players never joined".
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES times in all, then fails with "the test players never joined". A test one
+ * of whose Studios goes away before every player is up (it crashed as it started Play: PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN)
+ * is ended at that look, not at the limit, and counts as a try the same way.
  *
  * Why: a test server that stalls opening the place never starts its players, nor the gateway's script in it that
  *   gives up on missing players, so the copy held every scripted slot on the Mac for 11 minutes doing nothing
@@ -1700,8 +1702,10 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
 /**
  * Error texts meaning "the copy's Studio went away" (a regular expression, case-insensitive): Studio MCP said its
  * connection dropped while a call ran (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT). When it ends the copy's
- * start of Play, or its first harness-ready check after Play started, before any suite was sent, the run's share goes
- * back in line for a fresh copy (PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES) instead of reporting a failure.
+ * start of Play, or its first harness-ready check after Play started, or a multi-client test's start or report polls,
+ * before any suite answered, the run's share goes back in line for a fresh copy (PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES)
+ * instead of reporting a failure. A multi-client test's own server or player Studio that crashes is
+ * PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS's: the test is ended at once and started again in the same copy.
  *
  * Why: Studio on macOS segfaults now and then in the first seconds of Play (an RBX Worker thread, the same stack in
  *   0.748 and 0.749; macOS shows "Roblox Studio quit unexpectedly"). On the MacBook, 13 of 4,039 copies that played

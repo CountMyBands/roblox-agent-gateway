@@ -1361,6 +1361,53 @@ test('a multi-client test whose players join is never ended early', async () => 
   assert.ok(!s.sleeps.includes(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS), 'its server and players were up at the first look');
 });
 
+// 2026-12-03 09:20Z: a two-player test's player Studio on the MacBook crashed 3 s after it started (the Play-start
+// segfault, PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN); its test could never have every player join.
+test('a multi-client test one of whose Studios crashes before every player joined is ended at once, not after PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, and tried once more', async () => {
+  const { projects } = duelProject(tmp());
+  let t = Date.parse('2026-12-03T09:19:47Z');
+  let starts = 0;
+  let looks = 0;
+  const ended = '{"Ok":false,"Cases":[{"Suite":"(harness)","Case":"(run)","Side":"Server","Status":"fail","Message":"the multiplayer test ended without a report"}]}';
+  const s = setup({
+    projects, now: () => t,
+    studio: (kind) => {
+      if (kind === 'multiStart') starts++;
+      if (kind === 'multiPoll' && starts === 1) return ended;
+      return undefined;
+    },
+    // First try: the server and one player, then the player crashes. Second try: all three until it reports.
+    children: () => {
+      if (starts === 1) { t += PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS; looks++; return looks === 1 ? [801, 802] : [801]; }
+      return s.calls.filter((c) => c.tool === 'multiPoll').length < starts ? [901, 902, 903] : [];
+    },
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(starts, 2, 'started twice');
+  assert.equal(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS).length, 1, 'ended at the first look that found a Studio gone');
+  const join = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS');
+  assert.equal(join.length, 1);
+  assert.match(join[0].summary, /Duel: one of the test's Studios went away \(crashed\) before its 2 players joined: 2 of its 3 Studios \(a server and 2 players\) had started, then 1; ended it, trying once more/);
+  assert.equal(s.feature.summary().running, 0, 'every slot back');
+});
+
+test('PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES: a multi-client copy whose own Studio goes away before its test reports goes back in line for a fresh copy', async () => {
+  const { projects } = duelProject(tmp());
+  const s = setup({
+    projects,
+    studio: (kind, target) => (kind === 'multiPoll' && target === 'agent:copy1' ? text(fill(HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, { target, machine: 'agent', tool: 'execute_luau', seconds: 3 }), true) : undefined),
+  });
+  const { value } = await s.run({ project: 'Game', suites: ['Duel'], unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(value.copies[0].target_studio_id, 'agent:copy2');
+  assert.ok(s.closed.includes('agent:copy1'), 'the copy that went away is closed');
+  const back = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES');
+  assert.equal(back.length, 1);
+  assert.match(back[0].summary, /went away during the multi-client test/);
+  assert.equal(s.feature.summary().running, 0, 'every slot back');
+});
+
 // 2026-12-07 01:56-02:15Z: a two-player run at the front of the line waited for all 3 slots behind one long copy, and
 // strictly first come, first served, two slots sat empty while nineteen runs waited.
 test('while a multi-client run at the front waits for all its slots, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS one-slot runs take the free ones, then the line drains for it', async () => {
