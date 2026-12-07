@@ -243,19 +243,20 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
 
   /**
    * STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: the launch's own window among those Studio MCP lists with no title (by id
-   * alone), told by its Studio process; null when none is. Windows shown to be another process go into notOurs.
-   * @param {Spec} spec @param {LaunchRecord} record @param {Set<string>} notOurs
+   * alone), told by its Studio process; null when none is. Every untitled window is asked about again each round: the
+   * process a new window resolves to can change as the machine's process list catches up (seen on home: a copy
+   * whose window was listed seconds after launch still timed out). What each said goes into seen, for the timeout's message.
+   * @param {Spec} spec @param {LaunchRecord} record @param {Map<string, string>} seen  window → what its process read as
    */
-  async function untitledOwn(spec, record, notOurs) {
+  async function untitledOwn(spec, record, seen) {
     if (!STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID || !processOf || !spec.file || !record.pid) return null;
     const held = new Set(records.filter((r) => r !== record && r.targetStudioId).map((r) => r.targetStudioId));
     const untitled = (/** @type {import('./studios.js').Listed} */ e) => { const name = e.name.trim(); return !name || name === e.target_studio_id.slice(e.target_studio_id.indexOf(':') + 1); };
-    const entries = (await studios.listOn(spec.machine)).filter((e) => untitled(e) && !isClosed(e.target_studio_id) && !held.has(e.target_studio_id) && !notOurs.has(e.target_studio_id));
+    const entries = (await studios.listOn(spec.machine)).filter((e) => untitled(e) && !isClosed(e.target_studio_id) && !held.has(e.target_studio_id));
     for (const e of entries) {
-      const found = await processOf(e.target_studio_id).catch(() => null);
-      if (!found || !('pid' in found)) continue;
-      if (found.pid === record.pid) return e;
-      notOurs.add(e.target_studio_id);
+      const found = await processOf(e.target_studio_id).catch((err) => ({ problem: err instanceof Error ? err.message : String(err) }));
+      if (found && 'pid' in found && Number(found.pid) === Number(record.pid)) return e;
+      seen.set(e.target_studio_id, found && 'pid' in found ? `pid ${found.pid}` : String(found?.problem ?? 'no answer'));
     }
     return null;
   }
@@ -433,15 +434,15 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
       let signInCheckAt = startedAt + SIGN_IN_AFTER_LAUNCH_CHECK_MS;
       let startPageCheckAt = startedAt + STUDIO_LAUNCH_START_PAGE_FAIL_MS;
       let untitledCheckAt = 0;
-      /** @type {Set<string>} untitled windows shown to be another Studio process */
-      const notOurs = new Set();
+      /** @type {Map<string, string>} untitled windows seen, and what their process read as (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID) */
+      const untitledSeen = new Map();
       while (!stopped()) {
         const listed = await findOpen(spec).catch(() => null);
         if (listed) return settle(record, 'connected', null, { targetStudioId: listed.target_studio_id, name: listed.name });
         // Listed by its id alone (STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID); looked for once more before giving up.
         if (now() >= untitledCheckAt || now() - startedAt >= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
           untitledCheckAt = now() + STUDIO_LAUNCH_MATCH_UNTITLED_EVERY_MS;
-          const own = await untitledOwn(spec, record, notOurs).catch(() => null);
+          const own = await untitledOwn(spec, record, untitledSeen).catch(() => null);
           if (own) {
             activity.decide({ constant: 'launches.STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID', action: 'other', machine: spec.machine, studio: own.target_studio_id, summary: `${key}: connected as ${own.target_studio_id}, which Studio MCP lists with no title; its Studio process is this launch's (pid ${record.pid})`, detail: { pid: record.pid, target: own.target_studio_id } });
             return settle(record, 'connected', null, { targetStudioId: own.target_studio_id, name: own.name });
@@ -454,7 +455,9 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
           return giveUp(record, spec, host, label, 'failed', `The Studio window for ${describePlace(spec)} on '${spec.machine}' (pid ${record.pid}) closed before its MCP connection came up - it may have crashed, hit a permission prompt, or been closed by the user.`);
         }
         if (now() - startedAt >= STUDIO_LAUNCH_CONNECT_TIMEOUT_MS) {
-          return giveUp(record, spec, host, label, 'open_without_mcp', `not listed in MCP ${seconds(now() - startedAt)}s after it started`);
+          const untitled = [...untitledSeen].map(([id, said]) => `${id} (${said})`).join(', ');
+          const why = untitled ? `; Studio MCP listed untitled windows there whose process was not this launch's (pid ${record.pid}): ${untitled}` : '';
+          return giveUp(record, spec, host, label, 'open_without_mcp', `not listed in MCP ${seconds(now() - startedAt)}s after it started${why}`);
         }
         // Stuck on the login dialog: no reason to wait out the connect timeout.
         if (record.launched && signIn && now() >= signInCheckAt) {

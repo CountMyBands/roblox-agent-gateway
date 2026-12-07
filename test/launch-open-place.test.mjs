@@ -146,7 +146,7 @@ test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a file launch whose window Studio MCP
   const d = s.decisions().find((x) => x.constant === 'launches.STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID');
   assert.ok(d, 'the match is a decision naming the constant');
   assert.equal(d.studio, 'win:ours');
-  assert.equal(asked.filter((id) => id === 'win:theirs').length, 1, 'a window shown to be another process is asked about once');
+  assert.ok(asked.includes('win:theirs'), 'the other untitled window was asked about, and not taken');
   assert.equal(s.launch.launcher.openedAs('win:ours')?.launched, true);
 });
 
@@ -158,6 +158,27 @@ test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: an untitled window whose process is n
   s.clock.advance(STUDIO_LAUNCH_CONNECT_TIMEOUT_MS);
   const later = await s.open({ machine: 'win', file: FILE });
   assert.notEqual(later.status, 'connected');
+  const failed = s.decisions().find((x) => /not listed in MCP/.test(String(x.summary ?? '')));
+  assert.match(String(failed?.summary ?? ''), /Studio MCP listed untitled windows there whose process was not this launch's \(pid \d+\): win:\S+ \(pid 4242\)/, 'the timeout says what each untitled window read as');
+});
+
+test('STUDIO_LAUNCH_MATCH_UNTITLED_BY_PID: a window first read as another process is asked again, and connects once it reads as the launch\'s (home, 2026-12-07)', async () => {
+  /** @type {*} */
+  let world = null;
+  let answers = 0;
+  const processOf = async (/** @type {string} */ fullId) => {
+    answers += 1;
+    const [machine, id] = fullId.split(':');
+    // The machine's process list lags the window: the first answers name an older Studio.
+    return answers < 3 ? { pid: 4242 } : { pid: world.hosts.get(machine).windowPids.get(id) };
+  };
+  const s = await setup({ plan: { connectAfterMs: 5000, untitled: true, windowId: 'late' }, deps: { processOf } });
+  world = s;
+  s.hosts.get('win').files.set(FILE, Buffer.from('x'));
+  const r = await s.open({ machine: 'win', file: FILE });
+  assert.equal(r.status, 'connected', r.message);
+  assert.equal(r.target_studio_id, 'win:late');
+  assert.ok(answers >= 3);
 });
 
 test('a window that closes before connecting fails; a window close_studio ended may reopen at once', async () => {
