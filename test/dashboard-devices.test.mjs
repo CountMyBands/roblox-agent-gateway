@@ -71,14 +71,16 @@ test('link pills: This PC, SSH · Tailscale, SSH · LAN, or plain SSH', () => {
   assert.equal(D.linkText({ kind: 'ssh' }), 'SSH');
 });
 
-test('line labels: the link\'s protocol and port on each Gateway → machine line (the user 2026-12-07: "how come i cant see the port or the protocol on the lines anymore")', () => {
-  assert.equal(D.linkLabel({ kind: 'thisPC' }), 'Local');
-  assert.equal(D.linkLabel({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH · 22');
-  assert.equal(D.linkLabel({ kind: 'device', port: 4760 }), 'WSS · 4760');
-  assert.equal(D.linkLabel({ kind: 'ssh' }), 'SSH');
+test('line labels (the user 2026-12-07): how each machine is reached on its Gateway → machine line, never the port (it is in the tooltip); the gateway\'s address under its name', () => {
+  assert.equal(D.linkText({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH · Tailscale');
+  assert.equal(D.linkText({ kind: 'device', via: 'tailscale', port: 4760 }), 'App · Tailscale');
+  assert.equal(D.linkText({ kind: 'device', via: 'lan' }), 'App · LAN');
+  assert.equal(D.linkText({ kind: 'device' }), 'App');
   assert.equal(D.linkTip({ kind: 'ssh', via: 'tailscale', port: 22 }), 'SSH over Tailscale, port 22');
+  assert.equal(D.linkTip({ kind: 'device', via: 'lan', port: 4760 }), 'Gateway app over the LAN, port 4760');
   const js = fs.readFileSync(new URL('../dashboard/views/devices.js', import.meta.url), 'utf8');
-  assert.match(js, /pills\.append\(h\('span', \{ class: `dv-lk/, 'the label sits on the line');
+  assert.match(js, /'data-tip': linkTip\(c\.machine\.reach\) \}, linkText\(c\.machine\.reach\)\)\);/, 'the label sits on the line');
+  assert.match(js, /h\('span', \{ class: 'addr' \}, `localhost:\$\{gwPort\}`\)/, 'localhost:<port> under Gateway');
 });
 
 test('status words: Agent working beats everything calm; copies count down; untouched windows are Yours; broken ones are red', () => {

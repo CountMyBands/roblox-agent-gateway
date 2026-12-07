@@ -292,9 +292,11 @@ test('the Devices map says when a paired machine is down because of its pairing:
     assert.equal((await machineOf(paired.machine)).reason, undefined);
     const first = raw(gw.devices.url, paired.token);
     await first.opened;
-    first.hello();
+    first.hello({ route: 'tailscale' });
     await waitFor(() => gw.devices.connected(paired.machine), 5000, 'the raw app to connect');
-    assert.equal((await machineOf(paired.machine)).reason, undefined, 'never while connected');
+    const connected = await machineOf(paired.machine);
+    assert.equal(connected.reason, undefined, 'never while connected');
+    assert.equal(connected.reach.via, 'tailscale', "the map line's App · Tailscale: the route its hello says it dialled");
 
     // Unpaired: the hub keeps no token for it.
     assert.equal((await api('DELETE', `/devices/${paired.machine}/tokens`)).status, 200);

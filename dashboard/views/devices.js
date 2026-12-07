@@ -23,29 +23,23 @@ const PANEL_W = 408; // 384px floating overlay + 24px clearance
 /** @param {number} n @param {string} one @param {string} [many] */
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "This PC", "App" (paired by code), "SSH · Tailscale", "SSH · LAN" or "SSH". @param {{kind: string, via?: string}} reach */
-export function linkText(reach) {
-  if (reach?.kind === 'thisPC') return 'This PC';
-  if (reach?.kind === 'device') return 'App';
-  const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
-  return via ? `SSH · ${via}` : 'SSH';
-}
-
 /**
- * The map's label on a Gateway → machine line: the link's protocol and port (the user 2026-12-07: "how come i cant see
- * the port or the protocol on the lines anymore"). "Local" for the hub, "SSH · 22", "WSS · 4760" for an app paired by code.
- * @param {{kind: string, via?: string, port?: number}} reach
+ * How a machine is reached, the map line's label and its panel's fact: "This PC", "SSH · Tailscale", "SSH · LAN",
+ * "App · Tailscale" or "App · LAN" (paired by code, the route its app dialled), or plain "SSH" / "App". Never the port
+ * (the user 2026-12-07: "why does it say the port"); that is in the tooltip (linkTip).
+ * @param {{kind: string, via?: string}} reach
  */
-export function linkLabel(reach) {
-  if (reach?.kind === 'thisPC' || !reach?.kind) return 'Local';
-  const proto = reach.kind === 'device' ? 'WSS' : 'SSH';
-  return reach.port ? `${proto} · ${reach.port}` : proto;
+export function linkText(reach) {
+  if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC';
+  const kind = reach.kind === 'device' ? 'App' : 'SSH';
+  const via = { tailscale: 'Tailscale', lan: 'LAN' }[reach?.via ?? ''];
+  return via ? `${kind} · ${via}` : kind;
 }
 
-/** The label's tooltip: "SSH over Tailscale, port 22". @param {{kind: string, via?: string, port?: number}} reach */
+/** The line label's tooltip: "SSH over Tailscale, port 22". @param {{kind: string, via?: string, port?: number}} reach */
 export function linkTip(reach) {
   if (reach?.kind === 'thisPC' || !reach?.kind) return 'This PC: no network link';
-  const what = reach.kind === 'device' ? 'Gateway app link (secure WebSocket)' : `SSH${reach.via ? ` over ${{ tailscale: 'Tailscale', lan: 'the LAN' }[reach.via] ?? reach.via}` : ''}`;
+  const what = `${reach.kind === 'device' ? 'Gateway app' : 'SSH'}${reach.via ? ` over ${{ tailscale: 'Tailscale', lan: 'the LAN' }[reach.via] ?? reach.via}` : ''}`;
   return reach.port ? `${what}, port ${reach.port}` : what;
 }
 
@@ -1434,7 +1428,10 @@ export async function mount(ctx) {
   }
 
   function drawMap(model) {
-    const gwNode = h('div', { class: 'dv-gw' }, icon('hub'), h('span', { class: 'nm' }, 'Gateway'));
+    // Where the gateway listens, grey under its name (the user 2026-12-07: "the gateway showed localhost:port underneath").
+    const gwPort = model.gateway?.port;
+    const gwNode = h('div', { class: `dv-gw${gwPort ? ' two' : ''}` }, icon('hub'),
+      h('div', { class: 'gwt' }, h('span', { class: 'nm' }, 'Gateway'), gwPort ? h('span', { class: 'addr' }, `localhost:${gwPort}`) : null));
     const cols = h('div', { class: 'dv-cols' }, model.columns.map((c) => mapColumn(c)));
     const wires = svg('svg', { class: 'dv-wires', width: 1, height: 1 });
     const pills = h('div', { class: 'dv-pills' });
@@ -1542,9 +1539,9 @@ export async function mount(ctx) {
       const kind = c.link.state === 'inUse' ? 'u' : c.link.state === 'offline' ? 's off' : 's';
       wires.append(svg('path', { class: kind, d: `M ${sx} ${sy} C ${sx} ${sy + dy}, ${ex} ${ey - dy}, ${ex} ${ey - 7}` }));
       wires.append(svg('path', { class: c.link.state === 'inUse' ? 'ah-u' : 'ah-s', d: `M ${ex} ${ey} l -4.2 -7.2 h 8.4 z` }));
-      // Its link's protocol and port, grey on the line's middle (brighter while in use).
+      // How it is reached, grey on the line's middle (brighter while in use); the port in its tooltip.
       const my = (sy + 3 * (sy + dy) + 3 * (ey - dy) + ey) / 8;
-      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': linkTip(c.machine.reach) }, linkLabel(c.machine.reach)));
+      pills.append(h('span', { class: `dv-lk${c.link.state === 'inUse' ? ' use' : ''}`, style: { left: `${(sx + ex) / 2}px`, top: `${my}px` }, 'data-tip': linkTip(c.machine.reach) }, linkText(c.machine.reach)));
     });
     // Each Rojo sync in one machine card gets its own lane right of the rows (the user 2026-12-06: "space them out so
     // they're not overlapping"): the shortest span innermost, so nested arrows never cross; a chip on every arrow.

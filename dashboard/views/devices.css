@@ -27,6 +27,9 @@
 .dv-gw .nm { font-weight: 600; font-size: 13px; color: var(--ink); }
 .dv-gw .sep { color: var(--faint); }
 .dv-gw .sub { color: var(--muted); font-size: 12px; }
+.dv-gw .gwt { display: flex; flex-direction: column; line-height: 1.2; }
+.dv-gw.two { height: 50px; }
+.dv-gw .addr { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 
 /* machine columns */
 .dv-cols { display: flex; align-items: flex-start; gap: 52px; margin-top: 104px; position: relative; z-index: 1; }

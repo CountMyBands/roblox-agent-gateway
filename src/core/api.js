@@ -70,7 +70,7 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null}}} o
+ * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
@@ -315,13 +315,15 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         // file names the copy exactly, so a copy with no window yet never borrows another copy's game on Devices.
         group(c.placeId || c.project || null, null).testCopies.push({ target: c.target, purpose: c.purpose, state: c.state, file: c.file ?? null, placeId: c.placeId ?? null, project: c.project ?? null });
       }
-      const via = b.remote ? reachVia(b) : null;
+      // An app paired by code: the route its hello says it dialled (Tailscale or LAN), while it is connected.
+      const route = b.machine?.transport?.kind === 'device' ? devices?.describe?.(b.id)?.route : null;
+      const via = route === 'tailscale' || route === 'lan' ? route : b.remote ? reachVia(b) : null;
       return {
         id: b.id, label: b.label, enabled: b.enabled, state: b.state, remote: Boolean(b.remote),
         roles: [b.id === hub && 'hub', rules.get('playtests.allowed', { machine: b.id }) === true && 'playtests', mayHost(rules, b.id, hub) && 'rojoHost'].filter(Boolean),
         signIn: signedIn[b.id]?.state ?? 'unknown',
         signInSince: signedIn[b.id]?.since ?? null,
-        // port: the link's port for the map's label (SSH's, or the hub's device port the app connects to).
+        // port: the link's port for the map line's tooltip (SSH's, or the hub's device port the app connects to).
         reach: (() => {
           const kind = b.machine?.transport?.kind === 'device' ? 'device' : b.remote ? 'ssh' : 'thisPC';
           const port = kind === 'ssh' ? sshPort(b) : kind === 'device' ? info().devicePort ?? null : null;
