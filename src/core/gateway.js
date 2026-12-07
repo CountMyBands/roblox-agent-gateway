@@ -402,6 +402,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       studios: S,
       forward: (name, args, o) => router.forward(name, args, o),
       updatePending: () => router.updateHold() !== null,
+      // A drain hold (APP_UPDATE_DRAIN) lets queued runs run: only a normal hold ends them.
+      updateEndsQueued: () => { const h = router.updateHold(); return h !== null && !h.drain; },
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
       ...fd.scripted,
     },

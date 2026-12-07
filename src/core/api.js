@@ -154,7 +154,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
   // running ones end (GET says which still run); DELETE lets them start again when the update gives up.
   api.get('/update-hold', need('hub', 'see a pending update'), (_req, res) => { res.json({ hold: router.updateHold() }); });
-  api.post('/update-hold', need('hub', 'hold playtests for an update'), (req, res) => { res.json({ hold: router.holdForUpdate(String(req.body?.by ?? '')) }); });
+  api.post('/update-hold', need('hub', 'hold playtests for an update'), (req, res) => { res.json({ hold: router.holdForUpdate(String(req.body?.by ?? ''), { drain: req.body?.drain === true }) }); });
   api.delete('/update-hold', need('hub', 'release an update hold'), (_req, res) => { res.json({ hold: router.releaseUpdateHold() }); });
 
   // ------------------------------------------------------------ the Devices map

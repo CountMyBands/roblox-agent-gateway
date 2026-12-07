@@ -228,6 +228,23 @@ export const APP_UPDATE_HOLDS_INTENT_CHARS = 60;
 /** How long npm run update waits for the running playtests to end before it gives up (ms); without --force it then leaves the app running, and lets playtests start again. 10 min: new runs are turned away meanwhile, so a long wait blocks every game's playtests (2026-12-06; was 45 min). */
 export const APP_UPDATE_WAIT_MAX_MS = 600_000;
 
+/**
+ * npm run update --drain: while the update waits, new playtests are turned away but runs already queued for a copy
+ * still run, and the update waits for them too; after APP_UPDATE_DRAIN_WAIT_MAX_MS (or --drain-minutes) the hold
+ * becomes the normal one, which ends the runs still queued (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE).
+ *
+ * Why: the normal hold ends every queued run at once, and each one is a worker's batched fix round that goes to the back
+ * of a one-copy line when resubmitted. On 2026-12-07 Jungle Base had 14 runs queued for the Mac; the 03:30Z update
+ * waited for them by hand (no hold until each had a copy) so none was dropped.
+ * v2: none: new in v3
+ * Applies to: npm run update, run_playtest
+ * Learned from: Jungle Base's orchestrator and the gateway orchestrator, 2026-12-07 ("refuse new runs but let queued ones run")
+ */
+export const APP_UPDATE_DRAIN = true;
+
+/** How long npm run update --drain lets queued runs drain before the hold becomes the normal one, which ends the runs still queued (ms; APP_UPDATE_DRAIN; --drain-minutes overrides it). */
+export const APP_UPDATE_DRAIN_WAIT_MAX_MS = 5_400_000;
+
 /** How often npm run update asks whether playtests are still running (ms). */
 export const APP_UPDATE_WAIT_POLL_MS = 5000;
 

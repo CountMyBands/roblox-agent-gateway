@@ -12,6 +12,9 @@
 //   npm run update -- --force              kill the old app if it will not stop by itself, and stop it even when
 //                                          playtests are still going after APP_UPDATE_WAIT_MAX_MS
 //   npm run update -- --with-uncommitted   ship the working tree, uncommitted edits included
+//   npm run update -- --drain              while it waits, runs already queued for a copy still run (only new ones are
+//                                          turned away); after APP_UPDATE_DRAIN_WAIT_MAX_MS, or --drain-minutes <n>, the
+//                                          runs still queued end and it waits for the running ones as usual
 //   npm run update -- --set <rule>=<json>[@machine]   change a setting while the app is stopped
 //       (repeatable), through the app's own rules store, recorded in its history as "npm run update";
 //       e.g. --set app.launchAtLogin=true@win. A running app would overwrite an edit made under it.
@@ -32,7 +35,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { heldMessage, heldNote, installBuild, removeOldBuilds, removeSideBuilds } from "./dist-swap.mjs";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
-import { APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
+import { APP_UPDATE_DRAIN, APP_UPDATE_DRAIN_WAIT_MAX_MS, APP_UPDATE_WAIT_MAX_MS, APP_UPDATE_WAIT_POLL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS } from "../src/constants/app.js";
 import { createRegistry } from "../src/rules/catalog/index.js";
 import { RuleStore } from "../src/rules/store.js";
 
@@ -46,6 +49,10 @@ const NEXT_OUT = path.join(ROOT, "dist", "next");
 const NEXT = path.join(NEXT_OUT, "win-unpacked");
 const FORCE = process.argv.includes("--force");
 const WITH_UNCOMMITTED = process.argv.includes("--with-uncommitted");
+// --drain (APP_UPDATE_DRAIN): queued runs still run while the update waits, for up to --drain-minutes (default APP_UPDATE_DRAIN_WAIT_MAX_MS).
+const DRAIN = APP_UPDATE_DRAIN && process.argv.includes("--drain");
+const DRAIN_AT = process.argv.indexOf("--drain-minutes");
+const DRAIN_MS = DRAIN_AT >= 0 && Number(process.argv[DRAIN_AT + 1]) > 0 ? Number(process.argv[DRAIN_AT + 1]) * 60_000 : APP_UPDATE_DRAIN_WAIT_MAX_MS; // not-a-rule: minutes to ms
 // --set rule=value[@machine]: checked against the rules catalogue before anything is packed or stopped.
 const SETS = process.argv.flatMap((arg, i) => (arg === "--set" ? [process.argv[i + 1]] : [])).map((spec) => {
   const m = /^([\w.]+)=(.+?)(?:@([\w-]+))?$/.exec(spec || "");
@@ -152,17 +159,30 @@ async function waitForPlaytests(exe) {
   const first = await json(`${origin}/api/status`);
   if (!first || !("updatePending" in first)) { say("the running app does not know the update hold; stopping it as before"); return; }
   const tell = (flag) => spawn(exe, [flag], { detached: true, stdio: "ignore", windowsHide: true, env: cleanEnv() }).unref();
-  tell("--hold-for-update");
+  // --drain: queued runs still run until drainUntil; then the normal hold ends the ones still queued.
+  let draining = DRAIN;
+  const drainUntil = Date.now() + DRAIN_MS;
+  const holdFlag = () => (draining ? "--hold-for-update-drain" : "--hold-for-update");
+  tell(holdFlag());
+  if (draining) say(`--drain: new playtests are turned away; runs already queued still run, for up to ${Math.round(DRAIN_MS / 60_000)} min`); // not-a-rule: ms to minutes
   const giveUp = () => tell("--release-update-hold");
   process.once("SIGINT", () => { giveUp(); process.exit(1); });
-  const until = Date.now() + APP_UPDATE_WAIT_MAX_MS;
+  let until = Date.now() + (draining ? DRAIN_MS : APP_UPDATE_WAIT_MAX_MS);
   let quiet = 0;
   let said = "";
-  while (Date.now() < until) {
+  while (Date.now() < until || draining) {
     await sleep(APP_UPDATE_WAIT_POLL_MS);
+    if (draining && Date.now() >= drainUntil) {
+      // The drain ran out: the normal hold ends the runs still queued, and the running ones get the usual wait.
+      draining = false;
+      until = Date.now() + APP_UPDATE_WAIT_MAX_MS;
+      say("the drain ran out: the runs still queued end now; waiting for the running ones as usual");
+      tell(holdFlag());
+      continue;
+    }
     const hold = (await json(`${origin}/api/status`))?.updatePending;
     if (hold === undefined) continue; // no answer this time
-    if (hold === null) { tell("--hold-for-update"); continue; } // the app forgot it (APP_UPDATE_PENDING_TTL_MS, or it restarted)
+    if (hold === null) { tell(holdFlag()); continue; } // the app forgot it (APP_UPDATE_PENDING_TTL_MS, or it restarted)
     if (!hold.waitingFor.length) { quiet += 1; if (quiet >= 2) return; continue; } // twice in a row, so a run starting between two checks is seen
     quiet = 0;
     const now = hold.waitingFor.join(", ");

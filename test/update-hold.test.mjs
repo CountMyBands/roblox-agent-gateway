@@ -106,3 +106,30 @@ test('npm run update reaches the running app with --hold-for-update and --releas
   assert.equal(updateHoldFlag(['exe', '--release-update-hold']), 'release');
   assert.equal(updateHoldFlag(['exe', '--stop']), null);
 });
+
+test('APP_UPDATE_DRAIN: a drain hold turns new playtests away, keeps queued runs (updateHeld ends nothing), says drain in /api/status; asked again without drain it is the normal hold', async () => {
+  assert.equal(updateHoldFlag(['exe', '--hold-for-update-drain']), 'drain');
+  const g = await startGateway([mockMachine('win')], { mode: 'full' });
+  try {
+    const r = await g.api('POST', '/update-hold', { by: 'npm run update', drain: true });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.hold.drain, true);
+    const out = await g.call('run_playtest', { intent: 'A new run during a drain' });
+    assert.equal(out.isError, true);
+    assert.match(textOf(out), /^The gateway is updating/, 'new runs are still turned away');
+    assert.equal((await (await fetch(`${g.base}/api/status`)).json()).updatePending.drain, true);
+    assert.ok((await g.activity()).some((e) => e.type === 'update' && /the ones already queued still run/.test(e.message ?? '')));
+    const normal = await g.api('POST', '/update-hold', { by: 'npm run update' });
+    assert.equal(normal.body.hold.drain, false, 'the drain ran out: the normal hold');
+  } finally { await g.close(); }
+
+  const rules = createRegistry();
+  const router = new Router({ rules, activity: new Activity(rules), backends: [], now: () => Date.parse('2026-12-07T03:30:00Z') });
+  let told = 0;
+  router.use({ hooks: { updateHeld: () => { told += 1; } } });
+  router.holdForUpdate('npm run update', { drain: true });
+  assert.equal(router.updateHold()?.drain, true);
+  assert.equal(told, 1, 'run_playtest is told either way; a drain hold ends nothing there (updateEndsQueued)');
+  router.use({ hooks: { playtestsRunning: () => ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'] } });
+  assert.deepEqual(router.updateHold()?.waitingFor, ['run_playtest Jungle Base (run_d2286d3c, started 01:57Z)'], 'a queued run is waited for');
+});

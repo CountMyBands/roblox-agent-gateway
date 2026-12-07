@@ -33,7 +33,7 @@ import {
 } from '../constants/health.js';
 import { PLAYTESTS_TRANSITION_SPARES_BACKEND, PLAYTESTS_TRANSITION_TIMEOUT_MS, PLAYTESTS_TRANSITION_TOOLS } from '../constants/playtests.js';
 import {
-  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
+  APP_UPDATE_HOLDS_INTENT_CHARS, APP_UPDATE_HOLDS_LIST_MAX, APP_UPDATE_LETS_COLLECTS_THROUGH, APP_UPDATE_HOLDS_TOOLS, APP_UPDATE_HOLDS_TOOLS_TEXT, APP_UPDATE_DRAIN, APP_UPDATE_PENDING_TTL_MS, APP_UPDATE_WAITS_FOR_PLAYTESTS,
 } from '../constants/app.js';
 
 /** HH:MMZ of a time (ISO string or ms), as the update refusal names it. @param {string|number} t */
@@ -112,7 +112,7 @@ export class Router {
    */
   constructor({ rules, activity, backends, mode = GATEWAY_MODE, clients = new Clients(), now = Date.now }) {
     this.now = now;
-    /** @type {{by: string, since: number}|null} an update waiting for playtests to end (APP_UPDATE_WAITS_FOR_PLAYTESTS) */
+    /** @type {{by: string, since: number, drain?: boolean}|null} an update waiting for playtests to end (APP_UPDATE_WAITS_FOR_PLAYTESTS; drain: APP_UPDATE_DRAIN) */
     this.pendingUpdate = null;
     this.rules = rules;
     this.activity = activity;
@@ -193,12 +193,16 @@ export class Router {
 
   /**
    * An update is waiting to stop the app (npm run update, APP_UPDATE_WAITS_FOR_PLAYTESTS): new playtests are turned
-   * away until it goes, it is cancelled, or APP_UPDATE_PENDING_TTL_MS passes. by: who asked, for Activity.
-   * @param {string} by
+   * away until it goes, it is cancelled, or APP_UPDATE_PENDING_TTL_MS passes. by: who asked, for Activity. drain
+   * (APP_UPDATE_DRAIN): runs already queued for a copy still run, and the update waits for them too; without it they
+   * end at once (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). Asked again without drain, a drain hold ends the queued runs.
+   * @param {string} by @param {{drain?: boolean}} [o]
    */
-  holdForUpdate(by) {
-    this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now() };
-    this.activity.event({ type: 'update', message: `An update is waiting for playtests to end; new ones are turned away until it goes (${this.pendingUpdate.by})` });
+  holdForUpdate(by, { drain = false } = {}) {
+    this.pendingUpdate = { by: String(by || 'npm run update'), since: this.now(), drain: APP_UPDATE_DRAIN && drain === true };
+    this.activity.event({ type: 'update', message: this.pendingUpdate.drain
+      ? `An update is waiting for playtests to end; new ones are turned away and the ones already queued still run (${this.pendingUpdate.by})`
+      : `An update is waiting for playtests to end; new ones are turned away until it goes (${this.pendingUpdate.by})` });
     this.hooks.updateHeld?.();
     return this.updateHold();
   }
@@ -211,7 +215,11 @@ export class Router {
     return null;
   }
 
-  /** The update waiting now, with what it waits for (playtest calls in flight and playtests going; empty: it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). @returns {{by: string, since: string, waitingFor: string[]}|null} */
+  /**
+   * The update waiting now, with what it waits for (playtest calls in flight and playtests going, queued ones too; empty:
+   * it may stop the app), or null (none, or it outlived APP_UPDATE_PENDING_TTL_MS). drain: queued runs still run (APP_UPDATE_DRAIN).
+   * @returns {{by: string, since: string, drain: boolean, waitingFor: string[]}|null}
+   */
   updateHold({ excluding = null } = /** @type {{excluding?: {tool: string, intent?: string}|null}} */ ({})) {
     const p = this.pendingUpdate;
     if (!p || !APP_UPDATE_WAITS_FOR_PLAYTESTS) return null;
@@ -226,7 +234,7 @@ export class Router {
       return `${c.tool}${intent}${c.startedAt ? ` (started ${clock(c.startedAt)})` : ''}`;
     });
     const waitingFor = [...calls, ...(this.hooks.playtestsRunning?.() ?? [])];
-    return { by: p.by, since: new Date(p.since).toISOString(), waitingFor };
+    return { by: p.by, since: new Date(p.since).toISOString(), drain: p.drain === true, waitingFor };
   }
 
   /** What a call turned away by a pending update is told: since when, and what it waits for. @param {string} tool @param {{since: string, waitingFor: string[]}} hold */

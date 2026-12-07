@@ -72,10 +72,12 @@ export const refusedForProtocol = (link) => DEVICES_UPDATES_CHECK_ON_PROTOCOL_RE
   && (link.constant === 'devices.DEVICES_PROTOCOL_VERSION' || (!link.constant && /speaks device protocol/i.test(String(link.reason ?? ''))));
 /**
  * npm run update's hold (APP_UPDATE_WAITS_FOR_PLAYTESTS), sent to the running copy like a lifecycle flag:
- * --hold-for-update turns new playtests away while the running ones end; --release-update-hold lets them start again.
- * @param {string[]} argv @returns {'hold'|'release'|null}
+ * --hold-for-update turns new playtests away while the running ones end (queued ones end at once);
+ * --hold-for-update-drain turns new ones away and lets the queued ones run too (APP_UPDATE_DRAIN);
+ * --release-update-hold lets them start again.
+ * @param {string[]} argv @returns {'hold'|'drain'|'release'|null}
  */
-export const updateHoldFlag = (argv) => (argv.includes('--hold-for-update') ? 'hold' : argv.includes('--release-update-hold') ? 'release' : null);
+export const updateHoldFlag = (argv) => (argv.includes('--hold-for-update-drain') ? 'drain' : argv.includes('--hold-for-update') ? 'hold' : argv.includes('--release-update-hold') ? 'release' : null);
 /**
  * `--repair-device=<machine>` or `--repair-device <machine>` (DEVICES_REPAIR_OVER_SSH): the machine to re-pair over SSH, or null.
  * Chromium moves a second start's plain arguments after the switches it adds, so the name is the first non-switch after the flag.
@@ -308,9 +310,10 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       const hold = updateHoldFlag(other);
       if (hold) {
         if (!gw?.router) { log(`npm run update asked to ${hold} an update hold, but no gateway runs here`); return; }
-        if (hold === 'hold') gw.router.holdForUpdate('npm run update');
-        else gw.router.releaseUpdateHold();
-        log(hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
+        if (hold === 'release') gw.router.releaseUpdateHold();
+        else gw.router.holdForUpdate('npm run update', { drain: hold === 'drain' });
+        log(hold === 'drain' ? 'an update is waiting: new playtests are turned away; queued ones still run'
+          : hold === 'hold' ? 'an update is waiting: new playtests are turned away until it goes' : 'the update stopped waiting: playtests can start again');
       } else if (flag) void quitApp(/** @type {*} */ (flag.slice(2)));
       else if (repair) void repairDevice(repair);
       else showWindow();

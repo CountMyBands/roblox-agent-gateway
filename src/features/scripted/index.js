@@ -82,6 +82,7 @@ import { parseStopResult } from '../images/recordings.js';
  * @property {(ms: number) => Promise<void>} [sleep]
  * @property {() => string} [randomId]
  * @property {() => boolean} [updatePending]  an update waits to stop the app (the router's updateHold): runs still waiting for their first copy end (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE)
+ * @property {() => boolean} [updateEndsQueued]  the update waiting ends queued runs (a normal hold, not a drain one: APP_UPDATE_DRAIN); unset: updatePending
  *
  * @typedef {object} RunGame  one game of a run, as the dashboard lists it
  * @property {string} project
@@ -260,6 +261,8 @@ export function createFeature(ctx) {
   const holds = [];
 
   const roomWaiting = () => /** @type {number} */ (deps.testCopies?.copies?.waitingForRoom?.() ?? 0);
+  /** The update waiting ends queued runs: a normal hold, not a drain one (APP_UPDATE_DRAIN). */
+  const endsQueued = () => Boolean(deps.updateEndsQueued ? deps.updateEndsQueued() : deps.updatePending?.());
   /** A queued group's place in the whole line (1 = next), or null when it is not waiting. @param {Group} group */
   function positionOf(group) {
     if (group.phase !== 'queued') return null;
@@ -295,7 +298,7 @@ export function createFeature(ctx) {
    */
   async function takeSlot(label, queued, group, onMove, project, setup, weight = 1) {
     if (running + weight <= PLAYTESTS_SCRIPTED_MAX_COPIES && !slotQueue.length) { running += weight; return null; }
-    if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && deps.updatePending?.()) endForUpdate(label);
+    if (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && queued() && endsQueued()) endForUpdate(label);
     const needs = weight > 1 ? `${weight} copy slots (a server and its clients count as copies, PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS)` : 'a copy slot';
     activity.decide({
       constant: weight > 1 ? 'playtests.PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS' : 'playtests.PLAYTESTS_SCRIPTED_MAX_COPIES', action: 'hold',
@@ -381,9 +384,12 @@ export function createFeature(ctx) {
     });
     throw new Error(PLAYTESTS_SCRIPTED_UPDATE_TEXT);
   }
-  /** An update started waiting: every run still in line with no copy yet ends (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE). */
+  /**
+   * An update started waiting: every run still in line with no copy yet ends (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE),
+   * unless it is a drain hold (APP_UPDATE_DRAIN): then they run, and warm copies stay for them.
+   */
   function updateHeld() {
-    if (!PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE || !deps.updatePending?.()) return;
+    if (!PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE || !endsQueued()) return;
     for (const w of [...slotQueue]) {
       if (!w.queued()) continue;
       slotQueue.splice(slotQueue.indexOf(w), 1);
@@ -432,7 +438,7 @@ export function createFeature(ctx) {
       /** @type {import('../testCopies/copies.js').Room} */
       const room = {
         ...(PLAYTESTS_SCRIPTED_WAIT_FOR_ROOM ? { waitMs: Infinity } : {}),
-        giveUp: () => (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && deps.updatePending?.() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
+        giveUp: () => (PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE && !callCtx.started?.() && endsQueued() ? PLAYTESTS_SCRIPTED_UPDATE_TEXT : null),
         onWait: (at) => {
           const was = group.room;
           group.room = at.position;
@@ -600,7 +606,8 @@ export function createFeature(ctx) {
     if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
     if (!sha256) return 'what it was made from is unknown';
     if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
-    if (deps.updatePending?.()) return 'an update is waiting';
+    // A drain hold keeps copies warm for the runs still queued (APP_UPDATE_DRAIN).
+    if (endsQueued()) return 'an update is waiting';
     return null;
   }
   /** Why a warm copy can't be reused now (null: it can). @param {Project} project @param {Warm} entry @returns {Promise<string|null>} */

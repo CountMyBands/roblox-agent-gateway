@@ -512,6 +512,46 @@ test('run_playtest: when an update starts waiting, a run still queued for its fi
   assert.equal(s.feature.summary().running, 0);
 });
 
+test('run_playtest: a drain hold (APP_UPDATE_DRAIN) keeps a queued run, which opens its copy and finishes; once the hold is the normal one, a run still queued ends (Jungle Base, 2026-12-07)', async () => {
+  const { projects } = oneProject(tmp());
+  // The first four runs (three in copies, then the one queued before the hold) each wait for their own release.
+  /** @type {(() => void)[]} */
+  const waits = [];
+  /** @type {'none'|'drain'|'normal'} */
+  let hold = 'none';
+  const s = setup({ projects, turn: async () => { if (waits.length < 4) await new Promise((r) => { waits.push(() => r(undefined)); }); return text({ ok: true, status: 'granted', ticket: 'pt_1' }); } });
+  s.feature.setHooks({ updatePending: () => hold !== 'none', updateEndsQueued: () => hold === 'normal' });
+  const said = [[], [], [], [], []];
+  const going = [0, 1, 2].map((i) => s.run({ project: 'Game', copies: 1 }, { intent: `run ${i}`, progress: (t) => said[i].push(t) }));
+  while (s.feature.summary().running < 3) await new Promise((r) => setTimeout(r, 5));
+  const kept = s.run({ project: 'Game', copies: 1 }, { intent: 'queued before the hold', progress: (t) => said[3].push(t) });
+  const late = s.run({ project: 'Game', copies: 1 }, { intent: 'queued behind it', progress: (t) => said[4].push(t) });
+  while (!said[4].some((l) => /waiting in line for a test copy/.test(l))) await new Promise((r) => setTimeout(r, 5));
+
+  hold = 'drain';
+  s.feature.updateHeld();
+  await new Promise((r) => setTimeout(r, 20)); // not-a-rule: a moment for anything the hold would end
+  assert.ok(!s.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE'), 'a drain hold ends no queued run');
+
+  // One copy frees up: the run queued before the hold takes it while the update waits.
+  while (waits.length < 3) await new Promise((r) => setTimeout(r, 5));
+  waits[0]();
+  assert.equal((await going[0]).value.ok, true);
+  while (waits.length < 4) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 4, 'it opened its own copy during the drain');
+
+  // The drain ran out: the normal hold ends the run still queued; the one in a copy goes on.
+  hold = 'normal';
+  s.feature.updateHeld();
+  const second = await late;
+  assert.equal(second.value.error, 'The gateway is updating; nothing ran. Re-run in a few minutes.');
+  assert.equal(s.calls.filter((c) => c.tool === 'open_test_copy').length, 4, 'the late run never opened a copy');
+  waits[1](); waits[2](); waits[3]();
+  for (const r of await Promise.all(going)) assert.equal(r.value.ok, true, 'runs already in a copy finish');
+  assert.equal((await kept).value.ok, true, 'the run queued before the hold ran to the end');
+  assert.equal(s.feature.summary().running, 0);
+});
+
 test('run_playtest: no harness, no tests and an unknown project answer as v2', async () => {
   const none = oneProject(tmp(), { harness: false });
   const a = setup({ projects: none.projects });
