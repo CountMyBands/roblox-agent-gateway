@@ -1725,6 +1725,36 @@ export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN = "is not provided by mach
 export const PLAYTESTS_SCRIPTED_MACHINE_FAULT_REQUEUES = 2;
 
 /**
+ * Error texts meaning "the copy's Studio went away" (a regular expression, case-insensitive): Studio MCP said its
+ * connection dropped while a call ran (health.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT). When it ends the copy's
+ * start of Play, or its first harness-ready check after Play started, before any suite was sent, the run's share goes
+ * back in line for a fresh copy (PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES) instead of reporting a failure.
+ *
+ * Why: Studio on macOS segfaults now and then in the first seconds of Play (an RBX Worker thread, the same stack in
+ *   0.748 and 0.749; macOS shows "Roblox Studio quit unexpectedly"). On the MacBook, 13 of 4,039 copies that played
+ *   between 2026-11-30 and 2026-12-07 crashed 0.4-3.9 s after Play started. The rate is the same whether Play started
+ *   35 s or minutes after the copy opened, so the Play warm-up (playtests.warmupSeconds) does not prevent it. Each
+ *   crash failed its run ("Play did not start: ... disconnected", run_4f93f313, 2026-12-07 22:29Z) and an agent had
+ *   to send the run again.
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN = "disconnected from .+ Studio MCP while '";
+
+/**
+ * How many times one run_playtest copy goes back in line after its Studio went away as Play started
+ * (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, before any suite was sent), each a Decision, before the run reports the error.
+ * It goes to the front of the line, since it already waited its turn, and may go to the same machine: the crash is
+ * Studio's, not the machine's.
+ *
+ * Why: the crash is rare (about one Play start in 300 on the MacBook, 2026-11-30 to 2026-12-07), so one new copy
+ *   almost always plays; a second crash in a row is reported, so a game that crashes Studio every time is not retried
+ *   for ever.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES = 1;
+
+/**
  * Error lines a copy logs when Studio there could not load one of the game's assets (a regular expression,
  * case-insensitive): an animation, sound, mesh or image Roblox refused to that Studio's account.
  * PLAYTESTS_SCRIPTED_ASSET_FAULT_MIN_ERRORS of them in one copy, for a game whose assets loaded in a copy on another
