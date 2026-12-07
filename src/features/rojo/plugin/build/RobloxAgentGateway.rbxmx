@@ -114487,189 +114487,34 @@ return ChangeWindows
           </Item>
           <Item class="ModuleScript" referent="115">
             <Properties>
-              <string name="Name">ProjectButton</string>
-              <string name="Source"><![CDATA[--[[
-	One project in the gateway panel, in stock Rojo's look (the owner, 2026-12-07: "i like
-	the default rojo layout and look"): Rojo's own connected card (ConnectionDetails
-	in StatusPages/Connected: a BorderedContainer 70 high, the name in bold Large,
-	the address in Code under it), made a button with Rojo's hover fill.
-
-	  the one this window syncs   its address ("localhost:34928") and Rojo's
-	                              check on the right: the current one
-	  connecting                  "Connecting…" (no spinner: nothing moves in the panel)
-	  failed                      one plain line in Rojo's danger colour
-	  free                        the machine that hosts it; a tap syncs it
-	  held by another window      "In MacBook › Hollow copy"; a tap asks to move it
-	  can't sync here             dim; a tap says why in one line
-
-	props: project, line (the second line), lineIsCode, lineColor, current, dim,
-	onClick, layoutOrder, transparency
-]]
-
-local Rojo = script:FindFirstAncestor("Rojo")
-local Plugin = Rojo.Plugin
-local Packages = Rojo.Packages
-
-local Roact = require(Packages.Roact)
-local Flipper = require(Packages.Flipper)
-
-local Theme = require(Plugin.App.Theme)
-local Assets = require(Plugin.Assets)
-local bindingUtil = require(Plugin.App.bindingUtil)
-local BorderedContainer = require(Plugin.App.Components.BorderedContainer)
-local SlicedImage = require(Plugin.App.Components.SlicedImage)
-
-local e = Roact.createElement
-
--- Rojo's ConnectionDetails card height and its text insets.
-local CARD_HEIGHT = 70
-local ICON = 24
-local CHECK = 16
-
-local SPRING_PROPS = {
-	frequency = 5,
-	dampingRatio = 1,
-}
-
-local ProjectButton = Roact.Component:extend("GatewayProjectButton")
-
-function ProjectButton:init()
-	self.motor = Flipper.SingleMotor.new(0)
-	self.hover = bindingUtil.fromMotor(self.motor)
-end
-
-function ProjectButton:render()
-	local props = self.props
-	local project = props.project
-	return Theme.with(function(theme)
-		local fill = theme.Button.Bordered
-		local right = nil
-		if props.current then
-			-- Rojo's check: this is the one syncing here (the header keeps Rojo's sync tick).
-			right = e("ImageLabel", {
-				Image = Assets.Images.Icons.Checkmark,
-				ImageColor3 = theme.Header.VersionColor,
-				ImageTransparency = props.transparency,
-				Size = UDim2.new(0, CHECK, 0, CHECK),
-				Position = UDim2.new(1, 0, 0.5, 0),
-				AnchorPoint = Vector2.new(1, 0.5),
-				BackgroundTransparency = 1,
-			})
-		end
-		local room = if right then ICON + 12 else 0
-		local nameColor = if props.dim then theme.SubTextColor else theme.ConnectionDetails.ProjectNameColor
-
-		return e("ImageButton", {
-			Size = UDim2.new(1, 0, 0, CARD_HEIGHT),
-			LayoutOrder = props.layoutOrder,
-			BackgroundTransparency = 1,
-			AutoButtonColor = false,
-			[Roact.Event.Activated] = function()
-				if props.onClick then
-					props.onClick(project)
-				end
-			end,
-			[Roact.Event.MouseEnter] = function()
-				self.motor:setGoal(Flipper.Spring.new(1, SPRING_PROPS))
-			end,
-			[Roact.Event.MouseLeave] = function()
-				self.motor:setGoal(Flipper.Spring.new(0, SPRING_PROPS))
-			end,
-		}, {
-			Card = e(BorderedContainer, {
-				transparency = props.transparency,
-				size = UDim2.new(1, 0, 1, 0),
-			}, {
-				TextContainer = e("Frame", {
-					Size = UDim2.new(1, -room, 1, 0),
-					BackgroundTransparency = 1,
-				}, {
-					ProjectName = e("TextLabel", {
-						Text = project.name or project.id,
-						FontFace = theme.Font.Bold,
-						TextSize = theme.TextSize.Large,
-						TextColor3 = nameColor,
-						TextTransparency = props.transparency,
-						TextXAlignment = Enum.TextXAlignment.Left,
-						TextTruncate = Enum.TextTruncate.AtEnd,
-						Size = UDim2.new(1, 0, 0, theme.TextSize.Large),
-						LayoutOrder = 1,
-						BackgroundTransparency = 1,
-					}),
-					Address = e("TextLabel", {
-						Text = props.line or "",
-						FontFace = if props.lineIsCode then theme.Font.Code else theme.Font.Main,
-						TextSize = theme.TextSize.Medium,
-						TextColor3 = props.lineColor
-							or (if props.current then theme.ConnectionDetails.AddressColor else theme.SubTextColor),
-						TextTransparency = props.transparency,
-						TextXAlignment = Enum.TextXAlignment.Left,
-						TextTruncate = Enum.TextTruncate.AtEnd,
-						Size = UDim2.new(1, 0, 0, theme.TextSize.Medium),
-						LayoutOrder = 2,
-						BackgroundTransparency = 1,
-					}),
-					Layout = e("UIListLayout", {
-						VerticalAlignment = Enum.VerticalAlignment.Center,
-						FillDirection = Enum.FillDirection.Vertical,
-						SortOrder = Enum.SortOrder.LayoutOrder,
-						Padding = UDim.new(0, 6),
-					}),
-				}),
-				Right = right,
-				Padding = e("UIPadding", {
-					PaddingLeft = UDim.new(0, 17),
-					PaddingRight = UDim.new(0, 15),
-				}),
-			}),
-			-- Rojo's hover: its buttons' action fill over the card.
-			HoverOverlay = e(SlicedImage, {
-				slice = Assets.Slices.RoundedBackground,
-				color = fill.ActionFillColor,
-				transparency = Roact.joinBindings({ hover = self.hover, transparency = props.transparency }):map(function(v)
-					return bindingUtil.blendAlpha({ fill.ActionFillTransparency, 1 - v.hover, v.transparency })
-				end),
-				size = UDim2.new(1, 0, 1, 0),
-				zIndex = 3,
-			}),
-		})
-	end)
-end
-
-return ProjectButton
-]]></string>
-            </Properties>
-          </Item>
-          <Item class="ModuleScript" referent="116">
-            <Properties>
               <string name="Name">ProjectsPage</string>
               <string name="Source"><![CDATA[--[[
 	The gateway panel's one page, in stock Rojo 7.7.1's look and layout (the owner,
 	2026-12-07: "i like the default rojo layout and look ... copy the default
-	rojo look but adapt it for projects"). It is Rojo's connected page with a
-	list where Rojo has its one card, the same on every window and in every
-	state (no second "Details" page in another style):
+	rojo look but adapt it for projects"). It is Rojo's connected page with
+	Rojo cards where Rojo has its one card, the same on every window:
 
 	  header      Rojo's Header (RAG's mark, "RAG + Rojo", Rojo's version); on
 	              the right, as Rojo: "20 seconds ago" and the sync tick (opens
 	              Rojo's View changes window) while this window syncs, else
 	              "Connecting…" or "Not syncing"
 	  banner      only when this window's plugin needs something (out of date,
-	              refused, a window the gateway can't name): one line in a
-	              Rojo card and the one Rojo button that fixes it
-	  projects    this place's projects, each a Rojo connected card that is a
-	              button (ProjectButton): the synced one shows its address and
-	              the tick; a tap on another syncs it there (Move here is
-	              asked first when another window has it)
-	  one line    only when a tap can't do anything here, or something failed:
-	              one short grey line (never a paragraph while it syncs fine)
-	  buttons     Rojo's TextButtons, right-aligned under the list as in Rojo:
-	                syncing      Settings  Disconnect
-	                connecting   Settings  Cancel
-	                failed       Dismiss  Try again
-	                moving       Cancel  Move here
-	                offline      Settings  Try again
-	                otherwise    Settings
+	              refused, a window the gateway can't name): a Rojo card with
+	              the one button that fixes it inside
+	  cards       the owner, 2026-12-07: "you shouldnt be able to get to projects if
+	              your connected, you should only see the connected thing until
+	              you disconnect then it goes to projects and then you can click
+	              a project to connect to it":
+	                syncing      only that project's card    [Disconnect]
+	                connecting   only that project's card    [Cancel]
+	                failed       only that project's card    [Dismiss] [Try again]
+	                otherwise    this place's projects, each [Connect]; one
+	                             another window has asks first: "Move here? It
+	                             stops in …" [Cancel] [Move here]; one that can't
+	                             sync here is dim and says why, with no button
+	  one line    a short grey line only when there is something to say
+	  bottom      Settings, alone, in every state (the owner: "the only button on
+	              the bottom should be the settings button")
 
 	props (from App): status, projects, online, refused, banner, window, holds, pickOnly, note,
 	confirmMove, syncingId, sessionId, errorMessage, patchData, address, transparency,
@@ -114690,8 +114535,7 @@ local Theme = require(Plugin.App.Theme)
 local Header = require(Plugin.App.Components.Header)
 local Tooltip = require(Plugin.App.Components.Tooltip)
 local TextButton = require(Plugin.App.Components.TextButton)
-local BorderedContainer = require(Plugin.App.Components.BorderedContainer)
-local ProjectButton = require(script.Parent.ProjectButton)
+local RojoCard = require(script.Parent.RojoCard)
 local style = require(script.Parent.style)
 
 local e = Roact.createElement
@@ -114723,6 +114567,16 @@ end
 local function short(text: string?): string
 	local s = tostring(text or "")
 	return string.match(s, "^(.-[%.!?])%s") or string.match(s, "^[^\n]+") or s
+end
+
+-- "Plugin out of date. Restart Studio to update" -> the card's name and its line.
+local function splitBanner(text: string?): (string, string?)
+	local s = tostring(text or "")
+	local title, rest = string.match(s, "^(.-)%.%s+(.+)$")
+	if title then
+		return title, rest
+	end
+	return s, nil
 end
 
 local function addressOf(project, address)
@@ -114761,10 +114615,11 @@ local ProjectsPage = Roact.Component:extend("GatewayProjectsPage")
 local NARROW = 360
 -- How often "20 seconds ago" is redrawn, in seconds.
 local TICK = 5
+-- The page's padding on each side: a card is the page's width less twice this.
+local SIDE = 20
 
 function ProjectsPage:init()
-	-- said: what a tap on a project that can't sync here said (one line), until the state changes.
-	self:setState({ said = Roact.None, width = 0, tick = 0 })
+	self:setState({ width = 0, tick = 0 })
 	self.onSize = function(rbx)
 		local width = rbx.AbsoluteSize.X
 		-- Deferred: the size can change while Roact renders, where setState is not allowed.
@@ -114791,12 +114646,6 @@ function ProjectsPage:willUnmount()
 	end
 end
 
-function ProjectsPage:didUpdate(previousProps)
-	if self.state.said and previousProps.status ~= self.props.status then
-		self:setState({ said = Roact.None })
-	end
-end
-
 function ProjectsPage:render()
 	local props = self.props
 	local projects = props.projects or {}
@@ -114819,53 +114668,30 @@ function ProjectsPage:render()
 				break
 			end
 		end
-		if active == nil and status == "Connected" then
+		if status == "Connected" then
 			mode = "syncing"
+			active = active or findById(projects, props.sessionId)
 		end
 	end
 	local syncingFine = mode == "syncing"
 		and not (props.patchData and props.patchData.unapplied and not PatchSet.isEmpty(props.patchData.unapplied))
 
-	-- The synced one first, then this place's own, then the rest, as the gateway sent them.
+	-- Not syncing: this place's own projects first, then the rest, as the gateway sent them.
 	local list = {}
-	if active then
-		table.insert(list, active)
-	end
-	for _, project in projects do
-		if project ~= active and project.placeMatches then
-			table.insert(list, project)
+	if mode == nil then
+		for _, project in projects do
+			if project.placeMatches then
+				table.insert(list, project)
+			end
 		end
-	end
-	for _, project in projects do
-		if project ~= active and not project.placeMatches then
-			table.insert(list, project)
+		for _, project in projects do
+			if not project.placeMatches then
+				table.insert(list, project)
+			end
 		end
 	end
 
-	local function tap(project)
-		if cantAct or confirming then
-			return
-		end
-		if project == active then
-			if mode == "syncing" then
-				props.onDetails()
-			elseif mode == "failed" and not placeRefused(props.errorMessage) then
-				props.onTryAgain(project)
-			end
-			return
-		end
-		if props.pickOnly then
-			self:setState({ said = "Syncs here are picked on the RAG dashboard" })
-		elseif project.action == "sync" then
-			self:setState({ said = Roact.None })
-			props.onSync(project)
-		elseif project.action == "move" then
-			self:setState({ said = Roact.None })
-			props.onAskMove(project)
-		else
-			self:setState({ said = short(project.why) or "It can't sync here" })
-		end
-	end
+	local cardWidth = if self.state.width > 0 then self.state.width - SIDE * 2 else 0
 
 	return Theme.with(function(theme)
 		local children = {}
@@ -114873,6 +114699,12 @@ function ProjectsPage:render()
 		local function put(key, element)
 			order += 1
 			children[key] = element
+		end
+		local function card(key, cardProps)
+			cardProps.width = cardWidth
+			cardProps.transparency = props.transparency
+			cardProps.layoutOrder = order + 1
+			put(key, e(RojoCard, cardProps))
 		end
 
 		-- Header, as Rojo's connected page: brand on the left, the last sync on the right.
@@ -114940,78 +114772,140 @@ function ProjectsPage:render()
 			Status = right,
 		}))
 
-		-- The banner: this window's plugin needs something; one line and the one button.
+		-- The banner: this window's plugin needs something; a Rojo card with the one button inside.
 		local banner = props.banner
 		if banner then
-			put("Banner", e(BorderedContainer, {
-				transparency = props.transparency,
-				size = UDim2.new(1, 0, 0, 70),
-				layoutOrder = order + 1,
-			}, {
-				Text = e("TextLabel", {
-					Text = banner.text,
-					FontFace = theme.Font.Main,
-					TextSize = theme.TextSize.Medium,
-					TextColor3 = theme.TextColor,
-					TextTransparency = props.transparency,
-					TextWrapped = true,
-					TextXAlignment = Enum.TextXAlignment.Left,
-					Size = UDim2.new(1, 0, 1, 0),
-					BackgroundTransparency = 1,
-				}, {
-					Tip = if banner.tip then e(Tooltip.Trigger, { text = banner.tip }) else nil,
-				}),
-				Padding = e("UIPadding", {
-					PaddingLeft = UDim.new(0, 17),
-					PaddingRight = UDim.new(0, 15),
-				}),
-			}))
+			local title, line = splitBanner(banner.text)
+			card("Banner", {
+				title = title,
+				line = line,
+				wrap = true,
+				tip = banner.tip,
+				buttons = if banner.button
+					then { { key = "Fix", text = banner.button, style = "Solid", onClick = banner.onClick, tip = banner.tip } }
+					else nil,
+			})
 		end
 
-		-- The projects, each a Rojo card that is a button.
-		for _, project in list do
-			local current = project == active
-			-- The synced one: its address in code, as Rojo's card. The rest: the machine that hosts it, in plain words.
-			local line, code, color, dim = style.machine(project.hostLabel or project.machine), false, nil, false
-			if current and mode == "syncing" then
-				line, code = addressOf(project, props.address), true
-			elseif current and mode == "connecting" then
-				line, code = "Connecting…", false
-			elseif current and mode == "failed" then
-				line, code, color = plainError(props.errorMessage, project), false, theme.Button.Danger.Enabled.TextColor
-			elseif confirming == project then
-				line, code = `Move here? It stops in {windowName(project.holder)}`, false
-			elseif not current and project.action == "move" and project.holder then
-				line, code = `In {windowName(project.holder)}`, false
-			elseif not current and (project.action == "none" or props.pickOnly) then
-				dim = true
+		if offline then
+			card("Offline", {
+				title = "Can't reach the gateway",
+				line = "Is the RAG app running?",
+				buttons = { { key = "Retry", text = "Try again", style = "Solid", onClick = props.onRetry, tip = "Ask the gateway again" } },
+			})
+		elseif mode == "syncing" then
+			-- Syncing: only this project's card, Disconnect inside it. The rest come back after Disconnect.
+			card("Active", {
+				title = if active then active.name or active.id else "Rojo",
+				line = if active then addressOf(active, props.address) else props.address,
+				lineIsCode = true,
+				buttons = { { key = "Disconnect", text = "Disconnect", style = "Danger", onClick = props.onDisconnect, tip = "Stop syncing in this window" } },
+			})
+		elseif mode == "connecting" then
+			card("Active", {
+				title = if active then active.name or active.id else "Rojo",
+				line = "Connecting…",
+				buttons = { { key = "Cancel", text = "Cancel", style = "Bordered", onClick = props.onDisconnect } },
+			})
+		elseif mode == "failed" then
+			local buttons = { { key = "Dismiss", text = "Dismiss", style = "Bordered", onClick = props.onDismissError } }
+			if active and not cantAct and not placeRefused(props.errorMessage) then
+				table.insert(buttons, {
+					key = "TryAgain",
+					text = "Try again",
+					style = "Solid",
+					onClick = function()
+						props.onTryAgain(active)
+					end,
+				})
 			end
-			put("P_" .. project.id, e(ProjectButton, {
-				project = project,
-				line = line,
-				lineIsCode = code,
-				lineColor = color,
-				current = current and mode == "syncing",
-				dim = dim or (confirming ~= nil and confirming ~= project),
-				onClick = tap,
-				layoutOrder = order + 1,
-				transparency = props.transparency,
-			}))
+			card("Active", {
+				title = if active then active.name or active.id else "Rojo",
+				line = plainError(props.errorMessage, active),
+				lineColor = theme.Button.Danger.Enabled.TextColor,
+				-- What failed is read whole: it wraps, and the buttons go under it.
+				wrap = true,
+				tip = props.errorMessage,
+				buttons = buttons,
+			})
+		else
+			-- Not syncing: this place's projects, each with a Connect button inside.
+			for _, project in list do
+				local line, tip, buttons, dim = style.machine(project.hostLabel or project.machine), nil, nil, false
+				-- The Move here question is read whole: it wraps, and its buttons go under it.
+				local wrap = confirming == project
+				if confirming == project then
+					line = `Move here? It stops in {windowName(project.holder)}`
+					buttons = {
+						{ key = "Cancel", text = "Cancel", style = "Bordered", onClick = props.onCancelMove },
+						{
+							key = "Move",
+							text = "Move here",
+							style = "Solid",
+							onClick = function()
+								props.onMove(confirming)
+							end,
+							tip = if project.holder and project.holder.userStudio then "Stops your own window there" else nil,
+						},
+					}
+				elseif confirming or cantAct then
+					dim = confirming ~= nil
+				elseif props.pickOnly then
+					dim = true
+				elseif project.action == "sync" or project.action == "here" then
+					buttons = {
+						{
+							key = "Connect",
+							text = "Connect",
+							style = "Solid",
+							onClick = function()
+								props.onSync(project)
+							end,
+						},
+					}
+				elseif project.action == "move" then
+					if project.holder then
+						line = `In {windowName(project.holder)}`
+					end
+					buttons = {
+						{
+							key = "Connect",
+							text = "Connect",
+							style = "Bordered",
+							onClick = function()
+								props.onAskMove(project)
+							end,
+							tip = "Another window has it: asks before moving it here",
+						},
+					}
+				else
+					-- Can't sync here: dim, why in one line, no button.
+					line, tip, dim = short(project.why), project.why, true
+					if line == "" then
+						line = "Can't sync here"
+					end
+				end
+				card("P_" .. project.id, {
+					title = project.name or project.id,
+					line = line,
+					wrap = wrap,
+					tip = tip,
+					dim = dim,
+					buttons = buttons,
+				})
+			end
 		end
 
 		-- One short grey line, only when there is something to say.
-		local said = self.state.said
 		local noteText = nil
 		if offline then
-			noteText = "Can't reach the gateway"
-		elseif said then
-			noteText = said
+			noteText = nil
 		elseif props.pickOnly and mode ~= "syncing" then
 			-- A machine whose syncs are picked on the dashboard (Second PC): say so up front, in one line.
 			noteText = "Syncs here are picked on the RAG dashboard"
 		elseif props.note and props.note.text and not syncingFine and not refused then
 			noteText = short(props.note.text)
-		elseif #list == 0 and props.online then
+		elseif mode == nil and #list == 0 and props.online then
 			noteText = "No project for this place"
 		end
 		if noteText then
@@ -115033,63 +114927,29 @@ function ProjectsPage:render()
 			}))
 		end
 
-		-- Rojo's buttons, right-aligned under the list.
-		local buttons = {
+		-- The bottom row: Settings, alone, in every state.
+		put("Buttons", e("Frame", {
+			Size = UDim2.new(1, 0, 0, 34),
+			LayoutOrder = order + 1,
+			BackgroundTransparency = 1,
+			ZIndex = 2,
+		}, {
 			Layout = e("UIListLayout", {
 				HorizontalAlignment = Enum.HorizontalAlignment.Right,
 				FillDirection = Enum.FillDirection.Horizontal,
 				SortOrder = Enum.SortOrder.LayoutOrder,
-				Padding = UDim.new(0, 10),
-				-- A narrow dock: what doesn't fit goes on the next line, never cut off.
-				Wraps = true,
 			}),
-		}
-		local n = 0
-		local function button(key, text, buttonStyle, onClick, tip)
-			n += 1
 			-- No enabled prop: Rojo's TextButton reads it the other way round (true draws it greyed), and its own pages leave it out.
-			buttons[key] = e(TextButton, {
-				text = text,
-				style = buttonStyle,
+			Settings = e(TextButton, {
+				text = "Settings",
+				style = "Bordered",
 				transparency = props.transparency,
-				layoutOrder = n,
-				onClick = onClick,
+				layoutOrder = 1,
+				onClick = props.onNavigateSettings,
 			}, {
-				Tip = if tip then e(Tooltip.Trigger, { text = tip }) else nil,
-			})
-		end
-		if confirming then
-			button("Cancel", "Cancel", "Bordered", props.onCancelMove)
-			button("Move", "Move here", "Solid", function()
-				props.onMove(confirming)
-			end, if confirming.holder and confirming.holder.userStudio then "Stops your own window there" else nil)
-		elseif mode == "failed" then
-			button("Dismiss", "Dismiss", "Bordered", props.onDismissError)
-			if active and not cantAct and not placeRefused(props.errorMessage) then
-				button("TryAgain", "Try again", "Solid", function()
-					props.onTryAgain(active)
-				end)
-			end
-		else
-			button("Settings", "Settings", "Bordered", props.onNavigateSettings, "View and modify plugin settings")
-			if mode == "syncing" then
-				button("Disconnect", "Disconnect", "Danger", props.onDisconnect, "Stop syncing in this window")
-			elseif mode == "connecting" then
-				button("Cancel", "Cancel", "Bordered", props.onDisconnect)
-			end
-			if offline then
-				button("Retry", "Try again", "Solid", props.onRetry, "Ask the gateway again")
-			elseif banner and banner.button then
-				button("Fix", banner.button, "Solid", banner.onClick, banner.tip)
-			end
-		end
-		put("Buttons", e("Frame", {
-			Size = UDim2.new(1, 0, 0, 34),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			LayoutOrder = order + 1,
-			BackgroundTransparency = 1,
-			ZIndex = 2,
-		}, buttons))
+				Tip = e(Tooltip.Trigger, { text = "View and modify plugin settings" }),
+			}),
+		}))
 
 		children.Layout = e("UIListLayout", {
 			FillDirection = Enum.FillDirection.Vertical,
@@ -115099,8 +114959,8 @@ function ProjectsPage:render()
 		children.Padding = e("UIPadding", {
 			PaddingTop = UDim.new(0, 12),
 			PaddingBottom = UDim.new(0, 12),
-			PaddingLeft = UDim.new(0, 20),
-			PaddingRight = UDim.new(0, 20),
+			PaddingLeft = UDim.new(0, SIDE),
+			PaddingRight = UDim.new(0, SIDE),
 		})
 
 		return e("ScrollingFrame", {
@@ -115118,6 +114978,184 @@ function ProjectsPage:render()
 end
 
 return ProjectsPage
+]]></string>
+            </Properties>
+          </Item>
+          <Item class="ModuleScript" referent="116">
+            <Properties>
+              <string name="Name">RojoCard</string>
+              <string name="Source"><![CDATA[--[[
+	One card in the gateway panel, in stock Rojo's look (the owner, 2026-12-07: "i like
+	the default rojo layout and look"): Rojo's own connected card (ConnectionDetails
+	in StatusPages/Connected: a BorderedContainer 70 high, the name in bold Large,
+	the address in Code under it), with its buttons inside it (the owner: "make this
+	clearer that its a button that you can connect to, maybe a connect button
+	inside?"). The card itself is not a button: only its buttons are.
+
+	  buttons    Rojo's TextButtons on the card's right; on a narrow dock (or when
+	             the text needs the room) they go in a row under the text, still
+	             inside the card, never cut off
+	  line       the second line: the address in Code, or plain words; wrap = true
+	             lets it take more lines (a banner's instructions)
+
+	props: title, line, lineIsCode, lineColor, wrap, dim, tip, buttons ({ key, text,
+	style, onClick, tip }), width (the card's width in px, 0 while unknown),
+	layoutOrder, transparency
+]]
+
+local Rojo = script:FindFirstAncestor("Rojo")
+local Plugin = Rojo.Plugin
+local Packages = Rojo.Packages
+
+local Roact = require(Packages.Roact)
+
+local Theme = require(Plugin.App.Theme)
+local getTextBoundsAsync = require(Plugin.App.getTextBoundsAsync)
+local Tooltip = require(Plugin.App.Components.Tooltip)
+local TextButton = require(Plugin.App.Components.TextButton)
+local BorderedContainer = require(Plugin.App.Components.BorderedContainer)
+
+local e = Roact.createElement
+
+-- Rojo's ConnectionDetails card: 70 high, text inset 17 on the left and 15 on the right.
+local CARD_HEIGHT = 70
+local INSET_LEFT = 17
+local INSET_RIGHT = 15
+local GAP = 10
+local BUTTON_HEIGHT = 34
+-- The name keeps at least this much room beside the buttons, or they go under it.
+local MIN_TEXT = 140
+
+local function RojoCard(props)
+	return Theme.with(function(theme)
+		local buttons = props.buttons or {}
+
+		-- Rojo's TextButton is as wide as its text (Large) plus a Body of padding each side.
+		local buttonsWidth = 0
+		for i, button in buttons do
+			local bounds = getTextBoundsAsync(button.text, theme.Font.Main, theme.TextSize.Large, math.huge)
+			buttonsWidth += theme.TextSize.Body * 2 + bounds.X + (if i > 1 then GAP else 0)
+		end
+
+		local width = props.width or 0
+		local inner = width - 2 - INSET_LEFT - INSET_RIGHT
+		local below = #buttons > 0 and (props.wrap or (width > 0 and inner - buttonsWidth - GAP < MIN_TEXT))
+		local textWidth = if below or #buttons == 0 then inner else inner - buttonsWidth - GAP
+
+		local lineHeight = theme.TextSize.Medium
+		if props.wrap and props.line and width > 0 then
+			lineHeight = math.max(
+				lineHeight,
+				getTextBoundsAsync(props.line, theme.Font.Main, theme.TextSize.Medium, math.max(1, textWidth)).Y
+			)
+		end
+		local hasLine = props.line ~= nil and props.line ~= ""
+		local textHeight = theme.TextSize.Large + (if hasLine then 6 + lineHeight else 0)
+		local top = math.max(math.floor((CARD_HEIGHT - theme.TextSize.Large - 6 - theme.TextSize.Medium) / 2), 12)
+		local height = math.max(CARD_HEIGHT, top * 2 + textHeight)
+		if below then
+			height = top + textHeight + GAP + BUTTON_HEIGHT + 12
+		end
+
+		local row = {
+			Layout = e("UIListLayout", {
+				FillDirection = Enum.FillDirection.Horizontal,
+				HorizontalAlignment = Enum.HorizontalAlignment.Right,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				Padding = UDim.new(0, GAP),
+			}),
+		}
+		for i, button in buttons do
+			-- No enabled prop: Rojo's TextButton reads it the other way round (true draws it greyed), and its own pages leave it out.
+			row[button.key] = e(TextButton, {
+				text = button.text,
+				style = button.style,
+				transparency = props.transparency,
+				layoutOrder = i,
+				onClick = button.onClick,
+			}, {
+				Tip = if button.tip then e(Tooltip.Trigger, { text = button.tip }) else nil,
+			})
+		end
+
+		local nameColor = if props.dim then theme.SubTextColor else theme.ConnectionDetails.ProjectNameColor
+		local textSize = if below
+			then UDim2.new(1, 0, 0, textHeight)
+			else UDim2.new(1, -(if #buttons > 0 then buttonsWidth + GAP else 0), 1, 0)
+		local textPosition = if below then UDim2.new(0, 0, 0, top - 1) else UDim2.new(0, 0, 0, 0)
+		return e(BorderedContainer, {
+			transparency = props.transparency,
+			size = UDim2.new(1, 0, 0, height),
+			layoutOrder = props.layoutOrder,
+		}, {
+			-- The whole text in a tooltip, over the text but outside its list layout (a Trigger fills its parent).
+			TipArea = if props.tip
+				then e("Frame", { Size = textSize, Position = textPosition, BackgroundTransparency = 1 }, {
+					Tip = e(Tooltip.Trigger, { text = props.tip }),
+				})
+				else nil,
+			TextContainer = e("Frame", {
+				Size = textSize,
+				Position = textPosition,
+				BackgroundTransparency = 1,
+			}, {
+				ProjectName = e("TextLabel", {
+					Text = props.title or "",
+					FontFace = theme.Font.Bold,
+					TextSize = theme.TextSize.Large,
+					TextColor3 = nameColor,
+					TextTransparency = props.transparency,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					Size = UDim2.new(1, 0, 0, theme.TextSize.Large),
+					LayoutOrder = 1,
+					BackgroundTransparency = 1,
+				}),
+				Address = if hasLine
+					then e("TextLabel", {
+						Text = props.line,
+						FontFace = if props.lineIsCode then theme.Font.Code else theme.Font.Main,
+						TextSize = theme.TextSize.Medium,
+						TextColor3 = props.lineColor
+							or (if props.lineIsCode then theme.ConnectionDetails.AddressColor else theme.SubTextColor),
+						TextTransparency = props.transparency,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						TextYAlignment = Enum.TextYAlignment.Top,
+						TextWrapped = props.wrap == true,
+						TextTruncate = if props.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
+						Size = UDim2.new(1, 0, 0, lineHeight),
+						LayoutOrder = 2,
+						BackgroundTransparency = 1,
+					})
+					else nil,
+				Layout = e("UIListLayout", {
+					VerticalAlignment = if below then Enum.VerticalAlignment.Top else Enum.VerticalAlignment.Center,
+					FillDirection = Enum.FillDirection.Vertical,
+					SortOrder = Enum.SortOrder.LayoutOrder,
+					Padding = UDim.new(0, 6),
+				}),
+			}),
+			Buttons = if #buttons > 0
+				then e("Frame", {
+					Size = if below
+						then UDim2.new(1, 0, 0, BUTTON_HEIGHT)
+						else UDim2.new(0, buttonsWidth, 0, BUTTON_HEIGHT),
+					Position = if below then UDim2.new(0, 0, 1, -12 - BUTTON_HEIGHT + 1) else UDim2.new(1, 0, 0.5, 0),
+					AnchorPoint = if below then Vector2.new(0, 0) else Vector2.new(1, 0.5),
+					BackgroundTransparency = 1,
+					ZIndex = 3,
+				}, row)
+				else nil,
+			Padding = e("UIPadding", {
+				PaddingLeft = UDim.new(0, INSET_LEFT),
+				PaddingRight = UDim.new(0, INSET_RIGHT),
+			}),
+		})
+	end)
+end
+
+return RojoCard
 ]]></string>
             </Properties>
           </Item>
