@@ -145,6 +145,8 @@ export function createFeature(ctx) {
     // The Tailscale/LAN relays let in only the plugin secret of the machine holding the lease.
     machineOf: (secret) => pluginSecrets.machineOf(secret),
     holderOf: (id) => leases.holderOf(id)?.machine ?? null,
+    // ...and the machines whose test copies are syncing it once now (TEST_COPIES_ROJO_SYNC).
+    guestsOf: (id) => leases.guestsOf(id).map((g) => g.machine),
     ...(deps.relay ? { relay: deps.relay } : {}),
     // Encrypted LAN sync: the relay serves the hub's certificate; a machine paired by code carries it through its app.
     devices: deps.devices ?? null, hubCert: deps.hubCert ?? null,
@@ -912,6 +914,21 @@ export function createFeature(ctx) {
       },
     },
     servers: projects,
+    /**
+     * TEST_COPIES_ROJO_SYNC: a test copy's one-time sync of a project (sync.copySync), by project id. A project whose
+     * Rojo server is not running is skipped ({ok: false, skipped: true}): nothing is started for a copy.
+     * @param {string} projectId @param {string} targetStudioId @param {number} placeId the copy's source place @param {number} timeoutSeconds
+     * @returns {Promise<{ok: boolean, skipped?: boolean, error?: string, link?: string, seconds?: number}>}
+     */
+    async copySync(projectId, targetStudioId, placeId, timeoutSeconds) {
+      const found = projects.find(projectId);
+      const p = 'project' in found ? found.project : null;
+      if (!p || p.id !== projectId) return { ok: false, error: found.error ?? `no Rojo project '${projectId}'` };
+      const state = projects.publicProject(p).state;
+      if (state !== 'running') return { ok: false, skipped: true, error: `${p.name}'s Rojo server is ${state ?? 'not running'}` };
+      const machine = targetStudioId.slice(0, Math.max(0, targetStudioId.indexOf(':')));
+      return sync.copySync({ target: { fullId: targetStudioId, machine }, project: p, placeId, timeoutSeconds });
+    },
     /** Each machine's plugin secret: machineOf(secret) names the machine a request comes from (ROJO_PLUGIN_SECRET_HEADER), for the plugin API and a relay in front of `rojo serve`. */
     pluginSecrets,
     leases,

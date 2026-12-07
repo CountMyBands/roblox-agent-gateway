@@ -13,7 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
-import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER } from '../src/constants/testCopies.js';
+import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
@@ -170,6 +170,43 @@ test("a copy whose project's Rojo sync is down says it may have old code (TEST_C
   const fine = await s.open({ project: 'harbor', open: false });
   assert.ok(!fine.warning, 'a synced project: no warning');
   assert.equal(fine.stale_source, undefined);
+});
+
+test('TEST_COPIES_ROJO_SYNC: each opened copy gets one Rojo sync before the answer; done, the stale warning goes; failed, the answer says why and keeps stale_source', async () => {
+  /** @type {*[]} */
+  const asked = [];
+  /** @type {*} */
+  let answer = { ok: true, link: 'sshTunnel', seconds: 4 };
+  const stale = "Jungle Base's Rojo sync into Jungle Base is waiting for Play to end there, so this copy may have old code.";
+  const s = await setup({ deps: { syncCheck: async () => stale, copySync: async (...a) => { asked.push(a); return answer; } } });
+  s.studios.add('win', { id: 'main', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const synced = await s.open({ project: 'harbor' });
+  assert.equal(synced.ok, true, JSON.stringify(synced));
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0], ['harbor', synced.opened.target_studio_id, PLACE, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS], 'the copy, its source place, after it opened');
+  assert.deepEqual(synced.rojo_sync, { synced: true, link: 'sshTunnel', seconds: 4 });
+  assert.equal(synced.warning, undefined, 'its code is the files now: no stale warning');
+  assert.equal(synced.stale_source, undefined);
+  assert.match(synced.code, /^the project's files as Rojo served them at \d\d:\d\d:\d\dZ \(abc123\), synced once/);
+  await s.close(synced.opened.target_studio_id);
+
+  answer = { ok: false, error: 'Timed out connecting to \'Hollow Game\'' };
+  const failed = await s.open({ project: 'harbor' });
+  assert.deepEqual(failed.rojo_sync, { synced: false, error: 'Timed out connecting to \'Hollow Game\'' });
+  assert.match(failed.warning, /^Its one-time Rojo sync of Hollow Game did not finish \(Timed out connecting to 'Hollow Game'\), so its code is what was last saved on Roblox/);
+  assert.match(failed.warning, /waiting for Play to end there/, 'the stale warning stays after it');
+  assert.equal(failed.stale_source, true);
+  await s.close(failed.opened.target_studio_id);
+
+  // A project not served: skipped quietly; open: false (no window) asks nothing.
+  answer = { ok: false, skipped: true, error: "Hollow Game's Rojo server is stopped" };
+  const skipped = await s.open({ project: 'harbor' });
+  assert.deepEqual(skipped.rojo_sync, { synced: false, skipped: "Hollow Game's Rojo server is stopped" });
+  assert.doesNotMatch(skipped.warning, /one-time Rojo sync/);
+  await s.close(skipped.opened.target_studio_id);
+  const before = asked.length;
+  await s.open({ project: 'harbor', open: false });
+  assert.equal(asked.length, before);
 });
 
 test('P22: only hub Studios the status reports idle or busy are saved first (TEST_COPIES_SAVE_ONLY_STATUSES); one not seen yet counts as idle', async () => {

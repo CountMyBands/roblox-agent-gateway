@@ -508,12 +508,13 @@ end
 
 -- autoAccept: accept the initial sync without the confirmation prompt (used
 -- by automation callers such as the RAG gateway, which have no one to click).
-function App:connectManagedProject(project, autoAccept: boolean?)
+-- copyOf: a gateway test copy's one-time sync (AutomationApi): the place it was made from.
+function App:connectManagedProject(project, autoAccept: boolean?, copyOf: number?)
 	local host = project.host or "localhost"
 	local port = tostring(project.port)
 	self.setHost(host)
 	self.setPort(port)
-	self:startSession(host, port, project.id, autoAccept)
+	self:startSession(host, port, project.id, autoAccept, copyOf)
 end
 
 -- The sync state as reported to automation callers. appStatus alone is not
@@ -987,7 +988,7 @@ function App:useRunningConnectionInfo()
 	self.setPort(port)
 end
 
-function App:startSession(hostOverride: string?, portOverride: string?, managedProjectId: string?, autoAccept: boolean?)
+function App:startSession(hostOverride: string?, portOverride: string?, managedProjectId: string?, autoAccept: boolean?, copyOf: number?)
 	local claimedLock, priorOwner = self:claimSyncLock()
 	if not claimedLock then
 		local msg = string.format("Could not sync because user '%s' is already syncing", tostring(priorOwner))
@@ -1021,11 +1022,13 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 	local baseUrl = if string.find(host, "^https?://")
 		then string.format("%s:%s", host, port)
 		else string.format("http://%s:%s", host, port)
-	local apiContext = ApiContext.new(baseUrl)
+	-- A test copy's one-time sync: Rojo checks its source place, never sets the copy's place, never writes back.
+	local apiContext = ApiContext.new(baseUrl, if copyOf ~= nil then { placeId = copyOf } else nil)
 
 	local serveSession = ServeSession.new({
 		apiContext = apiContext,
-		twoWaySync = Settings:get("twoWaySync"),
+		twoWaySync = if copyOf ~= nil then false else Settings:get("twoWaySync"),
+		copySync = copyOf ~= nil,
 	})
 
 	serveSession:setUpdateLoadingTextCallback(function(text: string)

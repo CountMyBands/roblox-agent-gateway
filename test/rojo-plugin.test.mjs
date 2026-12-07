@@ -770,8 +770,13 @@ test('ROJO_GATEWAY_PLUGIN_UNLISTED_GRACE_MS: right after a restart (the machine\
 test('rojo_connect drives the gateway plugin\'s folder (stamping the window), passes the address, and still drives Rojo Multiplex\'s', () => {
   const code = connectScript('connect', { project: 'harbor-1', timeoutSeconds: 45, studioId: 'win:copy', host: 'localhost', port: 34900 });
   assert.match(code, new RegExp(`local folder = CoreGui:FindFirstChild\\("${ROJO_GATEWAY_PLUGIN_FOLDER}"\\)\\nif folder then\\n\\tfolder:SetAttribute\\("StudioId", "win:copy"\\)\\nelse\\n\\tfolder = CoreGui:FindFirstChild\\("${ROJO_PLUGIN_LEGACY_FOLDER}"\\)`));
-  assert.match(code, /folder\.Connect:Invoke\("harbor-1", \{ start = true, accept = true, timeout = 45, host = "localhost", port = 34900 \}\)/);
+  assert.match(code, /local copyOf = nil\n/);
+  assert.match(code, /folder\.Connect:Invoke\("harbor-1", \{ start = true, accept = true, timeout = 45, host = "localhost", port = 34900, copyOf = copyOf \}\)/);
   assert.doesNotMatch(code, /__[A-Z_]+__/, 'every placeholder is filled');
+  // TEST_COPIES_ROJO_SYNC: a test copy's sync names its source place, and an older plugin says it can't.
+  const copy = connectScript('connect', { project: 'harbor-1', timeoutSeconds: 45, studioId: 'agent:copy', host: 'localhost', port: 34900, copyOf: 1818 });
+  assert.match(copy, /local copyOf = 1818\n\t\tif copyOf ~= nil and version < 4 then\n\t\t\terror\("this machine's gateway plugin is too old for a test copy's sync/);
+  assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5, copyOf: '1; os.exit()' }), /local copyOf = nil\n/, 'a number or nil, never raw');
   assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5 }), /host = nil, port = nil/);
   assert.match(connectScript('connect', { project: 'x', timeoutSeconds: 5, host: '"; os.exit()', port: 'x' }), /host = "\\"; os\.exit\(\)", port = nil/, 'quoted, never raw');
 });

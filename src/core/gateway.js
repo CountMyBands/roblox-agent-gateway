@@ -368,6 +368,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
       // ROJO_SYNC_PREFER_HUB_WINDOW: a sync on another machine (the hub has the game closed) is saved before a copy too.
       syncHolder: (/** @type {string} */ projectId) => rojo.leases?.holderOf(projectId)?.studioId ?? null,
+      // TEST_COPIES_ROJO_SYNC: the project's files synced once into each copy as it opens (a guest beside the holder).
+      copySync: (/** @type {string} */ projectId, /** @type {string} */ target, /** @type {number} */ placeId, /** @type {number} */ timeoutSeconds) => rojo.copySync(projectId, target, placeId, timeoutSeconds),
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
       // A full machine with someone waiting: run_playtest's warm copies give up their places (PLAYTESTS_SCRIPTED_KEEP_WARM_MS).

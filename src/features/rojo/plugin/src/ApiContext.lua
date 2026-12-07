@@ -47,9 +47,11 @@ local function rejectWrongProtocolVersion(infoResponseBody)
 	return Promise.resolve(infoResponseBody)
 end
 
-local function rejectWrongPlaceId(infoResponseBody)
+-- placeId: the place to check instead of game.PlaceId (a gateway test copy's source place); nil: this window's.
+local function rejectWrongPlaceId(infoResponseBody, placeId)
+	placeId = placeId or game.PlaceId
 	if infoResponseBody.expectedPlaceIds ~= nil then
-		local foundId = table.find(infoResponseBody.expectedPlaceIds, game.PlaceId)
+		local foundId = table.find(infoResponseBody.expectedPlaceIds, placeId)
 
 		if not foundId then
 			local idList = {}
@@ -62,14 +64,14 @@ local function rejectWrongPlaceId(infoResponseBody)
 				.. "\nYour place ID is %u, but needs to be one of these:"
 				.. "\n%s"
 				.. "\n\nTo change this list, edit 'servePlaceIds' in your .project.json file."
-			):format(game.PlaceId, table.concat(idList, "\n"))
+			):format(placeId, table.concat(idList, "\n"))
 
 			return Promise.reject(message)
 		end
 	end
 
 	if infoResponseBody.unexpectedPlaceIds ~= nil then
-		local foundId = table.find(infoResponseBody.unexpectedPlaceIds, game.PlaceId)
+		local foundId = table.find(infoResponseBody.unexpectedPlaceIds, placeId)
 
 		if foundId then
 			local idList = {}
@@ -82,7 +84,7 @@ local function rejectWrongPlaceId(infoResponseBody)
 				.. "\nYour place ID is %u, but needs to not be one of these:"
 				.. "\n%s"
 				.. "\n\nTo change this list, edit 'blockedPlaceIds' in your .project.json file."
-			):format(game.PlaceId, table.concat(idList, "\n"))
+			):format(placeId, table.concat(idList, "\n"))
 
 			return Promise.reject(message)
 		end
@@ -94,11 +96,13 @@ end
 local ApiContext = {}
 ApiContext.__index = ApiContext
 
-function ApiContext.new(baseUrl)
+-- options.placeId: the place Rojo's place check uses instead of game.PlaceId (a gateway test copy's one-time sync).
+function ApiContext.new(baseUrl, options)
 	assert(type(baseUrl) == "string", "baseUrl must be a string")
 
 	local self = {
 		__baseUrl = baseUrl,
+		__placeId = if type(options) == "table" then tonumber(options.placeId) else nil,
 		__sessionId = nil,
 		__messageCursor = -1,
 		__wsClient = nil,
@@ -153,7 +157,9 @@ function ApiContext:connect()
 
 			return body
 		end)
-		:andThen(rejectWrongPlaceId)
+		:andThen(function(body)
+			return rejectWrongPlaceId(body, self.__placeId)
+		end)
 		:andThen(function(body)
 			self.__sessionId = body.sessionId
 

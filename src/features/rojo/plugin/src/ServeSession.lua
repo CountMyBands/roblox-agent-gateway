@@ -63,6 +63,7 @@ ServeSession.Status = Status
 local validateServeOptions = t.strictInterface({
 	apiContext = t.table,
 	twoWaySync = t.boolean,
+	copySync = t.optional(t.boolean),
 })
 
 function ServeSession.new(options)
@@ -101,6 +102,7 @@ function ServeSession.new(options)
 		__status = Status.NotStarted,
 		__apiContext = options.apiContext,
 		__twoWaySync = options.twoWaySync,
+		__copySync = options.copySync == true,
 		__reconciler = reconciler,
 		__instanceMap = instanceMap,
 		__changeBatcher = changeBatcher,
@@ -230,6 +232,11 @@ function ServeSession:stop()
 end
 
 function ServeSession:__applyGameAndPlaceId(serverInfo)
+	-- A gateway test copy keeps PlaceId 0, so its playtests never reach the real game's DataStores.
+	if self.__copySync then
+		return
+	end
+
 	if serverInfo.gameId ~= nil then
 		game:SetUniverseId(serverInfo.gameId)
 	end

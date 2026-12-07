@@ -208,6 +208,14 @@ export const ROJO_PLUGIN_INSTALL_TIMEOUT_MS = 60_000;
 export const ROJO_PLUGIN_MIN_AUTOMATION_VERSION = 2;
 
 /**
+ * Plugin version a test copy's one-time sync needs (TEST_COPIES_ROJO_SYNC): its automation Connect takes copyOf.
+ *
+ * Why: older plugins refuse a project with servePlaceIds in a local file (PlaceId 0), which every copy is.
+ * Applies to: TEST_COPIES_ROJO_SYNC
+ */
+export const ROJO_PLUGIN_COPY_SYNC_AUTOMATION_VERSION = 4;
+
+/**
  * What agents are told when ROJO_PLUGIN_MIN_AUTOMATION_VERSION acts; {placeholders} are filled in at runtime.
  * Was the agentText of the fixed rule rojo.plugin.minAutomationVersion.
  */

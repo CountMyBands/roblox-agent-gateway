@@ -106883,9 +106883,11 @@ local function rejectWrongProtocolVersion(infoResponseBody)
 	return Promise.resolve(infoResponseBody)
 end
 
-local function rejectWrongPlaceId(infoResponseBody)
+-- placeId: the place to check instead of game.PlaceId (a gateway test copy's source place); nil: this window's.
+local function rejectWrongPlaceId(infoResponseBody, placeId)
+	placeId = placeId or game.PlaceId
 	if infoResponseBody.expectedPlaceIds ~= nil then
-		local foundId = table.find(infoResponseBody.expectedPlaceIds, game.PlaceId)
+		local foundId = table.find(infoResponseBody.expectedPlaceIds, placeId)
 
 		if not foundId then
 			local idList = {}
@@ -106898,14 +106900,14 @@ local function rejectWrongPlaceId(infoResponseBody)
 				.. "\nYour place ID is %u, but needs to be one of these:"
 				.. "\n%s"
 				.. "\n\nTo change this list, edit 'servePlaceIds' in your .project.json file."
-			):format(game.PlaceId, table.concat(idList, "\n"))
+			):format(placeId, table.concat(idList, "\n"))
 
 			return Promise.reject(message)
 		end
 	end
 
 	if infoResponseBody.unexpectedPlaceIds ~= nil then
-		local foundId = table.find(infoResponseBody.unexpectedPlaceIds, game.PlaceId)
+		local foundId = table.find(infoResponseBody.unexpectedPlaceIds, placeId)
 
 		if foundId then
 			local idList = {}
@@ -106918,7 +106920,7 @@ local function rejectWrongPlaceId(infoResponseBody)
 				.. "\nYour place ID is %u, but needs to not be one of these:"
 				.. "\n%s"
 				.. "\n\nTo change this list, edit 'blockedPlaceIds' in your .project.json file."
-			):format(game.PlaceId, table.concat(idList, "\n"))
+			):format(placeId, table.concat(idList, "\n"))
 
 			return Promise.reject(message)
 		end
@@ -106930,11 +106932,13 @@ end
 local ApiContext = {}
 ApiContext.__index = ApiContext
 
-function ApiContext.new(baseUrl)
+-- options.placeId: the place Rojo's place check uses instead of game.PlaceId (a gateway test copy's one-time sync).
+function ApiContext.new(baseUrl, options)
 	assert(type(baseUrl) == "string", "baseUrl must be a string")
 
 	local self = {
 		__baseUrl = baseUrl,
+		__placeId = if type(options) == "table" then tonumber(options.placeId) else nil,
 		__sessionId = nil,
 		__messageCursor = -1,
 		__wsClient = nil,
@@ -106989,7 +106993,9 @@ function ApiContext:connect()
 
 			return body
 		end)
-		:andThen(rejectWrongPlaceId)
+		:andThen(function(body)
+			return rejectWrongPlaceId(body, self.__placeId)
+		end)
 		:andThen(function(body)
 			self.__sessionId = body.sessionId
 
@@ -107688,12 +107694,13 @@ end
 
 -- autoAccept: accept the initial sync without the confirmation prompt (used
 -- by automation callers such as the RAG gateway, which have no one to click).
-function App:connectManagedProject(project, autoAccept: boolean?)
+-- copyOf: a gateway test copy's one-time sync (AutomationApi): the place it was made from.
+function App:connectManagedProject(project, autoAccept: boolean?, copyOf: number?)
 	local host = project.host or "localhost"
 	local port = tostring(project.port)
 	self.setHost(host)
 	self.setPort(port)
-	self:startSession(host, port, project.id, autoAccept)
+	self:startSession(host, port, project.id, autoAccept, copyOf)
 end
 
 -- The sync state as reported to automation callers. appStatus alone is not
@@ -108167,7 +108174,7 @@ function App:useRunningConnectionInfo()
 	self.setPort(port)
 end
 
-function App:startSession(hostOverride: string?, portOverride: string?, managedProjectId: string?, autoAccept: boolean?)
+function App:startSession(hostOverride: string?, portOverride: string?, managedProjectId: string?, autoAccept: boolean?, copyOf: number?)
 	local claimedLock, priorOwner = self:claimSyncLock()
 	if not claimedLock then
 		local msg = string.format("Could not sync because user '%s' is already syncing", tostring(priorOwner))
@@ -108201,11 +108208,13 @@ function App:startSession(hostOverride: string?, portOverride: string?, managedP
 	local baseUrl = if string.find(host, "^https?://")
 		then string.format("%s:%s", host, port)
 		else string.format("http://%s:%s", host, port)
-	local apiContext = ApiContext.new(baseUrl)
+	-- A test copy's one-time sync: Rojo checks its source place, never sets the copy's place, never writes back.
+	local apiContext = ApiContext.new(baseUrl, if copyOf ~= nil then { placeId = copyOf } else nil)
 
 	local serveSession = ServeSession.new({
 		apiContext = apiContext,
-		twoWaySync = Settings:get("twoWaySync"),
+		twoWaySync = if copyOf ~= nil then false else Settings:get("twoWaySync"),
+		copySync = copyOf ~= nil,
 	})
 
 	serveSession:setUpdateLoadingTextCallback(function(text: string)
@@ -108698,7 +108707,11 @@ end
 	  accept = true accepts the initial sync without the confirmation prompt.
 	  host and port: the address the gateway picked for this window (its
 	  rojo_connect passes them); without them, the address the project list
-	  gives.
+	  gives. copyOf (version 4): the place a gateway test copy (a local file,
+	  PlaceId 0) was made from, for its one-time sync: allowed only when the
+	  project serves that place; Rojo checks the place against it, the copy
+	  keeps PlaceId 0 (Rojo never sets its place or game) and two-way sync
+	  stays off.
 	- Disconnect (BindableFunction): () -> boolean
 	- GetStatus (BindableFunction): () -> status
 	- StatusChanged (BindableEvent): fired with the new status
@@ -108939,8 +108952,17 @@ function AutomationApi:connect(query, options)
 			app.confirmationBindable:Fire("Accept")
 		end
 	else
-		-- Rojo refuses a project with servePlaceIds in a local file (PlaceId 0): say so before it does.
-		if game.PlaceId == 0 and type(project.placeIds) == "table" and #project.placeIds > 0 then
+		-- Rojo refuses a project with servePlaceIds in a local file (PlaceId 0): say so before it does. A gateway test
+		-- copy of one of the project's places may sync once (copyOf).
+		local copyOf = tonumber(options.copyOf)
+		if copyOf ~= nil then
+			if game.PlaceId ~= 0 then
+				error(`copyOf is only for a test copy (a local file); this window is place {game.PlaceId}`, 0)
+			end
+			if type(project.placeIds) ~= "table" or not table.find(project.placeIds, copyOf) then
+				error(`{project.name or label} does not serve place {copyOf}`, 0)
+			end
+		elseif game.PlaceId == 0 and type(project.placeIds) == "table" and #project.placeIds > 0 then
 			error(`{project.name or label} only syncs into its own place`, 0)
 		end
 		if project.state ~= "running" then
@@ -108959,7 +108981,7 @@ function AutomationApi:connect(query, options)
 			project.host = options.host
 			project.port = tonumber(options.port)
 		end
-		app:connectManagedProject(project, accept)
+		app:connectManagedProject(project, accept, copyOf)
 		if app.serveSession == nil then
 			error(app.state.errorMessage or `Could not start a sync session for '{label}'`, 0)
 		end
@@ -117960,7 +117982,7 @@ return {
 	FOLDER = "RobloxAgentGateway",
 	NAME = "Gateway",
 	REPORT_SECONDS = 3,
-	AUTOMATION_VERSION = 3,
+	AUTOMATION_VERSION = 4,
 	AUTO_ACCEPT_PLACE_PROJECT = true,
 }
 ]]></string>
@@ -120540,6 +120562,7 @@ ServeSession.Status = Status
 local validateServeOptions = t.strictInterface({
 	apiContext = t.table,
 	twoWaySync = t.boolean,
+	copySync = t.optional(t.boolean),
 })
 
 function ServeSession.new(options)
@@ -120578,6 +120601,7 @@ function ServeSession.new(options)
 		__status = Status.NotStarted,
 		__apiContext = options.apiContext,
 		__twoWaySync = options.twoWaySync,
+		__copySync = options.copySync == true,
 		__reconciler = reconciler,
 		__instanceMap = instanceMap,
 		__changeBatcher = changeBatcher,
@@ -120707,6 +120731,11 @@ function ServeSession:stop()
 end
 
 function ServeSession:__applyGameAndPlaceId(serverInfo)
+	-- A gateway test copy keeps PlaceId 0, so its playtests never reach the real game's DataStores.
+	if self.__copySync then
+		return
+	end
+
 	if serverInfo.gameId ~= nil then
 		game:SetUniverseId(serverInfo.gameId)
 	end

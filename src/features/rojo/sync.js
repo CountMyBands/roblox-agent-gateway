@@ -23,6 +23,7 @@ import { maySync, syncAccess, syncRefusal } from '../../core/rojoAccess.js';
 import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
+import { TEST_COPIES_ROJO_SYNC_LINKS } from '../../constants/testCopies.js';
 import {
   ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
   ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
@@ -74,6 +75,8 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   const snapshot = () => { try { return deps.studios?.snapshot() ?? []; } catch { return []; } };
   /** Windows whose sync is being set up, until when: their plugin's "not connected" does not free the lease yet. @type {Map<string, number>} */
   const connecting = new Map();
+  /** Test copies' one-time syncs (copySync): the project, and whether it is over. @type {Map<string, {project: string, done: boolean, at: number}>} */
+  const copySyncs = new Map();
   /** @param {string} fullId */
   const rowOf = (fullId) => snapshot().find((s) => s.target_studio_id === fullId) ?? null;
   /**
@@ -561,10 +564,11 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   /**
    * Runs the plugin script in a window.
    * @param {string} fullId @param {'connect'|'disconnect'|'status'} action
-   * @param {{project?: string, timeoutSeconds: number, forward?: Forward, host?: string|null, port?: number|null}} o  host, port: the address the gateway picked
+   * @param {{project?: string, timeoutSeconds: number, forward?: Forward, host?: string|null, port?: number|null, copyOf?: number|null}} o
+   *   host, port: the address the gateway picked; copyOf: a test copy's source place (copySync)
    */
-  async function send(fullId, action, { project, timeoutSeconds, forward = router.forward.bind(router), host = null, port = null }) {
-    const code = connectScript(action, { project, timeoutSeconds, studioId: fullId, host, port });
+  async function send(fullId, action, { project, timeoutSeconds, forward = router.forward.bind(router), host = null, port = null, copyOf = null }) {
+    const code = connectScript(action, { project, timeoutSeconds, studioId: fullId, host, port, copyOf });
     // The script waits up to timeoutSeconds in Studio; the call gets a margin on top, as in v2.
     const timeoutMs = (timeoutSeconds + ROJO_CONNECT_CALL_MARGIN_SECONDS) * SECOND;
     const result = await forward('execute_luau', { target_studio_id: fullId, datamodel_type: 'Edit', code }, { timeoutMs, timeoutRule: `rojo_connect's timeout_seconds (${timeoutSeconds} s) + rojo.ROJO_CONNECT_CALL_MARGIN_SECONDS` });
@@ -608,6 +612,70 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${windowName(rowOf(target.fullId)) || target.fullId} connected to ${project.name} (port ${project.port}${link === 'thisPC' ? '' : `, over ${link}`})` });
     back(project.id);
     return { report: run.report, lease, previous, link };
+  }
+
+  /**
+   * TEST_COPIES_ROJO_SYNC: a test copy's one-time sync of its project, right after it opens. The copy is a guest beside
+   * the holder (core/rojoLease.js addGuest): no lease is taken, moved or freed, and the holder's window is never asked
+   * anything. Over this PC or an SSH tunnel only (TEST_COPIES_ROJO_SYNC_LINKS); the plugin gets the copy's source place
+   * for Rojo's place check (copyOf; the copy keeps PlaceId 0, two-way off). Once Rojo says it synced, or the connect
+   * fails, the copy is disconnected and the guest goes. Never throws.
+   * @param {{target: Target, project: Project, placeId: number, timeoutSeconds: number, forward?: Forward}} o
+   * @returns {Promise<{ok: true, link: string, seconds: number}|{ok: false, error: string, link?: string}>}
+   */
+  async function copySync({ target, project, placeId, timeoutSeconds, forward }) {
+    const started = now();
+    const name = windowName(rowOf(target.fullId)) || target.fullId;
+    const choice = linkFor(project, target.machine);
+    if (choice.refusal) return { ok: false, error: choice.refusal.summary };
+    const link = /** @type {import('../../core/rojoAccess.js').RojoLink} */ (choice.link);
+    if (!TEST_COPIES_ROJO_SYNC_LINKS.includes(link)) return { ok: false, link, error: `'${target.machine}' would need ${link}, and a test copy syncs only on the project's own machine or over an SSH tunnel` };
+    leases.addGuest(project.id, windowRef(target.fullId), { now: started, link });
+    copySyncs.set(target.fullId, { project: project.id, done: false, at: started });
+    /** @type {{ok: true, link: string, seconds: number}|{ok: false, error: string, link?: string}} */
+    let out;
+    try {
+      const ready = deps.links ? await deps.links.prepare({ project, machine: target.machine, choice: /** @type {*} */ (choice), entries: leases.list() }) : {};
+      if (ready.error) {
+        out = { ok: false, link, error: ready.error };
+      } else {
+        // localhost: the project on this machine, or the SSH tunnel's end there (never a Tailscale or LAN address).
+        const run = await send(target.fullId, 'connect', { project: project.id, timeoutSeconds, forward, host: 'localhost', port: project.port, copyOf: placeId });
+        out = run.error ? { ok: false, link, error: run.error }
+          : syncs(run.report, project.id) ? { ok: true, link, seconds: Math.round((now() - started) / SECOND) }
+            : { ok: false, link, error: `the plugin did not say it synced (status ${run.report?.status ?? 'unknown'})` };
+      }
+    } catch (e) {
+      out = { ok: false, link, error: e instanceof Error ? e.message : String(e) };
+    }
+    // Disconnected whatever happened: a connect that timed out leaves Rojo's session running in the copy.
+    const off = await send(target.fullId, 'disconnect', { timeoutSeconds, forward }).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+    leases.removeGuest(project.id, target.fullId);
+    copySyncs.set(target.fullId, { project: project.id, done: true, at: now() });
+    // Finished copy syncs are remembered while their window is listed (its late reports must never take a lease).
+    const listed = new Set(snapshot().map((r) => r.target_studio_id));
+    for (const [id, c] of copySyncs) if (c.done && id !== target.fullId && !listed.has(id)) copySyncs.delete(id);
+    if (deps.links) void deps.links.reconcile(leases.list());
+    const over = link === 'thisPC' ? '' : `, over ${link}`;
+    if (out.ok) activity.event({ type: 'rojo', machine: target.machine, studio: target.fullId, message: `${name} got a one-time sync of ${project.name} (test copy, ${out.seconds} s${over})${off.error ? `; its disconnect failed: ${off.error}` : ''}` });
+    else {
+      activity.decide({
+        constant: 'testCopies.TEST_COPIES_ROJO_SYNC', action: 'other', machine: target.machine, studio: target.fullId,
+        summary: `A test copy's one-time sync of ${project.name} into ${name} did not finish${over}: ${out.error}`,
+        detail: { project: project.id, link, error: out.error, ...(off.error ? { disconnectError: off.error } : {}) },
+      });
+    }
+    return out;
+  }
+
+  /**
+   * A window's test-copy sync (copySync), for the plugin's reports: 'now' while it runs, 'done' after (the copy must
+   * not stay connected or take a lease), else null.
+   * @param {string} fullId @returns {{project: string, state: 'now'|'done'}|null}
+   */
+  function copySyncOf(fullId) {
+    const c = copySyncs.get(fullId);
+    return c ? { project: c.project, state: c.done ? 'done' : 'now' } : null;
   }
 
   /**
@@ -828,7 +896,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, copySync, copySyncOf,
     windowName, windowPlaceId, pickOnly,
     dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */

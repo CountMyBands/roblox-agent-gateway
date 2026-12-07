@@ -675,6 +675,55 @@ export const TEST_COPIES_WARN_STALE_CODE = true;
 export const TEST_COPIES_STALE_SOURCE_TEXT = 'It is built from place {placeId} as last saved on Roblox: every download since {since} has been this same file.';
 
 /**
+ * Each test copy of a project's place gets one Rojo sync of the project's files right after it opens, before the
+ * answer (and so before run_playtest's units and Play): the copy has the code on disk now, not only what was saved
+ * on Roblox. The copy joins the project as a guest beside its holder (core/rojoLease.js): no lease is taken, moved
+ * or freed, the holder's window is never touched, and the copy is disconnected once Rojo says it synced. The plugin
+ * gets the copy's source place for Rojo's place check (copyOf); the copy keeps PlaceId 0 and two-way sync is off.
+ * A sync that fails leaves the copy open with TEST_COPIES_WARN_STALE_CODE's warning and stale_source, saying why.
+ *
+ * Why: copies were built from the place as last saved on Roblox, so while a sync was paused or down (another game: a second user's
+ *   Studio in Play) every copy ran old code.
+ * Applies to: open_test_copy, run_playtest
+ * Learned from: the user, 2026-12-07 ("Do a one-time Rojo sync into each test copy as it opens, so copies are never stale")
+ */
+export const TEST_COPIES_ROJO_SYNC = true;
+
+/**
+ * TEST_COPIES_ROJO_SYNC on every copy of a served project (true), or only on one whose code may be stale
+ * (TEST_COPIES_WARN_STALE_CODE warned; false).
+ *
+ * Why: the user wants copies never stale; a sync whose files match the copy changes nothing and takes a few seconds.
+ * Applies to: TEST_COPIES_ROJO_SYNC
+ */
+export const TEST_COPIES_ROJO_SYNC_EVERY_COPY = true;
+
+/**
+ * How long (s) a copy's one-time sync may take: the plugin's wait for Rojo to say it synced (TEST_COPIES_ROJO_SYNC).
+ *
+ * Why: a big project's first sync into a fresh window takes some seconds over an SSH tunnel; a minute covers it while
+ *   a run waiting on the copy is not held long.
+ * Applies to: TEST_COPIES_ROJO_SYNC
+ */
+export const TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS = 60;
+
+/**
+ * The links a copy's one-time sync may use (TEST_COPIES_ROJO_SYNC): the copy on the project's host, or an SSH tunnel to
+ * it. A copy another link would need (Tailscale, the LAN) is not synced and says so.
+ *
+ * Why: those links move the project's advertised address for its holder too; the SSH tunnel does not.
+ * Applies to: TEST_COPIES_ROJO_SYNC
+ */
+export const TEST_COPIES_ROJO_SYNC_LINKS = Object.freeze(['thisPC', 'sshTunnel']);
+
+/**
+ * What a copy's answer says when its one-time sync failed (TEST_COPIES_ROJO_SYNC); {project}, {why}. It goes before
+ * TEST_COPIES_WARN_STALE_CODE's warning.
+ * Applies to: TEST_COPIES_ROJO_SYNC
+ */
+export const TEST_COPIES_ROJO_SYNC_FAILED_TEXT = 'Its one-time Rojo sync of {project} did not finish ({why}), so its code is what was last saved on Roblox and may be old; it may also be partly synced.';
+
+/**
  * Which hub Studios the pre-copy save asks: only those the status reports idle or busy.
  *
  * Why: A save waits up to TEST_COPIES_HUB_SAVE_TIMEOUT_MS; asking a quarantined or unresponsive Studio held every open_test_copy (and run_playtest) for minutes per window and nearly always failed anyway. Those are skipped, so the copy comes from Roblox's last save and TEST_COPIES_SAVE_HUB_STUDIOS_FIRST_TEXT warns when none was saved. A window the status has not listed yet ('gone' there) was just listed by the save's own list, so it counts as idle.

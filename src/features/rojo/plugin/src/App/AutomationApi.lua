@@ -8,7 +8,11 @@
 	  accept = true accepts the initial sync without the confirmation prompt.
 	  host and port: the address the gateway picked for this window (its
 	  rojo_connect passes them); without them, the address the project list
-	  gives.
+	  gives. copyOf (version 4): the place a gateway test copy (a local file,
+	  PlaceId 0) was made from, for its one-time sync: allowed only when the
+	  project serves that place; Rojo checks the place against it, the copy
+	  keeps PlaceId 0 (Rojo never sets its place or game) and two-way sync
+	  stays off.
 	- Disconnect (BindableFunction): () -> boolean
 	- GetStatus (BindableFunction): () -> status
 	- StatusChanged (BindableEvent): fired with the new status
@@ -249,8 +253,17 @@ function AutomationApi:connect(query, options)
 			app.confirmationBindable:Fire("Accept")
 		end
 	else
-		-- Rojo refuses a project with servePlaceIds in a local file (PlaceId 0): say so before it does.
-		if game.PlaceId == 0 and type(project.placeIds) == "table" and #project.placeIds > 0 then
+		-- Rojo refuses a project with servePlaceIds in a local file (PlaceId 0): say so before it does. A gateway test
+		-- copy of one of the project's places may sync once (copyOf).
+		local copyOf = tonumber(options.copyOf)
+		if copyOf ~= nil then
+			if game.PlaceId ~= 0 then
+				error(`copyOf is only for a test copy (a local file); this window is place {game.PlaceId}`, 0)
+			end
+			if type(project.placeIds) ~= "table" or not table.find(project.placeIds, copyOf) then
+				error(`{project.name or label} does not serve place {copyOf}`, 0)
+			end
+		elseif game.PlaceId == 0 and type(project.placeIds) == "table" and #project.placeIds > 0 then
 			error(`{project.name or label} only syncs into its own place`, 0)
 		end
 		if project.state ~= "running" then
@@ -269,7 +282,7 @@ function AutomationApi:connect(query, options)
 			project.host = options.host
 			project.port = tonumber(options.port)
 		end
-		app:connectManagedProject(project, accept)
+		app:connectManagedProject(project, accept, copyOf)
 		if app.serveSession == nil then
 			error(app.state.errorMessage or `Could not start a sync session for '{label}'`, 0)
 		end

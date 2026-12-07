@@ -358,6 +358,11 @@ export function createPluginApi({ activity, router, projects, leases, sync, link
     sync.onStudioSeen(target.fullId);
     sync.noteSyncing?.(target.fullId, connected, live);
     const held = sync.projectsOf(target.fullId)[0] ?? null;
+    // TEST_COPIES_ROJO_SYNC: a test copy's one-time sync never takes a lease; once it is over, the copy lets go.
+    const copy = connected && connected !== held ? sync.copySyncOf?.(target.fullId) ?? null : null;
+    if (copy) {
+      return { ...base, ...view(who, body), action: copy.state === 'now' ? 'keep' : 'disconnect', ...(copy.state === 'now' ? {} : { why: 'A test copy syncs once, when it opens.' }) };
+    }
     let action = 'keep';
     /** @type {string|undefined} */
     let why;

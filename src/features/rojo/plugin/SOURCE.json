@@ -29,7 +29,7 @@
     "src/App/Gateway/*: new (the panel, laid out like Rojo's connected page and branded RAG + Rojo: ProjectsPage with the header's last-sync time, ProjectCard for the project here, ProjectRow with the in-row Move here confirm, Button, style)",
     "src/App/StatusPages/NotConnected.lua: removed (replaced by App/Gateway/ProjectsPage)",
     "src/App/init.lua: project list, Sync, Move here, Disconnect and the report loop through the gateway; Rojo's update check, auto-reconnect and sync reminders left out; the Connected page behind the card's Details link; toolbar and actions named Gateway; the report answer's \"Restart Studio to finish the update\" kept as a quiet line on the page; the connecting and error states shown on the gateway's page",
-    "src/App/AutomationApi.lua: CoreGui folder GatewayConfig.FOLDER (version 3: Connect takes host and port), session and version attributes; projects started through the gateway; Disconnect frees the gateway's lease first unless the gateway itself asks ({ gateway = true }); a failed Connect names the project instead of Rojo's 'rojo serve' advice",
+    "src/App/AutomationApi.lua: CoreGui folder GatewayConfig.FOLDER (version 3: Connect takes host and port; version 4: copyOf, a gateway test copy's source place for its one-time sync), session and version attributes; projects started through the gateway; Disconnect frees the gateway's lease first unless the gateway itself asks ({ gateway = true }); a failed Connect names the project instead of Rojo's 'rojo serve' advice",
     "src/App/StatusPages/Connected.lua: a Projects button back to the list; Disconnect in the Danger style",
     "src/App/Components/Header.lua: RAG's hub mark (App/Components/RagMark.lua, drawn with Frames, no image asset) and \"RAG + Rojo\" in place of Rojo's logo; no version in a narrow dock",
     "src/Icons.lua: new (the toolbar and notification icon: RAG's open-use images, each swapped for Rojo's R if it fails to load)",
@@ -38,6 +38,7 @@
     "src/App/StatusPages/Settings/init.lua: Auto Reconnect and Sync Reminder rows removed",
     "src/Config.lua: managerUrl from GatewayConfig.PORT",
     "src/ApiContext.lua, http/init.lua: every request and the WebSocket carry GatewayAuth.headers()",
+    "src/ApiContext.lua, src/ServeSession.lua, src/App/init.lua: a test copy's one-time sync (copyOf): Rojo's place check uses the copy's source place, the copy keeps PlaceId 0 (no SetPlaceId or SetUniverseId) and two-way sync is off",
     "src/init.server.lua: UI mounted as 'Gateway Rojo UI'; the dev-build test runner removed"
   ]
 }

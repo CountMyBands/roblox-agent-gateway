@@ -78,16 +78,17 @@ const SECOND = 1000;
  *   rules: import('../../rules/registry.js').Registry, activity: import('../../core/activity.js').Activity,
  *   router: {backends: Map<string, *>, hub?: () => string|null, enabled?: () => {id: string}[]}, projects: Projects, now: () => number, sleep: (ms: number) => Promise<void>,
  *   managerPort: number|null, spawn?: import('./tunnel.js').Spawn, addresses: () => HubAddresses,
- *   machineOf?: (secret: unknown) => Promise<string|null>, holderOf?: (project: string) => string|null,
+ *   machineOf?: (secret: unknown) => Promise<string|null>, holderOf?: (project: string) => string|null, guestsOf?: (project: string) => string[],
  *   relay?: (o: import('./relay.js').RelayOptions) => import('./relay.js').Relay,
  *   devices?: {call: (machine: string, method: string, params?: *) => Promise<*>, describe?: (machine: string) => {connected: boolean, connectedAt?: string}}|null,
  *   hubCert?: import('../../tls/hubCert.js').HubCertSource|null,
  * }} o  managerPort: this PC's plugin API port (null: none, so no manager tunnel); machineOf: the machine a plugin
- *   secret names (pluginSecrets.js); holderOf: the machine whose window holds a project's lease now; relay: makes the
+ *   secret names (pluginSecrets.js); holderOf: the machine whose window holds a project's lease now; guestsOf: the
+ *   machines whose test copies are syncing it once now (TEST_COPIES_ROJO_SYNC); relay: makes the
  *   Tailscale/LAN relays (default relay.js; tests pass fakes or a loopback one); devices: the device link, to tell a
  *   machine paired by code which ports to carry (rojo.forwards); hubCert: the certificate the LAN relay serves
  */
-export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, relay = createRelay, devices = null, hubCert = null }) {
+export function createLinks({ rules, activity, router, projects, now, sleep, managerPort, spawn, addresses, machineOf, holderOf, guestsOf = () => [], relay = createRelay, devices = null, hubCert = null }) {
   /** @type {Map<string, {key: string, tunnel: Tunnel, spec: TunnelSpec}>} machine|remotePort → the tunnel */
   const tunnels = new Map();
   /** @type {Map<string, {key: string, relay: import('./relay.js').Relay, ready: Promise<{error?: string}>, refused: Set<string>}>} project → its relay */
@@ -102,7 +103,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
 
   /**
    * Who a project's relay lets through: a plugin secret naming a machine in
-   * the gateway (else unauthorized), and that machine's window must hold the lease (else forbidden).
+   * the gateway (else unauthorized), and that machine's window must hold the lease, or a test copy there be syncing it
+   * once now (TEST_COPIES_ROJO_SYNC; else forbidden).
    * @param {string} project @returns {import('./relay.js').Check}
    */
   const relayCheck = (project) => async (secret) => {
@@ -110,7 +112,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
     const machine = machineOf ? await machineOf(secret) : null;
     if (!machine) return { ok: false, status: UNAUTHORIZED, why: secret ? 'Unknown plugin secret: install the gateway\'s plugin on this machine again.' : 'No plugin secret: only the gateway\'s plugin on a machine in the gateway may sync.' };
     const holder = holderOf?.(project) ?? null;
-    if (holder !== machine) return { ok: false, status: FORBIDDEN, why: `'${machine}' does not hold this project's sync${holder ? ` ('${holder}' does)` : ''}.` };
+    if (holder !== machine && !guestsOf(project).includes(machine)) return { ok: false, status: FORBIDDEN, why: `'${machine}' does not hold this project's sync${holder ? ` ('${holder}' does)` : ''}.` };
     return { ok: true };
   };
 
@@ -210,7 +212,8 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
    * The tunnels the leases need: the project's port for each sshTunnel lease
    * (from this PC to the Studio's machine, or from a remote host to this PC),
    * and the plugin API's port for every sync on an SSH machine, also for
-   * every SSH machine that may sync while the gateway's plugin is on.
+   * every SSH machine that may sync while the gateway's plugin is on. A test
+   * copy's one-time sync (the entry's `also`, TEST_COPIES_ROJO_SYNC) needs the same.
    * @param {Entry[]} entries @returns {Map<string, TunnelSpec>}
    */
   function wanted(entries) {
@@ -222,7 +225,7 @@ export function createLinks({ rules, activity, router, projects, now, sleep, man
       if (!ROJO_LINKS_FORWARD_MANAGER_PORT || managerPort === null) return;
       out.set(keyOf(machine, 'R', ROJO_MANAGER_PORT), { machine, holder: machine, direction: 'R', port: managerPort, remotePort: ROJO_MANAGER_PORT, projectPort: null, what: 'the Rojo project list' });
     };
-    for (const { project: id, holder } of entries) {
+    for (const { project: id, holder: lease, also = [] } of entries) for (const holder of [lease, ...also]) {
       if (!holder) continue;
       const p = projects.find(id).project;
       const host = p ? projects.hostOf(p) : hubId;

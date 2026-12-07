@@ -31,6 +31,7 @@ import {
   TEST_COPIES_CLOSE_MATCHES_PID_AND_FILE, TEST_COPIES_DELETE_ON_CLOSE, TEST_COPIES_DOWNLOAD_ERROR_CHARS, TEST_COPIES_DOWNLOAD_MIN_BYTES,
   TEST_COPIES_DOWNLOAD_SHARE_CONCURRENT, TEST_COPIES_DOWNLOAD_TIMEOUT_MS, TEST_COPIES_DOWNLOAD_URL_COOKIE, TEST_COPIES_DOWNLOAD_URL_OPEN_CLOUD,
   TEST_COPIES_DOWNLOAD_VIA, TEST_COPIES_DOWNLOAD_VIA_TEXT, TEST_COPIES_FILE_ENDING, TEST_COPIES_FILE_SLUG_MAX_CHARS, TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE, TEST_COPIES_GIT_STATE_TIMEOUT_MS, TEST_COPIES_WARN_STALE_CODE, TEST_COPIES_STALE_SOURCE_TEXT,
+  TEST_COPIES_ROJO_SYNC, TEST_COPIES_ROJO_SYNC_EVERY_COPY, TEST_COPIES_ROJO_SYNC_FAILED_TEXT, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS,
   TEST_COPIES_KEEP_ON_HUB, TEST_COPIES_MACHINE_FOLDER_PURGE_DAYS, TEST_COPIES_MERGE_REPO_ALLOWED, TEST_COPIES_MERGE_REPO_ALLOWED_TEXT,
   TEST_COPIES_NAME_RESERVE_MS, TEST_COPIES_NEVER_CLOSE_ACTIVE, TEST_COPIES_NEXT_STEP_TEXT, TEST_COPIES_OPEN_FAILED_PLAIN, TEST_COPIES_OPEN_FAILED_TEXT, TEST_COPIES_PLACE_FILE_HUB_ONLY,
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
@@ -81,6 +82,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(machine: string) => Promise<void>} [displayReady]  waits (briefly) for the machine's first display scan (MACHINES_DISPLAY_PICK_WAIT_MS)
  * @property {(projectId: string) => string|null} [syncHolder]  the Studio syncing the project now (its Rojo lease), on any machine: saved before a copy too (ROJO_SYNC_PREFER_HUB_WINDOW)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
+ * @property {(projectId: string, target: string, placeId: number, timeoutSeconds: number) => Promise<{ok: boolean, skipped?: boolean, error?: string, link?: string, seconds?: number}>} [copySync]  the copy's one-time Rojo sync as it opens (the Rojo feature's copySync; TEST_COPIES_ROJO_SYNC)
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
  *
@@ -837,6 +839,26 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         record.pid = launcher.openedAs(opened.target_studio_id)?.pid ?? null;
         lastUsed.set(opened.target_studio_id, now());
         saveRegistry();
+        // TEST_COPIES_ROJO_SYNC: the project's files now, synced once into the copy before anything runs in it.
+        if (TEST_COPIES_ROJO_SYNC && deps.copySync && placeId && !reference && (TEST_COPIES_ROJO_SYNC_EVERY_COPY || staleCode)) {
+          const synced = await deps.copySync(project.id, opened.target_studio_id, placeId, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS)
+            .catch((/** @type {*} */ e) => ({ ok: false, error: errText(e) }));
+          if (synced.ok) {
+            value.rojo_sync = { synced: true, ...(synced.link ? { link: synced.link } : {}), ...(synced.seconds != null ? { seconds: synced.seconds } : {}) };
+            value.code = `the project's files as Rojo served them at ${clockTime(now())}${git ? ` (${git.commit})` : ''}, synced once into the saved place as the copy opened`;
+            // The files are in it now: the stale-code warning no longer applies.
+            const rest = warnings.filter((w) => w !== staleWarning);
+            if (rest.length) value.warning = rest.join(' ');
+            else delete value.warning;
+            delete value.stale_source;
+          } else if (synced.skipped) {
+            value.rojo_sync = { synced: false, skipped: synced.error ?? 'skipped' };
+          } else {
+            value.rojo_sync = { synced: false, error: synced.error ?? 'unknown' };
+            value.warning = [fill(TEST_COPIES_ROJO_SYNC_FAILED_TEXT, { project: project.name, why: synced.error ?? 'unknown' }), value.warning].filter(Boolean).join(' ');
+            value.stale_source = true;
+          }
+        }
         // harness: true: the PlayTest harness and tests from disk, for a playtest driven by hand.
         if (args.harness === true) {
           value.harness = deps.injectHarness

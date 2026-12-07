@@ -13,6 +13,11 @@
 // list() is what the Devices map draws: each project to its one holder.
 // save() and restore() carry the holders across a gateway restart; the
 // caller reads and writes the file (features/rojo/index.js).
+//
+// Guests (TEST_COPIES_ROJO_SYNC): a test copy's one-time sync of its project
+// right after it opens. A guest is no lease: it never blocks, takes or frees
+// the holder, is never saved, and goes when the sync is done. list() shows the
+// guests as `also`, so the links (tunnels, secret checks) carry them too.
 import { Decision } from '../rules/decision.js';
 import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_CONNECT_TAKEOVER_NOTICE } from '../constants/rojo.js';
 
@@ -33,6 +38,7 @@ import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_C
  * @property {string} by        who asked: an agent session id, or 'user'
  * @property {number|null} goneAt  when the window dropped out of the Studio list; null while it is listed
  * @property {RojoLink} link    how the project reaches the window (core/rojoAccess.js chooseLink): 'thisPC' on the host itself
+ * @property {boolean} [guest]  a test copy's one-time sync (TEST_COPIES_ROJO_SYNC), not a lease
  *
  * @typedef {import('./rojoAccess.js').RojoLink} RojoLink
  *
@@ -53,7 +59,8 @@ import { ROJO_CONNECT_ONE_PER_STUDIO, ROJO_CONNECT_RELEASE_AFTER_GONE_MS, ROJO_C
  * @typedef {object} Entry
  * @property {string} project
  * @property {Lease|null} holder  the window syncing it , or null when idle
- * @property {Lease[]} also       other windows syncing it; always empty: a project syncs to one window (ROJO_CONNECT_EXCLUSIVE)
+ * @property {Lease[]} also       test copies getting their one-time sync of it now (guests, TEST_COPIES_ROJO_SYNC); never a
+ *   second holder: a project syncs to one window (ROJO_CONNECT_EXCLUSIVE)
  */
 
 /** The links a lease may record (rojo.links.allowed's items). */
@@ -68,6 +75,42 @@ export class RojoLeases {
     this.rules = rules;
     /** @type {Map<string, Lease[]>} project → leases, oldest first */
     this.leases = new Map();
+    /** @type {Map<string, Lease[]>} project → test copies syncing it once now (TEST_COPIES_ROJO_SYNC); never saved */
+    this.guests = new Map();
+  }
+
+  /**
+   * A test copy starts its one-time sync of a project (TEST_COPIES_ROJO_SYNC). The holder is untouched.
+   * @param {string} project @param {StudioRef} studio @param {{now?: number, link?: RojoLink}} [o] @returns {Lease}
+   */
+  addGuest(project, studio, { now = Date.now(), link = 'thisPC' } = {}) {
+    if (!LINKS.has(link)) throw new Error(`unknown Rojo link '${link}'`);
+    this.removeGuest(project, studio.id);
+    /** @type {Lease} */
+    const guest = { project, studioId: studio.id, machine: studio.machine, ...(studio.label ? { label: studio.label } : {}), since: now, by: 'testCopy', goneAt: null, link, guest: true };
+    this.guests.set(project, [...(this.guests.get(project) ?? []), guest]);
+    return { ...guest };
+  }
+
+  /** The copy's one-time sync is over. @param {string} project @param {string} studioId @returns {boolean} whether it was one */
+  removeGuest(project, studioId) {
+    const list = this.guests.get(project) ?? [];
+    const rest = list.filter((g) => g.studioId !== studioId);
+    if (rest.length === list.length) return false;
+    if (rest.length) this.guests.set(project, rest);
+    else this.guests.delete(project);
+    return true;
+  }
+
+  /** The project a window is syncing once as a test copy, or null. @param {string} studioId @returns {string|null} */
+  guestOf(studioId) {
+    for (const [project, list] of this.guests) if (list.some((g) => g.studioId === studioId)) return project;
+    return null;
+  }
+
+  /** The test copies syncing a project once now. @param {string} project @returns {Lease[]} */
+  guestsOf(project) {
+    return (this.guests.get(project) ?? []).map((g) => ({ ...g }));
   }
 
   /**
@@ -184,10 +227,10 @@ export class RojoLeases {
    * @returns {Entry[]}
    */
   list(projects = []) {
-    const ids = [...new Set([...projects, ...this.leases.keys()])];
+    const ids = [...new Set([...projects, ...this.leases.keys(), ...this.guests.keys()])];
     return ids.map((project) => {
-      const [holder = null, ...also] = (this.leases.get(project) ?? []).map((l) => ({ ...l }));
-      return { project, holder, also };
+      const [holder = null, ...more] = (this.leases.get(project) ?? []).map((l) => ({ ...l }));
+      return { project, holder, also: [...more, ...this.guestsOf(project)] };
     });
   }
 
