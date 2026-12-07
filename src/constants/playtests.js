@@ -748,6 +748,26 @@ export const PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS = 30_000;
 export const PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS = 40_000;
 
 /**
+ * How many times in a row a suite poll that fails with a transient Studio error (PLAYTESTS_TRANSIENT_ERROR_PATTERN:
+ * "Target is not reachable", a datamodel not available) is tried again before the suites fail with it. Any answer in
+ * between resets the count; the suite time limit still holds.
+ *
+ * Why: two Jungle Base NpcHeadSpin runs (run_92acd447, run_2237809e, 2026-12-07) failed at 50 s of suites with
+ *   "ExecuteLuau.runCode sent to DMN_ID_PLAYSERVER failed - Target is not reachable", while the gateway's own hint said
+ *   the Server datamodel was available again and to retry; one hiccup of the play server ended the whole run.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES = 3;
+
+/**
+ * The wait before a suite poll that failed with a transient Studio error is tried again (ms).
+ *
+ * Why: the play server answers again within a few seconds once it settles; trying at once would only fail again.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS = 3_000;
+
+/**
  * Reading console errors, time limit (ms).
  *
  * Why: Bounds the execute_luau call that collects console errors after a run.

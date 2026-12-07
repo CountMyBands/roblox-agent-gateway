@@ -26,7 +26,7 @@ import {
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES, PLAYTESTS_SCRIPTED_MULTI_CLIENT_BACKFILL_RUNS,
   PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MAX_CHARS, PLAYTESTS_SCRIPTED_UNIT_REPORT_MESSAGE_CHARS,
-  PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS,
+  PLAYTESTS_SCRIPTED_NO_MACHINE_WAIT_MS, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -1937,4 +1937,37 @@ test('several machines: with Playtests here off everywhere a run is refused at o
   assert.ok(!s.activity.list().some((e) => e.action === 'hold'), 'no wait in line');
   assert.equal(opens(s).length, 1);
   assert.equal(opens(s)[0].args.machine, undefined);
+});
+
+// 2026-12-07: two Jungle Base NpcHeadSpin runs (run_92acd447, run_2237809e) failed at 50 s of suites on one
+// "Target is not reachable" from the play server, though the gateway's own hint said the Server was back: retry it.
+const UNREACHABLE = 'Network action ExecuteLuau.runCode sent to DMN_ID_PLAYSERVER failed - Target is not reachable (ExecuteLuau.runCode, DMN_ID_PLAYSERVER). No OnInvoke handler responded for this action. Sender: DMN_ID_STANDALONE.\nStudio has settled in Play mode and the Server datamodel is available now (datamodels: Client, Server). Retry the call.';
+
+test('a suite poll the play server fails with a transient error is tried again (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES), and the suites still pass', async () => {
+  const { projects } = oneProject(tmp());
+  let polls = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'poll' && ++polls <= 2 ? text(UNREACHABLE, true) : undefined) });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, true, JSON.stringify(value));
+  assert.equal(polls, 3, 'two hiccups, then the report');
+  const tries = s.activity.list().filter((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES');
+  assert.deepEqual(tries.map((e) => e.summary.replace(/^.*?: /, '')), [1, 2].map((n) => `the play server did not answer a suite poll (Network action ExecuteLuau.runCode sent to DMN_ID_PLAYSERVER failed - Target is not reachable (ExecuteLuau.runCode, DMN_ID_PLAYSERVER). No OnInvoke handler responded for this action. Sender: DMN_ID_STANDALONE.); trying again in ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / 1000} s (${n} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`));
+  assert.equal(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS).length, 2);
+});
+
+test('a play server that stays unreachable fails the suites after PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES tries, with its message; any other error fails at once', async () => {
+  const { projects } = oneProject(tmp());
+  let polls = 0;
+  const s = setup({ projects, studio: (kind) => (kind === 'poll' ? (polls++, text(UNREACHABLE, true)) : undefined) });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, false);
+  assert.equal(polls, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES + 1);
+  assert.match(value.suites.failures[0].line, /^FAIL \(harness\) > \(run\) .*Target is not reachable/);
+
+  let other = 0;
+  const t = setup({ projects, studio: (kind) => (kind === 'poll' ? (other++, text('Server.PlayTest:12: attempt to index nil', true)) : undefined) });
+  const r = (await t.run({ project: 'Game', unit: false })).value;
+  assert.equal(r.ok, false);
+  assert.equal(other, 1, 'not a transient error: no retry');
+  assert.ok(!t.activity.list().some((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES'));
 });

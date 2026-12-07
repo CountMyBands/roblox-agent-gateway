@@ -36,6 +36,7 @@ import {
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
+  PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES, PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS, PLAYTESTS_TRANSIENT_ERROR_PATTERN,
   PLAYTESTS_SCRIPTED_READY_CHECK_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUEUED_END_ON_UPDATE, PLAYTESTS_SCRIPTED_RECENT_RUNS, PLAYTESTS_SCRIPTED_REPORT_DATA_SUBDIR, PLAYTESTS_SCRIPTED_RUNS_FILE, PLAYTESTS_SCRIPTED_UPDATE_TEXT, PLAYTESTS_SCRIPTED_RUN_LABEL, PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_TURN_RETRIES, PLAYTESTS_SCRIPTED_TURN_WAIT_SECONDS,
   PLAYTESTS_SCRIPTED_UNIT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_UNITS_ON_FIRST_COPY_ONLY, PLAYTESTS_SCRIPTED_UNITS_WITH_ALL_SUITES,
@@ -185,6 +186,8 @@ export function createFeature(ctx) {
   };
   /** @param {ToolResult} result */
   const answer = (result) => ({ result, text: textOf(result), isError: Boolean(result?.isError) });
+  /** Studio's own "still starting or settling" errors (PLAYTESTS_TRANSIENT_ERROR_PATTERN). */
+  const TRANSIENT_ERROR = new RegExp(PLAYTESTS_TRANSIENT_ERROR_PATTERN, 'i');
   /** @param {string} name @param {Record<string, *>} args */
   const callPlay = async (name, args) => answer(await playtestTool(name, args));
   /** @param {string} name @param {Record<string, *>} args */
@@ -1168,7 +1171,22 @@ export function createFeature(ctx) {
             if (sent.text !== 'SENT') throw new Error(`sending the suite request failed: ${sent.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
             let raw = 'PENDING';
             const deadline = now() + suiteTimeoutMs;
-            while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) raw = (await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+            // A transient error from the play server (PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES) is tried again, not taken as the answer.
+            let hiccups = 0;
+            while (raw === 'PENDING' && now() < deadline && !cancelledWhy(callCtx)) {
+              const polled = await luau(target, pollLuau(id), 'Server', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+              raw = polled.text;
+              if (raw === 'PENDING') { hiccups = 0; continue; }
+              if (!polled.isError || !TRANSIENT_ERROR.test(raw) || hiccups >= PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES || now() >= deadline) break;
+              hiccups++;
+              activity.decide({
+                constant: 'playtests.PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES', action: 'other', machine: machineOf(target), studio: target,
+                summary: `${label}: the play server did not answer a suite poll (${raw.split('\n')[0].slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}); trying again in ${round(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS / SECOND)} s (${hiccups} of at most ${PLAYTESTS_SCRIPTED_POLL_TRANSIENT_RETRIES})`,
+                detail: { suites: session, hiccups },
+              });
+              await sleep(PLAYTESTS_SCRIPTED_POLL_TRANSIENT_WAIT_MS);
+              raw = 'PENDING';
+            }
             halt(callCtx);
             let response = null;
             try { response = JSON.parse(raw); } catch { /* not JSON */ }
