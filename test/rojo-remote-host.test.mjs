@@ -88,7 +88,7 @@ test('a project added on the Mac is read and served there, over its SSH link; a 
   const rows = (id) => model.columns.find((c) => c.id === id).groups.flatMap((g) => g.rows);
   assert.deepEqual(rows('agent').filter((x) => x.kind === 'rojo').map((x) => x.id), [p.id]);
   assert.deepEqual(rows('win').filter((x) => x.kind === 'rojo'), []);
-  assert.deepEqual(model.syncs, [{ project: p.id, from: p.id, to: 'agent:mac', host: 'agent' }]);
+  assert.deepEqual(model.syncs.map(({ link, ...s }) => s), [{ project: p.id, from: p.id, to: 'agent:mac', host: 'agent' }]);
 });
 
 test('a Studio on the hub reaches it over an SSH forward from the Mac (ssh -L); any other machine is refused naming ROJO_REMOTE_HOST_LINKS', async () => {
