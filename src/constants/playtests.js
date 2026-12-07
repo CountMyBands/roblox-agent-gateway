@@ -1385,6 +1385,26 @@ export const PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS = 400;
 export const PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS = 200;
 
 /**
+ * How often a run's copy that could not be stopped and closed is tried again (ms).
+ *
+ * Why: A run that broke on a dropped machine link could neither stop Play nor close its copy, and nothing tried again:
+ * the copy sat in Play for nearly 3 hours holding its Play turn, the idle sweep left it (it held Play), and every
+ * gateway update waited on it. The run stops Play and closes the copy again this often until it works.
+ * Learned from: run_586315a7, agent:4443fa90 left in Play from 21:12Z to 00:03Z (2026-12-06)
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS = 30_000;
+
+/**
+ * How long a run keeps trying to stop and close a copy it could not (ms).
+ *
+ * Why: Long enough for a machine whose link dropped to come back (the Mac took 18 minutes on 2026-12-06), short
+ * enough that a copy nobody can reach is left to a person; giving up is recorded in Activity.
+ * Applies to: run_playtest
+ */
+export const PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS = 3_600_000;
+
+/**
  * Harness boot problems shown in a run's answer.
  *
  * Why: The unit runner reports modules that failed to load; the first ten say what is wrong without flooding the answer.

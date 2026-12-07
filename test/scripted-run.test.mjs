@@ -25,6 +25,7 @@ import {
   PLAYTESTS_SCRIPTED_WARM_HANDOFF_MAX_PASSED, PLAYTESTS_SCRIPTED_SUITE_TIMEOUT_MS, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_MAX_CLIENTS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_SLOTS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_GRACE_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_EXIT_POLL_MS,
   PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS, PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_TRIES,
+  PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
 } from '../src/constants/playtests.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gateway-v3-scripted-'));
@@ -53,7 +54,7 @@ function makeRepo(root, { units = ['Alpha', 'Beta'], serverSuites = ['Round'], c
  * Fakes for every dep. studio(target, code, datamodel) may override an
  * execute_luau answer (return undefined for the default).
  */
-function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions } = {}) {
+function setup({ projects, open, studio, now, turn, dataDir, place, children, sessions, close, stopPlay } = {}) {
   const rules = createRegistry();
   const activity = new Activity(rules);
   const calls = [];
@@ -84,7 +85,13 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     tools: [
       { name: 'wait_for_playtest', async handler(args) { calls.push({ tool: 'wait_for_playtest', args }); return turn ? turn(args) : text({ ok: true, status: 'granted', ticket: 'pt_1' }); } },
       { name: 'set_emulated_device', async handler(args) { calls.push({ tool: 'set_emulated_device', args }); return text({ ok: true }); } },
-      { name: 'start_stop_play', async handler(args, callCtx) { calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' }); return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.'); } },
+      { name: 'start_stop_play', async handler(args, callCtx) {
+        calls.push({ tool: 'start_stop_play', args, hasForward: typeof callCtx?.forward === 'function' });
+        // stopPlay(target): a stop's own answer (a dropped machine link, say); undefined is the default answer.
+        const own = !args.is_start && stopPlay ? stopPlay(args.target_studio_id) : undefined;
+        if (own !== undefined) return own;
+        return text(args.is_start ? 'Started play. READY: Play mode is up.' : 'Stopped play. READY: Edit mode.');
+      } },
     ],
   };
   const forward = async (name, args, o) => {
@@ -141,7 +148,14 @@ function setup({ projects, open, studio, now, turn, dataDir, place, children, se
     }
   };
   const closed = [];
-  const closeStudio = async (args) => { calls.push({ tool: 'close_studio', args }); closed.push(args.target_studio_id); return { ok: true, closed: true }; };
+  // close(target): close_studio's own answer (a refusal or a dropped link); undefined closes it.
+  const closeStudio = async (args) => {
+    calls.push({ tool: 'close_studio', args });
+    const own = close ? close(args.target_studio_id) : undefined;
+    if (own !== undefined) return own;
+    closed.push(args.target_studio_id);
+    return { ok: true, closed: true };
+  };
   const sleeps = [];
   const reportDir = tmp();
   const feature = createFeature({
@@ -307,6 +321,72 @@ test('run_playtest: a turn not granted, a Play start that fails and a bad inject
   assert.match(b.value.error, /writing the tests into the copy failed: ERROR no PlayTest folder/);
   assert.ok(!badInject.calls.some((c) => c.tool === 'units'));
   assert.deepEqual(badInject.closed, ['agent:copy1']);
+});
+
+/** Lets background work (a stranded copy's retries, on the tests' instant sleep) run until cond holds. @param {() => boolean} cond */
+async function settled(cond) {
+  for (let i = 0; i < 500 && !cond(); i++) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: test polling bound
+  return cond();
+}
+
+test('run_playtest: a copy its run could not stop and close (the machine link dropped) is stopped and closed once the link is back, not left in Play', async () => {
+  const { projects } = oneProject(tmp());
+  // The link drops during the suites; it is back after the run has given up on the copy twice more.
+  let linkUp = false;
+  let closeTries = 0;
+  const dropped = text("Target 'agent:copy1' on machine 'agent' could not run 'start_stop_play': MCP error -32000: Connection closed", true);
+  const s = setup({
+    projects,
+    studio: (kind) => (kind === 'poll' ? text("could not run 'execute_luau': MCP error -32000: Connection closed", true) : undefined),
+    stopPlay: () => (linkUp ? undefined : dropped),
+    close: () => {
+      closeTries += 1;
+      if (closeTries >= 3) linkUp = true; // the machine reconnects while the run keeps trying
+      return linkUp ? undefined : { ok: false, status: 'refused', reason: 'playtest_running', error: 'An agent (run_playtest Game) holds a playtest turn there' };
+    },
+  });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.ok, false);
+  assert.deepEqual(s.closed, [], 'not closed while the link is down');
+  assert.ok(s.activity.list().some((e) => e.type === 'run-playtest' && /agent:copy1 .*could not be stopped and closed.*trying again every 30 s/.test(e.message)));
+
+  assert.ok(await settled(() => s.closed.includes('agent:copy1')), 'closed once the link was back');
+  // Every retry stops Play first, then closes: the copy can't close while a playtest turn is held there.
+  const tail = s.calls.filter((c) => c.tool === 'start_stop_play' || c.tool === 'close_studio').map((c) => (c.tool === 'close_studio' ? 'close' : c.args.is_start ? 'start' : 'stop'));
+  assert.deepEqual(tail, ['start', 'stop', 'close', 'stop', 'close', 'stop', 'close']);
+  assert.ok(s.sleeps.filter((ms) => ms === PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS).length >= 2);
+  const done = s.activity.list().find((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS');
+  assert.ok(done, 'the late close is recorded');
+  assert.match(done.summary, /Closed agent:copy1 .* on try 2: the run could not stop and close it when it ended/);
+});
+
+test('run_playtest: a stranded copy nobody can reach is given up on after PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, recorded', async () => {
+  const { projects } = oneProject(tmp());
+  let t = Date.parse('2026-12-06T21:00:00Z');
+  const s = setup({
+    projects,
+    now: () => t,
+    stopPlay: () => text('MCP error -32000: Connection closed', true),
+    close: () => { t += PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS / 2; return { ok: false, status: 'failed', error: "Could not list the Studios on 'agent': not connected" }; },
+  });
+  await s.run({ project: 'Game', unit: false });
+  assert.ok(await settled(() => s.activity.list().some((e) => e.kind === 'decision' && e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS')));
+  const gaveUp = s.activity.list().find((e) => e.constant === 'playtests.PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS');
+  assert.match(gaveUp.summary, /Gave up closing agent:copy1 .* after 2 tries: Could not list the Studios on 'agent'/);
+  const closes = s.calls.filter((c) => c.tool === 'close_studio').length;
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve)); // not-a-rule: settle
+  assert.equal(s.calls.filter((c) => c.tool === 'close_studio').length, closes, 'no more tries after giving up');
+});
+
+test('run_playtest: a copy still in Play after its run (the stop failed) is never kept warm', async () => {
+  const { projects } = oneProject(tmp());
+  let stops = 0;
+  // The first stop fails (link blip), the retry's stop works: a passing run whose copy could not leave Play.
+  const s = setup({ projects, place: () => ({ sha256: 'aa' }), stopPlay: () => (++stops === 1 ? text('MCP error -32001: Request timed out', true) : undefined) });
+  const { value } = await s.run({ project: 'Game', unit: false });
+  assert.equal(value.kept_warm, undefined);
+  assert.deepEqual(s.closed, ['agent:copy1']);
+  assert.ok(s.activity.list().some((e) => e.kind === 'decision' && /not kept warm: Play could not be stopped in it/.test(e.summary)));
 });
 
 test('run_playtest: a copy that does not open is reported and nothing is closed', async () => {

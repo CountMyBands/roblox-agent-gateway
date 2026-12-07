@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fill, textOf } from '../../core/text.js';
 import {
-  PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS,
+  PLAYTESTS_SCRIPTED_ALL_MEANS_ONE_PER_REPO, PLAYTESTS_SCRIPTED_BOOT_PROBLEMS_SHOWN, PLAYTESTS_SCRIPTED_BOOT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS, PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS, PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS,
   PLAYTESTS_SCRIPTED_COPY_OPEN_WAIT_SECONDS, PLAYTESTS_SCRIPTED_DEFAULT_COPIES, PLAYTESTS_SCRIPTED_DESCRIPTION_HINT, PLAYTESTS_SCRIPTED_ERRORS_FROM_BEFORE_PLAY_SECONDS,
   PLAYTESTS_SCRIPTED_FAILURE_MESSAGE_CHARS, PLAYTESTS_SCRIPTED_INJECT_FAILURE_CHARS, PLAYTESTS_SCRIPTED_INJECT_TIMEOUT_MS, PLAYTESTS_SCRIPTED_LOGS_TIMEOUT_MS,
   PLAYTESTS_SCRIPTED_MAX_COPIES, PLAYTESTS_SCRIPTED_MAX_ERRORS, PLAYTESTS_SCRIPTED_OPEN_GAP_MS, PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS, PLAYTESTS_SCRIPTED_QUOTE_CHARS,
@@ -458,13 +458,66 @@ export function createFeature(ctx) {
       constant: 'playtests.PLAYTESTS_SCRIPTED_KEEP_WARM_MS', action: 'close', machine: machineOf(target), studio: target,
       summary: `Closing ${target}: ${why ?? `${label} is done with it`}`, detail: { label },
     });
+    const failed = await tryClose(target);
+    openCopies.delete(target);
+    if (failed) {
+      activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `closing the copy failed: ${failed.slice(0, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS)}` });
+      strand(target, label, failed);
+    }
+  }
+
+  /** Closes a copy; answers why it failed, or null once it closed. @param {string} target @returns {Promise<string|null>} */
+  async function tryClose(target) {
     let reply;
     try { reply = await need('closeStudio')({ target_studio_id: target }); } catch (e) { reply = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
-    openCopies.delete(target);
-    if (errorOf(reply)) {
-      const why = reply?.content ? textOf(reply) : String(reply?.error ?? '');
-      activity.event({ type: 'run-playtest', machine: machineOf(target), studio: target, message: `closing the copy failed: ${why.slice(0, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS)}` });
-    }
+    if (!errorOf(reply)) return null;
+    return (reply?.content ? textOf(reply) : String(reply?.error ?? '')) || 'no answer';
+  }
+
+  // ------------------------------------------------------------ stranded copies
+  // A copy the run could not stop or close (its machine's link dropped mid-run) is tried again every
+  // PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS: stop Play, then close, until it closes or PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS
+  // passes. Left alone it held Play and its turn for hours, and every gateway update waited on it (2026-12-06).
+
+  /** @type {Map<string, {label: string, since: number, tries: number}>} */
+  const stranded = new Map();
+  /** @param {string} target @param {string} label @param {string} why */
+  function strand(target, label, why) {
+    if (stranded.has(target) || stopping) return;
+    const entry = { label, since: now(), tries: 0 };
+    stranded.set(target, entry);
+    activity.event({
+      type: 'run-playtest', machine: machineOf(target), studio: target,
+      message: `${target} (${label}) could not be stopped and closed (${why.slice(0, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS)}); trying again every ${PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS / SECOND} s`,
+    });
+    void (async () => {
+      while (stranded.get(target) === entry && !stopping) {
+        await sleep(PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS);
+        if (stranded.get(target) !== entry || stopping) return;
+        entry.tries += 1;
+        // Play first: the copy can't close while a playtest turn is held there (STUDIO_CLOSE_NOT_DURING_PLAYTEST).
+        await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
+        const failed = await tryClose(target);
+        if (!failed) {
+          stranded.delete(target);
+          activity.decide({
+            constant: 'playtests.PLAYTESTS_SCRIPTED_STRANDED_RETRY_MS', action: 'close', machine: machineOf(target), studio: target,
+            summary: `Closed ${target} (${label}) on try ${entry.tries}: the run could not stop and close it when it ended`,
+            detail: { label, tries: entry.tries, strandedMs: now() - entry.since },
+          });
+          return;
+        }
+        if (now() - entry.since >= PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS) {
+          stranded.delete(target);
+          activity.decide({
+            constant: 'playtests.PLAYTESTS_SCRIPTED_STRANDED_GIVE_UP_MS', action: 'skip', machine: machineOf(target), studio: target,
+            summary: `Gave up closing ${target} (${label}) after ${entry.tries} tries: ${failed.slice(0, PLAYTESTS_SCRIPTED_CLOSE_FAILURE_CHARS)}`,
+            detail: { label, tries: entry.tries },
+          });
+          return;
+        }
+      }
+    })();
   }
 
   // ------------------------------------------------------------ warm copies
@@ -529,6 +582,7 @@ export function createFeature(ctx) {
     if (!(PLAYTESTS_SCRIPTED_KEEP_WARM_MS > 0)) return 'warm copies are off';
     if (stopping) return 'the gateway is stopping';
     if (out.error) return 'the run broke';
+    if (out.playNotStopped) return 'Play could not be stopped in it';
     if (out.suiteReport?.Cases?.some((/** @type {{Suite?: string}} */ c) => c.Suite === '(harness)')) return 'its harness did not answer';
     if (!sha256) return 'what it was made from is unknown';
     if (runs >= PLAYTESTS_SCRIPTED_WARM_MAX_RUNS) return `it served ${runs} runs, the most`;
@@ -956,7 +1010,9 @@ export function createFeature(ctx) {
           }
           logged.push(...errors);
         } finally {
-          await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
+          const stopped = await callPlay('start_stop_play', { target_studio_id: target, is_start: false }).catch(() => null);
+          // Still in Play (the machine's link dropped): never kept warm; closing it retries the stop (strand).
+          if (!stopped || stopped.isError) out.playNotStopped = true;
           lap('stop');
         }
       }
@@ -1460,8 +1516,10 @@ export function createFeature(ctx) {
       stopping = true;
       for (const entry of warm.splice(0)) if (entry.timer) clearTimeout(entry.timer);
       await flushRuns();
-      if (!openCopies.size || !deps.closeStudio) return;
-      const closing = Promise.all([...openCopies].map((target) => closeCopy(target, 'run_playtest (gateway stopping)').catch(() => {})));
+      const left = [...openCopies, ...stranded.keys()];
+      stranded.clear();
+      if (!left.length || !deps.closeStudio) return;
+      const closing = Promise.all(left.map((target) => closeCopy(target, 'run_playtest (gateway stopping)').catch(() => {})));
       /** @type {NodeJS.Timeout|undefined} */
       let timer;
       await Promise.race([closing, new Promise((resolve) => { timer = setTimeout(resolve, PLAYTESTS_SCRIPTED_SHUTDOWN_WAIT_MS); timer.unref?.(); })]);
