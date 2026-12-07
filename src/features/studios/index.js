@@ -25,7 +25,7 @@ import { createPlaces } from './places.js';
 import { cleanPlaceName, describeUnknownStudio, resolveStudios, stripPlaceIdSuffix } from './identity.js';
 import { agentPlay, agentPlayNote } from '../playtests/agentPlay.js';
 import {
-  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
+  HEALTH_ALL_STUCK_RESTART_COOLDOWN_MS, HEALTH_CLOSED_WINDOW_HIDE_MS, HEALTH_FORGET_UNLISTED, HEALTH_IGNORE_TIMEOUT_WHILE_BUSY, HEALTH_LIST_TIMEOUT_MS, HEALTH_MAP_LIST_REFRESH_MS, HEALTH_MARKED_QUARANTINED_TEXT,
   HEALTH_MARKED_UNRESPONSIVE_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_PLACES_FIRST_LIST_WAIT_MS, HEALTH_PLACES_REFRESH_MS,
   HEALTH_PLACES_SKIP_BUSY_STUDIOS, HEALTH_PROCESS_LIST_CACHE_MS, HEALTH_PROCESS_LIST_RETRY_MS, HEALTH_QUARANTINE_UNTIL_TEXT, HEALTH_UNRESPONSIVE_LISTED_TEXT,
   HEALTH_UNRESPONSIVE_NOT_LISTED_TEXT, HEALTH_UNRESPONSIVE_RECHECKING_TEXT, HEALTH_UNRESPONSIVE_UNTIL_TEXT,
@@ -134,6 +134,8 @@ export function createFeature(ctx) {
   const closedAt = new Map();
   /** @type {Map<string, number>} machine → when its Studio list was last noted (HEALTH_MAP_LIST_REFRESH_MS) */
   const listedAt = new Map();
+  /** @type {Map<string, number>} machine → when a Studio list from it last came back (never set just for asking) */
+  const answeredAt = new Map();
 
   /** A window the gateway closed a moment ago: its machine's list is not believed about it yet. @param {string} fullId */
   const recentlyClosed = (fullId) => {
@@ -258,7 +260,7 @@ export function createFeature(ctx) {
       const list = parseListed(await backend.call(LIST_TOOL, {}, HEALTH_LIST_TIMEOUT_MS));
       if (list) {
         noteListed(t.machine, list);
-        if (!list.some((s) => s.id === t.studioId)) return 'skipped'; // forgotten by noteListed
+        if (!list.some((s) => s.id === t.studioId)) { health.forget(fullId); return 'skipped'; } // gone: nothing to re-check (HEALTH_FORGET_UNLISTED)
       }
     } catch {
       return 'skipped';
@@ -431,6 +433,7 @@ export function createFeature(ctx) {
     const previous = listed.get(machine) || new Map();
     const current = new Map();
     listedAt.set(machine, clock.now());
+    answeredAt.set(machine, Date.now()); // wall time, as its link's connectedAt
     for (const s of studios) {
       const fullId = `${machine}:${s.id}`;
       if (recentlyClosed(fullId)) continue;
@@ -439,6 +442,15 @@ export function createFeature(ctx) {
     listed.set(machine, current);
     for (const fullId of previous.keys()) if (!current.has(fullId)) forget(fullId);
     for (const fullId of places.ids()) if (fullId.startsWith(`${machine}:`) && !current.has(fullId)) places.forget(fullId);
+    // HEALTH_FORGET_UNLISTED: a call that timed out after its window left the list (closed while the call ran) marked a
+    // Studio nobody lists; the machine's list is the truth, so its "not answering" record goes too.
+    if (HEALTH_FORGET_UNLISTED) {
+      for (const h of health.summary()) {
+        if (machineOf(h.targetStudioId) !== machine || current.has(h.targetStudioId)) continue;
+        health.forget(h.targetStudioId);
+        activity.event({ type: 'health', machine, studio: h.targetStudioId, message: `no longer watched for answers: ${machine} doesn't list it (closed since its '${h.lastTool ?? 'call'}' timed out)` });
+      }
+    }
   }
 
   /**
@@ -939,6 +951,15 @@ export function createFeature(ctx) {
     ownerOf, guardCall, blockedResult, timeoutAnswer, markedText, unresponsiveText, callStudio, rawCall, busyWhile, windowOpenedAt,
     /** @param {string} fullId */
     machine: (fullId) => { const m = machineOf(fullId); return m ? backendOf(m) ?? null : null; },
+    /**
+     * Has the machine's Studio list come back since its link last came up? false right after a deploy or a reconnect,
+     * until the first list (Devices: "Looking for Studios…" rather than "No Studio open").
+     * @param {string} machine
+     */
+    windowsListed: (machine) => {
+      const b = backendOf(machine);
+      return Boolean(b?.connectedAt && (answeredAt.get(machine) ?? 0) >= b.connectedAt);
+    },
     /** @param {string} fullId @returns {number|null} */
     listedSince: (fullId) => { const m = machineOf(fullId); return (m && listed.get(m)?.get(fullId)?.firstSeenAt) || null; },
     /** @param {string} fullId @returns {number|null} */

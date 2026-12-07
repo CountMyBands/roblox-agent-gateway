@@ -30,6 +30,8 @@
 //                 so), the Laptop's last Studio closed on the login dialog (no Studio open there now), and the
 //                 Build PC's Studio account (read from an old log) has Studio's MCP server off in its settings file
 //                 while its Studios are listed through MCP.
+//   --stale-state  the "Wave 3 check" copy stops answering; with --machines 6, Build PC's link drops after its
+//                 windows were listed (what Devices may still claim once a machine went away).
 //   --url-file    also writes the URLs there as JSON (tokens only there, never printed):
 //                 {base, admin, device, devicePort, imac: {dashboard, connect, mcp}}
 //                 imac.dashboard: the hub's dashboard as Studio-iMac sees it (view-only), on the device port;
@@ -58,6 +60,7 @@ const args = process.argv.slice(2);
 const opt = (/** @type {string} */ name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const SIX = Number(opt('--machines') ?? 3) >= 6;
 const OBSERVE = args.includes('--observe');
+const STALE_STATE = args.includes('--stale-state');
 const STALE = SIX && args.includes('--stale-sign-in');
 const URL_FILE = opt('--url-file');
 const PORT = opt('--port') ? Number(opt('--port')) : 0;
@@ -466,6 +469,17 @@ try {
 } catch (e) {
   console.error(`demo: seeding failed: ${e instanceof Error ? e.stack : e}`);
   await stop(1);
+}
+
+// --stale-state (2026-12-07 sweep): the "Wave 3 check" copy stops answering (an execute_luau that ran long), and, with
+// --machines 6, Build PC's link drops after its windows were listed (edu's reboot). Devices shows the copy grey and Build PC
+// with "Can't see its Studios" (HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_MAP_WINDOWS_NEED_LINK).
+if (STALE_STATE) {
+  const stuck = () => gw.features.studios.studios.healthMonitor.timedOut('agent:wave3', { error: 'MCP error -32001: Request timed out', tool: 'execute_luau', severe: true });
+  stuck();
+  setInterval(stuck, 3000).unref?.();
+  const build = gw.backends.get('build');
+  if (build) { await build.stop(); build.halted = true; } // stays down: nothing reconnects it
 }
 
 // Keep the "Wave 3 check" copy about 6 minutes from closing, and the Studio list fresh.

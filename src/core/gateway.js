@@ -467,7 +467,7 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   const deviceHealth = createDeviceHealth({
     activity, ...(deps.now ? { now: deps.now } : {}),
     windows: () => S.snapshot().map((s) => ({
-      id: s.target_studio_id, machine: s.machine, notAnswering: s.health?.state !== 'ok',
+      id: s.target_studio_id, machine: s.machine, notAnswering: s.health?.state !== 'ok', testCopy: Boolean(s.testCopy),
       pluginProblem: rojo.api.pluginProblem?.(s.target_studio_id) ?? null, relay: transfer.studioRelaySummary(s.target_studio_id),
     })),
     machines: () => [...router.backends.values()].map((b) => {

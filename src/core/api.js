@@ -21,6 +21,7 @@ import { TOOLS_LEGACY_HIDDEN, TOOLS_MACHINE_ARGUMENT, TOOLS_PLAIN_NAMES, TOOLS_S
 import { TEST_COPIES_IDLE_CLOSE_MINUTES } from '../constants/testCopies.js';
 import { DEVICES_UPDATES_CHECK_MINUTES, DEVICES_UPDATES_HOLD_BELOW } from '../constants/devices.js';
 import { SIGN_IN_SIGNED_OUT_NEEDS_OPEN_STUDIO } from '../constants/signIn.js';
+import { HEALTH_MAP_WINDOWS_NEED_LINK } from '../constants/health.js';
 
 /**
  * @typedef {import('../rules/registry.js').Registry} Registry
@@ -224,9 +225,12 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     // HEALTH_MAP_LIST_REFRESH_MS: windows that closed on their own leave the map within a few seconds.
     studios.studios.refreshListsInBackground?.();
     const hub = router.hub();
-    const listed = studios.studios.snapshot();
+    // HEALTH_MAP_WINDOWS_NEED_LINK: a machine's windows and copies show only while its link is up (what it listed before
+    // the link dropped may be long gone: a reboot); its card says "Can't see its Studios" meanwhile.
+    const linkUp = (/** @type {string} */ machine) => !HEALTH_MAP_WINDOWS_NEED_LINK || router.backends.get(machine)?.state === 'connected';
+    const listed = studios.studios.snapshot().filter((s) => linkUp(s.machine));
     // Each copy's idle-close time (TEST_COPIES_IDLE_CLOSE_MINUTES after its last call), for "Closes in N min".
-    const copies = testCopies.copies.list().map((c) => ({
+    const copies = testCopies.copies.list().filter((c) => linkUp(c.machine)).map((c) => ({
       ...c, closesAt: c.state === 'open' && TEST_COPIES_IDLE_CLOSE_MINUTES > 0 ? new Date(Date.parse(c.lastUsedAt) + TEST_COPIES_IDLE_CLOSE_MINUTES * 60 * 1000).toISOString() : null,
     }));
     const signedIn = signIn.watch.summary();
@@ -347,6 +351,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
         // A few words on why the link is down ("SSH timed out"), or null (MACHINES_LINK_DOWN_WORDS).
         downReason: b.state === 'connected' ? null : b.downReason?.() ?? null,
         ...(pairing.get(b.id) ?? {}),
+        // Its Studio list came back since the link came up (HEALTH_MAP_WINDOWS_NEED_LINK); false: "Looking for Studios…".
+        windowsListed: b.state === 'connected' ? studios.studios.windowsListed?.(b.id) ?? true : false,
         testCopiesMax: rules.get('testCopies.maxPerMachine', { machine: b.id }),
         // Test copies open or being made there (never a copy built with open: false, nor a reference copy).
         testCopiesOpen: testCopies.copies.openCount?.(b.id, { kind: 'test' }) ?? null,

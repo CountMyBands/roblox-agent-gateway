@@ -7,7 +7,7 @@
 //   machine: mcpDisconnected (the gateway can't reach it), relayMisconfigured (the hub refused its app's device
 //            protocol), mcpOff (Studio's MCP server off for the signed-in account), copiesNotConnecting
 import {
-  HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_MACHINE_DOWN, HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY,
+  HEALTH_STATUS_CHECK_EVERY_MS, HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET, HEALTH_STATUS_MACHINE_DOWN, HEALTH_STATUS_MACHINE_DOWN_TEXT, HEALTH_STATUS_RELAY,
   HEALTH_STATUS_WINDOW_NOT_ANSWERING, HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT,
 } from '../../constants/health.js';
 import { DEVICES_PROTOCOL_VERSION, DEVICES_PROTOCOL_VERSION_TEXT } from '../../constants/devices.js';
@@ -25,6 +25,7 @@ import { fill } from '../../core/text.js';
  * @property {string} id
  * @property {string} machine
  * @property {boolean} notAnswering                 the studios feature's health: not 'ok'
+ * @property {boolean} [testCopy]                   a test copy (the gateway closes it when it stops answering)
  * @property {{reason: string, text: string}|null} [pluginProblem]  the Rojo feature's (ROJO_PLUGIN_OLD_WINDOW_SEEN_MS)
  * @property {{mode: string|null, reason?: string, cause?: string|null, fix?: string|null}|null} [relay]  the transfer feature's relay check
  *
@@ -48,7 +49,8 @@ const LABEL = {
 export function windowProblems(w) {
   /** @type {Problem[]} */
   const out = [];
-  if (HEALTH_STATUS_WINDOW_NOT_ANSWERING && w.notAnswering) out.push({ reason: 'mcpDisconnected', text: HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT, fix: 'restart' });
+  // HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering is closed by the gateway itself, not the user.
+  if (HEALTH_STATUS_WINDOW_NOT_ANSWERING && w.notAnswering && !(HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET && w.testCopy)) out.push({ reason: 'mcpDisconnected', text: HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT, fix: 'restart' });
   if (w.pluginProblem) out.push({ reason: 'pluginOld', text: w.pluginProblem.text, fix: 'restart' });
   if (HEALTH_STATUS_RELAY && w.relay?.mode === 'inline') out.push({ reason: 'relayMisconfigured', text: String(w.relay.fix || w.relay.reason || "This Studio can't reach the copy relay over HTTP."), fix: null });
   return out;

@@ -52,7 +52,7 @@ A tool with `extendsStudioTool: true` has the same name as a Studio tool:
    - Use `studios.timeoutAnswer(fullId, name) ?? <current text>`. get_studio_state answers with the known state.
    - Pass `marked: studios.markedText(fullId)` instead of `''`.
 2. **Hint on mid-transition errors:** run every forwarded Studio result through `await playtests.playtests.decorateResult({ fullId, args, result })`.
-3. **Studio lists from elsewhere:** if other code calls `router.listStudios()`, also call `studios.noteListed(machine, [{id, name}])`, so closed windows are forgotten. The playtest queue and Rojo leases learn of them through `studios.onGone(fn)`.
+3. **Studio lists from elsewhere:** if other code calls `router.listStudios()`, also call `studios.noteListed(machine, [{id, name}])`, so closed windows are forgotten. A list also drops the health record of every Studio on that machine it leaves out (HEALTH_FORGET_UNLISTED), so a call that timed out after its window closed never leaves an "unresponsive" ghost. The playtest queue and Rojo leases learn of them through `studios.onGone(fn)`.
 4. **Rule changes:** after any `store.set`, call `playtests.playtests.rulesChanged()`. Tickets on Studios whose agent Play was just turned off end at once. The watcher also catches them within `PLAYTESTS_QUEUE_POLL_MS`.
 5. **Order:** `tools.disabled` / observe-mode refusals stay in the router, before these tools. `start_stop_play` is not read-only. The queue also refuses where `start_stop_play` is turned off (`tools.disabled`, everywhere or on that machine; v3's own rule for it, `playtests.agentPlay`, was retired 2026-12-04).
 
@@ -70,6 +70,7 @@ Lookups below ask no Studio unless marked *(asks)*.
 | `busy(fullId)` | calls in flight |
 | `lastCallAt(fullId)` | ms of the last call started through the guard, or null |
 | `listedSince(fullId)` | ms when the gateway first listed it |
+| `windowsListed(machine)` | its Studio list came back since its link last came up (Devices: "Looking for Studios…" until then) |
 | `windowOpenedAt(fullId)` | `{at, from: 'launch'\|'listed'\|'beforeGateway'\|null}` |
 | `windowAgeMs(fullId)` | ms since it opened, or null |
 | `health(fullId)` / `healthSummary()` | `{state:'ok'}` or `{state:'unresponsive', since, lastError, lastTool, strikes, quarantined, quarantinedUntil?}` |

@@ -104,6 +104,7 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
                downReason,       // a few words on why the link is down ('SSH timed out'; MACHINES_LINK_DOWN_WORDS), or null
                reason?, reasonSince?,   // a machine paired by code that is down because of its pairing, so Devices says "Pair again" (absent otherwise):
                                  // 'pairingRejected' = the hub refused its app's token (reasonSince: when, ISO); 'pairingMissing' = the hub keeps no token for it (reasonSince: null)
+               windowsListed,    // its Studio list came back since the link came up (false while down, and right after a deploy or reconnect: "Looking for Studios…")
                testCopiesMax,    // testCopies.maxPerMachine here ("Test copies at once": agents' and run_playtest's copies together)
                testCopiesOpen,   // test copies open or being made there (never one built with open: false, nor a reference copy): the card's "N of max"
                referenceCopiesOpen,   // reference copies open there (TEST_COPIES_REFERENCE_COPIES): not in testCopiesOpen, but the limit counts them too
@@ -131,7 +132,7 @@ Add a machine's routes answer a refusal as one plain line the window shows as is
 }
 ```
 
-A project's key is the place id when it is known, otherwise the Rojo project's name. Studios with neither are grouped under `key: null`. A test copy is named by its `purpose`, the agent's `purpose` argument or else the call's intent, and never "Test copy". Studios come from the studios feature's caches (`snapshot()`), so reading the map never asks a Studio anything.
+A project's key is the place id when it is known, otherwise the Rojo project's name. Studios with neither are grouped under `key: null`. A test copy is named by its `purpose`, the agent's `purpose` argument or else the call's intent, and never "Test copy". Studios come from the studios feature's caches (`snapshot()`), so reading the map never asks a Studio anything. A machine whose link is down has no `studios` or `testCopies` rows (HEALTH_MAP_WINDOWS_NEED_LINK): what it listed before the drop may be gone, and its card says "Can't see its Studios". A test copy that stops answering has no `health` (HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET): the gateway closes it, so Devices shows it grey.
 
 ## The device port
 

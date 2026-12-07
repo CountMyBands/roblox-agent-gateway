@@ -191,7 +191,10 @@ export function playSessionNote(sessions) {
  * @returns {{word: string, tip: string, tone: 'use'|'crit'|'idle'|'plain'}}
  */
 export function windowStatus(studio, { copy = null, now }) {
-  if (studio && (studio.status === 'quarantined' || studio.status === 'unresponsive')) return { word: 'Not answering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
+  const notAnswering = studio && (studio.status === 'quarantined' || studio.status === 'unresponsive');
+  // A test copy that stops answering is the gateway's to close, not the user's (HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET): grey.
+  if (notAnswering && (copy || studio.testCopy || studio.kind === 'testCopy')) return { word: 'Not answering', tip: 'This copy stopped answering. The gateway closes it if it stays that way.', tone: 'idle' };
+  if (notAnswering) return { word: 'Not answering', tip: 'This Studio stopped answering: the gateway holds calls to it for now', tone: 'crit' };
   // health (Devices-health back end): the worst of MCP disconnected / old plugin / relay misconfigured, one plain sentence.
   if (studio?.health?.reason) {
     const word = HEALTH_WORDS[studio.health.reason] ?? 'Needs attention';
@@ -217,6 +220,17 @@ export function windowStatus(studio, { copy = null, now }) {
   }
   if (studio && !studio.lastAgentCallAt && isUserOwned(studio)) return { ...STATUS.yours, tone: 'plain' };
   return { ...STATUS.idle, tone: 'idle' };
+}
+
+/**
+ * A machine card with nothing on it: why. Its link is down ("Can't see its Studios"), its Studios weren't listed yet
+ * since the link came up (windowsListed false, HEALTH_MAP_WINDOWS_NEED_LINK: right after a deploy or reconnect), or none is open.
+ * @param {*} m a /api/devices-map machine @param {{offline?: boolean}} st
+ */
+export function emptyCardText(m, st) {
+  if (st?.offline) return "Can't see its Studios";
+  if (m?.windowsListed === false) return 'Looking for Studios…';
+  return 'No Studio open';
 }
 
 /** True when /api/devices-map reports a broken or missing pairing for a code-paired machine. @param {string|null|undefined} reason */
@@ -1506,7 +1520,7 @@ export async function mount(ctx) {
           // At its limit the count stays grey: nothing for the user to do, the next copy waits its turn (calm UI, the user 2026-12-07 "why does this say 2/2").
           h('div', { class: 'dv-ghead' }, h('span', null, g.name), g.count ? h('span', { class: 'dv-gcount', title: g.countTip || (g.full ? 'At its limit: the next copy waits its turn' : null) }, g.count) : null),
           g.rows.map((r) => mapRow(r))))
-          : h('div', { class: 'dv-none' }, st.offline ? "Can't see its Studios" : 'No Studio open')));
+          : h('div', { class: 'dv-none' }, emptyCardText(c.machine, st))));
   }
 
   function mapRow(r) {

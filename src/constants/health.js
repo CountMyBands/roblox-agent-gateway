@@ -382,6 +382,32 @@ export const HEALTH_CLOSED_WINDOW_HIDE_MS = 30_000;
 export const HEALTH_MAP_LIST_REFRESH_MS = 4000;
 
 /**
+ * A Studio its machine no longer lists stops being "not answering": each list of a machine drops the health record of
+ * every Studio on it that the list leaves out, and a re-check that finds the Studio unlisted drops it at once.
+ *
+ * Why: A call that times out after its window closed (an execute_luau still running when the test copy closed) marked
+ * a Studio nobody listed. Records were only dropped when a listed Studio left the list, so this one stayed
+ * "unresponsive" for good: gateway_status counted it on its machine, test copies' unresponsive sweep saw it, and its
+ * re-check said "skipped" every 15 s forever (home:666cae74 from 13:12Z and edu:0c7d1c21 from 14:33Z, 2026-12-07; StudioMCP had
+ * logged "Bound studio … disconnected" 35 s before the timeout).
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: gateway_status (unresponsiveStudios), list_roblox_studios, Devices, test copies' unresponsive sweep
+ */
+export const HEALTH_FORGET_UNLISTED = true;
+
+/**
+ * The Devices map shows a machine's Studio windows only while its link is up.
+ *
+ * Why: A machine's Studio list is what its Studio MCP said before the link dropped. After a reboot (edu, 2026-12-07) or a
+ * dropped SSH link the map kept those windows, "idle" or "Yours", as if they were still open, and a test copy there
+ * kept "Closes in N min". While the link is down the card says "Can't see its Studios"; the windows come back from the
+ * first list once it reconnects (the gateway still remembers them, with their age, for that list).
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: Devices (GET /api/devices-map studios, testCopies, machines[].projects)
+ */
+export const HEALTH_MAP_WINDOWS_NEED_LINK = true;
+
+/**
  * How long a newly connected unnamed Studio is described as "Opening Studio" on Devices (seconds).
  *
  * Why: A Studio still booting its place has no title yet; naming it plainly until its first place read finishes avoids raw target ids and "Unidentified" noise.
@@ -470,6 +496,17 @@ export const HEALTH_STATUS_WINDOW_NOT_ANSWERING = true;
  * What Devices says for HEALTH_STATUS_WINDOW_NOT_ANSWERING.
  */
 export const HEALTH_STATUS_WINDOW_NOT_ANSWERING_TEXT = "Studio's MCP isn't answering in this window. Restart it.";
+
+/**
+ * A test copy that stops answering is grey "Not answering" on Devices, with no red, flag or Restart.
+ *
+ * Why: Nothing waits on the user there: the copy is an agent's, its calls fail fast, and the gateway closes it after
+ * TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES. Red is for what the user must act on (the user 2026-12-05: grey when fine, colour only
+ * when he must act); a busy playtest copy whose execute_luau ran long turned the card red with "MCP disconnected".
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: Devices (studios[].health, the window's status word)
+ */
+export const HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET = true;
 
 /**
  * A machine the gateway can't reach: its StudioMCP, its SSH link or its app is down.
