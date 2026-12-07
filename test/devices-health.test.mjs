@@ -12,7 +12,7 @@ import { createFakeWorld } from '../src/machines/placeHostFake.js';
 import { StudioMcpWatch, accountIsLive, logStartedAt, mcpServerOn, withMcpServerOn } from '../src/features/signIn/studioMcp.js';
 import { parseAccountScan, readLocalAccount, writeLocalSettings } from '../src/machines/hosts/common.js';
 import { macAssistantSettingsWrite, macStudioAccount } from '../src/machines/hosts/mac.js';
-import { SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
+import { SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ASSISTANT_SETTINGS_BACKUP_SUFFIX, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR } from '../src/constants/signIn.js';
 import { createRojoWorld } from '../src/features/rojo/fakes.js';
 import { ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_SECRET_HEADER } from '../src/constants/rojo.js';
 
@@ -169,6 +169,30 @@ test('SIGN_IN_STUDIO_MCP_OFF: off on a machine that is not a playtest machine, o
   const failed = await w.watch.check('agent', { maxAgeMs: 0 });
   assert.ok(failed.problem);
   assert.match(failed.why, /Permission denied/);
+});
+
+test('SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO: the alert shows only while a Studio is known to be open, and goes soon after the last one closes', async () => {
+  const s = await watchWorld({ playtest: [] });
+  s.mac.account = { userId: '42', settings: { 42: OFF } };
+  await s.watch.check('agent', { maxAgeMs: 0 });
+  assert.ok(s.watch.problem('agent'), 'a Studio is open there: the alert shows');
+  // The last Studio closes: the next look after SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS reads again, and the alert goes.
+  for (const pid of [...s.mac.processes.keys()]) s.mac.processes.delete(pid);
+  s.clock.advance(SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS - 1);
+  assert.ok(s.watch.problem('agent'), 'not read again yet');
+  assert.equal(s.watch.running.has('agent'), false);
+  s.clock.advance(1);
+  assert.ok(s.watch.problem('agent'), 'this look starts the read');
+  await s.watch.running.get('agent');
+  assert.equal(s.watch.problem('agent'), null);
+  assert.equal(s.watch.alertOf('agent'), null);
+  // A machine whose Studios can't be listed shows no alert (nothing says a Studio is open there).
+  const u = await watchWorld({ playtest: [] });
+  u.mac.account = { userId: '43', settings: { 43: OFF } };
+  u.mac.listStudioProcesses = undefined;
+  const st = await u.watch.check('agent', { maxAgeMs: 0 });
+  assert.equal(st.problem !== null, true, 'the setting is still known to be off');
+  assert.equal(u.watch.problem('agent'), null);
 });
 
 test('SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR: when something keeps turning it off, the gateway stops writing and raises the alert', async () => {

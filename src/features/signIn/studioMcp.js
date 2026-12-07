@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fill } from '../../core/text.js';
 import {
   SIGN_IN_ACCOUNT_CHANGED, SIGN_IN_ACCOUNT_CHANGED_TEXT, SIGN_IN_ACCOUNT_LOG_SLACK_MS, SIGN_IN_ACCOUNT_NAME_URL, SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO,
-  SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS,
+  SIGN_IN_REUSE_MS, SIGN_IN_STARTUP_DELAY_MS, SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO,
   SIGN_IN_STUDIO_MCP_CHECK_EVERY_MS, SIGN_IN_STUDIO_MCP_OFF, SIGN_IN_STUDIO_MCP_OFF_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON,
   SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND, SIGN_IN_STUDIO_MCP_TURN_ON_BY_HAND_TEXT, SIGN_IN_STUDIO_MCP_TURN_ON_PER_HOUR, SIGN_IN_STUDIO_MCP_TURN_ON_TEXT,
   SIGN_IN_STUDIO_MCP_WORKING_WINS,
@@ -42,6 +42,7 @@ import {
  * @property {string|null} error       the last check's failure
  * @property {boolean} [live]          the account came from a Studio open there now (SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO);
  *   false: no Studio is open, or only an older log named an account, so nothing about it is shown
+ * @property {boolean} [openKnown]     the machine's Studios were listed at this read (SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO)
  */
 
 const HOUR = 3_600_000; // not-a-rule: ms per hour
@@ -239,7 +240,7 @@ export class StudioMcpWatch {
       this.activity.event({ type: 'sign-in', machine, message: `Studio's MCP server is on for ${account} on ${label} again` });
     }
     /** @type {McpState} */
-    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null, live: true };
+    const state = { userId, account, enabled, problem, why, checkedAt: this.now(), since: problem ? previous?.problem ? previous.since : this.now() : null, error: null, live: true, openKnown: Array.isArray(processes) };
     this.states.set(machine, state);
     return state;
   }
@@ -331,7 +332,10 @@ export class StudioMcpWatch {
   problem(machine) {
     const s = this.states.get(machine);
     // SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO: an alert about an account no open Studio runs as stays quiet.
-    const problem = s?.live === false ? null : s?.problem ?? null;
+    let problem = s?.live === false ? null : s?.problem ?? null;
+    // SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO: shown only while a Studio is known to be open there, and read again soon.
+    if (problem && SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO && s?.openKnown !== true) problem = null;
+    if (problem && s && this.now() - s.checkedAt >= SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS && !this.running.has(machine)) void this.check(machine, { maxAgeMs: 0 });
     if (!problem || !this.#working(machine)) return problem;
     if (!this.running.has(machine)) void this.check(machine, { maxAgeMs: 0 });
     return null;

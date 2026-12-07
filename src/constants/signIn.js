@@ -387,6 +387,30 @@ export const SIGN_IN_ACCOUNT_ONLY_FROM_OPEN_STUDIO = true;
 export const SIGN_IN_ACCOUNT_LOG_SLACK_MS = 300_000;
 
 /**
+ * Devices' "Studio's MCP server is off" alert shows only while a Studio is known to be open on that machine: its
+ * Studios were listed at the last read and one runs. A machine whose Studios can't be listed shows none, and while
+ * the alert shows the machine is read again every SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS, so it goes within seconds of
+ * the last Studio closing. Turning the switch on (SIGN_IN_STUDIO_MCP_TURN_ON) is unchanged.
+ *
+ * Why: with no Studio open nothing can use Studio's MCP server, so a red alert there asks the user to fix nothing.
+ * Same for everyone: what Devices says.
+ * v2: none
+ * Learned from: 2026-12-07 the user: hide "MCP off" until a Studio opens
+ * Applies to: GET /api/devices-map (alerts, health)
+ */
+export const SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO = true;
+
+/**
+ * While Devices shows "Studio's MCP server is off", how soon (ms) the machine is read again
+ * (SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO).
+ *
+ * Why: the regular read comes every two minutes; one more small read while the alert shows clears it soon after the
+ *   last Studio closes or the switch is turned on.
+ * Applies to: SIGN_IN_STUDIO_MCP_OFF_NEEDS_OPEN_STUDIO
+ */
+export const SIGN_IN_STUDIO_MCP_ALERT_RECHECK_MS = 15_000;
+
+/**
  * How often each connected machine's account and MCP setting are read (ms).
  *
  * Why: One small file read and a few log heads per machine; often enough that a new account is fixed before the next test copy, which also checks right away when a copy fails.
