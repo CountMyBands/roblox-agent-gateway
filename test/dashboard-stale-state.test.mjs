@@ -14,8 +14,10 @@ import { Activity } from '../src/core/activity.js';
 import { Router } from '../src/core/router.js';
 import { createFeature } from '../src/features/studios/index.js';
 import { windowProblems } from '../src/features/deviceHealth/index.js';
-import { HEALTH_QUARANTINE_RECHECK_MS } from '../src/constants/health.js';
-import { mockMachine, startGateway } from './helpers.mjs';
+import { HEALTH_QUARANTINE_RECHECK_MS, HEALTH_STUDIO_DISCONNECT_PATTERNS } from '../src/constants/health.js';
+import { MOCK, mockMachine, startGateway, textOf } from './helpers.mjs';
+import { DEVICES_LIST_STATE_NOTES } from '../src/constants/devices.js';
+import { fill } from '../src/core/text.js';
 
 // The dashboard modules read location/sessionStorage when imported (api.js takes the token from the fragment).
 globalThis.location = /** @type {*} */ ({ hash: '', pathname: '/', search: '', origin: 'http://127.0.0.1:1', port: '1' });
@@ -73,13 +75,13 @@ function fakeClock(start = Date.parse('2026-12-07T13:12:00Z')) {
   };
 }
 
-function studiosOn(/** @type {*[]} */ backends) {
+function studiosOn(/** @type {*[]} */ backends, /** @type {*} */ hooks = {}) {
   const rules = createRegistry();
   rules.useValues({ global: {}, machines: {} });
   const activity = new Activity(rules);
   const router = new Router({ rules, activity, backends, mode: 'full' });
   const clock = fakeClock();
-  const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock } });
+  const feature = createFeature({ rules, activity, router, machines: router.backends, deps: { clock, hooks } });
   const list = async () => JSON.parse((await feature.tools[0].handler({})).content[0].text);
   return { activity, clock, studios: feature.studios, list };
 }
@@ -168,4 +170,70 @@ test("HEALTH_STATUS_COPY_NOT_ANSWERING_QUIET: a test copy that stops answering i
   assert.equal(asStudio.tone, 'idle');
   const own = windowStatus({ status: 'quarantined', owner: 'user' }, { now });
   assert.deepEqual([own.word, own.tone], ['Not answering', 'crit']);
+});
+
+test("DEVICES_LIST_STATE_NOTES: list_devices never reads as a machine being down when only its app isn't paired (home, 2026-12-07)", async (t) => {
+  const ssh = (/** @type {string} */ id) => mockMachine(id, {}, { transport: { kind: 'ssh', command: process.execPath, args: [MOCK], env: { MOCK_NAME: id } } });
+  const m = await startGateway([mockMachine('win'), ssh('home'), ssh('edu')]);
+  t.after(() => m.close());
+  const edu = m.gw.backends.get('edu');
+  await edu.stop();
+  edu.halted = true;
+  const body = JSON.parse(textOf(await m.call('list_devices', {})));
+  const by = (/** @type {string} */ id) => body.devices.find((/** @type {*} */ d) => d.name === id);
+  assert.deepEqual([by('home').state, by('home').studio, by('home').note], ['not_paired', 'connected', DEVICES_LIST_STATE_NOTES.notPaired]);
+  assert.deepEqual([by('edu').studio, by('edu').note], ['down', fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio: 'down' })]);
+  assert.deepEqual([by('win').state, by('win').studio, by('win').note], ['connected', 'connected', undefined]);
+  assert.deepEqual([body.connected, body.appsConnected, body.total], [2, 1, 3], 'connected: machines whose Studio works (win, home)');
+  assert.equal(JSON.stringify(body).includes('not_installed'), false);
+  // machine_screenshot names the app, not the machine, as what is missing.
+  const shot = await m.call('machine_screenshot', { machine: 'home' });
+  assert.equal(shot.isError, true);
+  assert.match(textOf(shot), /'home' has no Roblox Agent Gateway app connected \(its Studio may still be reached over SSH/);
+});
+
+test("HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: a call to a Studio that disconnects ends at once with \"disconnected\", not a 35 s timeout (edu:0c7d1c21, 2026-12-07)", async (t) => {
+  const id = '0c7d1c21-2ece-475a-a379-4af85d7f6f19';
+  const studios = JSON.stringify([{ id, name: 'Jungle Base (test copy)', dropsAfterMs: 300, dropsOnCode: 'agent-read' }, { id: 'keep', name: 'Hollow Game' }]);
+  const m = await startGateway([mockMachine('win'), mockMachine('edu', { MOCK_STUDIOS: studios })]);
+  t.after(() => m.close());
+  await m.call('list_roblox_studios', {});
+  const started = Date.now();
+  const out = await m.call('execute_luau', { target_studio_id: `edu:${id}`, datamodel_type: 'Edit', code: 'return "agent-read"', intent: 'Read a value from the copy' });
+  const took = Date.now() - started;
+  assert.equal(out.isError, true);
+  assert.ok(textOf(out).startsWith(`Studio edu:${id} disconnected from edu's Studio MCP while 'execute_luau' ran (`), textOf(out));
+  assert.match(textOf(out), / s in\): it closed, crashed or dropped its connection, so no answer can come\./);
+  assert.match(textOf(out), /\(fixed in code: health\.HEALTH_END_CALLS_ON_STUDIO_DISCONNECT\)/);
+  assert.ok(took < 10_000, `ended in ${took} ms, not at the call's time limit`);
+  const studiosFeature = m.gw.features.studios.studios;
+  assert.equal(studiosFeature.isUnresponsive(`edu:${id}`), false, 'no strike: it did not time out');
+  // The machine's list is read again at once: the window is gone without waiting for the next map read.
+  for (let i = 0; i < 50 && studiosFeature.isListed(`edu:${id}`); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(studiosFeature.isListed(`edu:${id}`), false);
+  assert.equal(studiosFeature.isListed('edu:keep'), true);
+  const activity = await m.activity();
+  assert.ok(activity.some((/** @type {*} */ e) => e.kind === 'event' && e.type === 'health' && /ended 'execute_luau' at once/.test(e.message)));
+  assert.equal(activity.some((/** @type {*} */ e) => e.kind === 'decision' && e.constant === 'health.HEALTH_RETRY_AFTER_TRANSPORT_FAILURE'), false, 'never resent');
+});
+
+test('HEALTH_STUDIO_DISCONNECT_PATTERNS: both StudioMCP builds\' drop lines name the Studio; "not connected yet" and late answers do not', () => {
+  const id = '0c7d1c21-2ece-475a-a379-4af85d7f6f19';
+  const studioOf = (/** @type {string} */ line) => HEALTH_STUDIO_DISCONNECT_PATTERNS.map((p) => p.exec(line)?.[1]).find(Boolean) ?? null;
+  // Studio 0.749's StudioMCP (edu), and the older studio_mcp_proxy (the Mac, home): lines from the live log, 2026-12-07.
+  assert.equal(studioOf(`2026-12-07T14:32:27.381176Z  WARN StudioMCP::ws_server::server: Bound studio ${id} disconnected for proxy 41626a0f-5362-4d0c-bfac-8056fe3e29c9`), id);
+  assert.equal(studioOf(`2026-12-07T14:32:27.380Z ERROR StudioMCP::ws_server::server: WebSocket error from studio ${id}: IO error: An existing connection was forcibly closed by the remote host. (os error 10054)`), id);
+  assert.equal(studioOf(`2026-12-07T14:20:01.1Z  WARN studio_mcp_proxy::ws_server::server: WebSocket error from studio ${id}: WebSocket protocol error: Connection reset without closing handshake`), id);
+  assert.equal(studioOf(`WARN studio_mcp_proxy::ws_server::server: Proxy 41626a0f-5362-4d0c-bfac-8056fe3e29c9 targeted studio ${id} which is not connected`), null);
+  assert.equal(studioOf(`WARN studio_mcp_proxy::ws_server::server: No proxy found waiting for response init-tools-${id}-41626a0f-5362-4d0c-bfac-8056fe3e29c9`), null);
+});
+
+test('HEALTH_NO_PLACE_PROBLEM_FOR_COPIES: list_roblox_studios never tells agents to publish a test copy; a user window still gets its place problem', async () => {
+  const mac = fakeBackend('agent', [{ id: 'copy', name: 'jungle-base-20261207-142200.v3.rbxl' }, { id: 'mine', name: 'Untitled' }]);
+  const s = studiosOn([mac], { testCopyOf: (/** @type {string} */ id) => (id === 'agent:copy' ? { purpose: 'Limb-detach soak', project: 'Jungle Base', placeId: '777' } : null) });
+  const rows = (await s.list()).studios;
+  const by = Object.fromEntries(rows.map((/** @type {*} */ r) => [r.target_studio_id, r]));
+  assert.equal(by['agent:copy'].testCopy, true);
+  assert.equal('placeProblem' in by['agent:copy'], false, JSON.stringify(by['agent:copy']));
+  assert.ok(by['agent:mine'].placeProblem, 'a window of its own still says why its place is unknown');
 });

@@ -17,7 +17,7 @@ import { ErrorCode, McpError, ToolListChangedNotificationSchema } from '@modelco
 import { z } from 'zod';
 import { DATA_LOGS_BACKEND_STDERR } from '../constants/data.js';
 import {
-  HEALTH_CONNECT_TIMEOUT_MS, HEALTH_PING_TIMEOUT_MS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
+  HEALTH_CONNECT_TIMEOUT_MS, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT, HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, HEALTH_PING_TIMEOUT_MS, HEALTH_STUDIO_DISCONNECT_PATTERNS, HEALTH_RECONNECT_INITIAL_MS, HEALTH_RECONNECT_MAX_MS, HEALTH_STOP_CLOSE_TIMEOUT_MS, HEALTH_TOOLS_LIST_TIMEOUT_MS,
 } from '../constants/health.js';
 import { MACHINES_DEVICE_LINK_WAITING_MESSAGE, MACHINES_EMPTY_TOOLS_RELIST_MS, MACHINES_LENIENT_TOOL_SCHEMAS, MACHINES_LINK_DOWN_WORDS, MACHINES_LENIENT_TOOL_SCHEMAS_STRIP_KEYS } from '../constants/machines.js';
 import { fill } from '../core/text.js';
@@ -64,6 +64,14 @@ export class NotConnected extends Error {
   /** @param {string} message */
   constructor(message) { super(message); this.name = 'NotConnected'; }
 }
+
+/** The Studio a call was waiting on dropped its connection to Studio MCP (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT): its answer can't come. */
+export class StudioDisconnected extends Error {
+  /** @param {string} message @param {string} studioId */
+  constructor(message, studioId) { super(message); this.name = 'StudioDisconnected'; this.studioId = studioId; }
+}
+
+const SECOND_MS = 1000; // not-a-rule: milliseconds in a second
 
 /**
  * The stdio link to a Studio MCP command (a local StudioMCP, or ssh running
@@ -152,6 +160,10 @@ export class Backend {
     this.lastError = null;
     /** @type {string|null} the link process's last stderr line (ssh's own "Connection timed out"), for downReason() */
     this.lastStderr = null;
+    /** @type {Map<string, Set<{abort: AbortController, tool: string, startedAt: number}>>} Studio id → its calls in flight (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT) */
+    this.pendingByStudio = new Map();
+    /** @type {Set<(studioId: string) => void>} */
+    this.studioDisconnectListeners = new Set();
     /** @type {NodeJS.Timeout|null} */
     this.reconnectTimer = null;
     /** @type {number|null} next reconnect delay; null = start again from the rule's first delay */
@@ -232,6 +244,7 @@ export class Backend {
               const lines = String(chunk).split(/\r?\n/).filter(Boolean);
               if (lines.length && generation === this.generation) this.lastStderr = lines.at(-1) ?? null;
               if (DATA_LOGS_BACKEND_STDERR) for (const line of lines) this.activity.event({ type: 'stderr', machine: this.id, message: line });
+              if (generation === this.generation) for (const line of lines) this.noteStderrLine(line);
             });
           }
         }
@@ -454,11 +467,56 @@ export class Backend {
     const client = this.client;
     if (!client) throw new NotConnected(this.lastError || `machine '${this.id}' is not connected`);
     this.inFlight++;
+    // HEALTH_END_CALLS_ON_STUDIO_DISCONNECT: a call bound to one Studio ends as soon as Studio MCP says that Studio left.
+    const studioId = typeof args?.studio_id === 'string' ? args.studio_id : null;
+    const pending = studioId && HEALTH_END_CALLS_ON_STUDIO_DISCONNECT ? { abort: new AbortController(), tool, startedAt: Date.now() } : null;
+    if (pending && studioId) {
+      if (!this.pendingByStudio.has(studioId)) this.pendingByStudio.set(studioId, new Set());
+      this.pendingByStudio.get(studioId)?.add(pending);
+    }
     try {
-      return await client.callTool({ name: tool, arguments: args ?? {} }, undefined, { timeout: timeoutMs, maxTotalTimeout: timeoutMs });
+      return await client.callTool({ name: tool, arguments: args ?? {} }, undefined, { timeout: timeoutMs, maxTotalTimeout: timeoutMs, ...(pending ? { signal: pending.abort.signal } : {}) });
+    } catch (e) {
+      // The SDK words an aborted request as a RequestTimeout; the Studio's disconnect is the real reason.
+      const reason = pending?.abort.signal.aborted ? pending.abort.signal.reason : null;
+      throw reason instanceof StudioDisconnected ? reason : e;
     } finally {
       this.inFlight--;
+      if (pending && studioId) {
+        const set = this.pendingByStudio.get(studioId);
+        set?.delete(pending);
+        if (!set?.size) this.pendingByStudio.delete(studioId);
+      }
     }
+  }
+
+  /**
+   * One line of the Studio MCP server's stderr: when it says a Studio's connection dropped
+   * (HEALTH_STUDIO_DISCONNECT_PATTERNS), every call waiting on that Studio ends now with StudioDisconnected instead of
+   * waiting out its time limit (its answer can no longer come), and the onStudioDisconnected listeners hear of it.
+   * @param {string} line
+   */
+  noteStderrLine(line) {
+    if (!HEALTH_END_CALLS_ON_STUDIO_DISCONNECT) return;
+    const studioId = HEALTH_STUDIO_DISCONNECT_PATTERNS.map((p) => p.exec(line)?.[1]).find(Boolean);
+    if (!studioId) return;
+    const pending = [...(this.pendingByStudio.get(studioId) ?? [])];
+    this.pendingByStudio.delete(studioId);
+    for (const p of pending) {
+      p.abort.abort(new StudioDisconnected(fill(HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT, {
+        target: `${this.id}:${studioId}`, machine: this.id, tool: p.tool, seconds: Math.round((Date.now() - p.startedAt) / SECOND_MS),
+      }), studioId));
+    }
+    if (pending.length) {
+      this.activity.event({ type: 'health', machine: this.id, studio: `${this.id}:${studioId}`, message: `ended ${pending.map((p) => `'${p.tool}'`).join(', ')} at once: Studio MCP said this Studio's connection dropped` });
+    }
+    for (const fn of this.studioDisconnectListeners) { try { fn(studioId); } catch { /* a listener's problem is its own */ } }
+  }
+
+  /** Hears every Studio its Studio MCP server says dropped its connection. @param {(studioId: string) => void} fn @returns {() => void} */
+  onStudioDisconnected(fn) {
+    this.studioDisconnectListeners.add(fn);
+    return () => { this.studioDisconnectListeners.delete(fn); };
   }
 
   /** For status views: never the command, arguments or environment. */

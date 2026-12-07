@@ -5,8 +5,11 @@
 //
 // Environment:
 //   MOCK_NAME          machine name echoed in answers (default "mock")
-//   MOCK_STUDIOS       JSON list of {id, name?, stuck?, delayMs?}; a stuck Studio is
-//                      listed but never answers a call aimed at it
+//   MOCK_STUDIOS       JSON list of {id, name?, stuck?, delayMs?, dropsAfterMs?}; a stuck Studio is
+//                      listed but never answers a call aimed at it; dropsAfterMs: a call to it never
+//                      answers, and after that many ms the Studio leaves the list and stderr says
+//                      "Bound studio <id> disconnected for proxy …" as Studio 0.749's StudioMCP does
+//                      (with dropsOnCode, only a call whose code contains it)
 //   MOCK_DELAY_TOOLS   JSON {tool: ms}: every call of that tool answers after ms
 //   MOCK_LIST_DELAY_MS list_roblox_studios answers after this many ms
 //   MOCK_DESC          prefix for every tool description (to tell machines apart)
@@ -124,6 +127,12 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   if (staleProxy()) throw new McpError(ErrorCode.InternalError, 'Client proxy is out of date, restart to update');
   const target = STUDIOS.find((s) => s.id === args.studio_id);
   if (!target) return text(`Studio ${args.studio_id} not found`, true);
+  if (target.dropsAfterMs && (!target.dropsOnCode || String(args.code ?? '').includes(target.dropsOnCode))) {
+    await sleep(target.dropsAfterMs);
+    STUDIOS.splice(STUDIOS.indexOf(target), 1);
+    process.stderr.write(`2026-12-07T14:32:27.381176Z  WARN StudioMCP::ws_server::server: Bound studio ${target.id} disconnected for proxy 41626a0f-5362-4d0c-bfac-8056fe3e29c9\n`);
+    await new Promise(() => {});
+  }
   while (target.stuck) await sleep(1000);
   if (target.delayMs) await sleep(target.delayMs);
   if (DELAYS[params.name]) await sleep(DELAYS[params.name]);

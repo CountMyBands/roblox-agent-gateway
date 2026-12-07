@@ -565,11 +565,31 @@ export const DEVICES_APP_LACKS_METHOD_TEXT = "device '{machine}' runs app {versi
 /**
  * What a call to a machine with no app connected fails with; {machine} is its name.
  *
- * Why: v2's wording, which agents already know from machine_screenshot.
+ * Why: v2's wording ("has no client connected") read as the machine being down, while its Studio was reached over
+ * SSH and worked (home, 2026-12-07); it now names the app and says the machine itself may still be fine.
  * v2: lib/devices.js:358-360
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
  * Applies to: list_devices, machine_screenshot
  */
-export const DEVICES_NO_APP_CONNECTED_TEXT = "device '{machine}' has no client connected.";
+export const DEVICES_NO_APP_CONNECTED_TEXT = "'{machine}' has no Roblox Agent Gateway app connected (its Studio may still be reached over SSH; list_devices says).";
+
+/**
+ * list_devices: one short `note` on a machine whose app and Studio link disagree, or whose Studio link is not up, so an
+ * app that isn't paired or connected never reads as the machine being down. {studio} is its Studio link ('connecting',
+ * 'down', 'off'). No note while both are up, or on the hub.
+ *
+ * Why: list_devices said home was "not_installed" (and "connected: 4" of 5) while gateway_status listed home connected
+ * with 41 tools: its Studio is reached over SSH and only the app (screenshots, app info) was missing. Each machine now
+ * carries `studio` (its Studio link, what agents use) beside `state` (its app's link), the top-level `connected`
+ * counts machines whose Studio is reachable, `appsConnected` counts apps, and `state` 'not_installed' is 'not_paired'.
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: list_devices, GET /api/devices
+ */
+export const DEVICES_LIST_STATE_NOTES = Object.freeze({
+  notPaired: 'Its Studio is reached over SSH and works. No Roblox Agent Gateway app is paired here; only machine_screenshot and app info need one.',
+  appDisconnected: 'Its Studio is reached over SSH and works. Its Roblox Agent Gateway app is not connected right now; only machine_screenshot and app info need it.',
+  studioDown: "Its Studio link is {studio}: agents can't use its Studios until it is back (gateway_status says why).",
+});
 
 /**
  * What a call to a machine the hub does not know fails with; {machine} is the name given.

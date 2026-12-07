@@ -22,7 +22,7 @@ import { FakeClock, FakePlaceHost } from '../src/machines/placeHostFake.js';
 import { MemorySecretStore } from '../src/secrets/index.js';
 import { NETWORK_ADMIN_TOKEN_HEADER } from '../src/constants/network.js';
 import {
-  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_NEEDS_TOKEN_TEXT, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_PROTOCOL_VERSION_TEXT,
+  DEVICES_APP_LACKS_METHOD_TEXT, DEVICES_LINK_NEEDS_TOKEN_TEXT, DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_PROTOCOL_VERSION_TEXT,
   DEVICES_LINK_APP_MACHINES_ONLY_TEXT, DEVICES_LINK_SSH_PRESENCE_ONLY_TEXT, DEVICES_TOKEN_SECRET_PREFIX, DEVICES_V2_CLIENTS_ACCEPTED_TEXT,
 } from '../src/constants/devices.js';
 import { SCREENSHOTS_APP_NEEDED_TEXT, SCREENSHOTS_NEED_TARGET_TEXT, SCREENSHOTS_VIA_APP_ONLY_TEXT } from '../src/constants/capture.js';
@@ -151,10 +151,11 @@ test("v2's app connects with its v2 token: welcomed, pinged, asked for info, lis
     const listed = await call(gw, 'list_devices');
     assert.equal(listed.isError, false);
     const body = parsed(listed);
-    assert.deepEqual(Object.keys(body).sort(), ['allowLan', 'clientVersion', 'connected', 'devices', 'hubUrl', 'lanAddress', 'listening', 'port', 'tailscale', 'total'].sort());
+    assert.deepEqual(Object.keys(body).sort(), ['allowLan', 'appsConnected', 'clientVersion', 'connected', 'devices', 'hubUrl', 'lanAddress', 'listening', 'port', 'tailscale', 'total'].sort());
     assert.equal(body.total, 3);
     const agent = body.devices.find((/** @type {*} */ d) => d.name === 'agent');
-    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'route', 'state', 'updateAvailable'].sort());
+    assert.deepEqual(Object.keys(agent).sort(), ['app', 'capabilities', 'client', 'info', 'label', 'lastError', 'lastSeen', 'name', 'route', 'state', 'studio', 'updateAvailable'].sort());
+    assert.equal(agent.studio, 'connected');
     assert.equal(agent.state, 'connected');
     assert.equal(agent.route, 'tailscale');
     assert.equal(agent.client.version, '0.2.0');
@@ -165,7 +166,10 @@ test("v2's app connects with its v2 token: welcomed, pinged, asked for info, lis
     assert.equal(agent.updateAvailable, true, 'v2 runs an older app than the hub');
     assert.equal(JSON.stringify(body).includes(tokens.agent.token), false, 'never a token');
     // igloo was paired with v2 but its app is not connected; this PC is the hub itself.
-    assert.equal(body.devices.find((/** @type {*} */ d) => d.name === 'igloo').state, 'disconnected');
+    // DEVICES_LIST_STATE_NOTES: its app is down, but its Studio (SSH) works: it never reads as the machine being down.
+    const igloo = body.devices.find((/** @type {*} */ d) => d.name === 'igloo');
+    assert.deepEqual([igloo.state, igloo.studio, igloo.note], ['disconnected', 'connected', DEVICES_LIST_STATE_NOTES.appDisconnected]);
+    assert.deepEqual([body.connected, body.appsConnected], [3, 2], 'connected counts machines whose Studio works');
     assert.deepEqual(['state', 'route'].map((k) => body.devices.find((/** @type {*} */ d) => d.name === 'win')[k]), ['connected', 'local']);
 
     // The machine is still reached over SSH: the link carries no Studio for v2's app.

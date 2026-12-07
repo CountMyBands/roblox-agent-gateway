@@ -396,6 +396,54 @@ export const HEALTH_MAP_LIST_REFRESH_MS = 4000;
 export const HEALTH_FORGET_UNLISTED = true;
 
 /**
+ * A call waiting on a Studio ends at once when that machine's Studio MCP server logs that the Studio's connection
+ * dropped (HEALTH_STUDIO_DISCONNECT_PATTERNS), instead of waiting out its time limit. The agent is told that Studio
+ * disconnected (HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT); no strike counts against it, the call is never resent, and
+ * the machine's Studio list is read again.
+ *
+ * Why: Studio MCP routes a call over the Studio's own websocket; once that drops, the answer can never come. On edu
+ * (2026-12-07) Studio MCP logged "Bound studio 0c7d1c21 … disconnected" at 14:32:27 and the agent's execute_luau to it
+ * still waited 35 s for "Request timed out", which then marked a closed window unresponsive.
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: every Studio-bound tool (execute_luau, get_studio_state, run_playtest's calls, …)
+ * Agents are told: HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT.
+ */
+export const HEALTH_END_CALLS_ON_STUDIO_DISCONNECT = true;
+
+/**
+ * list_roblox_studios gives no placeProblem for a test copy or a playtest's window (server or player).
+ *
+ * Why: They are unpublished on purpose (PlaceId 0: a copy saved to a file, and the windows Play opens from it), so
+ * "this place is not published … Publish it to Roblox" on each of them told agents to fix something that isn't broken,
+ * and a copy in Play said "could not read the place … Client datamodel is not available in Edit mode" (live, 2026-12-07,
+ * agent:ff5a5b7c and its three playtest windows, edu:f6541a41). The copy's game is in its record (open_test_copy).
+ * Learned from: the user, 2026-12-07 ("Can you find all these types of weird bugs please and figure it all out")
+ * Applies to: list_roblox_studios
+ */
+export const HEALTH_NO_PLACE_PROBLEM_FOR_COPIES = true;
+
+/**
+ * What agents are told when HEALTH_END_CALLS_ON_STUDIO_DISCONNECT ends their call; {target}, {machine}, {tool} and
+ * {seconds} are filled in at runtime.
+ */
+export const HEALTH_END_CALLS_ON_STUDIO_DISCONNECT_TEXT = "Studio {target} disconnected from {machine}'s Studio MCP while '{tool}' ran ({seconds} s in): it closed, crashed or dropped its connection, so no answer can come. The call was ended at once and not repeated (it may have run). Call list_roblox_studios to see whether it is still open.";
+
+/**
+ * Studio MCP stderr lines that say a Studio's connection dropped; group 1 is the Studio's id.
+ *
+ * Why: Platform fact, from the live logs of 2026-12-07: Studio 0.749's StudioMCP (edu) writes
+ * "WARN StudioMCP::ws_server::server: Bound studio <id> disconnected for proxy <id>" and
+ * "ERROR StudioMCP::ws_server::server: WebSocket error from studio <id>: IO error: …"; the older studio_mcp_proxy
+ * (the Mac, home) writes "WARN studio_mcp_proxy::ws_server::server: WebSocket error from studio <id>: …". Lines that
+ * only say a Studio is not connected yet, or a late answer found no waiting proxy, are not a drop.
+ * Applies to: HEALTH_END_CALLS_ON_STUDIO_DISCONNECT
+ */
+export const HEALTH_STUDIO_DISCONNECT_PATTERNS = Object.freeze([
+  /\bBound studio ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) disconnected\b/i,
+  /\bWebSocket error from studio ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i,
+]);
+
+/**
  * The Devices map shows a machine's Studio windows only while its link is up.
  *
  * Why: A machine's Studio list is what its Studio MCP said before the link dropped. After a reboot (edu, 2026-12-07) or a

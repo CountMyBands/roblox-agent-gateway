@@ -25,7 +25,7 @@ import { fill } from '../../core/text.js';
 import { errorText } from '../../machines/backend.js';
 import { claimsProcess, placeFromListedName } from '../studios/identity.js';
 import { IMAGES_FOLDER, SCREENSHOTS_APP_NEEDED_TEXT, SCREENSHOTS_NEED_TARGET_TEXT, SCREENSHOTS_TIMEOUT_MS, SCREENSHOTS_VIA_APP_ONLY, SCREENSHOTS_VIA_APP_ONLY_TEXT } from '../../constants/capture.js';
-import { DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_TOKEN_SECRET_PREFIX } from '../../constants/devices.js';
+import { DEVICES_LIST_STATE_NOTES, DEVICES_NO_APP_CONNECTED_TEXT, DEVICES_NO_SUCH_DEVICE_TEXT, DEVICES_TOKEN_SECRET_PREFIX } from '../../constants/devices.js';
 
 /**
  * @typedef {import('../../rules/registry.js').Registry} Registry
@@ -77,10 +77,16 @@ export function createFeature(ctx) {
       let state;
       if (!b.enabled) state = 'off';
       else if (app.connected || local) state = 'connected';
-      else state = b.machine?.transport?.kind === 'device' || (await paired(b.id)) ? 'disconnected' : 'not_installed';
+      else state = b.machine?.transport?.kind === 'device' || (await paired(b.id)) ? 'disconnected' : 'not_paired';
+      // DEVICES_LIST_STATE_NOTES: its Studio link (what agents use) beside its app's, and a note when they disagree.
+      const studio = !b.enabled ? 'off' : b.state === 'disabled' ? 'off' : b.state === 'connected' || b.state === 'connecting' ? b.state : 'down';
+      const note = state === 'off' ? null
+        : studio !== 'connected' ? fill(DEVICES_LIST_STATE_NOTES.studioDown, { studio })
+          : state === 'not_paired' ? DEVICES_LIST_STATE_NOTES.notPaired
+            : state === 'disconnected' ? DEVICES_LIST_STATE_NOTES.appDisconnected : null;
       const version = app.connected ? app.app : local ? hubVersion : null;
       devices.push({
-        name: b.id, label: b.label || b.id, state,
+        name: b.id, label: b.label || b.id, state, studio, ...(note ? { note } : {}),
         route: app.connected ? app.route : local ? 'local' : null,
         client: app.connected ? app.client : null,
         app: version,
@@ -96,7 +102,8 @@ export function createFeature(ctx) {
       port: listening.port, listening: { local: listening.local, lan: listening.lan },
       allowLan: rules.get('devices.allowLan') !== false, lanAddress: link.lanAddress(),
       tailscale: link.tailnet, hubUrl: link.hubUrl()?.url ?? null, clientVersion: hubVersion,
-      connected: devices.filter((d) => d.state === 'connected').length, total: devices.length,
+      // connected: machines whose Studio agents can use now; appsConnected: their apps (DEVICES_LIST_STATE_NOTES).
+      connected: devices.filter((d) => d.studio === 'connected').length, appsConnected: devices.filter((d) => d.state === 'connected').length, total: devices.length,
       devices,
     };
   }
@@ -180,7 +187,7 @@ export function createFeature(ctx) {
   const tools = [
     {
       name: 'list_devices',
-      description: "List the gateway's machines (the target Studio ID prefixes) with each one's RAG client state: connected, route, client and app version, platform, capabilities and last system info. Read-only.",
+      description: "List the gateway's machines (the target Studio ID prefixes): studio is the machine's Studio link (what agents use; 'connected' means its Studios work), state is its Roblox Agent Gateway app's link ('connected', 'disconnected', 'not_paired': only machine_screenshot and app info need the app), with a note when they disagree, plus route, client and app version, platform, capabilities and last system info. Read-only.",
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       readOnly: true,
       handler: async () => json(await list()),
