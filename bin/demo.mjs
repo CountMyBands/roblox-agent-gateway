@@ -268,7 +268,7 @@ const gw = await createGateway({
       testCopies: { gitState: async () => ({ commit: '9f3c2ab', branch: 'main', uncommittedFiles: 0 }) },
       uploads: { screeningProvider: provider, sleep: async () => {} },
       playtests: { sleep: async () => {} },
-      rojo: { run: macRojo.run, pickerHome },
+      rojo: { run: macRojo.run, pickerHome, reveal: async () => {} }, // Open folder: never opens Explorer from the demo
       scripted: { testCopies: scriptedCopies, closeStudio: async () => ({ ok: true, closed: false }), git: async () => null, sleep: async () => {} },
     },
   }),

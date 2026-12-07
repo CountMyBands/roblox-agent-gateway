@@ -3,7 +3,7 @@
 // game has multiple places (single-place games stay plain rows with no group
 // container). Collapsed rows show a small grey "Syncing" only when actively
 // syncing (red only when broken). Follow docs/DESIGN.md.
-import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus } from '../ui.js';
+import { h, render, icon, rojoMark, poll, describeError, showToast, notifyShell, machineName, syncDownLoud, syncDownStatus, ago } from '../ui.js';
 import { get, post, del, isHub } from '../api.js';
 import { hostAction, linkText, studioName, syncLink } from './devices.js';
 
@@ -198,6 +198,22 @@ function bySync(a, b) {
   return Number(b.t > a.t) - Number(b.t < a.t) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
 }
 
+/**
+ * The drawer's one grey line (the user 2026-12-07): its git branch · when it last synced, and its port only when the server
+ * failed (that is when the port matters). info is GET /rojo/projects/:id/info; null while it loads.
+ * @param {*} p @param {*} info @returns {string}
+ */
+export function infoLine(p, info) {
+  const synced = info?.lastSyncedAt ?? p.lastSyncedAt ?? null;
+  const when = synced ? ago(synced) : null;
+  const port = info?.port ?? p.port ?? null;
+  return [
+    info?.branch ?? null,
+    p.state === 'syncing' ? null : when ? (when === 'now' ? 'synced just now' : `synced ${when} ago`) : 'never synced',
+    p.state === 'error' && port ? `port ${port}` : null,
+  ].filter(Boolean).join(' · ');
+}
+
 /** A log line "[2026-…T03:10:04.511Z] text". @param {string} line */
 export function logLine(line) {
   const m = /^\[(\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)[^\]]*)\]\s?(.*)$/.exec(String(line));
@@ -231,6 +247,8 @@ export async function mount(ctx) {
   /** @type {Set<string>} */ const openingPlaces = new Set();
   /** @type {null|{id: string, kind: 'stop'|'remove'}} */ let ask = null;
   /** @type {Map<string, {text: string, technical: string|null}>} */ const rowErrors = new Map();
+  /** @type {Map<string, *>} An open drawer's branch and last sync (GET info), read when it opens. */ const infoById = new Map();
+  /** @type {Set<string>} */ const infoLoading = new Set();
   let lastSig = '';
   let alive = true;
 
@@ -306,6 +324,31 @@ export async function mount(ctx) {
     }
   }
 
+  /** @param {string} id */
+  async function loadInfo(id) {
+    if (infoLoading.has(id)) return;
+    infoLoading.add(id);
+    try { infoById.set(id, await get(`/rojo/projects/${encodeURIComponent(id)}/info`)); } catch { infoById.set(id, null); }
+    infoLoading.delete(id);
+    if (alive) { lastSig = ''; draw(); }
+  }
+
+  /** Open folder: its folder in Explorer or Finder on the machine that hosts it. @param {*} p */
+  async function revealFolder(p) {
+    busyById.set(p.id, 'reveal');
+    rowErrors.delete(p.id);
+    lastSig = ''; draw();
+    try {
+      const res = await post(`/rojo/projects/${encodeURIComponent(p.id)}/reveal`, {});
+      showToast(res?.machine && res.machine !== map?.hub ? `Opened on ${machineName(res.machine)}` : 'Opened the folder');
+    } catch (e) {
+      rowErrors.set(p.id, rowError(e, 'Could not open the folder.'));
+    } finally {
+      busyById.delete(p.id);
+      lastSig = ''; draw();
+    }
+  }
+
   async function openPlace(p, pl) {
     const key = `${p.id}:${pl.placeId}`;
     if (openingPlaces.has(key)) return;
@@ -337,8 +380,10 @@ export async function mount(ctx) {
     const sig = JSON.stringify([
       filter, openId, model.stats,
       model.machines.map((m) => [m.id, m.projects.map((p) => [p.id, p.state, p.holder?.id, p.syncDown?.retrying, p.syncDown?.tries, p.syncDown?.needed, p.places.map((pl) => [pl.placeId, pl.name, pl.open, pl.openOnHub, pl.starting, pl.windows?.[0]?.target_studio_id])])]),
-      [...busyById], [...openingPlaces], ask, [...rowErrors],
+      [...busyById], [...openingPlaces], ask, [...rowErrors], openId ? infoById.get(openId) ?? null : null,
+      openId ? Math.floor(Date.now() / 60000) : 0, // the info line's "synced N min ago" moves once a minute
     ]);
+    if (openId && !infoById.has(openId)) void loadInfo(openId);
     if (sig === lastSig) return;
     lastSig = sig;
 
@@ -378,6 +423,7 @@ export async function mount(ctx) {
 
   function toggleOpen(id) {
     openId = openId === id ? null : id;
+    if (openId) infoById.delete(openId); // read its branch fresh each time it opens
     if (ask && ask.id !== openId) ask = null;
     if (!openId && location.hash !== '#/projects') history.replaceState(null, '', '#/projects');
     lastSig = '';
@@ -465,7 +511,9 @@ export async function mount(ctx) {
       }))
       : null;
 
+    const info = isOpen ? infoLine(p, infoById.get(p.id)) : '';
     const drawer = isOpen ? h('div', { class: 'pj-drawer' },
+      info ? h('div', { class: 'pj-d-info' }, info) : null,
       detailNode ? h('div', { class: 'pj-d-status' }, detailNode) : null,
       placesNode,
       h('div', { class: 'pj-d-acts' },
@@ -482,6 +530,16 @@ export async function mount(ctx) {
           class: 'btn small', title: 'Manage sync on Devices',
           onclick: () => ctx.jumpTo(`#/devices/rojo/${encodeURIComponent(p.id)}`, { fromLabel: `${p.name} · Projects`, fromHash: '#/projects' }),
         }, 'Sync ›'),
+        p.state === 'missing' ? null : h('button', {
+          class: 'btn small', type: 'button', disabled: Boolean(busy) || !hub,
+          'data-tip': !hub ? 'Only the hub PC can open project folders' : null,
+          title: hub ? p.folderPath || null : null,
+          onclick: () => void revealFolder(p),
+        }, busy === 'reveal' ? 'Opening…' : 'Open folder'),
+        h('button', {
+          class: 'btn small', type: 'button',
+          onclick: () => { location.hash = `#/rojo-log/${encodeURIComponent(p.id)}`; },
+        }, 'Log'),
         hub ? h('button', {
           class: 'btn small ghost pj-rm', disabled: Boolean(busy),
           onclick: () => { ask = { id: p.id, kind: 'remove' }; lastSig = ''; draw(); },

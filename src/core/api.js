@@ -525,6 +525,8 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     }
     api.delete('/rojo/projects/:id', need('hub', 'remove Rojo projects'), fullWhen('remove a running Rojo project or one on another machine', (req) => Boolean(R.remoteHost(req.params.id)) || R.serving(req.params.id)), rojoRoute((req) => R.remove(req.params.id)));
     api.get('/rojo/projects/:id/logs', need('any'), rojoRoute((req) => R.logs(req.params.id)));
+    api.get('/rojo/projects/:id/info', need('any'), rojoRoute((req) => R.info(req.params.id)));
+    api.post('/rojo/projects/:id/reveal', need('hub', 'open project folders'), rojoRoute((req) => R.reveal(req.params.id)));
     api.delete('/rojo/projects/:id/logs', need('hub', 'clear Rojo logs'), rojoRoute((req) => R.clearLogs(req.params.id)));
     api.post('/rojo/plugin/install', need('hub', 'install the Rojo plugin'), full('install the Rojo plugin'), route(async (req, res) => {
       // body.machine: install on that machine (a Mac or Windows machine over its SSH link, or a paired one through its app); default this PC.

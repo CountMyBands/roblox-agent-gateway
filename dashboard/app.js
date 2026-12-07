@@ -34,6 +34,7 @@ const OVERLAYS = {
   connect: loader('connect.js'),
   'add-machine': loader('addMachine.js'),
   'host-rojo': loader('hostRojo.js'),
+  'rojo-log': loader('rojoLog.js'),
 };
 
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));

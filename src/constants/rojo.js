@@ -1396,3 +1396,21 @@ export const ROJO_PICKER_RECENT_FILE = 'rojo-recent.json';
  * Applies to: Devices (Host a Rojo project here)
  */
 export const ROJO_PICKER_RECENT_MAX = 12;
+
+/**
+ * Most Rojo sync log lines the Projects drawer's log window shows for one project.
+ *
+ * Why: The newest lines say what happened to its syncs lately; the whole log stays in logs/rojo-sync.jsonl.
+ * v2: none
+ * Applies to: Projects (a project's Log)
+ */
+export const ROJO_LOG_SYNC_LINES = 200;
+
+/**
+ * How much of the end of the Rojo sync log one Log window reads (bytes).
+ *
+ * Why: The log holds every project's lines (up to DATA_LOGS_ROJO_SYNC_MAX_BYTES); its end has the recent ones without reading it all on each open.
+ * v2: none
+ * Applies to: Projects (a project's Log)
+ */
+export const ROJO_LOG_SYNC_READ_BYTES = 262_144;
