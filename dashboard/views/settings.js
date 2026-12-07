@@ -29,7 +29,13 @@ export const PAGES = {
       { title: 'Approval', rows: ['uploads.locked', '@approval'] },
     ],
   },
-  rojo: { title: 'Rojo', group: 'Rules', icon: 'rojo', sections: [{ title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] }] },
+  rojo: {
+    title: 'Rojo', group: 'Rules', icon: 'rojo', sections: [
+      // Which machine's Studio a sync goes to first (rojo.syncOrder): orderRows, like the playtest order.
+      { title: 'Syncs', rows: ['rojo.syncOrder'] },
+      { title: 'Ways a project may reach another machine', note: 'Each extra way shares your code further', rows: ['rojo.links.allowed'] },
+    ],
+  },
   network: { title: 'Network', group: 'System', icon: 'globe', sections: [{ title: 'Reaching the hub', rows: ['network.port', 'devices.allowLan'] }] },
   storage: { title: 'Storage', group: 'System', icon: 'disk', sections: [{ title: 'How long', rows: ['data.recordings.keepDays', 'data.images.keepDays'] }] },
   // "All machines" sits above the hub in the Machines list (the user, 2026-12-04): the value every machine
@@ -39,7 +45,7 @@ export const PAGES = {
       // Agents starting Play and recording video are the start_stop_play and video_capture switches under Tools
       // (their own settings were retired 2026-12-04, the user: "remove settings that are already other settings").
       // Which machine fills first (the user 2026-12-07: "like i can pick where playtests go?"): orderRows.
-      { title: 'Playtests', rows: ['playtests.order'] },
+      { title: 'Playtests', rows: ['playtests.order', 'testCopies.saveSyncHolder'] },
       { title: 'Tools', rows: ['@tools'] },
       { title: 'Studio timings', rows: ['studio.launch.gapMs', 'playtests.warmupSeconds', 'health.callTimeoutMs', 'health.probeTimeoutMs'] },
     ],
@@ -47,17 +53,36 @@ export const PAGES = {
 };
 
 /**
- * Playtest order's list (playtests.order): the saved order (machines still known), then every other machine with
- * Playtests here on, in machine order. Each says whether Playtests here is on there.
+ * An order setting's list (playtests.order, rojo.syncOrder): the saved order (machines still known), then every other
+ * machine the order may use, in machine order (`first`, the hub for syncs, ahead of them). Each says whether the
+ * machine is on for it (Playtests here, or Studios that may sync).
  * @param {string[]} order @param {{id: string, enabled: boolean}[]} all machines in machine order @param {(id: string) => boolean} allowed
+ * @param {string|null} [first]
  * @returns {{id: string, on: boolean}[]}
  */
-export function playtestOrderList(order, all, allowed) {
+export function playtestOrderList(order, all, allowed, first = null) {
   const known = new Set(all.map((m) => m.id));
   const listed = order.filter((id) => known.has(id));
-  const rest = all.filter((m) => m.enabled && allowed(m.id) && !listed.includes(m.id)).map((m) => m.id);
+  const rest = all.filter((m) => m.enabled && allowed(m.id) && !listed.includes(m.id)).map((m) => m.id)
+    .sort((a, b) => Number(b === first) - Number(a === first));
   return [...listed, ...rest].map((id) => ({ id, on: allowed(id) && all.some((m) => m.id === id && m.enabled) }));
 }
+
+/**
+ * The order settings orderRows draws: the machine switch each one reads, its two modes (empty list = the first) and
+ * their lines, and the note on a machine that is off for it.
+ */
+/** @type {Record<string, {on: (R: *, id: string) => boolean, modes: string[], lines: string[], off: string, hubFirst: boolean}>} */
+const ORDERS = {
+  'playtests.order': {
+    on: (/** @type {*} */ R, /** @type {string} */ id) => R.get('playtests.allowed')?.machines?.[id]?.value === true,
+    modes: ['Spread evenly', 'In order'], lines: ['Each copy goes where there is most room.', 'The first fills up before the next.'], off: 'Playtests off', hubFirst: false,
+  },
+  'rojo.syncOrder': {
+    on: (/** @type {*} */ R, /** @type {string} */ id) => ['auto', 'yes'].includes(R.get('rojo.maySync')?.machines?.[id]?.value ?? 'auto'),
+    modes: ['Hub first', 'In order'], lines: ['The hub’s Studio when it has the game open, else another.', 'The first with the game open gets the sync.'], off: 'Doesn’t sync', hubFirst: true,
+  },
+};
 
 /**
  * The asset types on Approval's two lists (the user, 2026-12-05: "Goes up on its
@@ -122,6 +147,7 @@ const LINE = {
   'devices.canApprove': 'Off: its window can only watch.',
   'playtests.allowed': "Agents' test copies and playtests go here.",
   'testCopies.maxPerMachine': "Every agent's and run_playtest's copy here. A 2-player test counts as 3.",
+  'testCopies.saveSyncHolder': 'Before a copy, save the Studio syncing the game, on any machine.',
   'uploads.locked': 'Nothing is sent to Roblox while this is on.',
   'screening.enabled': 'A second opinion on every image before it goes up.',
   'screening.engine': 'The AI that judges each image, on your own login.',
@@ -428,7 +454,7 @@ export function recentChanges(history, settings, n = RECENT_CHANGES) {
 export function changeWords(rule, v, scope) {
   if (v === undefined) return scope === 'machine' && rule?.scopes?.includes('global') ? 'same as every machine' : 'default';
   if (!rule) return JSON.stringify(v);
-  if (rule.id === 'playtests.order') return Array.isArray(v) && v.length ? v.join(', ') : 'spread evenly';
+  if (ORDERS[rule.id]) return Array.isArray(v) && v.length ? v.join(', ') : ORDERS[rule.id].modes[0].toLowerCase();
   if (rule.type?.kind === 'text') return v === '' ? (EMPTY_MEANS[rule.id] ?? 'empty').toLowerCase() : String(v);
   return words(rule.type, v);
 }
@@ -681,7 +707,7 @@ export async function mount(ctx) {
     const reset = () => write(rule.id, { scope, target, reset: true });
 
     if (rule.id === 'rojo.links.allowed') return linkRows(rule, eff, set, canReset ? reset : null);
-    if (rule.id === 'playtests.order') return orderRows(rule, eff, set, fk);
+    if (ORDERS[rule.id]) return orderRows(rule, eff, set, fk);
     if (rule.type.kind === 'list') return listRows(rule, eff, set, canReset ? reset : null, fk);
 
     let line = lineOf(rule.id, m, rule);
@@ -728,19 +754,21 @@ export async function mount(ctx) {
   }
 
   /**
-   * Playtest order (playtests.order): Spread evenly or In order; in order, one row per machine with its place and
-   * up/down arrows. Moving a machine saves the whole list shown (playtestOrderList).
+   * An order setting (ORDERS: playtests.order, rojo.syncOrder): its default mode or In order; in order, one row per
+   * machine with its place and up/down arrows. Moving a machine saves the whole list shown (playtestOrderList).
    */
   function orderRows(rule, eff, set, fk) {
+    const cfg = ORDERS[rule.id];
     const saved = /** @type {string[]} */ (eff.value ?? []);
     const R = rules();
-    const allowed = (/** @type {string} */ id) => R.get('playtests.allowed')?.machines?.[id]?.value === true;
-    const list = playtestOrderList(saved, machines(), allowed);
+    const allowed = (/** @type {string} */ id) => cfg.on(R, id);
+    const all = machines();
+    const list = playtestOrderList(saved, all, allowed, cfg.hubFirst ? (all.find((m) => m.hub)?.id ?? null) : null);
     const inOrder = saved.length > 0;
     const ids = list.map((x) => x.id);
     const move = (/** @type {number} */ i, /** @type {number} */ by) => { const next = [...ids]; [next[i], next[i + by]] = [next[i + by], next[i]]; set(next); };
     const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': rule.title },
-      [['Spread evenly', false], ['In order', true]].map(([label, on]) => h('button', {
+      [[cfg.modes[0], false], [cfg.modes[1], true]].map(([label, on]) => h('button', {
         type: 'button', role: 'radio', 'aria-checked': on === inOrder ? 'true' : 'false', class: on === inOrder ? 'on' : null, disabled: ro || (on && !ids.length), 'data-fk': `${fk}:${on ? 'order' : 'spread'}`,
         onclick: () => { if (on !== inOrder) set(on ? ids : []); },
       }, label)));
@@ -748,13 +776,13 @@ export async function mount(ctx) {
       h('div', { class: `set-row${st.highlight === rule.id ? ' set-hl' : ''}`, 'data-rule': rule.id },
         h('div', { class: 'set-txt' },
           h('div', { class: 'set-name', title: rule.why }, titleBits(rule)),
-          h('div', { class: 'set-desc' }, inOrder ? 'The first fills up before the next.' : 'Each copy goes where there is most room.'),
+          h('div', { class: 'set-desc' }, cfg.lines[inOrder ? 1 : 0]),
           errLine(fk)),
         h('div', { class: 'set-ctl' }, seg)),
       inOrder ? list.map((x, i) => h('div', { class: `set-item set-ord-row${x.on ? '' : ' off'}`, 'data-fk': `${fk}:item:${x.id}` },
         h('span', { class: 'set-ord' }, String(i + 1)),
         h('span', { class: 'set-ord-name' }, nameOf(x.id)),
-        x.on ? null : h('span', { class: 'muted set-ord-note' }, 'Playtests off'),
+        x.on ? null : h('span', { class: 'muted set-ord-note' }, cfg.off),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} up`, 'data-tip': 'Up', disabled: ro || i === 0, 'data-fk': `${fk}:up:${x.id}`, onclick: () => move(i, -1) }, sicon('up')),
         h('button', { type: 'button', class: 'set-x', 'aria-label': `Move ${nameOf(x.id)} down`, 'data-tip': 'Down', disabled: ro || i === list.length - 1, 'data-fk': `${fk}:down:${x.id}`, onclick: () => move(i, 1) }, sicon('down')))) : null,
     ];

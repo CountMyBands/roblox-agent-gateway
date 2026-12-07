@@ -19,7 +19,7 @@
 // brings the tunnels and serve addresses in line).
 // v2: lib/rojo-tools.js toolConnect() (no leases in v2).
 import { RuleRefusal } from '../../rules/decision.js';
-import { maySync, syncAccess, syncRefusal } from '../../core/rojoAccess.js';
+import { maySync, syncAccess, syncRefusal, syncOrder as orderSyncs } from '../../core/rojoAccess.js';
 import { fill, textOf } from '../../core/text.js';
 import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../studios/identity.js';
 import { connectScript, readReport } from './luau.js';
@@ -218,22 +218,29 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   /**
-   * ROJO_SYNC_PREFER_HUB_WINDOW: the window a project syncs into when nobody names one. The user's own Studio of the
-   * game on the hub first; else a Studio with it open on another machine whose Studios may sync (the user's own before
-   * one the gateway opened, then by machine order). Never a test copy, a play session or a Start Page. null when no
-   * Studio has the game open, or the project serves no known place (no servePlaceIds: the game can't be told).
+   * rojo.syncOrder: the enabled machines whose Studios may sync, in the order a sync tries them. The setting's list
+   * first, in its order; machines left off it after, in machine order. Empty (the default): the hub, then the rest.
+   * @returns {string[]}
+   */
+  function syncOrder() {
+    return orderSyncs(rules, router.enabled().map((b) => b.id), router.hub());
+  }
+
+  /**
+   * ROJO_SYNC_PREFER_HUB_WINDOW: the window a project syncs into when nobody names one: a Studio of the game on the
+   * first machine in syncOrder() that has one, the user's own before one the gateway opened on the same machine.
+   * Never a test copy, a play session or a Start Page. null when no Studio has the game open, or the project serves
+   * no known place (no servePlaceIds: the game can't be told).
    * @param {Project} project @returns {Target|null}
    */
   function preferredWindow(project) {
     if (!ROJO_SYNC_PREFER_HUB_WINDOW) return null;
     const serves = projects.publicProject(project).placeIds ?? [];
     if (!serves.length) return null;
-    const hub = router.hub();
-    const machines = router.enabled().map((b) => b.id);
-    const order = (/** @type {string} */ m) => (m === hub ? -1 : machines.indexOf(m));
+    const machines = syncOrder();
     const open = snapshot().filter((r) => r.testCopy !== true && !['testCopy', 'playSession', 'startPage'].includes(String(r.owner ?? ''))
-      && r.noPlaceOpen !== true && serves.includes(windowPlaceId(r)) && machines.includes(r.machine) && maySync(rules, r.machine, hub));
-    open.sort((a, b) => order(a.machine) - order(b.machine) || Number(b.owner === 'user') - Number(a.owner === 'user'));
+      && r.noPlaceOpen !== true && serves.includes(windowPlaceId(r)) && machines.includes(r.machine));
+    open.sort((a, b) => machines.indexOf(a.machine) - machines.indexOf(b.machine) || Number(b.owner === 'user') - Number(a.owner === 'user'));
     const row = open[0];
     return row ? { fullId: row.target_studio_id, machine: row.machine } : null;
   }
@@ -896,7 +903,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, copySync, copySyncOf,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow, syncOrder, copySync, copySyncOf,
     windowName, windowPlaceId, pickOnly,
     dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */

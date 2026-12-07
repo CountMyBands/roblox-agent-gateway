@@ -766,20 +766,20 @@ export function createFeature(ctx) {
       let t;
       if (named) t = target(args.target_studio_id);
       else {
-        // ROJO_SYNC_PREFER_HUB_WINDOW: no window named. A project that already syncs stays where it is; else the hub's
-        // Studio of the game, else one with it open elsewhere; none open: open it on the hub first.
+        // ROJO_SYNC_PREFER_HUB_WINDOW: no window named. A project that already syncs stays where it is; else a Studio
+        // of the game on the first machine in rojo.syncOrder that has one; none open: open it on the first machine.
         const holder = leases.holderOf(project.id);
         if (holder) return reply({ ok: true, action, target_studio_id: holder.studioId, project: pub0, note: `Already syncing into ${holder.label ?? holder.studioId}; left there.` });
         const picked = sync.preferredWindow(project);
         if (!picked) {
-          const hub = router.hub() ?? 'the hub';
+          const first = sync.syncOrder()[0] ?? router.hub() ?? 'the hub';
           const place = (pub0.placeIds ?? []).length ? `place_id ${pub0.placeIds[0]}` : "the game's place";
-          return reply({ error: fill(ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, { project: project.name, hub, place }), project: pub0 });
+          return reply({ error: fill(ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, { project: project.name, first, place }), project: pub0 });
         }
         t = target(picked.fullId);
         activity.decide({
           constant: 'rojo.ROJO_SYNC_PREFER_HUB_WINDOW', action: 'other', machine: t.machine, studio: t.fullId,
-          summary: `Picked ${t.fullId} for the Rojo sync of '${project.name}' (${t.machine === router.hub() ? 'the hub' : `no Studio of it open on the hub; open on '${t.machine}'`})`,
+          summary: `Picked ${t.fullId} for the Rojo sync of '${project.name}' (sync order: ${sync.syncOrder().map(quoted).join(', ')})`,
           detail: { project: project.id, picked: t.fullId },
         });
       }
@@ -809,13 +809,16 @@ export function createFeature(ctx) {
     return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, syncing: sync.projectsOf(t.fullId) });
   }
 
+  /** rojo.syncOrder for agents: "'win', then 'agent', 'den'". @param {string[]} ids */
+  const orderWords = (ids) => [ids.slice(0, 1), ids.slice(1)].filter((g) => g.length).map((g) => g.map(quoted).join(', ')).join(', then ');
+
   const connectRules = () => [
     ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC ? "Starts the server if needed and accepts the initial sync itself, replacing the project's managed folders." : 'Starts the server if needed; the initial sync waits for a click in Studio.',
     "'disconnect' ends the session, 'status' reports it.",
     ROJO_CONNECT_ONE_PER_STUDIO ? 'One project per Studio: disconnect before connecting another.' : '',
     ROJO_CONNECT_EXCLUSIVE ? 'A project syncs to one Studio at a time: connecting another window is refused, naming the one that has it.' : '',
     ROJO_CONNECT_EXCLUSIVE && ROJO_CONNECT_TAKEOVER === 'onRequest' ? `takeover: true moves it here from a window the gateway opened${ROJO_CONNECT_KEEP_USER_STUDIO ? ", never from the user's own Studio" : ''}.` : '',
-    ROJO_SYNC_PREFER_HUB_WINDOW ? fill(ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, { hub: router.hub() ?? 'the hub' }) : '',
+    ROJO_SYNC_PREFER_HUB_WINDOW && sync.syncOrder().length ? fill(ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, { order: orderWords(sync.syncOrder()) }) : '',
   ].filter(Boolean).join(' ');
 
   const tools = [

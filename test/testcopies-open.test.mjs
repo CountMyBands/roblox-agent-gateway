@@ -13,7 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
-import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS, TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER } from '../src/constants/testCopies.js';
+import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_ROJO_SYNC_TIMEOUT_SECONDS } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
@@ -919,11 +919,15 @@ test("one cap for every copy (Test copies at once, the user 2026-12-07): a 2-pla
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
 });
 
-test('TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER: the Studio syncing the project on another machine is saved before a copy only while it is on (off until the user decides)', async () => {
+test('testCopies.saveSyncHolder (2026-12-07: no special rules for one machine): the Studio holding the sync is saved before a copy on any machine, as the hub\'s are; off leaves it alone', async () => {
   const s = await setup({ deps: { syncHolder: (id) => (id === 'harbor' ? 'agent:own' : null) } });
   s.studios.add('agent', { id: 'own', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
   const r = await s.open({ project: 'harbor' }, { intent: 'Check the synced code on the Mac' });
   assert.equal(r.ok, true, JSON.stringify(r));
-  const want = TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER ? ['agent:own'] : [];
-  assert.deepEqual(s.studios.saved, want, "another machine's Studio is saved only with the switch on");
+  assert.deepEqual(s.studios.saved, ['agent:own'], 'on by default: saved wherever it is');
+
+  const off = await setup({ deps: { syncHolder: (id) => (id === 'harbor' ? 'agent:own' : null) }, values: { ...AGENT_ALLOWED, global: { ...AGENT_ALLOWED.global, 'testCopies.saveSyncHolder': false } } });
+  off.studios.add('agent', { id: 'own', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  assert.equal((await off.open({ project: 'harbor' }, { intent: 'Check the synced code on the Mac' })).ok, true);
+  assert.deepEqual(off.studios.saved, [], 'off: left alone');
 });

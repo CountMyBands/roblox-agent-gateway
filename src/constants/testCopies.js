@@ -632,18 +632,6 @@ export const TEST_COPIES_DOWNLOAD_ERROR_CHARS = 200;
 export const TEST_COPIES_SAVE_HUB_STUDIOS_FIRST = true;
 
 /**
- * Also save the Studio holding the project's Rojo sync on another machine (Second PC, say: ROJO_SYNC_PREFER_HUB_WINDOW
- * puts the sync there when the hub has the game closed) before a copy. Off until the user decides: saving it publishes
- * that person's place to Roblox. While off, a copy made with the sync off the hub may hold old code and says so
- * (TEST_COPIES_WARN_STALE_CODE), as before.
- *
- * Why: A copy is downloaded from Roblox, so only a saved Studio's synced code is in it.
- * Applies to: open_test_copy, run_playtest
- * Learned from: orchestrator, 2026-12-07 (ship off; the user's call)
- */
-export const TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER = false;
-
-/**
  * What agents are told when TEST_COPIES_SAVE_HUB_STUDIOS_FIRST acts; {placeholders} are filled in at runtime.
  * Was the agentText of the rule testCopies.saveHubStudiosFirst.
  */

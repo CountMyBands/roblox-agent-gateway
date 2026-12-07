@@ -76,8 +76,10 @@ test('counts by level and group; settings a person can change stay few', (t) => 
   // the three approval switches became one per asset type (the user, 2026-12-05: the two lists). 36 since
   // "Scripted test copies at once" merged into "Test copies at once" (the user, 2026-12-07). 37 since
   // "Playtest order" (the user, 2026-12-07: "like i can pick where playtests go?"). 38 since each machine's
-  // "Machine id" (the user, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited").
-  assert.ok(list.length <= 38, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
+  // "Machine id" (the user, 2026-12-07: "Machine ids must be changeable … The id field: it can be edited"). 40 since
+  // "Sync order" and "Save the synced Studio first" (2026-12-07: "no special rules for my devices ... easily
+  // customizable": what was a hub-only rule in code is a setting).
+  assert.ok(list.length <= 40, `${list.length} rules: make values everyone shares constants in src/constants/ instead of adding settings`);
 });
 
 test('no catalog rule is fixed: values nobody can change live in src/constants/, not in the app', () => {

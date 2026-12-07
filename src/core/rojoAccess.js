@@ -43,6 +43,21 @@ export function mayPickSync(rules, machine, hub) {
   return syncAccess(rules, machine, hub) !== 'none';
 }
 
+/**
+ * rojo.syncOrder: the machines whose Studios may sync, in the order a sync (and an edit) tries them. The setting's
+ * list first, in its order; machines left off it after, in the given machine order. Empty (the default): the hub,
+ * then the rest.
+ * @param {Registry} rules @param {string[]} machines enabled machines, in machine order @param {string|null} hub
+ * @returns {string[]}
+ */
+export function syncOrder(rules, machines, hub) {
+  const may = machines.filter((m) => maySync(rules, m, hub));
+  const listed = /** @type {string[]} */ (rules.get('rojo.syncOrder') ?? []);
+  const base = listed.length ? listed : (hub ? [hub] : []);
+  const rank = (/** @type {string} */ m) => (base.includes(m) ? base.indexOf(m) : base.length + may.indexOf(m));
+  return [...may].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Machine names joined for agent texts: 'win' or 'agent'. @param {string[]} ids */
 const names = (ids) => ids.map(quoted).join(' or ') || 'none';
 

@@ -239,7 +239,7 @@ test('observe mode lists projects but runs no rojo_project or rojo_connect; desc
   const tools = Object.fromEntries(w.router.tools().map((t) => [t.name, t]));
   assert.match(tools.rojo_connect.description, /^Live-sync a Rojo project into an open Studio on machine 'win' or 'agent'\. Starts the server if needed and accepts the initial sync itself/);
   assert.match(tools.rojo_connect.description, /takeover: true moves it here from a window the gateway opened, never from the user's own Studio\./);
-  assert.match(tools.rojo_connect.description, /Leave out target_studio_id to let the gateway pick: the user's Studio of the game on the hub, 'win', else a Studio with it open on another machine\.$/);
+  assert.match(tools.rojo_connect.description, /Leave out target_studio_id to let the gateway pick a Studio with the game open, trying machines in this order: 'win', then 'agent'\.$/);
   assert.equal(tools.rojo_connect.inputSchema.properties.takeover.type, 'boolean');
   assert.match(tools.rojo_connect.inputSchema.properties.target_studio_id.description, /'win:<id>'/);
   assert.match(tools.rojo_project.description, /ask the user before stopping one you did not start\.$/);

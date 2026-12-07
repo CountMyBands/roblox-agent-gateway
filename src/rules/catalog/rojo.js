@@ -1,8 +1,9 @@
 // @ts-check
 // Rojo projects: which machines host projects and which sync them
-// (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js; their 'auto'
-// default is today's behaviour: projects are served on the hub and only hub
-// Studios sync), and the ways a project may reach another machine (planned
+// (rojo.mayHost, rojo.maySync, read by src/core/rojoAccess.js: 'auto' serves
+// projects on the hub and lets every machine's Studios sync), which machine's
+// Studio a sync goes to first (rojo.syncOrder, read by features/rojo/sync.js
+// preferredWindow), and the ways a project may reach another machine (planned
 // in docs/REBUILD-PLAN.md §5.5). Ports, the loopback-only serve address and
 // the one-window-at-a-time lease (src/core/rojoLease.js) are fixed in
 // src/constants/rojo.js.
@@ -27,6 +28,14 @@ export default [
     agentText: "Studios on '{machine}' may not sync Rojo projects. Pick a Studio on {syncMachines} from list_roblox_studios.",
     learnedFrom: { date: '2026-12-07', ref: "the user: \"it should prefer to pick mine, but if i dont have it open and igloo does it should just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub\" (replaces 2026-12-06: Second PC only by dashboard pick)" },
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
+  }),
+
+  defineRule({
+    id: 'rojo.syncOrder', title: 'Sync order', group,
+    type: t.machines(), default: [], safetyRail: false, level: 'advanced',
+    why: "Which machine's Studio a project syncs into when rojo_connect names no window: the first machine in this list with a Studio of the game open. Empty: the hub first, then the other machines in machine order. Machines left off a list come after it. A sync already running stays where it is; a test copy is never picked.",
+    learnedFrom: { date: '2026-12-07', ref: "the user: syncs prefer the hub user's Studio, else whichever Studio has the game open, for every game; no machine named in code (publishable app)" },
+    appliesTo: ['rojo_connect'], v2: 'new in v3',
   }),
 
   // ---------------------------------------------------------------- cross-machine sync (§5.5, features/rojo/links.js)
