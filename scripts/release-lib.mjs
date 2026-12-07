@@ -94,6 +94,18 @@ export function sshFor(machine) {
 }
 
 /**
+ * The Mac to build on: the machine named `wanted`, else the first machine in machines.json reached over
+ * SSH whose Studio MCP command is a Mac app (or that says it is a Mac). Undefined when there is none.
+ * @param {{id: string, os?: string, transport?: {kind?: string, command?: string, args?: string[]}}[]} machines
+ * @param {string|null} [wanted]
+ */
+export function macBuilder(machines, wanted = null) {
+  if (wanted) return machines.find((m) => m.id === wanted);
+  const isMac = (/** @type {*} */ m) => m.os === "mac" || /\.app\/|\/Applications\//.test(String(m.transport?.args?.at(-1) ?? ""));
+  return machines.find((m) => m.transport?.kind === "ssh" && isMac(m));
+}
+
+/**
  * The line `npm run release` prints when it is done, for the deploy and its log.
  * @param {{action: string, version: string, staged: string|null, uploaded: boolean|null, seconds: number}} o
  */

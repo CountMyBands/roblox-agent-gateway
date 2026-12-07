@@ -113,18 +113,6 @@ export const DEVICES_LINK_TLS = true;
 export const DEVICES_PAIR_NEEDS_ROUTE = true;
 
 /**
- * How users are told to install the app.
- *
- * Why: Errors about unpaired devices tell the user how to install and pair the companion app.
- * v2: lib/devices.js:789 (also the hello and pairing errors)
- * Setup-specific: this is the user's own setup; give it a neutral value before strangers install.
- * Applies to: Devices, list_devices
- * Was the fixed rule devices.installHint.
- * Doc-only: v3 has no install command: a machine joins with a code (Add a machine > Code), and its refusals say so (DEVICES_LINK_NEEDS_TOKEN_TEXT).
- */
-export const DEVICES_INSTALL_HINT = 'npm run install:device';
-
-/**
  * Keep only hashes of device tokens.
  *
  * Why: Tokens are random 24-byte secrets; the hub stores SHA-256 hashes and compares them in constant time.
@@ -958,14 +946,14 @@ export const DEVICES_UPDATES_FIRST_CHECK_MS = 60_000;
 export const DEVICES_UPDATES_CHECK_MINUTES = 15;
 
 /**
- * The oldest app version a machine may be offered; older releases are held back.
+ * The oldest app version a machine may be offered, per OS ('windows', 'mac'); older releases are held back.
  *
- * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked the user for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain; the Mac is held back until it runs one (installed by hand after the hub re-pairs it over SSH), then lowered to that build. The Mac runs 3.0.74 since 2026-12-05 (no prompt at start), so only older builds are held.
+ * Why: A self-signed Mac app has no Apple Team ID, so the keychain trusts each build, not the signer: every new build asked for keychain access again. Builds from DEVICES_MAC_PAIRING_IN_FILE on read the pairing from a file and never the keychain, so a Mac is never offered a build older than the first of them (3.0.74). Keyed by OS, never by a machine's name, so it holds every Mac the same way.
  * v2: none (v2 devices always took the newest release)
  * Applies to: Devices, Updates
- * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66).
+ * Learned from: the Mac-permissions worker, 2026-12-05 (prompts at 3.0.47, 3.0.48, 3.0.50, 3.0.66); keyed by OS 2026-12-07 (no machine names in code).
  */
-export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ agent: '3.0.74' })); // the first build with its pairing file, installed on the Mac 2026-12-05
+export const DEVICES_UPDATES_HOLD_BELOW = Object.freeze(/** @type {Record<string, string>} */ ({ mac: '3.0.74' })); // the first build with its pairing file
 
 /**
  * Where devices get updates.

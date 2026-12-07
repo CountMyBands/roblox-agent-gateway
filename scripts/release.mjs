@@ -22,7 +22,7 @@
 //                                      no tag, no staging, no upload
 //   npm run release -- --no-upload     no GitHub copy
 //   npm run release -- --no-mac        Windows only (the Mac is down); a later run adds the Mac
-//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default agent)
+//   npm run release -- --mac <id>      the Mac to build on (machines.json id; default the first Mac reached over SSH)
 //   npm run release -- --force         a new version even when nothing shippable changed
 //   npm run release -- --ref <commit>  another commit than HEAD
 //   npm run release -- --plan          only say what it would do (version, what it would build), then stop
@@ -34,7 +34,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { DATA_FOLDER_NAME } from "../src/constants/data.js";
 import { UPDATES_KEEP_VERSIONS, UPDATES_REPO } from "../src/constants/app.js";
-import { PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from "./release-lib.mjs";
+import { PLATFORMS, SHIPPABLE_PATHS, highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from "./release-lib.mjs";
 import { sha256File, writeManifest } from "./release-manifest.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -43,7 +43,7 @@ const flag = (name) => argv.includes(name);
 const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] ? argv[i + 1] : fallback; };
 const DRY = flag("--dry-run");
 const UPLOAD = !flag("--no-upload") && !DRY;
-const MAC_ID = option("--mac", "agent");
+const MAC_ID = option("--mac", null);
 const WANT = PLATFORMS.filter((p) => !(flag("--no-mac") && p.startsWith("darwin")) && !(flag("--no-win") && p.startsWith("win32")));
 const FORCE = flag("--force");
 const EXE_NAME = "Roblox Agent Gateway.exe";
@@ -221,7 +221,9 @@ async function buildMac() {
   const p = "[mac]";
   const t0 = Date.now();
   const machines = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "machines.json"), "utf8")).machines ?? [];
-  const ssh = sshFor(machines.find((m) => m.id === MAC_ID));
+  const mac = macBuilder(machines, MAC_ID);
+  if (!mac) throw new Error(MAC_ID ? `no machine '${MAC_ID}' in machines.json` : "no Mac reached over SSH in machines.json (name one with --mac <id>, or use --no-mac)");
+  const ssh = sshFor(mac);
   const remote = [
     "set -e",
     `C="${MAC_CACHE}"`,
@@ -234,7 +236,7 @@ async function buildMac() {
   const tar = archive();
   // ssh itself exits 255 when it cannot reach the Mac (asleep, off the tailnet); the build never exits 255.
   const out = await run(ssh.command, [...ssh.args, remote], { prefix: p, input: (stdin) => fs.createReadStream(tar).pipe(stdin) })
-    .catch((error) => { throw error.exitCode === 255 ? Object.assign(new Error(`cannot reach the Mac '${MAC_ID}' over SSH`), { unreachable: true }) : error; });
+    .catch((error) => { throw error.exitCode === 255 ? Object.assign(new Error(`cannot reach the Mac '${mac.id}' over SSH`), { unreachable: true }) : error; });
   const remoteZip = /RELEASE_ZIP:(.+)/.exec(out)?.[1]?.trim();
   const remoteHash = /RELEASE_SHA256:([0-9a-f]{64})/.exec(out)?.[1];
   if (!remoteZip || !remoteHash) throw new Error("the Mac build printed no zip");

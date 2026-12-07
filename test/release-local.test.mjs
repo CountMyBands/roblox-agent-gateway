@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { highestTagVersion, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from '../scripts/release-lib.mjs';
+import { highestTagVersion, macBuilder, missingPlatforms, nextVersion, planRelease, pruneList, sshFor, summaryLine, tagVersion, zipName } from '../scripts/release-lib.mjs';
 import { writeManifest } from '../scripts/release-manifest.mjs';
 
 test('nextVersion: one past the highest tag of this major.minor, local or on GitHub; numbers, not text', () => {
@@ -57,6 +57,17 @@ test("sshFor: machines.json's SSH command for the Mac without its remote StudioM
   assert.deepEqual(sshFor(mac), { command: 'ssh.exe', args: ['-T', '-i', 'key', '-o', 'BatchMode=yes', 'me@mac'] });
   assert.throws(() => sshFor({ id: 'win', transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } }), /not reached over SSH/);
   assert.throws(() => sshFor(undefined), /not reached over SSH/);
+});
+
+test('macBuilder: the named machine, else the first Mac reached over SSH (no machine name in code)', () => {
+  const win = { id: 'pc', transport: { kind: 'local', command: 'StudioMCP.exe', args: [] } };
+  const winSsh = { id: 'other-pc', transport: { kind: 'ssh', command: 'ssh.exe', args: ['me@pc', 'C:\\Roblox\\mcp.bat'] } };
+  const mac = { id: 'laptop', transport: { kind: 'ssh', command: 'ssh.exe', args: ['me@mac', '/Applications/RobloxStudio.app/Contents/MacOS/StudioMCP'] } };
+  const paired = { id: 'mini', os: 'mac', transport: { kind: 'ssh', command: 'ssh', args: ['me@mini', 'StudioMCP'] } };
+  assert.equal(macBuilder([win, winSsh, mac])?.id, 'laptop');
+  assert.equal(macBuilder([win, paired, mac])?.id, 'mini');
+  assert.equal(macBuilder([win, mac], 'pc')?.id, 'pc', 'a named machine is taken as given; sshFor says if it cannot build');
+  assert.equal(macBuilder([win, winSsh]), undefined);
 });
 
 test('summaryLine says what happened in one line', () => {

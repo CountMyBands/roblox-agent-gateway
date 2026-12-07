@@ -115,8 +115,8 @@ function raw(url, token) {
 }
 
 /** Pairs a raw app's machine directly with the code; its token. @param {string} base */
-async function pairRaw(base, hostname = 'rawbox') {
-  const res = await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: CODE, hostname, os: 'mac' }) });
+async function pairRaw(base, hostname = 'rawbox', os = 'mac') {
+  const res = await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: CODE, hostname, os }) });
   assert.equal(res.status, 201);
   return /** @type {{machine: string, token: string}} */ (await res.json());
 }
@@ -370,7 +370,8 @@ test("Update app (health fix updateApp): the hub can't push to an app it refused
   const { gw, api } = await hub({ shell: { releases } });
   try {
     assert.equal((await api('POST', '/machines/nope/app-update')).status, 404);
-    const { token } = await pairRaw(gw.devices.base);
+    // A Windows PC: a Mac is never offered a build older than DEVICES_UPDATES_HOLD_BELOW.mac, and the test hub is 3.0.0.
+    const { token } = await pairRaw(gw.devices.base, 'rawbox', 'windows');
     await waitFor(() => gw.backends.has('rawbox'), 5000, 'the paired machine');
     const notYet = await api('POST', '/machines/rawbox/app-update');
     assert.equal(notYet.status, 409, 'not refused: nothing to update from here');

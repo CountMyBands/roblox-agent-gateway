@@ -51,7 +51,7 @@ export function projectsModel({ list, map, hub }) {
       holder = { id: holderId, isCopy, name: at && at !== p.machine ? `${labelOf(at)} · ${name}` : name, tip: `Syncing to ${labelOf(at)} · ${name}` };
     }
     return {
-      id: p.id, name: p.name || p.id, machine: p.machine || map?.hub || 'win', port: p.port ?? null, state, detail: p.detail ?? null,
+      id: p.id, name: p.name || p.id, machine: p.machine || map?.hub || '', port: p.port ?? null, state, detail: p.detail ?? null,
       folder: shortPath(p.folderPath), folderPath: p.folderPath ?? '', file: lastPart(p.projectPath), projectPath: p.projectPath ?? '',
       pid: p.pid ?? null, version: p.server?.serverVersion ?? null, holder, host: p.host || 'localhost',
       universeId: p.universeId ?? p.universe_id ?? null, gameName: p.gameName ?? p.game_name ?? null,

@@ -13,6 +13,7 @@ import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
 import { errorText } from '../machines/backend.js';
+import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
 import { trayStatus } from './tray.js';
 import { statusOf as rojoStatusOf } from '../features/rojo/manager.js';
@@ -158,10 +159,16 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
   // The app's tray and badge (src/core/tray.js): the hub's app reads it in-process, a paired device's app asks here.
   api.get('/tray', need('any'), route(() => trayStatus({ router, signIn, uploads, desktop })));
   // App updates for paired devices (app/releases.js), when the app runs this gateway.
-  // DEVICES_UPDATES_HOLD_BELOW: a device is offered no release older than its minimum.
+  // DEVICES_UPDATES_HOLD_BELOW: a device is offered no release older than its OS's minimum.
+  /** The oldest version machine `id` may be offered, by its OS, or null. @param {string} id */
+  const holdBelowOf = (id) => {
+    const b = router.backends.get(id);
+    const os = b ? osOf(b.machine, rules, b.remote) : null;
+    return os && Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, os) ? DEVICES_UPDATES_HOLD_BELOW[os] : null;
+  };
   const updatesHeld = (/** @type {import('express').Response} */ res) => {
     const caller = callerOf(res);
-    return caller && !caller.hub && caller.device && Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, caller.device) ? DEVICES_UPDATES_HOLD_BELOW[caller.device] : null;
+    return caller && !caller.hub && caller.device ? holdBelowOf(caller.device) : null;
   };
   if (releases) api.use('/updates', releases.router({ any: need('any'), hub: need('hub', 'check for app updates') }, updatesHeld));
   // npm run update, after packing (APP_UPDATE_WAITS_FOR_PLAYTESTS): POST {by} turns new playtests away while the
@@ -472,7 +479,7 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
     if (!releases) throw refuse(`This gateway isn't running in the app, so it has no update relay for ${label}. ${byHand}`);
     const s = await releases.check();
     if (!s.latest) throw refuse(`The hub couldn't get version ${info().version} ready for devices${s.lastError ? `: ${s.lastError}` : ''}. ${byHand}`);
-    const min = Object.hasOwn(DEVICES_UPDATES_HOLD_BELOW, id) ? DEVICES_UPDATES_HOLD_BELOW[id] : null;
+    const min = holdBelowOf(id);
     if (min && releases.heldBelow(min)) throw refuse(`${label} is held at version ${min} or newer (DEVICES_UPDATES_HOLD_BELOW), so it isn't offered ${s.latest.version}. ${byHand}`);
     const text = `Version ${s.latest.version} is ready for ${label}. Its app installs it by itself within ${DEVICES_UPDATES_CHECK_MINUTES} minutes and restarts.`;
     activity.event({ type: 'updates', machine: id, message: text, detail: { version: s.latest.version, theirs: refused.theirs } });
