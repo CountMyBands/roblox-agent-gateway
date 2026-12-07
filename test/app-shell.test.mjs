@@ -725,6 +725,42 @@ test('device mode: a pairing starts the device side and opens the hub dashboard 
   assert.ok(started.includes('stopped'));
 });
 
+test('DEVICES_APP_UNPAIR: a paired machine leaves its hub from the tray in two clicks, then restarts to the pairing window', async () => {
+  const e = fakeElectron();
+  const trays = [];
+  const BaseTray = e.electron.Tray;
+  e.electron.Tray = class extends BaseTray { constructor() { super(); trays.push(this); } };
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token', routes: [] };
+  let forgot = 0;
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async () => ({ client: { pair: async () => ({}), forget: async () => { forgot++; } }, stop: async () => {} }),
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => {} }),
+    fetch: async (url) => (url.includes('/api/tray') ? { ok: true, json: async () => ({ machines: [], approvals: 0, signIn: [] }) } : { ok: url.endsWith('/api/connect') }),
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'win32', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick(); await tick();
+  await shell.refreshTray();
+  const menu = () => trays.at(-1).menus.at(-1);
+  const item = (label) => menu().find((i) => String(i.label ?? '').startsWith(label));
+  assert.ok(item('Unpair from hub'), 'the tray offers it');
+  item('Unpair from hub').click();
+  assert.equal(forgot, 0, 'one click only arms it');
+  assert.ok(item('Keep paired'));
+  item('Keep paired').click();
+  assert.ok(item('Unpair from hub'), 'Keep paired puts it back');
+  item('Unpair from hub').click();
+  item('Unpair now').click();
+  await tick(); await tick();
+  assert.equal(forgot, 1);
+  assert.match(logOf(e), /Unpaired from the hub \(tray\)/);
+  await shell.quit('quit');
+});
+
 test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol, the app checks for the hub's version at once, at most once per gap", async () => {
   const e = fakeElectron();
   const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token' };

@@ -63,6 +63,7 @@ import { createFeature as createImages } from '../features/images/index.js';
 import { createFeature as createRojo } from '../features/rojo/index.js';
 import { createFeature as createScripted } from '../features/scripted/index.js';
 import { createFeature as createStatus } from '../features/status/index.js';
+import { createFeature as createSetup } from '../features/setup/index.js';
 import { createFeature as createDeviceTools } from '../features/devices/index.js';
 import { osOf, realPlaceHosts, studioLogPlaceReader, studioProcessLister } from '../machines/placeHost.js';
 import { MACHINES_NAME_PATTERN } from '../constants/machines.js';
@@ -546,12 +547,29 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
   };
   authRef = auth;
   pairingRef = adding.pairing;
+  // Setting up the install: Devices' Get started card, gateway_setup, add_machine and remove_machine.
+  const setup = createSetup({
+    ...ctx,
+    deps: {
+      studios: S,
+      studioMcp: () => signIn.studioMcp ?? null,
+      projects,
+      keyCount: () => (U.service.accounts.accounts ?? []).reduce((n, a) => n + (a.keys?.length ?? 0), 0),
+      adding: () => adding,
+      // A machine paired by code loses its tokens and its link with it.
+      revoke: async (id) => { const n = await auth.revokeDeviceTokens(id); devices?.drop(id, 'removed'); return n; },
+      mcpUrl: () => (listening ? `http://127.0.0.1:${listening}/mcp` : null),
+      ...fd.setup,
+    },
+  });
+  router.use({ tools: setup.tools });
+  features.push(setup);
   /** @type {number|null} */
   let listening = null;
   const applyRules = createRulesApplier({ rules, activity, backends: () => router.backends.values(), devices, rojo, playtests: playtests.playtests });
   const api = apiRouter({
     rules, store, activity, router, auth, leases, adding, devices,
-    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks },
+    features: { studios, playtests, signIn, testCopies, uploads: U, rojo, scripted, devices: deviceTools, launch: L, keys, deviceHealth, staleLinks, setup },
     info: () => ({ version: VERSION, port: listening, devicePort: devices?.listening?.port ?? null }),
     // A settings change takes effect at once (rulesApplied.js): the playtest queue, the device port's LAN side,
     // machines turned on or off, and Rojo leases the rules now refuse.

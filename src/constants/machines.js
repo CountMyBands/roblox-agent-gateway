@@ -214,6 +214,32 @@ export const MACHINES_ADD_UNIQUE_NAMES = true;
 export const MACHINES_ADD_UNIQUE_NAMES_TEXT = 'A machine is already named {name}. Pick another name.';
 
 /**
+ * A machine can be removed from the gateway (Settings › the machine › Remove, the remove_machine tool), except the hub
+ * and a machine with calls in flight. Its link stops, it leaves the machines file, and a machine paired by code loses
+ * its tokens. Its settings stay in rules.json, so adding it again under the same name brings them back; nothing on the
+ * machine itself (its app, Studio, the plugin) is touched.
+ *
+ * Why: Before 2026-12-07 a machine, once added, stayed forever (Unpair only revoked tokens): the onboarding audit
+ * found no way to undo Add a machine.
+ * v2: none: v2 had DELETE /api/backends/:name, the same idea.
+ * Applies to: Settings › machine, remove_machine, DELETE /api/machines/:id
+ * Agents are told: MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_REMOVE_BUSY_TEXT.
+ */
+export const MACHINES_REMOVE = true;
+
+/**
+ * What the person is told when they try to remove the hub (MACHINES_REMOVE).
+ * Why: One short line that says what to do.
+ */
+export const MACHINES_REMOVE_NOT_HUB_TEXT = "The hub can't be removed. Change the hub first (Settings › General).";
+
+/**
+ * What the person is told when the machine has calls in flight (MACHINES_REMOVE); {name} is its name.
+ * Why: One short line that says what to do.
+ */
+export const MACHINES_REMOVE_BUSY_TEXT = '{name} is busy with an agent call. Try again in a moment.';
+
+/**
  * One machine per SSH address.
  *
  * Why: The same user@host added twice would run two Studio MCP links to one machine.

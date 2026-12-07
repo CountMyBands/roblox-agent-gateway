@@ -810,7 +810,7 @@ export async function mount(ctx) {
                 h('span', { class: 'up-tile-box has-tag' }, thumb(x.url, x.kind), tag),
                 h('span', { class: 'up-tile-name' }, stripExt(x.name)),
                 h('span', { class: 'up-tile-sub', title: x.how }, [x.how, x.at ? ago(x.at) : ''].filter(Boolean).join(' · ')));
-              })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing decided yet.'))),
+              })) : h('div', { class: 'empty' }, all.length ? 'Nothing matches.' : 'Nothing yet. Agents’ uploads wait here for you to approve.'))),
           sel ? histInspector(shown, sel) : null)));
   }
 

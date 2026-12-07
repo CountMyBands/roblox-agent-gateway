@@ -7,7 +7,7 @@
 // Data: GET /api/activity, /api/playtests, /api/devices-map, /api/settings.
 import { h, render, icon, ago, localTime, poll, svg, machineName } from '../ui.js';
 // standalone view (no cross-view import from devices.js so a broken view never breaks Activity)
-import { get } from '../api.js';
+import { get, isHub } from '../api.js';
 
 const POLL_MS = 3000;
 const SETTINGS_EVERY = 10; // re-read /api/settings every 10th poll
@@ -291,6 +291,9 @@ export async function mount(ctx) {
     return base;
   }
 
+  /** The hub's machine id, for the empty Playtests line's button (the hub's dashboard only). */
+  const hubId = () => (isHub() ? (S.map?.machines ?? []).find((/** @type {*} */ m) => m.hub || m.roles?.includes('hub'))?.id ?? null : null);
+
   async function load() {
     const [act, pt, map, settings] = await Promise.all([
       get('/activity').catch(() => null),
@@ -480,7 +483,8 @@ export async function mount(ctx) {
                 h('span', { class: `act-seg ${active ? 'edit' : 'idle'}`, style: { left: `${lPct}%`, width: `${wPct}%` } }, active ? 'Active' : ''),
                 h('span', { class: 'act-now', style: { left: '100%' } })));
             }) : h('div', { class: 'act-lane' }, h('span', { class: 'act-lane-l muted' }, 'No test copies open'), h('span', { class: 'act-track' }))));
-      }) : h('div', { class: 'card empty', style: { padding: '18px' } }, 'No machine takes playtests yet.'));
+      }) : h('div', { class: 'card empty act-pt-none', style: { padding: '18px' } }, 'No machine takes playtests yet.',
+        hubId() ? h('button', { class: 'btn small', onclick: () => ctx.navigate(settingRouteFor('playtests.allowed', hubId())) }, 'Turn on Playtests here') : null));
   }
 
   await load();

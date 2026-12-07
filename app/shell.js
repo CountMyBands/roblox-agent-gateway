@@ -59,7 +59,7 @@ import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
   DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_PORT, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
+  DEVICES_APP_UNPAIR, DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 
@@ -212,6 +212,8 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   /** @type {string|null} */ let windowOrigin = null; // what the window loads (the doorway's, when there is one)
   // The device
   /** @type {*} */ let device = null;
+  /** The tray's Unpair from hub was clicked once (DEVICES_APP_UNPAIR); the next click unpairs. */
+  let unpairArmed = false;
   /** @type {*} */ let updater = null;
   let protocolRefusalCheckAt = 0; // the last DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL check
   /** Refused for its protocol: ask the hub for its version now, not at the next scheduled check. */
@@ -1147,6 +1149,10 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
         { label: 'Reload', click: () => { if (mainWindow && !mainWindow.isDestroyed()) void freshUrl().then((url) => mainWindow.loadURL(url)); } },
         { label: `Check for Updates (this is ${version})`, click: () => { timers.setTimeout(() => void updater?.check(), DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS); } },
         { type: 'separator' },
+        // Leaving the hub (DEVICES_APP_UNPAIR): two clicks, never a message box (APP_ERRORS_TO_ACTIVITY logs those as errors).
+        ...(DEVICES_APP_UNPAIR && device && !pairingWanted ? (unpairArmed
+          ? [{ label: 'Unpair now: this app forgets the hub', click: () => void unpairFromHub() }, { label: 'Keep paired', click: () => { unpairArmed = false; buildTrayMenu(); } }, { type: 'separator' }]
+          : [{ label: 'Unpair from hub…', click: () => { unpairArmed = true; buildTrayMenu(); } }, { type: 'separator' }]) : []),
         { label: 'Quit', click: () => void quitApp('quit') },
       ]));
       return;
@@ -1165,6 +1171,16 @@ ${request?.project?.name ?? request?.target ?? ''}`.trim(), { silent: how.sound 
       quit: [{ label: 'Quit', click: () => void quitApp('quit') }],
     };
     tray.setContextMenu(Menu.buildFromTemplate(APP_TRAY_MENU.flatMap((key) => items[key] ?? [])));
+  }
+
+  /** Unpair from hub (tray, two clicks): the pairing goes from this machine, then a restart shows the pairing window. */
+  async function unpairFromHub() {
+    unpairArmed = false;
+    try {
+      await device?.client?.forget();
+      log('Unpaired from the hub (tray). Remove this machine on the hub too: Settings › the machine › Remove.');
+    } catch (e) { logError(`Unpair from hub failed: ${/** @type {Error} */ (e).message}`); buildTrayMenu(); return; }
+    await quitApp('restart');
   }
 
   async function restartAllBackends() {

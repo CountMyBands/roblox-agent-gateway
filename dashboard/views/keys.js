@@ -268,7 +268,10 @@ export async function mount(ctx) {
             })),
           h('p', { class: 'muted', style: { margin: 0, fontSize: '12px' } }, isEdit
             ? 'Leave New key empty to only rename. The old secret is never shown.'
-            : 'Stored in the OS secret store. Secret values are never shown again.')),
+            : 'Stored in the OS secret store. Secret values are never shown again.'),
+          d.kind === 'add' ? h('p', { class: 'muted', style: { margin: 0, fontSize: '12px' } },
+            h('a', { class: 'ky-link', href: 'https://create.roblox.com/dashboard/credentials', target: '_blank', rel: 'noopener' }, 'Make a key on Roblox'),
+            ': Creator Dashboard › Credentials. Give it the scopes listed under Which key signs what.') : null),
         h('div', { class: 'wdlg-f' },
           d.busy ? h('span', { class: 'wait' }, busyLabel) : d.error ? h('span', { style: { color: 'var(--critical)', fontSize: '12px' } }, d.error) : h('span'),
           h('div', { class: 'r' },
@@ -293,7 +296,7 @@ export async function mount(ctx) {
         keys.length
           ? h('div', { class: 'ky-keys-grid' }, keys.map((k) => keyCard(k, keys, useSlots)))
           : h('div', { class: 'card ky-empty' },
-            h('span', null, 'No Open Cloud keys yet.'),
+            h('span', null, 'No Open Cloud keys yet. Agents need one to upload.', ' ', h('a', { class: 'ky-link', href: 'https://create.roblox.com/dashboard/credentials', target: '_blank', rel: 'noopener' }, 'Make one on Roblox')),
             hub ? h('button', { class: 'btn small primary', onclick: () => openDialog('add') }, '+ Add key') : null)),
 
       // 2. WHICH KEY SIGNS WHAT (slot table). Each key's scopes are listed in its card.

@@ -1,0 +1,92 @@
+// Setting up an install (src/features/setup/index.js): the Get started
+// checklist (GET /api/setup, gateway_setup), add_machine over a fake ssh
+// runner, and removing a machine (remove_machine, DELETE /api/machines/:id,
+// MACHINES_REMOVE). New machines never connect (addMachines.start is a
+// no-op), so nothing reaches a real machine.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { startGateway, mockMachine, tmpDir } from './helpers.mjs';
+import { createFakeRunner } from '../src/machines/hosts/fakeRun.js';
+import { MACHINES_REMOVE_NOT_HUB_TEXT, MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
+import { SETUP_FILE } from '../src/constants/app.js';
+
+const MAC_ANSWER = 'Darwin\nGATEWAY_JSON:{"studio":true}\n';
+const text = (/** @type {*} */ r) => r.content.map((/** @type {*} */ c) => c.text).join('');
+
+/** A gateway with only this PC (the first run's machine), a machines file and a fake ssh runner. @param {{machines?: *[]}} [o] */
+async function fresh({ machines = [mockMachine('win')] } = {}) {
+  const dataDir = tmpDir();
+  const machinesFile = path.join(dataDir, 'machines.json');
+  fs.writeFileSync(machinesFile, JSON.stringify({ machines }, null, 2));
+  const fake = createFakeRunner([MAC_ANSWER, MAC_ANSWER]);
+  const g = await startGateway(machines, { dataDir, machinesFile, deps: { addMachines: { run: fake.run, start: () => {} } } });
+  return { ...g, machinesFile, fake };
+}
+
+test('a fresh install shows the checklist; an agent call ticks Connect an agent', async () => {
+  const g = await fresh();
+  try {
+    const before = await g.api('GET', '/setup');
+    assert.equal(before.status, 200);
+    assert.equal(before.body.hidden, false);
+    assert.deepEqual(before.body.steps.map((/** @type {*} */ s) => s.id), ['studio', 'agent', 'playtests', 'project', 'keys', 'machines']);
+    assert.equal(before.body.steps.find((/** @type {*} */ s) => s.id === 'playtests').done, false);
+
+    const out = JSON.parse(text(await g.call('gateway_setup', { intent: 'test' })));
+    assert.equal(out.steps.find((/** @type {*} */ s) => s.id === 'agent').done, true);
+    // Keys never go through an agent: the step says a person adds them.
+    assert.match(out.steps.find((/** @type {*} */ s) => s.id === 'keys').agent, /Only a person/);
+    assert.ok(fs.existsSync(path.join(g.dataDir, SETUP_FILE)));
+
+    const hidden = await g.api('POST', '/setup/hidden', { hidden: true });
+    assert.equal(hidden.body.hidden, true);
+    assert.equal((await g.api('POST', '/setup/hidden', { hidden: false })).body.hidden, false);
+  } finally { await g.close(); }
+});
+
+test('an install already in use starts with the card hidden', async () => {
+  const g = await fresh({ machines: [mockMachine('win'), { ...mockMachine('other'), enabled: false }] });
+  try {
+    assert.equal((await g.api('GET', '/setup')).body.hidden, true);
+  } finally { await g.close(); }
+});
+
+test('add_machine adds a Mac over SSH and remove_machine takes it out again; the hub stays', async () => {
+  const g = await fresh();
+  try {
+    const added = await g.call('add_machine', { intent: 'test', address: 'you@studio-mac.example', name: 'Studio Mac' });
+    assert.ok(!added.isError, text(added));
+    assert.equal(JSON.parse(text(added)).machine.id, 'studio-mac');
+    assert.ok(g.gw.backends.has('studio-mac'));
+    const file = JSON.parse(fs.readFileSync(g.machinesFile, 'utf8'));
+    assert.deepEqual(file.machines.map((/** @type {*} */ m) => m.id), ['win', 'studio-mac']);
+    assert.equal(file.machines[1].transport.args.at(-1), MACHINES_SSH_REMOTE_MAC);
+
+    const hub = await g.call('remove_machine', { intent: 'test', machine: 'win' });
+    assert.equal(hub.isError, true);
+    assert.equal(text(hub), MACHINES_REMOVE_NOT_HUB_TEXT);
+    assert.ok(g.gw.backends.has('win'));
+
+    const removed = await g.call('remove_machine', { intent: 'test', machine: 'studio-mac' });
+    assert.ok(!removed.isError, text(removed));
+    assert.equal(g.gw.backends.has('studio-mac'), false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(g.machinesFile, 'utf8')).machines.map((/** @type {*} */ m) => m.id), ['win']);
+    const d = (await g.activity()).filter((/** @type {*} */ e) => e.kind === 'decision' && e.constant === 'machines.MACHINES_REMOVE');
+    assert.ok(d.some((/** @type {*} */ e) => /Removed 'studio-mac'/.test(e.summary)));
+  } finally { await g.close(); }
+});
+
+test('DELETE /api/machines/:id removes a machine for the hub only; an unknown one is 404', async () => {
+  const g = await fresh({ machines: [mockMachine('win'), { ...mockMachine('spare'), enabled: false }] });
+  try {
+    assert.equal((await g.api('DELETE', '/machines/spare', undefined, { as: null })).status, 401);
+    assert.equal((await g.api('DELETE', '/machines/nope')).status, 404);
+    assert.equal((await g.api('DELETE', '/machines/win')).status, 409);
+    const ok = await g.api('DELETE', '/machines/spare');
+    assert.equal(ok.status, 200, ok.text);
+    assert.equal(ok.body.machine, 'spare');
+    assert.equal(g.gw.backends.has('spare'), false);
+  } finally { await g.close(); }
+});

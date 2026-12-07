@@ -897,6 +897,18 @@ export const DEVICES_APP_PAIRING_LOCKED_TEXT = "Can't read this machine's pairin
 export const DEVICES_APP_FIRST_START_PAIRS = true;
 
 /**
+ * A paired machine's tray has Unpair from hub: one click arms it, a second ("Unpair now") forgets the pairing on this
+ * machine and restarts the app, which then shows the pairing window. The hub's side is Settings › the machine ›
+ * Remove (MACHINES_REMOVE), or Unpair, which revokes its tokens.
+ *
+ * Why: Before 2026-12-07 a paired machine could not leave its hub from its own app (the onboarding audit). Two clicks,
+ * not a message box: the app logs every box as an error (APP_ERRORS_TO_ACTIVITY) and one once hung the Mac app.
+ * v2: none
+ * Applies to: the tray on a paired machine
+ */
+export const DEVICES_APP_UNPAIR = true;
+
+/**
  * The pairing window's content size (px): the hub address, the code, one line, two buttons.
  *
  * Why: Small and fixed, like the Mac Permissions window: nothing in it scrolls or grows.
