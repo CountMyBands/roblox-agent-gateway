@@ -116,7 +116,7 @@ test('Publish refuses, and publishes nothing: a file, an unknown place, a playte
   assert.equal((await s.check('win:file')).publish.off, 'Opened from a file, not from Roblox');
   assert.match((await s.run('win:file', 'publish')).error, /^Could not publish Obby\.rbxl: Opened from a file/);
   s.studios.add('win', { id: 'blank', name: 'Untitled' });
-  assert.equal((await s.check('win:blank')).publish.off, 'The gateway does not know which place this is');
+  assert.equal((await s.check('win:blank')).publish.off, 'Not a published place');
   s.studios.add('win', { id: 'mine', name: 'Hollow Game (placeId: 5)', placeId: 5 });
   s.holders.set('win:mine', { state: 'playing', label: 'tester' });
   assert.match((await s.run('win:mine', 'publish')).error, /a playtest is running there/);

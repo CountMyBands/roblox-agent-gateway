@@ -78,8 +78,10 @@ export function macStudioBinary(machine, remote) {
  */
 export function macLaunchScript(studio, spec, background = true) {
   const open = background ? 'open -g' : 'open';
-  if (!spec.file) return `${open} ${shQuote(protocolLaunch(spec))}`;
   const bundle = String(studio).replace(BUNDLE_BINARY, '');
+  // No place: a new Studio on its Start Page (-n: never just bring an open one forward).
+  if (spec.startPage) return `if test -x ${shQuote(studio)}; then ${open} -n -a ${shQuote(bundle)} && echo ${MARK}true; else echo ${MARK}false; fi`;
+  if (!spec.file) return `${open} ${shQuote(protocolLaunch(spec))}`;
   return `if test -x ${shQuote(studio)}; then ${open} -n -a ${shQuote(bundle)} --args -task EditFile -localPlaceFile ${shQuote(checkLaunchFile(spec.file))} && echo ${MARK}true; else echo ${MARK}false; fi`;
 }
 
@@ -224,7 +226,7 @@ export function createMacHost({ machine, remote, run, home = os.homedir(), files
     async launch(spec, { background = true } = { background: true }) {
       const studio = macStudioBinary(machine, remote);
       const out = await sh(macLaunchScript(studio, spec, background));
-      if (spec.file && !saidTrue(out)) throw new Error(fill(STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE, { studio }));
+      if ((spec.file || spec.startPage) && !saidTrue(out)) throw new Error(fill(STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE, { studio }));
       return { pid: null };
     },
 

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  createWindowsHost, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern,
+  createWindowsHost, psInteractiveLaunch, parseLogPlaces, parseWindowsProcesses, psPlaceWrite, psStudioLogPlaces, eitherPattern,
   parseWindowsPlayChildren, psAssistantSettingsWrite, psProcessTree, psStopAll, psStudioAccount,
 } from '../src/machines/hosts/windows.js';
 import { processesShown, withLogPlaces } from '../src/machines/placeHost.js';
@@ -505,4 +505,9 @@ test('Windows: failures say what the command said, a remote machine needs ssh ar
   const noArgs = createWindowsHost({ machine: { id: 'igloo', transport: { kind: 'ssh', command: SSH, args: ['igloo'] } }, remote: true, run: fake.run });
   await assert.rejects(noArgs.listStudioProcesses(), /machine 'igloo' has no ssh arguments to reuse\./);
   assert.equal(fake.calls.length, 0);
+});
+
+test('Windows: Studio on its Start Page (STUDIO_USER_RESTART_START_PAGE) is started with no argument, never an empty one', () => {
+  assert.doesNotMatch(psInteractiveLaunch(''), /-Argument/);
+  assert.match(psInteractiveLaunch('"C:/a.rbxl"'), /New-ScheduledTaskAction -Execute \$e -Argument \(/);
 });

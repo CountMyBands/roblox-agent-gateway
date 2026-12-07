@@ -914,6 +914,20 @@ export const STUDIO_HOST_MAC_NOT_INSTALLED_MESSAGE = 'Roblox Studio is not insta
 export const STUDIO_HOST_NO_SSH_ARGS_MESSAGE = "machine '{machine}' has no ssh arguments to reuse.";
 
 /**
+ * Restart on a window whose place or file the gateway can't know closes it, as Close does, and opens Studio again on
+ * that machine on its Start Page, so the user picks the place there; Restart is never hidden.
+ *
+ * Why: the panel hid Restart and asked the user to close and reopen the window by hand. The place is looked up from how the
+ * gateway opened it, its listed name, the place Studio reports, then the window's process (command line, or its own
+ * Studio log for one opened from the Start Page); only when all of these say nothing does it fall back to the Start Page.
+ * Same for everyone: what a button does.
+ * v2: none
+ * Learned from: the user, 2026-12-07 ("how come theres no restart button", on a window on 'home')
+ * Applies to: POST /api/studio-action (restart), GET /api/studio-action/check
+ */
+export const STUDIO_USER_RESTART_START_PAGE = true;
+
+/**
  * How long the Restart button's request waits for the reopen to get going before it answers (ms).
  *
  * Why: Reopening waits for the gap after the machine's previous launch, looks up the place and waits until the new Studio process appears. That can take a minute, and the button sat on "Restarting…" all that time with the closed window still listed. The request now answers once the window is closed and the reopen has started. Refusals that come quickly (signed out, cooldown) still answer the click. Devices shows a "Restarting…" row until the new window connects, or one line on why it didn't.
@@ -959,6 +973,8 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   restartUnknownPlace: 'Could not restart {name}: the gateway does not know which place or file it has open. Close it in Studio and open it again there.',
   // The Restart button's one-line reason when it can't be used (GET /api/studio-action/check).
   restartOff: "The gateway doesn't know which place this window has open: close it in Studio and open it again there",
+  // STUDIO_USER_RESTART_START_PAGE: the place was unknown, so Studio reopens with no place.
+  restartedStartPage: 'Closed {name}; Studio is opening on its Start Page',
   restartFailed: 'Could not restart {name}: {error}',
   reopenFailed: 'Stopped {name} but could not open it again: {error}',
   // close_studio's no_process, in the user's words: the action's own verb comes first (Could not restart/stop {name}: ...).
@@ -971,7 +987,7 @@ export const STUDIO_USER_ACTION_TEXTS = Object.freeze({
   // The button's one-line reasons when Publish can't be used (and the refusals behind them).
   publishCopy: 'A test copy is never published',
   publishFile: 'Opened from a file, not from Roblox',
-  publishNoPlace: 'The gateway does not know which place this is',
+  publishNoPlace: 'Not a published place',
   publishNoKey: "No key in the Keys tab's Publish slot",
   publishNeedsScope: 'The key needs universe-places Write: add it at create.roblox.com › Open Cloud › API Keys',
   publishNotThisGame: "The key's universe-places Write does not include this game: add it at create.roblox.com › Open Cloud › API Keys",

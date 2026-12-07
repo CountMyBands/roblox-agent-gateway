@@ -273,7 +273,7 @@ test("GET /api/studio-process: a window's PID and how long it has run, from its 
   const m = await startGateway([mockMachine('win', { MOCK_STUDIOS: '[{"id":"harbor","name":"Hollow Game"}]', MOCK_PLACES: JSON.stringify({ harbor: place }) })], { deps: { placeHost: () => host } });
   t.after(() => m.close());
   await m.call('list_roblox_studios', {});
-  assert.deepEqual((await m.api('GET', '/studio-process?id=win:harbor')).body, { pid: 18244, age: 8000 }, 'matched by its window title');
+  assert.deepEqual((await m.api('GET', '/studio-process?id=win:harbor')).body, { pid: 18244, age: 8000, placeId: 4417301, file: null }, 'matched by its window title');
   assert.deepEqual((await m.api('GET', '/studio-process?id=win:nope')).body, { problem: 'that Studio is not open' });
 });
 

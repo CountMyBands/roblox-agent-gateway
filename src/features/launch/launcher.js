@@ -654,6 +654,53 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
     return fromRecord(spec, record);
   }
 
+  /**
+   * Opens Studio with no place (its Start Page) on a machine: a Restart whose window's place the gateway can't know
+   * (STUDIO_USER_RESTART_START_PAGE). The same machine lock, sign-in check and gap between launches as open(); nothing
+   * is waited for, since no place is coming to identify. Answers {ok, status: 'launched'|'refused'|'failed', message}.
+   * @param {string} machine @param {{byUser?: boolean}} [o]
+   * @returns {Promise<{ok: boolean, status: string, machine: string, message: string, reason?: string}>}
+   */
+  async function openStartPage(machine, { byUser = false } = {}) {
+    const say = (/** @type {boolean} */ ok, /** @type {string} */ status, /** @type {string} */ message, extra = {}) => ({ ok, status, machine, message, ...extra });
+    const observing = guard.blocked('launch', { machine, summary: `Did not open Studio on '${machine}': observe mode`, detail: { place: 'Start Page' } });
+    if (observing) return say(false, 'refused', observing.forAgent(), byUser ? { reason: observing.rule ?? observing.constant } : {});
+    const reach = hostFor(machine);
+    if ('problem' in reach) {
+      const d = activity.decide({ action: 'refuse', machine, ...reach.problem });
+      return say(false, 'refused', d.forAgent(), byUser ? { reason: d.rule ?? d.constant } : {});
+    }
+    const host = reach.host;
+    return withMachineLock(machine, async () => {
+      if (signIn) {
+        const signedOut = await signIn.problemNow(machine).catch(() => null);
+        if (signedOut) {
+          const d = activity.decide({ action: 'refuse', machine, constant: 'signIn.SIGN_IN_REFUSE_LAUNCHES', summary: `Refused to open Studio on '${machine}': Studio there is signed out`, detail: { signedOut, label: reach.label } });
+          return say(false, 'refused', d.forAgent(), byUser ? { reason: d.constant } : {});
+        }
+      }
+      const key = `${machine}|startPage`;
+      const gapMs = /** @type {number} */ (rules.get('studio.launch.gapMs', { machine }));
+      const gap = lastLaunchOn(machine) + gapMs - now();
+      if (gap > 0) {
+        activity.decide({ rule: 'studio.launch.gapMs', action: 'hold', machine, summary: `${key}: waiting ${seconds(gap)}s after the previous launch on '${machine}' (launches that close together sign Studio out)`, detail: { remaining: seconds(gap) } });
+        await sleep(gap, stopping.signal);
+        if (stopped()) return say(false, 'failed', 'The gateway is shutting down; nothing was launched. Try again in a minute.');
+      }
+      const record = addRecord({ key, machine, place: {}, launched: true, pid: null, launchedAt: now(), outcome: 'launching', ...(byUser ? { byUser: true } : {}) });
+      activity.event({ type: 'open-place', machine, message: `${key}: launching` });
+      try {
+        await host.launch({ startPage: true }, { background: STUDIO_LAUNCH_IN_BACKGROUND });
+      } catch (e) {
+        settle(record, 'failed', `Launching Studio on '${machine}' failed: ${e instanceof Error ? e.message : e}`);
+        return say(false, 'failed', record.message ?? 'Studio could not be launched');
+      }
+      // Nothing to watch for: the window shows on Devices once Studio connects.
+      settle(record, 'connected', 'opened on its Start Page');
+      return say(true, 'launched', `Studio is opening on '${machine}' on its Start Page.`);
+    });
+  }
+
   // ------------------------------------------------------------ for other features
 
   /**
@@ -791,7 +838,7 @@ export function createLauncher({ rules, activity, hostFor, studios, guard, signI
   }
 
   return {
-    open, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary,
+    open, openStartPage, openedAs, stateOf, setUndoBaseline, markClosed, isClosed, isStarting, isOpening, resumeLeftover, summary,
     /** Before a restart: waiting calls answer 'starting' now; the record on disk lets the next process pick the window up. */
     drain() { draining.abort(); saveNow(); },
     shutdown() { stopping.abort(); saveNow(); },

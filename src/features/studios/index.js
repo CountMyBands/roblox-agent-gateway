@@ -719,8 +719,9 @@ export function createFeature(ctx) {
    * A listed Studio's OS process, for its Devices panel: uses the full
    * per-machine resolver (pinned testCopy/open_place PID, file/place/title
    * match, play-session role + player number, Start Page, or elimination).
-   * {pid, age} (age: seconds it has run, null when the OS did not say) or {problem}.
-   * @param {string} fullId @returns {Promise<{pid: number, age: number|null}|{problem: string}>}
+   * {pid, age, placeId, file} (age: seconds it has run, null when the OS did not say; placeId/file: what its command
+   * line or its own Studio log shows, else null) or {problem}.
+   * @param {string} fullId @returns {Promise<{pid: number, age: number|null, placeId: number|null, file: string|null}|{problem: string}>}
    */
   async function processOf(fullId) {
     const machine = machineOf(fullId);
@@ -743,7 +744,16 @@ export function createFeature(ctx) {
     }
     // The list may be up to HEALTH_PROCESS_LIST_CACHE_MS old: its ages move on by that much.
     const late = Math.max(0, (clock.now() - (processCache.get(machine)?.at || clock.now())) / 1000);
-    const found = (/** @type {StudioProcess} */ p) => ({ pid: p.pid, age: Number.isFinite(p.age) ? Math.round(Number(p.age) + late) : null });
+    const found = (/** @type {StudioProcess} */ p) => ({
+      pid: p.pid, age: Number.isFinite(p.age) ? Math.round(Number(p.age) + late) : null,
+      placeId: Number(p.placeId) > 0 ? Number(p.placeId) : null, file: p.file ? String(p.file) : null,
+    });
+    // What the process shows (command line); the log is read below when it shows nothing.
+    if (res?.process && !res.process.placeId && !res.process.file && deps.withLogPlaces) {
+      const read = await deps.withLogPlaces(machine, procs).catch(() => null);
+      const logged = read?.procs.find((p) => p.pid === res?.process?.pid);
+      if (logged && (logged.placeId || logged.file)) return found(logged);
+    }
     if (res?.process) return found(res.process);
     // STUDIO_CLOSE_MATCH_BY_LOG: a Windows PC over SSH shows no titles, and a place opened from the Start Page no command line.
     if (deps.withLogPlaces) {

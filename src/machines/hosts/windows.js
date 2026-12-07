@@ -121,7 +121,7 @@ ${PS_STUDIO_EXE}
 if(-not $e -or -not (Test-Path -LiteralPath $e)){${psError(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE)};exit}
 if(-not (Get-Process explorer -ErrorAction SilentlyContinue|?{$_.SessionId -gt 0})){${psError(STUDIO_HOST_NOBODY_LOGGED_IN_MESSAGE)};exit}
 $n='${STUDIO_HOST_REMOTE_TASK_PREFIX}'+[guid]::NewGuid().ToString('N')
-$a=New-ScheduledTaskAction -Execute $e -Argument (${psDecode(argument)})
+$a=New-ScheduledTaskAction -Execute $e${argument ? ` -Argument (${psDecode(argument)})` : ''}
 $u=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive
 $s=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)
 Register-ScheduledTask -TaskName $n -Action $a -Principal $u -Settings $s -Force|Out-Null
@@ -352,7 +352,7 @@ export function parseWindowsProcesses(stdout) {
 }
 
 /** What Studio is started with: the quoted file, or the roblox-studio: link. @param {PlaceSpec} spec */
-const windowsArgument = (spec) => (spec.file ? `"${checkLaunchFile(spec.file)}"` : protocolLaunch(spec));
+const windowsArgument = (spec) => (spec.startPage ? '' : spec.file ? `"${checkLaunchFile(spec.file)}"` : protocolLaunch(spec));
 
 // ------------------------------------------------------------ the host
 
@@ -398,11 +398,11 @@ export function createWindowsHost({ machine, remote, run, env = process.env, hom
         if (!started.exe) throw new Error(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE);
         if (started.code === 0 && started.pid > 0) return { pid: Number(started.pid) };
         // WMI unavailable: start it from here, detached.
-        return { pid: await cmd.detached(String(started.exe), [spec.file ? String(spec.file) : argument]) };
+        return { pid: await cmd.detached(String(started.exe), spec.startPage ? [] : [spec.file ? String(spec.file) : argument]) };
       }
       const exe = extractResult(await powershell(psStudioExe())).exe;
       if (!exe) throw new Error(STUDIO_HOST_WINDOWS_NOT_INSTALLED_MESSAGE);
-      return { pid: await cmd.detached(String(exe), [spec.file ? String(spec.file) : argument]) };
+      return { pid: await cmd.detached(String(exe), spec.startPage ? [] : [spec.file ? String(spec.file) : argument]) };
     },
 
     async stopStudio(pid, { file = null } = {}) {

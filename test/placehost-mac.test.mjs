@@ -174,6 +174,10 @@ test('Mac helpers: elapsed times, command lines, the Studio binary, quoting', ()
   assert.equal(shQuote("/Users/me/it's.rbxl"), "'/Users/me/it'\\''s.rbxl'");
   assert.equal(macLaunchScript('/x/RobloxStudio', { placeId: 5 }), "open -g 'roblox-studio:1+launchmode:edit+task:EditPlace+placeId:5'");
   assert.doesNotMatch(macLaunchScript('/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio', { file: '/a.rbxl' }), /nohup/);
+  // STUDIO_USER_RESTART_START_PAGE: a new Studio with no place (-n), after checking it is installed.
+  const start = macLaunchScript('/Applications/RobloxStudio.app/Contents/MacOS/RobloxStudio', { startPage: true });
+  assert.match(start, /^if test -x '\/Applications\/RobloxStudio\.app\/Contents\/MacOS\/RobloxStudio'; then open -g -n -a '\/Applications\/RobloxStudio\.app' && echo GATEWAY_JSON:true; else echo GATEWAY_JSON:false; fi$/);
+  assert.doesNotMatch(start, /roblox-studio:|\.rbxl/);
 });
 
 test('Mac: fileExists quotes the path for sh', async () => {

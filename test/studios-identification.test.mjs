@@ -325,7 +325,7 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
     },
   });
   await feat.studios.list();
-  assert.deepEqual(await feat.studios.processOf('agent:copy2'), { pid: 100, age: 60 });
+  assert.deepEqual(await feat.studios.processOf('agent:copy2'), { pid: 100, age: 60, placeId: null, file: COPY2 });
   assert.equal(calls, 1);
 
   // 10 s later (still inside HEALTH_PROCESS_LIST_CACHE_MS), a Server child connects.
@@ -337,7 +337,7 @@ test('processOf force-refreshes a stale process cache when a newly listed Studio
   ];
   await feat.studios.list();
   assert.equal(calls, 2, 'process list force-refreshed for the newly listed untitled window');
-  assert.deepEqual(await feat.studios.processOf('agent:srv1'), { pid: 101, age: 5 });
+  assert.deepEqual(await feat.studios.processOf('agent:srv1'), { pid: 101, age: 5, placeId: null, file: COPY2 });
 
   // Also verify gateway_status uses clean names on unresponsiveStudios.
   const statusFeat = createStatus({ rules, activity, router, deps: { studios: feat.studios } });
@@ -382,8 +382,8 @@ test("STUDIO_CLOSE_MATCH_BY_LOG: the window panel finds a Windows PC's Studio ov
   // Let the place reads land.
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   await feat.studios.list();
-  assert.deepEqual(await feat.studios.processOf('igloo:late'), { pid: 18420, age: 138629 });
-  assert.deepEqual(await feat.studios.processOf('igloo:branch'), { pid: 40212, age: 95840 });
+  assert.deepEqual(await feat.studios.processOf('igloo:late'), { pid: 18420, age: 138629, placeId: PLACES.late, file: null });
+  assert.deepEqual(await feat.studios.processOf('igloo:branch'), { pid: 40212, age: 95840, placeId: PLACES.branch, file: null });
   assert.ok(logReads >= 1);
 });
 

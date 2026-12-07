@@ -205,15 +205,39 @@ test("Restart on Second PC: a window listed by name alone reopens the place it r
   assert.deepEqual(opens, [true, true], "both reopened as the user's (byUser)");
 });
 
-test('Restart on a window whose place is unknown says so and changes nothing', async () => {
-  const s = await setup();
+test('STUDIO_USER_RESTART_START_PAGE: Restart on a window whose place is unknown closes it and opens Studio on its Start Page', async () => {
+  // The window panel's process (the studios feature) is how Close finds it: nothing it shows names a place.
+  const s = await setup({}, { processOf: async (id) => (id === 'win:blank' ? { pid: 33260 } : { problem: 'no' }) });
   s.studios.add('win', { id: 'blank', name: 'Untitled' });
+  s.hosts.get('win').addProcess({ pid: 33260 }, 600);
+  // Restart is offered there; the confirm says Studio comes back on its Start Page.
+  assert.deepEqual((await s.launch.userActions.check('win:blank')).restart, { off: null, startPage: true });
   const r = await s.run('win:blank', 'restart');
-  assert.equal(r.ok, false);
-  assert.equal(r.error, 'Could not restart Untitled: the gateway does not know which place or file it has open. Close it in Studio and open it again there.');
-  assert.equal(s.hosts.get('win').launches.length, 0);
-  // The panel hides Restart there and says what to do instead.
-  assert.deepEqual((await s.launch.userActions.check('win:blank')).restart, { off: "The gateway doesn't know which place this window has open: close it in Studio and open it again there" });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.message, 'Closed Untitled; Studio is opening on its Start Page');
+  const host = s.hosts.get('win');
+  for (let i = 0; i < 200 && host.launches.length < 1; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(host.launches.at(-1).spec, { startPage: true });
+  assert.equal(host.launches.length, 1);
+  assert.ok(!host.processes.has(33260), 'the window closed first');
+});
+
+test('Restart and Publish read the place the window\'s process shows when Studio cannot be asked (processPlaceOf)', async () => {
+  // As the gateway wires both: the window panel's process, and what that process shows (its log here).
+  const s = await setup({}, {
+    processPlaceOf: async (id) => (id === 'win:fromlog' ? { placeId: 5023, file: null } : id === 'win:file' ? { placeId: null, file: 'C:/Games/A.rbxl' } : null),
+    processOf: async (id) => (id === 'win:fromlog' ? { pid: 41 } : { problem: 'no' }),
+  });
+  s.studios.add('win', { id: 'fromlog', name: 'Untitled Place' });
+  s.studios.add('win', { id: 'file', name: 'A' });
+  s.hosts.get('win').addProcess({ pid: 41 }, 600);
+  assert.deepEqual((await s.launch.userActions.check('win:fromlog')).restart, { off: null });
+  assert.deepEqual((await s.launch.userActions.check('win:file')).restart, { off: null });
+  const r = await s.run('win:fromlog', 'restart');
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const host = s.hosts.get('win');
+  for (let i = 0; i < 200 && host.launches.length < 1; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(host.launches.at(-1).spec.placeId, 5023, 'the place its process showed is reopened, not the Start Page');
 });
 
 test('a button on a window that has just closed says so plainly (QA 2026-12-06: "does not know which place")', async () => {

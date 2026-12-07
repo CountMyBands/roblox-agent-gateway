@@ -26,7 +26,7 @@
 // publish checks it here.
 import { fill } from '../../core/text.js';
 import { baseName } from '../../machines/placeHost.js';
-import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
+import { STUDIO_USER_ACTION_TEXTS, STUDIO_USER_RESTART_ANSWER_MS, STUDIO_USER_RESTART_SHOW_FAILED_MS, STUDIO_USER_RESTART_START_PAGE, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS } from '../../constants/launches.js';
 
 /**
  * @typedef {{ok: boolean, message?: string, error?: string, target_studio_id?: string|null, unsaved_work?: string, version?: number|null, technical?: string, busy?: boolean}} ActionResult
@@ -52,10 +52,12 @@ export const USER_ACTIONS = /** @type {const} */ (['save', 'publish', 'stop', 'r
  * @param {(fullId: string) => {project: string, by: string}[]} [o.syncsOf] the Rojo syncs a window holds (ROJO_CONNECT_CARRY_ON_RESTART)
  * @param {(o: {fromId: string, machine: string, place: {place_id: number}|{file: string}, held: {project: string, by: string}[], targetStudioId: string|null}) => void} [o.carryOnReopen]
  *   a restart reopened the window's place: its syncs go to the new window once it connects
+ * @param {(fullId: string) => Promise<{placeId: number|null, file: string|null}|null>} [o.processPlaceOf] the place or file the
+ *   window's Studio process shows (its command line, or its own Studio log): the place lookup's last resort
  * @param {() => number} [o.now]
  * @param {(ms: number) => Promise<void>} [o.sleep]
  */
-export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, syncsOf = () => [], carryOnReopen = () => {}, now = Date.now, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }) }) {
+export function createUserActions({ activity, studios, launcher, closer, restarter, testCopies, windowName = () => null, placeInfo = () => null, findUniverse = async () => null, publisher = null, playtestHolder = () => null, processPlaceOf = async () => null, syncsOf = () => [], carryOnReopen = () => {}, now = Date.now, sleep = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); }) }) {
   /** The window as the user knows it: a copy's purpose or file, else its place's name or file. @param {string} id */
   const nameOf = (id) => {
     const copy = testCopies()?.testCopyOf(id);
@@ -116,7 +118,12 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     if (known.placeId) return { place_id: known.placeId };
     if (known.file) return { file: known.file };
     const reported = await studios.placeIdOf(id).catch(() => null);
-    return reported ? { place_id: reported } : null;
+    if (reported) return { place_id: reported };
+    // Studio could not be asked (no execute_luau there) and the name says nothing: what its process shows.
+    const shown = await processPlaceOf(id).catch(() => null);
+    if (shown?.placeId) return { place_id: shown.placeId };
+    if (shown?.file) return { file: shown.file };
+    return null;
   }
 
   /** @param {string} id @returns {Promise<ActionResult>} */
@@ -199,12 +206,13 @@ export function createUserActions({ activity, studios, launcher, closer, restart
       return r.ok ? { ok: true, message, target_studio_id: r.target_studio_id ?? null } : { ok: false, error: message, ...(technical ? { technical } : {}) };
     }
     const place = await placeOf(id);
-    if (!place) {
+    if (!place && !STUDIO_USER_RESTART_START_PAGE) {
       const message = say(STUDIO_USER_ACTION_TEXTS.restartUnknownPlace, id);
       record(id, message, false);
       return { ok: false, error: message };
     }
     const machine = id.slice(0, id.indexOf(':'));
+    if (!place) return restartToStartPage(id, machine);
     // Read before the close: the reopened window gets the same syncs (ROJO_CONNECT_CARRY_ON_RESTART).
     const held = syncsOf(id);
     // The reopened window keeps its owner: the user's own (a second user's, the user's) stays theirs, never "opened by an agent"; one an agent opened stays the agent's.
@@ -231,6 +239,34 @@ export function createUserActions({ activity, studios, launcher, closer, restart
     const message = say(STUDIO_USER_ACTION_TEXTS.restarted, id);
     record(id, message, true);
     return { ok: true, message, target_studio_id: /** @type {*} */ (again)?.target_studio_id ?? null };
+  }
+
+  /**
+   * Restart when the gateway can't know the window's place or file (STUDIO_USER_RESTART_START_PAGE): the window closes
+   * as with Close, then Studio opens again on that machine on its Start Page, where the user picks the place. Its syncs
+   * can't follow (no place to match). The click is answered within STUDIO_USER_RESTART_ANSWER_MS, as a reopen is.
+   * @param {string} id @param {string} machine @returns {Promise<ActionResult>}
+   */
+  async function restartToStartPage(id, machine) {
+    const agentsWindow = launcher.openedAs(id)?.launched === true;
+    const closed = await closer.close({ target_studio_id: id, user_studio: true, discard_unsaved: true });
+    if (!closed.ok) {
+      const message = say(STUDIO_USER_ACTION_TEXTS.restartFailed, id, { error: closed.userError || closed.error || closed.message || 'it could not be closed' });
+      record(id, message, false, closed.technical);
+      return { ok: false, error: message, ...(closed.technical ? { technical: closed.technical } : {}) };
+    }
+    reopening.set(id, { id, machine, name: named.get(id) ?? nameOf(id), key: `${machine}|startPage`, since: now(), error: null, failedAt: null });
+    const opening = launcher.openStartPage(machine, { byUser: !agentsWindow }).then((again) => {
+      if (again.ok) reopening.delete(id); // the Start Page window shows by itself once Studio connects
+      else reopenFailed(id, again.message);
+      return again;
+    }, (e) => { reopenFailed(id, e instanceof Error ? e.message : String(e)); return null; });
+    await Promise.race([opening, sleep(STUDIO_USER_RESTART_ANSWER_MS)]);
+    const failed = reopening.get(id)?.error ?? null;
+    if (failed) return { ok: false, error: failed };
+    const message = say(STUDIO_USER_ACTION_TEXTS.restartedStartPage, id);
+    record(id, message, true);
+    return { ok: true, message, start_page: true };
   }
 
   /** Drops what Devices no longer shows: failed reopens past STUDIO_USER_RESTART_SHOW_FAILED_MS, and pending ones past the connect limit. */
@@ -271,12 +307,14 @@ export function createUserActions({ activity, studios, launcher, closer, restart
      * Why each button that needs asking can't be used now (null when it can):
      * Publish and Restart, for the panel (GET /api/studio-action/check). The
      * rest the dashboard knows from the map.
-     * @param {string} id @returns {Promise<{publish: {off: string|null}, restart: {off: string|null}}>}
+     * @param {string} id @returns {Promise<{publish: {off: string|null}, restart: {off: string|null, startPage?: boolean}}>}
      */
     async check(id) {
       const wid = String(id ?? '').trim();
-      // Restart reopens the same place or file: off when the gateway can't know which (a test copy reopens its own file).
-      const restart = { off: testCopies()?.testCopyOf(wid) || (await placeOf(wid)) ? null : STUDIO_USER_ACTION_TEXTS.restartOff };
+      // Restart reopens the same place or file (a test copy its own file); when the gateway can't know which, Studio
+      // reopens on its Start Page (startPage: the confirm says so), so Restart is always offered.
+      const known = Boolean(testCopies()?.testCopyOf(wid)) || Boolean(await placeOf(wid));
+      const restart = known ? { off: null } : STUDIO_USER_RESTART_START_PAGE ? { off: null, startPage: true } : { off: STUDIO_USER_ACTION_TEXTS.restartOff };
       const target = publishable(wid);
       if ('why' in target) return { publish: { off: target.why }, restart };
       if (!publisher) return { publish: { off: STUDIO_USER_ACTION_TEXTS.publishNotSetUp }, restart };

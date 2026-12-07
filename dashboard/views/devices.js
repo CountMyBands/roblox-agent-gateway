@@ -1765,7 +1765,8 @@ export async function mount(ctx) {
     const askBox = () => {
       if (sel.ask?.kind === 'restart') {
         return h('div', { class: 'inline-ask bad' },
-          h('p', null, h('b', null, `Restart '${displayName}'?`), ' Unsaved changes in Studio will be lost.'),
+          // Place unknown (STUDIO_USER_RESTART_START_PAGE): Studio comes back on its Start Page, the user picks the place.
+          h('p', null, h('b', null, `Restart '${displayName}'?`), sel.restart?.startPage ? ' Unsaved changes will be lost. Studio reopens on its Start Page.' : ' Unsaved changes in Studio will be lost.'),
           h('div', { class: 'inline-ask-b' },
             h('button', { class: 'btn small', onclick: () => void runStudioAction(sel.id, 'restart', { saveFirst: true, displayName }) }, 'Save first'),
             h('button', { class: 'btn small danger', onclick: () => void runStudioAction(sel.id, 'restart', { displayName }) }, 'Restart'),

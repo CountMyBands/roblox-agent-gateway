@@ -231,6 +231,13 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
     deps: {
       ...shared, placeHost, signIn: signIn.watch,
       placeOf: (fullId) => S.place(fullId)?.place?.placeId ?? null,
+      // Restart's last resort: the place or file the window's own Studio process shows (command line, or its Studio
+      // log for one opened from the Start Page), when Studio can't be asked (no execute_luau) or the name says nothing.
+      processOf: (fullId) => S.processOf(fullId),
+      processPlaceOf: async (fullId) => {
+        const p = await S.processOf(fullId).catch(() => null);
+        return p && 'pid' in p && (p.placeId || p.file) ? { placeId: p.placeId, file: p.file } : null;
+      },
       // The window buttons' answers name the window as Devices does: its place's name.
       windowName: (fullId) => S.place(fullId)?.place?.name ?? null,
       // Publish: the window's place and universe, and the Keys tab's Publish key: that slot's key only, never a

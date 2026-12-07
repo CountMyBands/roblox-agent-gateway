@@ -34,6 +34,10 @@ import { STUDIO_CLOSE_TEST_COPY_ALIAS, STUDIO_LAUNCH_CONNECT_TIMEOUT_MS, STUDIO_
  * @property {(machine: string) => import('../../machines/placeHost.js').Reach|import('../../machines/placeHost.js').NoReach} [hostFor]
  * @property {import('./studios.js').StudioAccess} [studios]       default: over the router's backends
  * @property {(fullId: string) => Promise<number|null>|number|null} [placeOf]  the studios feature's probed place per window
+ * @property {(fullId: string) => Promise<{pid: number}|{problem: string}>} [processOf]  the studios feature's process for a window
+ *   (Close's last resort for a window that shows no place)
+ * @property {(fullId: string) => Promise<{placeId: number|null, file: string|null}|null>} [processPlaceOf]  the place or file the
+ *   window's Studio process shows (command line or its own log): Restart's last resort
  * @property {import('../signIn/watch.js').SignInWatch|null} [signIn]  the sign-in feature's watch (null: none, e.g. in tests)
  * @property {(placeId: number) => Promise<number|null>} [findUniverse]
  * @property {typeof fetch} [fetch]
@@ -120,7 +124,7 @@ export function createFeature(ctx) {
     exampleMachine,
   });
   baselines = createBaselines({ studios, launcher, activity });
-  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, onClosed: windowClosed });
+  const closer = createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder, now, exampleMachine, processOf: deps.processOf ?? null, onClosed: windowClosed });
   // Restarting an idle window the gateway opened (restart.js): the Rojo feature's plugin update uses it.
   const restarter = createRestarter({ activity, studios, launcher, hostFor, guard, testCopies: () => testCopies, playtestHolder: deps.playtestHolder });
   // The user's own Save / Restart / Stop buttons on a window (userActions.js, POST /api/studio-action).
@@ -134,7 +138,7 @@ export function createFeature(ctx) {
   }) : null;
   const userActions = createUserActions({
     activity, studios, launcher, closer, restarter, testCopies: () => testCopies, windowName: deps.windowName, now, sleep,
-    placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder,
+    placeInfo: deps.placeInfo, findUniverse, publisher, playtestHolder: deps.playtestHolder, processPlaceOf: deps.processPlaceOf,
     syncsOf: (id) => deps.rojoSyncsOf?.(id) ?? [],
     carryOnReopen: ({ fromId, machine, place, held, targetStudioId }) => {
       if (targetStudioId) carry(fromId, targetStudioId, held);

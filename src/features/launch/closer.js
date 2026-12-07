@@ -68,9 +68,11 @@ export const describeUnsaved = (unsaved) => /** @type {Record<string, string>} *
  * @param {() => number} [o.now]
  * @param {() => string} [o.exampleMachine]  the machine name refusals give as an example (the hub)
  * @param {import('./observe.js').ModeGuard} o.guard  GATEWAY_MODE: nothing is closed unless the gateway is in full mode
+ * @param {(targetStudioId: string) => Promise<{pid: number}|{problem: string}>} [o.processOf]  the studios feature's process for a
+ *   window (the pid the window panel shows): used only when nothing the window shows names one process
  * @param {(targetStudioId: string) => void} [o.onClosed]  a window it closed (or found closed) leaves the Studio list now (HEALTH_CLOSED_WINDOW_HIDE_MS)
  */
-export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now, exampleMachine = () => 'machine', onClosed = () => {} }) {
+export function createCloser({ rules, activity, studios, launcher, hostFor, guard, testCopies, playtestHolder = () => null, now = Date.now, exampleMachine = () => 'machine', processOf = null, onClosed = () => {} }) {
   /** @param {string} id */
   const gone = (id) => { try { onClosed(id); } catch { /* the list catches up on its own */ } };
   /** @param {Record<string, *>} value */
@@ -181,7 +183,14 @@ export function createCloser({ rules, activity, studios, launcher, hostFor, guar
       const placeId = await studios.placeIdOf(id).catch(() => null);
       if (placeId) identity = { ...identity, placeId };
     }
-    const found = findProcess(procs, id, opened, Boolean(state), identity);
+    let found = findProcess(procs, id, opened, Boolean(state), identity);
+    // A window that shows no place (Studio can't be asked there): the one process the studios feature resolved for it,
+    // the pid the window panel shows, when that process is still listed. Never a guess between several.
+    if ('problem' in found && !identity.placeId && !identity.file && processOf) {
+      const p = await processOf(id).catch(() => null);
+      const proc = p && 'pid' in p ? procs.find((q) => q.pid === p.pid) : null;
+      if (proc) found = { proc };
+    }
     if ('problem' in found) {
       // Every pid and what it shows goes to Activity, so the log says why (the user, 2026-12-05: the app logs everything).
       const technical = `${found.problem}. ${machine}: ${processesShown(procs)}${read.logProblem ? `; ${read.logProblem}` : ''}`;

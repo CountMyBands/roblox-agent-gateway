@@ -35,7 +35,8 @@ import { createMacHost } from './hosts/mac.js';
  * @property {number|null} [universeId]
  * @property {string|null} file       the place file its command line names
  *
- * @typedef {{placeId?: number, universeId?: number|null, file?: string}} PlaceSpec  a published place or a place file
+ * @typedef {{placeId?: number, universeId?: number|null, file?: string, startPage?: boolean}} PlaceSpec  a published place, a place
+ *   file, or startPage: Studio with no place (its Start Page; a Restart whose place the gateway can't know)
  *
  * @typedef {object} PlaceHost
  * @property {'windows'|'mac'} os
