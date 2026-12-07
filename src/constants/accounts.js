@@ -272,7 +272,7 @@ export const KEYS_STUDIO_SIGN_IN = 'studio';
  * a timer, and never because a check of the key succeeds (KEYS_HOLD_CLEARS_ON_CHECK). Its slots stay on it, refused: never another key
  * or Studio's sign-in instead. Place downloads alone may borrow a download-only key (TEST_COPIES_DOWNLOAD_FALLBACK_KEYS); Publish never does.
  *
- * Why: Roblox moderated the account behind mainaccount' key mid-upload (request 932, 2026-12-05 23:12Z: 7 of 10 went up, 3 got 403). Each further
+ * Why: Roblox moderated the account behind one key mid-upload (request 932, 2026-12-05 23:12Z: 7 of 10 went up, 3 got 403). Each further
  * upload with it can only fail, or add to that account's moderation record; only its owner can clear the notice on roblox.com.
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
  * Learned from: 2026-12-05, request 932 (orchestrator, urgent)
@@ -302,9 +302,9 @@ export const KEYS_MODERATED_TEXT = "the Roblox account behind the key '{label}' 
  * Whether a key check that succeeds (Refresh) lifts a KEYS_HOLD_MODERATED hold. Off: Roblox still accepts a moderated account's key in a
  * check, so a check says nothing about the ban; only a person clears it.
  *
- * Why: mainaccount was banned for 3 days on 2026-12-05; a Refresh (or the automatic first check) would have let uploads sign with it again.
+ * Why: an upload account was banned for 3 days on 2026-12-05; a Refresh (or the automatic first check) would have let uploads sign with it again.
  * Safety rail: protects the Roblox account, the user's machines or work, or the approval gate.
- * Learned from: 2026-12-05, the mainaccount ban (orchestrator: "don't auto-clear it on a timer", held until it is said to be cleared)
+ * Learned from: 2026-12-05, an upload account's ban (orchestrator: "don't auto-clear it on a timer", held until it is said to be cleared)
  * Applies to: Keys
  */
 export const KEYS_HOLD_CLEARS_ON_CHECK = false;

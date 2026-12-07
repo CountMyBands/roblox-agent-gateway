@@ -4,9 +4,12 @@
 // values v3 used to carry (code and text, not comments or learnedFrom history;
 // src/import/v2.js is skipped: it holds v2's own built-in values so the import
 // can carry them onto the user's install). run_playtest finds a game's harness by
-// its PlayTest folder under src, whatever the layout.
+// its PlayTest folder under src, whatever the layout. And no file anywhere in
+// the repo (code, tests, docs, comments) holds a real network address, login,
+// Roblox ID or account name: tests use fakes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,4 +96,81 @@ test('run_playtest finds the harness by its PlayTest folder under src, in any la
   const two = make([['src/A/B/C/PlayTest', 'Service.lua'], ['src/Z/PlayTest', 'Service.lua'], ['other/PlayTest', 'Controller.lua']]);
   assert.deepEqual(findHarnessDirs(two), { serverDir: path.join(two, 'src/Z/PlayTest'), clientDir: null });
   assert.deepEqual(findHarnessDirs(make([['src', 'Main.lua']])), { serverDir: null, clientDir: null });
+});
+
+/**
+ * Real values that must never be in the repo again (the user 2026-12-07: scrubbed
+ * from every file and from history). Only their hashes are kept, so this list
+ * does not itself put them back: sha256('rag-scrub:<kind>:<value>'), first 24
+ * hex characters. Kinds: word (a name or login, case-sensitive), winuser (the
+ * user folder in C:\Users\<name>), ip, subnet (an address's first three parts),
+ * id (a Roblox user, place, universe or group ID). Tests use fakes such as
+ * 100.88.12.34, 192.168.50.x, 10000000001, mainaccount.
+ */
+const REAL_VALUE_HASHES = new Set([
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000', '000000000000000000000000', '000000000000000000000000', '000000000000000000000000',
+  '000000000000000000000000',
+]);
+
+const REPO = path.dirname(SRC);
+/** Where the repo's own files live (bin/'s subfolders are built tools, not source). */
+const SCANNED = ['.github', 'app', 'dashboard', 'docs', 'reference', 'scripts', 'src', 'test'];
+
+/** @param {string} dir @returns {string[]} */
+const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+  const p = path.join(dir, e.name);
+  if (e.isDirectory()) return e.name === 'node_modules' ? [] : allFiles(p);
+  return [p];
+});
+
+/** Every candidate token in a text, as '<kind>:<value>'. @param {string} text @returns {Set<string>} */
+export function realValueCandidates(text) {
+  const out = new Set();
+  for (const m of text.matchAll(/[A-Za-z0-9_]{4,}/g)) out.add(`word:${m[0]}`);
+  for (const m of text.matchAll(/[A-Za-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/)([^\\/\s'"`]+)/g)) out.add(`winuser:${m[1]}`);
+  for (const m of text.matchAll(/(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}(?![\d])/g)) { out.add(`ip:${m[0]}`); out.add(`subnet:${m[1]}`); }
+  for (const m of text.matchAll(/(?<!\d)\d{7,}(?!\d)/g)) out.add(`id:${m[0]}`);
+  return out;
+}
+
+/** @param {string} candidate */
+const isRealValue = (candidate) => REAL_VALUE_HASHES.has(crypto.createHash('sha256').update(`rag-scrub:${candidate}`).digest('hex').slice(0, 24));
+
+test('no file in the repo holds a real address, login, Roblox ID or account name', () => {
+  const files = [
+    ...SCANNED.map((d) => path.join(REPO, d)).filter((d) => fs.existsSync(d)).flatMap(allFiles),
+    ...fs.readdirSync(REPO, { withFileTypes: true }).filter((e) => e.isFile() && e.name !== '.git').map((e) => path.join(REPO, e.name)), // a worktree's .git names its own folder
+    ...fs.readdirSync(path.join(REPO, 'bin'), { withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(REPO, 'bin', e.name)),
+  ];
+  const hits = [];
+  /** @type {Map<string, boolean>} */
+  const seen = new Map();
+  for (const file of files) {
+    const buf = fs.readFileSync(file);
+    if (buf.subarray(0, 8000).includes(0)) continue; // binary
+    for (const c of realValueCandidates(buf.toString('utf8'))) {
+      if (!seen.has(c)) seen.set(c, isRealValue(c));
+      if (seen.get(c)) hits.push(`${path.relative(REPO, file)}: a real ${c.split(':')[0]} (replace it with a fake)`);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+test('the real-value check finds each kind of value', () => {
+  // Fakes hashed the same way stand in for the real ones.
+  const hash = (c) => crypto.createHash('sha256').update(`rag-scrub:${c}`).digest('hex').slice(0, 24);
+  const fakes = new Set(['word:someone', 'winuser:someone', 'ip:100.64.1.2', 'subnet:192.168.77', 'id:12345678901'].map(hash));
+  const found = (text) => [...realValueCandidates(text)].filter((c) => fakes.has(hash(c))).sort();
+  assert.deepEqual(found('ssh someone@host'), ['word:someone']);
+  assert.deepEqual(found('C:\\Users\\someone\\x and C:/Users/someone/y'), ['winuser:someone', 'word:someone']);
+  assert.deepEqual(found('"C:\\\\Users\\\\someone"'), ['winuser:someone', 'word:someone']);
+  assert.deepEqual(found('ws://100.64.1.2:4760'), ['ip:100.64.1.2']);
+  assert.deepEqual(found('192.168.77.9'), ['subnet:192.168.77']);
+  assert.deepEqual(found('placeId: 12345678901,'), ['id:12345678901']);
+  assert.deepEqual(found('112345678901 1.100.64.1.2'), [], 'part of a longer number or address');
 });

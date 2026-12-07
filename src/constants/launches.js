@@ -436,7 +436,7 @@ export const STUDIO_HOST_LOG_PROCESS_SLACK_SECONDS = 10;
  * The line a Studio log writes each time a place opens in that process (a regular expression; group 1: a place id or a file path).
  *
  * Why: The last one is the place the process shows now, also when it was opened from the Start Page; Studio logs nothing when a place closes.
- * Learned from: 2026-12-06 (68 of 68 logs on the hub: "[FLog::StudioKeyEvents] open place (identifier = 100000000000002) [start]")
+ * Learned from: 2026-12-06 (68 of 68 logs on the hub: "[FLog::StudioKeyEvents] open place (identifier = <placeId>) [start]")
  * Platform fact (Studio, Roblox or the OS).
  */
 export const STUDIO_HOST_LOG_OPEN_PLACE_PATTERN = 'open place \\(identifier = ([^)]+)\\)';

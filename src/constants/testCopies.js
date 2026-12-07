@@ -55,10 +55,10 @@ export const TEST_COPIES_DOWNLOAD_NOTHING_TEXT = ' (no key in the Place download
  * grants TEST_COPIES_DOWNLOAD_SCOPE and is not held, after the slot's key and the cookie. Download only: no slot moves, and Publish and
  * every upload stay on their own slots, never a fallback.
  *
- * Why: mainaccount (Place downloads) was banned for 3 days on 2026-12-05 23:11Z and every Jungle Base test copy failed with
- * "User is moderated"; altaccount' key reads the same group places. Then (2026-12-06) an empty slot failed every test copy with "the
+ * Why: the account that downloads places was banned for 3 days on 2026-12-05 23:11Z and every Jungle Base test copy failed with
+ * "User is moderated"; a second account's key reads the same group places. Then (2026-12-06) an empty slot failed every test copy with "the
  * active account has neither an Open Cloud key nor a cookie" though a key that could read the place sat in another slot (the user: "any reason").
- * Learned from: 2026-12-05, the mainaccount ban (orchestrator, urgent); 2026-12-06, the empty-slot outage
+ * Learned from: 2026-12-05, an account's ban (orchestrator, urgent); 2026-12-06, the empty-slot outage
  * Applies to: open_test_copy, run_playtest, the window panel's Publish download
  */
 export const TEST_COPIES_DOWNLOAD_FALLBACK_KEYS = true;
@@ -141,7 +141,7 @@ export const TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT = 'Which place? {project} ha
  *
  * Why: A copy is named and tested as its project, so one built from another place would test the wrong game under the
  * right name. On 2026-12-05 the user saw a copy he took for Jungle Base's showing "its too soon for that"; it was a Hollow
- * Game copy, rightly built from Hollow Game's own place (100000000000001, whose title that is), but nothing stopped an
+ * Game copy, rightly built from Hollow Game's own place (whose title that is), but nothing stopped an
  * agent's place_id from naming another game. A project with no servePlaceIds can't be judged and is allowed. A
  * place_file is judged by its name (TEST_COPIES_PLACE_FILE_MATCHES_PROJECT), since a place file holds no place id.
  * Learned from: orchestrator, 2026-12-05 (Devices health: "Copies are always built from the project's own place")
