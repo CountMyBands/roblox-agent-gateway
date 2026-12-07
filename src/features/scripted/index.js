@@ -202,6 +202,8 @@ export function createFeature(ctx) {
   const MACHINE_FAULT = new RegExp(PLAYTESTS_SCRIPTED_MACHINE_FAULT_PATTERN, 'i');
   /** The copy's Studio went away mid-call (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): as Play starts, Studio crashed. */
   const PLAY_CRASH = new RegExp(PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN, 'i');
+  /** An error that says the copy's Studio went away in Play (runInCopy marks the share for PLAYTESTS_SCRIPTED_PLAY_CRASH_REQUEUES). @param {string} message */
+  const playCrashError = (message) => Object.assign(new Error(message), { playCrash: true });
   /** @param {string} name @param {Record<string, *>} args */
   const callPlay = async (name, args) => answer(await playtestTool(name, args));
   /** @param {string} name @param {Record<string, *>} args */
@@ -988,19 +990,25 @@ export function createFeature(ctx) {
   /**
    * Waits up to PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS for a just-started multi-client test's server and all its
    * players to be running beside the copy. joined: null when this machine cannot list a Studio's children (no check).
-   * @param {string} target @param {number} clients @returns {Promise<{joined: boolean|null, running: number}>}
+   * lost: one of them went away before all were up (it crashed), so it answers at once with the most that ran.
+   * @param {string} target @param {number} clients @returns {Promise<{joined: boolean|null, running: number, lost?: number}>}
    */
   async function joinCheck(target, clients) {
     const copies = deps.testCopies?.copies;
     if (!copies?.playChildren) return { joined: null, running: 0 };
     const deadline = now() + PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS * SECOND;
     let running = 0;
+    let most = 0;
     for (;;) {
       const seen = await copies.playChildren(target);
       if (!seen.ok) return { joined: null, running };
       running = seen.pids.length;
       // The server and every player: one Studio more than there are clients.
       if (running >= clients + 1) return { joined: true, running };
+      // One of the test's Studios went away before every player was up (Studio crashed as it started Play): the rest
+      // can never all join, so no waiting out the limit.
+      if (running < most) return { joined: false, running, lost: most };
+      most = Math.max(most, running);
       if (now() >= deadline) return { joined: false, running };
       await sleep(PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_POLL_MS);
     }
@@ -1098,12 +1106,15 @@ export function createFeature(ctx) {
         const start = () => luau(target, code, 'Edit', PLAYTESTS_SCRIPTED_SEND_TIMEOUT_MS);
         const began = guard ? await guard(target, start) : { ok: /** @type {const} */ (true), value: await start() };
         if (!began.ok) throw new Error(`the multi-client test was not started: ${began.error}`);
+        if (began.value.isError && PLAY_CRASH.test(began.value.text)) throw playCrashError(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         if (began.value.text !== 'STARTED') throw new Error(`the multi-client test did not start: ${began.value.text.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
         // PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS: a server that stalls opening the place starts no players and
         // never runs the gateway's script that would give up on them; the copy would hold the Mac's slots for nothing.
         const join = await joinCheck(target, clients);
         if (join.joined === false) {
-          const why = `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
+          const why = join.lost
+            ? `one of the test's Studios went away (crashed) before its ${clients} players joined: ${join.lost} of its ${clients + 1} Studios (a server and ${clients} players) had started, then ${join.running}`
+            : `the ${clients} test players never joined: ${join.running} of the test's ${clients + 1} Studios (a server and ${clients} players) were running ${PLAYTESTS_SCRIPTED_MULTI_CLIENT_JOIN_SECONDS} s after it started`;
           // Ending its Studios ends the test: the copy's Edit answers this id at once and can start another.
           await deps.testCopies?.copies?.stopPlayChildren?.(target).catch(() => null);
           const after = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
@@ -1125,7 +1136,12 @@ export function createFeature(ctx) {
         }
         if (wire) metering = wireMeter({ target, id, clients, suite, suiteTimeoutMs, label, ended: () => ended }).catch((e) => ({ lines: [], note: e instanceof Error ? e.message : String(e) }));
         const deadline = now() + waitMs;
-        while (raw === 'WAITING' && now() < deadline) raw = (await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS)).text;
+        while (raw === 'WAITING' && now() < deadline) {
+          const polled = await luau(target, multiPollLuau(id), 'Edit', PLAYTESTS_SCRIPTED_POLL_TIMEOUT_MS);
+          raw = polled.text;
+          // The copy itself went away (PLAYTESTS_SCRIPTED_PLAY_CRASH_PATTERN): no report can come.
+          if (polled.isError && PLAY_CRASH.test(raw)) throw playCrashError(`the copy's Studio went away during the multi-client test: ${raw.slice(0, PLAYTESTS_SCRIPTED_QUOTE_CHARS)}`);
+        }
         break;
       }
       lap('suites');
@@ -1313,7 +1329,14 @@ export function createFeature(ctx) {
         const of = playable.length > 1 ? ` (Play session ${n + 1} of ${playable.length})` : '';
         if (clients > 1) {
           const wire = session.some((name) => wired.includes(name));
-          const played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire });
+          let played;
+          try {
+            played = await multiSession({ target: /** @type {string} */ (target), session, clients, suiteTimeoutMs, label, of, say, lap, wire });
+          } catch (e) {
+            // The copy went away before any suite answered: the share goes back in line (runShare).
+            if (/** @type {*} */ (e)?.playCrash) playCrashed = reports.length === 0;
+            throw e;
+          }
           reports.push(played.report);
           logged.push(...played.errors);
           playErrors = [...(playErrors ?? []), ...played.errors];
