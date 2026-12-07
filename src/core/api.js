@@ -12,6 +12,7 @@
 import express from 'express';
 import { RuleRefusal } from '../rules/decision.js';
 import { RuleLocked } from '../rules/store.js';
+import { createSettings } from './settings.js';
 import { errorText } from '../machines/backend.js';
 import { osOf } from '../machines/placeHost.js';
 import { mayHost } from './rojoAccess.js';
@@ -73,7 +74,7 @@ function statusOf(e) {
 }
 
 /**
- * @param {{rules: Registry, store: RuleStore, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
+ * @param {{rules: Registry, store: RuleStore, settings?: import('./settings.js').Settings|null, activity: Activity, router: Router, auth: Auth, leases: RojoLeases, features: ApiFeatures, info: () => {version: string, port: number|null, devicePort?: number|null}, onRulesChanged?: () => void, adding?: AddMachines, devices?: {drop: (machine: string, reason: string) => boolean, tokenRefusedAt?: (machine: string) => string|null, protocolRefusedOf?: (machine: string) => {theirs: string, at: string}|null, describe?: (machine: string) => {route?: string|null}}}} o
  *   adding: Add a machine (src/machines/registry.js, sshAdd.js, pairing.js); without it the /pair and /machines routes are absent
  *   devices: the device link (src/machines/deviceLink.js); unpairing drops the machine's app link at once
  *   desktop, releases (from the desktop app, app/shell.js; @type {(() => *)|null} and {import('../../app/releases.js').Releases|null}):
@@ -91,7 +92,8 @@ export function signInShown(linkState, s) {
   return s.state;
 }
 
-export function apiRouter({ rules, store, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
+export function apiRouter({ rules, store, settings: given = null, activity, router, auth, leases, features, info, onRulesChanged, adding, devices, desktop = /** @type {(() => *)|null} */ (null), releases = /** @type {import('../../app/releases.js').Releases|null} */ (null) }) {
+  const settings = given ?? createSettings({ rules, store, activity, machines: () => [...router.backends.keys()], onRulesChanged: onRulesChanged ?? null });
   const api = express.Router();
   const { studios, playtests, signIn, testCopies, uploads, rojo, scripted } = features;
 
@@ -608,57 +610,23 @@ export function apiRouter({ rules, store, activity, router, auth, leases, featur
 
   // ------------------------------------------------------------ settings
 
-  /** @param {import('../rules/registry.js').Effective} e */
-  const shown = (e) => ({ value: e.value, from: e.from, changed: e.changed });
-  /** Every rule with its values, as GET /settings answers. @param {string|null} only one machine's values, or every machine's */
-  const settingsList = (only) => {
-    const machineIds = [...router.backends.keys()];
-    const rulesOut = rules.list().map((def) => ({
-      id: def.id, title: def.title, group: def.group, level: def.level ?? null, type: def.type, scopes: def.scopes, why: def.why,
-      safetyRail: Boolean(def.safetyRail), lockedBy: def.lockedBy ?? null, applies: def.applies ?? null, appliesTo: def.appliesTo ?? [], default: def.default,
-      ...(def.scopes.includes('global') ? { global: shown(rules.effective(def.id)) } : {}),
-      ...(def.scopes.includes('machine') ? { machines: Object.fromEntries(machineIds.filter((m) => !only || m === only).map((m) => [m, shown(rules.effective(def.id, { machine: m }))])) } : {}),
-    }));
-    return { machines: machineIds, rules: rulesOut };
-  };
-  api.get('/settings', need('any'), route((req) => settingsList(typeof req.query.machine === 'string' && req.query.machine ? req.query.machine : null)));
+  // One service with the settings_* tools (src/core/settings.js): the dashboard changes as 'dashboard', with unlock after its warning.
+  /** @param {*} q */
+  const machineQuery = (q) => (typeof q === 'string' && q ? q : null);
+  api.get('/settings', need('any'), route((req) => settings.list(machineQuery(req.query.machine))));
   api.post('/settings', need('hub', 'change settings'), route((req) => {
     const { rule, scope = 'global', target, value, reset = false, unlock = false } = req.body ?? {};
-    if (typeof rule !== 'string' || !rule) throw new Error('Name the rule to change.');
-    if (value === undefined && reset !== true) throw new Error('Give a value, or reset: true to go back to the layer below.');
-    const change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: reset === true ? undefined : value, by: 'dashboard', unlock: unlock === true });
-    activity.event({ type: 'setting', message: `${rule}${change.target ? ` on ${change.target}` : ''} ${reset === true ? 'reset' : `set to ${JSON.stringify(value)}`} from the dashboard`, ...(scope === 'machine' && target ? { machine: String(target) } : {}) });
-    onRulesChanged?.();
-    return { change, effective: shown(rules.effective(rule, scope === 'machine' && target ? { machine: String(target) } : {})) };
+    return settings.set({ rule, scope, ...(target ? { target: String(target) } : {}), value, reset: reset === true, unlock: unlock === true, by: 'dashboard' });
   }));
-  api.get('/settings/history', need('any'), route(() => ({ changes: store.history() })));
+  api.get('/settings/history', need('any'), route(() => ({ changes: settings.history() })));
   // Undo one recorded change ({id} from /settings/history), or return a value
   // to the layer below ({rule, scope?, target?}: a global value to its
   // default). A locked rule needs unlock: true, as POST /settings. Recorded as
   // a gateway decision naming the rule.
   api.post('/settings/revert', need('hub', 'change settings'), route((req) => {
     const { id, rule, scope = 'global', target, unlock = false } = req.body ?? {};
-    let change;
-    if (id !== undefined && id !== null && id !== '') {
-      const old = store.change(String(id));
-      if (!old) throw Object.assign(new Error(`No settings change ${id}.`), { status: NOT_FOUND });
-      change = store.revert(old, 'dashboard', { unlock: unlock === true });
-    } else if (typeof rule === 'string' && rule) {
-      change = store.set({ rule, scope, ...(target ? { target: String(target) } : {}), value: undefined, by: 'dashboard', unlock: unlock === true });
-    } else {
-      throw new Error('Name the change to undo (id), or the rule to reset (rule).');
-    }
-    const machine = change.scope === 'machine' ? change.target : undefined;
-    const def = rules.def(change.rule);
-    const where = change.target ? ` on ${change.target}` : '';
-    const back = change.to === undefined ? (change.scope === 'global' ? 'its default' : 'the value every machine has') : JSON.stringify(change.to);
-    activity.decide({
-      rule: change.rule, action: 'other', ...(machine ? { machine } : {}),
-      summary: change.reverts ? `Undid a change to ${def.title}${where}: back to ${back}` : `Reset ${def.title}${where} to ${back}`,
-      detail: { by: 'dashboard', ...(change.reverts ? { undid: change.reverts } : {}), ...(change.unlocked ? { unlocked: change.unlocked } : {}) },
-    });
-    onRulesChanged?.();
-    return { change, effective: shown(rules.effective(change.rule, machine ? { machine } : {})), settings: settingsList(null) };
+    const out = settings.revert({ id, rule, scope, ...(target ? { target: String(target) } : {}), unlock: unlock === true, by: 'dashboard' });
+    return { ...out, settings: settings.list(null) };
   }));
 
   // ------------------------------------------------------------ connected agents (names only: never a session id, header or token)
