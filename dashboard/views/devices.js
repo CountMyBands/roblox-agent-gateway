@@ -831,6 +831,42 @@ export function syncRefusal(e, nameOf) {
 const SYNC_LANE_FIRST = 12;
 const SYNC_LANE_GAP = 12;
 const SYNC_LANE_ROOM = 40;
+// A sync arrow that would cross another machine card goes around it instead (syncRoute): its upright runs this far
+// inside the gap from the card it passes (each further detour another step), its bottom run this far under the cards.
+const SYNC_DETOUR_INSET = 10; const SYNC_DETOUR_STEP = 6; const SYNC_DETOUR_BELOW = 22;
+
+/**
+ * A sync arrow between two machine cards (the user 2026-12-06: "move this arrow out of the way thats going across the
+ * screen"). Cards next to each other: a short curve through the gap between them. Other cards in between: never over
+ * them; out of the source row, down the gap beside the source card, along its own lane under every card it passes,
+ * up the gap beside the target card and into the target row, with its chip on that bottom run in clear space.
+ * Boxes are scene offsets {x, y, w, h}; cards left to right.
+ * @param {{x: number, y: number, w: number, h: number}} a the project row @param {{x: number, y: number, w: number, h: number}} b the window row
+ * @param {{x: number, y: number, w: number, h: number}[]} cards every machine card @param {number} [lane] which detour lane (0 innermost)
+ * @returns {{d: string, x1: number, y1: number, x2: number, y2: number, right: boolean, detour: boolean, chip: {x: number, y: number}}}
+ */
+export function syncRoute(a, b, cards, lane = 0) {
+  const right = b.x > a.x; const s = right ? 1 : -1;
+  const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
+  const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
+  const lo = Math.min(x1, x2); const hi = Math.max(x1, x2);
+  const between = cards.filter((c) => c.x >= lo - 1 && c.x + c.w <= hi + 1);
+  if (!between.length) {
+    const k = (x2 - x1) / 2;
+    return { d: `M ${x1 + 3 * s} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2 - 7 * s} ${y2}`, x1, y1, x2, y2, right, detour: false, chip: { x: (x1 + x2) / 2, y: (y1 + y2) / 2 } };
+  }
+  // Each upright sits near the far side of its gap (the source card's own lanes keep to the near side).
+  const inset = SYNC_DETOUR_INSET + lane * SYNC_DETOUR_STEP;
+  const near = right ? Math.min(...between.map((c) => c.x)) : Math.max(...between.map((c) => c.x + c.w));
+  const xs = near - s * inset; const xt = x2 - s * inset;
+  const spanLo = Math.min(a.x, b.x); const spanHi = Math.max(a.x + a.w, b.x + b.w);
+  const under = cards.filter((c) => c.x < spanHi && c.x + c.w > spanLo);
+  const yb = Math.max(...under.map((c) => c.y + c.h)) + SYNC_DETOUR_BELOW + lane * SYNC_LANE_GAP;
+  const r = 8;
+  const d = `M ${x1 + 3 * s} ${y1} H ${xs - s * r} Q ${xs} ${y1} ${xs} ${y1 + r} V ${yb - r} Q ${xs} ${yb} ${xs + s * r} ${yb}`
+    + ` H ${xt - s * r} Q ${xt} ${yb} ${xt} ${yb - r} V ${y2 + r} Q ${xt} ${y2} ${xt + s * r} ${y2} H ${x2 - 7 * s}`;
+  return { d, x1, y1, x2, y2, right, detour: true, chip: { x: (xs + xt) / 2, y: yb } };
+}
 
 /**
  * Moves Syncing chips apart so no two touch (the user 2026-12-06): top to bottom, each goes down past any chip it would
@@ -1568,6 +1604,13 @@ export async function mount(ctx) {
       const gap = list.length > 1 ? Math.min(SYNC_LANE_GAP, SYNC_LANE_ROOM / (list.length - 1)) : 0;
       list.sort((p, q) => p.span - q.span).forEach((it, i) => { it.lane = i; it.gap = gap; });
     }
+    // Arrows between cards: those that would cross a card detour under the cards, one lane each, the shortest run
+    // innermost (so nested detours never cross); the scene grows at the bottom to hold their lanes.
+    const cards = colEls.map(off);
+    const detours = items.filter((x) => !x.same && syncRoute(x.a, x.b, cards).detour)
+      .sort((p, q) => Math.abs(p.b.x - p.a.x) - Math.abs(q.b.x - q.a.x));
+    detours.forEach((it, i) => { it.lane = i; });
+    scene.style.paddingBottom = detours.length ? `${40 + SYNC_DETOUR_BELOW + detours.length * SYNC_LANE_GAP}px` : '';
     /** @type {{el: HTMLElement, x: number, y: number, lo: number, hi: number}[]} */
     const chips = [];
     for (const { s, a, b, same, lane, gap } of items) {
@@ -1581,12 +1624,11 @@ export async function mount(ctx) {
         wires.append(svg('circle', { cx: x, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
         wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: `M ${x} ${y2} l 7.2 -4.2 v 8.4 z` }));
       } else {
-        const right = b.x > a.x;
-        const x1 = right ? a.x + a.w : a.x; const y1 = a.y + a.h / 2;
-        const x2 = right ? b.x : b.x + b.w; const y2 = b.y + b.h / 2;
-        const k = (x2 - x1) / 2;
-        d = `M ${x1 + (right ? 3 : -3)} ${y1} C ${x1 + k} ${y1}, ${x2 - k} ${y2}, ${x2 + (right ? -7 : 7)} ${y2}`; mx = (x1 + x2) / 2; my = (y1 + y2) / 2;
-        lo = Math.min(y1, y2); hiY = Math.max(y1, y2);
+        const route = syncRoute(a, b, cards, lane);
+        const { right, x1, y1, x2, y2 } = route;
+        d = route.d; mx = route.chip.x; my = route.chip.y;
+        // A detour's chip stays on its bottom run; a short curve's may slide along it.
+        lo = route.detour ? my : Math.min(y1, y2); hiY = route.detour ? my : Math.max(y1, y2);
         wires.append(svg('circle', { cx: x1, cy: y1, r: 3.2, class: `rojo-f${hi ? ' hi' : ''}` }));
         wires.append(svg('path', { class: `rojo-f${hi ? ' hi' : ''}`, d: right ? `M ${x2} ${y2} l -7.2 -4.2 v 8.4 z` : `M ${x2} ${y2} l 7.2 -4.2 v 8.4 z` }));
       }

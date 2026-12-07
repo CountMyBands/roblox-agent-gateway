@@ -965,3 +965,33 @@ test('a restarted window (map.restarting): its row says Restarting… until the 
   const restartingHollow = { ...sampleMap(), restarting: [{ id: 'win:harbor', machine: 'win', name: 'Hollow Game', since: null, error: null }] };
   assert.deepEqual(D.syncChoices(picker, restartingHollow, (m) => m).choices.map((c) => c.id), ['agent:harbor']);
 });
+
+test('syncRoute: next-door cards get a short curve; a card in between makes the arrow go under it, never over', () => {
+  const card = (x, h) => ({ x, y: 200, w: 300, h });
+  const cards = [card(0, 300), card(352, 420), card(704, 160)];
+  const row = (cx, y) => ({ x: cx + 20, y, w: 248, h: 36 });
+  // Windows PC to the MacBook next door: one curve through the gap, no detour.
+  const near = D.syncRoute(row(0, 260), row(352, 300), cards);
+  assert.equal(near.detour, false);
+  assert.match(near.d, /^M [\d.]+ [\d.]+ C /);
+  // Windows PC to Second PC, across the MacBook: a detour under the tallest card it passes.
+  const far = D.syncRoute(row(0, 260), row(704, 240), cards);
+  assert.equal(far.detour, true);
+  const tallest = 200 + 420;
+  assert.ok(far.chip.y > tallest, 'the bottom run (and its chip) sit under every card');
+  assert.ok(far.chip.x > 300 && far.chip.x < 704, 'the chip is between the source and target cards');
+  const xs = [...far.d.matchAll(/[VH] ([\d.]+)/g)];
+  assert.ok(xs.length >= 4);
+  // Its uprights stay in the gaps: never inside the MacBook card (352 to 652).
+  for (const m of far.d.matchAll(/Q ([\d.]+) [\d.]+ ([\d.]+) [\d.]+/g)) {
+    const x = Number(m[1]);
+    assert.ok(x < 352 || x > 652, `upright at ${x} is clear of the middle card`);
+  }
+  // A second detour runs one lane lower, its uprights one step further from the cards it passes.
+  const far2 = D.syncRoute(row(0, 300), row(704, 280), cards, 1);
+  assert.ok(far2.chip.y > far.chip.y);
+  // Leftward (Second PC back to the hub) mirrors it.
+  const back = D.syncRoute(row(704, 240), row(0, 260), cards);
+  assert.equal(back.detour, true);
+  assert.equal(back.right, false);
+});
