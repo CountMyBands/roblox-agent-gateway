@@ -43,7 +43,7 @@ import { normalPin } from '../src/tls/hubCert.js';
 import {
   APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERROR_ACTIVITY_CHARS, APP_ERRORS_QUEUED_MAX, APP_ERRORS_TO_ACTIVITY, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_FIRST_RUN_SEED_CONFIG, APP_GPU, APP_ID, APP_LAUNCH_AT_LOGIN_HIDDEN, APP_LAUNCH_AT_LOGIN_PACKAGED_ONLY,
   APP_NOTIFY_APPROVAL, APP_NOTIFY_SIGN_IN, APP_NOTIFY_UPDATING, APP_PRODUCT_NAME, APP_QUIT_DRAIN_FIRST, APP_QUIT_FORCE_EXIT_MS, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_SINGLE_INSTANCE,
-  APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
+  APP_START_MENU_DIR, APP_START_MENU_SHORTCUT, APP_STARTUP_GATEWAY_WAIT_MS, APP_STARTUP_ON_FAILURE, APP_TRAY_CLICK_OPENS_WINDOW, APP_UNCAUGHT_LOGGED, APP_UNCAUGHT_STACK_CHARS, APP_TRAY_ICON_PX, APP_TRAY_MENU, APP_TRAY_POLL_MS,
   APP_MAIN_STALL_ACTIVITY_LINES, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS,
   APP_WINDOW_CLOSE_ACTION, APP_WINDOW_CONSOLE_ERROR_MAX_CHARS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE, APP_WINDOW_EXTERNAL_LINKS_IN_BROWSER, APP_WINDOW_HEIGHT, APP_WINDOW_LOCK_TO_DASHBOARD, APP_WINDOW_MIN_HEIGHT,
   APP_WINDOW_MIN_WIDTH, APP_WINDOW_QUIT_WHEN_CLOSED, APP_WINDOW_RELOAD_AFTER_FAIL_MS, APP_WINDOW_WIDTH, MAC_SIGNING_MODE, UPDATES_HUB_SELF_UPDATE,
@@ -344,6 +344,7 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
         if (flag === '--quit' && deps.doorwayControl) await closeLeftDoorway();
         shutdownComplete = true; app.quit(); return;
       }
+      syncStartMenuShortcut();
       if (fs.existsSync(path.join(dataDir, 'config.json'))) throw new Error(`${dataDir} holds a config.json, so it looks like a v2 data folder; v3 keeps its own (${DATA_FOLDER_NAME}).`);
       if (hiddenAtLaunch && reopenNoted()) { hiddenAtLaunch = false; log('the app before had its window open when it stopped; showing it'); }
       secrets = deps.createSecretStore({ kind: SECRETS_STORE, dataDir, deps: { safeStorage: electron.safeStorage } });
@@ -359,6 +360,28 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
   }
 
   const machinesFile = () => path.join(dataDir, DATA_MACHINES_FILE);
+
+  /**
+   * APP_START_MENU_SHORTCUT: Windows takes the taskbar icon from the Start Menu shortcut with the app's id, so the
+   * installed app keeps that shortcut on its own exe (one left on a deleted build shows a blank page). Never throws.
+   */
+  function syncStartMenuShortcut() {
+    const sh = electron.shell;
+    if (!APP_START_MENU_SHORTCUT || platform !== 'win32' || !app.isPackaged || !sh?.writeShortcutLink) return;
+    const exe = process.execPath;
+    const file = path.join(app.getPath('appData'), ...APP_START_MENU_DIR, `${APP_PRODUCT_NAME}.lnk`);
+    const same = (/** @type {string|undefined} */ a) => typeof a === 'string' && path.resolve(a).toLowerCase() === path.resolve(exe).toLowerCase();
+    try {
+      /** @type {*} */ let have = null;
+      if (fs.existsSync(file)) { try { have = sh.readShortcutLink(file); } catch { have = {}; } }
+      if (have && same(have.target) && same(have.icon) && have.appUserModelId === APP_ID) return;
+      const ok = sh.writeShortcutLink(file, have ? 'replace' : 'create', { target: exe, cwd: path.dirname(exe), icon: exe, iconIndex: 0, appUserModelId: APP_ID, description: APP_PRODUCT_NAME });
+      if (!ok) log(`could not write the Start Menu shortcut ${file}`);
+      else log(have ? `Start Menu shortcut pointed at ${have.target || 'nothing readable'} (id ${have.appUserModelId || 'none'}); now ${exe}` : `Start Menu shortcut created for ${exe}`);
+    } catch (e) {
+      log(`Start Menu shortcut ${file}: ${/** @type {Error} */ (e).message}`);
+    }
+  }
 
   /** Whether the app before left a fresh note that its window was open (APP_REOPEN_WINDOW_FILE); the note is used up. */
   function reopenNoted() {

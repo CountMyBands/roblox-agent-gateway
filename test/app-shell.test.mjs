@@ -14,7 +14,7 @@ import tls from 'node:tls';
 import { createShell, thisPc, lifecycleFlag, refusedForProtocol } from '../app/shell.js';
 import { doorwayPorts } from '../app/doorwayControl.js';
 import { DATA_FOLDER_NAME, DATA_MACHINES_FILE } from '../src/constants/data.js';
-import { APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
+import { APP_ID, APP_MAIN_STALL_CHECK_MS, APP_MAIN_STALL_LOG_MS } from '../src/constants/app.js';
 import { createStallWatch } from '../app/stallWatch.js';
 import { APP_DESKTOP_LOG_FILE, APP_DESKTOP_LOG_KEEP, APP_DESKTOP_LOG_MAX_MB, APP_ERRORS_TO_ACTIVITY_PER_MINUTE, APP_REOPEN_WINDOW_FILE, APP_REOPEN_WINDOW_WITHIN_MS, APP_WINDOW_CONSOLE_ERRORS_PER_MINUTE } from '../src/constants/app.js';
 import { NETWORK_GATEWAY_DRAIN_MS } from '../src/constants/network.js';
@@ -464,6 +464,45 @@ test('Start at login follows app.launchAtLogin, only for the installed app', asy
   installed.gw.store.set({ rule: 'app.launchAtLogin', scope: 'machine', target: 'win', value: false, by: 'test' });
   await installed.shell.syncLaunchAtLogin();
   assert.equal(installed.e.calls.filter((c) => c[0] === 'loginItem').at(-1)[1].openAtLogin, false);
+});
+
+test('Start Menu shortcut: the installed Windows app keeps it on its own exe with its id; dev runs and the Mac leave it alone', async () => {
+  const lnkOf = (e) => path.join(e.appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Roblox Agent Gateway.lnk');
+  const boot = async ({ platform = 'win32', isPackaged = true, existing = null } = {}) => {
+    const e = fakeElectron({ isPackaged });
+    const writes = [];
+    e.electron.shell.readShortcutLink = (file) => { assert.equal(file, lnkOf(e)); return existing; };
+    e.electron.shell.writeShortcutLink = (file, how, o) => { writes.push([file, how, o]); return true; };
+    if (existing) { fs.mkdirSync(path.dirname(lnkOf(e)), { recursive: true }); fs.writeFileSync(lnkOf(e), 'lnk'); }
+    const gw = fakeGateway();
+    const { deps } = hubDeps({ gw, doorway: fakeDoorway({ active: true }) });
+    const shell = createShell({ electron: e.electron, deps, argv: [], platform, assetsDir: '/assets', version: '3.0.0-test', env: {}, timers: fakeTimers() });
+    assert.equal(shell.prepare(), true);
+    await shell.start();
+    await tick();
+    return { e, writes };
+  };
+
+  // The blank taskbar icon: the shortcut carried the app's id but targeted a deleted side build.
+  const stale = await boot({ existing: { target: 'C:\\x\\dist\\win-unpacked-1b6f485\\Roblox Agent Gateway.exe', icon: '', appUserModelId: APP_ID } });
+  assert.equal(stale.writes.length, 1);
+  const [file, how, o] = stale.writes[0];
+  assert.equal(file, lnkOf(stale.e));
+  assert.equal(how, 'replace');
+  assert.deepEqual([o.target, o.icon, o.iconIndex, o.appUserModelId, o.cwd], [process.execPath, process.execPath, 0, APP_ID, path.dirname(process.execPath)]);
+  assert.match(logOf(stale.e), /Start Menu shortcut pointed at .*win-unpacked-1b6f485.*; now /);
+
+  const missing = await boot();
+  assert.equal(missing.writes[0][1], 'create');
+
+  const right = await boot({ existing: { target: process.execPath.toUpperCase(), icon: process.execPath, appUserModelId: APP_ID } });
+  assert.equal(right.writes.length, 0, 'a shortcut already on this exe is left as it is');
+
+  const wrongId = await boot({ existing: { target: process.execPath, icon: process.execPath, appUserModelId: 'com.studiomcp.gateway' } });
+  assert.equal(wrongId.writes.length, 1);
+
+  assert.equal((await boot({ isPackaged: false })).writes.length, 0, 'a dev run never writes it');
+  assert.equal((await boot({ platform: 'darwin' })).writes.length, 0);
 });
 
 test('a new approval request: notification (silent when sound is off) and the taskbar flashes', async () => {

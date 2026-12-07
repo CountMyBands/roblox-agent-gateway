@@ -554,6 +554,29 @@ export const APP_PRODUCT_NAME = 'Roblox Agent Gateway';
 export const APP_ID = 'com.robloxagentgateway.app';
 
 /**
+ * On Windows, the installed app checks its Start Menu shortcut at every start and rewrites it when it is missing or
+ * points anywhere but the running exe (target, icon and AppUserModelID APP_ID).
+ *
+ * Why: Windows draws a window's taskbar icon from the Start Menu shortcut that carries the window's AppUserModelID. The
+ * shortcut was left pointing at a side build that had been deleted (dist/win-unpacked-1b6f485), so the taskbar showed a
+ * blank page for the running app even though the exe's own icon was intact. Nothing kept the shortcut in step with the build.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ * Applies to: the Windows app (app/shell.js)
+ * Learned from: the user, 2026-12-07 ("Can you fix the icon on my pc")
+ */
+export const APP_START_MENU_SHORTCUT = true;
+
+/**
+ * Where APP_START_MENU_SHORTCUT keeps the shortcut, under the roaming AppData folder; the file is APP_PRODUCT_NAME.lnk.
+ *
+ * Why: The per-user Start Menu needs no admin rights, and it is where the shortcut Windows matched to the app already was.
+ * v2: none: new in v3
+ * Platform fact (Studio, Roblox or the OS).
+ */
+export const APP_START_MENU_DIR = Object.freeze(['Microsoft', 'Windows', 'Start Menu', 'Programs']);
+
+/**
  * The app's own log in the data folder.
  *
  * Why: The shell's startup, doorway, watchdog, update and Mac permission lines go here, never the console (the installed app has none).
