@@ -1,7 +1,8 @@
 // @ts-check
-// App updates for paired devices, the hub's side. Every push to main builds a
-// GitHub release (.github/workflows/release.yml): the app for each platform as
-// a zip, and latest.json with each file's size and SHA-256. The repository is
+// App updates for paired devices, the hub's side. `npm run release` builds a
+// release on the hub (scripts/release.mjs): the app for each platform as a zip
+// and latest.json with each file's size and SHA-256, staged straight into
+// <data>/updates/<version>/ and copied to a GitHub release. The repository is
 // private (UPDATES_REPO), so devices never talk to GitHub: the hub fetches the
 // newest release with this PC's `gh` login (UPDATES_SOURCE), checks the
 // hashes, keeps the files in <data>/updates/<version>/ (the newest

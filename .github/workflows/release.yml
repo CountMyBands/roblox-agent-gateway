@@ -1,34 +1,31 @@
-# Every push to main that changes what goes into the app (the files listed
-# under paths, which match package.json's build.files) builds a release: the Windows and
-# macOS apps as zips plus latest.json (versions, sizes, SHA-256). The hub
-# fetches it with gh and passes it on to the apps on devices, which update
-# themselves (lib/updates.js, electron/updater.cjs). The version is
-# major.minor from package.json and this workflow's run number.
+# Fallback only. Releases are built on the hub by `npm run release` (scripts/release.mjs): the
+# Windows app there and the Mac app on a Mac over SSH, staged straight into the hub's updates
+# folder, tagged v<version> and copied to GitHub Releases, with no Actions minutes. Pushes no
+# longer start this workflow (2026-12-07: every push to main ran it, 219 runs in a week used up
+# the account's Actions allowance and then failed on billing).
+#
+# Run it by hand (Actions > Release > Run workflow) only when the hub cannot build, with a
+# version past the newest v<major.minor>.N tag; the hub fetches it with gh when its own version's
+# release is not staged locally (app/releases.js). The hub already ran `npm run check` before the
+# push, so there is no test job.
 name: Release
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "app/**"
-      - "src/**"
-      - "dashboard/**"
-      - "reference/**"
-      - "package.json"
-      - "LICENSE"
-      - "package-lock.json"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "x.y.z, one past the newest v tag (git tag --list 'v3.0.*' --sort=-v:refname | head -1)"
+        required: true
 
 # Read-only by default; only the release job can write (to create the release),
-# so install scripts in the test and build jobs never hold a write token.
+# so install scripts in the build jobs never hold a write token.
 # Actions are pinned to commits; the comment names the tag.
 permissions:
   contents: read
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   version:
@@ -36,23 +33,15 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: version
-        run: echo "version=$(node -p "require('./package.json').version.split('.').slice(0, 2).join('.')").${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-
-  test:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not an x.y.z version: $VERSION"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build-windows:
-    needs: [version, test]
+    needs: [version]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -64,24 +53,20 @@ jobs:
       # The bundled Rojo is only for the hub PC (npm run prepare:rojo); apps
       # on devices do not serve projects.
       - run: New-Item -ItemType Directory -Force bin\rojo | Out-Null
-      # Packed with the Electron that install-electron puts in node_modules\electron\dist
-      # (checked against the checksums the electron package ships), so a build
-      # never needs GitHub's SHASUMS256.txt, which electron-builder otherwise
-      # fetches on every build and which answers 504 now and then.
       # GitHub's large release downloads time out now and then; the mirror is
       # only a fallback, and install-electron still checks what it fetches
       # against the checksums the electron package ships.
       - run: npx install-electron; if ($LASTEXITCODE) { $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'; npx install-electron }
-      - run: npx electron-builder --win dir --x64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}" "-c.electronDist=node_modules/electron/dist"
-      - run: Compress-Archive -Path "dist\win-unpacked\*" -DestinationPath "RAG-${{ needs.version.outputs.version }}-win32-x64.zip"
+      - run: npx electron-builder --win dir --x64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}" "-c.extraMetadata.buildCommit=${{ github.sha }}" "-c.electronDist=node_modules/electron/dist"
+      - run: tar.exe -a -c -f "RAG-${{ needs.version.outputs.version }}-win32-x64.zip" -C dist\win-unpacked .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: win32-x64
           path: RAG-*-win32-x64.zip
-          retention-days: 3
+          retention-days: 1
 
   build-mac:
-    needs: [version, test]
+    needs: [version]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -89,26 +74,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      # The permissions/focus-guard tool the app carries in Contents/MacOS
-      # (signed with it, so macOS lists only the app).
-      - run: sh app/mac/build-mac-tools.sh bin/mac-tools
-      - run: npx install-electron || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npx install-electron
-      # Once more through the mirrors if a download from GitHub fails;
-      # electron-builder checks every tool it fetches against a pinned checksum.
-      - run: |
-          build() { npx electron-builder --mac dir --arm64 --publish never "-c.extraMetadata.version=${{ needs.version.outputs.version }}" "-c.electronDist=node_modules/electron/dist"; }
-          build || ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ build
-      # Not signed with a Developer ID: an ad-hoc signature keeps the bundle
-      # valid on Apple silicon. Each Mac re-signs it with its own identity
-      # (electron/mac/sign-app.sh) so its privacy permissions last.
-      - run: codesign --force --deep --sign - "dist/mac-arm64/Roblox Agent Gateway.app"
-      - run: ditto -c -k --keepParent "dist/mac-arm64/Roblox Agent Gateway.app" "RAG-${{ needs.version.outputs.version }}-darwin-arm64.zip"
+      # The same script the hub runs on a Mac over SSH: npm ci, the Swift helper, electron-builder,
+      # an ad-hoc signature (each Mac re-signs with its own identity) and the zip.
+      - run: sh scripts/release-build-mac.sh "${{ needs.version.outputs.version }}" "${{ github.sha }}" "$RUNNER_TEMP/rag-release"
+      - run: mv "$RUNNER_TEMP"/rag-release/out/RAG-*-darwin-arm64.zip .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: darwin-arm64
           path: RAG-*-darwin-arm64.zip
-          retention-days: 3
+          retention-days: 1
 
   release:
     needs: [version, build-windows, build-mac]

@@ -344,11 +344,11 @@ export const UPDATES_SOURCE = 'ghCli';
 /**
  * Release channel.
  *
- * Why: Every change pushed to main is built and released to all devices within minutes; there is no slower channel yet.
- * v2: .github/workflows/release.yml:9-23
+ * Why: A release is built on the hub by `npm run release` (the Windows app there, the Mac app on a Mac over SSH) when a deploy ships app changes, and devices take it once the hub runs that version; there is no slower channel yet.
+ * v2: .github/workflows/release.yml:9-23 (CI built one for every push to main until 2026-12-07, when that used up the account's Actions minutes)
  * Was the fixed rule updates.channel.
  */
-export const UPDATES_CHANNEL = 'everyPushToMain';
+export const UPDATES_CHANNEL = 'everyDeploy';
 
 /**
  * Hub checks for releases every (min).

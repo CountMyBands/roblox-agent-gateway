@@ -134,16 +134,23 @@ folder above (`{ "hubUrl", "device", "token", "routes" }`).
 
 ## Updates
 
-Every push to `main` that changes the app (not docs or tests) runs
-`.github/workflows/release.yml`: tests, then the Windows and macOS (Apple silicon) apps
-built as zips, published as a GitHub release `v<major>.<minor>.<run number>` with
-`latest.json` (each file's platform, size and SHA-256).
+`npm run release` on the hub (`scripts/release.mjs`, run before `npm run update`) builds
+a release with no GitHub Actions: the Windows app on the hub (smoke-started like a deploy)
+and the macOS (Apple silicon) app on the Mac over the gateway's SSH link
+(`scripts/release-build-mac.sh`), both as zips with `latest.json` (each file's platform,
+size and SHA-256). It tags the commit `v<major>.<minor>.<n>` (one past the newest tag),
+moves the files into the hub's `<data>/updates/<version>/` and copies them to a GitHub
+release as an archive. It builds nothing when no app file changed since the last release,
+and on an already released commit only what is missing (a Mac that was asleep).
+`.github/workflows/release.yml` is a by-hand fallback.
 
-The repository is private, so devices never talk to GitHub. The hub fetches the newest
-release every 10 minutes with its own `gh` login (`lib/updates.js`), checks every hash,
-keeps the files in `<data>/updates/<version>/` and serves them to paired devices on the
-device port (`/api/updates`). The app on a device asks the hub a minute after it starts
-and every 15 minutes (or **Check for Updates** in its tray menu), downloads its
+The repository is private, so devices never talk to GitHub. The hub offers devices only
+its own version (`npm run update` stamps it from the tag): from `<data>/updates/<version>/`
+when it is there, else fetched with its own `gh` login (`app/releases.js`), every hash
+checked. It serves them to paired devices on the device port (`/api/updates`). The app on
+a device asks the hub a minute after it starts, every 15 minutes, as soon as its link
+comes back after a drop (a deploy restarts the hub), or on **Check for Updates** in its
+tray menu, downloads its
 platform's zip, checks the hash again and quits; a small script then swaps the app in
 place (the `.app` bundle on a Mac, the app folder on Windows) and starts it again
 (`electron/updater.cjs`). Its log is `updates/update.log` in the device's data folder.

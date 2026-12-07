@@ -59,7 +59,7 @@ import { SECRETS_STORE } from '../src/constants/accounts.js';
 import {
   DEVICES_APP_FIRST_START_PAIRS, DEVICES_APP_HUB_PROBE_TIMEOUT_MS, DEVICES_APP_NEVER_HUB_WHEN_PAIRED, DEVICES_APP_PAIRING_LOCKED_RETRY_MS, DEVICES_APP_PAIRING_LOCKED_TEXT,
   DEVICES_APP_PAIRING_WINDOW_HEIGHT, DEVICES_APP_PAIRING_WINDOW_WIDTH, DEVICES_PAIR_CODE_DIGITS, DEVICES_PORT, DEVICES_APP_RELOAD_AFTER_FAIL_MS, DEVICES_APP_REPICK_MS, DEVICES_APP_REPICK_ONLY_WHEN_UNFOCUSED,
-  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
+  DEVICES_CLIENT_PAIRING_SECRET_NAME, DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL, DEVICES_UPDATES_CHECK_ON_RECONNECT, DEVICES_UPDATES_CHECK_WHEN_HUB_ASKS_MS, DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS,
 } from '../src/constants/devices.js';
 import { MACHINES_SSH_REMOTE_MAC } from '../src/constants/machines.js';
 
@@ -219,6 +219,13 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
     if (!updater || Date.now() - protocolRefusalCheckAt < DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS) return;
     protocolRefusalCheckAt = Date.now();
     log("[update] the hub refused this app for its device protocol; checking for the hub's version now");
+    void updater.check();
+  };
+  let linkWasUp = false; // connected at least once (DEVICES_UPDATES_CHECK_ON_RECONNECT)
+  /** The link came back (a deploy restarts the hub): ask for the hub's version now, not at the next scheduled check. */
+  const checkAfterReconnect = () => {
+    if (!DEVICES_UPDATES_CHECK_ON_RECONNECT || !updater) return;
+    log("[update] the link to the hub is back; checking for the hub's version now");
     void updater.check();
   };
   /** @type {*} */ let macAccess = null;
@@ -703,9 +710,12 @@ export function createShell({ electron, deps, argv = process.argv, platform = pr
       placeHost: deps.createPlaceHost({ machine: { id: os.hostname(), transport: pc.transport }, os: hostOs, remote: false, run: deps.run }),
       onState: (/** @type {*} */ next) => {
         const changed = next.state !== link.state || next.route !== link.route;
+        const back = next.state === 'connected' && link.state !== 'connected' && linkWasUp;
+        if (next.state === 'connected') linkWasUp = true;
         link = next;
         if (changed) buildTrayMenu();
         if (refusedForProtocol(next)) checkForUpdateNow();
+        if (back) checkAfterReconnect();
       },
     });
     flushAppErrors();

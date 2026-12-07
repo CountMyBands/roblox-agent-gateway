@@ -881,6 +881,15 @@ export const DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL = true;
 export const DEVICES_UPDATES_PROTOCOL_REFUSAL_CHECK_GAP_MS = 120_000;
 
 /**
+ * A device's app checks the hub for an update the moment its link comes back after a drop.
+ *
+ * Why: Every deploy restarts the hub, which drops each device's link, and the restarted hub already offers its new version (npm run release staged it); without this a device waited up to DEVICES_UPDATES_CHECK_MINUTES for its next poll. The check is one small GET; a device on the hub's version downloads nothing.
+ * Learned from: 2026-12-07 (the user: "make the runs 10x faster"; deploy to devices took 10-35 min)
+ * Applies to: Devices, Updates
+ */
+export const DEVICES_UPDATES_CHECK_ON_RECONNECT = true;
+
+/**
  * First update check after start (ms).
  *
  * Why: Devices check soon after starting, once the hub is reachable and the app has settled (it may quit to update).

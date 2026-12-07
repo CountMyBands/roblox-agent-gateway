@@ -758,6 +758,38 @@ test("DEVICES_UPDATES_CHECK_ON_PROTOCOL_REFUSAL: refused for its device protocol
   await shell.quit('quit');
 });
 
+test("DEVICES_UPDATES_CHECK_ON_RECONNECT: when the link comes back after a drop (a deploy restarted the hub), the app checks for the hub's version at once", async () => {
+  const e = fakeElectron();
+  const pairing = { hubUrl: 'http://hub.test:4760', machine: 'laptop', token: 'fake-device-token' };
+  const started = [];
+  let checks = 0;
+  const deps = {
+    createSecretStore: () => ({ get: async (name) => (name === DEVICES_CLIENT_PAIRING_SECRET_NAME ? JSON.stringify(pairing) : null) }),
+    run: async () => ({ code: 0 }),
+    startDevice: async (o) => { started.push(o); return { client: { pair: async () => ({}) }, stop: async () => {} }; },
+    createPlaceHost: () => ({}),
+    createUpdater: () => ({ start: () => {}, stop: () => {}, check: async () => { checks++; return null; } }),
+    fetch: async (url) => ({ ok: url.endsWith('/api/connect') }),
+  };
+  const shell = createShell({ electron: e.electron, deps, argv: [], platform: 'darwin', assetsDir: '/a', version: '3.0.0-test', timers: fakeTimers() });
+  shell.prepare();
+  await shell.start();
+  await tick();
+  const { onState } = started[0];
+  onState({ state: 'connecting', route: 'lan' });
+  onState({ state: 'connected', route: 'lan', machine: 'laptop' });
+  assert.equal(checks, 0, 'the first connection is the start: the scheduled first check covers it');
+  onState({ state: 'connected', route: 'tailnet', machine: 'laptop' });
+  assert.equal(checks, 0, 'a new route while connected is no drop');
+  onState({ state: 'disconnected', reason: 'no route answered', machine: 'laptop' });
+  onState({ state: 'connecting', route: 'lan' });
+  assert.equal(checks, 0);
+  onState({ state: 'connected', route: 'lan', machine: 'laptop' });
+  assert.equal(checks, 1);
+  assert.match(logOf(e), /link to the hub is back; checking for the hub's version now/);
+  await shell.quit('quit');
+});
+
 // ---------------------------------------------------------------- a first start: the pairing window (DEVICES_APP_FIRST_START_PAIRS)
 
 /**
