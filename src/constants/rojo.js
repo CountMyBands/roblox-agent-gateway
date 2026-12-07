@@ -287,23 +287,31 @@ export const ROJO_CONNECT_SAME_GAME_ONLY = true;
 export const ROJO_CONNECT_SAME_GAME_ONLY_TEXT = '{window} is a different game; {project} only syncs into {place}';
 
 /**
- * Don't sync into the user's own Studio unasked.
+ * Where a project syncs when no window is named (rojo_connect without target_studio_id): the user's own Studio of the
+ * game on the hub; else a Studio with the game open on another machine whose Studios may sync (rojo.maySync), the
+ * user's own before one the gateway opened; never a test copy, a play session or a Start Page. With none open, nothing
+ * syncs: the agent is told to open the game on the hub (open_place) and call again. A project that already syncs
+ * stays where it is; when the user later opens the game on the hub, the sync stays put too (never pulled from a
+ * window mid-work) and the Studio plugin's Move here moves it in one click.
  *
- * Why: Syncing replaces folders in that Studio, so agents leave the user's (autoPick off) Studios alone unless asked.
- * v2: lib/rojo-tools.js:80
- * Only told to agents; the gateway does not enforce it.
+ * Why: the user is the hub. Syncs go to his Studio when he has the game open, else to the one that does (a second user's, say),
+ * with no dashboard pick needed; with none open, his Studio is the one to open.
  * Applies to: rojo_connect
- * Agents are told: ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT.
- * Was the fixed rule rojo.connect.avoidUserStudios.
- * Doc-only: only told to agents, in rojo_connect's description (src/features/rojo/index.js reads ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT); nothing enforces it.
+ * Learned from: the user, 2026-12-07 ("it should prefer to pick mine, but if i dont have it open and igloo does it should
+ * just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub")
+ * Agents are told: ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, and ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT when no Studio has it open.
  */
-export const ROJO_CONNECT_AVOID_USER_STUDIOS = true;
+export const ROJO_SYNC_PREFER_HUB_WINDOW = true;
 
 /**
- * What agents are told when ROJO_CONNECT_AVOID_USER_STUDIOS acts; {placeholders} are filled in at runtime.
- * Was the agentText of the fixed rule rojo.connect.avoidUserStudios.
+ * rojo_connect's description line for ROJO_SYNC_PREFER_HUB_WINDOW; {hub} is the hub machine.
  */
-export const ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT = "Not the user's Studio (autoPick: false) unless they asked.";
+export const ROJO_SYNC_PREFER_HUB_WINDOW_TEXT = "Leave out target_studio_id to let the gateway pick: the user's Studio of the game on the hub, '{hub}', else a Studio with it open on another machine.";
+
+/**
+ * What rojo_connect answers under ROJO_SYNC_PREFER_HUB_WINDOW when no Studio has the project's game open.
+ */
+export const ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT = "No Studio has {project} open, so nothing was synced. Open it on the hub, '{hub}', with open_place ({place}), then call rojo_connect again without target_studio_id.";
 
 /**
  * Ask before stopping someone else's server.

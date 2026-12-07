@@ -497,11 +497,12 @@ export const AGENT_TEXT_NOTES_AUTO_PICK_OFF = 'Kept out of automatic picks (its 
  * List note: this is the user's own Studio (one the gateway did not open).
  *
  * Why: On 2026-12-05 a playtest run whose copy never connected used the user's own Mac Studios instead; the list now says
- * plainly which windows are the user's.
+ * plainly which windows are the user's. Edits may go here (the user, 2026-12-07: "editing should just pick whatever the open
+ * studio is").
  * Learned from: orchestrator, 2026-12-06 (Devices health)
  * Applies to: list_roblox_studios
  */
-export const AGENT_TEXT_NOTES_USER_STUDIO ="The user's own Studio: never a test copy, and agents may not start Play in it (PLAYTESTS_ONLY_GATEWAY_WINDOWS). Leave it alone unless the user asked you to use it.";
+export const AGENT_TEXT_NOTES_USER_STUDIO ="The user's own Studio: never a test copy, and agents may not start Play in it (PLAYTESTS_ONLY_GATEWAY_WINDOWS). Edit here when it has the game you are editing open; never close or restart it unless the user asked.";
 
 /**
  * List note: this window is on Studio's Start Page (no place open).
@@ -559,7 +560,7 @@ export const AGENT_TEXT_NOTES_IMAGE_SAVED = '{savedAt} To keep, attach or show i
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.order (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editOnHub', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
+export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsersPc', 'routing', 'intent', 'rulesHeading', 'openClose', 'editWhereOpen', 'playtestInCopy', 'playtestsWhere', 'playtestsWhereOne', 'playtestsWhereWithHub', 'playtestsNowhere', 'autoPickOff', 'parallelTests', 'queuePlay', 'driveInsideStudio', 'noOsInput', 'useGatewayTools', 'uploadsWaitForApproval', 'cancelNotDecline', 'imagesSavedOnHub', 'noShellBase64', 'restartOnlyWhenDown']);
 
 /**
  * What the hub is.
@@ -574,17 +575,19 @@ export const AGENT_TEXT_INSTRUCTIONS_ORDER = Object.freeze(['intro', 'hubIsUsers
 export const AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC = "The hub, {hub}, is the user's own PC, with their Studio and repos.";
 
 /**
- * Edit the game only on the hub.
+ * Edit the game in a Studio that has it open: the hub's first, else one on another machine.
  *
- * Why: Edits elsewhere never reach the user's place or repo and get lost; v2 only tells agents this, it does not enforce it.
- * Same for everyone: the gateway's own wording: edits belong where the user's place and Rojo live.
- * v2: server.js:2700-2717 (instructions()); server.js:2707
- * Learned from: 8185413
+ * Why: the user is the hub, so his Studio of the game comes first; when he doesn't have it open, the Studio that does
+ * (a second user's, say) is the one to edit in, the same order rojo_connect picks a sync window in (ROJO_SYNC_PREFER_HUB_WINDOW).
+ * Playtests still go to test copies (AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY), and nobody's own Studio is closed or
+ * restarted unasked (AGENT_TEXT_INSTRUCTIONS_OPEN_CLOSE).
+ * v2: server.js:2700-2717 (instructions()); server.js:2707 said edits go to the hub only
+ * Learned from: 8185413; the user, 2026-12-07 ("editing should just pick whatever the open studio is")
  * Only told to agents; the gateway does not enforce it.
  * Applies to: MCP instructions
  * Was the rule agentText.instructions.editOnHub (a setting until 2026-12-04).
  */
-export const AGENT_TEXT_INSTRUCTIONS_EDIT_ON_HUB = "Make in-Studio edits (building, moving instances, editing the place) on the hub, {hub}, where the user's place and Rojo live; never edit the game in another machine's Studio.";
+export const AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN = "Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, {hub}, first, else one open on another machine.";
 
 /**
  * Playtest in your own test copy.
@@ -637,6 +640,6 @@ export const AGENT_TEXT_INSTRUCTION_SENTENCES = Object.freeze({
   noShellBase64: AGENT_TEXT_INSTRUCTIONS_NO_SHELL_BASE64,
   restartOnlyWhenDown: AGENT_TEXT_INSTRUCTIONS_RESTART_ONLY_WHEN_DOWN,
   hubIsUsersPc: AGENT_TEXT_INSTRUCTIONS_HUB_IS_USERS_PC,
-  editOnHub: AGENT_TEXT_INSTRUCTIONS_EDIT_ON_HUB,
+  editWhereOpen: AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN,
   playtestInCopy: AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY,
 });

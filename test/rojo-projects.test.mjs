@@ -38,7 +38,7 @@ test('rojo_project add validates the file, gives each project its own port, and 
 
   const list = await w.call('rojo_projects');
   assert.equal(list.isError, false);
-  assert.deepEqual({ configured: list.value.configured, running: list.value.running, machines: list.value.machines, rojo: list.value.rojo }, { configured: 2, running: 0, machines: ['win'], rojo: 'rojo-fake' });
+  assert.deepEqual({ configured: list.value.configured, running: list.value.running, machines: list.value.machines, rojo: list.value.rojo }, { configured: 2, running: 0, machines: ['win', 'agent'], rojo: 'rojo-fake' });
 });
 
 test('projects are found by id, name, folder/name label, path or file stem, and ambiguity is named', async () => {

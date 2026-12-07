@@ -25,7 +25,7 @@ import { cleanPlaceName, placeFromListedName, stripPlaceIdSuffix } from '../stud
 import { connectScript, readReport } from './luau.js';
 import {
   ROJO_CONNECT_CALL_MARGIN_SECONDS, ROJO_CONNECT_FREE_GONE_HOLDER, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_SAME_GAME_ONLY, ROJO_CONNECT_SAME_GAME_ONLY_TEXT, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_GATEWAY_PLUGIN_CONNECT_GRACE_SECONDS, ROJO_LEASES_DROP_PLACE_MISMATCH,
-  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
+  ROJO_SYNC_CHECK_SECONDS, ROJO_SYNC_CONNECTED_REPORT_MS, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_DOWN_ALERT_MS, ROJO_SYNC_REATTACH, ROJO_SYNC_REATTACH_EVERY_MS, ROJO_SYNC_REATTACH_PLAY_CHECK_MS, ROJO_SYNC_REATTACH_TRIES, ROJO_SYNC_REATTACH_USER_PICKS, ROJO_SYNC_REATTACH_WAIT_FOR_EDIT, ROJO_SYNC_STALE_COPY_TEXT,
 } from '../../constants/rojo.js';
 
 const SECOND = 1000;
@@ -212,6 +212,27 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
     const choice = linkFor(project, target.machine);
     if (choice.refusal) return { ...choice.refusal, studio: target.fullId };
     return null;
+  }
+
+  /**
+   * ROJO_SYNC_PREFER_HUB_WINDOW: the window a project syncs into when nobody names one. The user's own Studio of the
+   * game on the hub first; else a Studio with it open on another machine whose Studios may sync (the user's own before
+   * one the gateway opened, then by machine order). Never a test copy, a play session or a Start Page. null when no
+   * Studio has the game open, or the project serves no known place (no servePlaceIds: the game can't be told).
+   * @param {Project} project @returns {Target|null}
+   */
+  function preferredWindow(project) {
+    if (!ROJO_SYNC_PREFER_HUB_WINDOW) return null;
+    const serves = projects.publicProject(project).placeIds ?? [];
+    if (!serves.length) return null;
+    const hub = router.hub();
+    const machines = router.enabled().map((b) => b.id);
+    const order = (/** @type {string} */ m) => (m === hub ? -1 : machines.indexOf(m));
+    const open = snapshot().filter((r) => r.testCopy !== true && !['testCopy', 'playSession', 'startPage'].includes(String(r.owner ?? ''))
+      && r.noPlaceOpen !== true && serves.includes(windowPlaceId(r)) && machines.includes(r.machine) && maySync(rules, r.machine, hub));
+    open.sort((a, b) => order(a.machine) - order(b.machine) || Number(b.owner === 'user') - Number(a.owner === 'user'));
+    const row = open[0];
+    return row ? { fullId: row.target_studio_id, machine: row.machine } : null;
   }
 
   /**
@@ -807,7 +828,7 @@ export function createSync({ rules, activity, router, projects, leases, now = Da
   }
 
   return {
-    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep,
+    connect, claim, send, expectSync, isConnecting, changed, holderView, disconnect, status, candidates, pick, map, projectsOf, syncMachines, accessRefusal, gameRefusal, compatibility, linkFor, gatewayWindow, record, sweep, preferredWindow,
     windowName, windowPlaceId, pickOnly,
     dropped, back, forgetDown, downOf, codeWarning, confirmSync, noteSyncing, syncingNow, syncsInPlay,
     /** The Studio list now (the studios feature's snapshot), for naming a plugin's window. */

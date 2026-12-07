@@ -13,7 +13,7 @@ import { createFeature as createSignIn } from '../src/features/signIn/index.js';
 import { createFeature as createTestCopies } from '../src/features/testCopies/index.js';
 import { parseProjectJson } from '../src/features/testCopies/project.js';
 import { isTestCopyFile } from '../src/machines/placeHost.js';
-import { TEST_COPIES_BUILT_KEEP_MINUTES } from '../src/constants/testCopies.js';
+import { TEST_COPIES_BUILT_KEEP_MINUTES, TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER } from '../src/constants/testCopies.js';
 
 const PLACE = 555;
 const AGENT_ALLOWED = { machines: { agent: { 'playtests.allowed': true } } };
@@ -880,4 +880,13 @@ test("one cap for every copy (Test copies at once, the user 2026-12-07): a 2-pla
   const fits = await s.open({ project: 'harbor', purpose: 'agent copy 3' });
   assert.equal(fits.ok, true, JSON.stringify(fits));
   assert.equal(s.tc.copies.openCount('agent', { others: true }), 1);
+});
+
+test('TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER: the Studio syncing the project on another machine is saved before a copy only while it is on (off until the user decides)', async () => {
+  const s = await setup({ deps: { syncHolder: (id) => (id === 'harbor' ? 'agent:own' : null) } });
+  s.studios.add('agent', { id: 'own', name: 'Hollow Game (placeId: 555)', placeId: PLACE });
+  const r = await s.open({ project: 'harbor' }, { intent: 'Check the synced code on the Mac' });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  const want = TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER ? ['agent:own'] : [];
+  assert.deepEqual(s.studios.saved, want, "another machine's Studio is saved only with the switch on");
 });

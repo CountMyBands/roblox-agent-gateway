@@ -1,6 +1,7 @@
 // A Rojo project synced into a Studio on another person's PC (a second user's),
 // only when the user picks that window himself on the dashboard (rojo.maySync
-// 'dashboard', which 'auto' means on a machine that does not host). The hub's
+// 'dashboard', set here for Second PC: 'auto' lets every machine sync since
+// the user 2026-12-07, ROJO_SYNC_PREFER_HUB_WINDOW). The hub's
 // Rojo reaches it over the machine's own SSH link (ssh -N -R to its loopback),
 // as for the Mac; no second checkout. Agents' rojo_connect and the Studio
 // plugin's own Sync are refused there, and the gateway never reconnects a
@@ -18,7 +19,7 @@ const forwardOf = (/** @type {number} */ port, remote = port) => `127.0.0.1:${re
 
 /** Hollow Game on the hub; the user's window on win, a second user's window on his PC (over SSH), and a Mac window. */
 async function world(o = {}) {
-  const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }], ...o });
+  const w = await createRojoWorld({ machines: [{ id: 'win' }, { id: 'agent', remote: true }, { id: 'igloo', remote: true }], values: { machines: { igloo: { 'rojo.maySync': 'dashboard' } } }, ...o });
   w.studios.add('win:alex', { name: 'Hollow Game', placeId: HARBOR })
     .add('igloo:pc', { name: 'Hollow Game', placeId: HARBOR })
     .add('agent:mac', { name: 'Hollow Game', placeId: HARBOR });
@@ -26,12 +27,13 @@ async function world(o = {}) {
   return { ...w, harbor };
 }
 
-test('rojo.maySync: auto syncs anything on the host and only the user\'s picks elsewhere; dashboard, yes and no as set', () => {
+test('rojo.maySync: auto and yes sync on any machine (the user 2026-12-07); dashboard only the user\'s picks; no never', () => {
   const r = createRegistry();
   r.useValues({ machines: { agent: { 'rojo.maySync': 'yes' }, igloo: { 'rojo.maySync': 'auto' }, other: { 'rojo.maySync': 'no' }, pc: { 'rojo.maySync': 'dashboard' }, win2: { 'rojo.mayHost': 'yes', 'rojo.maySync': 'dashboard' } } });
-  assert.deepEqual(['win', 'agent', 'igloo', 'other', 'pc', 'win2'].map((m) => syncAccess(r, m, 'win')), ['any', 'any', 'picked', 'none', 'picked', 'picked']);
-  assert.deepEqual(['win', 'igloo', 'other'].map((m) => [maySync(r, m, 'win'), mayPickSync(r, m, 'win')]), [[true, true], [false, true], [false, false]]);
-  const base = { rules: r, machines: ['win', 'igloo'], hub: 'win', machine: 'igloo', host: 'win', project: 'Hollow Game' };
+  assert.deepEqual(['win', 'agent', 'igloo', 'other', 'pc', 'win2'].map((m) => syncAccess(r, m, 'win')), ['any', 'any', 'any', 'none', 'picked', 'picked']);
+  assert.deepEqual(['win', 'igloo', 'pc', 'other'].map((m) => [maySync(r, m, 'win'), mayPickSync(r, m, 'win')]), [[true, true], [true, true], [false, true], [false, false]]);
+  assert.equal(syncRefusal({ rules: r, machines: ['win', 'igloo'], hub: 'win', machine: 'igloo', host: 'win', project: 'Hollow Game' }), null, 'auto off the hub syncs without a pick');
+  const base = { rules: r, machines: ['win', 'pc'], hub: 'win', machine: 'pc', host: 'win', project: 'Hollow Game' };
   const agent = syncRefusal(base);
   assert.equal(agent.rule, 'rojo.maySync');
   assert.match(agent.summary, /sync only a window the user picks on the dashboard/);

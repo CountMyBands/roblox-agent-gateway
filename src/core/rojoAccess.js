@@ -1,12 +1,12 @@
 // @ts-check
 // Which machines host Rojo projects and which may sync them. Pure: the rules,
 // the machine names and the hub come in; nothing here assumes which machine
-// is the hub. 'auto' is today's behaviour (v2 server.js:1031, rojoMachines =
-// [hub]): the hub hosts, and a machine syncs where it may host. Anywhere else
-// 'auto' syncs only a window the user picks himself on the dashboard (the
-// project picker's Move here), never an agent's or a plugin's own sync
-// (the user, 2026-12-06: Hollow Game into a Studio on Second PC). chooseLink picks
-// how a project reaches a Studio on another machine (rojo.links.allowed).
+// is the hub. 'auto' hosts on the hub (v2 server.js:1031, rojoMachines =
+// [hub]) and syncs on every machine: the user's hub Studio is preferred, else
+// whichever Studio has the game open (ROJO_SYNC_PREFER_HUB_WINDOW). Only an
+// explicit 'dashboard' keeps a machine to windows picked on the dashboard.
+// chooseLink picks how a project reaches a Studio on another machine
+// (rojo.links.allowed).
 import { quoted } from './text.js';
 
 /** @typedef {import('../rules/registry.js').Registry} Registry */
@@ -20,8 +20,8 @@ export function mayHost(rules, machine, hub) {
 
 /**
  * How Studios on a machine may sync (rojo.maySync): 'any' (agents, the plugin
- * panel and the dashboard), 'picked' (only a window the user picks on the
- * dashboard: 'dashboard', and 'auto' where the machine may not host), or 'none'.
+ * panel and the dashboard: 'yes' and 'auto'), 'picked' (only a window picked on
+ * the dashboard: 'dashboard'), or 'none'.
  * @param {Registry} rules @param {string} machine @param {string|null} hub @returns {'any'|'picked'|'none'}
  */
 export function syncAccess(rules, machine, hub) {
@@ -29,7 +29,8 @@ export function syncAccess(rules, machine, hub) {
   if (v === 'yes') return 'any';
   if (v === 'no') return 'none';
   if (v === 'dashboard') return 'picked';
-  return mayHost(rules, machine, hub) ? 'any' : 'picked';
+  void hub;
+  return 'any';
 }
 
 /** Studios on this machine may sync on their own: agents' rojo_connect, the plugin panel. @param {Registry} rules @param {string} machine @param {string|null} hub */

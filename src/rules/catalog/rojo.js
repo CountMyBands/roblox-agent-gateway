@@ -23,9 +23,9 @@ export default [
   defineRule({
     id: 'rojo.maySync', title: 'Studios on this machine may sync Rojo projects', group,
     type: t.choice(['auto', 'yes', 'dashboard', 'no']), default: 'auto', scopes: ['machine'], level: 'essential',
-    why: "Syncing replaces a Studio's project folders. dashboard: only a window you pick yourself on the dashboard (the project picker's Move here); agents' rojo_connect and the Studio plugin's own Sync are refused there. auto means yes where the machine may host projects itself (today the hub), and dashboard everywhere else.",
+    why: "Syncing replaces a Studio's project folders. auto (and yes): any Studio here may sync; the gateway prefers the hub's own Studio of the game, else whichever Studio has it open. dashboard: only a window picked on the dashboard (the project picker's Move here); rojo_connect and the Studio plugin's own Sync are refused there. no: never.",
     agentText: "Studios on '{machine}' may not sync Rojo projects. Pick a Studio on {syncMachines} from list_roblox_studios.",
-    learnedFrom: { date: '2026-12-06', ref: "the user: any Studio on any machine may sync (2026-12-04); a window on Second PC he picks himself, never an agent's (2026-12-06)" },
+    learnedFrom: { date: '2026-12-07', ref: "the user: \"it should prefer to pick mine, but if i dont have it open and igloo does it should just sync there. if no one has it open prefer opening mine. goes for all games cause im the hub\" (replaces 2026-12-06: Second PC only by dashboard pick)" },
     appliesTo: ['rojo_connect', 'Map'], v2: 'server.js:1031 (rojoMachines = [hub]); lib/rojo-tools.js:50-54,137-138',
   }),
 

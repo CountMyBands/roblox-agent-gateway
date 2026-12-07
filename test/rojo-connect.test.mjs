@@ -104,8 +104,8 @@ test('the picker lists candidate windows, moves the sync anywhere (the user may)
     ['win:opened', 'opened', false, true, true, true],
     ['win:other', 'user', false, false, false, false],
   ]);
-  // A Studio off the hub is offered to the user's own pick only (rojo.maySync auto: test/rojo-picked-sync.test.mjs).
-  assert.equal(c.windows.find((x) => x.target_studio_id === 'agent:mac').pickOnly, true);
+  // A Studio off the hub may sync too (rojo.maySync auto, the user 2026-12-07): no pick-only mark.
+  assert.equal(c.windows.find((x) => x.target_studio_id === 'agent:mac').pickOnly, undefined);
   // ROJO_CONNECT_SAME_GAME_ONLY: another game's window says why, in plain words.
   const other = c.windows.find((x) => x.target_studio_id === 'win:other');
   assert.equal(other.reason, 'rojo.ROJO_CONNECT_SAME_GAME_ONLY');
@@ -178,7 +178,7 @@ test('ROJO_CONNECT_SAME_GAME_ONLY: rojo_connect never syncs into another game, e
 });
 
 test('Studios on machines that may not sync are refused by rule; across machines only over an allowed link', async () => {
-  const w = await harbor();
+  const w = await harbor({ values: { machines: { agent: { 'rojo.maySync': 'no' } } } });
   const r = await w.call('rojo_connect', { target_studio_id: 'agent:mac', project: 'Hollow Game' });
   assert.equal(r.isError, true);
   assert.match(r.text, /Studios on 'agent' may not sync Rojo projects\. Pick a Studio on 'win' from list_roblox_studios\. \(rule: Studios on this machine may sync Rojo projects\)/);
@@ -237,13 +237,13 @@ test('observe mode lists projects but runs no rojo_project or rojo_connect; desc
   assert.match(r.text, /GATEWAY_MODE/);
   assert.match((await w.call('rojo_project', { action: 'start', project: 'Sim' })).text, /GATEWAY_MODE/);
   const tools = Object.fromEntries(w.router.tools().map((t) => [t.name, t]));
-  assert.match(tools.rojo_connect.description, /^Live-sync a Rojo project into an open Studio on machine 'win' \(remote machines have no Rojo\)\. Starts the server if needed and accepts the initial sync itself/);
+  assert.match(tools.rojo_connect.description, /^Live-sync a Rojo project into an open Studio on machine 'win' or 'agent'\. Starts the server if needed and accepts the initial sync itself/);
   assert.match(tools.rojo_connect.description, /takeover: true moves it here from a window the gateway opened, never from the user's own Studio\./);
-  assert.match(tools.rojo_connect.description, /Not the user's Studio \(autoPick: false\) unless they asked\.$/);
+  assert.match(tools.rojo_connect.description, /Leave out target_studio_id to let the gateway pick: the user's Studio of the game on the hub, 'win', else a Studio with it open on another machine\.$/);
   assert.equal(tools.rojo_connect.inputSchema.properties.takeover.type, 'boolean');
   assert.match(tools.rojo_connect.inputSchema.properties.target_studio_id.description, /'win:<id>'/);
   assert.match(tools.rojo_project.description, /ask the user before stopping one you did not start\.$/);
-  assert.match(tools.rojo_projects.description, /on machine 'win' \(remote machines have no Rojo\)/);
+  assert.match(tools.rojo_projects.description, /on machine 'win' or 'agent': /);
   assert.deepEqual(tools.rojo_projects.inputSchema.required, [], 'rojo_projects only reads: intent optional');
 });
 

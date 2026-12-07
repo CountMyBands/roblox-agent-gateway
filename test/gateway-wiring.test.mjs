@@ -141,8 +141,9 @@ test('/api/rojo: the picker moves the sync between the user\'s windows; devices 
   const other = picker.body.windows.find((w) => w.target_studio_id === 'win:other');
   assert.deepEqual([other.kind, other.allowed], ['user', true]);
   const mac = picker.body.windows.find((w) => w.target_studio_id === 'agent:copy');
-  // Off the hub only the user's own pick may sync (pickOnly); this mock Mac is not reached over SSH, so no link reaches it.
-  assert.deepEqual([mac.allowed, mac.pickOnly, mac.reason], [false, true, 'rojo.ROJO_LINKS_PREFERENCE']);
+  // Off the hub a Studio may sync too (rojo.maySync auto, the user 2026-12-07: no pickOnly); this mock Mac is not reached
+  // over SSH, so no link reaches it.
+  assert.deepEqual([mac.allowed, mac.pickOnly, mac.reason], [false, undefined, 'rojo.ROJO_LINKS_PREFERENCE']);
 
   const device = (await g.api('POST', '/devices/agent/tokens')).body.token;
   assert.equal((await g.api('GET', '/rojo/projects', undefined, { as: device })).status, 200, 'a device may read the projects');

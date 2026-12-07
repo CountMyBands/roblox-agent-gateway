@@ -15,11 +15,12 @@ const router = ({ hub, testers, machines }) => ({
   enabled: () => machines.map(([id, label]) => ({ id, label, state: 'connected' })),
 });
 
-// v2 server.js:2708-2718 with hub 'pc', playtestMachine 'lap', plus one sentence v3 added on purpose: test copies are
-// for playtests and reference place files that need Play (the user, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY).
+// v2 server.js:2708-2718 with hub 'pc', playtestMachine 'lap', plus two changes v3 made on purpose: test copies are
+// for playtests and reference place files that need Play (the user, 2026-12-06, AGENT_TEXT_INSTRUCTIONS_PLAYTEST_IN_COPY),
+// and edits go to whichever Studio has the game open, the hub's first (the user, 2026-12-07, AGENT_TEXT_INSTRUCTIONS_EDIT_WHERE_OPEN).
 const V2_RULES = `Rules:
 - Open Studio only through open_place (or open_test_copy), never any other way. Close a window you opened with close_studio once you are done with it; leave the user's own Studios open unless they ask you to close one.
-- Make in-Studio edits (building, moving instances, editing the place) on the hub, 'pc', where the user's place and Rojo live; never edit the game in another machine's Studio.
+- Make in-Studio edits (building, moving instances, editing the place) in a Studio that has the game open: the user's on the hub, 'pc', first, else one open on another machine.
 - Playtest in your own test copy (open_test_copy), not in the user's Studio, and close it with close_studio when done. Test copies are for playtests and for a reference place file that needs Play; to view, read, capture or export a place without Play, use open_place and close it afterwards. Playtests go to 'lap' only, never 'pc' or any other machine: leave out machine and open_test_copy picks it. If 'lap' is down, wait and retry, or report the test as untested; open_test_copy refuses every other machine. Never playtest on an autoPick: false Studio unless the user asked.
 - Run independent tests in parallel, each in its own copy; run them one after another only when one depends on another's result.
 - Queue with wait_for_playtest before start_stop_play, and stop play as soon as you are done.

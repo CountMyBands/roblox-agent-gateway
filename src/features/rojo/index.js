@@ -22,7 +22,7 @@ import { RuleRefusal } from '../../rules/decision.js';
 import { maySync } from '../../core/rojoAccess.js';
 import { osOf } from '../../machines/placeHost.js';
 import { RojoLeases } from '../../core/rojoLease.js';
-import { quoted } from '../../core/text.js';
+import { fill, quoted } from '../../core/text.js';
 import { stripPlaceIdSuffix } from '../studios/identity.js';
 import { createProjects } from './projects.js';
 import { createSync } from './sync.js';
@@ -39,11 +39,11 @@ import { createPluginUpdates } from './pluginUpdates.js';
 import { bundledPlugin, hubAddresses, pluginsFolder, realProcesses, resolveRojoCommand } from './adapters.js';
 import { installOverDeviceLink, installOverSsh, writePluginFiles } from './install.js';
 import {
-  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
+  ROJO_CONNECT_AUTO_ACCEPT_INITIAL_SYNC, ROJO_CONNECT_CARRY_ON_RESTART, ROJO_CONNECT_CARRY_PLUGIN_WAIT_MS, ROJO_CONNECT_CARRY_RETRY_MS, ROJO_CONNECT_EXCLUSIVE, ROJO_CONNECT_KEEP_USER_STUDIO, ROJO_CONNECT_ONE_PER_STUDIO,
   ROJO_CONNECT_START_WAIT_SECONDS, ROJO_CONNECT_TAKEOVER, ROJO_CONNECT_TIMEOUT_MAX_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_SECONDS,
   ROJO_GATEWAY_PLUGIN_FILE_NAME, ROJO_GATEWAY_PLUGIN_OLD_FILE_NAMES, ROJO_LEASES_FILE, ROJO_LEASES_KEEP_ACROSS_RESTARTS, ROJO_LEASES_SCHEMA_VERSION, ROJO_MANAGER_PORT, ROJO_MANAGER_V3_DEV_PORT,
   ROJO_PLUGIN_FILE_NAME, ROJO_PLUGIN_MANAGED, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS, ROJO_PLUGIN_OLD_WINDOW_SEEN_MS_TEXT, ROJO_PROJECT_ASK_BEFORE_STOPPING_OTHERS_TEXT,
-  ROJO_PLUGIN_MISSING_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
+  ROJO_PLUGIN_MISSING_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW, ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, ROJO_REMOTE_HOST_OS, ROJO_START_WAIT_MAX_SECONDS, ROJO_LOG_SYNC_LINES, ROJO_LOG_SYNC_READ_BYTES,
 } from '../../constants/rojo.js';
 import { DATA_LOGS_ROJO_SYNC_FILE } from '../../constants/data.js';
 import { gitBranch, readLocal, revealOnThisPc, syncLogLines } from './details.js';
@@ -736,19 +736,43 @@ export function createFeature(ctx) {
   async function toolConnect(args, callCtx = {}) {
     const action = args.action || 'connect';
     if (!['connect', 'disconnect', 'status'].includes(action)) return reply({ error: `Unknown action '${action}'. Use connect, disconnect or status.` });
-    const t = target(args.target_studio_id);
+    const named = typeof args.target_studio_id === 'string' && args.target_studio_id.trim() !== '';
+    if (!named && action !== 'connect') return reply({ error: `${action} needs target_studio_id: the Studio to ${action === 'disconnect' ? 'disconnect' : 'ask'}.` });
     const timeoutSeconds = clamp(args.timeout_seconds, ROJO_CONNECT_TIMEOUT_SECONDS, ROJO_CONNECT_TIMEOUT_MIN_SECONDS, ROJO_CONNECT_TIMEOUT_MAX_SECONDS);
     const forward = callCtx.forward;
     if (action === 'connect') {
       const found = projects.find(args.project);
       if (found.error) return reply({ error: found.error });
       const project = found.project;
+      const pub0 = projects.publicProject(project);
+      /** @type {{fullId: string, machine: string}} */
+      let t;
+      if (named) t = target(args.target_studio_id);
+      else {
+        // ROJO_SYNC_PREFER_HUB_WINDOW: no window named. A project that already syncs stays where it is; else the hub's
+        // Studio of the game, else one with it open elsewhere; none open: open it on the hub first.
+        const holder = leases.holderOf(project.id);
+        if (holder) return reply({ ok: true, action, target_studio_id: holder.studioId, project: pub0, note: `Already syncing into ${holder.label ?? holder.studioId}; left there.` });
+        const picked = sync.preferredWindow(project);
+        if (!picked) {
+          const hub = router.hub() ?? 'the hub';
+          const place = (pub0.placeIds ?? []).length ? `place_id ${pub0.placeIds[0]}` : "the game's place";
+          return reply({ error: fill(ROJO_SYNC_PREFER_HUB_WINDOW_NONE_TEXT, { project: project.name, hub, place }), project: pub0 });
+        }
+        t = target(picked.fullId);
+        activity.decide({
+          constant: 'rojo.ROJO_SYNC_PREFER_HUB_WINDOW', action: 'other', machine: t.machine, studio: t.fullId,
+          summary: `Picked ${t.fullId} for the Rojo sync of '${project.name}' (${t.machine === router.hub() ? 'the hub' : `no Studio of it open on the hub; open on '${t.machine}'`})`,
+          detail: { project: project.id, picked: t.fullId },
+        });
+      }
       const out = await sync.connect({ target: t, project, takeover: args.takeover === true, by: 'agent', timeoutSeconds, forward });
       const pub = projects.publicProject(project);
       if (out.error) return reply({ error: out.error, target_studio_id: t.fullId, project: pub, ...(out.previous ? { previous: out.previous } : {}) });
       const takenOver = out.lease.detail?.outcome === 'takenOver';
       return reply({ ok: true, action, target_studio_id: t.fullId, ...out.report, project: pub, ...(takenOver ? { notice: out.lease.forAgent(), previous: out.previous } : {}) });
     }
+    const t = target(args.target_studio_id);
     // disconnect and status: the window's machine must be one that syncs.
     const hub = router.hub();
     if (!maySync(rules, t.machine, hub)) {
@@ -774,7 +798,7 @@ export function createFeature(ctx) {
     ROJO_CONNECT_ONE_PER_STUDIO ? 'One project per Studio: disconnect before connecting another.' : '',
     ROJO_CONNECT_EXCLUSIVE ? 'A project syncs to one Studio at a time: connecting another window is refused, naming the one that has it.' : '',
     ROJO_CONNECT_EXCLUSIVE && ROJO_CONNECT_TAKEOVER === 'onRequest' ? `takeover: true moves it here from a window the gateway opened${ROJO_CONNECT_KEEP_USER_STUDIO ? ", never from the user's own Studio" : ''}.` : '',
-    ROJO_CONNECT_AVOID_USER_STUDIOS_TEXT,
+    ROJO_SYNC_PREFER_HUB_WINDOW ? fill(ROJO_SYNC_PREFER_HUB_WINDOW_TEXT, { hub: router.hub() ?? 'the hub' }) : '',
   ].filter(Boolean).join(' ');
 
   const tools = [
@@ -811,13 +835,13 @@ export function createFeature(ctx) {
         return {
           type: 'object',
           properties: {
-            target_studio_id: { type: 'string', description: `A Studio on ${machineList()} (e.g. '${exampleMachine()}:<id>').` },
+            target_studio_id: { type: 'string', description: `A Studio on ${machineList()} (e.g. '${exampleMachine()}:<id>'). For connect, leave it out to let the gateway pick (needed for disconnect and status).` },
             project: PROJECT_ARG,
             action: { type: 'string', enum: ['connect', 'disconnect', 'status'], description: 'Default connect.' },
             timeout_seconds: { type: 'number', description: `For connect: seconds to wait, ${ROJO_CONNECT_TIMEOUT_MIN_SECONDS}-${ROJO_CONNECT_TIMEOUT_MAX_SECONDS}. Default ${ROJO_CONNECT_TIMEOUT_SECONDS}.` },
             takeover: { type: 'boolean', description: `For connect: move the project here from the window syncing it${ROJO_CONNECT_KEEP_USER_STUDIO ? " (only a window the gateway opened, never the user's own Studio)" : ''}. Default false.` },
           },
-          required: ['target_studio_id'],
+          required: [],
           additionalProperties: false,
         };
       },

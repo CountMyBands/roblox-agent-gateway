@@ -36,7 +36,7 @@ import {
   TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, TEST_COPIES_REUSE_SNAPSHOT_SECONDS, TEST_COPIES_SPARE_STARTING_WINDOWS, TEST_COPIES_STRAY_CLOSE_MINUTES,
   TEST_COPIES_STRAY_MIN_AGE_MINUTES, TEST_COPIES_STRAY_SWEEP_EVERY, TEST_COPIES_SWEEP_ONLY_LISTED_MACHINES, TEST_COPIES_UNRESPONSIVE_CLOSE_MINUTES,
   TEST_COPIES_IDLE_CLOSE_MINUTES, TEST_COPIES_ROOM_POLL_MS, TEST_COPIES_ROOM_WAIT_MS, TEST_COPIES_ROOM_WAIT_TEXT, TEST_COPIES_ROOM_FIRST_COME_FIRST_SERVED, TEST_COPIES_ROOM_QUEUE_TEXT, TEST_COPIES_PICK_SIGN_IN_WAIT_MS,
-  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
+  TEST_COPIES_SAVE_ONLY_STATUSES, TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER, TEST_COPIES_DOWNLOAD_FALLBACK_KEYS, TEST_COPIES_DOWNLOAD_MODERATED_TEXT, TEST_COPIES_DOWNLOAD_HELD_TEXT, TEST_COPIES_DOWNLOAD_NOTHING_TEXT, TEST_COPIES_BUILT_KEEP_MINUTES,
   TEST_COPIES_FLAG_UNPLAYED, TEST_COPIES_ONLY_PROJECT_PLACES, TEST_COPIES_ONLY_PROJECT_PLACES_TEXT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT, TEST_COPIES_PLACE_FILE_MATCHES_PROJECT_TEXT,
   TEST_COPIES_UNPLAYED_TEXT, TEST_COPIES_REFERENCE_COPIES, TEST_COPIES_COUNT_PLAY_PROCESSES,
 } from '../../constants/testCopies.js';
@@ -79,6 +79,7 @@ import { AGENT_TEXT_REFUSALS_NO_PLAYTEST_MACHINE_FREE } from '../../constants/ag
  * @property {(targetStudioId: string) => string} [studioStatus]  the studios feature's status ('idle', 'busy', 'unresponsive', 'quarantined', 'gone'); only idle or busy hub Studios are saved (TEST_COPIES_SAVE_ONLY_STATUSES)
  * @property {(projectId: string, target: string) => Promise<{ok: boolean, error?: string}>} [injectHarness]  open_test_copy harness: true (the scripted feature's injectHarness)
  * @property {(machine: string) => Promise<void>} [displayReady]  waits (briefly) for the machine's first display scan (MACHINES_DISPLAY_PICK_WAIT_MS)
+ * @property {(projectId: string) => string|null} [syncHolder]  the Studio syncing the project now (its Rojo lease), on any machine: saved before a copy too (ROJO_SYNC_PREFER_HUB_WINDOW)
  * @property {(projectId: string, windows: string[]) => Promise<string|null>} [syncCheck]  why a copy of the project may have old code (the Rojo feature's sync.codeWarning; TEST_COPIES_WARN_STALE_CODE), or null
  * @property {(ms: number, signal?: AbortSignal) => Promise<void>} [sleep]  waiting for room (tests: the fake clock)
  * @property {(machine: string) => Promise<unknown>|void} [makeRoom]  close a copy nobody is using on a full machine while someone waits (run_playtest's warm copies)
@@ -357,11 +358,12 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
   }
 
   /**
-   * Saves the hub's open Studios of a place (never a test copy), so the
-   * download holds what Rojo synced into them.
-   * @param {number} placeId
+   * Saves the hub's open Studios of a place (never a test copy), and, when TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER is on,
+   * the Studio syncing the project on another machine (ROJO_SYNC_PREFER_HUB_WINDOW: the sync goes there when the hub
+   * has the game closed), so the download holds what Rojo synced into them.
+   * @param {number} placeId @param {string|null} [projectId]
    */
-  async function saveLatest(placeId) {
+  async function saveLatest(placeId, projectId = null) {
     const hub = router.hub();
     if (!hub) return [];
     /** @type {string[]} */
@@ -377,6 +379,11 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
         if ((await studios.placeIdOf(s.target_studio_id, s.name)) === placeId) ids.push(s.target_studio_id);
       }
     } catch { ids = []; }
+    const holder = TEST_COPIES_SAVE_OFF_HUB_SYNC_HOLDER && projectId ? deps.syncHolder?.(projectId) ?? null : null;
+    if (holder && !ids.includes(holder) && !testCopyOf(holder)) {
+      const status = deps.studioStatus?.(holder) ?? 'idle';
+      if (TEST_COPIES_SAVE_ONLY_STATUSES.includes(status)) ids.push(holder);
+    }
     const results = [];
     for (const id of ids) results.push({ target_studio_id: id, ...(await studios.save(id)) });
     if (results.length) activity.event({ type: 'test-copy', machine: hub, message: `saved place ${placeId} before a test copy: ${results.map((r) => `${r.target_studio_id} ${r.status}`).join(', ')}` });
@@ -421,7 +428,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
       if (!Number.isSafeInteger(placeId) || /** @type {number} */ (placeId) <= 0) return { ok: false, error: fill(TEST_COPIES_PLACE_ID_FROM_PROJECT_TEXT, { project: found.project.name }) };
       /** @type {{target_studio_id?: string, status: string, error?: string}[]} */
       let saved;
-      try { saved = await saveLatest(/** @type {number} */ (placeId)); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      try { saved = await saveLatest(/** @type {number} */ (placeId), found.project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
       const reuseSeconds = TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved') ? 0 : TEST_COPIES_REUSE_SNAPSHOT_SECONDS;
       const notSaved = saved.find((s) => !['Saved', 'NotNeeded'].includes(s.status));
       const snap = await snapshot(/** @type {number} */ (placeId), reuseSeconds);
@@ -757,7 +764,7 @@ export function createTestCopies({ rules, activity, router, dataDir, launcher, h
     /** @type {{target_studio_id?: string, status: string, error?: string}[]|null} */
     let saved = null;
     if (placeId) { // TEST_COPIES_SAVE_HUB_STUDIOS_FIRST
-      try { saved = await saveLatest(placeId); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
+      try { saved = await saveLatest(placeId, project.id); } catch (e) { saved = [{ status: 'Failed', error: errText(e) }]; }
       if (TEST_COPIES_FRESH_DOWNLOAD_AFTER_SAVE && saved.some((s) => s.status === 'Saved')) reuseSeconds = 0;
     }
     // TEST_COPIES_WARN_STALE_CODE: is the project's Rojo sync live in a hub Studio of the place just saved?

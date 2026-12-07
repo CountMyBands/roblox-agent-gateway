@@ -157,8 +157,8 @@ test('a connect that never reached Connected is not a drop: the lease goes and n
 });
 
 test('a drop the gateway will not reconnect (a pick-only machine) is quiet: syncDown retrying false, no Decision; a test copy opened since makes it needed (the user 2026-12-06: "what if i just dont want to sync right now")', async (t) => {
-  const w = await createRojoWorld({ managerPort: 0 });
-  // Off the hub, a Studio syncs only what the user picks (rojo.maySync auto): the gateway never reconnects it by itself.
+  const w = await createRojoWorld({ managerPort: 0, values: { machines: { agent: { 'rojo.maySync': 'dashboard' } } } });
+  // On a machine that syncs only what the user picks (rojo.maySync dashboard): the gateway never reconnects it by itself.
   w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
   const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
   await w.feature.start();
@@ -263,9 +263,9 @@ test('ROJO_SYNC_CONNECTED_REPORT_MS: syncing.connected is true only while the ho
   assert.equal(syncing().connected, true);
 });
 
-/** Jungle Base synced into a window on a pick-only machine ('agent' here: off the hub, rojo.maySync auto), by `by`. @param {*} t @param {string} by */
+/** Jungle Base synced into a window on a pick-only machine ('agent' here: rojo.maySync dashboard), by `by`. @param {*} t @param {string} by */
 async function pickOnlyWorld(t, by) {
-  const w = await createRojoWorld({ managerPort: 0 });
+  const w = await createRojoWorld({ managerPort: 0, values: { machines: { agent: { 'rojo.maySync': 'dashboard' } } } });
   w.studios.add('agent:igloo', { name: `Jungle Base (placeId: ${JB_PLACE})`, placeId: JB_PLACE });
   const jb = w.feature.api.add({ projectPath: w.project('jungle-base', { name: 'Jungle Base', servePlaceIds: [JB_PLACE] }) }).project;
   await w.feature.start();

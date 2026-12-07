@@ -366,6 +366,8 @@ export async function createGateway({ machines, machinesFile = null, dataDir, po
       // MACHINES_DISPLAY_PICK_WAIT_MS: open_test_copy's pick waits for a machine's first display scan (displays is made below).
       displayReady: (/** @type {string} */ machine) => displays.ready(machine, MACHINES_DISPLAY_PICK_WAIT_MS),
       syncCheck: (/** @type {string} */ projectId, /** @type {string[]} */ windows) => rojo.sync.codeWarning(projectId, windows),
+      // ROJO_SYNC_PREFER_HUB_WINDOW: a sync on another machine (the hub has the game closed) is saved before a copy too.
+      syncHolder: (/** @type {string} */ projectId) => rojo.leases?.holderOf(projectId)?.studioId ?? null,
       // open_test_copy harness: true: run_playtest's harness injection (scripted is made below; read at call time).
       injectHarness: (/** @type {string} */ projectId, /** @type {string} */ target) => scripted.injectHarness(projectId, target),
       // A full machine with someone waiting: run_playtest's warm copies give up their places (PLAYTESTS_SCRIPTED_KEEP_WARM_MS).
